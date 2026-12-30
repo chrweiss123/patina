@@ -137,7 +137,7 @@ impl App {
             .case
             .as_ref()
             .map(|open| crate::case_card::case_title(&open.case));
-        card.can_record = crate::policy::current().recording_allowed();
+        card.can_record = crate::rights_app::would_allow("evidence.record", None);
         self.w.triage = Some(card);
         Task::none()
     }

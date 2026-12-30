@@ -469,6 +469,13 @@ pub fn newer_notice(text: &str) -> Option<String> {
     }
 }
 
+/// [`newer_notice`] of the file at `path` (a missing or unreadable file: none).
+#[cfg(test)]
+pub fn newer_notice_at(path: &Path) -> Option<String> {
+    let text = super::files::read_bounded(path, MAX_FILE_BYTES).ok()??;
+    newer_notice(&text)
+}
+
 /// What Patina keeps of a file as it was read.
 pub fn kept(file: HostsFile) -> HostsFile {
     HostsFile {

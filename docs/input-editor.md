@@ -96,7 +96,7 @@ typed into the shell behind it.
   or the focused pane's host with "Delete the input history of this host" in
   the palette. The history is not part of [Export and import](export-import.md).
 - An administrator can keep it off the disk or switch it off
-  ([System policy](policy.md#input-editor)).
+  ([System policy](policy.md#from-the-2x-keys-to-rules)).
 
 ## Colours, brackets and the live hint
 

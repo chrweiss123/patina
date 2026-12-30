@@ -132,4 +132,4 @@ item as Patina's is no change.
 - The clone is bare: the repository's files are never checked out on your computer.
 - No password or token is stored; git asks your agent or credential helper.
 - The system policy can forbid libraries or allow only certain URLs (see
-  [System policy](policy.md#team-libraries)).
+  [System policy](policy.md#from-the-2x-keys-to-rules)).

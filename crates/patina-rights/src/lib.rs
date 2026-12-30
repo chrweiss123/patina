@@ -6,7 +6,7 @@
 //!
 //! # From Patina 2.x
 //!
-//! The plugin rights of API 3 to 5 are listed in [`V2_PLUGIN_RIGHTS`]. The keys of the system
+//! The plugin rights of API 3 to 6 are listed in [`V2_PLUGIN_RIGHTS`]. The keys of the system
 //! policy (`/etc/patina/policy.toml`) become rules of [`Policy`]; a rule applies to every subject.
 //!
 //! | 2.x key | 3.0 rule |
@@ -82,7 +82,7 @@ pub use pattern::{resource_matches, valid_resource_pattern, PatternError, RightP
 /// The plugin rights of Patina 2.x (API 3 to 5) and what they are called now. A right that
 /// maps to two says both are needed for what the old one did; the install review shows the
 /// new ones. `network` also needs `net.token` when the manifest has a `[secret]`.
-pub const V2_PLUGIN_RIGHTS: [(&str, &[&str]); 24] = [
+pub const V2_PLUGIN_RIGHTS: [(&str, &[&str]); 25] = [
     ("palette", &["dock.command"]),
     ("status", &["dock.topbar"]),
     ("hosts", &["inventory.provide"]),
@@ -94,6 +94,7 @@ pub const V2_PLUGIN_RIGHTS: [(&str, &[&str]); 24] = [
     ("channel.read", &["data.channel.read"]),
     ("rule.events", &["events.rule"]),
     ("rule.suggest", &["rules.suggest"]),
+    ("ioc.enrich", &["ioc.enrich"]),
     ("pane.git", &["pane.git"]),
     ("notify", &["notify.desktop"]),
     ("panel", &["dock.sidebar"]),

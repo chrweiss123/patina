@@ -22,7 +22,7 @@ is only written locally, and nothing of it goes anywhere unless you export it.
   by itself, once per session: not again after you stopped it, again after a
   reconnect. Empty (the default): never.
 - An administrator can switch evidence logs off for everyone with the
-  [system policy](policy.md#evidence-logs) (`[recording] enabled = false`).
+  [system policy](policy.md#from-the-2x-keys-to-rules) (`[recording] enabled = false`).
   Logs written before stay where they are and can still be read.
 
 ## What is in it

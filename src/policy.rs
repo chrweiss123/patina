@@ -3,13 +3,22 @@
 //! user of the machine. It only ever takes things away; the user's own settings stay as they
 //! are (nothing is written into the user's files) and count again once the policy allows them.
 //!
+//! Since 3.0 the file is the rules of the rights engine (`patina-rights`): a `[rights]` table
+//! with `deny`, `lock`, `ceiling`, `only` and `never`, plus the few keys that are no rights
+//! (the plugin store size, the plugins and repositories the file lists, the preset relays, the
+//! classification keys of the AI). There is no compatibility with the 2.x keys: a file without
+//! `version = 3` gives the strictest settings, so that an old file can never loosen anything.
+//! The decisions are the engine's: [`Policy::allows`] for the policy alone, `rights_app` for
+//! the running application.
+//!
 //! The file is read once, when Patina starts, and only if it is a regular file that root owns
 //! and only root can change, in folders that root owns and only root can change, with no
 //! symbolic link on the way, all checked through open handles ([`load`]). A file that fails this
 //! is ignored with a notice: whoever could write it could write a lax policy as well. A trusted
-//! file that cannot be read completely, or has a line Patina does not understand, gives the
-//! strictest settings. A value Patina does not understand makes that one setting as strict as
-//! possible; settings it does not know (from a newer Patina) are ignored and reported.
+//! file that cannot be read completely, has a line or a rule Patina does not understand, or is
+//! in the old format, gives the strictest settings. A value of a non-right key Patina does not
+//! understand makes that one setting as strict as possible; settings it does not know (from a
+//! newer Patina) are ignored and reported.
 //!
 //! The path is fixed: no environment variable and no option changes it. Tests and the fuzz
 //! targets never read it: [`current`] is the unrestricted policy there unless a test sets one
@@ -22,17 +31,18 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
+use std::sync::Arc;
+
+use patina_rights::{
+    Catalog, Decision, Engine, Level, Policy as RightsPolicy, Reason, Request, Right as NewRight,
+    RightPattern, Subject, V2_PLUGIN_RIGHTS,
+};
 
 use crate::config::{parse_line, scan_array, HistoryMode, Line, Value};
 use crate::i18n::{fill, tr};
-use crate::library::allowed::LibraryRules;
-use crate::plugin::net::{parse_host_entry, HostEntry};
-use crate::plugin::repo::{self, RepoOrigin};
+use crate::plugin::repo;
 use crate::plugin::{valid_name, Right};
-use crate::remote::devices::policy::DeviceRules;
-use crate::remote::paths::policy::RemoteRules;
-use crate::tunnels::allowed::TunnelRules;
-use crate::vpn::allowed::VpnRules;
+use crate::remote::paths::relays::{Relay, RelayFingerprint};
 
 /// Where the system policy is. Fixed: nothing changes it.
 pub const SYSTEM_PATH: &str = "/etc/patina/policy.toml";
@@ -42,25 +52,20 @@ pub const MAX_FILE: u64 = 64 << 10;
 pub const MAX_PROBLEMS: usize = 20;
 /// At most this many `[[allowed_plugin]]` entries are used.
 pub const MAX_ALLOWED_PLUGINS: usize = 64;
-/// At most this many entries of `allowed_servers` are used.
-pub const MAX_SERVERS: usize = 128;
 /// At most this many `[[plugin_repo]]` entries are used.
 pub const MAX_POLICY_REPOS: usize = 16;
+/// At most this many entries in one list of `[rights]` (more: the file is not usable).
+pub const MAX_RULES: usize = 512;
+/// The version of the file format this Patina reads.
+pub const VERSION: i64 = 3;
+/// The most preset relays.
+const MAX_PRESET: usize = 16;
+/// The longest guest access an administrator can allow, in minutes.
+pub const MAX_GUEST_MINUTES: u64 = 7 * 24 * 60;
 
 /// The folders below the root on the way to the file, and the file.
 const FOLDERS: [&str; 2] = ["etc", "patina"];
 const FILE: &str = "policy.toml";
-
-/// What the updater may do. Ordered: a stricter mode is greater.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Updates {
-    /// Check for new versions and install them when the user agrees (the default).
-    Auto,
-    /// Check and tell; never install (the administrator does).
-    Notice,
-    /// No checks at all.
-    Off,
-}
 
 /// An entry of `[[allowed_plugin]]`: at least one of the two is set.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,52 +102,6 @@ impl AllowedPlugin {
     }
 }
 
-/// Which plugins may be installed and run.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PluginAccess {
-    All,
-    /// Only those matching an entry (none if the list is empty).
-    Listed(Vec<AllowedPlugin>),
-    Off,
-}
-
-/// An entry of `allowed_servers`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Server {
-    /// `name` or `name:port` (port 443 if none is given).
-    Exact(HostEntry),
-    /// `*.suffix` or `*.suffix:port`: every name ending in `.suffix` (not `suffix` itself).
-    Below { suffix: String, port: u16 },
-}
-
-impl Server {
-    /// As an administrator writes it.
-    fn shown(&self) -> String {
-        match self {
-            Server::Exact(entry) => entry.id(),
-            Server::Below { suffix, port: 443 } => format!("*.{suffix}"),
-            Server::Below { suffix, port } => format!("*.{suffix}:{port}"),
-        }
-    }
-
-    pub(crate) fn allows(&self, host: &str, port: u16) -> bool {
-        match self {
-            Server::Exact(entry) => entry.name == host && entry.port == port,
-            Server::Below {
-                suffix,
-                port: allowed,
-            } => {
-                *allowed == port
-                    && host
-                        .strip_suffix(suffix.as_str())
-                        .is_some_and(|head| head.len() > 1 && head.ends_with('.'))
-            }
-        }
-    }
-}
-
-// ---- Plugin repositories (Patina 0.12) ----
-
 /// A `[[plugin_repo]]`: a repository every user gets and cannot remove or change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PolicyRepo {
@@ -153,148 +112,10 @@ pub struct PolicyRepo {
     pub key: String,
 }
 
-/// `[plugin_repos]` and `[[plugin_repo]]`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RepoPolicy {
-    /// Plugin repositories at all (`enabled`).
-    pub enabled: bool,
-    /// The official repository (`official`).
-    pub official: bool,
-    /// Repositories the user adds (`user_repos`).
-    pub user_repos: bool,
-    /// `None`: user repositories with any key; `Some(list)`: only with these keys.
-    pub allowed_keys: Option<Vec<String>>,
-    pub repos: Vec<PolicyRepo>,
-}
-
-impl RepoPolicy {
-    pub fn unrestricted() -> Self {
-        Self {
-            enabled: true,
-            official: true,
-            user_repos: true,
-            allowed_keys: None,
-            repos: Vec::new(),
-        }
-    }
-
-    pub fn strictest() -> Self {
-        Self {
-            enabled: false,
-            official: false,
-            user_repos: false,
-            allowed_keys: Some(Vec::new()),
-            repos: Vec::new(),
-        }
-    }
-}
-
-// ---- Trusted plugin sources (Patina 2.0) ----
-
-/// `[plugins] trusted_sources`, `trusted_repos` and `trusted_keys`: whether and which plugin
-/// repositories and signing keys the user may mark trusted (plugins from them install and update
-/// without the rights review).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TrustPolicy {
-    /// Trusted sources at all (`trusted_sources`).
-    pub sources: bool,
-    /// `None`: any repository; `Some(list)`: only those at these addresses (normalized).
-    pub repos: Option<Vec<String>>,
-    /// `None`: any signing key; `Some(list)`: only these key lines.
-    pub keys: Option<Vec<String>>,
-}
-
-impl TrustPolicy {
-    pub fn unrestricted() -> Self {
-        Self {
-            sources: true,
-            repos: None,
-            keys: None,
-        }
-    }
-
-    pub fn strictest() -> Self {
-        Self {
-            sources: false,
-            repos: Some(Vec::new()),
-            keys: Some(Vec::new()),
-        }
-    }
-}
-
-/// What the policy allows. `Policy::unrestricted()` when there is none.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Policy {
-    pub plugins: PluginAccess,
-    /// Rights no plugin gets, whatever the user granted.
-    pub denied_rights: BTreeSet<Right>,
-    /// `None`: no restriction; `Some(list)`: only these servers (an empty list: none).
-    pub servers: Option<Vec<Server>>,
-    /// Rules may run a command without asking (if the user allows it too).
-    pub automatic: bool,
-    /// Plugins may suggest rules, and rules that came from a plugin run.
-    pub plugin_rules: bool,
-    /// `[plugins] store_mib`: the most a plugin's key-value store holds, in bytes (0: no store).
-    pub plugin_store: usize,
-    pub updates: Updates,
-    /// Plugin repositories.
-    pub repos: RepoPolicy,
-    /// Trusted plugin sources.
-    pub trust: TrustPolicy,
-    // SSH tunnels
-    /// `[tunnels]`: whether and which tunnels may start.
-    pub tunnels: TunnelRules,
-    // Input editor
-    /// `[input_editor] history`: the most the input history may keep (`File`: no limit).
-    pub editor_history: HistoryMode,
-    // Evidence logs
-    /// `[recording] enabled`: evidence logs may be started (by hand or automatically).
-    pub recording: bool,
-    // Persistent sessions
-    /// `[sessions] persistent`: a background service may keep shells running while no window
-    /// is open (see `persist_daemon.rs`).
-    pub persistent_sessions: bool,
-    // Shared ssh connections
-    /// `[ssh] connection_sharing`: Patina may add its ControlMaster options to host panes.
-    pub connection_sharing: bool,
-    // tmux integration
-    /// `[tmux] enabled`: "Connect with tmux" may attach to tmux on a host.
-    pub tmux: bool,
-    // Clipboard history
-    /// `[clipboard] history`: Patina may keep its recent copies in memory (see `cliphistory.rs`).
-    pub clipboard_history: bool,
-    // AI assistant
-    /// `[ai]`: what the AI assistant may do (see `ai/`).
-    pub ai: AiPolicy,
-    // Pane VPN
-    /// `[vpn]`: whether panes may have a VPN, with which profiles and endpoints.
-    pub vpn: VpnRules,
-    // Remote access
-    /// `[remote]`: remote access, its relays and the direct path (`remote::paths`).
-    pub remote: RemoteRules,
-    /// `[remote]`, the sharing keys: whether panes may be shared, with guests, of flagged hosts
-    /// (see `remote/share/policy.rs`).
-    pub sharing: crate::remote::share::policy::SharePolicy,
-    /// `[remote]`: the highest trust level of paired devices, the longest guest access.
-    pub remote_devices: DeviceRules,
-    // Team library
-    /// `[library]`: whether team libraries may be used, and which (see `library/allowed.rs`).
-    pub library: LibraryRules,
-}
-
-/// `[ai]` of the policy. Later keys of the table (allowed providers, classification levels)
-/// belong here too, each with its unrestricted and strictest value.
+/// The keys of `[ai]`: classification levels and redaction. (Whether the assistant and the agent
+/// may be used, and with which providers, are rights: `ai.chat`, `ai.agent.*`.)
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AiPolicy {
-    /// `[ai] enabled`: the assistant may send requests at all.
-    pub enabled: bool,
-    /// `[ai] agent`: agent mode (`ai/agent/`) may be used.
-    pub agent: bool,
-    /// `[ai] agent_forbid`: the agent's rights levels that may not be chosen (`ai::rights`).
-    pub agent_forbid: Vec<crate::ai::rights::Rights>,
-    /// `[ai] providers`: `None` any approved provider; `Some(list)` only providers whose URL
-    /// has one of these hosts (`name`, `name:port`, `*.suffix`, as `allowed_servers`).
-    pub providers: Option<Vec<Server>>,
     /// `[ai] levels`: classification levels held on (`Some(true)`) or off (`Some(false)`).
     pub levels: Option<bool>,
     /// `[ai] level_names`: the names of the levels, lowest first (see `ai::levels`).
@@ -308,10 +129,6 @@ pub struct AiPolicy {
 impl AiPolicy {
     pub fn unrestricted() -> Self {
         Self {
-            enabled: true,
-            agent: true,
-            agent_forbid: Vec::new(),
-            providers: None,
             levels: None,
             level_names: None,
             redact: None,
@@ -319,13 +136,9 @@ impl AiPolicy {
         }
     }
 
-    /// No assistant; were it allowed, only with levels and everything redacted.
+    /// Were the assistant allowed, only with levels and everything redacted.
     pub fn strictest() -> Self {
         Self {
-            enabled: false,
-            agent: false,
-            agent_forbid: Self::all_but_read(),
-            providers: Some(Vec::new()),
             levels: Some(true),
             level_names: None,
             redact: Some(true),
@@ -333,44 +146,10 @@ impl AiPolicy {
         }
     }
 
-    /// Every rights level of the agent but reading.
-    fn all_but_read() -> Vec<crate::ai::rights::Rights> {
-        crate::ai::rights::Rights::ALL[1..].to_vec()
-    }
-
-    /// Whether a request may go to a provider at `host` (lower case) and `port`.
-    pub fn provider_allowed(&self, host: &str, port: u16) -> bool {
-        self.providers
-            .as_ref()
-            .is_none_or(|list| list.iter().any(|server| server.allows(host, port)))
-    }
-
-    /// Applies `key` of `[ai]` but `enabled`; false if the key or its value is not understood.
+    /// Applies `key` of `[ai]`; false if the key or its value is not understood.
     fn apply(&mut self, key: &str, value: Value) -> bool {
         use crate::evidence::redact::Category;
         match (key, value) {
-            ("providers", Value::Array(items)) => {
-                let mut list = Vec::new();
-                for item in items.iter().take(MAX_SERVERS) {
-                    match parse_server(item).or_else(|| parse_address(item)) {
-                        Some(server) if list.contains(&server) => {}
-                        Some(server) => list.push(server),
-                        None => return false,
-                    }
-                }
-                self.providers = Some(list);
-            }
-            ("agent_forbid", Value::Array(ids)) => {
-                let mut forbid = Vec::new();
-                for id in &ids {
-                    match crate::ai::rights::Rights::from_id(id) {
-                        Some(rights) if !forbid.contains(&rights) => forbid.push(rights),
-                        Some(_) => {}
-                        None => return false,
-                    }
-                }
-                self.agent_forbid = forbid;
-            }
             ("levels", Value::Bool(on)) => self.levels = Some(on),
             ("level_names", Value::Array(names)) => match crate::ai::levels::clean_names(&names) {
                 Some(names) => self.level_names = Some(names),
@@ -399,9 +178,6 @@ impl AiPolicy {
     fn make_strictest(&mut self, key: &str) -> bool {
         let strictest = AiPolicy::strictest();
         match key {
-            "enabled" => self.enabled = false,
-            "agent_forbid" => self.agent_forbid = strictest.agent_forbid,
-            "providers" => self.providers = strictest.providers,
             // Names that cannot be used: the levels stay on with their usual names.
             "levels" | "level_names" => self.levels = Some(true),
             "redact" => self.redact = Some(true),
@@ -418,9 +194,9 @@ impl AiPolicy {
 /// Controls of the settings the policy can hold (see [`Policy::locked`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Locked {
-    /// General: "Check for updates automatically" (held off with `mode = "off"`).
+    /// General: "Check for updates automatically" (held off with `deny updates.check`).
     CheckUpdates,
-    /// Plugins: the switch "Plugins" and installing (held off with `enabled = false`).
+    /// Plugins: the switch "Plugins" and installing (held off with `deny plugin.run`).
     Plugins,
     /// Rules: the global switch for automatic runs and each rule's "run without asking".
     Automatic,
@@ -434,192 +210,231 @@ pub enum Locked {
     UserRepos,
     /// Plugins: marking repositories and signing keys trusted.
     TrustedSources,
-    // SSH tunnels
     /// Tunnels: the whole settings page (no tunnel may start).
     Tunnels,
-    // Input editor
     /// Terminal: the input history's mode (held to "this session only" or "off").
     EditorHistory,
-    // Evidence logs
     /// Terminal: starting evidence logs automatically (no log may start).
     Recording,
-    // Persistent sessions
     /// General: "Keep shells running in the background".
     PersistentSessions,
-    // Clipboard history
     /// Terminal: the clipboard history (held off).
     ClipboardHistory,
-    // Shared ssh connections
-    /// Hosts: shared ssh connections (`[ssh] connection_sharing`).
+    /// Hosts: shared ssh connections (`deny ssh.share`).
     ConnectionSharing,
 }
 
+/// The rights engine of one policy, made once. Equal when the rules are equal.
+#[derive(Clone)]
+struct PolicyEngine(Arc<Engine>);
+
+impl PolicyEngine {
+    fn new(rights: &RightsPolicy) -> Self {
+        let mut engine = Engine::new();
+        engine.load_policy(rights.clone());
+        Self(Arc::new(engine))
+    }
+}
+
+impl std::fmt::Debug for PolicyEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PolicyEngine")
+    }
+}
+
+impl PartialEq for PolicyEngine {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.policy() == other.0.policy()
+    }
+}
+
+impl Eq for PolicyEngine {}
+
+/// What the policy says. `Policy::unrestricted()` when there is none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Policy {
+    rights: RightsPolicy,
+    engine: PolicyEngine,
+    /// `[[allowed_plugin]]`: `None`: any plugin; `Some(list)`: only those matching an entry
+    /// (none if the list is empty).
+    pub listed: Option<Vec<AllowedPlugin>>,
+    /// `[plugins] store_mib`: the most a plugin's key-value store holds, in bytes (0: no store).
+    pub plugin_store: usize,
+    /// `[[plugin_repo]]`: repositories every user gets.
+    pub repos: Vec<PolicyRepo>,
+    pub ai: AiPolicy,
+    /// `[remote] preset_relays`: relays every user gets.
+    pub preset_relays: Vec<Relay>,
+    /// `[remote] max_guest_minutes`: the longest guest access.
+    pub max_guest_minutes: u64,
+    /// `[remote] require_security_key`: paired devices need their security key every time.
+    pub require_security_key: bool,
+}
+
 impl Policy {
+    fn with_rights(rights: RightsPolicy) -> Self {
+        Self {
+            engine: PolicyEngine::new(&rights),
+            rights,
+            listed: None,
+            plugin_store: crate::plugin::store::MAX_TOTAL,
+            repos: Vec::new(),
+            ai: AiPolicy::unrestricted(),
+            preset_relays: Vec::new(),
+            max_guest_minutes: MAX_GUEST_MINUTES,
+            require_security_key: false,
+        }
+    }
+
     /// No policy: nothing is restricted.
     pub fn unrestricted() -> Self {
-        Self {
-            plugins: PluginAccess::All,
-            denied_rights: BTreeSet::new(),
-            servers: None,
-            automatic: true,
-            plugin_rules: true,
-            plugin_store: crate::plugin::store::MAX_TOTAL,
-            updates: Updates::Auto,
-            repos: RepoPolicy::unrestricted(),
-            trust: TrustPolicy::unrestricted(),
-            tunnels: TunnelRules::unrestricted(),
-            editor_history: HistoryMode::File,
-            recording: true,
-            persistent_sessions: true,
-            connection_sharing: true,
-            tmux: true,
-            clipboard_history: true,
-            ai: AiPolicy::unrestricted(),
-            vpn: VpnRules::unrestricted(),
-            remote: RemoteRules::unrestricted(),
-            sharing: crate::remote::share::policy::SharePolicy::unrestricted(),
-            remote_devices: DeviceRules::unrestricted(),
-            library: LibraryRules::unrestricted(),
-        }
+        Self::with_rights(RightsPolicy::default())
     }
 
-    /// The strictest settings (a trusted file that cannot be used): no plugins, every right
-    /// denied, no servers, no automatic runs, no rules from plugins, no update checks, no SSH
-    /// tunnels, no input history, no evidence logs, no kept shells, no shared ssh connections, no
-    /// tmux integration, no clipboard history, no AI assistant, no pane VPN, no remote access or
-    /// sharing (a security key required, no guests), no team libraries.
+    /// The strictest settings (a trusted file that cannot be used): every feature the policy
+    /// can switch off is off (the engine's strictest rules: no plugins, no AI, no remote
+    /// access), no plugins are listed, no store, levels and redaction held on, no guests and a
+    /// security key for every device.
     pub fn strictest() -> Self {
-        Self {
-            plugins: PluginAccess::Off,
-            denied_rights: Right::ALL.into_iter().collect(),
-            servers: Some(Vec::new()),
-            automatic: false,
-            plugin_rules: false,
-            plugin_store: 0,
-            updates: Updates::Off,
-            repos: RepoPolicy::strictest(),
-            trust: TrustPolicy::strictest(),
-            tunnels: TunnelRules::strictest(),
-            editor_history: HistoryMode::Off,
-            recording: false,
-            persistent_sessions: false,
-            connection_sharing: false,
-            tmux: false,
-            clipboard_history: false,
-            ai: AiPolicy::strictest(),
-            vpn: VpnRules::strictest(),
-            remote: RemoteRules::strictest(),
-            sharing: crate::remote::share::policy::SharePolicy::strictest(),
-            remote_devices: DeviceRules::strictest(),
-            library: LibraryRules::strictest(),
+        let mut policy = Self::with_rights(RightsPolicy::strictest());
+        policy.listed = Some(Vec::new());
+        policy.plugin_store = 0;
+        policy.ai = AiPolicy::strictest();
+        policy.max_guest_minutes = 0;
+        policy.require_security_key = true;
+        policy
+    }
+
+    /// The rules of the engine.
+    pub fn rights(&self) -> &RightsPolicy {
+        &self.rights
+    }
+
+    // ---- the decisions of the policy alone (the user's grants are `rights_app`'s) ----
+
+    fn request(right: &str, resource: Option<&str>) -> Request {
+        Request {
+            subject: Subject::User,
+            right: NewRight(right.to_owned()),
+            resource: resource.map(str::to_owned),
+            why: None,
         }
     }
 
-    /// Plugins may run at all (`[plugins] enabled`).
+    /// The engine's decision for the user on `right` and `resource`, from the policy's rules
+    /// alone.
+    pub fn decide(&self, right: &str, resource: Option<&str>) -> Decision {
+        self.engine.0.decide(&Self::request(right, resource))
+    }
+
+    /// Whether the policy lets the user use `right` on `resource` (the user's own answers do
+    /// not matter here: a policy only takes away).
+    pub fn allows(&self, right: &str, resource: Option<&str>) -> bool {
+        debug_assert!(
+            self.engine
+                .0
+                .catalog()
+                .get(&NewRight(right.to_owned()))
+                .is_some(),
+            "{right}"
+        );
+        matches!(
+            self.engine.0.decide(&Self::request(right, resource)),
+            Decision::Allow | Decision::Ask(_)
+        )
+    }
+
+    /// Whether the policy leaves `right` to a member of a relay or a paired device in `role`
+    /// (`admin`, `approver`, `member`; `own`, `trusted`, `guest`; `viewer`): the catalogue's
+    /// roles with the policy laid over them. A role can never ask, so only `Allow` counts.
+    pub fn role_allows(&self, role: &str, right: &str) -> bool {
+        let request = Request {
+            subject: Subject::Relay {
+                role: role.to_owned(),
+            },
+            right: NewRight(right.to_owned()),
+            resource: None,
+            why: None,
+        };
+        self.engine.0.decide(&request) == Decision::Allow
+    }
+
+    /// Whether `right` can be used on some resource: not denied, not held by a ceiling of
+    /// `deny`, and no list that allows nothing. For switches that have no resource (the
+    /// settings page greys out what is out of reach for good).
+    pub fn may_ever(&self, right: &str) -> bool {
+        match self.engine.0.decide(&Self::request(right, None)) {
+            Decision::Allow | Decision::Ask(_) => true,
+            Decision::Deny(Reason::ResourceNotAllowed) => {
+                !self.rights.only.iter().any(|(pattern, list)| {
+                    list.is_empty() && pattern.matches(&NewRight(right.to_owned()))
+                })
+            }
+            Decision::Deny(_) => false,
+        }
+    }
+
+    /// The resources the policy lists for `right` with `only` (the first matching list), or
+    /// `None` when it lists none.
+    pub fn only_list(&self, right: &str) -> Option<Vec<String>> {
+        let right = NewRight(right.to_owned());
+        self.rights
+            .only
+            .iter()
+            .find(|(pattern, _)| pattern.matches(&right))
+            .map(|(_, list)| list.clone())
+    }
+
+    // ---- plugins (API 3 to 5; P-wire replaces these with the engine) ----
+
+    /// Plugins may run at all.
     pub fn plugins_allowed(&self) -> bool {
-        self.plugins != PluginAccess::Off
+        self.may_ever("plugin.run") && self.may_ever("plugin.install")
     }
 
     /// Whether plugin `name` may be installed and run. `key`: its verified signing key line
     /// (`None`: unsigned). False whenever plugins are off.
     pub fn plugin_allowed(&self, name: &str, key: Option<&str>) -> bool {
-        match &self.plugins {
-            PluginAccess::All => true,
-            PluginAccess::Off => false,
-            PluginAccess::Listed(list) => list.iter().any(|entry| entry.matches(name, key)),
-        }
+        self.plugins_allowed()
+            && self
+                .listed
+                .as_ref()
+                .is_none_or(|list| list.iter().any(|entry| entry.matches(name, key)))
     }
 
     /// [`Policy::plugin_allowed`] with the reason for the user (install review, install).
     pub fn check_plugin(&self, name: &str, key: Option<&str>) -> Result<(), String> {
-        match &self.plugins {
-            PluginAccess::Off => Err(tr("The system policy does not allow plugins.").to_owned()),
-            _ if self.plugin_allowed(name, key) => Ok(()),
-            _ => Err(tr(
+        if !self.plugins_allowed() {
+            Err(tr("The system policy does not allow plugins.").to_owned())
+        } else if self.plugin_allowed(name, key) {
+            Ok(())
+        } else {
+            Err(tr(
                 "The system policy does not allow this plugin (its name or signing key is not listed).",
             )
-            .to_owned()),
+            .to_owned())
         }
     }
 
-    /// Whether a plugin may use `right` (if the user granted it).
+    /// Whether a plugin may use `right` (if the user granted it): every right of the engine
+    /// that it maps to (`V2_PLUGIN_RIGHTS`) is open.
     pub fn right_allowed(&self, right: Right) -> bool {
-        !self.denied_rights.contains(&right)
+        self.plugins_allowed()
+            && V2_PLUGIN_RIGHTS
+                .iter()
+                .find(|(id, _)| *id == right.id())
+                .is_some_and(|(_, new)| new.iter().all(|id| self.may_ever(id)))
     }
 
-    /// Whether a plugin request may go to `host` (lower case, as `HostEntry::name`) on `port`.
+    /// Whether a plugin request may go to `host` (lower case) on `port`.
     pub fn network_target_allowed(&self, host: &str, port: u16) -> bool {
-        self.servers
-            .as_ref()
-            .is_none_or(|list| list.iter().any(|server| server.allows(host, port)))
+        self.allows("net.fetch", Some(&format!("{host}:{port}")))
     }
 
     /// Whether the user may approve the server `host` for a plugin: the network right is not
     /// denied and the server is allowed.
-    pub fn host_allowed(&self, host: &HostEntry) -> bool {
+    pub fn host_allowed(&self, host: &crate::plugin::net::HostEntry) -> bool {
         self.right_allowed(Right::Network) && self.network_target_allowed(&host.name, host.port)
-    }
-
-    /// Evidence logs may be started (`[recording] enabled`); existing ones stay readable.
-    pub fn recording_allowed(&self) -> bool {
-        self.recording
-    }
-
-    /// A background service may keep shells running while no window is open
-    /// (`[sessions] persistent`).
-    pub fn persistent_sessions_allowed(&self) -> bool {
-        self.persistent_sessions
-    }
-
-    /// Patina may add its shared ssh connection options to host panes (`[ssh]
-    /// connection_sharing`). What ssh does with an ssh configuration file is not Patina's.
-    pub fn connection_sharing_allowed(&self) -> bool {
-        self.connection_sharing
-    }
-
-    /// "Connect with tmux" may attach to tmux on a host (`[tmux] enabled`).
-    pub fn tmux_allowed(&self) -> bool {
-        self.tmux
-    }
-
-    /// Patina may keep its recent copies in memory (`[clipboard] history`).
-    pub fn clipboard_history_allowed(&self) -> bool {
-        self.clipboard_history
-    }
-
-    /// The AI assistant may send requests (`[ai] enabled`).
-    pub fn ai_allowed(&self) -> bool {
-        self.ai.enabled
-    }
-
-    /// The AI agent mode may be used (`[ai] agent`, and the assistant is allowed at all).
-    pub fn ai_agent_allowed(&self) -> bool {
-        self.ai.enabled
-            && self.ai.agent
-            && !self
-                .ai
-                .agent_forbid
-                .contains(&crate::ai::rights::Rights::Read)
-    }
-
-    /// Rules may run a command without asking (if the user allows it too).
-    pub fn automatic_allowed(&self) -> bool {
-        self.automatic
-    }
-
-    /// The AI agent's rights levels that may not be chosen: `[ai] agent_forbid`, and "Allow
-    /// list" and "Autonomous" while no command may run without asking (`allow_automatic`).
-    pub fn agent_forbidden(&self) -> Vec<crate::ai::rights::Rights> {
-        use crate::ai::rights::Rights;
-        let mut forbidden = self.ai.agent_forbid.clone();
-        if !self.automatic {
-            for rights in [Rights::AllowList, Rights::Autonomous] {
-                if !forbidden.contains(&rights) {
-                    forbidden.push(rights);
-                }
-            }
-        }
-        forbidden
     }
 
     /// The most a plugin's key-value store may hold, in bytes (0: plugins have no store).
@@ -627,107 +442,97 @@ impl Policy {
         self.plugin_store
     }
 
-    /// Plugins may suggest rules, and rules that came from a plugin run.
-    pub fn plugin_rules_allowed(&self) -> bool {
-        self.plugin_rules
-    }
-
-    /// Patina looks for new versions (false with `mode = "off"`).
-    pub fn update_checks_allowed(&self) -> bool {
-        self.updates != Updates::Off
-    }
-
-    /// Patina never installs an update itself (`mode = "notice"` or `"off"`).
-    pub fn updater_notice_only(&self) -> bool {
-        self.updates != Updates::Auto
-    }
-
-    // ---- Input editor ----
+    // ---- input editor ----
 
     /// The input history's mode for the setting `wanted`: the stricter of it and the policy's.
     pub fn editor_history(&self, wanted: HistoryMode) -> HistoryMode {
-        wanted.max(self.editor_history)
+        wanted.max(self.history_ceiling())
     }
 
-    // ---- Plugin repositories ----
+    /// The most the policy lets the input history keep.
+    fn history_ceiling(&self) -> HistoryMode {
+        if !self.allows("input.history.memory", None) {
+            HistoryMode::Off
+        } else if !self.allows("input.history.file", None) {
+            HistoryMode::Memory
+        } else {
+            HistoryMode::File
+        }
+    }
 
-    /// Plugin repositories may be used at all (plugins allowed and `[plugin_repos] enabled`).
+    // ---- plugin repositories and trust ----
+
+    /// Plugin repositories may be used at all (plugins allowed and `plugin.repo.use` open).
     pub fn repos_allowed(&self) -> bool {
-        self.plugins_allowed() && self.repos.enabled
+        self.plugins_allowed() && self.may_ever("plugin.repo.use")
     }
 
     /// The official repository may be used.
     pub fn official_repo_allowed(&self) -> bool {
-        self.repos_allowed() && self.repos.official
+        self.repos_allowed() && self.allows("plugin.repo.use", Some("official"))
+    }
+
+    /// The official repository is listed: not named by a rule that keeps it out. (While the
+    /// repositories are switched off it is listed and marked blocked; with the strictest
+    /// policy, which lists no plugin at all, nothing is listed.)
+    pub fn official_listed(&self) -> bool {
+        let no_plugins = self.listed.as_ref().is_some_and(Vec::is_empty);
+        !no_plugins
+            && (self.allows("plugin.repo.use", Some("official"))
+                || !self.may_ever("plugin.repo.use"))
     }
 
     /// The user may add repositories of their own.
     pub fn user_repos_allowed(&self) -> bool {
-        self.repos_allowed() && self.repos.user_repos
+        self.repos_allowed() && self.may_ever("plugin.repo.add")
     }
 
-    /// Whether a user repository may have the key line `key` (`allowed_keys`).
+    /// Whether a user repository may have the key line `key`.
     pub fn user_repo_key_allowed(&self, key: &str) -> bool {
-        self.repos
-            .allowed_keys
-            .as_ref()
-            .is_none_or(|keys| keys.iter().any(|allowed| allowed == key))
+        self.allows("plugin.repo.add", Some(key))
     }
 
-    // ---- Trusted plugin sources ----
-
-    /// Repositories or signing keys may be trusted at all (plugins allowed and
-    /// `[plugins] trusted_sources`).
+    /// Repositories or signing keys may be trusted at all.
     pub fn trust_allowed(&self) -> bool {
-        self.plugins_allowed() && self.trust.sources
+        self.plugins_allowed()
+            && (self.may_ever("plugin.trust.repo") || self.may_ever("plugin.trust.key"))
     }
 
-    /// Whether the repository at `url` (normalized) may be trusted (`trusted_repos`).
+    /// Whether the repository at `url` (normalized) may be trusted.
     pub fn repo_trust_allowed(&self, url: &str) -> bool {
-        self.trust_allowed()
-            && self
-                .trust
-                .repos
-                .as_ref()
-                .is_none_or(|urls| urls.iter().any(|allowed| allowed == url))
+        self.plugins_allowed() && self.allows("plugin.trust.repo", Some(url))
     }
 
-    /// Whether the signing key line `key` may be trusted (`trusted_keys`).
+    /// Whether the signing key line `key` may be trusted.
     pub fn key_trust_allowed(&self, key: &str) -> bool {
-        self.trust_allowed()
-            && self
-                .trust
-                .keys
-                .as_ref()
-                .is_none_or(|keys| keys.iter().any(|allowed| allowed == key))
+        self.plugins_allowed() && self.allows("plugin.trust.key", Some(key))
     }
 
     /// Whether the repository at `url` (normalized) with the pinned key line `key` may be used,
     /// with the reason for the user. Checked again before every request.
-    pub fn check_repo(&self, origin: RepoOrigin, url: &str, key: &str) -> Result<(), String> {
+    pub fn check_repo(&self, origin: repo::RepoOrigin, url: &str, key: &str) -> Result<(), String> {
         if !self.plugins_allowed() {
             return Err(tr("The system policy does not allow plugins.").to_owned());
         }
-        if !self.repos.enabled {
+        if !self.may_ever("plugin.repo.use") {
             return Err(tr("The system policy does not allow plugin repositories.").to_owned());
         }
         match origin {
-            RepoOrigin::Official if !self.repos.official => {
+            repo::RepoOrigin::Official if !self.allows("plugin.repo.use", Some("official")) => {
                 Err(tr("The system policy switched off the official repository.").to_owned())
             }
-            RepoOrigin::Policy
+            repo::RepoOrigin::Policy
                 if !self
-                    .repos
                     .repos
                     .iter()
                     .any(|repo| repo.url == url && repo.key == key) =>
             {
                 Err(tr("The system policy no longer lists this repository.").to_owned())
             }
-            RepoOrigin::User if !self.repos.user_repos => {
+            repo::RepoOrigin::User if !self.may_ever("plugin.repo.add") => {
                 Err(tr("The system policy does not allow repositories of your own.").to_owned())
             }
-            RepoOrigin::User if !self.user_repo_key_allowed(key) => {
+            repo::RepoOrigin::User if !self.user_repo_key_allowed(key) => {
                 Err(tr("The system policy does not allow repositories with this key.").to_owned())
             }
             _ => Ok(()),
@@ -737,139 +542,123 @@ impl Policy {
     /// Whether the policy holds `setting` (the settings show it greyed out).
     pub fn locked(&self, setting: Locked) -> bool {
         match setting {
-            Locked::CheckUpdates => self.updates == Updates::Off,
-            Locked::Plugins => self.plugins == PluginAccess::Off,
-            Locked::Automatic => !self.automatic,
-            Locked::PluginRules => !self.plugin_rules,
+            Locked::CheckUpdates => !self.may_ever("updates.check"),
+            Locked::Plugins => !self.plugins_allowed(),
+            Locked::Automatic => !self.may_ever("rules.auto"),
+            Locked::PluginRules => {
+                !self.may_ever("rules.plugin") || !self.may_ever("rules.suggest")
+            }
             Locked::Repos => !self.repos_allowed(),
             Locked::OfficialRepo => !self.official_repo_allowed(),
             Locked::UserRepos => !self.user_repos_allowed(),
             Locked::TrustedSources => !self.trust_allowed(),
-            // SSH tunnels
-            Locked::Tunnels => !self.tunnels.any(),
-            // Input editor
-            Locked::EditorHistory => self.editor_history != HistoryMode::File,
-            // Evidence logs
-            Locked::Recording => !self.recording,
-            // Persistent sessions
-            Locked::PersistentSessions => !self.persistent_sessions,
-            // Clipboard history
-            Locked::ClipboardHistory => !self.clipboard_history,
-            // Shared ssh connections
-            Locked::ConnectionSharing => !self.connection_sharing,
+            Locked::Tunnels => !crate::tunnels::Kind::ALL
+                .iter()
+                .any(|kind| self.allows("tunnel.start", Some(kind.id()))),
+            Locked::EditorHistory => self.history_ceiling() != HistoryMode::File,
+            Locked::Recording => !self.allows("evidence.record", None),
+            Locked::PersistentSessions => !self.allows("session.persist", None),
+            Locked::ClipboardHistory => !self.allows("clipboard.history", None),
+            Locked::ConnectionSharing => !self.allows("ssh.share", None),
         }
     }
 
     /// What applies, as label and value (the Policy page, `patina --check-policy`).
     pub fn summary(&self) -> Vec<(String, String)> {
-        let allowed = |on: bool| {
-            if on {
-                tr("Allowed").to_owned()
+        let list = |items: &[String]| {
+            if items.is_empty() {
+                tr("None").to_owned()
             } else {
-                tr("Not allowed").to_owned()
+                items.join(", ")
             }
         };
-        let plugins = match &self.plugins {
-            PluginAccess::All => allowed(true),
-            PluginAccess::Off => allowed(false),
-            PluginAccess::Listed(list) if list.is_empty() => tr("None").to_owned(),
-            PluginAccess::Listed(list) => {
+        let mut rows = Vec::new();
+        let named = |patterns: &[RightPattern]| -> Vec<String> {
+            patterns.iter().map(ToString::to_string).collect()
+        };
+        rows.push((
+            tr("Rights denied").to_owned(),
+            list(&named(&self.rights.deny)),
+        ));
+        rows.push((
+            tr("Rights the user cannot change").to_owned(),
+            list(&named(&self.rights.lock)),
+        ));
+        for (pattern, level) in &self.rights.ceiling {
+            rows.push((
+                fill(
+                    tr("Most open level of {right}"),
+                    &[("right", pattern.as_str())],
+                ),
+                level.id().to_owned(),
+            ));
+        }
+        for (pattern, items) in &self.rights.only {
+            rows.push((
+                fill(tr("{right} only on"), &[("right", pattern.as_str())]),
+                list(items),
+            ));
+        }
+        for (pattern, items) in &self.rights.never {
+            rows.push((
+                fill(tr("{right} never on"), &[("right", pattern.as_str())]),
+                list(items),
+            ));
+        }
+        let plugins = match &self.listed {
+            None => tr("Any").to_owned(),
+            Some(list) if list.is_empty() => tr("None").to_owned(),
+            Some(list) => {
                 let names: Vec<String> = list.iter().map(AllowedPlugin::shown).collect();
                 fill(tr("Only these: {list}"), &[("list", &names.join(", "))])
             }
         };
-        let rights = if self.denied_rights.is_empty() {
-            tr("None").to_owned()
-        } else {
-            let labels: Vec<&str> = self
-                .denied_rights
-                .iter()
-                .map(|right| right.label())
-                .collect();
-            labels.join(", ")
-        };
-        let servers = match &self.servers {
-            None => tr("Any server you approve").to_owned(),
-            Some(list) if list.is_empty() => tr("None").to_owned(),
-            Some(list) => {
-                let names: Vec<String> = list.iter().map(Server::shown).collect();
-                names.join(", ")
-            }
-        };
-        let updates = match self.updates {
-            Updates::Auto => tr("Checked and installed by Patina"),
-            Updates::Notice => tr("Shown; your administrator installs them"),
-            Updates::Off => tr("Not checked"),
-        };
-        let mut rows = vec![
-            (tr("Plugins").to_owned(), plugins),
-            (tr("Plugin rights never granted").to_owned(), rights),
-            (tr("Servers plugins may reach").to_owned(), servers),
-            (
-                tr("Run rule commands without asking").to_owned(),
-                allowed(self.automatic_allowed()),
-            ),
-            (
-                tr("Rules suggested by plugins").to_owned(),
-                allowed(self.plugin_rules_allowed()),
-            ),
-            (tr("Updates").to_owned(), updates.to_owned()),
-        ];
-        rows.extend(self.repo_summary());
-        // SSH tunnels
-        rows.extend(self.tunnels.summary());
-        // Input editor
-        let history = match self.editor_history {
-            HistoryMode::File => tr("Allowed"),
-            HistoryMode::Memory => tr("Only for this session"),
-            HistoryMode::Off => tr("Off"),
-        };
-        rows.push((tr("Input history").to_owned(), history.to_owned()));
-        // Persistent sessions
-        rows.push((
-            tr("Persistent sessions").to_owned(),
-            allowed(self.persistent_sessions),
-        ));
-        // Shared ssh connections
-        rows.push((
-            tr("Shared ssh connections").to_owned(),
-            allowed(self.connection_sharing),
-        ));
-        // tmux integration
-        rows.push((tr("tmux integration").to_owned(), allowed(self.tmux)));
-        // Clipboard history
-        rows.push((
-            tr("Clipboard history").to_owned(),
-            allowed(self.clipboard_history),
-        ));
-        // AI assistant
-        rows.push((tr("AI assistant").to_owned(), allowed(self.ai.enabled)));
-        rows.push((
-            tr("AI agent mode").to_owned(),
-            allowed(self.ai_agent_allowed()),
-        ));
-        let forbidden = self.agent_forbidden();
-        if !forbidden.is_empty() {
-            let names: Vec<&str> = forbidden.iter().map(|r| r.label()).collect();
-            rows.push((tr("Forbidden agent rights").to_owned(), names.join(", ")));
+        rows.push((tr("Plugins that may be installed").to_owned(), plugins));
+        if self.plugin_store != crate::plugin::store::MAX_TOTAL {
+            rows.push((
+                tr("Plugin store size").to_owned(),
+                fill(
+                    tr("{mib} MiB"),
+                    &[("mib", &(self.plugin_store >> 20).to_string())],
+                ),
+            ));
         }
-        // Classification levels
-        rows.extend(self.ai_level_summary());
-        // Pane VPN
-        rows.extend(self.vpn.summary());
-        rows.extend(self.sharing.summary());
-        // Remote access
-        rows.extend(self.remote.summary());
-        rows.extend(self.remote_devices.summary());
-        // Team library
-        rows.extend(self.library.summary());
-        // Evidence logs
-        rows.push((tr("Evidence logs").to_owned(), allowed(self.recording)));
+        if !self.repos.is_empty() {
+            let names: Vec<&str> = self.repos.iter().map(|r| r.name.as_str()).collect();
+            rows.push((
+                tr("Repositories set by the administrator").to_owned(),
+                names.join(", "),
+            ));
+        }
+        rows.extend(self.ai_summary());
+        if !self.preset_relays.is_empty() {
+            let names: Vec<&str> = self.preset_relays.iter().map(|r| r.name.as_str()).collect();
+            rows.push((tr("Preset relays").to_owned(), names.join(", ")));
+        }
+        if self.max_guest_minutes != MAX_GUEST_MINUTES {
+            rows.push((
+                tr("Longest guest access").to_owned(),
+                if self.max_guest_minutes == 0 {
+                    tr("No guests").to_owned()
+                } else {
+                    fill(
+                        tr("{minutes} min"),
+                        &[("minutes", &self.max_guest_minutes.to_string())],
+                    )
+                },
+            ));
+        }
+        if self.require_security_key {
+            rows.push((
+                tr("Security key for paired devices").to_owned(),
+                tr("Required for every connection").to_owned(),
+            ));
+        }
         rows
     }
 
     /// The summary lines of the classification keys of `[ai]`: only those the policy sets.
-    fn ai_level_summary(&self) -> Vec<(String, String)> {
+    fn ai_summary(&self) -> Vec<(String, String)> {
         let held = |on: bool| {
             if on {
                 tr("Always on").to_owned()
@@ -878,17 +667,6 @@ impl Policy {
             }
         };
         let mut rows = Vec::new();
-        if let Some(list) = &self.ai.providers {
-            let shown = if list.is_empty() {
-                tr("None").to_owned()
-            } else {
-                list.iter()
-                    .map(Server::shown)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            };
-            rows.push((tr("AI providers").to_owned(), shown));
-        }
         if let Some(on) = self.ai.levels {
             rows.push((tr("AI classification levels").to_owned(), held(on)));
         }
@@ -904,83 +682,41 @@ impl Policy {
         }
         rows
     }
+}
 
-    /// The summary lines of `[plugin_repos]` and `[[plugin_repo]]`.
-    fn repo_summary(&self) -> Vec<(String, String)> {
-        let allowed = |on: bool| {
-            if on {
-                tr("Allowed").to_owned()
-            } else {
-                tr("Not allowed").to_owned()
-            }
-        };
-        let official = if self.official_repo_allowed() {
-            tr("Allowed")
-        } else {
-            tr("Off")
-        };
-        let own = match &self.repos.allowed_keys {
-            _ if !self.user_repos_allowed() => allowed(false),
-            None => allowed(true),
-            Some(keys) if keys.is_empty() => tr("None").to_owned(),
-            Some(keys) => {
-                let keys: Vec<String> = keys.iter().map(|key| repo::short_key(key)).collect();
-                fill(
-                    tr("Only with these keys: {list}"),
-                    &[("list", &keys.join(", "))],
-                )
-            }
-        };
-        let set = if self.repos.repos.is_empty() {
-            tr("None").to_owned()
-        } else {
-            let names: Vec<&str> = self
-                .repos
-                .repos
-                .iter()
-                .map(|repo| repo.name.as_str())
-                .collect();
-            names.join(", ")
-        };
-        vec![
-            (
-                tr("Plugin repositories").to_owned(),
-                allowed(self.repos_allowed()),
-            ),
-            (tr("Official repository").to_owned(), official.to_owned()),
-            (tr("Your own repositories").to_owned(), own),
-            (tr("Repositories set by the administrator").to_owned(), set),
-            (
-                tr("Trusted plugin sources").to_owned(),
-                self.trust_summary(),
-            ),
-        ]
+#[cfg(test)]
+impl Policy {
+    /// Tests: the policy of these lines of the `[rights]` table.
+    pub fn rules(lines: &str) -> Policy {
+        let parsed = parse(&format!("version = 3\n[rights]\n{lines}\n"));
+        assert_eq!(parsed.broken, None, "{lines}");
+        assert_eq!(parsed.problems, [], "{lines}");
+        parsed.policy
     }
 
-    /// The summary value of `trusted_sources`, `trusted_repos` and `trusted_keys`.
-    fn trust_summary(&self) -> String {
-        if !self.trust_allowed() {
-            return tr("Not allowed").to_owned();
-        }
-        let mut limits = Vec::new();
-        match &self.trust.repos {
-            None => {}
-            Some(urls) if urls.is_empty() => limits.push(tr("no repositories").to_owned()),
-            Some(urls) => limits.push(urls.join(", ")),
-        }
-        match &self.trust.keys {
-            None => {}
-            Some(keys) if keys.is_empty() => limits.push(tr("no signing keys").to_owned()),
-            Some(keys) => {
-                let keys: Vec<String> = keys.iter().map(|key| repo::short_key(key)).collect();
-                limits.push(keys.join(", "));
-            }
-        }
-        if limits.is_empty() {
-            tr("Allowed").to_owned()
-        } else {
-            fill(tr("Only these: {list}"), &[("list", &limits.join("; "))])
-        }
+    /// Tests: these rights (patterns) denied.
+    pub fn denying(patterns: &[&str]) -> Policy {
+        let list: Vec<String> = patterns.iter().map(|p| format!("\"{p}\"")).collect();
+        Policy::rules(&format!("deny = [{}]", list.join(", ")))
+    }
+
+    /// Tests: the engine's rights that these rights of API 3 to 5 map to, denied.
+    pub fn denying_plugin_rights(rights: &[Right]) -> Policy {
+        let ids: Vec<&str> = V2_PLUGIN_RIGHTS
+            .iter()
+            .filter(|(old, _)| rights.iter().any(|right| right.id() == *old))
+            .flat_map(|(_, new)| new.iter().copied())
+            .collect();
+        Policy::denying(&ids)
+    }
+
+    /// Tests: plugins may reach only these `host:port` servers.
+    pub fn net_only(servers: &[&str]) -> Policy {
+        let list: Vec<String> = servers
+            .iter()
+            .map(|s| format!("\"net.fetch={s}\""))
+            .collect();
+        Policy::rules(&format!("only = [{}]", list.join(", ")))
     }
 }
 
@@ -998,8 +734,8 @@ pub enum Problem {
     Invalid { line: usize, key: String },
     /// A setting given twice: it is as strict as possible.
     Twice { line: usize, key: String },
-    /// An entry of `allowed_servers` that is not a server: left out.
-    BadServer { line: usize, entry: String },
+    /// A rule that names no right Patina has (the rule stays: a module may add it).
+    NoRight { line: usize, entry: String },
     /// An `[[allowed_plugin]]` (starting at `line`) without a valid name or key: left out.
     BadPlugin { line: usize },
     /// A `[[plugin_repo]]` (starting at `line`) without a valid name, address or key, or with
@@ -1030,8 +766,8 @@ impl Problem {
                 tr("Line {line}: “{key}” is given twice; the strictest value applies."),
                 &[("line", &number(line)), ("key", key)],
             ),
-            Problem::BadServer { line, entry } => fill(
-                tr("Line {line}: “{entry}” is not a valid server (left out)."),
+            Problem::NoRight { line, entry } => fill(
+                tr("Line {line}: “{entry}” names no right of this Patina (kept, in case a module adds it)."),
                 &[("line", &number(line)), ("entry", entry)],
             ),
             Problem::BadPlugin { line } => fill(
@@ -1101,8 +837,10 @@ pub enum Unusable {
     NotUtf8,
     /// Another error while opening or reading it.
     Io(String),
-    /// The first line that is not understood.
+    /// The first line that is not understood, or holds a rule that is not one.
     Line(usize),
+    /// Not in the format of this Patina: `version = 3` is missing (a 2.x file).
+    OldFormat,
 }
 
 impl Unusable {
@@ -1117,6 +855,9 @@ impl Unusable {
                 tr("line {line} is not understood"),
                 &[("line", &line.to_string())],
             ),
+            Unusable::OldFormat => {
+                tr("it is not in the format of Patina 3 (“version = 3” is missing)").to_owned()
+            }
         }
     }
 
@@ -1128,6 +869,7 @@ impl Unusable {
             Unusable::NotUtf8 => "not UTF-8".to_owned(),
             Unusable::Io(_) => "read error".to_owned(),
             Unusable::Line(line) => format!("line {line} not understood"),
+            Unusable::OldFormat => "old format".to_owned(),
         }
     }
 }
@@ -1162,40 +904,18 @@ pub struct Parsed {
     /// `Policy::strictest()` when `broken` is set.
     pub policy: Policy,
     pub problems: Vec<Problem>,
-    /// The first line that is not understood: the whole file gives the strictest settings.
-    pub broken: Option<usize>,
+    /// Why the whole file gives the strictest settings.
+    pub broken: Option<Unusable>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Table {
     Top,
+    Rights,
     Plugins,
-    Rules,
-    Updates,
-    // SSH tunnels
-    Tunnels,
-    // Input editor
-    InputEditor,
-    // Evidence logs
-    Recording,
-    // Persistent sessions
-    Sessions,
-    // Shared ssh connections
-    Ssh,
-    // tmux integration
-    Tmux,
-    // Clipboard history
-    Clipboard,
-    // AI assistant
     Ai,
-    // Pane VPN
-    Vpn,
-    // Remote access
     Remote,
-    // Team library
-    Library,
     AllowedPlugin,
-    PluginRepos,
     PluginRepo,
     Unknown,
 }
@@ -1220,8 +940,12 @@ struct RepoDraft {
 }
 
 struct Reader {
+    rights: RightsPolicy,
     policy: Policy,
-    enabled: bool,
+    catalog: Catalog,
+    version: Option<i64>,
+    /// Anything but blank lines and `version` was there.
+    content: bool,
     /// An `[[allowed_plugin]]` header was seen: only listed plugins are allowed.
     listed: bool,
     allowed: Vec<AllowedPlugin>,
@@ -1239,79 +963,34 @@ fn shown(text: &str) -> String {
     crate::cleantext::one_line_max(text, 40)
 }
 
-/// Sets `into` to the distinct entries of `items` as `check` reads them; false (and `into`
-/// unchanged) when an entry is not one.
-fn distinct_list(
-    items: &[String],
-    check: fn(&str) -> Option<String>,
-    into: &mut Option<Vec<String>>,
-) -> bool {
-    let mut list: Vec<String> = Vec::new();
-    for item in items {
-        let Some(item) = check(item.trim()) else {
-            return false;
-        };
-        if !list.contains(&item) {
-            list.push(item);
-        }
-    }
-    *into = Some(list);
-    true
+/// Reads `pattern=rest` of a rule line: the pattern before the first `=`.
+fn split_rule(entry: &str) -> Option<(RightPattern, &str)> {
+    let (pattern, rest) = entry.split_once('=')?;
+    Some((RightPattern::parse(pattern.trim()).ok()?, rest.trim()))
 }
 
-/// A plugin repository address in its normal form.
-fn repo_url(text: &str) -> Option<String> {
-    repo::RepoUrl::parse(text)
-        .ok()
-        .map(|url| url.as_str().to_owned())
-}
-
-/// A signing key line.
-fn key_line(text: &str) -> Option<String> {
-    repo::key_ok(text).then(|| text.to_owned())
-}
-
-/// Reads `name`, `name:port`, `*.suffix` or `*.suffix:port` (case does not count).
-fn parse_server(text: &str) -> Option<Server> {
-    let text = text.trim().to_ascii_lowercase();
-    match text.strip_prefix("*.") {
-        Some(rest) => parse_host_entry(rest).map(|entry| Server::Below {
-            suffix: entry.name,
-            port: entry.port,
-        }),
-        None => parse_host_entry(&text).map(Server::Exact),
-    }
-}
-
-/// `address` or `address:port` with an IP address (IPv6 in brackets, as provider URLs write
-/// it; port 443 if none is given): an AI provider on an address, such as `127.0.0.1:11434`.
-fn parse_address(text: &str) -> Option<Server> {
-    let text = text.trim().to_ascii_lowercase();
-    let (host, port) = match text.strip_prefix('[') {
-        Some(rest) => {
-            let (inner, after) = rest.split_once(']')?;
-            inner.parse::<std::net::Ipv6Addr>().ok()?;
-            (format!("[{inner}]"), after)
-        }
+/// Adds `items` of the list `key` to `lists`, one list per pattern in order of first use.
+fn add_to(lists: &mut Vec<(RightPattern, Vec<String>)>, pattern: RightPattern, item: &str) {
+    let at = match lists.iter().position(|(p, _)| *p == pattern) {
+        Some(at) => at,
         None => {
-            let (host, after) = text.split_at(text.find(':').unwrap_or(text.len()));
-            host.parse::<std::net::Ipv4Addr>().ok()?;
-            (host.to_owned(), after)
+            lists.push((pattern, Vec::new()));
+            lists.len() - 1
         }
     };
-    let port = match port.strip_prefix(':') {
-        Some(digits) => digits.parse::<u16>().ok().filter(|port| *port > 0)?,
-        None if port.is_empty() => 443,
-        None => return None,
-    };
-    Some(Server::Exact(HostEntry { name: host, port }))
+    if !item.is_empty() && !lists[at].1.iter().any(|have| have == item) {
+        lists[at].1.push(item.to_owned());
+    }
 }
 
 impl Reader {
     fn new() -> Self {
         Self {
+            rights: RightsPolicy::default(),
             policy: Policy::unrestricted(),
-            enabled: true,
+            catalog: Catalog::builtin(),
+            version: None,
+            content: false,
             listed: false,
             allowed: Vec::new(),
             allowed_full: false,
@@ -1332,77 +1011,139 @@ impl Reader {
         }
     }
 
+    /// Notes a rule entry that names no right of the built-in catalogue.
+    fn check_known(&mut self, line: usize, pattern: &RightPattern) {
+        if !self
+            .catalog
+            .entries()
+            .any(|entry| pattern.matches(&entry.right))
+        {
+            self.problem(Problem::NoRight {
+                line,
+                entry: shown(pattern.as_str()),
+            });
+        }
+    }
+
     /// Makes the setting `key` of `table` as strict as possible; false for a key Patina does
     /// not know.
     fn strictest_setting(&mut self, table: Table, key: &str) -> bool {
         match (table, key) {
             (Table::Top, "version") => {}
-            (Table::Plugins, "enabled") => self.enabled = false,
-            (Table::Plugins, "deny_rights") => {
-                self.policy.denied_rights = Right::ALL.into_iter().collect();
-            }
-            (Table::Plugins, "allowed_servers") => self.policy.servers = Some(Vec::new()),
-            (Table::Plugins, "trusted_sources") => self.policy.trust.sources = false,
-            (Table::Plugins, "trusted_repos") => self.policy.trust.repos = Some(Vec::new()),
-            (Table::Plugins, "trusted_keys") => self.policy.trust.keys = Some(Vec::new()),
             (Table::Plugins, "store_mib") => self.policy.plugin_store = 0,
-            (Table::Rules, "allow_automatic") => self.policy.automatic = false,
-            (Table::Rules, "allow_plugin_rules") => self.policy.plugin_rules = false,
-            (Table::Updates, "mode") => self.policy.updates = Updates::Off,
-            (Table::PluginRepos, "enabled") => self.policy.repos.enabled = false,
-            (Table::PluginRepos, "official") => self.policy.repos.official = false,
-            (Table::PluginRepos, "user_repos") => self.policy.repos.user_repos = false,
-            (Table::PluginRepos, "allowed_keys") => {
-                self.policy.repos.allowed_keys = Some(Vec::new());
-            }
-            // SSH tunnels
-            (Table::Tunnels, key) => return self.policy.tunnels.make_strictest(key),
-            // Input editor
-            (Table::InputEditor, "history") => self.policy.editor_history = HistoryMode::Off,
-            // Evidence logs
-            (Table::Recording, "enabled") => self.policy.recording = false,
-            // Persistent sessions
-            (Table::Sessions, "persistent") => self.policy.persistent_sessions = false,
-            // Shared ssh connections
-            (Table::Ssh, "connection_sharing") => self.policy.connection_sharing = false,
-            // tmux integration
-            (Table::Tmux, "enabled") => self.policy.tmux = false,
-            // Clipboard history
-            (Table::Clipboard, "history") => self.policy.clipboard_history = false,
-            // AI assistant
-            (Table::Ai, "enabled") => self.policy.ai.enabled = false,
-            (Table::Ai, "agent") => self.policy.ai.agent = false,
             (Table::Ai, key) => return self.policy.ai.make_strictest(key),
-            // Pane VPN
-            (Table::Vpn, key) => return self.policy.vpn.make_strictest(key),
-            // Remote access
-            (Table::Remote, key) => {
-                return self.policy.sharing.make_strictest(key)
-                    || self.policy.remote_devices.make_strictest(key)
-                    || self.policy.remote.make_strictest(key)
-            }
-            // Team library
-            (Table::Library, key) => return self.policy.library.make_strictest(key),
+            (Table::Remote, "preset_relays") => self.policy.preset_relays = Vec::new(),
+            (Table::Remote, "max_guest_minutes") => self.policy.max_guest_minutes = 0,
+            (Table::Remote, "require_security_key") => self.policy.require_security_key = true,
             _ => return false,
         }
         true
     }
 
-    fn pair(&mut self, table: Table, line: usize, key: &str, value: Value) {
+    /// Reads a key of `[rights]`; false if it or its value is not a rule (the file is then
+    /// not usable: a rule that cannot be read cannot be left out, it might have been the one
+    /// that counts).
+    fn rights_pair(&mut self, line: usize, key: &str, value: Value) -> bool {
+        let Value::Array(items) = value else {
+            return false;
+        };
+        if items.len() > MAX_RULES {
+            return false;
+        }
+        match key {
+            "deny" | "lock" => {
+                let mut patterns = Vec::new();
+                for item in &items {
+                    let Ok(pattern) = RightPattern::parse(item.trim()) else {
+                        return false;
+                    };
+                    self.check_known(line, &pattern);
+                    if !patterns.contains(&pattern) {
+                        patterns.push(pattern);
+                    }
+                }
+                if key == "deny" {
+                    self.rights.deny = patterns;
+                } else {
+                    self.rights.lock = patterns;
+                }
+            }
+            "ceiling" => {
+                let mut ceilings: Vec<(RightPattern, Level)> = Vec::new();
+                for item in &items {
+                    let Some((pattern, level)) = split_rule(item) else {
+                        return false;
+                    };
+                    let Some(level) = Level::from_id(level) else {
+                        return false;
+                    };
+                    self.check_known(line, &pattern);
+                    match ceilings.iter_mut().find(|(p, _)| *p == pattern) {
+                        // The same pattern twice: the stricter level.
+                        Some((_, have)) => *have = (*have).max(level),
+                        None => ceilings.push((pattern, level)),
+                    }
+                }
+                self.rights.ceiling = ceilings;
+            }
+            "only" | "never" => {
+                let mut lists = Vec::new();
+                for item in &items {
+                    let Some((pattern, resource)) = split_rule(item) else {
+                        return false;
+                    };
+                    if !resource.is_empty() && !patina_rights::valid_resource_pattern(resource) {
+                        return false;
+                    }
+                    // A relay's fingerprint in the form the relay client asks with.
+                    let canonical;
+                    let resource = match RelayFingerprint::parse(resource) {
+                        Some(fp) if pattern.as_str() == "remote.relay.connect" => {
+                            canonical = fp.as_str().to_owned();
+                            canonical.as_str()
+                        }
+                        _ => resource,
+                    };
+                    self.check_known(line, &pattern);
+                    add_to(&mut lists, pattern, resource);
+                }
+                if lists.iter().any(|(_, list)| list.len() > MAX_RULES) {
+                    return false;
+                }
+                if key == "only" {
+                    self.rights.only = lists;
+                } else {
+                    self.rights.never = lists;
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Reads one pair; false: the file is not usable.
+    fn pair(&mut self, table: Table, line: usize, key: &str, value: Value) -> bool {
         match table {
             Table::AllowedPlugin => {
                 self.plugin_entry(key, value);
-                return;
+                return true;
             }
             Table::PluginRepo => {
                 self.repo_entry(key, value);
-                return;
+                return true;
             }
             // The section was reported once; its content is skipped.
-            Table::Unknown => return,
+            Table::Unknown => return true,
             _ => {}
         }
+        if table != Table::Top || key != "version" {
+            self.content = true;
+        }
         if !self.seen.insert((table, key.to_owned())) {
+            // A rule given twice cannot be merged safely.
+            if table == Table::Rights {
+                return false;
+            }
             let problem = if self.strictest_setting(table, key) {
                 Problem::Twice {
                     line,
@@ -1415,34 +1156,18 @@ impl Reader {
                 }
             };
             self.problem(problem);
-            return;
+            return true;
+        }
+        if table == Table::Rights {
+            return self.rights_pair(line, key, value);
         }
         let understood = match (table, key, value) {
             (Table::Top, "version", Value::Int(version)) => {
-                if version > 1 {
+                self.version = Some(version);
+                if version > VERSION {
                     self.problem(Problem::Newer { version });
                 }
                 version >= 1
-            }
-            (Table::Plugins, "enabled", Value::Bool(on)) => {
-                self.enabled = on;
-                true
-            }
-            (Table::Plugins, "deny_rights", Value::Array(ids)) => self.deny_rights(&ids),
-            (Table::Plugins, "allowed_servers", Value::Array(items)) => {
-                self.servers(line, &items);
-                true
-            }
-            (Table::Plugins, "trusted_sources", Value::Bool(on)) => {
-                self.policy.trust.sources = on;
-                true
-            }
-            // A bad entry leaves the whole list unset: then none may be trusted.
-            (Table::Plugins, "trusted_repos", Value::Array(urls)) => {
-                distinct_list(&urls, repo_url, &mut self.policy.trust.repos)
-            }
-            (Table::Plugins, "trusted_keys", Value::Array(keys)) => {
-                distinct_list(&keys, key_line, &mut self.policy.trust.keys)
             }
             // Only ever lowers the limit: more than the default is the default.
             (Table::Plugins, "store_mib", Value::Int(mib)) if mib >= 0 => {
@@ -1454,102 +1179,32 @@ impl Reader {
                     });
                 true
             }
-            (Table::Rules, "allow_automatic", Value::Bool(on)) => {
-                self.policy.automatic = on;
-                true
-            }
-            (Table::Rules, "allow_plugin_rules", Value::Bool(on)) => {
-                self.policy.plugin_rules = on;
-                true
-            }
-            (Table::Updates, "mode", Value::Str(mode)) => {
-                let updates = match mode.as_str() {
-                    "auto" => Some(Updates::Auto),
-                    "notice" => Some(Updates::Notice),
-                    "off" => Some(Updates::Off),
-                    _ => None,
-                };
-                if let Some(updates) = updates {
-                    self.policy.updates = updates;
+            (Table::Ai, key, value) => self.policy.ai.apply(key, value),
+            (Table::Remote, "preset_relays", Value::Array(items)) if items.len() <= MAX_PRESET => {
+                let parsed: Option<Vec<Relay>> = items.iter().map(|i| preset_relay(i)).collect();
+                match parsed {
+                    Some(list) => {
+                        self.policy.preset_relays = list;
+                        true
+                    }
+                    None => false,
                 }
-                updates.is_some()
             }
-            (Table::PluginRepos, "enabled", Value::Bool(on)) => {
-                self.policy.repos.enabled = on;
+            (Table::Remote, "max_guest_minutes", Value::Int(minutes)) if minutes >= 0 => {
+                self.policy.max_guest_minutes = (minutes as u64).min(MAX_GUEST_MINUTES);
                 true
             }
-            (Table::PluginRepos, "official", Value::Bool(on)) => {
-                self.policy.repos.official = on;
+            (Table::Remote, "require_security_key", Value::Bool(on)) => {
+                self.policy.require_security_key = on;
                 true
             }
-            (Table::PluginRepos, "user_repos", Value::Bool(on)) => {
-                self.policy.repos.user_repos = on;
-                true
-            }
-            // A bad entry leaves the list unset: then no key is allowed.
-            (Table::PluginRepos, "allowed_keys", Value::Array(keys)) => {
-                distinct_list(&keys, key_line, &mut self.policy.repos.allowed_keys)
-            }
-            // SSH tunnels
-            (Table::Tunnels, key, value) => self.policy.tunnels.apply(key, value),
-            // Input editor
-            (Table::InputEditor, "history", Value::Str(id)) => match HistoryMode::from_id(&id) {
-                Some(mode) => {
-                    self.policy.editor_history = mode;
-                    true
-                }
-                None => false,
-            },
-            // Evidence logs
-            (Table::Recording, "enabled", Value::Bool(on)) => {
-                self.policy.recording = on;
-                true
-            }
-            // Persistent sessions
-            (Table::Sessions, "persistent", Value::Bool(on)) => {
-                self.policy.persistent_sessions = on;
-                true
-            }
-            // Shared ssh connections
-            (Table::Ssh, "connection_sharing", Value::Bool(on)) => {
-                self.policy.connection_sharing = on;
-                true
-            }
-            // tmux integration
-            (Table::Tmux, "enabled", Value::Bool(on)) => {
-                self.policy.tmux = on;
-                true
-            }
-            // Clipboard history
-            (Table::Clipboard, "history", Value::Bool(on)) => {
-                self.policy.clipboard_history = on;
-                true
-            }
-            // AI assistant
-            (Table::Ai, "enabled", Value::Bool(on)) => {
-                self.policy.ai.enabled = on;
-                true
-            }
-            (Table::Ai, "agent", Value::Bool(on)) => {
-                self.policy.ai.agent = on;
-                true
-            }
-            // Classification levels
-            (Table::Ai, key, value) if key != "enabled" => self.policy.ai.apply(key, value),
-            // Pane VPN
-            (Table::Vpn, key, value) => self.policy.vpn.apply(key, value),
-            // Remote access
-            (Table::Remote, key, value) => {
-                // One table, three owners: the sharing's keys, the devices', the paths'.
-                self.policy.sharing.apply(key, value.clone())
-                    || self.policy.remote_devices.apply(key, value.clone())
-                    || self.policy.remote.apply(key, value)
-            }
-            // Team library
-            (Table::Library, key, value) => self.policy.library.apply(key, value),
             _ => false,
         };
         if !understood {
+            if table == Table::Top && key == "version" {
+                // A version that is no number, or older than this format.
+                self.version = Some(0);
+            }
             let problem = if self.strictest_setting(table, key) {
                 Problem::Invalid {
                     line,
@@ -1563,44 +1218,7 @@ impl Reader {
             };
             self.problem(problem);
         }
-    }
-
-    /// `deny_rights`; false if an id is not a right (then every right is denied).
-    fn deny_rights(&mut self, ids: &[String]) -> bool {
-        let mut denied = BTreeSet::new();
-        for id in ids {
-            match Right::from_id(id) {
-                Some(right) => {
-                    denied.insert(right);
-                }
-                None => return false,
-            }
-        }
-        self.policy.denied_rights = denied;
         true
-    }
-
-    fn servers(&mut self, line: usize, items: &[String]) {
-        let mut list = Vec::new();
-        let mut cut = false;
-        for item in items {
-            match parse_server(item) {
-                Some(server) if list.contains(&server) => {}
-                Some(server) if list.len() < MAX_SERVERS => list.push(server),
-                Some(_) => cut = true,
-                None => self.problem(Problem::BadServer {
-                    line,
-                    entry: shown(item),
-                }),
-            }
-        }
-        if cut {
-            self.problem(Problem::TooMany {
-                key: "allowed_servers",
-                count: MAX_SERVERS,
-            });
-        }
-        self.policy.servers = Some(list);
     }
 
     fn plugin_entry(&mut self, key: &str, value: Value) {
@@ -1652,11 +1270,11 @@ impl Reader {
         let Some(draft) = self.repo_draft.take() else {
             return;
         };
-        let taken = |url: &str| self.policy.repos.repos.iter().any(|repo| repo.url == url);
+        let taken = |url: &str| self.policy.repos.iter().any(|repo| repo.url == url);
         match (draft.bad, draft.name, draft.url, draft.key) {
             (false, Some(name), Some(url), Some(key)) if !taken(&url) => {
-                if self.policy.repos.repos.len() < MAX_POLICY_REPOS {
-                    self.policy.repos.repos.push(PolicyRepo { name, url, key });
+                if self.policy.repos.len() < MAX_POLICY_REPOS {
+                    self.policy.repos.push(PolicyRepo { name, url, key });
                 } else if !self.repos_full {
                     self.repos_full = true;
                     self.problem(Problem::TooMany {
@@ -1700,28 +1318,71 @@ impl Reader {
     fn finish(mut self) -> Parsed {
         self.finish_draft();
         self.close_problems();
-        self.policy.plugins = if !self.enabled {
-            PluginAccess::Off
-        } else if self.listed {
-            PluginAccess::Listed(self.allowed)
-        } else {
-            PluginAccess::All
-        };
+        // A file with rules or settings but not in this format: a 2.x file (its keys mean
+        // nothing here) must never loosen anything.
+        if self.content && self.version.is_none_or(|v| v < VERSION) {
+            return self.broken(Unusable::OldFormat);
+        }
+        self.add_preset_relays();
+        let mut policy = self.policy;
+        policy.listed = self.listed.then_some(self.allowed);
+        policy.engine = PolicyEngine::new(&self.rights);
+        policy.rights = self.rights;
         Parsed {
-            policy: self.policy,
+            policy,
             problems: self.problems,
             broken: None,
         }
     }
 
-    fn broken(mut self, line: usize) -> Parsed {
+    /// The relays the policy presets are always allowed where `only` limits the relays: their
+    /// hosts and fingerprints go into the list.
+    fn add_preset_relays(&mut self) {
+        let Some((_, list)) = self
+            .rights
+            .only
+            .iter_mut()
+            .find(|(pattern, _)| pattern.as_str() == "remote.relay.connect")
+        else {
+            return;
+        };
+        for relay in &self.policy.preset_relays {
+            for entry in [relay.host.clone(), relay.fingerprint.as_str().to_owned()] {
+                if !list.contains(&entry) {
+                    list.push(entry);
+                }
+            }
+        }
+    }
+
+    fn broken(mut self, why: Unusable) -> Parsed {
         self.close_problems();
         Parsed {
             policy: Policy::strictest(),
             problems: self.problems,
-            broken: Some(line),
+            broken: Some(why),
         }
     }
+}
+
+/// Reads `name=patina-relay://…` (the invitation line without a code).
+pub(crate) fn preset_relay(item: &str) -> Option<Relay> {
+    let (name, url) = item.split_once('=')?;
+    // An invitation line without its code (a placeholder of the right form stands in).
+    if url.contains("code=") {
+        return None;
+    }
+    let url = format!("{url}&code={}", "a".repeat(32));
+    let invite = crate::remote::paths::relays::parse_invite(&url)?;
+    let relay = Relay {
+        name: name.trim().to_owned(),
+        host: invite.host,
+        port: invite.port,
+        mode: invite.mode,
+        path: invite.path,
+        fingerprint: invite.fingerprint,
+    };
+    relay.valid().then_some(relay)
 }
 
 /// Reads a policy text (never fails; also the entry point of the fuzz target).
@@ -1736,37 +1397,16 @@ pub fn parse(text: &str) -> Parsed {
         let line = parse_line(lines[index]);
         index += 1;
         let (key, value) = match line {
-            None => return reader.broken(number),
+            None => return reader.broken(Unusable::Line(number)),
             Some(Line::Blank) => continue,
             Some(Line::Table(name)) => {
                 reader.finish_draft();
+                reader.content = true;
                 table = match name.as_str() {
+                    "rights" => Table::Rights,
                     "plugins" => Table::Plugins,
-                    "rules" => Table::Rules,
-                    "updates" => Table::Updates,
-                    "plugin_repos" => Table::PluginRepos,
-                    // SSH tunnels
-                    "tunnels" => Table::Tunnels,
-                    // Input editor
-                    "input_editor" => Table::InputEditor,
-                    // Evidence logs
-                    "recording" => Table::Recording,
-                    // Persistent sessions
-                    "sessions" => Table::Sessions,
-                    // Shared ssh connections
-                    "ssh" => Table::Ssh,
-                    // tmux integration
-                    "tmux" => Table::Tmux,
-                    // Clipboard history
-                    "clipboard" => Table::Clipboard,
-                    // AI assistant
                     "ai" => Table::Ai,
-                    // Pane VPN
-                    "vpn" => Table::Vpn,
-                    // Remote access
                     "remote" => Table::Remote,
-                    // Team library
-                    "library" => Table::Library,
                     _ => Table::Unknown,
                 };
                 if table == Table::Unknown {
@@ -1779,6 +1419,7 @@ pub fn parse(text: &str) -> Parsed {
             }
             Some(Line::TableArray(name)) => {
                 reader.finish_draft();
+                reader.content = true;
                 if name == "allowed_plugin" {
                     table = Table::AllowedPlugin;
                     reader.listed = true;
@@ -1814,10 +1455,12 @@ pub fn parse(text: &str) -> Parsed {
                     index += used;
                     (key, Value::Array(items))
                 }
-                Err(_) => return reader.broken(number),
+                Err(_) => return reader.broken(Unusable::Line(number)),
             },
         };
-        reader.pair(table, number, &key, value);
+        if !reader.pair(table, number, &key, value) {
+            return reader.broken(Unusable::Line(number));
+        }
     }
     reader.finish()
 }
@@ -2001,9 +1644,9 @@ pub(crate) fn load(source: &Source<'_>) -> Loaded {
     };
     let parsed = parse(&text);
     match parsed.broken {
-        Some(line) => Loaded {
+        Some(why) => Loaded {
             policy: Policy::strictest(),
-            status: Status::Strictest(Unusable::Line(line)),
+            status: Status::Strictest(why),
         },
         None => Loaded {
             policy: parsed.policy,
@@ -2054,8 +1697,7 @@ pub enum SessionsVerdict {
     /// The file is there but cannot be used now (a broken line, unreadable, too large, not
     /// UTF-8): no new shells, but nothing says the running ones must end.
     Unusable,
-    /// A policy in effect that forbids them (`[sessions] persistent = false`, or an invalid
-    /// value of that key).
+    /// A policy in effect that forbids them (`deny session.persist`).
     Forbidden,
 }
 
@@ -2063,7 +1705,7 @@ pub enum SessionsVerdict {
 pub(crate) fn sessions_verdict(loaded: &Loaded) -> SessionsVerdict {
     match loaded.status {
         Status::Strictest(_) => SessionsVerdict::Unusable,
-        _ if loaded.policy.persistent_sessions => SessionsVerdict::Allowed,
+        _ if loaded.policy.allows("session.persist", None) => SessionsVerdict::Allowed,
         _ => SessionsVerdict::Forbidden,
     }
 }
@@ -2232,10 +1874,10 @@ fn check_draft(file: &Path) -> (String, i32) {
         }
     };
     let parsed = parse(&text);
-    let status = match parsed.broken {
-        Some(line) => fill(
+    let status = match &parsed.broken {
+        Some(why) => fill(
             tr("strictest settings: {reason}"),
-            &[("reason", &Unusable::Line(line).reason())],
+            &[("reason", &why.reason())],
         ),
         None => tr("in effect").to_owned(),
     };
@@ -2265,6 +1907,14 @@ pub fn set_policy_for_test(policy: Policy) {
     });
 }
 
+/// Tests: [`set_policy_for_test`] with the policy of this text (a `[rights]` file).
+#[cfg(test)]
+pub fn set_text_for_test(text: &str) {
+    let parsed = parse(text);
+    assert_eq!(parsed.broken, None, "{text}");
+    set_policy_for_test(parsed.policy);
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
@@ -2279,8 +1929,16 @@ mod tests {
         parsed.policy
     }
 
-    fn host(id: &str) -> HostEntry {
-        parse_host_entry(id).unwrap()
+    /// A 3.0 file with the given lines under `[rights]`.
+    fn rules(lines: &str) -> Policy {
+        policy_of(&format!("version = 3\n[rights]\n{lines}\n"))
+    }
+
+    /// The reason a text is not usable.
+    fn broken(text: &str) -> Unusable {
+        let parsed = parse(text);
+        assert_eq!(parsed.policy, Policy::strictest(), "{text}");
+        parsed.broken.unwrap_or_else(|| panic!("usable: {text}"))
     }
 
     #[test]
@@ -2298,6 +1956,7 @@ mod tests {
         for line in text.lines() {
             if line.starts_with("```") {
                 in_block = !in_block && line == "```toml";
+                table.clear();
                 continue;
             }
             let line = line.trim_start_matches('#').trim();
@@ -2326,7 +1985,7 @@ mod tests {
 
     #[test]
     fn the_plugin_store_limit_is_only_ever_lowered() {
-        let limit = |text: &str| parse(text).policy.plugin_store_limit();
+        let limit = |text: &str| policy_of(&format!("version = 3\n{text}")).plugin_store_limit();
         assert_eq!(limit(""), crate::plugin::store::MAX_TOTAL);
         assert_eq!(limit("[plugins]\nstore_mib = 4\n"), 4 << 20);
         assert_eq!(limit("[plugins]\nstore_mib = 0\n"), 0);
@@ -2339,513 +1998,207 @@ mod tests {
 
     #[test]
     fn an_empty_file_restricts_nothing() {
-        for text in ["", "\n\n# only a comment\n", "\u{feff}version = 1\n"] {
+        for text in [
+            "",
+            "\n\n# only a comment\n",
+            "\u{feff}version = 3\n",
+            "version = 1\n",
+        ] {
             let parsed = parse(text);
             assert_eq!(parsed.problems, [], "{text:?}");
+            assert_eq!(parsed.broken, None, "{text:?}");
             assert_eq!(parsed.policy, Policy::unrestricted(), "{text:?}");
         }
     }
 
     #[test]
-    fn every_setting_reads_its_values() {
+    fn a_file_of_the_old_format_is_never_used() {
+        // 2.x files have no `version = 3`: their keys mean nothing now, so the file must not
+        // loosen (or silently drop) anything.
+        for text in [
+            "[plugins]\nenabled = false\n",
+            "version = 1\n[updates]\nmode = \"off\"\n",
+            "version = 2\n[rights]\ndeny = [\"tunnel.*\"]\n",
+            "version = \"three\"\n[rights]\ndeny = [\"tunnel.*\"]\n",
+            "[rights]\ndeny = [\"tunnel.*\"]\n",
+        ] {
+            assert_eq!(broken(text), Unusable::OldFormat, "{text:?}");
+        }
+        assert_eq!(
+            parse("version = 3\n[rights]\ndeny = [\"tunnel.*\"]\n").broken,
+            None
+        );
+    }
+
+    #[test]
+    fn every_rule_key_reads_its_values() {
         let text = format!(
-            "version = 1\n[plugins]\nenabled = true\ndeny_rights = [\"screen.read\", \"network\"]\n\
-             allowed_servers = [\n  \"API.Example.com\",\n  \"*.corp.example:8443\", # team\n]\n\
-             [rules]\nallow_automatic = false\nallow_plugin_rules = false\n[updates]\nmode = \"notice\"\n\
+            "version = 3\n[rights]\ndeny = [\"tunnel.*\", \"updates.install\"]\n\
+             lock = [\"ai.chat\"]\nceiling = [\"clipboard.history=ask\", \"rules.auto=deny\"]\n\
+             only = [\n  \"net.fetch=API.Example.com:443\",\n  \"net.fetch=*.corp.example:8443\", # team\n]\n\
+             never = [\"plugin.repo.use=official\"]\n\
+             [plugins]\nstore_mib = 2\n\
              [[allowed_plugin]]\nkey = \"{KEY_A}\"\n\n[[allowed_plugin]]\nname = \"jira-status\"\nkey = \"{KEY_B}\"\n"
         );
         let parsed = parse(&text);
         assert_eq!(parsed.problems, []);
+        let policy = parsed.policy;
+        assert!(!policy.allows("tunnel.start", None));
+        assert!(!policy.allows("updates.install", None));
+        assert!(policy.allows("updates.check", None));
+        assert_eq!(policy.rights().lock.len(), 1);
         assert_eq!(
-            parsed.policy,
-            Policy {
-                plugins: PluginAccess::Listed(vec![
-                    AllowedPlugin {
-                        name: None,
-                        key: Some(KEY_A.to_owned()),
-                    },
-                    AllowedPlugin {
-                        name: Some("jira-status".to_owned()),
-                        key: Some(KEY_B.to_owned()),
-                    },
-                ]),
-                denied_rights: [Right::ScreenRead, Right::Network].into_iter().collect(),
-                servers: Some(vec![
-                    Server::Exact(host("api.example.com")),
-                    Server::Below {
-                        suffix: "corp.example".to_owned(),
-                        port: 8443,
-                    },
-                ]),
-                automatic: false,
-                plugin_rules: false,
-                plugin_store: crate::plugin::store::MAX_TOTAL,
-                updates: Updates::Notice,
-                repos: RepoPolicy::unrestricted(),
-                trust: TrustPolicy::unrestricted(),
-                tunnels: TunnelRules::unrestricted(),
-                editor_history: HistoryMode::File,
-                recording: true,
-                persistent_sessions: true,
-                connection_sharing: true,
-                tmux: true,
-                clipboard_history: true,
-                ai: AiPolicy::unrestricted(),
-                vpn: VpnRules::unrestricted(),
-                remote: RemoteRules::unrestricted(),
-                sharing: crate::remote::share::policy::SharePolicy::unrestricted(),
-                remote_devices: DeviceRules::unrestricted(),
-                library: LibraryRules::unrestricted(),
-            }
+            policy.only_list("net.fetch"),
+            Some(vec![
+                "API.Example.com:443".to_owned(),
+                "*.corp.example:8443".to_owned()
+            ])
         );
-        assert!(!parsed.policy.right_allowed(Right::Network));
-        assert!(parsed.policy.right_allowed(Right::Palette));
-        assert!(!parsed.policy.automatic_allowed());
-        assert!(!parsed.policy.plugin_rules_allowed());
+        assert!(policy.allows("net.fetch", Some("api.example.com:443")));
+        assert!(policy.allows("net.fetch", Some("x.corp.example:8443")));
+        assert!(!policy.allows("net.fetch", Some("api.example.com:8443")));
+        assert!(!policy.allows("plugin.repo.use", Some("official")));
+        assert_eq!(policy.plugin_store_limit(), 2 << 20);
+        assert_eq!(
+            policy.listed,
+            Some(vec![
+                AllowedPlugin {
+                    name: None,
+                    key: Some(KEY_A.to_owned()),
+                },
+                AllowedPlugin {
+                    name: Some("jira-status".to_owned()),
+                    key: Some(KEY_B.to_owned()),
+                },
+            ])
+        );
     }
 
     #[test]
-    fn the_input_editor_block_limits_the_history() {
-        let open = Policy::unrestricted();
-        assert!(!open.locked(Locked::EditorHistory));
-        for wanted in HistoryMode::ALL {
-            assert_eq!(open.editor_history(wanted), wanted);
-        }
-        assert!(open
-            .summary()
-            .contains(&("Input history".to_owned(), "Allowed".to_owned())));
-        let memory = parse("[input_editor]\nhistory = \"memory\"\n");
-        assert_eq!(memory.problems, []);
-        let memory = memory.policy;
-        assert!(memory.locked(Locked::EditorHistory));
-        assert_eq!(
-            memory.editor_history(HistoryMode::File),
-            HistoryMode::Memory
-        );
-        assert_eq!(
-            memory.editor_history(HistoryMode::Memory),
-            HistoryMode::Memory
-        );
-        assert_eq!(memory.editor_history(HistoryMode::Off), HistoryMode::Off);
-        assert!(memory.summary().contains(&(
-            "Input history".to_owned(),
-            "Only for this session".to_owned()
-        )));
-        let off = policy_of("[input_editor]\nhistory = \"OFF\"\n");
-        assert_eq!(off.editor_history(HistoryMode::File), HistoryMode::Off);
-        assert!(off
-            .summary()
-            .contains(&("Input history".to_owned(), "Off".to_owned())));
-        // A value Patina does not understand, or the key twice: the strictest.
+    fn a_rule_that_cannot_be_read_makes_the_whole_file_strictest() {
         for text in [
-            "[input_editor]\nhistory = \"disk\"\n",
-            "[input_editor]\nhistory = true\n",
-            "[input_editor]\nhistory = \"file\"\nhistory = \"file\"\n",
+            "version = 3\n[rights]\ndeny = \"tunnel.*\"\n",
+            "version = 3\n[rights]\ndeny = [\"Tunnel Start\"]\n",
+            "version = 3\n[rights]\nceiling = [\"tunnel.start\"]\n",
+            "version = 3\n[rights]\nceiling = [\"tunnel.start=sometimes\"]\n",
+            "version = 3\n[rights]\nonly = [\"net.fetch\"]\n",
+            "version = 3\n[rights]\nonly = [\"net.fetch=a.*.example\"]\n",
+            "version = 3\n[rights]\ncolour = [\"x\"]\n",
+            "version = 3\n[rights]\ndeny = [\"tunnel.*\"]\ndeny = [\"vpn.*\"]\n",
         ] {
-            let parsed = parse(text);
-            assert_eq!(parsed.policy.editor_history, HistoryMode::Off, "{text}");
-            assert_eq!(parsed.problems.len(), 1, "{text}");
+            assert!(matches!(broken(text), Unusable::Line(_)), "{text:?}");
         }
-        let unknown = parse("[input_editor]\nenabled = false\n");
-        assert_eq!(unknown.policy, Policy::unrestricted());
+    }
+
+    #[test]
+    fn rules_have_a_limit() {
+        let many = |n: usize| {
+            let items: Vec<String> = (0..n).map(|i| format!("\"a.b{i}\"")).collect();
+            format!("version = 3\n[rights]\ndeny = [{}]\n", items.join(", "))
+        };
+        assert_eq!(parse(&many(MAX_RULES)).broken, None);
+        assert!(matches!(broken(&many(MAX_RULES + 1)), Unusable::Line(_)));
+    }
+
+    #[test]
+    fn a_rule_naming_no_right_is_kept_and_reported() {
+        let parsed = parse("version = 3\n[rights]\ndeny = [\"nothing.here\"]\n");
+        assert_eq!(parsed.broken, None);
         assert_eq!(
-            unknown.problems,
-            [Problem::Unknown {
-                line: 2,
-                key: "enabled".into()
+            parsed.problems,
+            [Problem::NoRight {
+                line: 3,
+                entry: "nothing.here".to_owned()
             }]
         );
-        assert_eq!(Policy::strictest().editor_history, HistoryMode::Off);
+        assert_eq!(parsed.policy.rights().deny.len(), 1);
     }
 
     #[test]
-    fn invalid_values_make_that_setting_strictest() {
-        let open = Policy::unrestricted;
-        let all_denied: BTreeSet<Right> = Right::ALL.into_iter().collect();
-        let cases: [(&str, &str, Policy); 9] = [
-            (
-                "[plugins]\nenabled = \"no\"\n",
-                "enabled",
-                Policy {
-                    plugins: PluginAccess::Off,
-                    ..open()
-                },
-            ),
-            (
-                "[plugins]\ndeny_rights = [\"screen.read\", \"screen-read\"]\n",
-                "deny_rights",
-                Policy {
-                    denied_rights: all_denied.clone(),
-                    ..open()
-                },
-            ),
-            (
-                "[plugins]\ndeny_rights = \"network\"\n",
-                "deny_rights",
-                Policy {
-                    denied_rights: all_denied.clone(),
-                    ..open()
-                },
-            ),
-            (
-                "[plugins]\nallowed_servers = \"a.example\"\n",
-                "allowed_servers",
-                Policy {
-                    servers: Some(Vec::new()),
-                    ..open()
-                },
-            ),
-            (
-                "[rules]\nallow_automatic = 1\n",
-                "allow_automatic",
-                Policy {
-                    automatic: false,
-                    ..open()
-                },
-            ),
-            (
-                "[plugins]\nstore_mib = -1\n",
-                "store_mib",
-                Policy {
-                    plugin_store: 0,
-                    ..open()
-                },
-            ),
-            (
-                "[rules]\nallow_plugin_rules = \"yes\"\n",
-                "allow_plugin_rules",
-                Policy {
-                    plugin_rules: false,
-                    ..open()
-                },
-            ),
-            (
-                "[updates]\nmode = \"sometimes\"\n",
-                "mode",
-                Policy {
-                    updates: Updates::Off,
-                    ..open()
-                },
-            ),
-            ("\nversion = \"1\"\n", "version", open()),
-        ];
-        for (text, key, expected) in cases {
-            let parsed = parse(text);
-            assert_eq!(parsed.broken, None, "{text}");
-            assert_eq!(parsed.policy, expected, "{text}");
-            assert_eq!(
-                parsed.problems,
-                [Problem::Invalid {
-                    line: 2,
-                    key: key.to_owned(),
-                }],
-                "{text}"
-            );
-        }
+    fn an_empty_only_list_allows_nothing_and_two_rules_for_one_right_both_hold() {
+        let policy = rules("only = [\"net.fetch=\"]");
+        assert!(!policy.may_ever("net.fetch"));
+        assert!(!policy.allows("net.fetch", Some("a.example:443")));
+        let policy =
+            rules("only = [\"net.fetch=a.example:443\"]\nnever = [\"net.fetch=a.example:443\"]");
+        assert!(!policy.allows("net.fetch", Some("a.example:443")));
     }
 
     #[test]
-    fn the_rights_of_the_rule_engine_can_be_denied() {
-        let parsed = parse("[plugins]\ndeny_rights = [\"rule.events\", \"rule.suggest\"]\n");
-        assert_eq!(parsed.problems, []);
+    fn a_newer_version_is_read_as_far_as_it_is_understood() {
+        let parsed = parse("version = 4\n[rights]\ndeny = [\"tunnel.*\"]\n[future]\nx = 1\n");
+        assert_eq!(parsed.broken, None);
         assert_eq!(
-            parsed.policy.denied_rights,
-            BTreeSet::from([Right::RuleEvents, Right::RuleSuggest])
+            parsed.problems,
+            [
+                Problem::Newer { version: 4 },
+                Problem::Unknown {
+                    line: 4,
+                    key: "[future]".to_owned()
+                }
+            ]
         );
-        assert!(!parsed.policy.right_allowed(Right::RuleEvents));
-        assert!(!parsed.policy.right_allowed(Right::RuleSuggest));
-        assert!(parsed.policy.right_allowed(Right::Palette));
+        assert!(!parsed.policy.allows("tunnel.start", None));
     }
 
     #[test]
-    fn a_line_not_understood_breaks_the_file() {
-        for (text, line) in [
-            ("[plugins]\nenabled = true\nthis is not toml\n", 3),
-            ("[plugins.extra]\n", 1),
-            ("[plugins]\ndeny_rights = [\"network\"\n[rules]\n", 2),
-            ("version = 1\nmode = notice\n", 2),
+    fn the_settings_that_are_not_rights_read_their_values() {
+        let relay = "work=patina-relay://relay.example:7443?fp=";
+        let text = format!(
+            "version = 3\n[remote]\nmax_guest_minutes = 30\nrequire_security_key = false\n\
+             preset_relays = [\"{relay}{fp}\"]\n",
+            fp = "ab".repeat(32).as_str()
+        );
+        let parsed = parse(&text);
+        // Whatever the invitation form is, a file that reads must not be a broken one.
+        assert_eq!(parsed.broken, None, "{:?}", parsed.problems);
+        assert_eq!(parsed.policy.max_guest_minutes, 30);
+        assert!(!parsed.policy.require_security_key);
+        for text in [
+            "version = 3\n[remote]\nmax_guest_minutes = \"soon\"\n",
+            "version = 3\n[remote]\nmax_guest_minutes = -1\n",
         ] {
             let parsed = parse(text);
-            assert_eq!(parsed.broken, Some(line), "{text}");
-            assert_eq!(parsed.policy, Policy::strictest(), "{text}");
+            assert_eq!(parsed.broken, None);
+            assert_eq!(parsed.policy.max_guest_minutes, 0, "{text:?}");
+            assert!(matches!(parsed.problems[0], Problem::Invalid { .. }));
         }
+        let parsed = parse("version = 3\n[remote]\nrequire_security_key = 1\n");
+        assert!(parsed.policy.require_security_key);
+        let parsed = parse("version = 3\n[remote]\nmax_guest_minutes = 1\nmax_guest_minutes = 9\n");
+        assert_eq!(parsed.policy.max_guest_minutes, 0);
+        assert!(matches!(parsed.problems[0], Problem::Twice { .. }));
     }
 
     #[test]
-    fn unknown_keys_and_sections_are_reported_and_ignored() {
-        let parsed = parse(
-            "colour = \"red\"\n[plugins]\nenabled = true\nsandbox = true\n[future]\nanything = 1\n\
-             [[allowed_host]]\nname = \"x\"\n[rules]\nallow_automatic = true\n",
-        );
+    fn unknown_tables_and_keys_are_reported_and_ignored() {
+        let parsed = parse("version = 3\n[tunnels]\nenabled = false\n[plugins]\ncolour = 1\n");
+        assert_eq!(parsed.broken, None);
         assert_eq!(parsed.policy, Policy::unrestricted());
         assert_eq!(
             parsed.problems,
             [
                 Problem::Unknown {
-                    line: 1,
-                    key: "colour".to_owned()
-                },
-                Problem::Unknown {
-                    line: 4,
-                    key: "sandbox".to_owned()
+                    line: 2,
+                    key: "[tunnels]".to_owned()
                 },
                 Problem::Unknown {
                     line: 5,
-                    key: "[future]".to_owned()
-                },
-                Problem::Unknown {
-                    line: 7,
-                    key: "[[allowed_host]]".to_owned()
-                },
+                    key: "colour".to_owned()
+                }
             ]
         );
-        assert_eq!(
-            parsed.problems[1].text(),
-            "Line 4: unknown setting “sandbox” (ignored)."
-        );
     }
 
     #[test]
-    fn a_newer_version_is_reported_and_the_rest_applies() {
-        let parsed = parse("version = 2\n[rules]\nallow_automatic = false\n");
-        assert_eq!(parsed.problems, [Problem::Newer { version: 2 }]);
-        assert!(!parsed.policy.automatic);
+    fn a_policy_of_rules_survives_a_copy_and_compares_by_its_rules() {
+        let a = rules("deny = [\"tunnel.*\"]");
+        let b = rules("deny = [\"tunnel.*\"]");
+        assert_eq!(a, b);
+        assert_eq!(a.clone(), a);
+        assert_ne!(a, Policy::unrestricted());
+        assert_ne!(a, rules("deny = [\"vpn.*\"]"));
     }
-
-    #[test]
-    fn a_key_given_twice_is_strictest() {
-        let parsed = parse("[updates]\nmode = \"auto\"\nmode = \"auto\"\n");
-        assert_eq!(parsed.policy.updates, Updates::Off);
-        assert_eq!(
-            parsed.problems,
-            [Problem::Twice {
-                line: 3,
-                key: "mode".to_owned()
-            }]
-        );
-        // Also across two headers of the same table.
-        let parsed = parse("[plugins]\nenabled = true\n[rules]\n[plugins]\nenabled = true\n");
-        assert_eq!(parsed.policy.plugins, PluginAccess::Off);
-    }
-
-    #[test]
-    fn servers_match_exactly_by_port_and_below_a_suffix() {
-        let policy = policy_of(
-            "[plugins]\nallowed_servers = [\"a.example\", \"b.example:8443\", \"*.corp.example\", \"API.Example.com\"]\n",
-        );
-        let allowed = |host: &str, port: u16| policy.network_target_allowed(host, port);
-        assert!(allowed("a.example", 443));
-        assert!(!allowed("a.example", 8443));
-        assert!(allowed("b.example", 8443));
-        assert!(!allowed("b.example", 443));
-        assert!(allowed("x.corp.example", 443));
-        assert!(allowed("y.x.corp.example", 443));
-        assert!(!allowed("corp.example", 443));
-        assert!(!allowed("xcorp.example", 443));
-        assert!(!allowed("x.corp.example", 8443));
-        assert!(allowed("api.example.com", 443));
-        assert!(!allowed("other.example", 443));
-        assert!(policy.host_allowed(&host("a.example")));
-
-        let parsed = parse(
-            "[plugins]\nallowed_servers = [\"10.0.0.1\", \"*\", \"*.\", \"*.*.x\", \"a..b\", \"user@x\", \"x:0\", \"x:08443\", \"ok.example\"]\n",
-        );
-        assert_eq!(
-            parsed.policy.servers,
-            Some(vec![Server::Exact(host("ok.example"))])
-        );
-        assert_eq!(parsed.problems.len(), 8);
-        assert!(matches!(
-            &parsed.problems[0],
-            Problem::BadServer { line: 2, entry } if entry == "10.0.0.1"
-        ));
-
-        let none = policy_of("[plugins]\nallowed_servers = []\n");
-        assert!(!none.network_target_allowed("a.example", 443));
-        let any = policy_of("[plugins]\nenabled = true\n");
-        assert!(any.network_target_allowed("a.example", 443));
-        let no_network = policy_of("[plugins]\ndeny_rights = [\"network\"]\n");
-        assert!(!no_network.host_allowed(&host("a.example")));
-    }
-
-    #[test]
-    fn plugin_allow_list_by_key_name_or_both() {
-        let by_key = policy_of(&format!("[[allowed_plugin]]\nkey = \" {KEY_A} \"\n"));
-        assert!(by_key.plugin_allowed("demo", Some(KEY_A)));
-        assert!(by_key.plugin_allowed("other", Some(KEY_A)));
-        assert!(!by_key.plugin_allowed("demo", Some(KEY_B)));
-        assert!(!by_key.plugin_allowed("demo", None));
-
-        let by_name = policy_of("[[allowed_plugin]]\nname = \"demo\"\n");
-        assert!(by_name.plugin_allowed("demo", None));
-        assert!(by_name.plugin_allowed("demo", Some(KEY_B)));
-        assert!(!by_name.plugin_allowed("other", None));
-
-        let both = policy_of(&format!(
-            "[[allowed_plugin]]\nname = \"demo\"\nkey = \"{KEY_A}\"\n"
-        ));
-        assert!(both.plugin_allowed("demo", Some(KEY_A)));
-        assert!(!both.plugin_allowed("demo", Some(KEY_B)));
-        assert!(!both.plugin_allowed("demo", None));
-        assert!(!both.plugin_allowed("other", Some(KEY_A)));
-        assert!(both.check_plugin("demo", Some(KEY_A)).is_ok());
-        assert_eq!(
-            both.check_plugin("demo", None),
-            Err(
-                "The system policy does not allow this plugin (its name or signing key is not listed)."
-                    .to_owned()
-            )
-        );
-
-        // Entries that are not valid are left out; the list still counts (nothing allowed).
-        for text in [
-            "[[allowed_plugin]]\nname = \"Bad Name\"\n",
-            "[[allowed_plugin]]\nkey = \"not a key\"\n",
-            "[[allowed_plugin]]\n",
-            "[[allowed_plugin]]\nname = \"demo\"\ncolour = \"red\"\n",
-            "[[allowed_plugin]]\nname = \"demo\"\nname = \"demo\"\n",
-        ] {
-            let parsed = parse(text);
-            assert_eq!(
-                parsed.policy.plugins,
-                PluginAccess::Listed(Vec::new()),
-                "{text}"
-            );
-            assert_eq!(parsed.problems, [Problem::BadPlugin { line: 1 }], "{text}");
-            assert!(!parsed.policy.plugin_allowed("demo", None), "{text}");
-        }
-
-        // `enabled = false` wins over the list, wherever it stands.
-        let off = policy_of("[[allowed_plugin]]\nname = \"demo\"\n[plugins]\nenabled = false\n");
-        assert_eq!(off.plugins, PluginAccess::Off);
-        assert!(!off.plugin_allowed("demo", None));
-        assert!(!off.plugins_allowed());
-        assert_eq!(
-            off.check_plugin("demo", None),
-            Err("The system policy does not allow plugins.".to_owned())
-        );
-    }
-
-    #[test]
-    fn limits_cut_lists_and_problems() {
-        let servers: Vec<String> = (0..200).map(|i| format!("\"s{i}.example\"")).collect();
-        let parsed = parse(&format!(
-            "[plugins]\nallowed_servers = [{}]\n",
-            servers.join(", ")
-        ));
-        assert_eq!(
-            parsed.policy.servers.as_ref().map(Vec::len),
-            Some(MAX_SERVERS)
-        );
-        assert_eq!(
-            parsed.problems,
-            [Problem::TooMany {
-                key: "allowed_servers",
-                count: MAX_SERVERS
-            }]
-        );
-
-        let entries: String = (0..70)
-            .map(|i| format!("[[allowed_plugin]]\nname = \"p{i}\"\n"))
-            .collect();
-        let parsed = parse(&entries);
-        let PluginAccess::Listed(list) = &parsed.policy.plugins else {
-            panic!("a list: {:?}", parsed.policy.plugins);
-        };
-        assert_eq!(list.len(), MAX_ALLOWED_PLUGINS);
-        assert_eq!(parsed.problems.len(), 1);
-
-        let unknown: String = (0..100).map(|i| format!("unknown{i} = 1\n")).collect();
-        let parsed = parse(&unknown);
-        assert_eq!(parsed.problems.len(), MAX_PROBLEMS + 1);
-        assert_eq!(parsed.problems[MAX_PROBLEMS], Problem::More { count: 80 });
-        assert_eq!(parsed.problems[MAX_PROBLEMS].text(), "and 80 more");
-
-        // Keys from the file are shown on one short line without hidden characters.
-        let long = "k".repeat(100);
-        let parsed = parse(&format!(
-            "\"a\u{202e}b\" = 1\n\"tab\there\" = 1\n\"new\\nline\" = 1\n{long} = 1\n"
-        ));
-        assert_eq!(parsed.problems.len(), 4);
-        for problem in &parsed.problems {
-            let text = problem.text();
-            assert_eq!(text.lines().count(), 1, "{text:?}");
-            assert!(!text.chars().any(crate::cleantext::is_hidden), "{text:?}");
-            assert!(text.chars().count() < 120, "{text:?}");
-        }
-    }
-
-    /// Whether `policy` allows each of a fixed set of things.
-    fn probes(policy: &Policy) -> Vec<bool> {
-        let mut out = Vec::new();
-        for name in ["demo", "x"] {
-            for key in [Some(KEY_A), Some(KEY_B), None] {
-                out.push(policy.plugin_allowed(name, key));
-            }
-        }
-        out.extend(
-            Right::ALL
-                .into_iter()
-                .map(|right| policy.right_allowed(right)),
-        );
-        for (host, port) in [
-            ("a.example", 443),
-            ("b.a.example", 443),
-            ("a.example", 8443),
-        ] {
-            out.push(policy.network_target_allowed(host, port));
-        }
-        out.extend([
-            policy.plugins_allowed(),
-            policy.automatic_allowed(),
-            policy.plugin_rules_allowed(),
-            policy.update_checks_allowed(),
-            !policy.updater_notice_only(),
-            policy.clipboard_history_allowed(),
-        ]);
-        out
-    }
-
-    #[test]
-    fn strictest_is_at_least_as_strict_as_any_policy() {
-        let strict = probes(&Policy::strictest());
-        assert!(strict.iter().all(|allowed| !allowed));
-        for text in [
-            "",
-            "[plugins]\nenabled = false\n",
-            "[plugins]\nallowed_servers = []\ndeny_rights = [\"network\"]\n",
-            "[updates]\nmode = \"off\"\n",
-            "[[allowed_plugin]]\nname = \"demo\"\n",
-        ] {
-            let policy = parse(text).policy;
-            for (strict, other) in strict.iter().zip(probes(&policy)) {
-                assert!(!strict || other, "{text}");
-            }
-        }
-    }
-
-    #[test]
-    fn locked_follows_the_settings() {
-        let open = Policy::unrestricted();
-        for setting in [
-            Locked::CheckUpdates,
-            Locked::Plugins,
-            Locked::Automatic,
-            Locked::PluginRules,
-        ] {
-            assert!(!open.locked(setting));
-            assert!(Policy::strictest().locked(setting));
-        }
-        let notice = policy_of("[updates]\nmode = \"notice\"\n");
-        assert!(notice.update_checks_allowed() && notice.updater_notice_only());
-        assert!(!notice.locked(Locked::CheckUpdates));
-        let off = policy_of("[updates]\nmode = \"off\"\n");
-        assert!(!off.update_checks_allowed() && off.updater_notice_only());
-        assert!(off.locked(Locked::CheckUpdates));
-        assert!(open.update_checks_allowed() && !open.updater_notice_only());
-    }
-
-    // ---- The file and its trust check ----
 
     fn euid() -> u32 {
         // SAFETY: `geteuid` has no preconditions, touches no memory of ours and cannot fail.
@@ -2879,14 +2232,14 @@ mod tests {
 
     #[test]
     fn a_trusted_file_is_in_effect() {
-        let tmp = tree(b"[rules]\nallow_automatic = false\nnew = 1\n");
+        let tmp = tree(b"version = 3\n[rights]\ndeny = [\"rules.auto\"]\n[ai]\nnew = 1\n");
         let loaded = load(&Source::at(&tmp.0, euid()));
-        assert!(!loaded.policy.automatic);
+        assert!(!loaded.policy.allows("rules.auto", None));
         assert_eq!(
             loaded.status,
             Status::Active {
                 problems: vec![Problem::Unknown {
-                    line: 3,
+                    line: 5,
                     key: "new".to_owned()
                 }]
             }
@@ -2907,7 +2260,7 @@ mod tests {
     #[test]
     fn files_and_folders_others_can_change_are_ignored() {
         for mode in [0o664, 0o666, 0o646] {
-            let tmp = tree(b"[plugins]\nenabled = false\n");
+            let tmp = tree(b"version = 3\n[rights]\ndeny = [\"plugin.*\"]\n");
             set_mode(&file_of(&tmp), mode);
             let loaded = load(&Source::at(&tmp.0, euid()));
             assert_eq!(loaded.status, Status::Ignored(Untrusted::Writable));
@@ -2930,14 +2283,14 @@ mod tests {
 
     #[test]
     fn links_are_ignored() {
-        let tmp = tree(b"[plugins]\nenabled = false\n");
+        let tmp = tree(b"version = 3\n[rights]\ndeny = [\"plugin.*\"]\n");
         let file = file_of(&tmp);
         let real = tmp.0.join("real.toml");
         fs::rename(&file, &real).unwrap();
         std::os::unix::fs::symlink(&real, &file).unwrap();
         assert_eq!(status_at(&tmp.0), Status::Ignored(Untrusted::Link));
 
-        let tmp = tree(b"[plugins]\nenabled = false\n");
+        let tmp = tree(b"version = 3\n[rights]\ndeny = [\"plugin.*\"]\n");
         let patina = tmp.0.join("etc").join("patina");
         let real = tmp.0.join("etc").join("real");
         fs::rename(&patina, &real).unwrap();
@@ -2999,21 +2352,21 @@ mod tests {
         };
         assert_eq!(verdict(b""), SessionsVerdict::Allowed);
         assert_eq!(
-            verdict(b"[updates]\nmode = \"off\"\n"),
+            verdict(b"version = 3\n[rights]\ndeny = [\"updates.*\"]\n"),
             SessionsVerdict::Allowed
         );
         assert_eq!(
-            verdict(b"[sessions]\npersistent = false\n"),
+            verdict(b"version = 3\n[rights]\ndeny = [\"session.persist\"]\n"),
             SessionsVerdict::Forbidden
         );
         assert_eq!(
-            verdict(b"[sessions]\npersistent = 1\n"),
+            verdict(b"version = 3\n[rights]\nonly = [\"session.persist=\"]\n"),
             SessionsVerdict::Forbidden
         );
         // A typo elsewhere, or a file that cannot be read now: no new shells, but the running
         // ones are not ended for it.
         assert_eq!(
-            verdict(b"[updates]\nmode = \"off\"\nwhat?\n"),
+            verdict(b"version = 3\n[rights]\ndeny = [\"updates.*\"]\nwhat?\n"),
             SessionsVerdict::Unusable
         );
         assert_eq!(verdict(b"version = 1\n\xff\n"), SessionsVerdict::Unusable);
@@ -3033,8 +2386,16 @@ mod tests {
             assert_eq!(loaded.status, Status::Strictest(expected));
             assert_eq!(loaded.policy, Policy::strictest());
         };
+        check(b"version = 3\n[rights]\nwhat?\n", Unusable::Line(3));
+        // A 2.x file: its keys mean nothing now, so it must not loosen anything.
+        check(b"[plugins]\nenabled = false\n", Unusable::OldFormat);
         check(
-            b"[rules]\nallow_automatic = true\nwhat?\n",
+            b"version = 1\n[tunnels]\nenabled = false\n",
+            Unusable::OldFormat,
+        );
+        // A rule that is no rule: not left out, the file is not used.
+        check(
+            b"version = 3\n[rights]\ndeny = [\"Tunnel Start\"]\n",
             Unusable::Line(3),
         );
         check(b"version = 1\n\xff\n", Unusable::NotUtf8);
@@ -3061,421 +2422,18 @@ mod tests {
     }
 
     #[test]
-    fn the_summary_names_what_applies() {
-        let open = Policy::unrestricted().summary();
-        assert_eq!(
-            open[..6],
-            [
-                ("Plugins".to_owned(), "Allowed".to_owned()),
-                ("Plugin rights never granted".to_owned(), "None".to_owned()),
-                (
-                    "Servers plugins may reach".to_owned(),
-                    "Any server you approve".to_owned()
-                ),
-                (
-                    "Run rule commands without asking".to_owned(),
-                    "Allowed".to_owned()
-                ),
-                (
-                    "Rules suggested by plugins".to_owned(),
-                    "Allowed".to_owned()
-                ),
-                (
-                    "Updates".to_owned(),
-                    "Checked and installed by Patina".to_owned()
-                ),
-            ]
-        );
-        // The rows of the SSH tunnels come after those of the plugin repositories.
-        for row in [
-            ("SSH tunnels".to_owned(), "Allowed".to_owned()),
-            (
-                "Tunnel listen addresses".to_owned(),
-                "Any address".to_owned(),
-            ),
-        ] {
-            assert!(open[6..].contains(&row), "{row:?}");
-        }
-        let policy = policy_of(&format!(
-            "[plugins]\ndeny_rights = [\"network\"]\nallowed_servers = [\"a.example:8443\", \"*.corp.example\"]\n\
-             [updates]\nmode = \"notice\"\n[[allowed_plugin]]\nname = \"demo\"\n[[allowed_plugin]]\nname = \"x\"\nkey = \"{KEY_A}\"\n"
-        ));
-        let values: Vec<String> = policy
-            .summary()
-            .into_iter()
-            .map(|(_, value)| value)
-            .collect();
-        assert_eq!(values[0], "Only these: demo, x (key …u70pmE91)");
-        assert_eq!(values[1], "Network access");
-        assert_eq!(values[2], "a.example:8443, *.corp.example");
-        assert_eq!(values[5], "Shown; your administrator installs them");
-        let values: Vec<String> = Policy::strictest()
-            .summary()
-            .into_iter()
-            .map(|(_, value)| value)
-            .collect();
-        assert_eq!(values[0], "Not allowed");
-        assert_eq!(values[2], "None");
-        assert_eq!(values[5], "Not checked");
-    }
-
-    // ---- Trusted plugin sources ----
-
-    #[test]
-    fn trusted_sources_are_open_by_default_and_can_be_limited_or_forbidden() {
-        let open = Policy::unrestricted();
-        assert!(open.trust_allowed() && !open.locked(Locked::TrustedSources));
-        assert!(open.repo_trust_allowed("https://x.example/") && open.key_trust_allowed(KEY_A));
-        let limited = policy_of(&format!(
-            "[plugins]\ntrusted_repos = [\"https://Plugins.Example.com/patina\"]\ntrusted_keys = [\" {KEY_A} \"]\n"
-        ));
-        assert!(limited.repo_trust_allowed("https://plugins.example.com/patina/"));
-        assert!(!limited.repo_trust_allowed("https://x.example/"));
-        assert!(limited.key_trust_allowed(KEY_A) && !limited.key_trust_allowed(KEY_B));
-        let row = |policy: &Policy| {
-            policy
-                .summary()
-                .into_iter()
-                .find(|(label, _)| label == "Trusted plugin sources")
-                .map(|(_, value)| value)
-                .unwrap()
-        };
-        assert_eq!(row(&open), "Allowed");
-        assert_eq!(
-            row(&limited),
-            "Only these: https://plugins.example.com/patina/; …u70pmE91"
-        );
-        let off = policy_of("[plugins]\ntrusted_sources = false\n");
-        assert!(!off.trust_allowed() && off.locked(Locked::TrustedSources));
-        assert!(!off.repo_trust_allowed("https://x.example/") && !off.key_trust_allowed(KEY_A));
-        assert_eq!(row(&off), "Not allowed");
-        // Plugins off: nothing is trusted either.
-        let no_plugins = policy_of("[plugins]\nenabled = false\n");
-        assert!(!no_plugins.trust_allowed());
-        // A value that is not understood makes the setting strictest.
-        for (text, check) in [
-            ("[plugins]\ntrusted_sources = \"yes\"\n", "trusted_sources"),
-            (
-                "[plugins]\ntrusted_repos = [\"http://a.example/\"]\n",
-                "trusted_repos",
-            ),
-            ("[plugins]\ntrusted_keys = [\"RWQ\"]\n", "trusted_keys"),
-        ] {
-            let parsed = parse(text);
-            assert_eq!(
-                parsed.problems,
-                [Problem::Invalid {
-                    line: 2,
-                    key: check.into()
-                }]
-            );
-            let trust = &parsed.policy.trust;
-            assert!(
-                !trust.sources || trust.repos == Some(Vec::new()) || trust.keys == Some(Vec::new()),
-                "{text}"
-            );
-        }
-        assert!(!Policy::strictest().trust_allowed());
-    }
-
-    // ---- Plugin repositories ----
-
-    const REPO_KEY: &str = "RWRkA0pqWKUD4hkGAuf8KcUeRlD/dLcItPYUhpc8XAjCQ5dXlivoXBOx";
-
-    #[test]
-    fn plugin_repositories_read_their_settings() {
-        let open = Policy::unrestricted();
-        assert!(open.repos_allowed() && open.official_repo_allowed() && open.user_repos_allowed());
-        assert!(open.user_repo_key_allowed(KEY_A));
-        let text = format!(
-            "[plugin_repos]\nenabled = true\nofficial = false\nuser_repos = true\n\
-             allowed_keys = [\"{KEY_A}\", \" {KEY_A} \"]\n\
-             [[plugin_repo]]\nname = \"Company plugins\"\nurl = \"https://Plugins.Example.com/patina\"\nkey = \"{KEY_B}\"\n\
-             [[plugin_repo]]\nname = \"Second\"\nurl = \"https://b.example/\"\nkey = \"{REPO_KEY}\"\n"
-        );
-        let parsed = parse(&text);
-        assert_eq!(parsed.problems, []);
-        let repos = &parsed.policy.repos;
-        assert_eq!(
-            *repos,
-            RepoPolicy {
-                enabled: true,
-                official: false,
-                user_repos: true,
-                allowed_keys: Some(vec![KEY_A.to_owned()]),
-                repos: vec![
-                    PolicyRepo {
-                        name: "Company plugins".into(),
-                        url: "https://plugins.example.com/patina/".into(),
-                        key: KEY_B.into(),
-                    },
-                    PolicyRepo {
-                        name: "Second".into(),
-                        url: "https://b.example/".into(),
-                        key: REPO_KEY.into(),
-                    },
-                ],
-            }
-        );
-        let policy = &parsed.policy;
-        assert!(policy.repos_allowed() && !policy.official_repo_allowed());
-        assert!(policy.user_repo_key_allowed(KEY_A) && !policy.user_repo_key_allowed(KEY_B));
-        let url = "https://plugins.example.com/patina/";
-        assert_eq!(policy.check_repo(RepoOrigin::Policy, url, KEY_B), Ok(()));
-        assert!(policy.check_repo(RepoOrigin::Policy, url, KEY_A).is_err());
-        assert!(policy
-            .check_repo(RepoOrigin::Policy, "https://x.example/", KEY_B)
-            .is_err());
-        assert!(policy
-            .check_repo(RepoOrigin::Official, repo::OFFICIAL_URL, REPO_KEY)
-            .is_err());
-        assert_eq!(
-            policy.check_repo(RepoOrigin::User, "https://u.example/", KEY_A),
-            Ok(())
-        );
-        let refused = policy
-            .check_repo(RepoOrigin::User, "https://u.example/", KEY_B)
-            .unwrap_err();
-        assert_eq!(
-            refused,
-            "The system policy does not allow repositories with this key."
-        );
-        assert!(policy.locked(Locked::OfficialRepo));
-        assert!(!policy.locked(Locked::Repos) && !policy.locked(Locked::UserRepos));
-        // Plugins off: no repositories either, whatever [plugin_repos] says.
-        let off = policy_of("[plugins]\nenabled = false\n[plugin_repos]\nenabled = true\n");
-        assert!(!off.repos_allowed() && !off.official_repo_allowed() && !off.user_repos_allowed());
-        assert!(off.locked(Locked::Repos) && off.locked(Locked::UserRepos));
-        assert_eq!(
-            off.check_repo(RepoOrigin::Official, repo::OFFICIAL_URL, REPO_KEY),
-            Err("The system policy does not allow plugins.".to_owned())
-        );
-        let no_repos = policy_of("[plugin_repos]\nenabled = false\n");
-        assert!(no_repos.plugins_allowed() && !no_repos.repos_allowed());
-        assert_eq!(
-            no_repos.check_repo(RepoOrigin::User, "https://u.example/", KEY_A),
-            Err("The system policy does not allow plugin repositories.".to_owned())
-        );
-        let no_own = policy_of("[plugin_repos]\nuser_repos = false\n");
-        assert!(no_own.official_repo_allowed() && !no_own.user_repos_allowed());
-        assert!(no_own
-            .check_repo(RepoOrigin::User, "https://u.example/", KEY_A)
-            .is_err());
-        for setting in [Locked::Repos, Locked::OfficialRepo, Locked::UserRepos] {
-            assert!(!open.locked(setting));
-            assert!(Policy::strictest().locked(setting));
-        }
-        let strict = Policy::strictest();
-        assert!(!strict.repos_allowed() && !strict.user_repo_key_allowed(KEY_A));
-    }
-
-    #[test]
-    fn invalid_repository_values_make_that_setting_strictest() {
-        for (text, key, expected) in [
-            (
-                "[plugin_repos]\nenabled = \"no\"\n",
-                "enabled",
-                RepoPolicy {
-                    enabled: false,
-                    ..RepoPolicy::unrestricted()
-                },
-            ),
-            (
-                "[plugin_repos]\nofficial = 0\n",
-                "official",
-                RepoPolicy {
-                    official: false,
-                    ..RepoPolicy::unrestricted()
-                },
-            ),
-            (
-                "[plugin_repos]\nuser_repos = \"yes\"\n",
-                "user_repos",
-                RepoPolicy {
-                    user_repos: false,
-                    ..RepoPolicy::unrestricted()
-                },
-            ),
-            (
-                "[plugin_repos]\nallowed_keys = [\"RWQ\"]\n",
-                "allowed_keys",
-                RepoPolicy {
-                    allowed_keys: Some(Vec::new()),
-                    ..RepoPolicy::unrestricted()
-                },
-            ),
-            (
-                "[plugin_repos]\nallowed_keys = \"RWQ\"\n",
-                "allowed_keys",
-                RepoPolicy {
-                    allowed_keys: Some(Vec::new()),
-                    ..RepoPolicy::unrestricted()
-                },
-            ),
-        ] {
-            let parsed = parse(text);
-            assert_eq!(parsed.policy.repos, expected, "{text}");
-            assert_eq!(
-                parsed.problems,
-                [Problem::Invalid {
-                    line: 2,
-                    key: key.into()
-                }],
-                "{text}"
-            );
-        }
-        let twice = parse("[plugin_repos]\nofficial = true\nofficial = true\n");
-        assert!(!twice.policy.repos.official);
-        assert_eq!(
-            twice.problems,
-            [Problem::Twice {
-                line: 3,
-                key: "official".into()
-            }]
-        );
-        let unknown = parse("[plugin_repos]\ncolour = 1\n");
-        assert_eq!(unknown.policy, Policy::unrestricted());
-        assert_eq!(
-            unknown.problems,
-            [Problem::Unknown {
-                line: 2,
-                key: "colour".into()
-            }]
-        );
-    }
-
-    #[test]
-    fn broken_repository_entries_are_left_out() {
-        let good = |name: &str, url: &str| {
-            format!("[[plugin_repo]]\nname = \"{name}\"\nurl = \"{url}\"\nkey = \"{KEY_A}\"\n")
-        };
-        let text = [
-            good("Good", "https://good.example/"),
-            "[[plugin_repo]]\nname = \"No key\"\nurl = \"https://a.example/\"\n".to_owned(),
-            good("Plain HTTP", "http://a.example/"),
-            good("An IP", "https://10.0.0.1/"),
-            good("", "https://b.example/"),
-            good("Same address", "https://good.example"),
-            "[[plugin_repo]]\nname = \"Bad key\"\nurl = \"https://c.example/\"\nkey = \"RWQ\"\n"
-                .to_owned(),
-            format!(
-                "[[plugin_repo]]\nname = \"Twice\"\nname = \"Twice\"\nurl = \"https://d.example/\"\nkey = \"{KEY_A}\"\n"
-            ),
-            format!(
-                "[[plugin_repo]]\nname = \"Extra\"\nurl = \"https://e.example/\"\nkey = \"{KEY_A}\"\nmirror = \"x\"\n"
-            ),
-        ]
-        .concat();
-        let parsed = parse(&text);
-        assert_eq!(parsed.policy.repos.repos.len(), 1);
-        assert_eq!(parsed.policy.repos.repos[0].name, "Good");
-        assert_eq!(parsed.problems.len(), 8, "{:?}", parsed.problems);
-        assert!(parsed
-            .problems
-            .iter()
-            .all(|problem| matches!(problem, Problem::BadRepo { .. })));
-        assert_eq!(parsed.problems[0], Problem::BadRepo { line: 5 });
-        assert_eq!(
-            Problem::BadRepo { line: 5 }.text(),
-            "Line 5: plugin repository without a valid name, address or key, or given twice (left out)."
-        );
-        // At most MAX_POLICY_REPOS.
-        let many: String = (0..MAX_POLICY_REPOS + 4)
-            .map(|n| good("R", &format!("https://r{n}.example/")))
-            .collect();
-        let parsed = parse(&many);
-        assert_eq!(parsed.policy.repos.repos.len(), MAX_POLICY_REPOS);
-        assert_eq!(
-            parsed.problems,
-            [Problem::TooMany {
-                key: "plugin_repo",
-                count: MAX_POLICY_REPOS
-            }]
-        );
-        // A repository entry does not leak into the tables after it.
-        let after = parse(&format!(
-            "{}[plugin_repos]\nofficial = false\n",
-            good("Good", "https://good.example/")
-        ));
-        assert_eq!(after.problems, []);
-        assert!(!after.policy.repos.official && after.policy.repos.repos.len() == 1);
-    }
-
-    #[test]
-    fn the_summary_names_the_repository_settings() {
-        let labels = [
-            "Plugin repositories",
-            "Official repository",
-            "Your own repositories",
-            "Repositories set by the administrator",
-        ];
-        let lines = |policy: &Policy| -> Vec<(String, String)> {
-            policy
-                .summary()
-                .into_iter()
-                .filter(|(label, _)| labels.contains(&label.as_str()))
-                .collect()
-        };
-        let pair = |label: &str, value: &str| (label.to_owned(), value.to_owned());
-        assert_eq!(
-            lines(&Policy::unrestricted()),
-            [
-                pair("Plugin repositories", "Allowed"),
-                pair("Official repository", "Allowed"),
-                pair("Your own repositories", "Allowed"),
-                pair("Repositories set by the administrator", "None"),
-            ]
-        );
-        assert_eq!(
-            lines(&Policy::strictest()),
-            [
-                pair("Plugin repositories", "Not allowed"),
-                pair("Official repository", "Off"),
-                pair("Your own repositories", "Not allowed"),
-                pair("Repositories set by the administrator", "None"),
-            ]
-        );
-        let policy = policy_of(&format!(
-            "[plugin_repos]\nofficial = false\nallowed_keys = [\"{KEY_A}\", \"{KEY_B}\"]\n\
-             [[plugin_repo]]\nname = \"Company plugins\"\nurl = \"https://c.example/\"\nkey = \"{KEY_B}\"\n\
-             [[plugin_repo]]\nname = \"Lab\"\nurl = \"https://lab.example/\"\nkey = \"{KEY_B}\"\n"
-        ));
-        assert_eq!(
-            lines(&policy),
-            [
-                pair("Plugin repositories", "Allowed"),
-                pair("Official repository", "Off"),
-                pair(
-                    "Your own repositories",
-                    "Only with these keys: …u70pmE91, …8B5EByTK"
-                ),
-                pair(
-                    "Repositories set by the administrator",
-                    "Company plugins, Lab"
-                ),
-            ]
-        );
-        let none = policy_of("[plugin_repos]\nallowed_keys = []\n");
-        assert_eq!(lines(&none)[2], pair("Your own repositories", "None"));
-        let report = report_details(&policy, &[]);
-        assert!(report.contains("  Official repository: Off\n"), "{report}");
-    }
-    #[test]
     fn the_check_reports_what_applies_and_the_problems() {
-        let tmp = tree(b"[rules]\nallow_automatic = false\n");
+        let tmp = tree(b"version = 3\n[rights]\ndeny = [\"rules.auto\"]\n");
         let (report, code) = check_report(&Source::at(&tmp.0, euid()));
         assert_eq!(code, 0, "{report}");
         assert!(report.contains("Status: in effect\n"), "{report}");
-        assert!(
-            report.contains("  Run rule commands without asking: Not allowed\n"),
-            "{report}"
-        );
+        assert!(report.contains("  Rights denied: rules.auto\n"), "{report}");
 
-        let tmp = tree(b"[rules]\nallow_automatic = 0\n");
+        let tmp = tree(b"version = 3\n[remote]\nmax_guest_minutes = \"soon\"\n");
         let (report, code) = check_report(&Source::at(&tmp.0, euid()));
         assert_eq!(code, 1);
         assert!(
-            report.contains("Problems:\n  Line 2: invalid value for “allow_automatic”"),
+            report.contains("Problems:\n  Line 3: invalid value for “max_guest_minutes”"),
             "{report}"
         );
 
@@ -3495,7 +2453,10 @@ mod tests {
             report.contains("ignored: users other than root"),
             "{report}"
         );
-        assert!(!report.contains("Plugins:"), "nothing applies: {report}");
+        assert!(
+            !report.contains("Rights denied"),
+            "nothing applies: {report}"
+        );
 
         fs::remove_file(file_of(&tmp)).unwrap();
         let (report, code) = check_report(&Source::at(&tmp.0, euid()));
@@ -3511,13 +2472,17 @@ mod tests {
         let tmp = TempDir::new();
         let file = tmp.0.join("draft.toml");
         // Group-writable: a draft is checked all the same (its owner does not count here).
-        fs::write(&file, "[updates]\nmode = \"off\"\n").unwrap();
+        fs::write(&file, "version = 3\n[rights]\ndeny = [\"updates.*\"]\n").unwrap();
         set_mode(&file, 0o664);
         let (report, code) = check_draft(&file);
         assert_eq!(code, 0, "{report}");
-        assert!(report.contains("  Updates: Not checked\n"), "{report}");
-        fs::write(&file, "[updates]\nmode = \"never\"\n").unwrap();
+        assert!(report.contains("  Rights denied: updates.*\n"), "{report}");
+        fs::write(&file, "version = 3\n[rights]\ndeny = [\"updates\\*\"]\n").unwrap();
         assert_eq!(check_draft(&file).1, 1);
+        fs::write(&file, "[updates]\nmode = \"off\"\n").unwrap();
+        let (report, code) = check_draft(&file);
+        assert_eq!(code, 1);
+        assert!(report.contains("version = 3"), "{report}");
         assert_eq!(check_draft(&tmp.0.join("missing.toml")).1, 2);
     }
 
@@ -3548,14 +2513,15 @@ mod tests {
                 line: 5,
                 key: "enabled".into(),
             },
-            Problem::BadServer {
+            Problem::NoRight {
                 line: 6,
-                entry: "http://x".into(),
+                entry: "x.y".into(),
             },
             Problem::BadPlugin { line: 7 },
+            Problem::BadRepo { line: 8 },
             Problem::TooMany {
-                key: "allowed_servers",
-                count: MAX_SERVERS,
+                key: "allowed_plugin",
+                count: MAX_ALLOWED_PLUGINS,
             },
             Problem::Newer { version: 9 },
             Problem::More { count: 2 },
@@ -3569,9 +2535,10 @@ mod tests {
                 "Line 3: unknown setting “colour” (ignored).",
                 "Line 4: invalid value for “mode”; the strictest value applies.",
                 "Line 5: “enabled” is given twice; the strictest value applies.",
-                "Line 6: “http://x” is not a valid server (left out).",
+                "Line 6: “x.y” names no right of this Patina (kept, in case a module adds it).",
                 "Line 7: plugin entry without a valid name or key (left out).",
-                "More than 128 entries in “allowed_servers”; the rest is left out.",
+                "Line 8: plugin repository without a valid name, address or key, or given twice (left out).",
+                "More than 64 entries in “allowed_plugin”; the rest is left out.",
                 "The policy was written for a newer Patina (version 9); settings it does not know are ignored.",
                 "and 2 more",
             ]
@@ -3647,30 +2614,6 @@ mod tests {
     }
 
     #[test]
-    fn allowed_plugins_and_servers_are_shown_as_written() {
-        let only_key = AllowedPlugin {
-            name: None,
-            key: Some(KEY_A.into()),
-        };
-        assert_eq!(only_key.shown(), "key …u70pmE91");
-        let neither = AllowedPlugin {
-            name: None,
-            key: None,
-        };
-        assert_eq!(neither.shown(), "");
-        let policy =
-            policy_of("[plugins]\nallowed_servers = [\"api.example\", \"*.corp.example:8443\"]\n");
-        let shown: Vec<String> = policy
-            .servers
-            .as_ref()
-            .expect("a list")
-            .iter()
-            .map(Server::shown)
-            .collect();
-        assert_eq!(shown, ["api.example", "*.corp.example:8443"]);
-    }
-
-    #[test]
     fn the_test_override_is_per_thread() {
         set_for_test(Loaded {
             policy: Policy::strictest(),
@@ -3698,327 +2641,5 @@ mod tests {
         );
         set_policy_for_test(Policy::unrestricted());
         assert!(notices().is_empty());
-    }
-
-    #[test]
-    fn evidence_logs_can_be_switched_off_and_never_on() {
-        assert!(Policy::unrestricted().recording_allowed());
-        assert!(!Policy::strictest().recording_allowed());
-        let policy = policy_of("[recording]\nenabled = false\n");
-        assert!(!policy.recording_allowed());
-        assert!(policy.locked(Locked::Recording));
-        assert!(policy
-            .summary()
-            .contains(&("Evidence logs".to_owned(), "Not allowed".to_owned())));
-        let policy = policy_of("[recording]\nenabled = true\n");
-        assert_eq!(policy, Policy::unrestricted());
-        assert!(!policy.locked(Locked::Recording));
-        assert_eq!(
-            Policy::unrestricted().summary().last(),
-            Some(&("Evidence logs".to_owned(), "Allowed".to_owned()))
-        );
-        // An invalid value takes them away.
-        let parsed = parse("[recording]\nenabled = \"yes\"\n");
-        assert_eq!(parsed.broken, None);
-        assert!(!parsed.policy.recording_allowed());
-        assert_eq!(
-            parsed.problems,
-            [Problem::Invalid {
-                line: 2,
-                key: "enabled".to_owned(),
-            }]
-        );
-        // An unknown key in the table is reported and changes nothing.
-        let parsed = parse("[recording]\nforce = true\n");
-        assert!(parsed.policy.recording_allowed());
-        assert_eq!(parsed.problems.len(), 1);
-    }
-
-    #[test]
-    fn persistent_sessions_can_be_forbidden_and_never_forced() {
-        assert!(Policy::unrestricted().persistent_sessions_allowed());
-        assert!(!Policy::strictest().persistent_sessions_allowed());
-        let policy = policy_of("[sessions]\npersistent = false\n");
-        assert!(!policy.persistent_sessions_allowed());
-        assert!(policy.locked(Locked::PersistentSessions));
-        assert!(policy
-            .summary()
-            .contains(&("Persistent sessions".to_owned(), "Not allowed".to_owned())));
-        let policy = policy_of("[sessions]\npersistent = true\n");
-        assert_eq!(policy, Policy::unrestricted());
-        assert!(!policy.locked(Locked::PersistentSessions));
-        // An invalid value takes them away.
-        let parsed = parse("[sessions]\npersistent = 1\n");
-        assert_eq!(parsed.broken, None);
-        assert!(!parsed.policy.persistent_sessions_allowed());
-        assert_eq!(
-            parsed.problems,
-            [Problem::Invalid {
-                line: 2,
-                key: "persistent".to_owned(),
-            }]
-        );
-        // The service asks the policy of this thread in tests.
-        set_policy_for_test(policy_of("[sessions]\npersistent = false\n"));
-        assert_eq!(fresh_sessions_verdict(), SessionsVerdict::Forbidden);
-        set_policy_for_test(Policy::unrestricted());
-        assert_eq!(fresh_sessions_verdict(), SessionsVerdict::Allowed);
-    }
-
-    #[test]
-    fn shared_ssh_connections_can_be_switched_off_and_never_on() {
-        assert!(Policy::unrestricted().connection_sharing);
-        assert!(!Policy::strictest().connection_sharing);
-        let policy = policy_of("[ssh]\nconnection_sharing = false\n");
-        assert!(!policy.connection_sharing);
-        assert_eq!(
-            policy,
-            Policy {
-                connection_sharing: false,
-                ..Policy::unrestricted()
-            }
-        );
-        assert!(policy.summary().contains(&(
-            "Shared ssh connections".to_owned(),
-            "Not allowed".to_owned()
-        )));
-        let policy = policy_of("[ssh]\nconnection_sharing = true\n");
-        assert_eq!(policy, Policy::unrestricted());
-        assert!(Policy::unrestricted()
-            .summary()
-            .contains(&("Shared ssh connections".to_owned(), "Allowed".to_owned())));
-        // An invalid value takes it away.
-        let parsed = parse("[ssh]\nconnection_sharing = \"yes\"\n");
-        assert_eq!(parsed.broken, None);
-        assert!(!parsed.policy.connection_sharing);
-        assert_eq!(
-            parsed.problems,
-            [Problem::Invalid {
-                line: 2,
-                key: "connection_sharing".to_owned(),
-            }]
-        );
-        // An unknown key in the table is reported and changes nothing.
-        let parsed = parse("[ssh]\ncontrol_persist = 60\n");
-        assert!(parsed.policy.connection_sharing);
-        assert_eq!(parsed.problems.len(), 1);
-    }
-
-    #[test]
-    fn the_ai_assistant_can_be_switched_off_and_never_on() {
-        assert!(Policy::unrestricted().ai_allowed());
-        assert!(!Policy::strictest().ai_allowed());
-        let policy = policy_of("[ai]\nenabled = false\n");
-        assert!(!policy.ai_allowed());
-        assert!(policy
-            .summary()
-            .contains(&("AI assistant".to_owned(), "Not allowed".to_owned())));
-        assert!(policy_of("[ai]\nenabled = true\n").ai_allowed());
-        // Not understood: as strict as possible.
-        assert!(!parse("[ai]\nenabled = \"yes\"\n").policy.ai_allowed());
-    }
-
-    #[test]
-    fn the_ai_agent_mode_can_be_switched_off_alone() {
-        assert!(Policy::unrestricted().ai_agent_allowed());
-        assert!(!Policy::strictest().ai_agent_allowed());
-        let policy = policy_of("[ai]\nagent = false\n");
-        assert!(policy.ai_allowed());
-        assert!(!policy.ai_agent_allowed());
-        assert!(policy
-            .summary()
-            .contains(&("AI agent mode".to_owned(), "Not allowed".to_owned())));
-        // Without the assistant there is no agent either.
-        assert!(!policy_of("[ai]\nenabled = false\n").ai_agent_allowed());
-        // Not understood: as strict as possible.
-        assert!(!parse("[ai]\nagent = 1\n").policy.ai_agent_allowed());
-    }
-
-    #[test]
-    fn the_policy_can_forbid_rights_levels_of_the_agent() {
-        use crate::ai::rights::Rights;
-        let policy = policy_of("[ai]\nagent_forbid = [\"autonomous\", \"allowlist\"]\n");
-        assert_eq!(
-            policy.ai.agent_forbid,
-            [Rights::Autonomous, Rights::AllowList]
-        );
-        assert!(policy.ai_agent_allowed());
-        assert!(policy
-            .summary()
-            .iter()
-            .any(|(key, value)| key == "Forbidden agent rights" && value.contains("Autonomous")));
-        // "read" forbids the agent mode itself.
-        assert!(!policy_of("[ai]\nagent_forbid = [\"read\"]\n").ai_agent_allowed());
-        // Not understood (and a file that cannot be used): every level but reading.
-        let strict = parse("[ai]\nagent_forbid = [\"root\"]\n").policy;
-        assert_eq!(strict.ai.agent_forbid, Rights::ALL[1..]);
-        assert!(strict.ai_agent_allowed());
-        assert_eq!(Policy::strictest().ai.agent_forbid, Rights::ALL[1..]);
-        assert!(Policy::unrestricted().ai.agent_forbid.is_empty());
-        // Without automatic rule runs nothing runs alone for the agent either.
-        let held = policy_of("[rules]\nallow_automatic = false\n");
-        assert_eq!(
-            held.agent_forbidden(),
-            [Rights::AllowList, Rights::Autonomous]
-        );
-        assert!(held
-            .summary()
-            .iter()
-            .any(|(key, value)| key == "Forbidden agent rights"
-                && value.contains("Allow list")
-                && value.contains("Autonomous")));
-        let both =
-            policy_of("[rules]\nallow_automatic = false\n[ai]\nagent_forbid = [\"autonomous\"]\n");
-        assert_eq!(
-            both.agent_forbidden(),
-            [Rights::Autonomous, Rights::AllowList]
-        );
-        assert!(Policy::unrestricted().agent_forbidden().is_empty());
-    }
-
-    #[test]
-    fn the_ai_policy_holds_providers_levels_and_redaction() {
-        use crate::evidence::redact::Category;
-        let policy = policy_of(
-            "[ai]\nproviders = [\"ai.example.org\", \"localhost:11434\", \"*.corp.example\"]\n\
-             levels = true\nlevel_names = [\"open\", \"restricted\", \"closed\"]\n\
-             redact = true\nredact_categories = [\"secret\", \"ip\"]\n",
-        );
-        let ai = &policy.ai;
-        assert!(ai.enabled);
-        assert!(ai.provider_allowed("ai.example.org", 443));
-        assert!(ai.provider_allowed("localhost", 11434));
-        assert!(ai.provider_allowed("llm.corp.example", 443));
-        assert!(!ai.provider_allowed("api.openai.com", 443));
-        assert!(!ai.provider_allowed("localhost", 443));
-        assert_eq!(ai.levels, Some(true));
-        assert_eq!(
-            ai.level_names.as_deref(),
-            Some(
-                &[
-                    "open".to_owned(),
-                    "restricted".to_owned(),
-                    "closed".to_owned()
-                ][..]
-            )
-        );
-        assert_eq!(ai.redact, Some(true));
-        assert_eq!(
-            ai.redact_categories,
-            Some(vec![Category::Secret, Category::Ip])
-        );
-        let summary = policy.summary();
-        for row in [
-            (
-                "AI providers",
-                "ai.example.org, localhost:11434, *.corp.example",
-            ),
-            ("AI classification levels", "Always on"),
-            ("AI level names", "open, restricted, closed"),
-            ("AI redaction", "Always on"),
-            ("AI redaction covers", "Tokens and passwords, IP addresses"),
-        ] {
-            assert!(
-                summary.contains(&(row.0.to_owned(), row.1.to_owned())),
-                "{row:?}: {summary:?}"
-            );
-        }
-        // Held off is held off; nothing set: nothing held, no rows.
-        let off = policy_of("[ai]\nlevels = false\nredact = false\nproviders = []\n").ai;
-        assert_eq!((off.levels, off.redact), (Some(false), Some(false)));
-        assert!(
-            !off.provider_allowed("localhost", 11434),
-            "an empty list allows none"
-        );
-        assert_eq!(policy_of("[ai]\nenabled = true\n"), Policy::unrestricted());
-        assert!(!Policy::unrestricted()
-            .summary()
-            .iter()
-            .any(|(label, _)| label.starts_with("AI ")
-                && label != "AI assistant"
-                && label != "AI agent mode"));
-        // Not understood: as strict as possible (levels on, everything redacted, no provider).
-        for (text, check) in [
-            ("[ai]\nproviders = [\"bad host!\"]\n", 0),
-            ("[ai]\nlevel_names = [\"one\"]\n", 1),
-            ("[ai]\nredact_categories = [\"faces\"]\n", 2),
-            ("[ai]\nlevels = \"yes\"\n", 1),
-        ] {
-            let parsed = parse(text);
-            assert_eq!(parsed.broken, None, "{text}");
-            assert_eq!(parsed.problems.len(), 1, "{text}");
-            let ai = parsed.policy.ai;
-            match check {
-                0 => assert_eq!(ai.providers, Some(Vec::new())),
-                1 => assert_eq!(ai.levels, Some(true)),
-                _ => assert_eq!(
-                    (ai.redact, ai.redact_categories),
-                    (Some(true), Some(Category::ALL.to_vec()))
-                ),
-            }
-        }
-        let strictest = AiPolicy::strictest();
-        assert_eq!(
-            (strictest.levels, strictest.redact),
-            (Some(true), Some(true))
-        );
-    }
-
-    #[test]
-    fn the_tmux_integration_can_be_switched_off_and_never_on() {
-        assert!(Policy::unrestricted().tmux_allowed());
-        assert!(!Policy::strictest().tmux_allowed());
-        let policy = policy_of("[tmux]\nenabled = false\n");
-        assert!(!policy.tmux_allowed());
-        assert!(policy
-            .summary()
-            .contains(&("tmux integration".to_owned(), "Not allowed".to_owned())));
-        let policy = policy_of("[tmux]\nenabled = true\n");
-        assert_eq!(policy, Policy::unrestricted());
-        assert!(Policy::unrestricted()
-            .summary()
-            .contains(&("tmux integration".to_owned(), "Allowed".to_owned())));
-        // An invalid value takes it away.
-        let parsed = parse("[tmux]\nenabled = \"yes\"\n");
-        assert_eq!(parsed.broken, None);
-        assert!(!parsed.policy.tmux_allowed());
-        assert_eq!(
-            parsed.problems,
-            [Problem::Invalid {
-                line: 2,
-                key: "enabled".to_owned(),
-            }]
-        );
-        // An unknown key in the table is reported and changes nothing.
-        let parsed = parse("[tmux]\nsession = \"x\"\n");
-        assert!(parsed.policy.tmux_allowed());
-        assert_eq!(parsed.problems.len(), 1);
-    }
-
-    #[test]
-    fn the_clipboard_history_can_be_switched_off_and_never_on() {
-        assert!(Policy::unrestricted().clipboard_history_allowed());
-        assert!(!Policy::strictest().clipboard_history_allowed());
-        assert!(Policy::strictest().locked(Locked::ClipboardHistory));
-        let policy = policy_of("[clipboard]\nhistory = false\n");
-        assert!(!policy.clipboard_history_allowed());
-        assert!(policy.locked(Locked::ClipboardHistory));
-        assert!(policy
-            .summary()
-            .contains(&("Clipboard history".to_owned(), "Not allowed".to_owned())));
-        assert_eq!(
-            policy_of("[clipboard]\nhistory = true\n"),
-            Policy::unrestricted()
-        );
-        // An invalid value takes it away.
-        let parsed = parse("[clipboard]\nhistory = 1\n");
-        assert!(!parsed.policy.clipboard_history_allowed());
-        assert_eq!(
-            parsed.problems,
-            [Problem::Invalid {
-                line: 2,
-                key: "history".to_owned(),
-            }]
-        );
     }
 }

@@ -402,10 +402,7 @@ fn a_shown_sidebar_says_why_it_cannot_be_read() {
         .grants
         .rights
         .insert(Right::Panel);
-    policy::set_policy_for_test(Policy {
-        denied_rights: [Right::Panel].into(),
-        ..Policy::unrestricted()
-    });
+    policy::set_policy_for_test(Policy::denying_plugin_rights(&[Right::Panel]));
     assert_eq!(
         why(&app),
         Some("The system policy does not allow plugin sidebars.")

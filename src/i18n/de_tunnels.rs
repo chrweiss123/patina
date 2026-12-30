@@ -143,11 +143,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The system policy allows tunnels only on 127.0.0.1 or ::1.",
         "Die Systemrichtlinie erlaubt Tunnel nur auf 127.0.0.1 oder ::1.",
     ),
-    ("Only these kinds: {list}", "Nur diese Arten: {list}"),
-    ("Only 127.0.0.1 and ::1", "Nur 127.0.0.1 und ::1"),
-    ("Any address", "Jede Adresse"),
     ("SSH tunnels", "SSH-Tunnel"),
-    ("Tunnel listen addresses", "Lauschadressen von Tunneln"),
     // Settings page
     ("Tunnels", "Tunnel"),
     ("New tunnel", "Neuer Tunnel"),

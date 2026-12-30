@@ -495,9 +495,7 @@ impl App {
 
     /// Why the tunnel cannot start now (the policy, a problem of its settings), if it cannot.
     fn start_refusal(tunnel: &Tunnel) -> Option<String> {
-        policy::current()
-            .tunnels
-            .check(tunnel.kind, &tunnel.bind)
+        crate::tunnels::allowed::check(policy::current(), tunnel.kind, &tunnel.bind)
             .err()
             .map(|refusal| refusal.message())
             .or_else(|| tunnel.problem.as_ref().map(|problem| problem.message()))
@@ -561,7 +559,7 @@ impl App {
 
     /// The tunnels pill of the header bar: while tunnels are allowed and there are any.
     pub(crate) fn tunnel_pill(&self) -> Option<titlebar::TunnelPill> {
-        if !policy::current().tunnels.any()
+        if !crate::tunnels::allowed::any(policy::current())
             || (self.settings.tunnels.list.is_empty() && self.tunnels.live.is_empty())
         {
             return None;
@@ -586,7 +584,7 @@ impl App {
 
     /// The tunnels as the command palette offers them (none while the policy allows none).
     pub(crate) fn palette_tunnels(&self) -> Vec<palette_entries::TunnelInfo> {
-        if !policy::current().tunnels.any() {
+        if !crate::tunnels::allowed::any(policy::current()) {
             return Vec::new();
         }
         self.settings
@@ -608,7 +606,8 @@ impl App {
     /// The pane the context menu offers "SSH tunnels…" for: while tunnels are allowed and some
     /// are set up.
     pub(crate) fn tunnel_menu_entry(&self, id: PaneId) -> Option<PaneId> {
-        (policy::current().tunnels.any() && !self.settings.tunnels.list.is_empty()).then_some(id)
+        (crate::tunnels::allowed::any(policy::current()) && !self.settings.tunnels.list.is_empty())
+            .then_some(id)
     }
 
     /// "SSH tunnels…" of the context menu: the list of the tunnels over the pane's host when
@@ -688,6 +687,22 @@ impl App {
         // The console of the failed start before goes.
         self.drop_console(&key);
         self.tunnels.live.remove(&key);
+        // The engine decides (and logs); the command builder checks the same policy again.
+        let engine_ok = crate::rights_app::allowed("tunnel.start", Some(tunnel.kind.id()))
+            && crate::rights_app::allowed(
+                "tunnel.listen",
+                Some(&crate::tunnels::allowed::bind_resource(&tunnel.bind)),
+            );
+        if !engine_ok {
+            let refusal =
+                crate::tunnels::allowed::check(policy::current(), tunnel.kind, &tunnel.bind)
+                    .err()
+                    .map_or_else(
+                        || tr("The system policy does not allow SSH tunnels.").to_owned(),
+                        |refusal| refusal.message(),
+                    );
+            return self.tunnel_not_started(key, tunnel, Reason::Refused(refusal));
+        }
         let (program, args) = match argv::command(&tunnel, policy::current()) {
             Ok(command) => command,
             Err(refusal) => {

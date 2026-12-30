@@ -438,14 +438,20 @@ fn old_config_files_read_cleanly_and_save_without_a_backup() {
 }
 
 #[test]
-fn old_policy_and_colour_scheme_files_read_cleanly() {
+fn old_policy_files_give_the_strictest_policy_and_colour_schemes_read_cleanly() {
+    // 3.0 has no compatibility with the policy files of 2.x and before: such a file is the
+    // strictest policy, never a looser one.
     for version in ["0.11.0", "0.12.0", "0.13.0"] {
         let parsed = crate::policy::parse(&fixture(version, "policy.toml"));
-        assert_eq!(parsed.broken, None, "{version}");
-        assert!(
-            parsed.problems.is_empty(),
-            "{version}: {:?}",
-            parsed.problems
+        assert_eq!(
+            parsed.broken,
+            Some(crate::policy::Unusable::OldFormat),
+            "{version}"
+        );
+        assert_eq!(
+            parsed.policy,
+            crate::policy::Policy::strictest(),
+            "{version}"
         );
     }
     let parsed = crate::themefile::parse("plum", &fixture("0.10.0", "theme-plum.toml"));
