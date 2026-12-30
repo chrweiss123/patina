@@ -420,6 +420,36 @@ pub fn subject_gone(subject: &Subject) {
     });
 }
 
+/// After a complete listing of the installed plugins: the stored grants of a plugin that is no
+/// longer installed (its folder was deleted outside Patina) go, so a new plugin with the same id
+/// does not inherit them.
+pub fn forget_plugins_not_installed(installed: &std::collections::BTreeSet<String>) {
+    use patina_rights::{Subject, Who};
+    with_service(|service| {
+        let gone: Vec<Subject> = service
+            .engine
+            .persistent_grants()
+            .into_iter()
+            .filter_map(|record| match record.key.who {
+                Who::Subject(subject @ (Subject::Plugin(_) | Subject::Lua(_))) => {
+                    let id = match &subject {
+                        Subject::Plugin(id) | Subject::Lua(id) => id.0.as_str(),
+                        _ => return None,
+                    };
+                    (!installed.contains(id)).then_some(subject)
+                }
+                _ => None,
+            })
+            .collect();
+        for subject in &gone {
+            service.engine.forget_subject(subject);
+        }
+        if !gone.is_empty() {
+            service.save();
+        }
+    });
+}
+
 /// Ends the questions of a subject without touching its grants (a window closed).
 #[allow(
     dead_code,

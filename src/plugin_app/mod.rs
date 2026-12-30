@@ -177,6 +177,34 @@ pub struct Plugin {
     pub api: Option<Arc<api::PluginApi>>,
     /// Failed calls in a row.
     pub failures: u32,
+    /// How long the plugin ran lately (see [`Used`]).
+    pub used: Used,
+}
+
+/// The time one plugin may hold the worker, which all plugins share: no more than
+/// [`HOG_SHARE`] of any [`HOG_WINDOW`]. A plugin that runs just under the limit of a call, again
+/// and again, is stopped like one that fails.
+pub const HOG_WINDOW: Duration = Duration::from_secs(30);
+pub const HOG_SHARE: Duration = Duration::from_secs(15);
+
+/// The calls of a plugin in the last [`HOG_WINDOW`] and how long each ran.
+#[derive(Clone, Debug, Default)]
+pub struct Used(std::collections::VecDeque<(std::time::Instant, Duration)>);
+
+impl Used {
+    /// Notes a call that ended `now` after `took`; true when the plugin has used more than its
+    /// share of the window.
+    pub fn add(&mut self, now: std::time::Instant, took: Duration) -> bool {
+        self.0.push_back((now, took));
+        while self
+            .0
+            .front()
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) > HOG_WINDOW)
+        {
+            self.0.pop_front();
+        }
+        self.0.iter().map(|(_, d)| *d).sum::<Duration>() > HOG_SHARE
+    }
 }
 
 impl Plugin {
@@ -212,6 +240,8 @@ pub struct Answer {
     pub plugin: PluginId,
     pub why: Why,
     pub result: Result<Reply, CallError>,
+    /// How long the plugin itself ran (not the time it waited in the queue).
+    pub took: Duration,
 }
 
 /// What the plugins need from the outside; tests put fakes in.
@@ -408,6 +438,7 @@ impl Plugins {
                         state: State::Off,
                         api: None,
                         failures: 0,
+                        used: Used::default(),
                     });
                 }
             }
@@ -745,10 +776,25 @@ impl Plugins {
 
     /// Records the end of a call: a failure counts, a success resets the count. After
     /// [`MAX_FAILURES`] failures in a row the plugin is stopped.
-    pub fn note_result(&mut self, plugin: &PluginId, result: &Result<Reply, CallError>) {
+    pub fn note_result(
+        &mut self,
+        plugin: &PluginId,
+        result: &Result<Reply, CallError>,
+        took: Duration,
+    ) {
         let Some(p) = self.find_mut(&plugin.0) else {
             return;
         };
+        if p.used.add(std::time::Instant::now(), took) {
+            let reason = format!(
+                "stopped: it held the plugin worker for more than {} of the last {} seconds",
+                HOG_SHARE.as_secs(),
+                HOG_WINDOW.as_secs()
+            );
+            let id = plugin.0.clone();
+            self.fail(&id, reason);
+            return;
+        }
         match result {
             Ok(_) => p.failures = 0,
             // The plugin answered with an error of its own: that is its business.

@@ -127,6 +127,7 @@ for writing plugins.
 - [Architecture of 3.0](architecture-3.md): crates, interfaces and dock points of the rebuild
 - [Modules and dock points](modules.md): switch a feature off, what a module may add, the bars
 - [Rights of 3.0](rights.md): the one rights engine: levels, grants, policy
+- [Security review of 3.0](security-review-3.md): the first independent review of the rebuild: findings, fixes, what is left
 - [The layout tree](layout-tree.md): windows, pages, splits, stacks, docks and what is saved
 - [The shell widgets](shell-widgets.md): how the layout tree is drawn: split, tabs, docks, pane frame, drop zones
 
