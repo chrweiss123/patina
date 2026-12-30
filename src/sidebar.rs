@@ -78,7 +78,7 @@ pub enum Msg {
     /// A message of the host cockpit.
     Hosts(crate::cockpit_app::Msg),
     /// A message of the file browser.
-    Files(crate::files_app::Msg),
+    Files(crate::modules::files::app::Msg),
     /// A message of the AI assistant (also its answers for the settings page).
     Ai(crate::ai::chat_app::Msg),
     /// A message of the AI agent.

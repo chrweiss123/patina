@@ -26,7 +26,7 @@ use patina_tokens::Tokens;
 
 use super::source::{self, Loaded};
 use super::{Body, Document, Kind, Refusal};
-use crate::files::Fs;
+use crate::modules::files::browser::Fs;
 use crate::fonts::TERMINAL_FONT;
 use crate::i18n::{fill, tr};
 use crate::present_view::text;

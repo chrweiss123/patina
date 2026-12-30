@@ -106,7 +106,7 @@ pub enum Msg {
 }
 
 /// An answer for the settings page, taken once.
-pub type Reply = crate::files_app::Reply<PageEvent>;
+pub type Reply = crate::modules::files::app::Reply<PageEvent>;
 
 /// What the work for the settings page answers.
 pub enum PageEvent {

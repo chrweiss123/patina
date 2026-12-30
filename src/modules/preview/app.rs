@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 
 use super::PANE_KIND;
 use crate::connection::Launch;
-use crate::files::{self, Fs, Shared};
-use crate::files_app::Reply;
+use crate::modules::files::browser::{self as files, Fs, Shared};
+use crate::modules::files::app::Reply;
 use crate::i18n::tr;
 use crate::modules::preview::view::{self, Event};
 use crate::pane_kinds::Foreign;
@@ -500,7 +500,7 @@ impl App {
         let (tx, rx) = iced::futures::channel::oneshot::channel();
         std::thread::spawn(move || {
             let result = argv
-                .and_then(|(program, args)| crate::files_app::spawn(&program, &args, fake))
+                .and_then(|(program, args)| crate::modules::files::app::spawn(&program, &args, fake))
                 .map(Shared::new);
             let _ = tx.send(result);
         });
@@ -724,7 +724,7 @@ mod tests {
         assert!(app.previews[&id].fs.is_none());
         assert_eq!(app.previews[&id].launch.as_ref(), Some(&launch));
         // The connection comes up (the fake server, never ssh): the file is read through it.
-        let session = crate::files_app::spawn("", &[], app.w.files.fake_root.clone()).unwrap();
+        let session = crate::modules::files::app::spawn("", &[], app.w.files.fake_root.clone()).unwrap();
         app.previews.get_mut(&id).unwrap().fs = Some(Fs::Remote(Shared::new(session)));
         load_now(&mut app, id);
         let doc = app.previews[&id].state.document().expect("read over sftp");

@@ -1056,7 +1056,7 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
         (Panel::Files, 1) => {
             let _ = app.toggle_sidebar(panel);
             let files = &mut app.w.files;
-            files.at = Some(crate::files_app::At {
+            files.at = Some(crate::modules::files::app::At {
                 launch: Some(launch),
                 dir: "/home/alice/10.20.30.40".into(),
             });
@@ -1556,13 +1556,13 @@ fn presentation_mode_hides_the_image_preview_of_the_file_browser() {
     crate::i18n::set_language(crate::i18n::Lang::En);
     let (mut app, _) = app_with_sample();
     let _ = app.toggle_sidebar(Panel::Files);
-    app.w.files.at = Some(crate::files_app::At {
+    app.w.files.at = Some(crate::modules::files::app::At {
         launch: None,
         dir: "/home/user".into(),
     });
-    app.w.files.preview = Some(crate::files_app::Shown::new(
+    app.w.files.preview = Some(crate::modules::files::app::Shown::new(
         "photo.png".into(),
-        crate::files::Preview::Image(crate::graphics::decode::Rgba {
+        crate::modules::files::browser::Preview::Image(crate::graphics::decode::Rgba {
             width: 2,
             height: 2,
             pixels: vec![200; 16],

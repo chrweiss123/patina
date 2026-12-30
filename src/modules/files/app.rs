@@ -14,7 +14,7 @@
 //! another one ends the connection to the first. The work runs on a thread each
 //! ([`App::files_job`]); its answer comes back to the window as [`Msg::Done`].
 //!
-//! While it is open, the panel follows the folder of the focused pane (see `files_follow.rs`).
+//! While it is open, the panel follows the folder of the focused pane (see `modules/files/follow.rs`).
 
 use crate::present_view::{text, text_input};
 use std::path::PathBuf;
@@ -27,7 +27,7 @@ use iced::{Element, Length, Task};
 
 use crate::connection::Launch;
 use crate::evidence_list::size_text;
-use crate::files::{self, Copied, Fs, Kind, Listing, Preview, Session, Shared};
+use crate::modules::files::browser::{self as files, Copied, Fs, Kind, Listing, Preview, Session, Shared};
 use crate::hosts;
 use crate::i18n::{count_text, fill, tr};
 use crate::icons::Glyph;
@@ -72,7 +72,7 @@ pub enum Msg {
     Cancel,
     /// The work on a thread answered.
     Done(Reply),
-    /// The timer of following the focused pane's folder (see `files_follow.rs`).
+    /// The timer of following the focused pane's folder (see `modules/files/follow.rs`).
     FollowTick,
 }
 
@@ -144,7 +144,7 @@ pub enum Event {
 pub enum Origin {
     /// The user, moving around in the panel: a local folder becomes where downloads go.
     User,
-    /// Following the focused pane (see `files_follow.rs`), to the place `launch` (`None`: this
+    /// Following the focused pane (see `modules/files/follow.rs`), to the place `launch` (`None`: this
     /// computer). The place and folder shown change only once the folder could be listed (a
     /// failure leaves the panel as it was, without a message), and where downloads go never
     /// changes.
@@ -261,8 +261,8 @@ pub struct State {
     /// The local folder opened last: where downloads go.
     pub local_dir: Option<String>,
     remote: Option<Remote>,
-    /// The folder followed last (see `files_follow.rs`).
-    pub(crate) follow: crate::files_follow::Follow,
+    /// The folder followed last (see `modules/files/follow.rs`).
+    pub(crate) follow: crate::modules::files::follow::Follow,
     /// Tests: the folder of the fake SFTP server reached instead of ssh (never set otherwise).
     pub(crate) fake_root: Option<PathBuf>,
     /// Tests: the work that would run on threads, run by the test.
@@ -290,6 +290,11 @@ impl State {
 }
 
 impl App {
+    /// Whether the module is on: off, nothing of the panel runs and its answers are dropped.
+    pub(crate) fn files_enabled(&self) -> bool {
+        self.modules.is_enabled(super::ID)
+    }
+
     /// The browser's SFTP connection when it is connected to `launch`'s host (a preview pane
     /// reads over it too).
     pub(crate) fn files_session(&self, launch: &Launch) -> Option<Shared> {
@@ -489,7 +494,7 @@ impl App {
     }
 
     /// Shows the folder `dir` of this computer (`launch` `None`) or of the connected host
-    /// (following the focused pane, see `files_follow.rs`). For a local folder the shell
+    /// (following the focused pane, see `modules/files/follow.rs`). For a local folder the shell
     /// reported, `kernel` is the shell's folder as the kernel knows it: listed instead unless
     /// `dir` is the same folder (checked with the listing, off the UI thread). The panel moves
     /// there only once the listing is in (see [`Origin::Follow`]).
@@ -515,7 +520,7 @@ impl App {
         state.busy = true;
         let gen = state.gen;
         let list = self.files_job(Box::new(move |_| {
-            let dir = crate::files_follow::checked_dir(dir, kernel);
+            let dir = crate::modules::files::follow::checked_dir(dir, kernel);
             Event::Listed {
                 gen,
                 result: fs.list(&dir),
@@ -527,6 +532,9 @@ impl App {
     }
 
     pub(crate) fn files_message(&mut self, message: Msg) -> Task<Message> {
+        if !self.files_enabled() {
+            return Task::none();
+        }
         let task = match message {
             Msg::Place(index) => {
                 self.w.files.selected = 0;
@@ -1191,7 +1199,7 @@ impl App {
                 None => tr("Open a host to upload to it.").to_owned(),
             }
         };
-        if entry.is_some_and(|entry| entry.kind == Kind::File) {
+        if entry.is_some_and(|entry| entry.kind == Kind::File) && self.preview_enabled() {
             buttons.push(action(tr("Preview in pane"), Msg::PreviewInPane(index)));
         }
         if entry.is_some() {

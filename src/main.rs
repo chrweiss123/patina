@@ -66,9 +66,6 @@ mod evidence_list;
 mod extras;
 mod extras_app;
 mod failures;
-mod files;
-mod files_app;
-mod files_follow;
 mod focus;
 mod fonts;
 mod formats;
@@ -977,7 +974,7 @@ struct Win {
     sidebar: sidebar::Slot,
     runbooks: runbooks_app::State,
     cockpit: cockpit_app::State,
-    files: files_app::State,
+    files: modules::files::app::State,
     /// The plugin sidebar shown in this window (see `plugin_panel_app.rs`).
     plugin_panel: plugin_panel_app::State,
     /// The terminal pane that had the focus last (plugin answers type there while a plugin
@@ -4588,7 +4585,6 @@ impl App {
             Action::ToggleRunbooks => return self.toggle_sidebar(sidebar::Panel::Runbooks),
             Action::TogglePresentation => return self.present_toggle(),
             Action::ToggleHostCockpit => return self.toggle_sidebar(sidebar::Panel::Hosts),
-            Action::ToggleFiles => return self.toggle_sidebar(sidebar::Panel::Files),
             Action::ToggleAi => return self.toggle_sidebar(sidebar::Panel::Ai),
             Action::InsertPassword => return self.password_shortcut(),
             Action::TogglePluginPanel => return self.plugin_panel_shortcut(),

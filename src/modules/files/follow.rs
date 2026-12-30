@@ -153,7 +153,7 @@ pub fn decide(follow: &mut Follow, target: Option<Target>, busy: bool, connected
 fn ticks() -> impl iced::futures::Stream<Item = Message> {
     crate::ticker::every(TICK, || {
         Message::Sidebar(crate::sidebar::Msg::Files(
-            crate::files_app::Msg::FollowTick,
+            crate::modules::files::app::Msg::FollowTick,
         ))
     })
 }
@@ -161,18 +161,23 @@ fn ticks() -> impl iced::futures::Stream<Item = Message> {
 impl App {
     /// The timer: while the setting is on and a window shows the file browser.
     pub(crate) fn files_follow_subscription(&self) -> Subscription<Message> {
-        if self.settings.terminal.files_follow
-            && self.windows().any(|win| win.sidebar.shows(Panel::Files))
-        {
+        if self.files_follow_wanted() {
             Subscription::run(ticks)
         } else {
             Subscription::none()
         }
     }
 
+    /// Whether the timer runs: the module is on, the setting too and a window shows the panel.
+    pub(crate) fn files_follow_wanted(&self) -> bool {
+        self.settings.terminal.files_follow
+            && self.files_enabled()
+            && self.windows().any(|win| win.sidebar.shows(Panel::Files))
+    }
+
     /// Every window that shows the file browser follows its focused pane.
     pub(crate) fn files_follow_tick(&mut self) -> Task<Message> {
-        if !self.settings.terminal.files_follow {
+        if !self.files_follow_wanted() {
             return Task::none();
         }
         let mut tasks = Vec::new();

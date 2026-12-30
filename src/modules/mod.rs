@@ -29,7 +29,7 @@ mod broadcast;
 mod case;
 mod checks;
 pub(crate) mod clipboard;
-mod files;
+pub(crate) mod files;
 mod filler;
 pub(crate) mod page;
 mod presentation;

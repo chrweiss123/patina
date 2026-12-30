@@ -30,7 +30,7 @@ use crate::ai::gate;
 use crate::ai::provider::Provider;
 use crate::case_card::{self, Mode};
 use crate::comfort_app::Viewed;
-use crate::files_app::Reply;
+use crate::modules::files::app::Reply;
 use crate::i18n::{count_text, fill, tr};
 use crate::icons::Glyph;
 use crate::search_index::{self, Entry, Index, Kind};
