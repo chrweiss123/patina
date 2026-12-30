@@ -174,6 +174,7 @@ mod render_mode;
 mod reopen;
 mod rights_app;
 mod rights_card;
+mod settings_rights;
 mod rights_store;
 mod rights_titles;
 mod repo_client;

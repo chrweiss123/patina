@@ -219,4 +219,72 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{count} more questions are waiting.",
         "{count} weitere Fragen warten.",
     ),
+    (
+        "Asks",
+        "Fragt",
+    ),
+    (
+        "Asks every time",
+        "Fragt jedes Mal",
+    ),
+    (
+        "once",
+        "einmal",
+    ),
+    (
+        "this session",
+        "diese Sitzung",
+    ),
+    (
+        "always",
+        "immer",
+    ),
+    (
+        "allowed",
+        "erlaubt",
+    ),
+    (
+        "asked the user",
+        "den Nutzer gefragt",
+    ),
+    (
+        "refused: {reason}",
+        "abgelehnt: {reason}",
+    ),
+    (
+        "answer kept: {level}, {scope}",
+        "Antwort gespeichert: {level}, {scope}",
+    ),
+    (
+        "answer taken back",
+        "Antwort zurückgenommen",
+    ),
+    (
+        "Revoke",
+        "Zurücknehmen",
+    ),
+    (
+        "Answers you gave to questions of plugins, the AI assistant and other programs. Take one back and it asks again.",
+        "Deine Antworten auf Fragen von Plugins, dem KI-Assistenten und anderen Programmen. Nimmst du eine zurück, wird wieder gefragt.",
+    ),
+    (
+        "No answers kept.",
+        "Keine Antworten gespeichert.",
+    ),
+    (
+        "Your answers",
+        "Deine Antworten",
+    ),
+    (
+        "Rights you cannot change",
+        "Rechte, die du nicht ändern kannst",
+    ),
+    (
+        "Nothing has been decided yet.",
+        "Es wurde noch nichts entschieden.",
+    ),
+    (
+        "Decisions",
+        "Entscheidungen",
+    ),
 ];
