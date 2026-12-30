@@ -5,7 +5,8 @@ use crate::bars::ItemRef;
 use crate::contrib::{
     Bar, BarItem, Contributions, DockPoint, HoverCard, MarkRule, MenuItem, PaneType, SidebarView,
 };
-use crate::pending::{Binding, Command, Section};
+use crate::validate::binding_key;
+use crate::{Binding, Command, Section};
 use patina_ids::ModuleId;
 use patina_when::Context;
 use std::collections::BTreeSet;
@@ -173,7 +174,7 @@ impl ActiveContributions {
         add(&mut k, DockPoint::Command, &self.commands, |v| {
             v.id.0.clone()
         });
-        add(&mut k, DockPoint::Command, &self.bindings, Binding::key);
+        add(&mut k, DockPoint::Command, &self.bindings, binding_key);
         add(&mut k, DockPoint::TopBar, &self.top_items, |v| v.id.clone());
         add(&mut k, DockPoint::StatusBar, &self.status_items, |v| {
             v.id.clone()

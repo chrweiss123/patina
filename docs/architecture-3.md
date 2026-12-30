@@ -31,13 +31,13 @@ patina-when       `when` expressions and the context they read
 patina-tokens     design tokens (colours, spacing, radii, type, light/dark)
 patina-fluent     Fluent catalogues per module and per plugin, fallback chain
 patina-layout     the layout tree: windows, tabs, splits, docks            -> ids
-patina-commands   command registry, key bindings with contexts, conflicts  -> ids, rights, when
+patina-commands   command registry, key bindings with contexts, conflicts  -> ids, when   (rights come in through the `RightCheck` trait)
 patina-events     typed event bus                                          -> ids
 patina-rights     the one rights engine                                    -> ids
 patina-settings   the settings schema, values, validation, search          -> ids, rights, when
 patina-inventory  the host inventory (tags, groups, ssh_config import)     -> ids
 patina-docks      the dock points: what a module or plugin may contribute  -> ids, layout, commands, settings, tokens, when
-patina-modules    module manifests, the registry, switching on and off     -> ids, docks, commands, settings, rights
+patina-modules    module manifests, the registry, switching on and off     -> ids, docks, commands, settings, rights  (+ the adapter from the rights engine)
 patina-plugin-host  WebAssembly components (WIT) and Lua in one sandbox    -> modules, docks, rights, events, commands
 patina           the GUI (iced), the terminal, the built-in modules, the wiring
 ```
@@ -90,7 +90,7 @@ pub struct ColorTokens { // every field is also reachable by name, see `Tokens::
     pub text: Rgba, pub text_muted: Rgba, pub accent: Rgba, pub on_accent: Rgba,
     pub success: Rgba, pub info: Rgba,
     pub yellow: Rgba, pub orange: Rgba, pub red: Rgba, pub purple: Rgba,   // severity colours of the mockups
-    // each colour also has a `*_bg` (translucent fill) and `*_text` (on that fill) variant
+    // each colour also has a `*_bg` (a fill, opaque) and `*_text` (on that fill) variant
 }
 pub struct Space { pub xxs: f32, pub xs: f32, pub s: f32, pub m: f32, pub l: f32, pub xl: f32, pub xxl: f32 }
 pub struct Radius { pub s: f32, pub m: f32, pub l: f32, pub xl: f32, pub pill: f32 }
@@ -98,7 +98,9 @@ pub struct Font { pub ui_size: f32, pub small: f32, pub mono_size: f32, pub line
 impl Tokens {
     pub fn dark() -> Self; pub fn light() -> Self;
     pub fn color_named(&self, name: &str) -> Option<Rgba>;   // "accent", "red_bg", ... (what plugins use)
-    pub fn space_named(&self, name: &str) -> Option<f32>;    // "m", ...
+    pub fn space_named(&self, name: &str) -> Option<f32>;    // "xs" ... "xl"
+    pub fn radius_named(&self, name: &str) -> Option<f32>;   // "s", "m", "l", "pill"
+    pub fn for_mode(mode: Mode) -> Self;
 }
 ```
 
@@ -106,7 +108,8 @@ The GUI turns `Tokens` into iced values in one place (`src/tokens_iced.rs`). The
 colour schemes of the terminal stay as they are (they colour the terminal text, not the chrome).
 Plugins can only name a token (`"red"`, `"red_bg"`), never give RGB.
 Besides the fields above `ColorTokens` has `pane`, `pane_header`, `selected`, `border_strong`, `scrim` and `shadow` (the GUI sets their alpha) and the `*_bg`/`*_text`
-pairs for `accent`, `success`, `info`, `yellow`, `orange`, `red`, `purple`; all tokens are opaque. The dark set is read
+pairs for `accent`, `success`, `info`, `yellow`, `orange`, `red`, `purple` (`ColorTokens::NAMES` lists all, `named` reads one).
+All tokens are opaque (`a == 255`); `Rgba` has `hex`, `to_hex`, `luminance` and `contrast` (WCAG). The dark set is read
 off the mockups, the light set keeps the roles; tests hold the contrast (text 4.5, muted text 3, text on a fill 4.5).
 
 ## patina-fluent
@@ -174,7 +177,9 @@ impl Window {
 impl Window { pub fn to_json(&self) -> String; pub fn from_json(s: &str) -> Result<Window, LayoutError>; }  // Page has the same pair
 ```
 
-A failed operation changes nothing. Limits: 4096 nodes, 32 levels, 256 pages, 64 KiB state per pane. See [The layout tree](layout-tree.md).
+A failed operation changes nothing. `close` gives the room to the neighbour and the focus to its first pane; the last pane of a page
+closes the page, the last pane of the last page is refused (`LayoutError::LastPane`). `split` and `move_pane` end the zoom, `close` of
+the zoomed pane too. Limits: 4096 nodes, 32 levels, 256 pages, 64 KiB state per pane. See [The layout tree](layout-tree.md).
 
 Sessions and saved layouts are `Window` values (or a `Page` for a layout of one tab), written as
 JSON with `{"format": 1}`. Split panes work as before: terminals in any mix with other kinds. The
@@ -190,18 +195,25 @@ pub struct Command {
     pub category: &'static str,       // "pane", "ai", ... for the palette
     pub args: Vec<ArgSpec>,           // typed arguments (text, number, host, choice); empty for most
     pub when: When,                   // where it is offered at all (context, see below)
-    pub right: Option<Right>,         // a right needed to run it from a plugin, Lua, AI or a script
+    pub right: Option<Right>,         // a right needed to run it from a plugin, Lua, AI or a script (never asked of the user)
+    pub repeats: bool,                // a held shortcut repeats it (focus, tab, zoom); everything else acts once per press
 }
 pub struct Registry { /* ... */ }
 impl Registry {
     pub fn register(&mut self, c: Command) -> Result<(), RegistryError>;   // id unique
     pub fn remove_owner(&mut self, owner: &ModuleId);
+    pub fn set_owner_enabled(&mut self, owner: &ModuleId, on: bool);        // off: known, but neither offered nor run
+    pub fn owners(&self) -> BTreeSet<ModuleId>;
     pub fn visible(&self, ctx: &Context) -> Vec<&Command>;                 // menus and palette use this
     pub fn resolve(&self, id: &CommandId, ctx: &Context) -> Result<&Command, RunError>; // known, enabled, `when` true
+    // what runs before every Executor call, whoever the caller is; the order is on purpose
+    pub fn authorize(&self, id: &CommandId, args: &Args, ctx: &Context, caller: &Caller, rights: &dyn RightCheck) -> Result<&Command, RunError>;
 }
 // The one entry for running a command. Menu, palette, context menu, shortcut, plugin, Lua, AI, script all call it.
 pub trait Executor { fn execute(&mut self, id: &CommandId, args: &Args, caller: Caller) -> Result<Outcome, RunError>; }
 pub enum Caller { User, Plugin(PluginId), Lua(PluginId), Ai, Script(String), Remote }
+pub trait RightCheck { fn allowed(&self, caller: &Caller, right: &Right) -> bool; }   // also for `Fn(&Caller, &Right) -> bool`; `NoRights` allows nothing
+pub enum RunError { Unknown(CommandId), Disabled(CommandId), Denied(CommandId, Right), NotApplicable(CommandId), BadArgs(CommandId, ArgError), Failed(CommandId, String) }
 
 pub struct Chord { /* ctrl, alt, shift, key */ }  // text form as today: "ctrl+shift+t"
 pub struct Binding { pub chord: Chord, pub command: CommandId, pub args: Args, pub when: When, pub source: Source }
@@ -217,6 +229,19 @@ pub struct When(/* parsed */);
 impl When { pub fn parse(s: &str) -> Result<When, WhenError>; pub fn eval(&self, ctx: &Context) -> bool; pub fn may_overlap(&self, other: &When) -> bool; }
 pub struct Context { /* pane.kind, pane.is_ssh, pane.host, focus ("terminal"|"input"|"sidebar"|"settings"), selection (bool), module.<id>.enabled, os ... */ }
 ```
+
+Rules of the registry:
+
+- **Name space.** A command id is the owner's id or starts with `<owner>.`; `register` refuses anything else
+  (`RegistryError::NotOwned`), so only the owner of `pane` can register `pane.close`, and `plugin.alarm-list` owns
+  `plugin.alarm-list.*`. Further refusals: duplicate id, bad id, unsound `ArgSpec`s, limits (8192 commands, 512 per owner).
+- **`authorize` order:** known, owner enabled, then the right (asked of every caller but the user), then `when`, then the arguments.
+  A caller without the right learns nothing about the context or the arguments. `Denied` names the right.
+- `RunError` does not carry the `Caller`: the executor knows it. A switched-off owner gives `Disabled`, not `Unknown`.
+- `Keymap::lookup` follows the user over plugin over default, and only where a higher binding's `when` applies; two bindings of
+  one source with different targets are `Lookup::Ambiguous`. `lookup_in(registry, ..)` ignores commands the registry cannot
+  resolve. `rebind(command, None)` removes the shortcut; the user's changes are the `[keys]` table (`user_overrides`,
+  `apply_overrides`). Limits: 4096 bindings.
 
 The reserved-chord rules of 2.x (no bare letters, Ctrl+letter stays with the terminal, Escape and
 Enter) move over unchanged. Default bindings are data in each module (`bindings.toml`-like
@@ -240,8 +265,11 @@ pub enum Event {
 }
 pub struct Bus { /* a queue; the app drains it on the UI thread */ }
 impl Bus {
-    pub fn publish(&mut self, e: Event);
-    pub fn subscribe(&mut self, who: Subscriber, filter: Filter) -> SubId;  // Subscriber: Module | Plugin | Lua
+    pub fn publish(&mut self, e: Event);                                    // an event that breaks a bound is dropped and counted
+    pub fn try_publish(&mut self, e: Event) -> Result<(), EventError>;      // the same, says why
+    pub fn subscribe(&mut self, who: Subscriber, filter: Filter) -> Result<SubId, BusError>;  // Subscriber: Module | Plugin | Lua; bounded overall and per owner
+    pub fn subscribe_with(&mut self, who: Subscriber, filter: Filter, capacity: usize) -> Result<SubId, BusError>;
+    pub fn unsubscribe(&mut self, id: SubId) -> bool;
     pub fn unsubscribe_owner(&mut self, who: &Subscriber);
     pub fn drain(&mut self, deliver: &mut dyn FnMut(&Subscriber, &Event));
 }
@@ -264,14 +292,27 @@ pub enum Decision { Allow, Deny(Reason), Ask(Prompt) }
 pub struct Engine { /* grants, policy, log */ }
 impl Engine {
     pub fn decide(&self, r: &Request) -> Decision;     // pure: policy and grants and defaults, the strictest wins
-    pub fn grant(&mut self, subject: &Subject, right: &Right, level: Level, scope: Scope); // from the user's answer
+    pub fn check(&mut self, r: &Request, now: u64) -> Decision;   // `decide` for use: logs it and consumes a `Once` grant
+    pub fn grant(&mut self, subject: &Subject, right: &Right, level: Level, scope: Scope) -> Result<(), GrantError>; // from the user's answer
+    pub fn grant_with(&mut self, who: Who, right: &Right, resource: Option<String>, grant: Grant) -> Result<(), GrantError>; // a whole kind, one resource, an end time
+    pub fn revoke(&mut self, who: &Who, right: &Right, resource: Option<&str>);
     pub fn load_policy(&mut self, p: Policy);          // policy.toml: deny lists, level ceilings, locked rights
     pub fn log(&self) -> &[Audit];                     // who, what, resource, decision, time; the app writes it to disk
 }
-pub struct Policy { pub deny: Vec<RightPattern>, pub ceiling: Vec<(RightPattern, Level)>, pub lock: Vec<RightPattern> }
+pub struct Policy {
+    pub deny: Vec<RightPattern>, pub ceiling: Vec<(RightPattern, Level)>, pub lock: Vec<RightPattern>,
+    pub only: Vec<(RightPattern, Vec<String>)>,    // resources a right may be used on (hosts, providers, relays); a request without a resource is refused
+    pub never: Vec<(RightPattern, Vec<String>)>,   // resources it is never used on
+}
 ```
 
-- A **right pattern** can end in `.*` (`dock.*`).
+- A **right pattern** can end in `.*` (`dock.*`). The most specific ceiling counts (an exact id can lift `dock.*`); of equal ones the stricter.
+- `only` and `never` hold resource patterns (`resource_matches`); with no matching `only` entry anything goes, an empty list allows nothing.
+- `grant` and `grant_with` refuse an unknown right, a locked right, a right the catalogue never gives that kind of subject, and a
+  `Once` grant that is not `Allow` (`GrantError`). `Once` is consumed by `check`, `Session` ends with `end_session`, `Always` is stored by the
+  app (`persistent_grants`, `restore_grants`, which skips what it may not trust).
+- The data channels have two rights: `data.channel.publish` (powerful) and `data.channel.read`; the channel is the resource.
+- Event rights are `events.<kind>` (`EventKind::right_name`); `commands.invoke` is the right to run commands by id (resource: the command id).
 - **Strictest wins**: policy `deny` beats any grant; a ceiling caps a grant; `lock` means the user cannot change it in the UI.
 - `Ask` makes the GUI show a prompt (once, per session, always) and call `grant` with the answer.
   A subject that cannot be asked (Script, Relay) gets `Deny` instead of `Ask`.
@@ -375,14 +416,42 @@ pub struct Contributions {
 pub struct SidebarView { pub id: ViewId, pub title: MsgRef, pub icon: Option<String>, pub default_dock: DockId, pub min_width: f32 }
 pub struct PaneType { pub kind: PaneKind, pub title: MsgRef, pub embeds_terminal: bool, pub opens_with: Option<CommandId> }
 pub struct BarItem { pub id: String, pub bar: Bar, pub title: MsgRef, pub applies: When, pub default_on: bool, pub order: i32,
-                     pub content: ItemContent }             // Text/Badge/Button(CommandId)/Counter/View(...)
+                     pub content: ItemContent }             // Text/Badge{text, color}/Button{label, command}/Counter{label, channel}/View(ViewId)
 pub enum Bar { PaneHeader, PaneFooter, TopBar, StatusBar }
 pub struct MarkRule { pub id: String, pub pattern: MarkPattern /* regex-automata, linear time */, pub style: MarkStyle /* tokens only */, pub hover: Option<String>, pub applies: When }
 pub struct HoverCard { pub id: String, pub title: MsgRef, pub body: Vec<Line>, pub buttons: Vec<(MsgRef, CommandId)> }
+pub struct Line { pub text: MsgRef, pub color: Option<String> }       // the marked text is passed to the message as the argument `match`
+pub struct MarkStyle { pub color: Option<String>, pub fill: Option<String>, pub underline: Underline /* None | Dotted | Solid */ }  // token names
 pub struct MenuItem { pub id: String, pub title: MsgRef, pub command: CommandId, pub applies: When, pub group: MenuGroup }
-pub struct BarLayout { pub top: Vec<ItemRef>, pub pane_header: Vec<ItemRef>, pub pane_footer: Vec<ItemRef>, pub status: Vec<ItemRef> } // the user's order (customise mode)
+pub enum MenuGroup { Selection, Pane, Tools, Other }
+pub struct BarLayout { pub top: Vec<ItemRef>, pub pane_header: Vec<ItemRef>, pub pane_footer: Vec<ItemRef>, pub status: Vec<ItemRef>,
+                       pub removed: Vec<ItemRef> } // the user's order (customise mode); `removed`: default-on items the user took out
 pub struct ItemRef { pub owner: ModuleId, pub item: String }
+// what the enabled modules add, merged in a fixed order (modules by id, bar items by (order, owner, id)); lives in patina-docks
+pub struct ActiveContributions { pub views: Vec<Owned<SidebarView>>, /* ... one list per dock point ... */ pub denied: Vec<(ModuleId, DockPoint)> }
+impl ActiveContributions {
+    pub fn build<'a>(parts: impl IntoIterator<Item = (&'a ModuleId, &'a Contributions)>) -> Self;
+    pub fn visible_items(&self, bar: Bar, layout: &BarLayout, ctx: &Context) -> Vec<&Owned<BarItem>>;  // user's order, `applies` true
+    pub fn keys(&self) -> BTreeSet<ContribKey>;       // for `ActiveDiff::between(old, new)`: what appeared, what went
+}
+impl BarLayout { pub fn resolve(&self, active: &ActiveContributions) -> Resolved; /* + defaults, insert, move_item, remove, reset, validate, to_json, from_json */ }
+// the glue into the other crates (patina-docks)
+pub fn apply_commands(active: &ActiveContributions, reg: &mut commands::Registry, keymap: &mut Keymap) -> Result<(), Vec<ApplyError>>;
+pub fn schema_of(active: &ActiveContributions) -> Result<Schema, Vec<SchemaError>>;
 ```
+
+`Command`, `Binding` and `Section` in `Contributions` are the types of `patina-commands` and `patina-settings`, not copies.
+`Contributions::validate(owner)` checks every id is valid and owned (a global id, a command or a pane kind, is `<owner>` or
+`<owner>.<name>`; bar items, marks, hovers and menu entries have ids local to the owner), texts are message ids, colours are
+token names, `when` expressions parse, a bar item is in the list of its bar, a mark's hover card exists, a binding runs a command
+of its owner and has `Source::Default` (the source of a plugin's binding is set by `apply_commands`), every item key of a
+settings section starts with the owner's name space, and the counts stay inside `limits`.
+
+`apply_commands` makes the registry and the keymap show exactly the active modules: the commands of an active owner are registered
+anew, every other owner known to the registry is switched off (its commands stay known, so a caller hears "switched off"), and
+all default and plugin bindings of the keymap are replaced by the active ones (a plugin module's get `Source::Plugin`); the
+user's own bindings stay. Register nothing by hand next to it. Problems (a reserved chord, a full registry) do not stop the rest.
+`schema_of` builds the settings schema of the enabled modules in one go (two modules using one key is an error).
 
 A pane header item can apply to "all ssh panes" (`applies = pane.is_ssh`). A mark rule has a
 pattern budget (linear-time engine, length and count limits per screen). Hover cards and context
@@ -398,11 +467,29 @@ pub trait Module { fn manifest(&self) -> ModuleManifest; fn on_enable(&mut self,
 pub struct Registry { /* manifests, enabled set */ }
 impl Registry {
     pub fn add(&mut self, m: ModuleManifest) -> Result<(), ModuleError>;
-    pub fn set_enabled(&mut self, id: &ModuleId, on: bool) -> Result<Vec<ModuleId> /* also switched */, ModuleError>; // dependencies
+    pub fn set_enabled(&mut self, id: &ModuleId, on: bool) -> Result<Switched, ModuleError>;
     pub fn active(&self) -> ActiveContributions;       // only what enabled modules add; menus, palette, bars read this
     pub fn is_enabled(&self, id: &ModuleId) -> bool;
+    pub fn remove(&mut self, id: &ModuleId) -> Result<Switched, ModuleError>;   // a plugin that is uninstalled
+    pub fn enable_defaults(&mut self) -> Switched;     // the built-in `default_on` modules, needs first
+    pub fn refresh(&mut self) -> ActiveDiff;           // after the user granted or took back a right
+    pub fn dependants(&self, id: &ModuleId) -> Vec<ModuleId>;
 }
+pub struct Switched { pub switched: Vec<ModuleId>, pub diff: ActiveDiff }  // `switched`: hook order, dependants first when going off, the module last
+pub type RightCheck = Box<dyn Fn(&ModuleId, &Right) -> bool + Send + Sync>;   // `Registry::new(check)`: may a plugin module use this dock point?
+// patina-modules also holds the adapters from the rights engine
+pub struct EngineRights<'a>(pub &'a Engine);       // `commands::RightCheck`: only `Decision::Allow` passes, an `Ask` is refused
+pub fn dock_rights(engine: Arc<Mutex<Engine>>) -> RightCheck;   // `plugin.<id>` is the plugin `<id>`; built-ins are never asked
+pub fn subject_of(caller: &Caller) -> Subject;      // `Remote` is the relay role `viewer`, `Ai` the agent `ai`
 ```
+
+- **No auto-enable.** Switching a module on needs the modules it `needs` to be on already (`ModuleError::NeedsOff` names them);
+  the registry never turns one on by itself. Switching off turns the modules that need it off first and reports them.
+- A module id is a plain word for a built-in and `plugin.<id>` for a plugin; no id may be the dotted prefix of another module's
+  (they would own the same ids). `add` validates the contributions (`Contributions::validate`) and refuses a cycle of `needs`; a need
+  that is not registered yet is allowed, but the module cannot be switched on before.
+- A plugin module gets only the dock points whose right `check` grants; the rest is listed in `ActiveContributions::denied`.
+- The registry never calls `Module`: the app runs `on_enable`/`on_disable` for `Switched::switched`, in that order.
 
 A module that is switched off disappears from menus, palette, bars, settings and shortcuts, its
 background work stops, and its stored data stays. The built-in features of 2.x become modules
