@@ -137,6 +137,9 @@ mod patina {
             pub mod evidence_list;
             pub mod file;
         }
+        pub mod filler {
+            pub mod de_password;
+        }
         pub mod secrets {
             pub mod de_secret_access;
             pub mod de_secret_providers;
@@ -159,9 +162,9 @@ mod patina {
             }
             // The vault (without the screen lock's D-Bus listener under `cfg(fuzzing)`) and a
             // stand-in for its application side (`app.rs` needs `main.rs`).
-            pub mod vault;
             #[path = "../../../fuzz/src/secrets_app_stub.rs"]
             pub mod app;
+            pub mod vault;
         }
         pub mod checks {
             pub mod de_check_profiles;
