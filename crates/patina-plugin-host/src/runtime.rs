@@ -35,6 +35,16 @@ pub struct WasmPlugin {
     pub budget: Budget,
 }
 
+/// What it takes to load a Lua plugin.
+pub struct LuaPlugin {
+    /// The source files of the package (`main.lua` and what it requires).
+    pub files: crate::lua::Files,
+    pub allowed: Allowed,
+    pub api: Arc<dyn HostApi>,
+    pub gate: Arc<dyn RightGate>,
+    pub budget: Budget,
+}
+
 type Reply_<T> = SyncSender<T>;
 type Make = Box<dyn FnOnce(&Engine) -> Result<Box<dyn Guest>, LoadError> + Send>;
 
@@ -157,6 +167,31 @@ impl Runtime {
             id,
             move |engine| {
                 WasmGuest::load(engine, &bytes, &allowed, gated, budget)
+                    .map(|g| Box::new(g) as Box<dyn Guest>)
+            },
+            timeout,
+        )
+    }
+
+    /// Loads a Lua plugin; it fails when a file is not valid Lua source text.
+    pub fn load_lua(
+        &self,
+        id: &PluginId,
+        plugin: LuaPlugin,
+        timeout: Duration,
+    ) -> Result<(), LoadError> {
+        let LuaPlugin {
+            files,
+            allowed,
+            api,
+            gate,
+            budget,
+        } = plugin;
+        let gated = Arc::new(Gated::new(id.clone(), api, gate));
+        self.load_guest(
+            id,
+            move |_| {
+                crate::lua::LuaGuest::load(files, allowed, gated, budget)
                     .map(|g| Box::new(g) as Box<dyn Guest>)
             },
             timeout,

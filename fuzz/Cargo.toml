@@ -68,6 +68,8 @@ patina-rights = { path = "../crates/patina-rights" }
 patina-tokens = { path = "../crates/patina-tokens" }
 patina-settings = { path = "../crates/patina-settings" }
 patina-inventory = { path = "../crates/patina-inventory" }
+# The Lua guest of the plugin host (crates/patina-plugin-host/src/lua/fuzz.rs, built under `cfg(fuzzing)`).
+patina-plugin-host = { path = "../crates/patina-plugin-host" }
 # The pairing code as a QR code and wiped secrets (remote/devices/), as in Patina.
 qrcode = { version = "0.14.1", default-features = false }
 zeroize = "1.9.2"
@@ -302,6 +304,13 @@ bench = false
 [[bin]]
 name = "text_tools"
 path = "fuzz_targets/text_tools.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lua_script_load"
+path = "fuzz_targets/lua_script_load.rs"
 test = false
 doc = false
 bench = false
