@@ -1419,3 +1419,55 @@ fn json_goes_both_ways() {
         "true"
     );
 }
+
+#[test]
+fn an_error_value_cannot_run_code_or_loop_when_the_host_reads_it() {
+    // The host turns the error of a script into text; neither the text conversion of the value
+    // nor an `__index` or `__len` on it may run unbounded.
+    for src in [
+        "error(setmetatable({}, {__tostring = function() while true do end end}))",
+        "error(setmetatable({}, {__tostring = function() return string.rep('x', 1e9) end}))",
+        "error(setmetatable({}, {__index = function() while true do end end}))",
+        "error(setmetatable({}, {__len = function() while true do end end}))",
+        "error(setmetatable({}, {__name = string.rep('x', 1e8)}))",
+        "error(string.rep('x', 1e8))",
+    ] {
+        let r = eval(src);
+        assert!(
+            matches!(
+                r,
+                Err(CallError::Trap(_)
+                    | CallError::Timeout
+                    | CallError::OutOfMemory
+                    | CallError::OutOfFuel)
+            ),
+            "{src}: {r:?}"
+        );
+    }
+}
+
+#[test]
+fn a_value_with_metamethods_cannot_run_code_inside_the_host_functions() {
+    // json.encode, string.format and table.concat see a table with metamethods: they must stay
+    // inside the budgets, never loop for good.
+    for src in [
+        "return patina.json.encode(setmetatable({}, {__index = function() while true do end end}))",
+        "return patina.json.encode(setmetatable({}, {__pairs = function() while true do end end}))",
+        "return string.format('%s', setmetatable({}, {__tostring = function() while true do end end}))",
+        "return table.concat(setmetatable({}, {__index = function() while true do end end, __len = function() return 1e9 end}))",
+    ] {
+        let r = eval(src);
+        assert!(
+            matches!(
+                r,
+                Err(
+                    CallError::Trap(_)
+                        | CallError::Timeout
+                        | CallError::OutOfMemory
+                        | CallError::OutOfFuel
+                )
+            ) || r.is_ok(),
+            "{src}: {r:?}"
+        );
+    }
+}
