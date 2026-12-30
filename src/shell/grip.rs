@@ -81,6 +81,11 @@ impl GripState {
         Some(GripEvent::Drag(delta))
     }
 
+    /// What was reported since the last layout (the model may not show it yet).
+    pub fn pending(&self) -> f32 {
+        self.pending
+    }
+
     /// Only `given` of the `asked` pixels of the last `Drag` were used (a minimum size).
     pub fn confirm(&mut self, asked: f32, given: f32) {
         self.pending += given - asked;

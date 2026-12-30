@@ -31,8 +31,8 @@ pub mod stack;
 pub mod style;
 pub mod tree;
 
-//#[cfg(test)]
-//mod shots;
+#[cfg(test)]
+mod shots;
 
 use iced::Point;
 use patina_ids::{DockId, PaneId, ViewId};

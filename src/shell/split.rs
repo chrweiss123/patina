@@ -349,7 +349,9 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Split<'_, M> {
                     if let Some(GripEvent::Drag(px)) =
                         state.grip.moved(along(self.axis, *position), origin)
                     {
-                        let given = clamp_px(&lay, i, px, &self.mins);
+                        // `lay` still shows the model before what was reported since.
+                        let before = state.grip.pending() - px;
+                        let given = clamp_px(&lay, i, before + px, &self.mins) - before;
                         state.grip.confirm(px, given);
                         if given.abs() > f32::EPSILON && lay.span > 0.0 {
                             shell.publish((self.sink)(ShellMsg::Resize {

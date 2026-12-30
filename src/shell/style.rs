@@ -60,7 +60,7 @@ pub fn chip<'a, M: 'a>(
             .font(UI_MEDIUM)
             .wrapping(text::Wrapping::None),
     )
-    .padding(Padding::from([2.0, t.space.s]))
+    .padding(Padding::from([3.5, t.space.m]))
     .style(move |_| container::Style {
         background: Some(Background::Color(bg)),
         text_color: Some(fg),
@@ -98,7 +98,7 @@ pub fn outline_button<'a, M: Clone + 'a>(
             .font(UI_MEDIUM)
             .wrapping(text::Wrapping::None),
     )
-    .padding(Padding::from([3.0, t.space.m]))
+    .padding(Padding::from([4.5, t.space.m]))
     .on_press(msg)
     .style(move |_, status| button::Style {
         background: matches!(status, button::Status::Hovered | button::Status::Pressed)

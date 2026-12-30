@@ -96,7 +96,9 @@ pub fn pane_frame<'a, M: Clone + 'a>(
         col = col.push(rule()).push(footer);
     }
     let ring = if f.focused { c.accent } else { c.border };
+    // 1 px of padding: the border is drawn first and the header must not paint over it
     container(col)
+        .padding(1.0)
         .id(frame_id(f.pane))
         .width(Length::Fill)
         .height(Length::Fill)
