@@ -287,7 +287,7 @@ impl App {
     /// info changed.
     pub(crate) fn cockpit_info_refresh(&mut self) {
         use crate::host_info_app::{host_target, lists_for, matching};
-        let lists = lists_for(&self.host_info);
+        let lists = lists_for(&self.host_info, &self.inventory.host_lists());
         let entries = std::sync::Arc::clone(&self.host_info);
         for win in self.windows_mut() {
             for row in &mut win.cockpit.rows {

@@ -772,7 +772,7 @@ impl App {
         };
         let list = &self.settings.snippets.list;
         let lists = if list.iter().any(|snippet| !snippet.scope.is_everywhere()) {
-            crate::hosts::lists::saved()
+            crate::inventory_lists::saved()
         } else {
             Vec::new()
         };

@@ -221,7 +221,7 @@ impl State {
             git: Git::system(),
             libraries,
             bad,
-            hosts_file: lists::default_path(),
+            hosts_file: crate::inventory_lists::default_path(),
             data_dir: crate::plugin::data_dir(),
             ..State::default()
         }
@@ -293,7 +293,7 @@ impl Local {
             .map(|path| path.with_file_name(host_info::FILE))
             .and_then(|path| read_info(&path).map(|entries| (path, entries)));
         let hosts = hosts_file.and_then(|path| {
-            let file = lists::load_file(&path).ok()?;
+            let file = crate::inventory_lists::load_file(&path).ok()?;
             Some((path, file))
         });
         Local {
@@ -751,7 +751,7 @@ fn write_files(local: &Local) -> Written {
         ..Written::default()
     };
     if let (true, Some((path, file))) = (local.hosts_changed, &local.hosts) {
-        match lists::save(path, file) {
+        match crate::inventory_lists::save(path, file) {
             Ok(Some(notice)) => written.notices.push(notice),
             Ok(None) => {}
             Err(error) => {
@@ -998,7 +998,7 @@ fn apply(
     // written over, its lists come again with the next fetch.
     let mut stale = false;
     if let (true, Some((path, file))) = (local.hosts_changed, &hosts) {
-        if lists::load_file(path).ok().as_ref() != Some(file) {
+        if crate::inventory_lists::load_file(path).ok().as_ref() != Some(file) {
             local.hosts_changed = false;
             keep_old(&mut items, &library.items, Kind::HostList);
             stale = true;

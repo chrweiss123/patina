@@ -150,7 +150,7 @@ impl State {
         self.path_error = None;
         self.import_error = None;
         self.device_only = hosts_file
-            .and_then(|path| lists::load_file(path).ok())
+            .and_then(|path| crate::inventory_lists::load_file(path).ok())
             .map_or(0, |file| {
                 file.lists.iter().filter(|list| list.device_only).count()
             });

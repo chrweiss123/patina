@@ -51,8 +51,8 @@ fn stored() -> (Vec<Profile>, Connections) {
         .and_then(|path| serial::load(&path).ok())
         .map(|parsed| parsed.profiles)
         .unwrap_or_default();
-    let connections = lists::default_path()
-        .and_then(|path| lists::load_file(&path).ok())
+    let connections = crate::inventory_lists::default_path()
+        .and_then(|path| crate::inventory_lists::load_file(&path).ok())
         .map(|file| Connections::new(&file.connections))
         .unwrap_or_default();
     (profiles, connections)

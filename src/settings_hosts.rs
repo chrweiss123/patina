@@ -348,7 +348,7 @@ pub struct State {
 impl State {
     /// State with the real files (`None` in tests).
     pub fn new() -> Self {
-        let mut state = Self::with_paths(lists::default_path(), history::default_path());
+        let mut state = Self::with_paths(crate::inventory_lists::default_path(), history::default_path());
         state.conn = crate::settings_conn::Page::new();
         let env = crate::recorder::Env::from_process();
         state.default_folder = crate::recorder::default_folder(&env)
@@ -684,7 +684,7 @@ impl State {
                 if let (Some(name), Some(path)) =
                     (self.confirm_delete.take(), self.lists_path.clone())
                 {
-                    match lists::remove_list(&path, &name) {
+                    match crate::inventory_lists::remove_list(&path, &name) {
                         Ok(notice) => self.reloaded_after_save(notice),
                         Err(err) => self.lists_error = Some(err),
                     }
@@ -776,7 +776,7 @@ impl State {
     /// `hosts.toml` as it is now (nothing in tests).
     fn read_file(&self) -> Result<lists::HostsFile, String> {
         match &self.lists_path {
-            Some(path) => lists::load_file(path),
+            Some(path) => crate::inventory_lists::load_file(path),
             None => Ok(lists::HostsFile::default()),
         }
     }
@@ -814,7 +814,7 @@ impl State {
         }
         // What `set_notes` stores, so the file need not be read again.
         let notes = lists::clean_notes(self.notes_parsed.notes.clone());
-        match lists::set_notes(&path, notes.clone()) {
+        match crate::inventory_lists::set_notes(&path, notes.clone()) {
             Ok(notice) => {
                 self.show_notes(Ok(notes));
                 self.saved_notes = Some(self.notes_stored.clone());
@@ -882,7 +882,7 @@ impl State {
     }
 }
 
-/// Saves the edited list (normalized, through `lists::add_list`); a renamed
+/// Saves the edited list (normalized, through `crate::inventory_lists::add_list`); a renamed
 /// list replaces the old one. Errors and the notice about a backup are texts for the user;
 /// also gives the name the list was saved with.
 fn save_list(path: &Path, editor: &ListEditor) -> Result<(Option<String>, String), String> {
@@ -910,7 +910,7 @@ fn save_list(path: &Path, editor: &ListEditor) -> Result<(Option<String>, String
     // Never give this list the name of another one, also not in another case (names are
     // looked up ignoring case); a rename that only changes the case is fine.
     if renamed
-        && lists::load(path)?.iter().any(|known| {
+        && crate::inventory_lists::load(path)?.iter().any(|known| {
             same_name(&known.name, &list.name) && Some(&known.name) != editor.original.as_ref()
         })
     {
@@ -921,13 +921,13 @@ fn save_list(path: &Path, editor: &ListEditor) -> Result<(Option<String>, String
     }
     let name = list.name.clone();
     // Only the first save can need a backup: it leaves a file Patina wrote itself.
-    let notice = lists::add_list(path, list)?;
+    let notice = crate::inventory_lists::add_list(path, list)?;
     if let Some(original) = editor
         .original
         .as_ref()
         .filter(|original| **original != name)
     {
-        lists::remove_list(path, original)?;
+        crate::inventory_lists::remove_list(path, original)?;
     }
     Ok((notice, name))
 }
@@ -2236,7 +2236,7 @@ mod tests {
         let _ = state.update(Msg::EditorUserMode(UserMode::Own), &settings);
         let _ = state.update(Msg::EditorSave, &settings);
         assert!(state.editor.is_none());
-        let saved = lists::load(&path).unwrap();
+        let saved = crate::inventory_lists::load(&path).unwrap();
         assert_eq!(saved[0].user, ListUser::Own);
         assert_eq!(saved[0].hosts, ["a", "admin@b"]);
         // Editing it shows the mode again; the field keeps a name typed before.
@@ -2246,14 +2246,14 @@ mod tests {
         let _ = state.update(Msg::EditorUserMode(UserMode::Other), &settings);
         let _ = state.update(Msg::EditorSave, &settings);
         assert_eq!(
-            lists::load(&path).unwrap()[0].user,
+            crate::inventory_lists::load(&path).unwrap()[0].user,
             ListUser::Other("ops".into())
         );
         let _ = state.update(Msg::EditList("L".into()), &settings);
         assert_eq!(state.editor.as_ref().map(|e| e.user.as_str()), Some("ops"));
         let _ = state.update(Msg::EditorUserMode(UserMode::None), &settings);
         let _ = state.update(Msg::EditorSave, &settings);
-        assert_eq!(lists::load(&path).unwrap()[0].user, ListUser::Unset);
+        assert_eq!(crate::inventory_lists::load(&path).unwrap()[0].user, ListUser::Unset);
         // The row says which user the list has.
         let details = |user: ListUser| {
             let mut list = list("L", None, &["a", "b", "c"]);
@@ -2267,7 +2267,7 @@ mod tests {
 
     /// The names of the lists in the file.
     fn list_names(path: &Path) -> Vec<String> {
-        lists::load(path)
+        crate::inventory_lists::load(path)
             .unwrap()
             .into_iter()
             .map(|list| list.name)
@@ -2278,7 +2278,7 @@ mod tests {
     fn a_list_name_differing_only_in_case_already_exists() {
         let dir = TempDir::new();
         let path = dir.0.join("hosts.toml");
-        lists::add_list(&path, list("Prod", None, &["p1"])).unwrap();
+        crate::inventory_lists::add_list(&path, list("Prod", None, &["p1"])).unwrap();
         let settings = Settings::default();
         let mut state = state(&dir);
         state.open(&settings);
@@ -2297,7 +2297,7 @@ mod tests {
     fn renaming_a_list_only_in_case_keeps_one_list() {
         let dir = TempDir::new();
         let path = dir.0.join("hosts.toml");
-        lists::add_list(&path, list("Prod", None, &["p1"])).unwrap();
+        crate::inventory_lists::add_list(&path, list("Prod", None, &["p1"])).unwrap();
         let settings = Settings::default();
         let mut state = state(&dir);
         state.open(&settings);
@@ -2316,7 +2316,7 @@ mod tests {
     fn renaming_a_host_list_carries_snippet_scopes() {
         let dir = TempDir::new();
         let path = dir.0.join("hosts.toml");
-        lists::add_list(&path, list("DNS", None, &["ns1"])).unwrap();
+        crate::inventory_lists::add_list(&path, list("DNS", None, &["ns1"])).unwrap();
         let mut settings = Settings::default();
         settings.snippets.list = vec![crate::snippets::Snippet {
             name: "Restart named".into(),
@@ -2398,7 +2398,7 @@ mod tests {
         let _ = state.update(Msg::EditorSave, &settings);
         assert!(state.editor.is_none());
         let want = list("DNS live", Some("root"), &["dns-live-01", "dns-live-02"]);
-        assert_eq!(lists::load(&path).unwrap(), std::slice::from_ref(&want));
+        assert_eq!(crate::inventory_lists::load(&path).unwrap(), std::slice::from_ref(&want));
         assert_eq!(state.lists, [want]);
         // A second new list may not take the same name.
         let _ = state.update(Msg::NewList, &settings);
@@ -2412,14 +2412,14 @@ mod tests {
             .is_some_and(|e| e.contains("already exists")));
         let _ = state.update(Msg::EditorCancel, &settings);
         assert!(state.editor.is_none());
-        assert_eq!(lists::load(&path).unwrap().len(), 1);
+        assert_eq!(crate::inventory_lists::load(&path).unwrap().len(), 1);
     }
 
     #[test]
     fn renaming_a_list_removes_the_old_one() {
         let dir = TempDir::new();
         let path = dir.0.join("hosts.toml");
-        lists::save(
+        crate::inventory_lists::save(
             &path,
             &only(vec![list("A", None, &["a1"]), list("B", None, &["b1"])]),
         )
@@ -2441,7 +2441,7 @@ mod tests {
         editor_hosts(&mut state, "a1 a2", &settings);
         let _ = state.update(Msg::EditorSave, &settings);
         assert!(state.editor.is_none());
-        let names: Vec<_> = lists::load(&path)
+        let names: Vec<_> = crate::inventory_lists::load(&path)
             .unwrap()
             .into_iter()
             .map(|l| (l.name, l.hosts))
@@ -2458,14 +2458,14 @@ mod tests {
         let _ = state.update(Msg::EditorUserMode(UserMode::Other), &settings);
         let _ = state.update(Msg::EditorUser("admin".into()), &settings);
         let _ = state.update(Msg::EditorSave, &settings);
-        assert_eq!(lists::load(&path).unwrap()[1].user.name(), Some("admin"));
+        assert_eq!(crate::inventory_lists::load(&path).unwrap()[1].user.name(), Some("admin"));
     }
 
     #[test]
     fn deleting_a_list_asks_first() {
         let dir = TempDir::new();
         let path = dir.0.join("hosts.toml");
-        lists::save(
+        crate::inventory_lists::save(
             &path,
             &only(vec![list("A", None, &["a1"]), list("B", None, &["b1"])]),
         )
@@ -2476,12 +2476,12 @@ mod tests {
         let _ = state.update(Msg::DeleteList("A".into()), &settings);
         assert_eq!(state.confirm_delete.as_deref(), Some("A"));
         let _ = state.update(Msg::DeleteCancel, &settings);
-        assert_eq!(lists::load(&path).unwrap().len(), 2);
+        assert_eq!(crate::inventory_lists::load(&path).unwrap().len(), 2);
         let _ = state.update(Msg::DeleteList("A".into()), &settings);
         let _ = state.update(Msg::DeleteConfirm, &settings);
         assert_eq!(state.confirm_delete, None);
         assert_eq!(state.lists, [list("B", None, &["b1"])]);
-        assert_eq!(lists::load(&path).unwrap(), state.lists);
+        assert_eq!(crate::inventory_lists::load(&path).unwrap(), state.lists);
     }
 
     #[test]
@@ -2561,7 +2561,7 @@ mod tests {
         let _ = state.update(Msg::EditorDeviceOnly(true), &settings);
         let _ = state.update(Msg::EditorSave, &settings);
         assert!(state.editor.is_none());
-        assert!(lists::load(&path).unwrap()[0].device_only);
+        assert!(crate::inventory_lists::load(&path).unwrap()[0].device_only);
         let _ = view(&state, &settings);
         // Editing shows the mark; switched off, the list is exported again.
         let _ = state.update(Msg::EditList("Lab".into()), &settings);
@@ -2569,7 +2569,7 @@ mod tests {
         let _ = view(&state, &settings);
         let _ = state.update(Msg::EditorDeviceOnly(false), &settings);
         let _ = state.update(Msg::EditorSave, &settings);
-        assert!(!lists::load(&path).unwrap()[0].device_only);
+        assert!(!crate::inventory_lists::load(&path).unwrap()[0].device_only);
     }
 
     #[test]
@@ -2609,7 +2609,7 @@ mod tests {
     fn notes_are_saved_and_reverted_and_keep_the_lists() {
         let dir = TempDir::new();
         let path = dir.0.join("hosts.toml");
-        lists::save(&path, &only(vec![list("A", None, &["a1"])])).unwrap();
+        crate::inventory_lists::save(&path, &only(vec![list("A", None, &["a1"])])).unwrap();
         let settings = Settings::default();
         let mut state = state(&dir);
         state.open(&settings);
@@ -2618,11 +2618,11 @@ mod tests {
         assert!(state.notes_changed());
         // An invalid line blocks saving.
         let _ = state.update(Msg::NotesSave, &settings);
-        assert!(lists::load_file(&path).unwrap().notes.is_empty());
+        assert!(crate::inventory_lists::load_file(&path).unwrap().notes.is_empty());
         let _ = view(&state, &settings);
         type_notes(&mut state, "a1   first \nb1 second", &settings);
         let _ = state.update(Msg::NotesSave, &settings);
-        let file = lists::load_file(&path).unwrap();
+        let file = crate::inventory_lists::load_file(&path).unwrap();
         assert_eq!(file.lists, [list("A", None, &["a1"])]);
         assert_eq!(file.notes.len(), 2);
         assert_eq!(state.notes.text().trim_end(), "a1 first\nb1 second");
@@ -2635,7 +2635,7 @@ mod tests {
         let _ = state.update(Msg::EditList("A".into()), &settings);
         let _ = state.update(Msg::EditorUser("root".into()), &settings);
         let _ = state.update(Msg::EditorSave, &settings);
-        assert_eq!(lists::load_file(&path).unwrap().notes.len(), 2);
+        assert_eq!(crate::inventory_lists::load_file(&path).unwrap().notes.len(), 2);
         type_notes(&mut state, "", &settings);
         assert!(state.notes_changed());
         let _ = state.update(Msg::NotesRevert, &settings);
@@ -2684,7 +2684,7 @@ mod tests {
         let dir = TempDir::new();
         let mut b = list("B", None, &["b1", "b2"]);
         b.device_only = true;
-        lists::save(
+        crate::inventory_lists::save(
             &dir.0.join("hosts.toml"),
             &lists::HostsFile {
                 connections: Vec::new(),

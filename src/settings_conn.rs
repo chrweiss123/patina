@@ -123,7 +123,7 @@ impl Page {
     /// The page is shown: read both files (`lists_path`: `hosts.toml`).
     pub fn open(&mut self, lists_path: Option<&Path>) {
         let connections = match lists_path {
-            Some(path) => lists::load_file(path).map(|file| file.connections),
+            Some(path) => crate::inventory_lists::load_file(path).map(|file| file.connections),
             None => Ok(Vec::new()),
         };
         self.connections
@@ -170,7 +170,7 @@ impl Page {
 
     fn open_connections(&mut self, lists_path: Option<&Path>) {
         let stored = match lists_path {
-            Some(path) => lists::load_file(path).map(|file| file.connections),
+            Some(path) => crate::inventory_lists::load_file(path).map(|file| file.connections),
             None => Ok(Vec::new()),
         };
         self.connections
@@ -186,7 +186,7 @@ impl Page {
             return;
         }
         let entries = lists::clean_connections(self.connections.parsed.clone());
-        match lists::set_connections(path, entries.clone()) {
+        match crate::inventory_lists::set_connections(path, entries.clone()) {
             Ok(notice) => {
                 self.connections
                     .show(Ok(entries), connection_line, parse_connections);
@@ -504,7 +504,7 @@ mod tests {
         let temp = TempDir::new();
         let lists_path = temp.0.join("hosts.toml");
         let serial_path = temp.0.join("serial.toml");
-        lists::set_notes(
+        crate::inventory_lists::set_notes(
             &lists_path,
             vec![lists::HostNote {
                 host: "sw01".into(),
@@ -524,13 +524,13 @@ mod tests {
         assert!(!page.connections.invalid.is_empty());
         // Nothing is saved while a line is invalid.
         page.update(Msg::ConnectionsSave, Some(&lists_path));
-        assert!(lists::load_file(&lists_path)
+        assert!(crate::inventory_lists::load_file(&lists_path)
             .unwrap()
             .connections
             .is_empty());
         type_into(&mut page, false, "sw01 telnet 2001", &lists_path);
         page.update(Msg::ConnectionsSave, Some(&lists_path));
-        let file = lists::load_file(&lists_path).unwrap();
+        let file = crate::inventory_lists::load_file(&lists_path).unwrap();
         assert_eq!(
             file.connections,
             [HostConnection::new("sw01", Connect::Telnet(2001), None)]

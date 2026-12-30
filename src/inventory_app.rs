@@ -122,6 +122,11 @@ impl InventoryApp {
         self.path.as_deref()
     }
 
+    /// Whether the file was copied to `inventory.json.bak` by a save of this inventory.
+    pub fn took_backup(&self) -> bool {
+        self.backed_up
+    }
+
     /// The reason the file is not used, if it could not be read.
     pub fn store_error(&self) -> Option<&str> {
         self.error.as_deref()
@@ -130,6 +135,16 @@ impl InventoryApp {
     /// What the reading of the ssh configuration found (for the hosts page).
     pub fn ssh(&self) -> &Imported {
         &self.ssh
+    }
+
+    /// The files the app polls for changes: the inventory file, the ssh configuration and what
+    /// it includes.
+    pub fn watched(&self) -> Vec<PathBuf> {
+        self.path
+            .iter()
+            .cloned()
+            .chain(self.ssh.watched.iter().map(|(path, _)| path.clone()))
+            .collect()
     }
 
     /// The texts for the user collected since the last call.
@@ -572,11 +587,19 @@ impl InventoryApp {
         original: Option<&str>,
         keep_mark: bool,
     ) -> Result<(), String> {
+        self.put_list_inner(list, original, keep_mark)?;
+        self.commit()
+    }
+
+    fn put_list_inner(
+        &mut self,
+        list: HostList,
+        original: Option<&str>,
+        keep_mark: bool,
+    ) -> Result<(), String> {
         let list = list.normalized()?;
         if let Some(old) = original.filter(|old| *old != list.name) {
             self.drop_group(old);
-            // The hosts below are looked up in the inventory as it is now.
-            self.rebuild();
         }
         let device_only = if keep_mark {
             self.store
@@ -593,10 +616,19 @@ impl InventoryApp {
         };
         self.store.groups.insert(list.name.clone(), group);
         let mut wanted: HashSet<String> = HashSet::new();
+        // The hosts that exist: those of other sources as of the last build, the typed-in ones
+        // as they are in the store (a list may have made or removed some just now).
         let mut known: HashMap<String, String> = self
             .inv
             .iter()
+            .filter(|h| h.source != Source::Manual)
             .map(|h| (h.name.to_lowercase(), h.name.clone()))
+            .chain(
+                self.store
+                    .hosts
+                    .iter()
+                    .map(|h| (h.name.to_lowercase(), h.name.clone())),
+            )
             .collect();
         for entry in &list.hosts {
             let alias = alias_of(&entry.host);
@@ -621,18 +653,30 @@ impl InventoryApp {
             };
             self.join_group(&name, &list.name, entry.user.as_deref());
         }
-        let current: Vec<String> = self
-            .inv
-            .by_group(&list.name)
-            .iter()
-            .map(|h| h.name.clone())
-            .collect();
-        for name in current {
+        for name in self.members_of(&list.name) {
             if !wanted.contains(&name.to_lowercase()) {
                 self.leave_group(&name, &list.name);
             }
         }
-        self.commit()
+        Ok(())
+    }
+
+    /// The names of the hosts the user put in a group (typed-in hosts and labels added by hand;
+    /// a group a source itself gives cannot be left).
+    fn members_of(&self, group: &str) -> Vec<String> {
+        self.store
+            .hosts
+            .iter()
+            .filter(|h| h.groups.contains(group))
+            .map(|h| h.name.clone())
+            .chain(
+                self.store
+                    .labels
+                    .iter()
+                    .filter(|(_, l)| l.groups.contains(group))
+                    .map(|(name, _)| name.clone()),
+            )
+            .collect()
     }
 
     fn join_group(&mut self, name: &str, group: &str, user: Option<&str>) {
@@ -672,26 +716,41 @@ impl InventoryApp {
     }
 
     fn drop_group(&mut self, group: &str) {
-        let members: Vec<String> = self
-            .inv
-            .by_group(group)
-            .iter()
-            .map(|h| h.name.clone())
-            .collect();
-        for name in members {
+        for name in self.members_of(group) {
             self.leave_group(&name, group);
         }
-        // Labels may name a host that is gone for now.
-        self.store.labels.retain(|_, l| {
-            l.groups.remove(group);
-            !(l.tags.is_empty() && l.groups.is_empty())
-        });
         self.store.groups.remove(group);
     }
 
     /// Removes a group (its hosts stay, a host that only a list made goes).
     pub fn remove_list(&mut self, name: &str) -> Result<(), String> {
         self.drop_group(name);
+        self.commit()
+    }
+
+    /// Makes the lists, notes and connection types of `file` the inventory's: lists that are not
+    /// in it are removed. One save for all (the path-based `hosts::lists` functions use it).
+    pub fn apply_hosts_file(&mut self, file: &crate::hosts::lists::HostsFile) -> Result<(), String> {
+        let wanted: HashSet<&str> = file.lists.iter().map(|l| l.name.as_str()).collect();
+        let stale: Vec<String> = self
+            .store
+            .groups
+            .keys()
+            .chain(self.store.hosts.iter().flat_map(|h| h.groups.iter()))
+            .chain(self.store.labels.values().flat_map(|l| l.groups.iter()))
+            .filter(|g| !wanted.contains(g.as_str()))
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        for group in stale {
+            self.drop_group(&group);
+        }
+        for list in &file.lists {
+            self.put_list_inner(list.clone(), None, false)?;
+        }
+        self.replace_notes(file.notes.clone());
+        self.replace_connections(file.connections.clone());
         self.commit()
     }
 
@@ -710,6 +769,11 @@ impl InventoryApp {
 
     /// Replaces all notes.
     pub fn set_notes(&mut self, notes: Vec<HostNote>) -> Result<(), String> {
+        self.replace_notes(notes);
+        self.commit()
+    }
+
+    fn replace_notes(&mut self, notes: Vec<HostNote>) {
         let names: Vec<String> = self.store.meta.keys().cloned().collect();
         for name in names {
             self.set_fact(&name, NOTE, None);
@@ -719,7 +783,6 @@ impl InventoryApp {
                 self.set_fact(&note.host, NOTE, Some(note.text));
             }
         }
-        self.commit()
     }
 
     pub fn connections(&self) -> Vec<HostConnection> {
@@ -739,6 +802,11 @@ impl InventoryApp {
 
     /// Replaces all connection types.
     pub fn set_connections(&mut self, entries: Vec<HostConnection>) -> Result<(), String> {
+        self.replace_connections(entries);
+        self.commit()
+    }
+
+    fn replace_connections(&mut self, entries: Vec<HostConnection>) {
         let names: Vec<String> = self.store.meta.keys().cloned().collect();
         for name in names {
             self.set_fact(&name, CONNECT, None);
@@ -751,7 +819,6 @@ impl InventoryApp {
             self.set_fact(&entry.host, CONNECT, Some(connect.id()));
             self.set_fact(&entry.host, SERIAL, entry.serial.clone());
         }
-        self.commit()
     }
 
     /// The host info entries the store holds that Patina can use, and how many it cannot.

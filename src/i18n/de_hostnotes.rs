@@ -8,12 +8,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Warning", "Warnung"),
     ("Hidden in presentation mode.", "Im Präsentationsmodus verborgen."),
     (
-        "host-info.toml: 1 entry or line could not be read and was left out.",
-        "host-info.toml: 1 Eintrag oder 1 Zeile konnte nicht gelesen werden und wurde ausgelassen.",
+        "inventory.json: 1 host info entry could not be used and was left out.",
+        "inventory.json: 1 Hosthinweis war nicht brauchbar und wurde weggelassen.",
     ),
     (
-        "host-info.toml: {count} entries or lines could not be read and were left out.",
-        "host-info.toml: {count} Einträge oder Zeilen konnten nicht gelesen werden und wurden ausgelassen.",
+        "inventory.json: {count} host info entries could not be used and were left out.",
+        "inventory.json: {count} Hosthinweise waren nicht brauchbar und wurden weggelassen.",
     ),
     (
         "host-info.toml had comments Patina could not keep; the previous version was saved as {path}.",

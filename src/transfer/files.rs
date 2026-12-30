@@ -131,7 +131,7 @@ fn gather(
             .iter()
             .any(|area| areas.contains(area)));
     let hosts = match &sources.hosts {
-        Some(path) if wanted => lists::load_file(path)?,
+        Some(path) if wanted => crate::inventory_lists::load_file(path)?,
         _ => HostsFile::default(),
     };
     // "{count} …" when something was left out.
@@ -694,7 +694,7 @@ fn installed_plugins(data: &Path) -> Vec<LocalPlugin> {
 pub fn current(sources: &Sources) -> (Current, BTreeMap<Area, String>) {
     let mut problems = BTreeMap::new();
     let hosts = match &sources.hosts {
-        Some(path) => lists::load_file(path).unwrap_or_else(|error| {
+        Some(path) => crate::inventory_lists::load_file(path).unwrap_or_else(|error| {
             problems.insert(Area::Hosts, error);
             HostsFile::default()
         }),
@@ -951,7 +951,7 @@ pub fn apply(
                 &[("file", &shown(path))],
             ));
         } else {
-            match lists::save(path, &file) {
+            match crate::inventory_lists::save(path, &file) {
                 Ok(saved) => {
                     notices.extend(saved);
                     hosts = Some(file);
@@ -1229,7 +1229,7 @@ mod tests {
                 },
             ],
         };
-        lists::save(&hosts, &file).unwrap();
+        crate::inventory_lists::save(&hosts, &file).unwrap();
         let mut sources = sources();
         sources.hosts = Some(hosts.clone());
         let collected = collect(&[Area::Hosts].into_iter().collect(), &sources, 1).unwrap();
