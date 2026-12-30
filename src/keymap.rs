@@ -119,8 +119,6 @@ pub enum Action {
     ToggleRunbooks,
     /// The long commands running in all panes of all windows (see `jobs.rs`).
     JobOverview,
-    /// Switch presentation mode on or off (see `present_app.rs`).
-    TogglePresentation,
     /// Choose a workspace to switch to (the command palette, showing only workspaces).
     SwitchWorkspace,
     /// Show or hide the host cockpit in the sidebar (see `cockpit_app.rs`).
@@ -197,7 +195,6 @@ impl Action {
         Action::OpenCase,
         Action::ToggleRunbooks,
         Action::JobOverview,
-        Action::TogglePresentation,
         Action::SwitchWorkspace,
         Action::ToggleHostCockpit,
         Action::ToggleFiles,

@@ -182,8 +182,6 @@ mod present;
 mod present_app;
 #[cfg(test)]
 mod present_cover;
-mod present_menu;
-mod present_settings;
 mod present_view;
 mod profile_menu;
 mod profiles;
@@ -1404,7 +1402,7 @@ enum Message {
     /// A choice in (or a click outside) the broadcast menu at the broadcast button.
     BroadcastMenu(broadcast_menu::Message),
     /// A choice in (or a click outside) the menu of the presentation mode button.
-    PresentMenu(present_menu::Message),
+    PresentMenu(crate::modules::presentation::menu::Message),
     /// A message of the card that chooses the panes of a broadcast.
     BroadcastPick(broadcast_pick::Msg),
     /// A message of a broadcast card ("Save selection…", the comparison's result).
@@ -2022,6 +2020,7 @@ impl App {
         notices.extend(modules.notices().iter().cloned());
         let mut keymap = Keymap::default();
         notices.extend(modules.apply(&mut keymap));
+        titlebar::set_presentation_button(modules.is_enabled("presentation"));
         if let Some(path) = &layouts_path {
             match layouts::reload_from(path) {
                 layouts::Reload::Loaded(loaded) => {
@@ -4586,7 +4585,6 @@ impl App {
             Action::SwitchWorkspace => return self.open_workspace_picker(),
             Action::PauseAutomatic => return self.toggle_automatic_pause(),
             Action::ToggleRunbooks => return self.toggle_sidebar(sidebar::Panel::Runbooks),
-            Action::TogglePresentation => return self.present_toggle(),
             Action::ToggleHostCockpit => return self.toggle_sidebar(sidebar::Panel::Hosts),
             Action::ToggleFiles => return self.toggle_sidebar(sidebar::Panel::Files),
             Action::ToggleAi => return self.toggle_sidebar(sidebar::Panel::Ai),

@@ -9,6 +9,7 @@ use iced::{Element, Length, Point, Size};
 
 use crate::evidence::redact::Category;
 use crate::i18n::tr;
+use crate::modules::mt;
 use crate::overlay::{self, CardKind};
 use crate::theme::{self, dim};
 
@@ -34,11 +35,11 @@ pub enum Message {
 fn rows(on: bool, mask: &[Category]) -> Vec<(String, Option<bool>, Option<Choice>)> {
     let mut rows = vec![
         (
-            tr("Presentation mode").to_owned(),
+            mt(super::ID, "menu-title").to_owned(),
             Some(on),
             Some(Choice::Toggle),
         ),
-        (tr("Mask").to_owned(), None, None),
+        (mt(super::ID, "menu-mask").to_owned(), None, None),
     ];
     for category in Category::ALL {
         rows.push((
@@ -48,7 +49,7 @@ fn rows(on: bool, mask: &[Category]) -> Vec<(String, Option<bool>, Option<Choice
         ));
     }
     rows.push((
-        tr("Presentation mode settings…").to_owned(),
+        mt(super::ID, "menu-settings").to_owned(),
         None,
         Some(Choice::Settings),
     ));

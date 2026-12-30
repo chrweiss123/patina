@@ -96,7 +96,7 @@ impl Row {
 
 /// How many rows are typed `Action`s (the rows of `Action::ALL`). A module that has moved to
 /// `src/modules/<name>/` takes its rows and its `Action` variants with it.
-pub const ACTIONS: usize = 64;
+pub const ACTIONS: usize = 63;
 
 /// All commands, the 2.x shortcuts first.
 pub static ROWS: &[Row] = &[
@@ -404,13 +404,6 @@ pub static ROWS: &[Row] = &[
         Some("ctrl+shift+alt+j"),
         Some(""),
     ),
-    row(
-        "presentation.toggle",
-        "Presentation mode on or off",
-        Some("ctrl+shift+alt+p"),
-        Some(""),
-    )
-    .owner("presentation"),
     row(
         "workspace.switch",
         "Switch workspace…",

@@ -44,10 +44,23 @@ fn controls_width() -> f32 {
         + 6.0 * dim::bar_gap()
 }
 
+thread_local! {
+    static PRESENTATION_BUTTON: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Tells the header whether the `presentation` module is on (its button, and the room for it).
+/// The window is drawn on one thread; a module that is off has no button.
+pub fn set_presentation_button(on: bool) {
+    PRESENTATION_BUTTON.with(|b| b.set(on));
+}
+
 /// The width the presentation mode button takes (with its gap) in a window `window_width`
 /// wide: 0 where it would take the room of the one tab the smallest window keeps (there the
 /// search button's place shows it while the mode is on, see `view`).
 pub fn presentation_space(window_width: f32) -> f32 {
+    if !PRESENTATION_BUTTON.with(std::cell::Cell::get) {
+        return 0.0;
+    }
     let width = dim::header_button() + dim::bar_gap();
     if window_width - chrome_width() - dim::tab_min_width() >= width {
         width
@@ -811,13 +824,13 @@ fn presentation_button(on: bool, keymap: &Keymap) -> Element<'static, Event> {
         (
             ButtonKind::Primary,
             t.on_verdigris,
-            "Presentation mode is on: addresses, names and secrets are masked on the screen and in copies. Right click: what is masked",
+            crate::modules::mt("presentation", "toggle-help-on"),
         )
     } else {
         (
             ButtonKind::Ghost,
             t.text_tertiary,
-            "Presentation mode (right click: what is masked)",
+            crate::modules::mt("presentation", "toggle-help-off"),
         )
     };
     let button = icon_button(
@@ -827,7 +840,7 @@ fn presentation_button(on: bool, keymap: &Keymap) -> Element<'static, Event> {
         dim::radius_button_large(),
         color,
         Event::TogglePresentation,
-        tip::for_action(help, keymap, Action::TogglePresentation),
+        tip::for_command(help, keymap, "presentation.toggle"),
     );
     mouse_area(button)
         .on_right_press(Event::PresentationMenu)

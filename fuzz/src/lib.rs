@@ -131,7 +131,6 @@ mod patina {
     pub mod policy;
     pub mod portal;
     pub mod present;
-    pub mod present_settings;
     pub mod present_view;
     pub mod modules {
         pub mod clipboard {
@@ -140,6 +139,17 @@ mod patina {
         }
         #[path = "page.rs"]
         pub mod page;
+        // The texts of the modules need the whole module list; the fuzz crate shows the id.
+        pub fn mt(_module: &str, id: &'static str) -> &'static str {
+            id
+        }
+        pub fn mta(_module: &str, id: &str, _args: &[(&str, &str)]) -> String {
+            id.to_owned()
+        }
+        pub mod presentation {
+            pub const ID: &str = "presentation";
+            pub mod settings;
+        }
         pub mod store;
         pub mod preview {
             pub mod csv;

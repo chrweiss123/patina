@@ -33,6 +33,7 @@ impl App {
         for problem in self.modules.apply(&mut self.keymap) {
             log::warn!("modules: {problem}");
         }
+        crate::titlebar::set_presentation_button(self.modules.is_enabled("presentation"));
         // The user's own shortcuts stay; a menu or the palette that is open lists the old state.
         self.w.menu = None;
         self.w.profile_menu = None;

@@ -32,6 +32,12 @@ pub fn for_action(name: &'static str, keymap: &Keymap, action: Action) -> String
     label(tr(name), &keymap.shortcut_label(action))
 }
 
+/// The help of a button that runs the command `id`, with its current chord; `name` is shown as it
+/// is (a module's own text).
+pub fn for_command(name: &str, keymap: &Keymap, id: &str) -> String {
+    label(name, &keymap.label_of(id))
+}
+
 /// The help of a button with a fixed key (`chord` in English key names, "Shift+Enter").
 pub fn with_key(name: &'static str, chord: &str) -> String {
     label(tr(name), &tr_chord(chord))

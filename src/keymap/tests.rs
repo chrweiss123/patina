@@ -19,7 +19,7 @@ const CS: Modifiers = Modifiers::CTRL.union(Modifiers::SHIFT);
 
 /// The shortcuts of Patina 2.x that core keeps: the 2.x action id, the 3.0 command id and the default chord
 /// (the chords did not change with the ids).
-const TABLE_2X: [(&str, &str, Option<&str>); 64] = [
+const TABLE_2X: [(&str, &str, Option<&str>); 63] = [
     ("new_tab", "tab.new", Some("ctrl+shift+t")),
     ("new_window", "window.new", Some("ctrl+shift+m")),
     ("next_tab", "tab.next", Some("ctrl+pagedown")),
@@ -121,11 +121,6 @@ const TABLE_2X: [(&str, &str, Option<&str>); 64] = [
         Some("ctrl+shift+alt+b"),
     ),
     ("job_overview", "jobs.overview", Some("ctrl+shift+alt+j")),
-    (
-        "toggle_presentation",
-        "presentation.toggle",
-        Some("ctrl+shift+alt+p"),
-    ),
     (
         "switch_workspace",
         "workspace.switch",
