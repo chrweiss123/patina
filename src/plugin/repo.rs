@@ -876,7 +876,8 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 /// The oldest Patina a plugin from a repository needs: [`MIN_PATINA`] (repositories exist since
 /// then); a later manifest feature raises it here: the right `pane.git` and plugin API 3 (and
-/// with it the right `notify`) came with 2.0.0, plugin API 4 with 2.2.0, plugin API 5 with 2.3.1. Pre-releases count as
+/// with it the right `notify`) came with 2.0.0, plugin API 4 with 2.2.0, plugin API 5 with 2.3.1,
+/// plugin API 6 (and with it the right `ioc.enrich`) with 2.6.0. Pre-releases count as
 /// their release; an older pre-release refuses a newer manifest itself.
 pub fn min_patina(manifest: &Manifest) -> (u64, u64, u64) {
     let git = if manifest.requests(super::Right::PaneGit) {
@@ -890,7 +891,8 @@ pub fn min_patina(manifest: &Manifest) -> (u64, u64, u64) {
 /// The release that brought plugin API `api`.
 fn api_min_patina(api: u32) -> (u64, u64, u64) {
     match api {
-        5.. => (2, 3, 1),
+        6.. => (2, 6, 0),
+        5 => (2, 3, 1),
         4 => (2, 2, 0),
         3 => (2, 0, 0),
         _ => MIN_PATINA,

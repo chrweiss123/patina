@@ -93,6 +93,8 @@ pub enum Msg {
     ListsScrolled(listwindow::View),
     /// The sections of connection types and serial consoles (`settings_conn.rs`).
     Conn(crate::settings_conn::Msg),
+    /// The section of the connection checks (`settings_checks.rs`).
+    Checks(crate::settings_checks::Msg),
 }
 
 /// The inline editor of one host list.
@@ -343,6 +345,8 @@ pub struct State {
     saved_notes: Option<Vec<HostNote>>,
     /// The connection types and serial consoles (`settings_conn.rs`).
     pub conn: crate::settings_conn::Page,
+    /// The connection checks (`settings_checks.rs`).
+    pub checks: crate::settings_checks::Page,
 }
 
 impl State {
@@ -397,6 +401,7 @@ impl State {
             notes_notice: None,
             saved_notes: None,
             conn: crate::settings_conn::Page::with_path(None),
+            checks: crate::settings_checks::Page::default(),
         }
     }
 
@@ -508,7 +513,7 @@ impl State {
         if !self.save.take() {
             return None;
         }
-        let mut settings = current.clone();
+        let mut settings = self.checks.flush(current.clone());
         let pattern = self.pattern.trim();
         // A pattern the config file would reject is not applied (the page shows why).
         if self.pattern_edited && config::usable_text(pattern) {
@@ -770,6 +775,12 @@ impl State {
                 self.conn.update(message, self.lists_path.as_deref());
                 None
             }
+            Msg::Checks(message) => {
+                if self.checks.update(message) {
+                    self.save.touch();
+                }
+                None
+            }
         }
     }
 
@@ -971,6 +982,7 @@ pub fn view_main<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Me
     let mut sections = vec![
         groups(state, settings),
         sharing(state, settings),
+        crate::settings_checks::view(&state.checks, settings),
         live_hosts(state),
         history_section(state),
         lists_section(state),

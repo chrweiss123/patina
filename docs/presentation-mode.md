@@ -33,7 +33,9 @@ Settings → Security & privacy → Privacy → Presentation mode. By default ev
 
 While the [vault](secrets.md#masking-of-values) is unlocked, every exact occurrence of one of
 its values is masked too, whatever is ticked (values shorter than 4 characters are not looked
-for), and the users and hosts of its entries count as known names.
+for), and the users and hosts of its entries count as known names. The same holds for a value
+Patina read from the system keyring, a KeePass file or Bitwarden since (for a script or the
+password filler); the vault's lock ends it.
 
 The detection is the same as the redaction of the [evidence log](evidence-log.md). Patterns
 that cannot be used (look-around, backreferences) are skipped and named in a notice. A line
@@ -79,7 +81,7 @@ Masked copies (a notice says that the copy is masked):
 - **Masking is display-only.** The programs in the panes, the shell, the evidence log,
   recordings, saved scrollback and saved block output still have the real text. Saving to a
   file is not masked: it is not a display.
-- Plugins that read the screen or the selection get the real text.
+- Plugins that read the screen or the selection get the real text, except for the values of the vault and of the password managers (`[SECRET]`).
 - Short host and user names are only found when Patina knows them (see the table above). A
   name it does not know and that has fewer than two dots (`bastion`, typed into a note or
   shown by a program) is shown.

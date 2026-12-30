@@ -1,0 +1,15 @@
+Hostname             : sw-cx-1
+System Description   : FL.10.13.1000
+System Contact       :
+System Location      : rack-a1
+Vendor               : Aruba
+Product Name         : JL658A 6300M 24SFP+ 4SFP56 Swch
+Chassis Serial Nbr   : SG0000X000
+Base MAC Address     : 00005e-005330
+AOS-CX Version       : FL.10.13.1000
+
+Time Zone            : UTC
+
+Up Time              : 12 days, 4 hours, 45 minutes
+CPU Util (%)         : 4
+Memory Usage (%)     : 23

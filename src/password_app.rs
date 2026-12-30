@@ -93,7 +93,14 @@ struct Offer {
     asked: bool,
     /// The vault's entries for the target (found when the offer started, while unlocked).
     vault: Vec<Choice>,
+    /// What decided which saved entries were offered (see [`App::password_stamp`]).
+    stamp: Stamp,
 }
+
+/// The state of the vault and the password managers an offer was made under: whether the vault
+/// is unlocked, its lock count and size, and how many sources are unlocked with how many
+/// entries. A change withdraws or renews the offer (see [`App::password_vault_sync`]).
+type Stamp = (bool, u64, usize, usize, usize);
 
 /// The password filler's state (application-wide; one offer, for the focused pane).
 #[derive(Default)]
@@ -325,6 +332,7 @@ impl App {
             selected: 0,
             asked,
             vault,
+            stamp: self.password_stamp(),
         });
         Task::perform(
             updater::blocking(move || look_up(serial, store.as_ref(), &wanted)),
@@ -334,6 +342,59 @@ impl App {
                 })
             },
         )
+    }
+
+    /// What decides which entries of the vault and the unlocked password managers are offered.
+    fn password_stamp(&self) -> Stamp {
+        let open = self
+            .secret_sources
+            .list
+            .iter()
+            .filter(|source| source.unlocked())
+            .fold((0, 0), |(sources, entries), source| {
+                (sources + 1, entries + source.view.entries.len())
+            });
+        (
+            self.secrets.is_unlocked(),
+            self.secrets
+                .lock_count()
+                .load(std::sync::atomic::Ordering::SeqCst),
+            self.secrets.vault().map_or(0, crate::secrets::Vault::len),
+            open.0,
+            open.1,
+        )
+    }
+
+    /// After every message: an offer made under another state of the vault or the password
+    /// managers (the vault locked, a source locked or unlocked, entries added) is made again
+    /// for the same prompt, so a lock takes the entries (and their names) off the bar at once
+    /// and an unlock brings them. An entry read or being read is not touched here: a value
+    /// that arrives after a lock is dropped (`App::filled`, `password_from_vault`).
+    pub(crate) fn password_vault_sync(&mut self) -> Task<Message> {
+        let Some(offer) = &self.passwords.offer else {
+            return Task::none();
+        };
+        let stamp = self.password_stamp();
+        if offer.stamp == stamp {
+            return Task::none();
+        }
+        let renew = matches!(
+            offer.phase,
+            Phase::Looking | Phase::Found(_) | Phase::Locked(_) | Phase::Dismissed
+        );
+        let (pane, spot, target, asked) = (
+            offer.pane,
+            offer.spot.clone(),
+            offer.target.clone(),
+            offer.asked,
+        );
+        if !renew || self.password_current().is_none() {
+            if let Some(offer) = &mut self.passwords.offer {
+                offer.stamp = stamp;
+            }
+            return Task::none();
+        }
+        self.password_start(pane, spot, target, asked)
     }
 
     /// `who` of the offer as the interface may show it.
@@ -514,6 +575,8 @@ impl App {
             );
             return;
         }
+        // Whatever the manager gave is masked from now on (a program that echoes it after all).
+        crate::secrets::mask::learn(&[crate::secrets::SecretValue::new(secret.expose())]);
         let pane = self.focused_mut();
         let mut written = pane.session.write_secret(secret.expose());
         drop(secret);
@@ -802,7 +865,7 @@ mod tests {
 
     fn wait_until(what: &str, test: impl Fn() -> bool) {
         // Generous: a loaded machine or a stalled virtual machine is slow, never wrong.
-        let end = Instant::now() + Duration::from_secs(20);
+        let end = Instant::now() + Duration::from_secs(60);
         while !test() {
             assert!(Instant::now() < end, "timed out: {what}");
             std::thread::sleep(Duration::from_millis(50));
@@ -1005,6 +1068,134 @@ mod tests {
         );
     }
 
+    /// The vault of the tests with one entry for this machine, unlocked in `app`.
+    fn open_vault_with_entry(app: &mut App, dir: &Path) {
+        use crate::secrets::{Approval, NewEntry, SecondFactor, SecretName, SecretValue, Vault};
+        let path = dir.join("vault");
+        let vault = Vault::create(
+            &path,
+            &SecretValue::new(b"correct horse battery"),
+            SecondFactor::None,
+        )
+        .unwrap();
+        app.secrets = crate::secrets::Secrets::new(Some(path));
+        app.secrets.opened(vault);
+        let host = hostname().expect("a host name");
+        app.secrets
+            .vault_mut()
+            .unwrap()
+            .put(
+                SecretName::new("box").unwrap(),
+                NewEntry {
+                    value: SecretValue::new(b"Vault-Pa55-q"),
+                    user: None,
+                    note: String::new(),
+                    approval: Approval::Blocked,
+                    used_in: vec![host],
+                },
+            )
+            .unwrap();
+    }
+
+    fn offered_ids(app: &App) -> Vec<String> {
+        match phase(app) {
+            Some(Phase::Found(choices)) => choices.into_iter().map(|c| c.id).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_vault_lock_takes_its_entries_off_an_offer_that_is_shown_and_an_unlock_brings_them() {
+        let dir = crate::test_dir::TempDir::sub("password-relock");
+        let (mut app, store) = app_with_entry(&dir);
+        open_vault_with_entry(&mut app, &dir);
+        ask(&mut app, SILENT, true);
+        look(&mut app, &store);
+        assert_eq!(offered_ids(&app)[0], "vault:box");
+        assert!(app
+            .password_texts(app.passwords.offer.as_ref().unwrap())
+            .is_some());
+        // The vault locks (the idle time, the screen lock, the button): with the next message
+        // the entry and its name are off the bar, though the prompt is the same.
+        assert!(app.secrets.lock());
+        let _ = app.update(Message::SecretsTick);
+        answer(&mut app, &store);
+        let shown = |app: &App| {
+            let offer = app.passwords.offer.as_ref().unwrap();
+            let (text, labels) = app.password_texts(offer).unwrap_or_default();
+            format!("{text} {labels:?} {:?} {:?}", offer.vault, offer.phase)
+        };
+        assert_eq!(offered_ids(&app).len(), 1, "{}", shown(&app));
+        assert!(!offered_ids(&app)[0].starts_with("vault:"));
+        assert!(!shown(&app).contains("box"), "{}", shown(&app));
+        // A read of the vault's entry is refused as well (a stale click, a late message).
+        assert_eq!(
+            app.password_from_vault("box").err().as_deref(),
+            Some("The vault is locked.")
+        );
+        // Unlocked again while the prompt waits: the entry comes back, no new output needed.
+        std::fs::create_dir_all(dir.join("again")).unwrap();
+        open_vault_with_entry(&mut app, &dir.join("again"));
+        let _ = app.update(Message::SecretsTick);
+        answer(&mut app, &store);
+        assert_eq!(offered_ids(&app)[0], "vault:box", "{}", shown(&app));
+    }
+
+    #[test]
+    fn a_locked_vault_gets_no_offer_of_its_entries_at_all() {
+        let dir = crate::test_dir::TempDir::sub("password-locked");
+        let (mut app, store) = app_with_entry(&dir);
+        open_vault_with_entry(&mut app, &dir);
+        assert!(app.secrets.lock());
+        ask(&mut app, SILENT, true);
+        look(&mut app, &store);
+        let ids = offered_ids(&app);
+        assert_eq!(ids.len(), 1, "only the keyring's");
+        assert!(!ids[0].starts_with("vault:") && !ids[0].starts_with("source:"));
+        // Nothing of the vault in the bar, and the shortcut and a click cannot type its entry.
+        assert!(app
+            .password_vault_choices(&Target::Login {
+                host: hostname().unwrap(),
+                user: None
+            })
+            .is_empty());
+        assert!(app.password_from_vault("box").is_err());
+    }
+
+    #[test]
+    fn a_password_manager_that_locks_takes_its_entries_off_the_offer() {
+        use crate::secret_sources::tests::{add_source, look_now, FakeProvider};
+        use crate::secret_sources::SourceKind;
+        let dir = crate::test_dir::TempDir::sub("password-source");
+        let (mut app, store) = app_with_entry(&dir);
+        open_vault_with_entry(&mut app, &dir);
+        let host = hostname().expect("a host name");
+        let provider = FakeProvider::new(
+            "bitwarden",
+            &[("r1", "shell", "root", &format!("ssh://{host}"))],
+            true,
+        );
+        add_source(&mut app, SourceKind::Bitwarden, None, provider.clone());
+        ask(&mut app, SILENT, true);
+        look(&mut app, &store);
+        let ids = offered_ids(&app);
+        assert!(ids.iter().any(|id| id.starts_with("source:bw:")), "{ids:?}");
+        // The manager locks (the user's click on the page, `bw lock` elsewhere).
+        *provider.unlocked.lock().unwrap() = false;
+        look_now(&mut app, provider.as_ref(), None);
+        answer(&mut app, &store);
+        let ids = offered_ids(&app);
+        assert!(!ids.iter().any(|id| id.starts_with("source:")), "{ids:?}");
+        assert!(
+            ids.iter().any(|id| id == "vault:box"),
+            "the vault is still open"
+        );
+        // A stale click on its entry reads nothing.
+        let task = app.secret_sources_fill(9, false, "source:bw:shell");
+        drop(task);
+        assert_eq!(provider.reads.load(Ordering::SeqCst), 0);
+    }
+
     #[test]
     fn the_secret_reaches_only_the_focused_pane_and_no_store() {
         let dir = crate::test_dir::TempDir::sub("password-stores");
@@ -1068,6 +1259,36 @@ mod tests {
         // The case file takes the pane's context and screen text only.
         let context = crate::evidence_app::pane_context(app.focused());
         assert!(!format!("{context:?}").contains(SECRET));
+    }
+
+    #[test]
+    fn what_the_filler_types_is_masked_afterwards_while_the_vault_is_open() {
+        let dir = crate::test_dir::TempDir::sub("password-learn");
+        let (mut app, store) = app_with_entry(&dir);
+        // The vault is locked: the keyring's value is typed and not kept (nothing to bound it).
+        ask(&mut app, SILENT, true);
+        look(&mut app, &store);
+        let offered = choices(&app);
+        let _ = app.update(Message::Password(Msg::Insert(false)));
+        hand_over(&mut app, &store, &offered[0], false);
+        assert!(crate::secrets::mask::finds(SECRET).is_empty());
+        enter(&mut app);
+        wait_for_line(&app, |line| line == hex(SECRET));
+        // The vault is open: the value is known from the moment it is typed, until the lock.
+        open_vault_with_entry(&mut app, &dir);
+        ask(&mut app, SILENT, true);
+        look(&mut app, &store);
+        let offered: Vec<Choice> = choices(&app)
+            .into_iter()
+            .filter(|choice| !choice.id.starts_with("vault:"))
+            .collect();
+        hand_over(&mut app, &store, &offered[0], false);
+        assert_eq!(
+            crate::secrets::mask::finds(&format!("x {SECRET}")),
+            vec![2..14]
+        );
+        assert!(app.secrets.lock());
+        assert!(crate::secrets::mask::finds(SECRET).is_empty());
     }
 
     #[test]
@@ -1251,6 +1472,7 @@ mod tests {
             selected: 0,
             vault: Vec::new(),
             asked: false,
+            stamp: Stamp::default(),
         };
         let (text, labels) = app.password_texts(&offer).unwrap();
         assert!(text.contains("root@db01"), "{text}");

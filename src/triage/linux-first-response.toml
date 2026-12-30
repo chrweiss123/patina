@@ -1,0 +1,23 @@
+# Built-in triage set (read-only). See docs/soc-timeline-triage.md.
+name = "Linux first response"
+description = "A first look at a Linux host: who is on it, what runs, what listens, what failed."
+timeout = 60
+commands = [
+  "date",
+  "uptime",
+  "hostname",
+  "id",
+  "who",
+  "w",
+  "last -n 20",
+  "ps auxf",
+  "ss -tupan",
+  "ip addr",
+  "ip route",
+  "df -h",
+  "free -m",
+  "systemctl --failed --no-pager",
+  "journalctl -n 200 --no-pager",
+  "crontab -l",
+  "ls -la /tmp /var/tmp /dev/shm",
+]

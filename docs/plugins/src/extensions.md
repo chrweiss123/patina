@@ -148,6 +148,43 @@ makes no requests and needs `hover.host` like the card. An API 4 plugin's card w
 `Card::new("web01").color(Color::Orange).action(CardButton::new("connect", "Connect"))`, and
 `Call::CardAction { action, host }`.
 
+## API 6: IOC lookups
+
+Patina's IOC card lists the IP addresses, domains, URLs, e-mail addresses and hashes found in a
+pane ([SOC tools](https://github.com/chrweiss123/patina/blob/main/docs/soc-tools.md)). A plugin
+of API 6 with the right `ioc.enrich` gets a "Look up with …" button there. Patina never asks
+by itself: when the user clicks, the ticked values (at most 50), and only those, go to the
+plugin:
+
+```json
+{"api":6,"call":"enrich","iocs":[{"type":"ipv4","value":"192.0.2.1"},
+  {"type":"domain","value":"evil.example.com"}],"lang":"en"}
+```
+
+`type` is `ipv4`, `ipv6`, `domain`, `url`, `email`, `md5`, `sha1`, `sha256` or `sha512`; a
+value arrives refanged (`hxxp://a[.]b` as `http://a.b`), at most 2,048 bytes. The plugin may
+fetch from its approved servers first, as for a command (`fetched` with `"for":"enrich"`),
+and then answers:
+
+```json
+{"enrich":[{"value":"192.0.2.1","verdict":"malicious","text":"Seen in 12 reports",
+  "link":"https://intel.example.com/ip/192.0.2.1"},
+  {"value":"evil.example.com","verdict":"unknown"}]}
+```
+
+| Key of an item | Rules |
+|---|---|
+| `value` | exactly a value of the call, each at most once |
+| `verdict` | `malicious`, `suspicious`, `harmless` or `unknown` (default) |
+| `text` | one line of plain text, shown cut to 120 characters |
+| `link` | an `https` link that Patina would open from the terminal too, without user information (`user@`); its button names the host; opened only on the user's click |
+
+An item with an unknown key or verdict, a value that was not sent, or a link that is not
+allowed refuses the whole answer (it counts as the plugin's failure). `{"error":"…"}` is
+shown in the card; an answer without `enrich` says nothing about any value. An `enrich`
+answer cannot type, publish, open a sidebar or show notices. SDK: `Call::Enrich(iocs)` and
+`Response::enrich(vec![Enrichment::new(value).verdict(Verdict::Malicious).text("…").link("https://…")])`.
+
 ## API 3 plugins
 
 An `api = 3` manifest is read as before. It does not know the keys and rights above: a

@@ -102,6 +102,9 @@ pub(crate) enum Kind {
     /// A click on a button of one of its cards (API 5, `plugin_extend_app.rs`): answered like a
     /// command.
     CardAction,
+    /// The values the user asked it about in the IOC card (API 6, `iocs_app.rs`; its answers
+    /// take their own way).
+    Enrich,
 }
 
 impl Kind {
@@ -116,6 +119,7 @@ impl Kind {
             Kind::Hosts => Right::Hosts,
             Kind::Menu(on) => on.right(),
             Kind::Hover | Kind::CardAction => Right::HoverHost,
+            Kind::Enrich => Right::IocEnrich,
         }
     }
 
@@ -151,6 +155,7 @@ impl Kind {
                 action: String::new(),
                 host: String::new(),
             },
+            Kind::Enrich => Call::Enrich { iocs: Vec::new() },
         }
     }
 }
@@ -1229,6 +1234,7 @@ impl App {
             Call::Menu { on, .. } => Kind::Menu(*on),
             Call::Hover { .. } => Kind::Hover,
             Call::CardAction { .. } => Kind::CardAction,
+            Call::Enrich { .. } => Kind::Enrich,
             // Hosts are asked for by the host source, and `fetched` by the exchange, never here.
             Call::Status | Call::Hosts | Call::Fetched { .. } => Kind::Status,
         };
@@ -1538,7 +1544,7 @@ impl App {
         };
         let declined = kind == Kind::Command && std::mem::take(&mut plugin.file_declined);
         match kind {
-            Kind::Command | Kind::Menu(_) | Kind::CardAction => plugin.busy = false,
+            Kind::Command | Kind::Menu(_) | Kind::CardAction | Kind::Enrich => plugin.busy = false,
             Kind::Status => plugin.status_busy = false,
             Kind::Refresh => plugin.refresh_busy = false,
             Kind::RuleEvent => plugin.rule_busy = false,
@@ -3897,6 +3903,68 @@ mod tests {
     use crate::session::PaneId;
     use crate::{guard, palette_entries, App, Message};
 
+    #[test]
+    fn texts_from_a_pane_reach_a_plugin_without_the_values_of_the_vault_and_the_managers() {
+        use crate::plugin::api::{Context, RuleEvent};
+        use crate::secrets::{mask, SecretValue};
+        use std::borrow::Cow;
+        mask::tests::publish_values(&["Vault-Pass-77"]);
+        mask::learn(&[SecretValue::new(b"Keyring-Pass-88")]);
+        let command = Call::Command {
+            id: "x".into(),
+            context: Some(Context {
+                screen: "ok Vault-Pass-77\nKeyring-Pass-88 end".into(),
+                selection: Some("Keyring-Pass-88".into()),
+                live: true,
+                host: None,
+            }),
+        };
+        let Cow::Owned(Call::Command {
+            context: Some(context),
+            ..
+        }) = crate::plugin::api::without_secrets(&command)
+        else {
+            panic!("a changed copy");
+        };
+        assert_eq!(context.screen, "ok [SECRET]\n[SECRET] end");
+        assert_eq!(context.selection.as_deref(), Some("[SECRET]"));
+        let menu = Call::Menu {
+            id: "m".into(),
+            on: crate::plugin::extend::On::Selection,
+            live: true,
+            selection: Some("a Vault-Pass-77 b".into()),
+            host: None,
+        };
+        let Cow::Owned(Call::Menu { selection, .. }) = crate::plugin::api::without_secrets(&menu)
+        else {
+            panic!("a changed copy");
+        };
+        assert_eq!(selection.as_deref(), Some("a [SECRET] b"));
+        let rule = Call::RuleEvent(Box::new(RuleEvent {
+            rule: "r".into(),
+            trigger: "output",
+            event: None,
+            host: None,
+            live: true,
+            exit: None,
+            command: Some("login Keyring-Pass-88".into()),
+            values: [("pw".to_owned(), "Vault-Pass-77".to_owned())].into(),
+            channel: None,
+            data: None,
+        }));
+        let Cow::Owned(Call::RuleEvent(event)) = crate::plugin::api::without_secrets(&rule) else {
+            panic!("a changed copy");
+        };
+        assert_eq!(event.command.as_deref(), Some("login [SECRET]"));
+        assert_eq!(event.values["pw"], "[SECRET]");
+        // Nothing to look for (the vault is locked): the call goes as it is, without a copy.
+        mask::publish(None);
+        assert!(matches!(
+            crate::plugin::api::without_secrets(&command),
+            Cow::Borrowed(_)
+        ));
+    }
+
     /// Every request fails: the HTTPS client of the tests unless one brings its own fake.
     pub(super) struct Offline;
 
@@ -5648,7 +5716,7 @@ mod tests {
         let wasm = |name: &str| {
             std::fs::read(dir.join(name)).unwrap_or_else(|error| panic!("{name}: {error}"))
         };
-        let runtime = Runtime::start().unwrap();
+        let runtime = Runtime::start_for_slow_hosts().unwrap();
         // alarm-feed keeps what it has seen in its store (in memory here).
         let kv = crate::plugin::store::Store::memory("alarm-feed", crate::plugin::store::MAX_TOTAL);
         runtime
@@ -5828,7 +5896,8 @@ mod tests {
             .expect("PATINA_EXAMPLES_WASM: the folder with the built example plugins");
         let wasm = std::fs::read(dir.join("alarm_list.wasm")).expect("alarm_list.wasm");
         let manifest = include_str!("../examples/plugins/alarm-list/manifest.toml");
-        let runtime = Runtime::start().unwrap();
+        // A loaded runner may need more than the production time limit of a call (2 s).
+        let runtime = Runtime::start_for_slow_hosts().unwrap();
         let kv = crate::plugin::store::Store::memory("alarm-list", crate::plugin::store::MAX_TOTAL);
         runtime
             .load_with("alarm-list", wasm, super::LOAD_TIMEOUT, 5, Some(kv.clone()))

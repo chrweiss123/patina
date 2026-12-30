@@ -232,9 +232,11 @@ ones under "After the release" right after it.
 
 ### Migration
 
-- [ ] The CI jobs "Upgrade from <old>" are green: the last 1.x and the last 2.1 release installed
-  from the package repositories, their files from `testdata/upgrade/` in place, then the new
-  package installed over it (`ci/upgrade-check.sh`: read without a problem, nothing changed).
+- [ ] The CI jobs "Upgrade from <old>" are green: each of the last three releases (the
+  matrix `old` in `ci.yml`) installed from the package repositories, the newest fixture of
+  `testdata/upgrade/` for it in place, then the new package installed over it
+  (`ci/upgrade-check.sh`: read without a problem, nothing changed). After a release, add its
+  fixture (what its own writers wrote) and move the matrix on.
 
 ### Documentation
 

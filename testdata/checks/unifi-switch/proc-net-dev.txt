@@ -1,0 +1,4 @@
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo:    5120       40    0    0    0     0          0         0     5120       40    0    0    0     0       0          0
+  eth0: 98765432  123456    0    0    0     0          0       100 12345678    54321    0    0    0     0       0          0

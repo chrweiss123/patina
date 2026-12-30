@@ -45,13 +45,13 @@ fn kdbx_copy(dir: &Path, file: &str, name: &str) -> PathBuf {
 }
 
 /// A provider in memory: entries, values, unlocked or not; counts locks and reads.
-struct FakeProvider {
+pub(crate) struct FakeProvider {
     id: String,
     entries: Vec<ProviderEntry>,
     values: HashMap<String, Vec<u8>>,
-    unlocked: Mutex<bool>,
+    pub(crate) unlocked: Mutex<bool>,
     locks: AtomicUsize,
-    reads: AtomicUsize,
+    pub(crate) reads: AtomicUsize,
     /// Entries listed under another name than they were made with (reference → name).
     renamed: Mutex<HashMap<String, String>>,
     /// Runs on every read of a value (an attack that happens while it is read).
@@ -59,7 +59,11 @@ struct FakeProvider {
 }
 
 impl FakeProvider {
-    fn new(id: &str, entries: &[(&str, &str, &str, &str)], unlocked: bool) -> Arc<FakeProvider> {
+    pub(crate) fn new(
+        id: &str,
+        entries: &[(&str, &str, &str, &str)],
+        unlocked: bool,
+    ) -> Arc<FakeProvider> {
         Arc::new(FakeProvider {
             id: id.into(),
             entries: entries
@@ -156,7 +160,7 @@ impl Provider for FakeProvider {
 }
 
 /// Adds `provider` as a source of `kind` and runs its first look here.
-fn add_source(
+pub(crate) fn add_source(
     app: &mut App,
     kind: SourceKind,
     file: Option<KdbxFile>,
@@ -169,7 +173,7 @@ fn add_source(
 }
 
 /// What a background look (with an unlock) would bring, handed to the app.
-fn look_now(app: &mut App, provider: &dyn Provider, unlock: Option<Unlock>) {
+pub(crate) fn look_now(app: &mut App, provider: &dyn Provider, unlock: Option<Unlock>) {
     let looked = look(provider, app.secret_sources.epoch, unlock);
     let _ = app.update(Message::Secrets(crate::secrets_app::Msg::Sources(
         Done::Looked(looked),
@@ -1499,4 +1503,156 @@ fn the_filler_does_not_type_an_entry_renamed_since_the_offer() {
     let refused = super::app::fill_named(provider_dyn.as_ref(), place, &target, &entry);
     assert!(refused.is_err());
     assert_eq!(provider.reads.load(Ordering::SeqCst), reads, "not read");
+}
+
+// ---------------------------------------------------------------------------
+// Presentation mode and the values of every password manager
+// ---------------------------------------------------------------------------
+
+/// What every view, copy, export and log does with a value the managers gave: the system
+/// keyring, a KeePass file and Bitwarden are walked one by one, each read through the broker the
+/// way a script reads it. Before the first read nothing is known; after it the value is masked
+/// wherever a value can stand; after the vault lock it is forgotten again.
+#[test]
+fn values_of_every_password_manager_are_masked_wherever_a_value_can_show() {
+    use crate::evidence::redact::{Options, Redactor};
+    let (mut app, _dir, _) = app_with(&[], true);
+    app.settings.secrets.script_access = crate::secrets::Approval::Confirm;
+    let mut read = Vec::new();
+    for kind in SourceKind::ALL {
+        let entry = format!("{}-entry", kind.prefix());
+        let user = format!("user-{}", kind.prefix());
+        let url = format!("ssh://host-{}.corp.example", kind.prefix());
+        let id = format!("fake-{}", kind.prefix());
+        let provider = FakeProvider::new(&id, &[("r1", &entry, &user, &url)], true);
+        let file = (kind == SourceKind::Kdbx).then(|| KdbxFile {
+            path: "/home/ops/vaults/ops.kdbx".into(),
+            key_file: None,
+        });
+        if file.is_some() {
+            // A KeePass file the settings do not name is dropped with the next message.
+            app.settings.secrets.kdbx_files = vec!["/home/ops/vaults/ops.kdbx".into()];
+        }
+        add_source(&mut app, kind, file, provider);
+        let source = app
+            .secret_sources
+            .list
+            .iter()
+            .find(|source| source.kind == kind)
+            .unwrap();
+        let script = source
+            .view
+            .entries
+            .first()
+            .unwrap_or_else(|| panic!("no entry for {kind:?}: {:?}", source.view))
+            .script
+            .clone()
+            .unwrap_or_else(|| panic!("a script name for {kind:?}: {:?}", source.view));
+        let value = format!("pw of {entry}");
+        // Nothing has been read: nothing to look for.
+        assert!(crate::secrets::mask::finds(&value).is_empty(), "{kind:?}");
+        let rx = ask(&mut app, &[&script]);
+        allow_front(&mut app);
+        let reply = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(values(reply), [value.clone().into_bytes()], "{kind:?}");
+        read.push(value);
+    }
+    // The next message of the app takes the masking up (every message does).
+    let _ = app.update(Message::SecretsTick);
+    // Only host and user names (Patina knows these from the listings), no patterns.
+    use crate::evidence::redact::Category;
+    app.settings.presentation.mask = vec![Category::Host, Category::User];
+    let _ = app.present_toggle();
+    app.present_view_begin();
+    // The users and the hosts of the URLs of the listed entries are known names too.
+    for kind in SourceKind::ALL {
+        let line = format!("user-{0}@host-{0}.corp.example", kind.prefix());
+        let shown = app.present_text(line);
+        assert!(
+            !shown.contains("user-") && !shown.contains("host-"),
+            "{shown}"
+        );
+    }
+    for value in &read {
+        let line = format!("export TOKEN={value} # end");
+        // The screen's text, the interface's texts (cards, lists, the IOC card, toasts).
+        let shown = app.present_text(line.clone());
+        assert!(!shown.contains(value.as_str()), "screen: {shown}");
+        assert!(
+            shown.ends_with("# end") && shown.contains("TOKEN="),
+            "{shown}"
+        );
+        assert!(!crate::present_view::shown(value.as_str()).contains(value.as_str()));
+        // A copy.
+        let _ = app.copy_to_clipboard(line.clone());
+        let copied = app.present.copies.borrow().last().cloned().unwrap();
+        assert!(!copied.contains(value.as_str()), "copy: {copied}");
+        // The evidence log, an export and what goes to the assistant.
+        let mut redactor = Redactor::new(Options::default());
+        assert!(!redactor.line(&line).contains(value.as_str()));
+        let mut text = line.clone();
+        assert_eq!(crate::secrets::mask::redact_in_place(&mut text), 1);
+        assert_eq!(text, "export TOKEN=[SECRET] # end");
+        // The clipboard history keeps no copy that holds one.
+        assert!(crate::cliphistory::has_secret(&line));
+    }
+    // The vault locks: the sources lock with it and the values are forgotten.
+    assert!(app.secrets.lock());
+    let _ = app.update(Message::SecretsTick);
+    for value in &read {
+        assert!(crate::secrets::mask::finds(value).is_empty(), "{value}");
+        assert!(!crate::cliphistory::has_secret(value));
+    }
+}
+
+/// The pattern of the clipboard check in `present_app.rs`, for values: a password manager's
+/// value is read in three places only (a script's request, the filler's thread, the keyring's
+/// filler), and each of them ends in the masking (`secrets::mask::learn`). A new read that does
+/// not go through them would leave a value that no view, copy or log masks.
+#[test]
+fn a_manager_value_is_read_only_where_the_masking_learns_it() {
+    fn sources(dir: &Path, out: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push((
+                    path.display().to_string(),
+                    std::fs::read_to_string(&path).unwrap(),
+                ));
+            }
+        }
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut all = Vec::new();
+    sources(&root, &mut all);
+    // What a read looks like, and the files allowed to make it (with how many).
+    let reads: [(&str, &[(&str, usize)]); 2] = [
+        (
+            "provider.value(",
+            &[("secret_sources/mod.rs", 1), ("secret_sources/app.rs", 1)],
+        ),
+        (".secret(id)", &[("password_app.rs", 1)]),
+    ];
+    for (call, allowed) in reads {
+        for (path, source) in &all {
+            let path = path.strip_prefix(&format!("{}/", root.display())).unwrap();
+            // The providers themselves and the tests.
+            if path.starts_with("secret_providers/") || path.ends_with("tests.rs") {
+                continue;
+            }
+            let count = source.matches(call).count();
+            let limit = allowed
+                .iter()
+                .find(|(file, _)| *file == path)
+                .map_or(0, |(_, count)| *count);
+            assert!(count <= limit, "{path}: {count} reads with {call}");
+        }
+    }
+    let text = |file: &str| std::fs::read_to_string(root.join(file)).unwrap();
+    assert!(text("secret_sources/mod.rs").contains("mask.learn("));
+    assert!(text("password_app.rs").contains("mask::learn("));
+    // The filler's value of a KeePass file or Bitwarden comes to `password_fetched` too.
+    assert!(text("secret_sources/app.rs").contains("password_fetched("));
 }

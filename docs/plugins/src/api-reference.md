@@ -16,8 +16,8 @@ crates.io. Pin the Patina release whose SDK you want:
 patina-plugin-sdk = { git = "https://github.com/chrweiss123/patina", tag = "v2.3.1" }
 ```
 
-Patina 2.3.1 comes with SDK 0.8 (plugin API 5; Patina 2.2 and 2.3.0: SDK 0.7, API 4; Patina 2.0
-and 2.1: SDK 0.6, API 3). The SDK is licensed under MIT OR Apache-2.0.
+Patina 2.6.0 comes with SDK 0.9 (plugin API 6; Patina 2.3.1: SDK 0.8, API 5; Patina 2.2 and
+2.3.0: SDK 0.7, API 4; Patina 2.0 and 2.1: SDK 0.6, API 3). The SDK is licensed under MIT OR Apache-2.0.
 
 ## The most used items
 
@@ -26,7 +26,7 @@ and 2.1: SDK 0.6, API 3). The SDK is licensed under MIT OR Apache-2.0.
 | [`patina_plugin!`](api/patina_plugin_sdk/macro.patina_plugin.html) | exports `patina_alloc` and `patina_call` for your `fn(&Request) -> Response` (only on WebAssembly) |
 | [`Request`](api/patina_plugin_sdk/struct.Request.html) | what Patina asks for; [`call()`](api/patina_plugin_sdk/struct.Request.html#method.call) says which call it is |
 | [`PaneGit`](api/patina_plugin_sdk/struct.PaneGit.html) | the Git repository of the focused pane in [`Request::git`](api/patina_plugin_sdk/struct.Request.html#structfield.git) (right `pane.git`): `branch`, `upstream`, `remote`, `remote_branch()` |
-| [`Call`](api/patina_plugin_sdk/enum.Call.html) | `Command(id)`, `Status`, `Refresh`, `Fetched(for)`, `Hosts`, `Snippets`, `Rules`, `RuleEvent(event)`, `Other` |
+| [`Call`](api/patina_plugin_sdk/enum.Call.html) | `Command(id)`, `Status`, `Refresh`, `Fetched(for)`, `Hosts`, `Snippets`, `Rules`, `RuleEvent(event)`, `Enrich(iocs)` (API 6), `Other` |
 | [`Response`](api/patina_plugin_sdk/struct.Response.html) | the answer: `empty()`, `status()`, `actions()`, `hosts()`, `snippets()`, `rules()`, `fetch()`, `publish()`, `error()` |
 | [`Action`](api/patina_plugin_sdk/enum.Action.html) | `Send`, `Status`, `Publish` |
 | [`Fetch`](api/patina_plugin_sdk/struct.Fetch.html) | a request for Patina to make: `get()`, `post()`, `header()`, `secret()`, `secret_named()` |

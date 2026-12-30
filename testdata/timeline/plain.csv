@@ -1,0 +1,7 @@
+time_utc,time_local,kind,where,pane,host,user,text,exit,duration_ms,in_case
+"2026-12-25T10:00:01.000Z","2026-12-25 11:00:01.000 +01","logged","1: web · web-1","web-1","web-1.example.com","ops","last -n 3","0","40","no"
+"2026-12-25T10:00:02.000Z","2026-12-25 11:00:02.000 +01","command","2: db · db-2","db-2","db-2.example.net","root","who","0","200","yes"
+"2026-12-25T10:00:05.400Z","2026-12-25 11:00:05.400 +01","command","1: web · web-1","web-1","web-1.example.com","ops","uptime","0","200","no"
+"2026-12-25T10:00:06.000Z","2026-12-25 11:00:06.000 +01","context","1: web · web-1","web-1","db-1.example.net","ops","host: db-1.example.net","","","no"
+"2026-12-25T10:00:07.000Z","2026-12-25 11:00:07.000 +01","note","1: web · web-1","web-1","db-1.example.net","ops","input at a password prompt not recorded","","","yes"
+"2026-12-25T10:00:09.000Z","2026-12-25 11:00:09.000 +01","command","1: web · web-1","web-1","web-1.example.com","ops","'=cmd|' /C calc'!A0 [x](https://example.com) ``` ""q"" ping 198.51.100.7","1","200","no"

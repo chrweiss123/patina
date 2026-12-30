@@ -1,0 +1,17 @@
+
+ Status and Counters - General System Information
+
+  System Name        : sw-floor-2
+  System Contact     :
+  System Location    : floor-2
+
+  MAC Age Time (sec) : 300
+
+  Time Zone          : 0
+  Daylight Time Rule : None
+
+  Software revision  : WC.16.11.0012        Base MAC Addr      : 00005e-005340
+  ROM Version        : WC.17.02.0006        Serial Number      : SG00X0000Z
+
+  Up Time            : 85 days              Memory   - Total   : 339,329,536
+  CPU Util (%)       : 3                                 Free    : 227,197,472

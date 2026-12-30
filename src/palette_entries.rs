@@ -193,6 +193,10 @@ pub enum Command {
     EvidenceLogs,
     /// Something to do with case files (see `case_app.rs`).
     Case(crate::case_card::Cmd),
+    /// The card "Timeline" (see `timeline_app.rs`).
+    Timeline,
+    /// The card "Triage sets" (see `triage_app.rs`).
+    Triage,
     /// A new tab with the profile of this name (the same as a choice in the menu at "+").
     NewTabWithProfile(String),
     /// Insert the snippet of this name into the focused pane (asks for placeholder values first;
@@ -239,6 +243,10 @@ pub enum Command {
     /// The focused pane's selection marked for "Compare outputs" (`true`), or compared with
     /// the marked output (`false`); see `outdiff_app.rs`.
     SelectionCompare(bool),
+    /// The decoder card with the focused pane's selection (see `decoder_app.rs`).
+    DecodeSelection,
+    /// The IOC card with the focused pane's selection, or its scrollback (see `iocs_app.rs`).
+    FindIocs,
     /// Something to do with the focused pane's selected block, else its newest finished one
     /// (the same as in the block's menu).
     Block(crate::menu::BlockOp),
@@ -665,6 +673,15 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     actions(snapshot, &mut entries);
     copy_markdown(snapshot, &mut entries);
     selection_compare(snapshot, &mut entries);
+    decode_selection(snapshot, &mut entries);
+    entries.push(bilingual_entry(
+        "iocs:find".to_owned(),
+        Kind::Action,
+        "Find IOCs",
+        None,
+        None,
+        Command::FindIocs,
+    ));
     block_entries(snapshot, &mut entries);
     reset_pane_zoom(snapshot, &mut entries);
     tab_choices(snapshot, &mut entries);
@@ -720,6 +737,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     watch(snapshot, &mut entries);
     evidence_logs(&mut entries);
     case_entries(&mut entries);
+    soc_entries(&mut entries);
     profiles(snapshot, &mut entries);
     snippets(snapshot, &mut entries);
     plugin_commands(snapshot, &mut entries);
@@ -773,6 +791,20 @@ fn copy_markdown(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         None,
         Command::CopyAsMarkdown,
     ));
+}
+
+/// "Decode selection" (SOC tools), while something is selected.
+fn decode_selection(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    if snapshot.has_selection {
+        out.push(bilingual_entry(
+            "selection:decode".to_owned(),
+            Kind::Action,
+            "Decode selection",
+            None,
+            None,
+            Command::DecodeSelection,
+        ));
+    }
 }
 
 /// "Compare outputs" with the selection, while something is selected.
@@ -855,6 +887,12 @@ fn block_entries(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             "Command block: open as table",
             BlockOp::OpenTable,
             snapshot.block_table,
+        ),
+        (
+            "find_iocs",
+            "Command block: find IOCs in output",
+            BlockOp::FindIocs,
+            true,
         ),
         (
             "mark_compare",
@@ -1081,6 +1119,23 @@ fn case_entries(out: &mut Vec<PaletteEntry>) {
             None,
             None,
             Command::Case(cmd),
+        ));
+    }
+}
+
+/// The SOC tools: the timeline of all panes and the triage sets, always.
+fn soc_entries(out: &mut Vec<PaletteEntry>) {
+    for (id, english, command) in [
+        ("soc:timeline", "Timeline of all panes…", Command::Timeline),
+        ("soc:triage", "Run a triage set…", Command::Triage),
+    ] {
+        out.push(bilingual_entry(
+            id.to_owned(),
+            Kind::Recording,
+            english,
+            None,
+            None,
+            command,
         ));
     }
 }
@@ -2182,6 +2237,7 @@ mod tests {
                 "block:add_to_case",
                 "block:save_output",
                 "block:select_output",
+                "block:find_iocs",
                 "block:mark_compare",
                 "block:compare_marked",
                 "block:create_rule",

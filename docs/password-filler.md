@@ -63,6 +63,11 @@ While Patina's own [vault](secrets.md#the-password-filler) is unlocked, its entr
 Then come entries of KeePass files and Bitwarden unlocked on the Secrets page whose URL names
 the host (and whose user is the prompt's), labelled with their source ("work: web01").
 
+The offer follows the lock. When the vault locks (by hand, after the idle time, with the screen
+lock) or a manager is locked, its entries and their names leave the bar with the next message,
+though the prompt stays, and an insert of such an entry types nothing. When the vault or the
+manager is unlocked while the prompt waits, the entries appear without new output.
+
 ## A locked keyring
 
 Searching never asks to unlock anything. When matching entries may be in a locked keyring, the

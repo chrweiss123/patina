@@ -36,7 +36,6 @@ use crate::dnd::{self, Refused, Upload};
 use crate::evidence_list::size_text;
 use crate::files::{self, Copied, Session, Shared};
 use crate::files_app::Reply;
-use crate::hosts::Connect;
 use crate::i18n::{count_text, fill, tr};
 use crate::icons::Glyph;
 use crate::overlay::{self, CardKind, Place};
@@ -396,7 +395,7 @@ impl App {
             return Task::none();
         }
         match pane.launch.clone() {
-            Some(launch) if launch.connect == Connect::Ssh => {
+            Some(launch) if launch.connect.is_ssh() => {
                 let live = pane.live;
                 self.dnd_open(id, launch, live, &paths)
             }
@@ -939,6 +938,7 @@ fn card_view<'a>(
 
 #[cfg(test)]
 mod tests {
+    use crate::hosts::Connect;
     use std::path::Path;
 
     use super::*;

@@ -16,6 +16,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("The vault file is too large.", "Die Tresordatei ist zu groß."),
     (
+        "The vault file asks for more memory or time for its key derivation than Patina allows; it is damaged or was changed. Your password was not used.",
+        "Die Tresordatei verlangt für die Schlüsselableitung mehr Speicher oder Zeit, als Patina zulässt; sie ist beschädigt oder wurde verändert. Dein Passwort wurde nicht verwendet.",
+    ),
+    (
         "The vault opened, but its content is damaged.",
         "Der Tresor ließ sich öffnen, aber sein Inhalt ist beschädigt.",
     ),

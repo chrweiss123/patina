@@ -1,0 +1,27 @@
+Physical interface: ge-0/0/0, Enabled, Physical link is Up
+  Interface index: 650, SNMP ifIndex: 513
+  Link-level type: Ethernet, MTU: 1514, Speed: 1000mbps, Duplex: Full-Duplex
+  Current address: 00:00:5e:00:53:10, Hardware address: 00:00:5e:00:53:10
+  Last flapped   : 2026-10-02 03:20:11 UTC (12w3d 04:39 ago)
+  Statistics last cleared: Never
+  Input rate     : 125440 bps (98 pps)
+  Output rate    : 403216 bps (151 pps)
+  Input errors: 0, Output errors: 0
+  Active alarms  : None
+  Active defects : None
+
+Physical interface: ge-0/0/1, Enabled, Physical link is Down
+  Interface index: 651, SNMP ifIndex: 514
+  Statistics last cleared: Never
+  Input rate     : 0 bps (0 pps)
+  Output rate    : 0 bps (0 pps)
+  Input errors: 120, Output errors: 7
+  Active alarms  : LINK
+  Active defects : LINK
+
+Physical interface: xe-0/2/0, Enabled, Physical link is Up
+  Interface index: 670, SNMP ifIndex: 530
+  Statistics last cleared: Never
+  Input errors: 23456, Output errors: 0
+  Active alarms  : None
+  Active defects : None

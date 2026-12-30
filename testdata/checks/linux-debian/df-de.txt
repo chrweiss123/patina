@@ -1,0 +1,3 @@
+Dateisystem    1024-Blöcke  Benutzt Verfügbar Kapazität Eingehängt auf
+/dev/vda1         41152736 15123456  23919712       39% /
+/dev/vda15          126678    11840    114838       10% /boot/efi

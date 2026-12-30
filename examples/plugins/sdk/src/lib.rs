@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! A small SDK for Patina plugins (plugin API version 5; plugins of API 1 to 4 work as before).
+//! A small SDK for Patina plugins (plugin API version 6; plugins of API 1 to 5 work as before).
 //!
 //! A plugin is a WebAssembly module. Patina calls it with one JSON request and reads one JSON
 //! answer; this crate has the types for both and, with [`patina_plugin!`], the two exported
@@ -56,6 +56,10 @@
 //! their events (`Click` with the list item, `Remove`, `Change`, `Toggle` in
 //! [`panel::PanelEvent`]).
 //!
+//! API 6 (Patina 2.6) adds IOC enrichment ([`enrich`]): the values the user ticks in Patina's
+//! IOC card ([`Call::Enrich`], right `ioc.enrich`) and the plugin's verdicts on them
+//! ([`Response::enrich`]).
+//!
 //! The manifest's `api` decides what Patina sends and accepts, not this crate: a plugin built
 //! with this version may keep an older `api` (3, 2 or 1) in its manifest and simply not use what
 //! later versions added. Patina then sends requests of that version, and refuses (or ignores)
@@ -71,6 +75,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 pub mod display;
+pub mod enrich;
 pub mod extend;
 mod file;
 pub mod form;
@@ -86,8 +91,8 @@ pub use limits::*;
 pub use rules::RuleSuggestion;
 
 /// The highest plugin API version this crate speaks (`api` in the manifest and in every request).
-/// Requests of API 1 to 4 are handled too.
-pub const API: u32 = 5;
+/// Requests of API 1 to 5 are handled too.
+pub const API: u32 = 6;
 
 /// What Patina asks for.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -177,6 +182,9 @@ pub struct Request {
     pub action: Option<String>,
     #[serde(default)]
     pub card: Option<CardContext>,
+    /// The values of an `enrich` call (API 6, right `ioc.enrich`): see [`Call::Enrich`].
+    #[serde(default)]
+    pub iocs: Vec<enrich::Ioc>,
 }
 
 /// What a card was made for, in a `card_action` call (API 5).
@@ -365,6 +373,10 @@ pub enum Call<'a> {
     /// `hover.host`, see [`extend::Card::action`]). Answer as for a command; it may also open
     /// one of the plugin's sidebars ([`Action::OpenPanel`]). It makes no requests.
     CardAction { action: &'a str, host: &'a str },
+    /// The user asks about these indicators of compromise (API 6, right `ioc.enrich`): answer
+    /// with [`Response::enrich`]. It may fetch first (the `fetched` call has `for` =
+    /// `"enrich"`); it never types anything.
+    Enrich(&'a [enrich::Ioc]),
     /// A call this crate does not know (a newer Patina): answer with [`Response::empty`].
     Other,
 }
@@ -396,6 +408,7 @@ impl Request {
                 action: self.action.as_deref().unwrap_or_default(),
                 host: self.card.as_ref().map_or("", |card| card.host.as_str()),
             },
+            "enrich" => Call::Enrich(&self.iocs),
             _ => Call::Other,
         }
     }
@@ -794,6 +807,9 @@ pub struct Response {
     /// empty: none): see [`Response::status_bar`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status_bar: Option<Vec<extend::StatusEntry>>,
+    /// The answer to an `enrich` call (API 6): see [`Response::enrich`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enrich: Option<Vec<enrich::Enrichment>>,
 }
 
 /// A timer of the plugin (API 3): every `every_secs` seconds Patina calls the plugin with a
@@ -880,6 +896,15 @@ impl Response {
     pub fn pane_badges(mut self, badges: Vec<extend::Badge>) -> Self {
         self.pane_badges = Some(badges);
         self
+    }
+
+    /// The answer to an `enrich` call (API 6, right `ioc.enrich`): at most one entry per value
+    /// of the call (at most [`MAX_ENRICH_VALUES`]).
+    pub fn enrich(list: Vec<enrich::Enrichment>) -> Self {
+        Self {
+            enrich: Some(list),
+            ..Self::default()
+        }
     }
 
     /// The card for a `hover` call (API 4, right `hover.host`).
@@ -1094,8 +1119,48 @@ mod tests {
                     id: action.to_owned(),
                 }])
             }
+            Call::Enrich(iocs) => Response::enrich(
+                iocs.iter()
+                    .map(|ioc| enrich::Enrichment::new(&ioc.value))
+                    .collect(),
+            ),
             Call::Status | Call::File(_) | Call::Other => Response::empty(),
         }
+    }
+
+    #[test]
+    fn enrich_calls_and_answers_of_api_six() {
+        let ask: Request = serde_json::from_str(
+            r#"{"api":6,"call":"enrich","iocs":[{"type":"ipv4","value":"192.0.2.1"},{"type":"domain","value":"evil.example.com"}],"lang":"en"}"#,
+        )
+        .unwrap();
+        let Call::Enrich(iocs) = ask.call() else {
+            panic!("{:?}", ask.call());
+        };
+        assert_eq!(iocs.len(), 2);
+        assert_eq!(
+            (iocs[0].kind.as_str(), iocs[0].value.as_str()),
+            ("ipv4", "192.0.2.1")
+        );
+        let answer = Response::enrich(vec![
+            enrich::Enrichment::new("192.0.2.1")
+                .verdict(enrich::Verdict::Malicious)
+                .text("Seen in 12 reports")
+                .link("https://intel.example.com/ip/192.0.2.1"),
+            enrich::Enrichment::new("evil.example.com"),
+        ]);
+        assert_eq!(
+            serde_json::to_value(answer).unwrap(),
+            serde_json::json!({"enrich": [
+                {"value": "192.0.2.1", "verdict": "malicious", "text": "Seen in 12 reports",
+                 "link": "https://intel.example.com/ip/192.0.2.1"},
+                {"value": "evil.example.com"}
+            ]})
+        );
+        assert_eq!(
+            serde_json::to_value(echo_command(&ask)).unwrap()["enrich"][1]["value"],
+            "evil.example.com"
+        );
     }
 
     #[test]
@@ -1518,7 +1583,8 @@ mod tests {
     #[test]
     fn unreadable_requests_get_an_error_answer() {
         assert!(run("not json")["error"].is_string());
-        assert!(run(r#"{"api":6,"call":"hosts"}"#)["error"].is_string());
+        assert!(run(r#"{"api":7,"call":"hosts"}"#)["error"].is_string());
+        assert!(run(r#"{"api":6,"call":"hosts"}"#)["hosts"].is_array());
         assert!(run(r#"{"api":5,"call":"hosts"}"#)["hosts"].is_array());
         assert!(run(r#"{"api":3,"call":"hosts"}"#)["hosts"].is_array());
         assert!(run(r#"{"api":0,"call":"hosts"}"#)["error"].is_string());
