@@ -558,7 +558,7 @@ pub fn checkbox_mark<'a, M: 'a>(selected: bool) -> Element<'a, M> {
         .into()
 }
 
-/// The knob of a switch that is on: warm white, unless the accent is too light for that.
+/// The knob of a switch that is on: the light text colour, unless the accent is too light for that.
 fn knob_on(t: &theme::Tokens) -> Color {
     if crate::schemes::contrast_ratio(theme::DARK.text, t.verdigris) >= 2.0 {
         theme::DARK.text
@@ -794,14 +794,14 @@ mod tests {
                 scheme.id()
             );
         }
-        // The Patina schemes keep their warm white knob.
+        // Patina Light keeps the light knob; the light blue of Patina Dark gets the dark one.
         assert_eq!(
             knob_on(crate::schemes::Scheme::PatinaLight.tokens()),
             theme::DARK.text
         );
         assert_eq!(
             knob_on(crate::schemes::Scheme::PatinaDark.tokens()),
-            theme::DARK.text
+            theme::DARK.on_verdigris
         );
     }
 }
