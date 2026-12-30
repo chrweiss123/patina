@@ -8,6 +8,9 @@ uses a small subset of TOML: `[tables]`, `[[arrays of tables]]` (for
 of strings (also over several lines, trailing comma allowed) and `#` comments.
 The values below are the defaults; comments marked "e.g." show an example.
 
+Patina 3.0 reads no configuration of 2.x: its first start renames the old config folder to
+`patina.vor-3.0` and begins with the defaults (see [Upgrading to 3.0](upgrading-to-3.md)).
+
 In 3.0 the plain settings (switches, numbers, choices, lists of the options below) are
 not in this file but in `settings.toml` beside it, which holds only the values that differ
 from the default and keeps keys it does not know. The settings window writes it; the keys

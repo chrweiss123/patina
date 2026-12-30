@@ -33,20 +33,13 @@ the setting off (not with `PATINA_NO_UPDATE=1`), and shows the result right
 there. Patina's other network connections are listed under
 [Security](security.md#network); there is no telemetry.
 
-## Upgrading from 1.x
+## Upgrading from 2.x
 
-Your files stay as they are: Patina 2 reads the settings, host lists, snippets,
-layouts, rules and tunnels of 1.x without converting them (the formats did not
-change, see [Files and formats](formats.md)). Plugins of 1.x and 2.x do not run
-any more: plugin API 7 replaced them, and a notice names what was left over.
-New settings start with their defaults.
-`patina --check-config` reads everything as a start does and prints any
-problem, without writing anything.
-
-From 2.1 to 2.2 the same holds: the settings (also those 2.1 added), host
-info, workspaces, team libraries and the plugins with their rights, settings,
-stored data and trusted repositories are taken over as they are, without a
-conversion.
+Patina 3.0 reads no file of 2.x or 1.x. At its first start it renames the old
+folders (`~/.config/patina` to `~/.config/patina.vor-3.0`, the same for the
+data, state and cache folders), deletes nothing and starts with the defaults.
+What is renamed, what to set up again and how to go back is on the page
+[Upgrading to 3.0](upgrading-to-3.md).
 
 ## What's new
 

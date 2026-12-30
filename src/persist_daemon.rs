@@ -148,6 +148,8 @@ fn run() -> i32 {
         libc::setsid();
     }
     let _ = std::env::set_current_dir("/");
+    // Its log goes to the state folder: that must be the one of 3.0.
+    crate::first_start::run();
     let log_dir = crate::logging::state_dir().map(|dir| dir.join("sessions"));
     let log_dir = log_dir.filter(|dir| {
         dir.parent()
