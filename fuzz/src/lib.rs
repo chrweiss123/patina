@@ -46,11 +46,7 @@ mod patina {
     pub mod broadcast_menu;
     pub mod broadcast_saved;
     pub mod capture;
-    pub mod case;
-    pub mod case_card;
     pub mod changelog;
-    pub mod check_profiles;
-    pub mod checks;
     pub mod cleantext;
     pub mod clock;
     pub mod colors;
@@ -67,7 +63,6 @@ mod patina {
     pub mod divider;
     pub mod editor;
     pub mod envpath;
-    pub mod evidence;
     pub mod extras;
     pub mod focus;
     pub mod fonts;
@@ -140,6 +135,50 @@ mod patina {
         vpn_page as settings_vpn,
     };
     pub mod modules {
+        pub mod case {
+            pub mod card;
+            pub mod de_case;
+            pub mod de_evidence;
+            pub mod evidence;
+            pub mod evidence_list;
+            pub mod file;
+        }
+        pub mod filler {
+            pub mod de_password;
+        }
+        pub mod secrets {
+            pub mod de_secret_access;
+            pub mod de_secret_providers;
+            pub mod de_secret_sources;
+            pub mod de_secrets_ui;
+            pub mod de_secrets_vault;
+            // The KDBX reader and the providers that need no keyring (`secret_service` is left
+            // out under `cfg(fuzzing)`: it needs the D-Bus keyring).
+            pub mod providers;
+            pub mod settings;
+            // Of the password managers' wiring only what the Secrets page and the config use:
+            // the remembered KeePass files, the names for scripts and the page's sections (the
+            // rest needs `main.rs` and the keyring).
+            pub mod sources {
+                pub mod files;
+                pub mod name;
+                pub mod page;
+                pub use files::{KdbxFile, MAX_FILES};
+                pub use name::{SecretRef, SourceKind, MAX_REF};
+            }
+            // The vault (without the screen lock's D-Bus listener under `cfg(fuzzing)`) and a
+            // stand-in for its application side (`app.rs` needs `main.rs`).
+            #[path = "../../../fuzz/src/secrets_app_stub.rs"]
+            pub mod app;
+            pub mod vault;
+        }
+        pub mod checks {
+            pub mod de_check_profiles;
+            pub mod de_checks;
+            pub mod engine;
+            pub mod profiles;
+            pub mod settings;
+        }
         pub mod clipboard {
             #[path = "history.rs"]
             pub mod history;
@@ -217,24 +256,6 @@ mod patina {
     pub mod schemes;
     pub mod search;
     pub mod search_index;
-    // The KDBX reader and the providers that need no keyring (`secret_service` is left out
-    // under `cfg(fuzzing)`: it needs the D-Bus keyring).
-    pub mod secret_providers;
-    // Of the password managers' wiring only what the Secrets page and the config use: the
-    // remembered KeePass files, the names for scripts and the page's sections (the rest needs
-    // `main.rs` and the keyring).
-    pub mod secret_sources {
-        pub mod files;
-        pub mod name;
-        pub mod page;
-        pub use files::{KdbxFile, MAX_FILES};
-        pub use name::{SecretRef, SourceKind, MAX_REF};
-    }
-    // The vault (without the screen lock's D-Bus listener under `cfg(fuzzing)`), its settings
-    // page and a stand-in for its application side (`secrets_app.rs` needs `main.rs`).
-    pub mod secrets;
-    #[path = "../fuzz/src/secrets_app_stub.rs"]
-    pub mod secrets_app;
     pub mod selection_text;
     pub mod semsearch;
     pub mod serial;
@@ -244,7 +265,6 @@ mod patina {
     pub mod settings_ai;
     pub mod settings_ai_levels;
     pub mod settings_app;
-    pub mod settings_checks;
     pub mod settings_conn;
     pub mod settings_editor;
     pub mod settings_extras;
@@ -261,7 +281,6 @@ mod patina {
     pub mod settings_rights;
     pub mod settings_rules;
     pub mod settings_search;
-    pub mod settings_secrets;
     pub mod settings_selections;
     pub mod settings_snippets;
     pub mod settings_tools;

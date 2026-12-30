@@ -475,7 +475,7 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::evidence::redact::Category;
+    use crate::modules::case::evidence::redact::Category;
 
     fn term(bytes: &[u8]) -> Term<alacritty_terminal::event::VoidListener> {
         let size = crate::session::GridSize {

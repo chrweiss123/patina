@@ -19,7 +19,7 @@ const CS: Modifiers = Modifiers::CTRL.union(Modifiers::SHIFT);
 
 /// The shortcuts of Patina 2.x that core keeps: the 2.x action id, the 3.0 command id and the default chord
 /// (the chords did not change with the ids).
-const TABLE_2X: [(&str, &str, Option<&str>); 64] = [
+const TABLE_2X: [(&str, &str, Option<&str>); 61] = [
     ("new_tab", "tab.new", Some("ctrl+shift+t")),
     ("new_window", "window.new", Some("ctrl+shift+m")),
     ("next_tab", "tab.next", Some("ctrl+pagedown")),
@@ -108,13 +108,7 @@ const TABLE_2X: [(&str, &str, Option<&str>); 64] = [
     ("toggle_bookmark", "bookmark.toggle", Some("ctrl+shift+k")),
     ("prev_bookmark", "bookmark.prev", Some("alt+pageup")),
     ("next_bookmark", "bookmark.next", Some("alt+pagedown")),
-    (
-        "toggle_evidence_log",
-        "case.evidence.toggle",
-        Some("ctrl+shift+alt+l"),
-    ),
     ("pause_automatic", "rules.pause", Some("ctrl+shift+z")),
-    ("open_case", "case.open", Some("ctrl+shift+alt+c")),
     (
         "toggle_runbooks",
         "runbooks.toggle",
@@ -138,7 +132,6 @@ const TABLE_2X: [(&str, &str, Option<&str>); 64] = [
     ),
     ("toggle_files", "files.toggle", Some("ctrl+shift+alt+f")),
     ("toggle_ai", "ai.toggle", Some("ctrl+shift+alt+a")),
-    ("insert_password", "filler.insert", Some("ctrl+shift+alt+k")),
     (
         "toggle_plugin_panel",
         "panel.plugin.toggle",
@@ -306,8 +299,6 @@ fn old_shortcuts_still_match() {
         );
         let with_alt = match letter {
             "t" => Some(Action::ReopenClosed),
-            "l" => Some(Action::ToggleEvidenceLog),
-            "c" => Some(Action::OpenCase),
             "b" => Some(Action::ToggleRunbooks),
             "j" => Some(Action::JobOverview),
             "w" => Some(Action::SwitchWorkspace),
@@ -586,7 +577,8 @@ fn plugin_commands_never_take_a_chord_that_is_in_use() {
 
 #[test]
 fn the_context_decides_which_command_a_chord_runs() {
-    let keymap = Keymap::default();
+    let mut keymap = Keymap::default();
+    let _ = crate::modules::ModulesApp::open(None).apply(&mut keymap);
     // Ctrl+Shift+Alt+K only at a password prompt (the key goes to the program otherwise).
     let key = character("k");
     let all = CS | Modifiers::ALT;
@@ -597,7 +589,7 @@ fn the_context_decides_which_command_a_chord_runs() {
     assert_eq!(
         lookup(&at_prompt),
         Lookup::Run(
-            Action::InsertPassword.command(),
+            CommandId("filler.insert".to_owned()),
             patina_commands::Args::new()
         )
     );

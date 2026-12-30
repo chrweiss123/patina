@@ -284,10 +284,11 @@ fn the_live_host_guard_refuses_a_set_whose_command_became_dangerous() {
 fn each_command_goes_into_the_open_case_file() {
     let dir = crate::test_dir::TempDir::new();
     let mut app = app();
-    let folder = crate::case::store::folder(dir.path());
+    let folder = crate::modules::case::file::store::folder(dir.path());
     let (path, case) =
-        crate::case::store::create(&folder, "INC-9", "ops-day", 1_798_192_800_000).expect("case");
-    let _ = app.case_event(crate::case_app::Event::Created(Ok((
+        crate::modules::case::file::store::create(&folder, "INC-9", "ops-day", 1_798_192_800_000)
+            .expect("case");
+    let _ = app.case_event(crate::modules::case::app::Event::Created(Ok((
         path,
         std::sync::Arc::new(case),
     ))));
@@ -318,7 +319,7 @@ fn a_finished_command_becomes_a_block_entry() {
         live: false,
         recording: true,
     };
-    let context = crate::evidence::Context {
+    let context = crate::modules::case::evidence::Context {
         pane: Some("db-1".into()),
         host: Some("db-1.example.net".into()),
         user: Some("ops".into()),

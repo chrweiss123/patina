@@ -2018,6 +2018,15 @@ environment) or that is approved by mistake.
 - A request whose names are all very long may fill the card with text: the
   heading says how many secrets it asks for, and "Deny" (Enter, Escape) stays
   the default.
+- **The module can be switched off (3.0).** Settings → Modules → "Secrets" locks
+  the vault at once (key and values wiped, masking emptied, the file untouched),
+  locks the password managers, closes the socket, answers every waiting request
+  and every later one with "blocked", drops the secret cards and the typed form
+  fields, and lets an unlock or a password change that was on its way end into
+  nothing. While it is off, a vault is never unlocked: the page, the palette
+  command and the card ask for nothing, and the `Secrets` state locks the vault
+  again after every message in case something opened it. The password filler
+  needs it and goes off first. Switching on never unlocks.
 
 ## Other protections
 

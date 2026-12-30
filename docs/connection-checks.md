@@ -121,3 +121,10 @@ the configuration file (`~/.config/patina/check-profiles/`); see
 [Check profiles](check-profiles.md). Patina reads them once, before the first
 check runs; restart Patina after a change. Problems with a file show as a
 notice.
+
+## Switching it off
+
+Connection checks are a module (Settings → Modules, "Connection checks"). Switched off, the timer
+stops, a check under way ends, the badges and cards in the pane headers go and nothing is run over
+ssh; the settings and your own check profiles stay for when you switch it on again. See
+[Modules](modules.md).

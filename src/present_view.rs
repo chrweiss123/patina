@@ -255,7 +255,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::evidence::redact::Category;
+    use crate::modules::case::evidence::redact::Category;
     use crate::present::MASK;
 
     #[test]

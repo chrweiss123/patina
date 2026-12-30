@@ -26,11 +26,11 @@ use iced::widget::{button, column, container, image, row, scrollable};
 use iced::{Element, Length, Task};
 
 use crate::connection::Launch;
-use crate::evidence_list::size_text;
 use crate::files::{self, Copied, Fs, Kind, Listing, Preview, Session, Shared};
 use crate::hosts;
 use crate::i18n::{count_text, fill, tr};
 use crate::icons::Glyph;
+use crate::modules::case::evidence_list::size_text;
 use crate::overlay;
 use crate::sidebar::{self, Content};
 use crate::sshmux::Decision;

@@ -7,8 +7,8 @@ use iced::widget::{column, row};
 use iced::Element;
 
 use crate::config::Settings;
-use crate::evidence::redact::Category;
 use crate::i18n::{fill, tr};
+use crate::modules::case::evidence::redact::Category;
 use crate::settings_pages::{muted, row_label, switch};
 use crate::settings_ui::{Change, Message as SettingsMessage};
 use crate::theme::dim;

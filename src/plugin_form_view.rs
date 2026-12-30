@@ -596,7 +596,7 @@ mod tests {
 
     #[test]
     fn a_filter_list_lays_out_and_presentation_mode_masks_it() {
-        use crate::evidence::redact::Category;
+        use crate::modules::case::evidence::redact::Category;
         use crate::present::Masker;
         let form = form::parse(&json!({
             "type": "form", "id": "filters", "title": "Filters",

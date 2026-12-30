@@ -6,7 +6,7 @@ use iced::keyboard::{key::Named, Key, Modifiers};
 
 use super::shots::{png, sample, state};
 use super::*;
-use crate::evidence::redact::Category;
+use crate::modules::case::evidence::redact::Category;
 use crate::modules::preview::MAX_BYTES;
 use crate::present::Masker;
 

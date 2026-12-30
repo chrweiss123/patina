@@ -23,12 +23,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::case::{self, Case, Draft, Kind as CaseKind};
-use crate::evidence::export::shown_value;
-use crate::evidence::format::{self, ContextKey, Log, LogKind, Millis, Part, Record};
-use crate::evidence::redact::{self, Category, Redactor};
-use crate::evidence::{self, Context};
 use crate::i18n::{fill, tr_in, Lang};
+use crate::modules::case::evidence::export::shown_value;
+use crate::modules::case::evidence::format::{
+    self, ContextKey, Log, LogKind, Millis, Part, Record,
+};
+use crate::modules::case::evidence::redact::{self, Category, Redactor};
+use crate::modules::case::evidence::{self as evidence, Context};
+use crate::modules::case::file::{self as case, Case, Draft, Kind as CaseKind};
 
 /// Most events kept (the newest).
 pub const MAX_EVENTS: usize = 20_000;
@@ -649,7 +651,12 @@ fn markdown<'a>(
     offset: &dyn Fn(u64) -> i32,
 ) -> String {
     let lang = meta.language;
-    let md = |text: &str| shown_value(crate::evidence::export::Format::Markdown, text.to_owned());
+    let md = |text: &str| {
+        shown_value(
+            crate::modules::case::evidence::export::Format::Markdown,
+            text.to_owned(),
+        )
+    };
     let mut body = String::new();
     let mut count = 0;
     for (event, shown, in_case) in rows {
@@ -702,7 +709,7 @@ fn markdown<'a>(
     );
     out += &format!(
         "- {}\n",
-        crate::evidence::export::redacted_line(counts, lang)
+        crate::modules::case::evidence::export::redacted_line(counts, lang)
     );
     out + &body
 }

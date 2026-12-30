@@ -375,7 +375,7 @@ mod tests {
 
     #[test]
     fn rows_mask_titles_lines_and_button_labels() {
-        use crate::evidence::redact::Category;
+        use crate::modules::case::evidence::redact::Category;
         let masker = Masker::new(&[Category::Ip], &[], Vec::new(), Vec::new());
         let rows = rows(&[card(2)], Some(&masker));
         assert_eq!(rows.len(), 3, "an empty line is left out");

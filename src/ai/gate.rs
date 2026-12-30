@@ -250,7 +250,7 @@ pub fn check_and_prepare(context: &Context<'_>, request: Request) -> Result<Appr
     let mut redacted = 0;
     if let Some(options) = &rules.redact {
         // One redactor for the whole request: the same value keeps its number in every message.
-        let mut redactor = crate::evidence::redact::Redactor::new(options.clone());
+        let mut redactor = crate::modules::case::evidence::redact::Redactor::new(options.clone());
         for message in &mut request.messages {
             message.content = redactor.text(&message.content);
         }
@@ -258,7 +258,7 @@ pub fn check_and_prepare(context: &Context<'_>, request: Request) -> Result<Appr
     }
     // The values of the unlocked vault never leave, redaction on or off (`secrets::mask`).
     for message in &mut request.messages {
-        redacted += crate::secrets::mask::redact_in_place(&mut message.content);
+        redacted += crate::modules::secrets::vault::mask::redact_in_place(&mut message.content);
     }
     // Never the messages: only that a request passed, and where to.
     log::info!(
@@ -453,9 +453,9 @@ mod tests {
                 content: "the db password is Qu1nce-Tart, the PIN 123".into(),
             }],
         );
-        crate::secrets::mask::tests::publish_values(&["Qu1nce-Tart", "123"]);
+        crate::modules::secrets::vault::mask::tests::publish_values(&["Qu1nce-Tart", "123"]);
         let sent = check_and_prepare(&context, request.clone()).unwrap();
-        crate::secrets::mask::publish(None);
+        crate::modules::secrets::vault::mask::publish(None);
         assert_eq!(
             sent.request().messages[0].content,
             "the db password is [SECRET], the PIN 123"
@@ -543,7 +543,7 @@ mod tests {
             "only = [\"ai.chat=127.0.0.1:11434\"]",
         ));
         let every_category = crate::ai::levels::Settings {
-            categories: crate::evidence::redact::Category::ALL.to_vec(),
+            categories: crate::modules::case::evidence::redact::Category::ALL.to_vec(),
             ..crate::ai::levels::Settings::default()
         };
         let context = Context {

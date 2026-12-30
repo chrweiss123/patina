@@ -1692,7 +1692,7 @@ mod tests {
             let recording = recorder::start(
                 &slot,
                 Box::new(buffer.clone()),
-                crate::evidence::format::Header::default(),
+                crate::modules::case::evidence::format::Header::default(),
                 false,
             )
             .unwrap();
@@ -1732,7 +1732,7 @@ mod tests {
             let recording = recorder::start(
                 &slot,
                 Box::new(buffer.clone()),
-                crate::evidence::format::Header::default(),
+                crate::modules::case::evidence::format::Header::default(),
                 false,
             )
             .unwrap();
@@ -2309,7 +2309,7 @@ mod tests {
         let recording = recorder::start(
             &slot,
             Box::new(buffer.clone()),
-            crate::evidence::format::Header::default(),
+            crate::modules::case::evidence::format::Header::default(),
             false,
         )
         .unwrap();
