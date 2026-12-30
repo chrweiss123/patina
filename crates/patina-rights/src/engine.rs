@@ -131,6 +131,42 @@ impl Engine {
         d
     }
 
+    /// [`decide`](Self::decide) with levels the app keeps elsewhere laid over the grants for this
+    /// one call: the script access level of the secrets (kept in the vault), the level the user
+    /// chose for the agent. Each is a [`GrantRecord`] (its scope does not matter: it holds for
+    /// the call only). The policy and the catalogue still apply: a level for a right the policy
+    /// locks or the kind cannot have is ignored, as a stored grant would be.
+    pub fn decide_with(&self, r: &Request, standing: &[GrantRecord]) -> Decision {
+        let mut probe = self.clone();
+        probe.overlay(standing);
+        probe.decide(r)
+    }
+
+    /// [`check`](Self::check) with the overlay of [`decide_with`](Self::decide_with): the
+    /// decision is logged, and the grants of the engine are as they were afterwards.
+    pub fn check_with(&mut self, r: &Request, now: u64, standing: &[GrantRecord]) -> Decision {
+        let saved = self.overlay(standing);
+        let d = self.check(r, now);
+        for (key, old) in saved.into_iter().rev() {
+            match old {
+                Some(grant) => self.session.insert(key, grant),
+                None => self.session.remove(&key),
+            };
+        }
+        d
+    }
+
+    /// Puts `standing` into the session grants; the keys with what they held before.
+    fn overlay(&mut self, standing: &[GrantRecord]) -> Vec<(GrantKey, Option<Grant>)> {
+        standing
+            .iter()
+            .map(|record| {
+                let old = self.session.insert(record.key.clone(), record.grant);
+                (record.key.clone(), old)
+            })
+            .collect()
+    }
+
     fn eval(&self, r: &Request) -> (Decision, Option<GrantKey>) {
         let deny = |reason| (Decision::Deny(reason), None);
         let Some(entry) = self.catalog.get(&r.right) else {
