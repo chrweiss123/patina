@@ -502,6 +502,9 @@ pub enum Got {
     Installed { id: String, via: String },
 }
 
+/// The rights and network targets a trusted source may hand out unseen.
+type Grants = (BTreeSet<String>, BTreeSet<String>);
+
 /// The trusted source of `review` and what it may be given without the review, if it may skip
 /// it: the repository `id` (or the key the package is signed with) is trusted by the user and
 /// allowed by the policy, nothing shows a danger, and nothing new that is risky is asked for.
@@ -511,7 +514,7 @@ fn trusted(
     policy: &Policy,
     id: &str,
     review: &Review,
-) -> Option<(Via, Option<(BTreeSet<String>, BTreeSet<String>)>)> {
+) -> Option<(Via, Option<Grants>)> {
     let file = read(path).ok()?;
     let views = sources::effective_repos(&file, policy);
     let origin = Origin::Repo { id: id.to_owned() };
