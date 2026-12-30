@@ -775,7 +775,7 @@ impl Secrets {
     }
 
     fn watch_screen(&mut self) {
-        #[cfg(not(test))]
+        #[cfg(not(any(test, fuzzing)))]
         if self.screen.is_none() {
             self.screen = Some(lock::system_screen_lock());
         }

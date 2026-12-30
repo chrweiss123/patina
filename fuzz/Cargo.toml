@@ -64,6 +64,8 @@ zeroize = "1.9.2"
 # The KDBX reader of the read-only secret providers (secret_providers/kdbx/), as in Patina.
 argon2 = { version = "0.5", default-features = false, features = ["alloc", "zeroize"] }
 chacha20 = { version = "0.9.1", default-features = false, features = ["zeroize"] }
+# The vault of Patina Secrets (secrets/), which the configuration and the masking refer to.
+chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
 quick-xml = { version = "0.41.0", default-features = false }
 
 [lints.rust]

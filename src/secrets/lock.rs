@@ -50,6 +50,8 @@ pub trait ScreenLock: Send {
     fn locked_since_last(&mut self) -> bool;
 }
 
+// The fuzz crate builds no D-Bus listener (see fuzz/src/lib.rs).
+#[cfg(not(fuzzing))]
 impl ScreenLock for crate::remote::share::lock::Watcher {
     fn locked_since_last(&mut self) -> bool {
         self.take()
@@ -58,7 +60,7 @@ impl ScreenLock for crate::remote::share::lock::Watcher {
 
 /// The real screen lock: the D-Bus listener of `remote/share/lock.rs` (a thread of its own,
 /// started the first time the vault is unlocked; it runs as long as Patina).
-#[cfg(not(test))]
+#[cfg(not(any(test, fuzzing)))]
 pub fn system_screen_lock() -> Box<dyn ScreenLock> {
     Box::new(crate::remote::share::lock::Watcher::start())
 }
