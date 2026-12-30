@@ -1464,3 +1464,39 @@ fn a_long_log_line_is_cut_on_the_page_only() {
         shown.len()
     );
 }
+
+/// Attack: the filler offers "Bitwarden: web01 shell"; the entry is renamed before it is
+/// chosen. Nothing is typed from the entry that no longer has the name.
+#[test]
+fn the_filler_does_not_type_an_entry_renamed_since_the_offer() {
+    let (mut app, _dir, _) = app_with(&[], true);
+    let provider = FakeProvider::new(
+        "bitwarden",
+        &[
+            ("r1", "web01 shell", "root", "ssh://web01.example.com"),
+            ("r2", "other", "root", "ssh://other.example.com"),
+        ],
+        true,
+    );
+    add_source(&mut app, SourceKind::Bitwarden, None, provider.clone());
+    let target = name("bw:web01 shell");
+    let Resolved::Entry(index, entry) = app.secret_sources.resolve(&target) else {
+        panic!("resolved");
+    };
+    let provider_dyn = app.secret_sources.list[index].provider();
+    let place = (SourceKind::Bitwarden, "");
+    let secret = super::app::fill_named(provider_dyn.as_ref(), place, &target, &entry)
+        .unwrap()
+        .take()
+        .unwrap();
+    assert_eq!(secret.expose(), b"pw of web01 shell");
+    let reads = provider.reads.load(Ordering::SeqCst);
+    provider
+        .renamed
+        .lock()
+        .unwrap()
+        .insert("r1".into(), "web01 shell (old)".into());
+    let refused = super::app::fill_named(provider_dyn.as_ref(), place, &target, &entry);
+    assert!(refused.is_err());
+    assert_eq!(provider.reads.load(Ordering::SeqCst), reads, "not read");
+}

@@ -119,9 +119,8 @@ pub(super) fn fill_named(
     name: &SecretRef,
     entry: &crate::secret_providers::EntryRef,
 ) -> Result<crate::password_app::SecretBox, String> {
-    let secret =
-        super::read_named(provider, place, name, entry).map_err(|error| error.message())?;
-    crate::password_app::checked_secret(password::Secret::new(secret.expose().to_vec()))
+    super::check_named(provider, place, name, entry).map_err(|error| error.message())?;
+    fill_job(provider, entry)
 }
 
 /// Locks `providers` on a thread of its own (nothing waits for it; failures are logged).

@@ -211,17 +211,19 @@ fn still_named(
     }
 }
 
-/// [`Lookup::read`] for the entry `name` leads to, after checking that it still does.
-pub(crate) fn read_named(
+/// Checks that `name` still leads to `entry` (a fresh listing of `provider`), else
+/// [`ProviderError::NotFound`].
+pub(crate) fn check_named(
     provider: &dyn Provider,
     place: (SourceKind, &str),
     name: &SecretRef,
     entry: &EntryRef,
-) -> Result<crate::secret_providers::Secret, ProviderError> {
-    if !still_named(&mut HashMap::new(), provider, place, name, entry)? {
-        return Err(ProviderError::NotFound);
+) -> Result<(), ProviderError> {
+    if still_named(&mut HashMap::new(), provider, place, name, entry)? {
+        Ok(())
+    } else {
+        Err(ProviderError::NotFound)
     }
-    provider.value(entry)
 }
 
 /// One password manager of the page.
