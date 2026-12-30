@@ -66,7 +66,9 @@ decide, but they are not proof, because any program of your user can name itself
 For the same reason every program of your user can ask; the approval is the protection, so keep
 "confirm" for what matters. A value that `run` put into a program's environment can be read by
 other processes of your user (`/proc/<pid>/environ`) as long as that program runs, and it is
-inherited by the programs it starts.
+inherited by the programs it starts. Names are not secret: while the vault is unlocked, a
+program can learn whether a secret of a given name exists ("not found" needs no approval; a
+name that exists brings up the card).
 
 ## Password and security key
 

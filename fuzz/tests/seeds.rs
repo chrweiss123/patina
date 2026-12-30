@@ -237,6 +237,11 @@ fn kdbx() {
 }
 
 #[test]
+fn vault() {
+    run("vault", patina_fuzz::vault);
+}
+
+#[test]
 fn instance() {
     run("instance", patina_fuzz::instance_request);
 }

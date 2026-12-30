@@ -285,6 +285,7 @@ mod team;
 mod times;
 mod tmux;
 mod tunnel_files;
+mod vault_files;
 mod wireguard;
 mod workspace_file;
 
@@ -330,5 +331,6 @@ pub use team::{team_entry, team_wire};
 pub use times::{timestamp, tzif};
 pub use tmux::tmux_control;
 pub use tunnel_files::tunnels_toml;
+pub use vault_files::vault;
 pub use wireguard::wireguard_conf;
 pub use workspace_file::workspace_file;

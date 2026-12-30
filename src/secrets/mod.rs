@@ -81,6 +81,16 @@ fn policy() -> Policy {
     kdf::tests::TEST_POLICY
 }
 
+/// The parser of the vault file and the decoder of its entries for the fuzz target `vault`
+/// (fuzz/src/vault_files.rs).
+#[cfg(fuzzing)]
+pub mod fuzzing {
+    pub use super::format::{decode_entries, encode_entries, open, parse, MAX_PLAINTEXT};
+    pub use super::kdf::{KdfParams, Policy};
+    pub use super::memory::LockedBytes;
+    pub use super::model::MAX_ENTRIES;
+}
+
 /// The shortest vault password (characters).
 pub const MIN_PASSWORD_CHARS: usize = 8;
 
