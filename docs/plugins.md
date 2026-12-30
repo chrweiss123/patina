@@ -15,7 +15,8 @@ what you allow.
 **Settings → Plugins** holds everything: Install from file, the repositories and their plugins,
 the installed plugins.
 
-- **From a file:** enter the path of a `.patina-plugin` file and press **Load**.
+- **From a file:** enter the path of a `.patina-plugin` file and press **Load**, or drop the file on
+  the window.
 - **From a repository:** see [Plugin repositories](#plugin-repositories) below.
 
 Nothing is installed before you have read the **review** and pressed **Install**.
@@ -59,6 +60,7 @@ A new plugin starts switched on. An update keeps the switch: a plugin you switch
 | `events.<kind>`, `events.publish` | receiving events (a pane opened, a command finished ...), sending its own |
 | `ui.toast`, `clipboard.write` | a short notice, putting text on the clipboard |
 | `store`, `settings`, `timer`, `log` | its own storage and settings, timers, its log lines |
+| `dock.refresh` | asking Patina to draw a view again |
 
 Text a plugin types into a pane always needs your answer first, and the question shows the
 whole text. A plugin never reads a secret: it names it in a request, and Patina adds the value.
@@ -69,8 +71,8 @@ A right the plugin has been granted is used at once. Besides, every use goes thr
 engine that Patina uses for plugins, scripts, the AI and relay roles, and it can ask you. Each
 right has a level: allowed, **ask**, **ask every time** or denied. When it asks you answer **once**
 (this use), **for this session** (until Patina ends) or **always**; or you say **never**, and the
-right is denied from then on. Settings → Plugins shows and changes these answers per plugin and
-right, and every decision is written to the activity log with names and never with values.
+right is denied from then on. Settings → Rights shows and changes these answers per plugin and
+right, and every decision is written to its decision log with names and never with values.
 
 A plugin that is denied a right gets an error from that call and has to cope; it is never
 stopped for it.
@@ -135,14 +137,14 @@ failed), the rights and **powerful** where it applies.
 - **On/off switch:** a plugin that is off adds nothing: it is gone from menus, palette, bars and
   settings and its timers stop. Its settings and storage stay. It is also on the page
   **Settings → Modules**, like Patina's own features.
-- **Settings…** opens the page of the plugin: its description, who signed it, its rights with
-  a switch each and the network targets, its log, and its own settings if it has some (below).
+- **Rights** shows the plugin's rights with a switch each, the network targets with a switch
+  each, and who signed it.
 - **Update to X** appears when a list you fetched offers a newer version; it opens the review.
 - **Remove** removes the plugin and what it stored. Patina still remembers its signing key.
 
 ### Settings of a plugin
 
-A plugin can have a page in the settings window (**Settings → Plugins**, under its name) with a
+A plugin can have a page of its own in the settings window, with a
 switch, number, text, choice or colour for each of its settings. Every field is checked as you
 type, has a default and takes part in the search and in **Reset**. Values are kept on this device
 only and are not part of an export. A text field marked as a secret hides what you type.
@@ -163,7 +165,8 @@ never sees it. Removing a target, switching the plugin off or removing it ends i
 
 A plugin lives in `plugins/<id>/` of the data folder (mode 700). What you granted is in
 `plugin-consent/<id>.toml` next to it and the remembered signing keys in `plugin-keys.toml`, so an
-update replaces the plugin and never your choices. Every start checks the files again; a changed
+update replaces the plugin and never your choices. The repositories you added are in
+`plugin-repos.toml` beside the config file. Every start checks the files again; a changed
 file or another signer keeps the plugin from loading.
 
 ## Writing plugins

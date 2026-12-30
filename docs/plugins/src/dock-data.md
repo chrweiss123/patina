@@ -38,7 +38,7 @@ end
 | `output` | output arrived: the **number of bytes** only, never the text. Needs `events.output` **and** `pane.read`. At most one event per pane every quarter of a second, with the sum since the last |
 | `setting.changed` | a setting of Patina changed; the data names the setting (`section.key`), never its value. One event per setting, at most 32 for one change |
 | `module.toggled` | a module went on or off (the module and the new state) |
-| `custom` | an event another plugin or module published |
+| `custom` | an event another plugin or module published, and `rule.fired`: a rule of the user handed its firing to this plugin (the data names the rule, trigger, host, exit code and channel; the command and matched values only with `pane.read`) |
 | `timer` | a [timer](host.md#timer) of the plugin fires; the data is the timer id |
 
 The `data` of the other kinds is a JSON text. `pane` is the pane's number, when the event belongs to one. To read what a pane shows, a plugin
