@@ -233,8 +233,20 @@ impl Catalog {
             .collect();
         ids.sort_unstable();
         ids.dedup();
+        let entry = Entry { bundle, ids };
+        // fluent-bundle 0.16 panics (`unreachable!`) when some cyclic or over-long messages
+        // with selects are formatted (found by the fuzz target). Format every message once
+        // without arguments: a file that does so is refused, see also `Entry::format`.
+        let no_args = FluentArgs::new();
+        if let Some(id) = entry
+            .ids
+            .iter()
+            .find(|id| entry.format(id, &no_args).is_none())
+        {
+            return Err(refuse(format!("message `{id}` cannot be formatted"), None));
+        }
         self.entries
-            .insert((module.clone(), langid.to_string()), Entry { bundle, ids });
+            .insert((module.clone(), langid.to_string()), entry);
         Ok(())
     }
 

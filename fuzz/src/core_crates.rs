@@ -61,6 +61,20 @@ pub fn fluent_text(data: &[u8]) {
     let Ok(ftl) = std::str::from_utf8(rest) else {
         return;
     };
+    // The catalogue catches panics of the Fluent crates and refuses or ignores the message;
+    // libFuzzer's hook would abort on them first, so these (and only these) are silenced.
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let from_fluent = info
+                .location()
+                .is_some_and(|l| l.file().contains("fluent-"));
+            if !from_fluent {
+                previous(info);
+            }
+        }));
+    });
     let (en, de, fr) = (Locale::new("en"), Locale::new("de"), Locale::new("fr"));
     let module = ModuleId("fuzz".into());
     let mut catalog = Catalog::new(en.clone());
