@@ -125,9 +125,6 @@ pub enum Action {
     ToggleFiles,
     /// Show or hide the AI assistant in the sidebar (see `ai/chat_app.rs`).
     ToggleAi,
-    /// Insert the saved password offered for the focused pane's password prompt (see
-    /// `password_app.rs`).
-    InsertPassword,
     /// Show or hide a plugin's sidebar: the one shown last, the only one, or a choice in the
     /// command palette (see `plugin_panel_app.rs`).
     TogglePluginPanel,
@@ -196,7 +193,6 @@ impl Action {
         Action::ToggleHostCockpit,
         Action::ToggleFiles,
         Action::ToggleAi,
-        Action::InsertPassword,
         Action::TogglePluginPanel,
     ];
 

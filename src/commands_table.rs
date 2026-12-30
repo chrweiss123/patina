@@ -96,7 +96,7 @@ impl Row {
 
 /// How many rows are typed `Action`s (the rows of `Action::ALL`). A module that has moved to
 /// `src/modules/<name>/` takes its rows and its `Action` variants with it.
-pub const ACTIONS: usize = 62;
+pub const ACTIONS: usize = 61;
 
 /// All commands, the 2.x shortcuts first.
 pub static ROWS: &[Row] = &[
@@ -423,15 +423,6 @@ pub static ROWS: &[Row] = &[
     .owner("ai")
     .right("ai.chat"),
     row(
-        "filler.insert",
-        "Insert the saved password",
-        Some("ctrl+shift+alt+k"),
-        Some(""),
-    )
-    .owner("filler")
-    .when("pane.password_prompt")
-    .right("secrets.read"),
-    row(
         "panel.plugin.toggle",
         "Show or hide a plugin sidebar",
         Some("ctrl+shift+alt+g"),
@@ -668,9 +659,6 @@ pub static ROWS: &[Row] = &[
     row("ai.level", "AI level for this pane…", None, None)
         .owner("ai")
         .right("ai.chat"),
-    row("secrets.details", "Secret details…", None, Some(""))
-        .owner("secrets")
-        .right("secrets.list"),
     row("search.semantic.open", "Semantic search…", None, Some("")),
     row(
         "search.semantic.delete",
@@ -930,7 +918,6 @@ pub fn fixed(id: &str) -> Option<Fixed> {
         "ai.log" => Fixed::AiLog,
         "ai.docs" => Fixed::AiDocs,
         "ai.agent" => Fixed::AiAgent,
-        "secrets.details" => Fixed::Secrets(crate::modules::secrets::app::Cmd::List),
         "search.semantic.open" => Fixed::Search(crate::semsearch::Cmd::Open),
         "search.semantic.delete" => Fixed::Search(crate::semsearch::Cmd::DeleteIndex),
         "tunnels.list" => Fixed::Tunnels,

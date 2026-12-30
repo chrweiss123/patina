@@ -13,7 +13,9 @@ use zeroize::Zeroizing;
 use super::broker::{Broker, Incoming, NoVault, Phase, Source, TouchJob};
 use super::card;
 use crate::focus::{self, Scope};
-use crate::modules::secrets::vault::{Approval, Error, Fido2, Fido2Cli, FidoError, NoFido, Password, Vault};
+use crate::modules::secrets::vault::{
+    Approval, Error, Fido2, Fido2Cli, FidoError, NoFido, Password, Vault,
+};
 use crate::{App, Message};
 
 /// How often the card is refreshed while requests wait (arming, countdown, hung-up requesters).
@@ -88,6 +90,13 @@ impl State {
         self.broker.rearm(Instant::now());
     }
 
+    /// The module goes off: every waiting request is refused, the card and its password field go.
+    pub(crate) fn stop(&mut self) {
+        self.broker.tick(Instant::now(), Approval::Blocked, None);
+        // What the refusal left (a request waiting for a key) is dropped: its sender with it.
+        *self = State::default();
+    }
+
     #[cfg(test)]
     pub(crate) fn broker(&self) -> &Broker {
         &self.broker
@@ -122,6 +131,24 @@ impl App {
     }
 
     pub(crate) fn secret_access_message(&mut self, msg: Msg) -> Task<Message> {
+        if !self.secrets_on() {
+            // Off: every request is refused at once, an unlock on its way is dropped (wiped).
+            match msg {
+                Msg::Incoming(incoming) => {
+                    self.secret_access.broker.arrive(
+                        incoming,
+                        Instant::now(),
+                        Approval::Blocked,
+                        None,
+                    );
+                }
+                Msg::Unlocked(Unlocked(slot)) => {
+                    drop(slot.lock().unwrap_or_else(|e| e.into_inner()).take());
+                }
+                _ => {}
+            }
+            return Task::none();
+        }
         // A screen lock or the idle time that the regular check has not seen yet locks the
         // vault first: nothing is decided or delivered for a script behind a locked screen.
         self.secrets_tick();
@@ -185,14 +212,13 @@ impl App {
                                 )
                                 .to_owned()
                             });
-                        let lookup =
-                            self.secrets
-                                .vault()
-                                .map(|vault| crate::modules::secrets::sources::Lookup {
-                                    vault,
-                                    sources: &self.secret_sources,
-                                    locks: self.secrets.lock_count(),
-                                });
+                        let lookup = self.secrets.vault().map(|vault| {
+                            crate::modules::secrets::sources::Lookup {
+                                vault,
+                                sources: &self.secret_sources,
+                                locks: self.secrets.lock_count(),
+                            }
+                        });
                         let source = lookup.as_ref().map(|lookup| lookup as &dyn Source);
                         self.secret_access.broker.tick(now, global, source);
                     }

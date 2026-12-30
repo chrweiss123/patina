@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use crate::keyring::{store_error, Keyring};
-use crate::password::{Item, PasswordStore, Secret};
+use crate::modules::filler::password::{Item, PasswordStore, Secret};
 use crate::plugin::secret::SecretError;
 
 impl PasswordStore for Keyring {

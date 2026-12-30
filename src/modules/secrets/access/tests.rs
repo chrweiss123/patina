@@ -24,7 +24,9 @@ use super::proto::{self, Answer, Denied, Received};
 use super::sock::{self, ConnectError, Hooks};
 use crate::instance::SocketGuard;
 use crate::modules::secrets::sources::SecretRef;
-use crate::modules::secrets::vault::{Approval, Credential, FidoError, NewEntry, SecretName, SecretValue};
+use crate::modules::secrets::vault::{
+    Approval, Credential, FidoError, NewEntry, SecretName, SecretValue,
+};
 use crate::test_dir::TempDir;
 
 /// Secrets in memory: name → (level, value); `key`: a security key is set up.
@@ -1234,7 +1236,11 @@ fn only_one_patina_serves_and_only_from_a_private_folder() {
 pub(crate) fn app_with(
     secrets: &[(&str, Approval)],
     open: bool,
-) -> (crate::App, TempDir, Option<crate::modules::secrets::vault::Vault>) {
+) -> (
+    crate::App,
+    TempDir,
+    Option<crate::modules::secrets::vault::Vault>,
+) {
     let mut app = crate::test_env::app();
     let dir = TempDir::new();
     let path = dir.join("vault");

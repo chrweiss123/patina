@@ -30,7 +30,7 @@ pub(crate) mod case;
 pub(crate) mod checks;
 pub(crate) mod clipboard;
 mod files;
-mod filler;
+pub(crate) mod filler;
 pub(crate) mod page;
 mod presentation;
 pub(crate) mod preview;

@@ -77,7 +77,6 @@ mod de_outdiff;
 mod de_palette;
 mod de_panels;
 mod de_panes;
-mod de_password;
 mod de_picker;
 mod de_plugin_display;
 mod de_plugin_extend;
@@ -227,7 +226,7 @@ const TABLES: [&[(&str, &str)]; 128] = [
     de_git::ENTRIES,
     de_follow::ENTRIES,
     de_dnd::ENTRIES,
-    de_password::ENTRIES,
+    crate::modules::filler::de_password::ENTRIES,
     de_conn::ENTRIES,
     de_vpn::ENTRIES,
     de_link_devices::ENTRIES,

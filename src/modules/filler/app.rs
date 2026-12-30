@@ -34,9 +34,10 @@ use iced::widget::container;
 use iced::{Element, Length, Task};
 
 use crate::i18n::{fill, tr};
-use crate::keymap::Action;
+use crate::modules::filler::password::{
+    self as password, Choice, Found, PasswordStore, Secret, Target,
+};
 use crate::overlay::{self, BarKind};
-use crate::password::{self, Choice, Found, PasswordStore, Secret, Target};
 use crate::plugin::secret::SecretError;
 use crate::session::PaneId;
 use crate::theme::{self, dim, ButtonKind, PillKind};
@@ -210,7 +211,26 @@ fn hostname() -> Option<String> {
 }
 
 impl App {
+    /// Whether the module is on (see `modules.toml`). Off, no prompt is looked at, nothing is
+    /// offered, and no answer that is still on its way is typed.
+    pub(crate) fn password_on(&self) -> bool {
+        self.modules.is_enabled(super::ID)
+    }
+
+    /// The module was switched off (before `secrets`, which it needs): the offer goes, and an
+    /// answer on its way finds no offer to belong to (its secret is overwritten unread).
+    pub(crate) fn password_stop(&mut self) {
+        self.passwords.offer = None;
+        self.passwords.serial += 1;
+    }
+
     pub(crate) fn password_message(&mut self, message: Msg) -> Task<Message> {
+        if !self.password_on() {
+            if let Msg::Fetched(_, _, Ok(secret)) = message {
+                drop(secret.take());
+            }
+            return Task::none();
+        }
         match message {
             Msg::Found(serial, result) => {
                 self.password_found(serial, result);
@@ -285,6 +305,9 @@ impl App {
 
     /// New output in pane `id`: an offer for a password prompt that came, gone with the prompt.
     pub(crate) fn password_look(&mut self, id: PaneId) -> Task<Message> {
+        if !self.password_on() {
+            return Task::none();
+        }
         if self.focused().id != id {
             return Task::none();
         }
@@ -359,7 +382,9 @@ impl App {
             self.secrets
                 .lock_count()
                 .load(std::sync::atomic::Ordering::SeqCst),
-            self.secrets.vault().map_or(0, crate::modules::secrets::vault::Vault::len),
+            self.secrets
+                .vault()
+                .map_or(0, crate::modules::secrets::vault::Vault::len),
             open.0,
             open.1,
         )
@@ -371,6 +396,9 @@ impl App {
     /// and an unlock brings them. An entry read or being read is not touched here: a value
     /// that arrives after a lock is dropped (`App::filled`, `password_from_vault`).
     pub(crate) fn password_vault_sync(&mut self) -> Task<Message> {
+        if !self.password_on() {
+            return Task::none();
+        }
         let Some(offer) = &self.passwords.offer else {
             return Task::none();
         };
@@ -515,7 +543,8 @@ impl App {
     /// The value of the vault entry `name`, checked like a keyring's secret; the vault must
     /// still be unlocked.
     fn password_from_vault(&mut self, name: &str) -> Result<SecretBox, String> {
-        let key = crate::modules::secrets::vault::SecretName::new(name).map_err(|err| err.to_string())?;
+        let key =
+            crate::modules::secrets::vault::SecretName::new(name).map_err(|err| err.to_string())?;
         self.secrets.touch();
         let value = self
             .secrets
@@ -576,7 +605,9 @@ impl App {
             return;
         }
         // Whatever the manager gave is masked from now on (a program that echoes it after all).
-        crate::modules::secrets::vault::mask::learn(&[crate::modules::secrets::vault::SecretValue::new(secret.expose())]);
+        crate::modules::secrets::vault::mask::learn(&[
+            crate::modules::secrets::vault::SecretValue::new(secret.expose()),
+        ]);
         let pane = self.focused_mut();
         let mut written = pane.session.write_secret(secret.expose());
         drop(secret);
@@ -641,12 +672,15 @@ impl App {
     /// Whether Ctrl+Shift+Alt+K is Patina's: only while the focused pane waits at a password
     /// prompt (otherwise the key reaches the program).
     pub(crate) fn password_shortcut_applies(&self) -> bool {
-        self.password_spot(self.focused().id).is_some()
+        self.password_on() && self.password_spot(self.focused().id).is_some()
     }
 
     /// Ctrl+Shift+Alt+K: inserts the chosen entry (without Enter), unlocks a locked keyring, or
     /// looks for an offer at a prompt without one.
     pub(crate) fn password_shortcut(&mut self) -> Task<Message> {
+        if !self.password_on() {
+            return Task::none();
+        }
         let id = self.focused().id;
         match self.password_current().map(|offer| &offer.phase) {
             Some(Phase::Found(_)) => return self.password_insert(false),
@@ -673,7 +707,7 @@ impl App {
             Phase::Found(choices) => {
                 let key = self
                     .keymap
-                    .chord(Action::InsertPassword)
+                    .chord_of("filler.insert")
                     .map(|chord| crate::keymap::chord_label(&chord));
                 let message = match (&key, masked) {
                     (Some(key), false) => fill(
@@ -790,7 +824,10 @@ impl App {
         width: f32,
         focused: bool,
     ) -> Element<'a, Message> {
-        match self.password_bar(pane, width, focused) {
+        match self
+            .password_bar(pane, width, focused)
+            .filter(|_| self.password_on())
+        {
             Some(bar) => iced::widget::column![canvas, bar]
                 .spacing(dim::space_s())
                 .into(),
@@ -809,7 +846,7 @@ mod tests {
     use iced::keyboard::{Key, Modifiers};
 
     use super::*;
-    use crate::password::FakeStore;
+    use crate::modules::filler::password::FakeStore;
     use crate::test_env::key_press as press;
 
     /// The secret of the tests: never on the screen, in a file or a store after it is typed.
@@ -988,7 +1025,9 @@ mod tests {
 
     #[test]
     fn vault_entries_come_first_only_while_the_vault_is_unlocked() {
-        use crate::modules::secrets::vault::{Approval, NewEntry, SecondFactor, SecretName, SecretValue, Vault};
+        use crate::modules::secrets::vault::{
+            Approval, NewEntry, SecondFactor, SecretName, SecretValue, Vault,
+        };
         let dir = crate::test_dir::TempDir::sub("password-vault");
         let (mut app, store) = app_with_entry(&dir);
         let host = hostname().expect("a host name");
@@ -1070,7 +1109,9 @@ mod tests {
 
     /// The vault of the tests with one entry for this machine, unlocked in `app`.
     fn open_vault_with_entry(app: &mut App, dir: &Path) {
-        use crate::modules::secrets::vault::{Approval, NewEntry, SecondFactor, SecretName, SecretValue, Vault};
+        use crate::modules::secrets::vault::{
+            Approval, NewEntry, SecondFactor, SecretName, SecretValue, Vault,
+        };
         let path = dir.join("vault");
         let vault = Vault::create(
             &path,
@@ -1503,5 +1544,61 @@ mod tests {
             ..offer
         };
         assert_eq!(app.password_texts(&dismissed), None);
+    }
+    #[test]
+    fn switching_the_module_off_takes_the_offer_the_shortcut_and_the_answers_away() {
+        let dir = crate::test_dir::TempDir::sub("password-module-off");
+        let (mut app, store) = app_with_entry(&dir);
+        ask(&mut app, SILENT, true);
+        look(&mut app, &store);
+        let offered = choices(&app);
+        let serial = app.passwords.offer.as_ref().unwrap().serial;
+        assert!(app.password_shortcut_applies());
+        assert!(app
+            .keymap
+            .registry()
+            .get(&patina_ids::CommandId("filler.insert".to_owned()))
+            .is_some());
+
+        let _ = app.switch_module("filler", false);
+        assert!(app.passwords.offer.is_none());
+        assert!(!app.password_shortcut_applies());
+        // The key reaches the program; an answer of the keyring that was on its way types nothing.
+        shortcut(&mut app);
+        assert_eq!(phase(&app), None);
+        let _ = app.update(read_secret(serial, true, store.as_ref(), &offered[0].id));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!app.focused().session.visible_text().contains(&hex(SECRET)));
+        // A prompt is not looked at any more.
+        let _ = app.password_look(app.focused().id);
+        assert_eq!(phase(&app), None);
+        assert!(!app.modules.is_enabled("filler") && app.modules.is_enabled("secrets"));
+
+        // On again: the offer comes back.
+        let _ = app.switch_module("filler", true);
+        look(&mut app, &store);
+        assert_eq!(choices(&app).len(), 1);
+        let _ = app.switch_module("filler", false);
+    }
+
+    #[test]
+    fn the_filler_goes_off_with_secrets_and_cannot_come_on_without_it() {
+        let dir = crate::test_dir::TempDir::sub("password-needs-secrets");
+        let (mut app, store) = app_with_entry(&dir);
+        ask(&mut app, SILENT, true);
+        look(&mut app, &store);
+        assert!(app.passwords.offer.is_some());
+        let _ = app.switch_module("secrets", false);
+        assert!(!app.modules.is_enabled("filler"));
+        assert!(app.passwords.offer.is_none());
+        assert_eq!(
+            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("Secrets is off, and so are: Password filler.")
+        );
+        let _ = app.switch_module("filler", true);
+        assert!(!app.modules.is_enabled("filler"), "needs secrets first");
+        let _ = app.switch_module("secrets", true);
+        let _ = app.switch_module("filler", true);
+        assert!(app.modules.is_enabled("filler"));
     }
 }

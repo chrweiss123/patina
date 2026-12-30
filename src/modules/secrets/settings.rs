@@ -22,9 +22,11 @@ use zeroize::Zeroizing;
 
 use crate::focus::{self, Spec};
 use crate::i18n::{count_text, fill, tr};
+use crate::modules::secrets::vault::{
+    Approval, NewEntry, Password, SecretName, SecretValue, MIN_PASSWORD_CHARS,
+};
 use crate::overlay;
 use crate::present_view::text;
-use crate::modules::secrets::vault::{Approval, NewEntry, Password, SecretName, SecretValue, MIN_PASSWORD_CHARS};
 use crate::settings_pages::{
     button_of, confirm_row, error_hint, field_button, muted, note_hint, page, secret_row, section,
     segmented_of, setting, tick,
@@ -744,12 +746,18 @@ pub fn view(state: &State) -> Element<'_, Message> {
         Phase::NoVault => sections.push(create_section(state)),
         Phase::Locked => {
             sections.push(unlock_section(state));
-            sections.push(crate::modules::secrets::sources::page::scripts_section(&state.sources));
+            sections.push(crate::modules::secrets::sources::page::scripts_section(
+                &state.sources,
+            ));
         }
         Phase::Unlocked => {
             sections.extend(unlocked_sections(state));
-            sections.push(crate::modules::secrets::sources::page::sources_section(&state.sources));
-            sections.push(crate::modules::secrets::sources::page::scripts_section(&state.sources));
+            sections.push(crate::modules::secrets::sources::page::sources_section(
+                &state.sources,
+            ));
+            sections.push(crate::modules::secrets::sources::page::scripts_section(
+                &state.sources,
+            ));
         }
     }
     page(sections)

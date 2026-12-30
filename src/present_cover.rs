@@ -455,12 +455,15 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             single(true)
         }
         Modal::SecretCard => {
-            use crate::modules::secrets::vault::{Approval, NewEntry, SecondFactor, SecretName, SecretValue};
+            use crate::modules::secrets::vault::{
+                Approval, NewEntry, SecondFactor, SecretName, SecretValue,
+            };
             let dir = crate::test_dir::TempDir::new();
             let path = dir.join("vault");
             let password = SecretValue::new(b"correct horse battery");
-            let vault = crate::modules::secrets::vault::Vault::create(&path, &password, SecondFactor::None)
-                .expect("a vault");
+            let vault =
+                crate::modules::secrets::vault::Vault::create(&path, &password, SecondFactor::None)
+                    .expect("a vault");
             app.secrets = crate::modules::secrets::vault::Secrets::new(Some(path));
             app.secrets.opened(vault);
             let entry = NewEntry {

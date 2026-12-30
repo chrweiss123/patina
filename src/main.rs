@@ -138,9 +138,6 @@ mod panedrag;
 mod panegap;
 mod panelayout;
 mod panename;
-mod password;
-mod password_app;
-mod password_keyring;
 mod persist_app;
 mod persist_client;
 mod persist_daemon;
@@ -588,8 +585,6 @@ fn main() -> iced::Result {
     if let Err(err) = quit_signal::install() {
         log::warn!("signals end Patina without saving: {err}");
     }
-    // Scripts ask this Patina for secrets (`Message::SecretAccess`), unless another one serves.
-    modules::secrets::access::serve();
     // Later starts hand their requests to this Patina (`Message::Instance`).
     let serving = socket.is_some();
     let socket = socket.map(|server| {
@@ -1246,7 +1241,7 @@ struct App {
     /// to do (see `git_app.rs`).
     git_look: bool,
     /// The password filler's offer and keyring (see `password_app.rs`).
-    passwords: password_app::Passwords,
+    passwords: modules::filler::app::Passwords,
     /// Opens a web address; the real one starts the browser, tests put a fake in its place.
     link_opener: fn(&str) -> Result<(), String>,
     /// The palette entries run most recently (kept while Patina runs).
@@ -1397,7 +1392,7 @@ enum Message {
     /// Watch mode (ticks, its card, its bar's buttons; see `watch_app.rs`).
     Watch(watch_app::Msg),
     /// The password filler (keyring answers, its bar's buttons; see `password_app.rs`).
-    Password(password_app::Msg),
+    Password(modules::filler::app::Msg),
     /// The left mouse button was released while a tab was being dragged.
     TabDragEnd,
     /// The pointer moved while a tab is pressed (window coordinates).
@@ -2005,6 +2000,11 @@ impl App {
         notices.extend(modules.notices().iter().cloned());
         let mut keymap = Keymap::default();
         notices.extend(modules.apply(&mut keymap));
+        // Scripts ask this Patina for secrets (`Message::SecretAccess`), unless another one
+        // serves or the module is off.
+        if modules.is_enabled(modules::secrets::ID) {
+            modules::secrets::access::serve();
+        }
         if let Some(path) = &layouts_path {
             match layouts::reload_from(path) {
                 layouts::Reload::Loaded(loaded) => {
@@ -2139,7 +2139,7 @@ impl App {
             output_mark: None,
             watches: watch_app::Watches::new(),
             git_look: true,
-            passwords: password_app::Passwords::default(),
+            passwords: modules::filler::app::Passwords::default(),
             link_opener: links::open,
             palette_mru: palette::Mru::default(),
             present: present_app::State::default(),
@@ -4255,7 +4255,9 @@ impl App {
             Message::SecretsTick => {
                 self.secrets_tick();
                 // Serves the scripts once another Patina that did has ended.
-                modules::secrets::access::serve();
+                if self.secrets_on() {
+                    modules::secrets::access::serve();
+                }
             }
             Message::Secrets(message) => return self.secrets_message(message),
             Message::Housekeeping => {
@@ -4571,7 +4573,6 @@ impl App {
             Action::ToggleHostCockpit => return self.toggle_sidebar(sidebar::Panel::Hosts),
             Action::ToggleFiles => return self.toggle_sidebar(sidebar::Panel::Files),
             Action::ToggleAi => return self.toggle_sidebar(sidebar::Panel::Ai),
-            Action::InsertPassword => return self.password_shortcut(),
             Action::TogglePluginPanel => return self.plugin_panel_shortcut(),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_block(false, false),

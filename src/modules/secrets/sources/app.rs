@@ -16,7 +16,7 @@ use super::{
     lock_providers, KdbxFile, Provider, Resolved, SecretRef, Source, SourceKind, Unlock, MAX_FILES,
 };
 use crate::i18n::{fill, tr};
-use crate::password::{self, Choice, Target};
+use crate::modules::filler::password::{self as password, Choice, Target};
 use crate::modules::secrets::access::log::{Decision, Record};
 use crate::modules::secrets::providers::{Listing, ProviderError, ProviderState};
 use crate::{updater, App, Message};
@@ -54,7 +54,7 @@ pub enum Done {
         epoch: u64,
         serial: u64,
         send: bool,
-        result: Result<crate::password_app::SecretBox, String>,
+        result: Result<crate::modules::filler::app::SecretBox, String>,
     },
     /// The newest lines of the access log.
     Log(Vec<Record>),
@@ -106,9 +106,9 @@ fn look_task(provider: Arc<dyn Provider>, epoch: u64, unlock: Option<Unlock>) ->
 pub(super) fn fill_job(
     provider: &dyn Provider,
     entry: &crate::modules::secrets::providers::EntryRef,
-) -> Result<crate::password_app::SecretBox, String> {
+) -> Result<crate::modules::filler::app::SecretBox, String> {
     let secret = provider.value(entry).map_err(|error| error.message())?;
-    crate::password_app::checked_secret(password::Secret::new(secret.expose().to_vec()))
+    crate::modules::filler::app::checked_secret(password::Secret::new(secret.expose().to_vec()))
 }
 
 /// [`fill_job`] for the entry the offer's `name` led to, once the source's fresh listing says
@@ -118,7 +118,7 @@ pub(super) fn fill_named(
     place: (SourceKind, &str),
     name: &SecretRef,
     entry: &crate::modules::secrets::providers::EntryRef,
-) -> Result<crate::password_app::SecretBox, String> {
+) -> Result<crate::modules::filler::app::SecretBox, String> {
     super::check_named(provider, place, name, entry).map_err(|error| error.message())?;
     fill_job(provider, entry)
 }
@@ -252,7 +252,9 @@ impl App {
         {
             self.secret_sources.log_read = Some(Instant::now());
             tasks.push(Task::perform(
-                updater::blocking(|| crate::modules::secrets::access::log::recent(super::page::LOG_ROWS)),
+                updater::blocking(|| {
+                    crate::modules::secrets::access::log::recent(super::page::LOG_ROWS)
+                }),
                 |result| done(Done::Log(result.unwrap_or_default())),
             ));
         }
@@ -318,9 +320,9 @@ impl App {
                 .iter()
                 .any(|source| source.file.as_ref() == Some(&file));
             if !known {
-                let provider = Arc::new(crate::modules::secrets::providers::kdbx::KdbxProvider::new(
-                    file.path.clone(),
-                ));
+                let provider = Arc::new(
+                    crate::modules::secrets::providers::kdbx::KdbxProvider::new(file.path.clone()),
+                );
                 let at = sources
                     .list
                     .iter()
@@ -376,8 +378,8 @@ impl App {
     pub(super) fn filled(
         &mut self,
         epoch: u64,
-        result: Result<crate::password_app::SecretBox, String>,
-    ) -> Result<crate::password_app::SecretBox, String> {
+        result: Result<crate::modules::filler::app::SecretBox, String>,
+    ) -> Result<crate::modules::filler::app::SecretBox, String> {
         self.secrets_tick();
         if epoch == self.secret_sources.epoch && self.secrets.is_unlocked() {
             result
@@ -791,7 +793,7 @@ impl App {
         send: bool,
         id: &str,
     ) -> Task<Message> {
-        use crate::password_app::Msg as FillMsg;
+        use crate::modules::filler::app::Msg as FillMsg;
         let fail = |text: &str| {
             let text = text.to_owned();
             Task::done(Message::Password(FillMsg::Fetched(serial, send, Err(text))))

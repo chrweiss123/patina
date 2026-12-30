@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use super::app::{fill_job, look, Done};
 use super::page::{Field, Msg as PageMsg, Status};
 use super::*;
-use crate::password::Target;
+use crate::modules::filler::password::Target;
 use crate::modules::secrets::access::broker::{evaluate, Verdict};
 use crate::modules::secrets::access::proto::Answer;
 use crate::modules::secrets::access::tests::{app_with, ask, values, FakeSource};
@@ -175,9 +175,9 @@ pub(crate) fn add_source(
 /// What a background look (with an unlock) would bring, handed to the app.
 pub(crate) fn look_now(app: &mut App, provider: &dyn Provider, unlock: Option<Unlock>) {
     let looked = look(provider, app.secret_sources.epoch, unlock);
-    let _ = app.update(Message::Secrets(crate::modules::secrets::app::Msg::Sources(
-        Done::Looked(looked),
-    )));
+    let _ = app.update(Message::Secrets(
+        crate::modules::secrets::app::Msg::Sources(Done::Looked(looked)),
+    ));
 }
 
 fn open_page(app: &mut App) {
@@ -317,9 +317,9 @@ fn keepass_file_added_unlocked_listed_and_locked_with_the_vault() {
         }),
     );
     assert_eq!(stale.state, ProviderState::Unlocked);
-    let _ = app.update(Message::Secrets(crate::modules::secrets::app::Msg::Sources(
-        Done::Looked(stale),
-    )));
+    let _ = app.update(Message::Secrets(
+        crate::modules::secrets::app::Msg::Sources(Done::Looked(stale)),
+    ));
     assert_eq!(app.secret_sources.list[0].view.state, None);
     let deadline = Instant::now() + Duration::from_secs(10);
     while provider.state() != ProviderState::Locked {
@@ -384,7 +384,10 @@ fn a_key_file_from_the_settings_is_used_and_offered() {
 
 #[test]
 fn scripts_get_provider_entries_only_after_the_card_and_never_free() {
-    let (mut app, _dir, _) = app_with(&[("free-one", crate::modules::secrets::vault::Approval::Free)], true);
+    let (mut app, _dir, _) = app_with(
+        &[("free-one", crate::modules::secrets::vault::Approval::Free)],
+        true,
+    );
     app.settings.secrets.script_access = crate::modules::secrets::vault::Approval::Free;
     let provider = FakeProvider::new(
         "bitwarden",
@@ -411,10 +414,15 @@ fn scripts_get_provider_entries_only_after_the_card_and_never_free() {
     let rx = ask(&mut app, &["bw:web01", "free-one"]);
     assert!(rx.try_recv().is_err());
     let front = app.secret_access.broker().front().unwrap();
-    assert_eq!(front.level, crate::modules::secrets::vault::Approval::Confirm);
+    assert_eq!(
+        front.level,
+        crate::modules::secrets::vault::Approval::Confirm
+    );
     let id = front.id;
     assert_eq!(provider.reads.load(Ordering::SeqCst), 0);
-    std::thread::sleep(crate::modules::secrets::access::broker::ARM_DELAY + Duration::from_millis(50));
+    std::thread::sleep(
+        crate::modules::secrets::access::broker::ARM_DELAY + Duration::from_millis(50),
+    );
     let _ = app.secret_access_message(crate::modules::secrets::access::app::Msg::Allow(id));
     // Read on a thread of its own, answered from there.
     let reply = rx.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -452,7 +460,9 @@ fn a_provider_entry_read_that_fails_after_the_approval_is_not_a_value() {
     let id = app.secret_access.broker().front().unwrap().id;
     // Locked between the listing and the approval: "locked", no value.
     *provider.unlocked.lock().unwrap() = false;
-    std::thread::sleep(crate::modules::secrets::access::broker::ARM_DELAY + Duration::from_millis(50));
+    std::thread::sleep(
+        crate::modules::secrets::access::broker::ARM_DELAY + Duration::from_millis(50),
+    );
     let _ = app.secret_access_message(crate::modules::secrets::access::app::Msg::Allow(id));
     let reply = rx.recv_timeout(Duration::from_secs(10)).unwrap();
     assert!(matches!(reply.answer, Answer::Locked), "{:?}", reply.answer);
@@ -462,7 +472,11 @@ fn a_provider_entry_read_that_fails_after_the_approval_is_not_a_value() {
 fn the_broker_never_frees_an_entry_whatever_a_source_says() {
     let source = FakeSource::new(
         &[
-            ("bw:web01", crate::modules::secrets::vault::Approval::Free, b"v"),
+            (
+                "bw:web01",
+                crate::modules::secrets::vault::Approval::Free,
+                b"v",
+            ),
             ("db", crate::modules::secrets::vault::Approval::Free, b"w"),
         ],
         false,
@@ -495,7 +509,10 @@ fn the_broker_never_frees_an_entry_whatever_a_source_says() {
             Some(&source),
             &[name("bw:web01")]
         ),
-        Verdict::Answer(Answer::Denied(_), crate::modules::secrets::vault::Approval::ConfirmTouch)
+        Verdict::Answer(
+            Answer::Denied(_),
+            crate::modules::secrets::vault::Approval::ConfirmTouch
+        )
     ));
 }
 
@@ -535,7 +552,10 @@ fn lookup_levels_and_sources_while_the_vault_is_locked() {
     let rx = ask(&mut app, &["bw:web01"]);
     assert!(rx.try_recv().is_err(), "waits for the vault");
     let front = app.secret_access.broker().front().unwrap();
-    assert_eq!(front.phase, crate::modules::secrets::access::broker::Phase::Unlock);
+    assert_eq!(
+        front.phase,
+        crate::modules::secrets::access::broker::Phase::Unlock
+    );
 }
 
 /// A keyring on a fake bus: one unlocked collection, one locked.
@@ -664,8 +684,9 @@ fn bitwarden_unlocks_with_the_master_password_lists_and_locks_with_the_vault() {
     let bw = fake_bw(&dir.0);
     let (mut app, _vault_dir, _) = app_with(&[], true);
     open_page(&mut app);
-    let provider: Arc<dyn Provider> =
-        Arc::new(crate::modules::secrets::providers::bitwarden::BitwardenProvider::with_program(Some(bw)));
+    let provider: Arc<dyn Provider> = Arc::new(
+        crate::modules::secrets::providers::bitwarden::BitwardenProvider::with_program(Some(bw)),
+    );
     add_source(&mut app, SourceKind::Bitwarden, None, provider.clone());
     assert_eq!(page(&app).shown.sources[0].status, Status::Locked);
     let id = page(&app).shown.sources[0].id.clone();
@@ -816,13 +837,22 @@ fn the_filler_offers_unlocked_entries_for_ssh_targets_only() {
 fn the_script_level_and_the_access_log_on_the_page() {
     let (mut app, _dir, _) = app_with(&[], true);
     open_page(&mut app);
-    assert_eq!(page(&app).shown.level, crate::modules::secrets::vault::Approval::Confirm);
-    sources_msg(&mut app, PageMsg::Level(crate::modules::secrets::vault::Approval::Blocked));
+    assert_eq!(
+        page(&app).shown.level,
+        crate::modules::secrets::vault::Approval::Confirm
+    );
+    sources_msg(
+        &mut app,
+        PageMsg::Level(crate::modules::secrets::vault::Approval::Blocked),
+    );
     assert_eq!(
         app.settings.secrets.script_access,
         crate::modules::secrets::vault::Approval::Blocked
     );
-    assert_eq!(page(&app).shown.level, crate::modules::secrets::vault::Approval::Blocked);
+    assert_eq!(
+        page(&app).shown.level,
+        crate::modules::secrets::vault::Approval::Blocked
+    );
     // The log as read on a thread, shown without values.
     let record = crate::modules::secrets::access::log::Record {
         time: 1_798_000_000,
@@ -833,9 +863,9 @@ fn the_script_level_and_the_access_log_on_the_page() {
         exe: "/usr/bin/deploy".into(),
         parent: "/usr/bin/bash".into(),
     };
-    let _ = app.update(Message::Secrets(crate::modules::secrets::app::Msg::Sources(
-        Done::Log(vec![record]),
-    )));
+    let _ = app.update(Message::Secrets(
+        crate::modules::secrets::app::Msg::Sources(Done::Log(vec![record])),
+    ));
     let log = &page(&app).shown.log;
     assert_eq!(log.len(), 1);
     assert_eq!(log[0].decision, "Blocked");
@@ -846,7 +876,10 @@ fn the_script_level_and_the_access_log_on_the_page() {
     sources_msg(&mut app, PageMsg::ClearLog);
     assert!(page(&app).shown.log.is_empty());
     // Unlocked, the level may be loosened.
-    sources_msg(&mut app, PageMsg::Level(crate::modules::secrets::vault::Approval::Confirm));
+    sources_msg(
+        &mut app,
+        PageMsg::Level(crate::modules::secrets::vault::Approval::Confirm),
+    );
     assert_eq!(
         app.settings.secrets.script_access,
         crate::modules::secrets::vault::Approval::Confirm
@@ -954,8 +987,11 @@ impl crate::modules::secrets::vault::ScreenLock for FakeScreen {
 fn a_screen_lock_not_seen_yet_wins_over_a_password_manager_unlock() {
     let (mut app, _dir, _) = app_with(&[], true);
     let screen = FakeScreen::default();
-    app.secrets = std::mem::replace(&mut app.secrets, crate::modules::secrets::vault::Secrets::new(None))
-        .with_screen(Box::new(screen.clone()));
+    app.secrets = std::mem::replace(
+        &mut app.secrets,
+        crate::modules::secrets::vault::Secrets::new(None),
+    )
+    .with_screen(Box::new(screen.clone()));
     let provider = FakeProvider::new("bitwarden", &[("r1", "web01", "", "")], false);
     add_source(&mut app, SourceKind::Bitwarden, None, provider.clone());
     open_page(&mut app);
@@ -988,9 +1024,9 @@ fn a_screen_lock_not_seen_yet_wins_over_a_password_manager_unlock() {
     );
     assert!(looked.opened);
     screen.0.store(true, Ordering::Release);
-    let _ = app.update(Message::Secrets(crate::modules::secrets::app::Msg::Sources(
-        Done::Looked(looked),
-    )));
+    let _ = app.update(Message::Secrets(
+        crate::modules::secrets::app::Msg::Sources(Done::Looked(looked)),
+    ));
     assert!(!app.secrets.is_unlocked());
     assert_eq!(app.secret_sources.list[0].view.state, None);
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -1034,9 +1070,9 @@ fn an_unlock_that_ends_after_the_vault_lock_is_undone_whatever_it_lists() {
         error: None,
         opened: true,
     };
-    let _ = app.update(Message::Secrets(crate::modules::secrets::app::Msg::Sources(
-        Done::Looked(stale),
-    )));
+    let _ = app.update(Message::Secrets(
+        crate::modules::secrets::app::Msg::Sources(Done::Looked(stale)),
+    ));
     while provider.locks.load(Ordering::SeqCst) < 2 {
         assert!(Instant::now() < deadline, "the late session was not ended");
         std::thread::sleep(Duration::from_millis(20));
@@ -1128,7 +1164,9 @@ fn the_texts_are_translated() {
 
 fn allow_front(app: &mut App) {
     let id = app.secret_access.broker().front().unwrap().id;
-    std::thread::sleep(crate::modules::secrets::access::broker::ARM_DELAY + Duration::from_millis(50));
+    std::thread::sleep(
+        crate::modules::secrets::access::broker::ARM_DELAY + Duration::from_millis(50),
+    );
     let _ = app.secret_access_message(crate::modules::secrets::access::app::Msg::Allow(id));
 }
 
@@ -1218,11 +1256,17 @@ fn a_value_read_while_the_vault_locks_is_not_delivered() {
 /// a free secret of the vault. Nothing is answered: the vault locks first.
 #[test]
 fn a_request_after_a_screen_lock_not_seen_yet_gets_nothing() {
-    let (mut app, _dir, _) = app_with(&[("free-one", crate::modules::secrets::vault::Approval::Free)], true);
+    let (mut app, _dir, _) = app_with(
+        &[("free-one", crate::modules::secrets::vault::Approval::Free)],
+        true,
+    );
     app.settings.secrets.script_access = crate::modules::secrets::vault::Approval::Free;
     let screen = FakeScreen::default();
-    app.secrets = std::mem::replace(&mut app.secrets, crate::modules::secrets::vault::Secrets::new(None))
-        .with_screen(Box::new(screen.clone()));
+    app.secrets = std::mem::replace(
+        &mut app.secrets,
+        crate::modules::secrets::vault::Secrets::new(None),
+    )
+    .with_screen(Box::new(screen.clone()));
     // Without the screen lock the request is served at once.
     let rx = ask(&mut app, &["free-one"]);
     assert!(rx.try_recv().is_ok());
@@ -1247,8 +1291,10 @@ fn a_request_after_a_screen_lock_not_seen_yet_gets_nothing() {
 fn a_filler_value_that_comes_after_a_vault_lock_is_dropped() {
     let (mut app, _dir, _) = app_with(&[], true);
     let secret = || {
-        crate::password_app::checked_secret(crate::password::Secret::new(b"hunter2-ops".to_vec()))
-            .unwrap()
+        crate::modules::filler::app::checked_secret(crate::modules::filler::password::Secret::new(
+            b"hunter2-ops".to_vec(),
+        ))
+        .unwrap()
     };
     let epoch = app.secret_sources.epoch;
     assert!(app.filled(epoch, Ok(secret())).is_ok(), "still unlocked");
@@ -1550,7 +1596,10 @@ fn values_of_every_password_manager_are_masked_wherever_a_value_can_show() {
             .unwrap_or_else(|| panic!("a script name for {kind:?}: {:?}", source.view));
         let value = format!("pw of {entry}");
         // Nothing has been read: nothing to look for.
-        assert!(crate::modules::secrets::vault::mask::finds(&value).is_empty(), "{kind:?}");
+        assert!(
+            crate::modules::secrets::vault::mask::finds(&value).is_empty(),
+            "{kind:?}"
+        );
         let rx = ask(&mut app, &[&script]);
         allow_front(&mut app);
         let reply = rx.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -1591,7 +1640,10 @@ fn values_of_every_password_manager_are_masked_wherever_a_value_can_show() {
         let mut redactor = Redactor::new(Options::default());
         assert!(!redactor.line(&line).contains(value.as_str()));
         let mut text = line.clone();
-        assert_eq!(crate::modules::secrets::vault::mask::redact_in_place(&mut text), 1);
+        assert_eq!(
+            crate::modules::secrets::vault::mask::redact_in_place(&mut text),
+            1
+        );
         assert_eq!(text, "export TOKEN=[SECRET] # end");
         // The clipboard history keeps no copy that holds one.
         assert!(crate::modules::clipboard::history::has_secret(&line));
@@ -1600,7 +1652,10 @@ fn values_of_every_password_manager_are_masked_wherever_a_value_can_show() {
     assert!(app.secrets.lock());
     let _ = app.update(Message::SecretsTick);
     for value in &read {
-        assert!(crate::modules::secrets::vault::mask::finds(value).is_empty(), "{value}");
+        assert!(
+            crate::modules::secrets::vault::mask::finds(value).is_empty(),
+            "{value}"
+        );
         assert!(!crate::modules::clipboard::history::has_secret(value));
     }
 }
@@ -1631,15 +1686,18 @@ fn a_manager_value_is_read_only_where_the_masking_learns_it() {
     let reads: [(&str, &[(&str, usize)]); 2] = [
         (
             "provider.value(",
-            &[("secret_sources/mod.rs", 1), ("secret_sources/app.rs", 1)],
+            &[
+                ("modules/secrets/sources/mod.rs", 1),
+                ("modules/secrets/sources/app.rs", 1),
+            ],
         ),
-        (".secret(id)", &[("password_app.rs", 1)]),
+        (".secret(id)", &[("modules/filler/app.rs", 1)]),
     ];
     for (call, allowed) in reads {
         for (path, source) in &all {
             let path = path.strip_prefix(&format!("{}/", root.display())).unwrap();
             // The providers themselves and the tests.
-            if path.starts_with("secret_providers/") || path.ends_with("tests.rs") {
+            if path.starts_with("modules/secrets/providers/") || path.ends_with("tests.rs") {
                 continue;
             }
             let count = source.matches(call).count();
@@ -1651,8 +1709,8 @@ fn a_manager_value_is_read_only_where_the_masking_learns_it() {
         }
     }
     let text = |file: &str| std::fs::read_to_string(root.join(file)).unwrap();
-    assert!(text("secret_sources/mod.rs").contains("mask.learn("));
-    assert!(text("password_app.rs").contains("mask::learn("));
+    assert!(text("modules/secrets/sources/mod.rs").contains("mask.learn("));
+    assert!(text("modules/filler/app.rs").contains("mask::learn("));
     // The filler's value of a KeePass file or Bitwarden comes to `password_fetched` too.
-    assert!(text("secret_sources/app.rs").contains("password_fetched("));
+    assert!(text("modules/secrets/sources/app.rs").contains("password_fetched("));
 }

@@ -23,9 +23,9 @@ use std::time::{Duration, Instant};
 use super::log::Decision;
 use super::peer::Requester;
 use super::proto::{Answer, Denied};
-use crate::rights_app::{self, SecretRun};
 use crate::modules::secrets::sources::SecretRef;
 use crate::modules::secrets::vault::{Approval, Credential, FidoError, SecretValue, Vault};
+use crate::rights_app::{self, SecretRun};
 use patina_rights::Subject;
 
 /// How long "Allow" stays disarmed after the card asks.

@@ -17,10 +17,10 @@ use iced::{Element, Length, Task};
 
 use crate::focus::{self, Effect, Scope, Spec};
 use crate::i18n::{fill, tr};
+use crate::modules::secrets::settings::{approval_label, Typed, REVEAL};
+use crate::modules::secrets::vault::{Approval, Entry, SecretValue};
 use crate::overlay::{self, CardKind, Place};
 use crate::present_view::text;
-use crate::modules::secrets::vault::{Approval, Entry, SecretValue};
-use crate::modules::secrets::settings::{approval_label, Typed, REVEAL};
 use crate::theme::{self, dim, ButtonKind, PillKind};
 use crate::{cleantext, fonts};
 

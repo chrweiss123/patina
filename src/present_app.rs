@@ -685,7 +685,7 @@ mod tests {
             ("semsearch_app.rs", include_str!("semsearch_app.rs")),
             ("dnd_app.rs", include_str!("dnd_app.rs")),
             ("plugin_app/file.rs", include_str!("plugin_app/file.rs")),
-            ("password_app.rs", include_str!("password_app.rs")),
+            ("password_app.rs", include_str!("modules/filler/app.rs")),
             ("serial_app.rs", include_str!("serial_app.rs")),
             ("vpn_app.rs", include_str!("vpn_app.rs")),
             ("remote/share/app.rs", include_str!("remote/share/app.rs")),

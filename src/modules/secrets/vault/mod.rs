@@ -749,7 +749,8 @@ impl SecretSettings {
         self.lock_after_minutes = self
             .lock_after_minutes
             .clamp(LOCK_MINUTES.0, LOCK_MINUTES.2);
-        self.kdbx_files.truncate(crate::modules::secrets::sources::MAX_FILES);
+        self.kdbx_files
+            .truncate(crate::modules::secrets::sources::MAX_FILES);
         self
     }
 

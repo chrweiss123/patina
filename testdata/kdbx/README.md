@@ -1,6 +1,6 @@
 # KDBX test databases
 
-Tiny KeePass databases for the tests of `src/secret_providers/kdbx/`, with invented data only
+Tiny KeePass databases for the tests of `src/modules/secrets/providers/kdbx/`, with invented data only
 (hosts under example.com/.net/.org). Made for these tests: written by a small generator, then
 saved again and checked with `keepassxc-cli` 2.7.10, so every file is KeePassXC's own output.
 

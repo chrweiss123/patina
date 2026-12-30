@@ -15,11 +15,11 @@ use iced::{Alignment, Element, Length};
 
 use crate::focus::{self, Spec};
 use crate::i18n::{count_text, fill, tr};
+use crate::modules::secrets::settings::{approval_label, Typed};
+use crate::modules::secrets::vault::Approval;
 use crate::overlay;
 use crate::present_view::text;
-use crate::modules::secrets::vault::Approval;
 use crate::settings_pages::{button_of, confirm_row, error_hint, muted, section, segmented_of};
-use crate::modules::secrets::settings::{approval_label, Typed};
 use crate::settings_ui::Message;
 use crate::theme::{dim, ButtonKind};
 
@@ -344,7 +344,9 @@ impl State {
 }
 
 fn send(msg: Msg) -> Option<Message> {
-    Some(Message::Secrets(crate::modules::secrets::settings::Msg::Sources(msg)))
+    Some(Message::Secrets(
+        crate::modules::secrets::settings::Msg::Sources(msg),
+    ))
 }
 
 fn input(field: Field) -> impl Fn(String) -> Message {
@@ -377,9 +379,9 @@ fn field<'a>(
         .width(Length::Fixed(dim::scaled(320.0)))
         .style(overlay::input_style(dim::radius_button_large()));
     if let Some(submit) = submit {
-        widget = widget.on_submit(Message::Secrets(crate::modules::secrets::settings::Msg::Sources(
-            submit,
-        )));
+        widget = widget.on_submit(Message::Secrets(
+            crate::modules::secrets::settings::Msg::Sources(submit),
+        ));
     }
     focus::control(widget, Spec::text(id.into()), dim::radius_button_large())
 }
@@ -474,7 +476,9 @@ fn source_block<'a>(
                 tr("Remove “{name}” from the list? The file itself stays."),
                 &[("name", &source.title)],
             ),
-            Message::Secrets(crate::modules::secrets::settings::Msg::Sources(Msg::CancelRemove)),
+            Message::Secrets(crate::modules::secrets::settings::Msg::Sources(
+                Msg::CancelRemove,
+            )),
             tr("Remove"),
             Message::Secrets(crate::modules::secrets::settings::Msg::Sources(Msg::Remove)),
         ));
@@ -683,9 +687,13 @@ pub fn scripts_section(state: &State) -> Element<'_, Message> {
     if state.confirm_clear {
         rows.push(confirm_row(
             tr("Clear the access log?"),
-            Message::Secrets(crate::modules::secrets::settings::Msg::Sources(Msg::CancelClear)),
+            Message::Secrets(crate::modules::secrets::settings::Msg::Sources(
+                Msg::CancelClear,
+            )),
             tr("Clear log"),
-            Message::Secrets(crate::modules::secrets::settings::Msg::Sources(Msg::ClearLog)),
+            Message::Secrets(crate::modules::secrets::settings::Msg::Sources(
+                Msg::ClearLog,
+            )),
         ));
     }
     if state.shown.log.is_empty() {

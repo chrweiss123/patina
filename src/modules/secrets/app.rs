@@ -23,11 +23,13 @@ use std::time::Instant;
 use iced::Task;
 
 use crate::i18n::tr;
-use crate::modules::secrets::vault::{
-    self as secrets, Error, FactorChange, Fido2, Fido2Cli, LockReason, NewEntry, NewKey, NoFido, Password,
-    SecondFactor, SecretName, SecretValue, Vault,
+use crate::modules::secrets::settings::{
+    self as settings_secrets, KeyChange, Phase, Request, Row, Shown,
 };
-use crate::modules::secrets::settings::{self as settings_secrets, KeyChange, Phase, Request, Row, Shown};
+use crate::modules::secrets::vault::{
+    self as secrets, Error, FactorChange, Fido2, Fido2Cli, LockReason, NewEntry, NewKey, NoFido,
+    Password, SecondFactor, SecretName, SecretValue, Vault,
+};
 use crate::{updater, App, Message};
 
 /// A result handed from a background thread to the app once.
@@ -124,6 +126,32 @@ fn entry_again(entry: &secrets::Entry) -> NewEntry {
 }
 
 impl App {
+    /// Whether the module is on (see `modules.toml`). Off, the vault stays locked and nothing of
+    /// it answers.
+    pub(crate) fn secrets_on(&self) -> bool {
+        self.modules.is_enabled(super::ID)
+    }
+
+    /// The module was switched off: the vault is locked (key and values wiped, the file stays),
+    /// the password managers lock with it, scripts are not served and every card, form and
+    /// background answer that could bring a value back is dropped. The filler needs this module,
+    /// so it went off before (see `password_stop`).
+    pub(crate) fn secrets_stop_all(&mut self) {
+        self.secrets.lock();
+        // The managers follow the lock (`secrets_sync`); their listings are forgotten.
+        let task = self.secrets_sync();
+        self.command_tasks.push(task);
+        self.secret_access.stop();
+        super::access::stop();
+        for win in self.windows_mut() {
+            win.secret_card = None;
+        }
+        if let Some(dialog) = &mut self.settings_dialog {
+            // What was typed on the page (a password, a PIN, a value) is wiped with it.
+            dialog.secrets = settings_secrets::State::default();
+        }
+    }
+
     /// What the "Secrets" page shows of the vault now.
     pub(crate) fn secrets_page_refresh(&mut self) {
         let shown = match self.secrets.vault() {
@@ -179,6 +207,9 @@ impl App {
 
     /// Something the "Secrets" page asks for.
     pub(crate) fn secrets_request(&mut self, request: Request) -> Task<Message> {
+        if !self.secrets_on() {
+            return Task::none();
+        }
         let task = match request {
             Request::Create => self.secrets_create(),
             Request::Unlock => self.secrets_unlock(),
@@ -369,6 +400,16 @@ impl App {
     }
 
     pub(crate) fn secrets_message(&mut self, message: Msg) -> Task<Message> {
+        if !self.secrets_on() {
+            // An unlock that was on its way finishes into nothing: the vault it opened is
+            // dropped (wiped) here, never installed.
+            if let Msg::Opened(_, result) = message {
+                drop(result.take());
+            } else if let Msg::Rekeyed(result) = message {
+                drop(result.take());
+            }
+            return Task::none();
+        }
         match message {
             Msg::Opened(created, result) => {
                 let Some(result) = result.take() else {
@@ -466,6 +507,10 @@ impl App {
     /// After every message: the masking follows the vault; a locked vault closes the cards and
     /// locks the password managers (`secret_sources/`).
     pub(crate) fn secrets_sync(&mut self) -> Task<Message> {
+        // Whatever opened the vault while the module is off, it does not stay open.
+        if !self.secrets_on() {
+            self.secrets.lock();
+        }
         self.secrets.sync_mask();
         if self.secrets.mask_changed() {
             self.secrets_forget_clips();
@@ -483,6 +528,9 @@ impl App {
     /// "Secret details…" and its list.
     pub(crate) fn secrets_command(&mut self, command: Cmd) -> Task<Message> {
         use crate::palette_entries::{Command, Kind, PaletteEntry};
+        if !self.secrets_on() {
+            return Task::none();
+        }
         let Some(vault) = self.secrets.vault() else {
             // Locked or none yet: the page that unlocks or makes it.
             self.show_toast(tr("Unlock the vault first (Settings → Secrets).").to_owned());
@@ -527,7 +575,10 @@ impl App {
         }
     }
 
-    fn secret_card_message(&mut self, message: crate::modules::secrets::card::Msg) -> Task<Message> {
+    fn secret_card_message(
+        &mut self,
+        message: crate::modules::secrets::card::Msg,
+    ) -> Task<Message> {
         use crate::modules::secrets::card::Msg as CardMsg;
         let Some(name) = self.w.secret_card.as_ref().map(|card| card.name.clone()) else {
             return Task::none();
@@ -597,7 +648,9 @@ impl App {
             for (_, entry) in vault.entries() {
                 users.extend(entry.user().map(str::to_owned));
                 for reference in entry.used_in() {
-                    if let Some((user, host)) = crate::password::reference_target(reference) {
+                    if let Some((user, host)) =
+                        crate::modules::filler::password::reference_target(reference)
+                    {
                         hosts.push(host.to_owned());
                         users.extend(user.map(str::to_owned));
                     }
@@ -618,8 +671,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::palette_entries;
     use crate::modules::secrets::settings::{Field, Msg as PageMsg, Typed};
+    use crate::palette_entries;
     use crate::settings_ui::{Category, Message as SettingsMessage};
 
     fn typed(text: &str) -> Typed {
@@ -951,5 +1004,106 @@ mod tests {
     #[test]
     fn the_module_is_translated() {
         crate::i18n::tests::assert_translated(include_str!("app.rs"));
+    }
+    fn palette_has_secret_details(app: &App) -> bool {
+        palette_entries::build(&app.palette_snapshot())
+            .iter()
+            .any(|e| e.id == "cmd:secrets.details")
+    }
+
+    #[test]
+    fn switching_the_module_off_locks_the_vault_and_nothing_brings_it_back() {
+        use crate::modules::secrets::access::proto::{Answer, Denied};
+        use crate::modules::secrets::access::tests::{incoming, show_card};
+        use crate::palette_entries::Command;
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = app_in(&dir);
+        create(&mut app, "correct horse battery");
+        save(&mut app, "db", "Sapote-31", "admin", "admin@db.example.com");
+        let _ = app.run_palette_command(Command::Secrets(Cmd::Show("db".to_owned())));
+        assert!(app.w.secret_card.is_some());
+        show_card(&mut app, "deploy.sh", false);
+        assert!(app.secret_access.is_open());
+        assert!(!secrets::mask::finds("x Sapote-31").is_empty());
+        let _ = app.close_settings();
+        assert!(palette_has_secret_details(&app));
+        let path = app.secrets.path().unwrap().to_path_buf();
+
+        let _ = app.switch_module("secrets", false);
+        // The key and the values are gone from memory, the masking and the cards with them.
+        assert!(!app.secrets.is_unlocked() && app.secrets.vault().is_none());
+        assert!(secrets::mask::finds("Sapote-31").is_empty());
+        assert!(app.w.secret_card.is_none());
+        assert!(
+            !app.secret_access.is_open(),
+            "the waiting request was answered"
+        );
+        // The filler needs the vault's module and went with it; the command is gone.
+        assert!(!app.modules.is_enabled("filler"));
+        assert!(!palette_has_secret_details(&app));
+        let _ = app.run_user_command("secrets.details");
+        assert!(app.w.secret_card.is_none() && app.w.palette.is_none());
+        // The file stays where it was.
+        assert!(path.exists());
+        // An unlock that was on its way finishes into nothing.
+        let opened = unlock_job(&path, &Password::new(b"correct horse battery"), &NoFido);
+        let _ = app.update(Message::Secrets(Msg::Opened(false, Handoff::new(opened))));
+        assert!(!app.secrets.is_unlocked());
+        // The page asks for nothing: no unlock, no card.
+        let _ = app.secrets_request(Request::Unlock);
+        let _ = app.secrets_command(Cmd::Show("db".to_owned()));
+        assert!(!app.secrets.is_unlocked() && app.w.secret_card.is_none());
+        // A script that asks is refused at once.
+        let (request, answer) = incoming(&["db"]);
+        let _ = app.update(Message::SecretAccess(
+            crate::modules::secrets::access::app::Msg::Incoming(request),
+        ));
+        let reply = answer.try_recv().expect("answered at once");
+        assert!(
+            matches!(reply.answer, Answer::Denied(Denied::Blocked)),
+            "{:?}",
+            reply.answer
+        );
+        assert!(!app.secret_access.is_open());
+        // The page and its settings: the page is gone, the values stay.
+        app.open_settings();
+        assert!(!app
+            .settings_dialog
+            .as_ref()
+            .unwrap()
+            .schema
+            .sections
+            .iter()
+            .any(|section| section.id == "secrets"));
+        assert!(app.settings.secrets.lock_after_minutes > 0);
+        let _ = app.close_settings();
+
+        // On again: the vault is still locked; the password opens it as before.
+        let _ = app.switch_module("secrets", true);
+        assert!(!app.secrets.is_unlocked(), "switching on never unlocks");
+        assert!(palette_has_secret_details(&app));
+        app.open_settings();
+        let _ = app.update(Message::Settings(SettingsMessage::Select(
+            Category::Secrets,
+        )));
+        unlock(&mut app, "correct horse battery");
+        assert!(app.secrets.is_unlocked());
+        assert_eq!(page(&app).shown.rows.len(), 1);
+    }
+
+    #[test]
+    fn the_texts_of_the_module_come_in_german() {
+        let modules = crate::modules::ModulesApp::open(None);
+        let id = patina_ids::ModuleId("secrets".to_owned());
+        let text = |lang, msg: &str| modules.text(lang, &id, &patina_ids::MsgRef::new(msg));
+        assert_eq!(
+            text(crate::i18n::Lang::En, "cmd-secrets-details"),
+            "Secret details…"
+        );
+        assert_eq!(
+            text(crate::i18n::Lang::De, "cmd-secrets-details"),
+            "Secret-Details …"
+        );
+        assert_eq!(text(crate::i18n::Lang::De, "module-title"), "Geheimnisse");
     }
 }
