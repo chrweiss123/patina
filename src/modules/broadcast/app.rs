@@ -233,6 +233,10 @@ impl App {
     /// (`None`). A pane leaves the ring it was in. The header rows follow (the broadcast pill),
     /// and input lines of tabs that no longer broadcast close.
     pub(crate) fn set_ring(&mut self, ids: &[PaneId], ring: Option<Ring>) {
+        // The one door into a broadcast: while the module is off, nothing joins one.
+        if ring.is_some() && !self.modules.is_enabled(super::ID) {
+            return;
+        }
         let wanted: HashSet<PaneId> = ids.iter().copied().collect();
         let metrics = self.metrics;
         for tab in windows::all_tabs_mut(&mut self.w, &mut self.parked) {
@@ -248,6 +252,26 @@ impl App {
             }
         }
         self.prune_input_lines();
+    }
+
+    /// Ends every broadcast in every window and closes what belongs to one: the input lines, the
+    /// menu, the selection card, click mode, a paste question. Marks of panes that were left out
+    /// stay (they show again when a pane takes part once more).
+    pub(crate) fn broadcast_end_all(&mut self) {
+        let members: Vec<PaneId> = self
+            .panes_in_display_order()
+            .filter(|(_, _, pane)| pane.ring.is_some())
+            .map(|(_, _, pane)| pane.id)
+            .collect();
+        self.set_ring(&members, None);
+        self.pick_click = None;
+        for win in self.windows_mut() {
+            win.broadcast_menu = None;
+            win.broadcast_pick = None;
+            win.broadcast_card = None;
+            win.pending_paste = None;
+            win.input_line_focused = false;
+        }
     }
 
     /// Starts a new broadcast over `ids` (`whole`: all panes of a tab or a group); the panes
@@ -461,6 +485,9 @@ impl App {
         captured: bool,
     ) -> Task<Message> {
         let action = self.key_action(key, modifiers, text);
+        let menu_key = self
+            .key_command(key, modifiers, text)
+            .is_some_and(|(id, _)| id.as_str() == "broadcast.menu");
         let Some(state) = self.w.broadcast_pick.as_mut() else {
             return Task::none();
         };
@@ -468,7 +495,8 @@ impl App {
             return self.pick_outcome(outcome);
         }
         match action {
-            Some(Action::ToggleBroadcast) => {
+            // The shortcut of the broadcast menu closes the card as well.
+            _ if menu_key => {
                 self.w.broadcast_pick = None;
                 Task::none()
             }

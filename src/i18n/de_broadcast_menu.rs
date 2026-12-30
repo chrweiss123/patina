@@ -3,26 +3,13 @@
 //! windows). Key = English text exactly as passed to `tr()`.
 
 pub const ENTRIES: &[(&str, &str)] = &[
-    ("Broadcast menu", "Broadcast-Menü"),
-    ("Stop broadcast", "Broadcast beenden"),
-    (
-        "Broadcast to all panes in this tab",
-        "Broadcast an alle Panes im Tab",
-    ),
-    (
-        "Broadcast to all panes of the group",
-        "Broadcast an alle Panes der Gruppe",
-    ),
     // Choosing panes
-    ("Broadcast: choose panes…", "Broadcast: Panes auswählen …"),
-    ("Broadcast: copy host names", "Broadcast: Hostnamen kopieren"),
     ("All panes", "Alle Panes"),
     ("All", "Alle"),
     ("None", "Keine"),
     ("Invert", "Umkehren"),
     ("Apply", "Übernehmen"),
     // Click mode
-    ("Broadcast: click panes…", "Broadcast: Panes anklicken …"),
     // Across tabs and windows
     // Saved selections
     ("Broadcast selection: {name}", "Broadcast-Auswahl: {name}"),
@@ -104,7 +91,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Full-screen", "Vollbild"),
     ("Clear marks", "Markierungen entfernen"),
     ("This pane is closed.", "Dieses Pane ist geschlossen."),
-    ("Broadcast: show last result", "Broadcast: letztes Ergebnis zeigen"),
     ("No output", "Keine Ausgabe"),
     (
         "Compare outputs after input line commands",

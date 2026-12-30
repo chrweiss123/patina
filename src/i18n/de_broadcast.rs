@@ -2,13 +2,8 @@
 //! German translations (host groups and broadcast). Key = English text exactly as passed to `tr()`.
 
 pub const ENTRIES: &[(&str, &str)] = &[
-    (
-        "Toggle broadcast input line",
-        "Broadcast-Eingabezeile ein/aus",
-    ),
     ("Broadcast", "Broadcast"),
     ("Broadcast off", "Broadcast aus"),
-    ("Broadcast · {n} of {total}", "Broadcast · {n} von {total}"),
     ("Exclude from broadcast", "Vom Broadcast ausnehmen"),
     ("Include in broadcast", "In Broadcast aufnehmen"),
     ("Send", "Senden"),

@@ -2108,7 +2108,7 @@ mod tests {
             }
             // Every entry is a command of the registry.
             assert!(
-                Keymap::default()
+                crate::modules::probe::keymap()
                     .ids()
                     .iter()
                     .any(|id| id.as_str() == entry.id),

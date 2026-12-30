@@ -2013,6 +2013,7 @@ impl App {
         let mut keymap = Keymap::default();
         notices.extend(modules.apply(&mut keymap));
         titlebar::set_presentation_button(modules.is_enabled("presentation"));
+        titlebar::set_broadcast_button(modules.is_enabled("broadcast"));
         if let Some(path) = &layouts_path {
             match layouts::reload_from(path) {
                 layouts::Reload::Loaded(loaded) => {
@@ -4564,8 +4565,6 @@ impl App {
             Action::OpenSettings => self.open_settings(),
             Action::OpenHostList => return self.open_host_dialog(),
             Action::OpenSnippets => return self.open_snippets(),
-            Action::ToggleBroadcast => return self.open_broadcast_menu(),
-            Action::ToggleBroadcastInput => return self.toggle_input_line(),
             Action::ToggleEditor => return self.toggle_editor(self.focused().id),
             Action::ConnectToHost => return self.toggle_picker(),
             Action::CommandPalette => return self.toggle_palette(),
@@ -10101,16 +10100,24 @@ impl App {
                     .is_some()
                     .then_some(self.focused().broadcast_excluded),
             },
-            saved_selections: self
-                .selections
-                .list
-                .iter()
-                .map(|selection| palette_entries::SelectionInfo {
-                    name: selection.name.clone(),
-                    summary: selection.summary(),
-                })
-                .collect(),
-            broadcast_history: self.palette_history(),
+            // Switched off, the broadcast module offers neither its selections nor its history.
+            saved_selections: if self.modules.is_enabled(crate::modules::broadcast::ID) {
+                self.selections
+                    .list
+                    .iter()
+                    .map(|selection| palette_entries::SelectionInfo {
+                        name: selection.name.clone(),
+                        summary: selection.summary(),
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            broadcast_history: if self.modules.is_enabled(crate::modules::broadcast::ID) {
+                self.palette_history()
+            } else {
+                Vec::new()
+            },
             tunnels: self.palette_tunnels(),
             vpn_profiles,
             vpn_off,
@@ -10394,11 +10401,6 @@ impl App {
             Command::Timeline => self.open_timeline(),
             Command::Triage => self.open_triage(),
             Command::Broadcast(choice) => self.broadcast_choice(choice),
-            Command::ToggleBroadcastPane => {
-                let id = self.focused().id;
-                self.toggle_excluded(id);
-                Task::none()
-            }
             Command::BroadcastSelection(name) => {
                 self.apply_selection(&name);
                 Task::none()

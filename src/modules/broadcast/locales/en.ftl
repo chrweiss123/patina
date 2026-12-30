@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 module-title = Broadcast
 module-summary = Type into several panes at once, with saved selections and a history.
-module-adds = Commands and menu entries to start and stop a broadcast, and its settings.
+module-adds = The commands and shortcuts to start, change and stop a broadcast, the broadcast button in the header bar with its menu and pill, the input line, the entries in the palette and the pane menu, and the settings.
 
 # Texts that used to be in the central table
 broadcast-off = Broadcast off
@@ -113,3 +113,21 @@ time-1-host = { $time } · 1 host
 time-count-hosts = { $time } · { $count } hosts
 count-panes-without-a-host-name-are-left-out = { $count } panes without a host name are left out.
 count-saved-broadcast-selections-could-not = { $count } saved broadcast selections could not be read.
+
+# Commands
+cmd-broadcast-menu = Broadcast menu
+cmd-broadcast-input-toggle = Toggle broadcast input line
+cmd-broadcast-start-tab = Broadcast to all panes in this tab
+cmd-broadcast-start-group = Broadcast to all panes of the group
+cmd-broadcast-stop = Stop broadcast
+cmd-broadcast-pick = Broadcast: choose panes…
+cmd-broadcast-click = Broadcast: click panes…
+cmd-broadcast-result = Broadcast: show last result
+cmd-broadcast-copy-hosts = Broadcast: copy host names
+cmd-broadcast-pane-toggle = Exclude or include this pane in the broadcast
+cmd-broadcast-pane-toggle-exclude = Exclude this pane from broadcast
+cmd-broadcast-pane-toggle-include = Include this pane in broadcast
+
+# The header button
+pill-all = Broadcast · { $n }
+pill-some = Broadcast · { $n } of { $total }

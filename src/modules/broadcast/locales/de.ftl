@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 module-title = Broadcast
 module-summary = In mehrere Panes gleichzeitig tippen, mit gespeicherten Auswahlen und einem Verlauf.
-module-adds = Befehle und Menüeinträge zum Starten und Beenden eines Broadcasts sowie seine Einstellungen.
+module-adds = Die Befehle und Kürzel zum Starten, Ändern und Beenden eines Broadcasts, den Broadcast-Knopf in der Titelleiste mit Menü und Anzeige, die Eingabezeile, die Einträge in der Palette und im Pane-Menü sowie die Einstellungen.
 
 # Texts that used to be in the central table
 broadcast-off = Broadcast aus
@@ -113,3 +113,21 @@ time-1-host = { $time } · 1 Host
 time-count-hosts = { $time } · { $count } Hosts
 count-panes-without-a-host-name-are-left-out = { $count } Panes ohne Hostnamen werden nicht gespeichert.
 count-saved-broadcast-selections-could-not = { $count } gespeicherte Broadcast-Auswahlen konnten nicht gelesen werden.
+
+# Commands
+cmd-broadcast-menu = Broadcast-Menü
+cmd-broadcast-input-toggle = Broadcast-Eingabezeile ein/aus
+cmd-broadcast-start-tab = Broadcast an alle Panes im Tab
+cmd-broadcast-start-group = Broadcast an alle Panes der Gruppe
+cmd-broadcast-stop = Broadcast beenden
+cmd-broadcast-pick = Broadcast: Panes auswählen …
+cmd-broadcast-click = Broadcast: Panes anklicken …
+cmd-broadcast-result = Broadcast: letztes Ergebnis zeigen
+cmd-broadcast-copy-hosts = Broadcast: Hostnamen kopieren
+cmd-broadcast-pane-toggle = Diesen Pane vom Broadcast ausnehmen oder wieder einbeziehen
+cmd-broadcast-pane-toggle-exclude = Dieses Pane vom Broadcast ausnehmen
+cmd-broadcast-pane-toggle-include = Dieses Pane wieder in den Broadcast aufnehmen
+
+# The header button
+pill-all = Broadcast · { $n }
+pill-some = Broadcast · { $n } von { $total }

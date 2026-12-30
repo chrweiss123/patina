@@ -21,5 +21,27 @@ pub(crate) mod saved;
 
 pub(super) use module::MODULE;
 
+/// The title of the palette entry of `id` when it depends on the state: "Exclude / Include this
+/// pane" follows whether the focused pane is left out (`excluded`).
+pub(crate) fn palette_title(
+    id: &str,
+    excluded: Option<bool>,
+    lang: crate::i18n::Lang,
+) -> Option<&'static str> {
+    (id == "broadcast.pane.toggle").then_some(())?;
+    Some(crate::modules::mt_in(
+        lang,
+        ID,
+        if excluded? {
+            "cmd-broadcast-pane-toggle-include"
+        } else {
+            "cmd-broadcast-pane-toggle-exclude"
+        },
+    ))
+}
+
 /// The module's id, owner of its commands.
 pub(crate) const ID: &str = "broadcast";
+
+#[cfg(test)]
+mod tests;

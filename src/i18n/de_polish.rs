@@ -3,7 +3,6 @@
 //! passed to `tr()`.
 
 pub const ENTRIES: &[(&str, &str)] = &[
-    ("Broadcast · {n}", "Broadcast · {n}"),
     (
         "Answer the open question first.",
         "Beantworte zuerst die offene Frage.",
