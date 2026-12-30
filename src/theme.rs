@@ -347,8 +347,6 @@ pub mod dim {
     pub const UI_SCALE_MIN: u32 = 70;
     pub const UI_SCALE_MAX: u32 = 200;
     pub const UI_SCALE_DEFAULT: u32 = 100;
-    pub const UI_SCALE_STEP: u32 = 10;
-
     /// The percentage limited to the supported range.
     pub fn clamp_ui_scale(percent: u32) -> u32 {
         percent.clamp(UI_SCALE_MIN, UI_SCALE_MAX)

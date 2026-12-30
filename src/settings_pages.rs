@@ -14,26 +14,16 @@ use iced::widget::{button, column, container, pick_list, row, space, text_editor
 use iced::{Alignment, Background, Border, Color, Element, Length, Subscription};
 
 use crate::colors::Scheme;
-use crate::config::{
-    CursorShapeSetting, LanguageSetting, LogLevelSetting, SchemeSetting, Settings, MAX_FONT_SIZE,
-    MAX_OPACITY, MAX_SCROLLBACK_LINES, MIN_FONT_SIZE, MIN_OPACITY,
-};
+use crate::config::{LogLevelSetting, SchemeSetting, Settings, MAX_OPACITY};
 use crate::focus::{self, Spec};
 use crate::fonts;
 use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::overlay;
-use crate::settings_ui::{
-    parse_font_size, parse_scrollback, parse_ui_scale, Category, Change, Edits, Message,
-    UI_SCALE_FIELD,
-};
+use crate::settings_ui::{Category, Change, Message};
 use crate::theme::{self, dim, ButtonKind};
 use crate::tip;
 
-/// Width of the font size / scrollback value between the stepper buttons.
-const VALUE_WIDTH: f32 = 54.0;
-/// Scrollback lines per press of the stepper buttons.
-const SCROLLBACK_STEP: f32 = 1000.0;
 /// Height of the mock window in a scheme card.
 const PREVIEW_HEIGHT: f32 = 76.0;
 /// Pause in typing after which the free text fields of a page are applied.
@@ -1126,16 +1116,16 @@ impl<T> std::fmt::Display for Choice<T> {
 /// changes these variables while Patina runs).
 pub struct Environment {
     /// `PATINA_NO_UPDATE` switches the update check off.
-    no_update: bool,
+    pub(crate) no_update: bool,
     /// `PATINA_NO_ANIMATIONS` switches the animations off.
-    no_animations: bool,
+    pub(crate) no_animations: bool,
     /// The log level `PATINA_LOG` forces, if any.
-    log_override: Option<LogLevelSetting>,
-    wayland: bool,
+    pub(crate) log_override: Option<LogLevelSetting>,
+    pub(crate) wayland: bool,
     /// See [`blur_offered`].
-    blur_offered: bool,
-    config_path: Option<PathBuf>,
-    home: Option<PathBuf>,
+    pub(crate) blur_offered: bool,
+    pub(crate) config_path: Option<PathBuf>,
+    pub(crate) home: Option<PathBuf>,
 }
 
 impl Environment {
@@ -1155,7 +1145,12 @@ impl Environment {
 
     /// The config file as the footer of the dialog shows it.
     pub fn config_location(&self) -> String {
-        crate::settings_ui::config_location(self.config_path.as_deref(), self.home.as_deref())
+        // The plain values are in settings.toml beside the config file.
+        let own = self
+            .config_path
+            .as_deref()
+            .map(crate::settings_app::file::path_beside);
+        crate::settings_ui::config_location(own.as_deref(), self.home.as_deref())
     }
 }
 
@@ -1165,7 +1160,7 @@ pub fn update_check_overridden(variable: Option<&str>) -> bool {
 }
 
 /// The hint below the animations switch: the environment overrides the setting.
-fn animations_hint(overridden: bool) -> Option<String> {
+pub(crate) fn animations_hint(overridden: bool) -> Option<String> {
     Some(if overridden {
         tr("PATINA_NO_ANIMATIONS is set: no animations, whatever is chosen here.").to_owned()
     } else {
@@ -1173,20 +1168,9 @@ fn animations_hint(overridden: bool) -> Option<String> {
     })
 }
 
-/// The entries of the log level control, in the order of the levels.
-fn log_levels() -> Vec<(LogLevelSetting, String)> {
-    vec![
-        (LogLevelSetting::Error, tr("Error").to_owned()),
-        (LogLevelSetting::Warn, tr("Warn").to_owned()),
-        (LogLevelSetting::Info, tr("Info").to_owned()),
-        (LogLevelSetting::Debug, tr("Debug").to_owned()),
-        (LogLevelSetting::Trace, tr("Trace").to_owned()),
-    ]
-}
-
 /// The hint below the log level: where the file is, that the change applies at once, and
 /// what `PATINA_LOG` does. `overriding` is the level the environment forces, if any.
-fn log_level_hint(overriding: Option<LogLevelSetting>) -> String {
+pub(crate) fn log_level_hint(overriding: Option<LogLevelSetting>) -> String {
     match overriding {
         Some(level) => fill(
             tr("PATINA_LOG is set ({level}): the log uses that level, whatever is chosen here."),
@@ -1199,7 +1183,7 @@ fn log_level_hint(overriding: Option<LogLevelSetting>) -> String {
 
 /// The row "Check for updates now": the installed version, the result of the last check (or
 /// why the button cannot be used) and the button. Usable also with the automatic check off.
-fn update_check_row<'a>(
+pub(crate) fn update_check_row<'a>(
     check: &crate::update_check::ManualCheck,
     env_off: bool,
 ) -> Element<'a, Message> {
@@ -1223,235 +1207,9 @@ fn update_check_row<'a>(
     )
 }
 
-pub fn general<'a>(
-    settings: &'a Settings,
-    check: &crate::update_check::ManualCheck,
-    env: &Environment,
-) -> Element<'a, Message> {
-    // Language names are shown in their own language.
-    let languages = vec![
-        (LanguageSetting::Auto, tr("Automatic").to_owned()),
-        (LanguageSetting::English, "English".to_owned()),
-        (LanguageSetting::German, "Deutsch".to_owned()),
-    ];
-    let policy = crate::policy::current();
-    let updates_locked = policy.locked(crate::policy::Locked::CheckUpdates);
-    let updates_hint = if updates_locked {
-        Some(tr("Set by the system policy: Patina does not check for updates.").to_owned())
-    } else if env.no_update {
-        Some(
-            tr("PATINA_NO_UPDATE is set: updates are not checked, whatever is chosen here.")
-                .to_owned(),
-        )
-    } else {
-        (!policy.allows("updates.install", None)).then(|| {
-            tr("Set by the system policy: Patina shows new versions, your administrator installs them.")
-                .to_owned()
-        })
-    };
-    page(vec![
-        section(
-            None,
-            vec![
-                setting(
-                    tr("Language").to_owned(),
-                    None,
-                    segmented(languages, settings.general.language, Change::Language),
-                ),
-                setting(
-                    tr("Check for updates automatically").to_owned(),
-                    updates_hint,
-                    // Built here, in the order of the page: the keyboard focus counts controls as they are built.
-                    if updates_locked {
-                        locked_switch(false)
-                    } else {
-                        switch(settings.general.check_updates, Change::CheckUpdates)
-                    },
-                ),
-                update_check_row(check, env.no_update),
-                setting(
-                    tr("Restore session at startup").to_owned(),
-                    Some(tr("Reopens tabs, splits, folders and pane names.").to_owned()),
-                    switch(settings.general.restore_session, Change::RestoreSession),
-                ),
-                persistent_sessions_row(settings),
-                setting(
-                    tr("Animations").to_owned(),
-                    animations_hint(env.no_animations),
-                    switch(settings.general.animations, Change::Animations),
-                ),
-            ],
-        ),
-        section(
-            Some(tr("Dropdown window")),
-            dropdown_rows(&settings.dropdown, env.wayland),
-        ),
-    ])
-}
-
-/// The System page: program-wide options that are rarely needed.
-pub fn system<'a>(
-    settings: &'a Settings,
-    env: &Environment,
-    tool_check: Element<'a, Message>,
-) -> Element<'a, Message> {
-    let mut rows = vec![
-        setting(
-            tr("One Patina for all windows").to_owned(),
-            Some(tr("Starting Patina again opens a window in the running one (patina --toggle always reaches the Patina with the dropdown window). Applies from the next start.").to_owned()),
-            switch(settings.general.single_instance, Change::SingleInstance),
-        ),
-        setting(
-            tr("Log level").to_owned(),
-            Some(log_level_hint(env.log_override)),
-            segmented(log_levels(), settings.general.log_level, Change::LogLevel),
-        ),
-    ];
-    rows.extend(software_rendering_rows(settings));
-    page(vec![section(None, rows), tool_check])
-}
-
-/// "Clipboard history": how long Patina keeps its copies (see `cliphistory.rs`); off and locked
-/// when the policy forbids it.
-fn clipboard_history_row(settings: &Settings) -> Element<'_, Message> {
-    let label = tr("Clipboard history").to_owned();
-    if crate::policy::current().locked(crate::policy::Locked::ClipboardHistory) {
-        return setting(label, Some(policy_hint()), locked_switch(false));
-    }
-    let minutes = |count: u32| fill(tr("{count} min"), &[("count", &count.to_string())]);
-    let options = vec![
-        (0, tr("Off").to_owned()),
-        (5, minutes(5)),
-        (15, minutes(15)),
-        (60, minutes(60)),
-    ];
-    setting(
-        label,
-        Some(
-            tr("Patina's own copies, kept only in memory for this long. Copies with a password or key are never kept.")
-                .to_owned(),
-        ),
-        segmented(
-            options,
-            settings.terminal.clipboard_history_minutes,
-            Change::ClipboardHistory,
-        ),
-    )
-}
-
-/// "Keep shells running in the background" (persistent sessions); off and locked when the
-/// policy forbids it.
-fn persistent_sessions_row(settings: &Settings) -> Element<'_, Message> {
-    let label = tr("Keep shells running in the background").to_owned();
-    if crate::policy::current().locked(crate::policy::Locked::PersistentSessions) {
-        return setting(label, Some(policy_hint()), locked_switch(false));
-    }
-    setting(
-        label,
-        Some(
-            tr("When you close Patina, it asks whether your shells and ssh connections keep running. The next start brings them back with their tabs and output. Applies to shells opened from now on.")
-                .to_owned(),
-        ),
-        switch(
-            settings.general.persistent_sessions,
-            Change::PersistentSessions,
-        ),
-    )
-}
-
-/// The steps of the dropdown window's height and width, in percent.
-const DROPDOWN_STEP: f32 = 10.0;
-
-/// The rows of the dropdown window (`patina --toggle`); on Wayland the desktop decides where it
-/// opens and whether it stays on top, which the hints say.
-fn dropdown_rows(dropdown: &crate::config::Dropdown, wayland: bool) -> Vec<Element<'_, Message>> {
-    use crate::config::{DropdownScreen, DROPDOWN_HEIGHT_RANGE, DROPDOWN_WIDTH_RANGE};
-    let percent = |value: u32, range: (u32, u32), change: fn(u32) -> Change| {
-        let (down, up) = step_targets(value as f32, DROPDOWN_STEP, range.0 as f32, range.1 as f32);
-        stepper(
-            stepper_value(value.to_string(), VALUE_WIDTH - 20.0),
-            Some("%"),
-            down.map(|value| Message::Set(change(value as u32))),
-            up.map(|value| Message::Set(change(value as u32))),
-            false,
-        )
-    };
-    let mut screens = vec![
-        (DropdownScreen::Follow, tr("Follow").to_owned()),
-        (DropdownScreen::Primary, tr("Primary").to_owned()),
-    ];
-    let shown_numbers = match dropdown.screen {
-        DropdownScreen::Number(number) => number.max(3),
-        _ => 3,
-    };
-    screens.extend(
-        (1..=shown_numbers).map(|number| (DropdownScreen::Number(number), number.to_string())),
-    );
-    let placed_by_desktop = wayland.then(|| tr("On Wayland the desktop decides this.").to_owned());
-    vec![
-        overlay::hint(tr("patina --toggle shows and hides it; in GNOME add a custom keyboard shortcut for that command (Settings → Keyboard). On GNOME (Wayland) it opens as a normal window of this size where the desktop puts it; Super+Up or Alt+Space (Always on Top) help.")),
-        setting(
-            tr("Height").to_owned(),
-            None,
-            percent(dropdown.height, DROPDOWN_HEIGHT_RANGE, Change::DropdownHeight),
-        ),
-        setting(
-            tr("Width").to_owned(),
-            None,
-            percent(dropdown.width, DROPDOWN_WIDTH_RANGE, Change::DropdownWidth),
-        ),
-        setting(
-            tr("Screen").to_owned(),
-            Some(placed_by_desktop.clone().unwrap_or_else(|| {
-                tr("Follow: the screen of the last Patina window.").to_owned()
-            })),
-            segmented(screens, dropdown.screen, Change::DropdownScreen),
-        ),
-        setting(
-            tr("Always on top").to_owned(),
-            placed_by_desktop,
-            switch(dropdown.always_on_top, Change::DropdownOnTop),
-        ),
-        setting(
-            tr("Hide when another app is focused").to_owned(),
-            None,
-            switch(dropdown.hide_on_unfocus, Change::DropdownHideOnUnfocus),
-        ),
-    ]
-}
-
 // ---------------------------------------------------------------------------
 // Appearance
 // ---------------------------------------------------------------------------
-
-/// The text of the font size field: what the user typed while it is still
-/// meaningful, otherwise the current size.
-pub fn font_size_text(edit: Option<&str>, current: f32) -> String {
-    match edit {
-        Some(typed) if parse_font_size(typed).is_none_or(|size| size == current) => {
-            typed.to_owned()
-        }
-        _ => format_size(current),
-    }
-}
-
-/// The text of the scrollback field (see `font_size_text`).
-pub fn scrollback_text(edit: Option<&str>, current: u32) -> String {
-    match edit {
-        Some(typed) if parse_scrollback(typed).is_none_or(|lines| lines == current) => {
-            typed.to_owned()
-        }
-        _ => current.to_string(),
-    }
-}
-
-fn format_size(size: f32) -> String {
-    if size.fract() == 0.0 {
-        format!("{size:.0}")
-    } else {
-        size.to_string()
-    }
-}
 
 /// Family name of the bundled font (the "Default" entry of the font list).
 const BUNDLED_FAMILY: &str = crate::fonts::TERMINAL_FAMILY;
@@ -1862,20 +1620,15 @@ fn scheme_grid<'a>(group: u32, current: SchemeSetting) -> Element<'a, Message> {
     rows.into()
 }
 
-pub fn appearance<'a>(
-    settings: &'a Settings,
-    edits: &'a Edits,
-    fonts: &'a FontList,
-    env: &Environment,
-) -> Element<'a, Message> {
-    let current = settings.appearance.scheme;
-    let blur = env.blur_offered;
-    let group = focus::new_group();
-    let cards = scheme_grid(group, current);
+/// The cards of the colour schemes.
+pub(crate) fn scheme_cards<'a>(settings: &Settings) -> Element<'a, Message> {
+    scheme_grid(focus::new_group(), settings.appearance.scheme)
+}
 
+/// The list of the installed fonts; the arrow keys step through it.
+pub(crate) fn font_picker<'a>(settings: &Settings, fonts: &'a FontList) -> Element<'a, Message> {
     let choices = fonts.choices(settings.appearance.font_family.as_deref());
     let selected = selected_font(&choices, settings.appearance.font_family.as_deref());
-    // The drop-down list needs the mouse; with the keyboard the arrow keys step through the fonts.
     let (previous, next) = font_neighbors(&choices, selected.as_ref());
     let font_list = pick_list(choices, selected, |choice: Choice<Option<String>>| {
         Message::Set(Change::FontFamily(choice.value))
@@ -1886,90 +1639,18 @@ pub fn appearance<'a>(
     .padding([dim::space_m(), dim::space_l()])
     .style(pick_style)
     .menu_style(pick_menu_style);
-    let font_list = focus::control(
+    focus::control(
         font_list,
         Spec::adjust(previous, next),
         dim::radius_button_large(),
-    );
-
-    let size = settings.appearance.font_size;
-    let shown = font_size_text(edits.font_size.as_deref(), size);
-    let invalid = parse_font_size(&shown).is_none();
-    let (down, up) = step_targets(size, 1.0, MIN_FONT_SIZE, MAX_FONT_SIZE);
-    let size_stepper = stepper(
-        value_input(
-            "font-size",
-            &shown,
-            Message::FontSizeInput,
-            VALUE_WIDTH - 20.0,
-        ),
-        Some("pt"),
-        down.map(|value| Message::Set(Change::FontSize(value))),
-        up.map(|value| Message::Set(Change::FontSize(value))),
-        invalid,
-    );
-
-    let mut font_rows: Vec<Element<'a, Message>> = vec![
-        row![font_list, size_stepper]
-            .spacing(dim::space_l())
-            .align_y(Alignment::Center)
-            .into(),
-        overlay::hint(tr("The same value as zoom (Ctrl+Plus / Ctrl+Minus).")),
-    ];
-    if invalid {
-        font_rows.push(error_hint(range_hint(
-            MIN_FONT_SIZE as u32,
-            MAX_FONT_SIZE as u32,
-            false,
-        )));
-    }
-    font_rows.push(setting(
-        tr("Ligatures").to_owned(),
-        Some(tr("Draws combinations such as => and == as one symbol when the font has them (JetBrains Mono does). The cursor and selections still work per character.").to_owned()),
-        switch(settings.appearance.ligatures, Change::Ligatures),
-    ));
-    page(vec![
-        column![heading(tr("Color scheme")), cards]
-            .spacing(dim::space_m())
-            .into(),
-        column![
-            heading(tr("Font")),
-            column(font_rows).spacing(dim::space_s())
-        ]
-        .spacing(dim::space_m())
-        .into(),
-        column(scale_rows(
-            settings.appearance.ui_scale,
-            edits.ui_scale.as_deref(),
-        ))
-        .spacing(dim::space_s())
-        .into(),
-        column(transparency_rows(settings))
-            .spacing(dim::space_s())
-            .into(),
-        advanced(Category::Appearance, appearance_changed(settings), || {
-            vec![section(
-                Some(tr("Transparency")),
-                vec![blur_row(settings, blur)],
-            )]
-        }),
-    ])
+    )
 }
 
-/// How many options of the Appearance page's "Advanced" block differ from the default.
-pub(crate) fn appearance_changed(settings: &Settings) -> usize {
-    usize::from(settings.appearance.blur)
-}
-
-/// Software rendering: the switch, what draws now, and a hint while a change waits for a
-/// restart (see `render_mode`).
-fn software_rendering_rows(settings: &Settings) -> Vec<Element<'_, Message>> {
+/// What software rendering draws now, and a hint while a change waits for a restart (see
+/// `render_mode`).
+pub(crate) fn software_rendering_notes(settings: &Settings) -> Vec<Element<'_, Message>> {
     let on = settings.appearance.software_rendering;
-    let mut rows = vec![setting(
-        tr("Software rendering").to_owned(),
-        Some(tr("Draws without the graphics card: slower, but works without a suitable graphics driver. Takes effect after a restart of Patina.").to_owned()),
-        switch(on, Change::SoftwareRendering),
-    )];
+    let mut rows = Vec::new();
     let observed = crate::render_mode::observed();
     if let Some(backend) = observed {
         rows.push(overlay::hint(match backend {
@@ -1997,61 +1678,9 @@ fn software_needs_restart(on: bool, observed: Option<crate::render_mode::Backend
     }
 }
 
-/// Blur behind the terminal: only KDE Plasma on Wayland offers it.
-fn blur_row(settings: &Settings, blur_offered: bool) -> Element<'_, Message> {
-    setting(
-        tr("Blur behind the terminal").to_owned(),
-        Some(
-            if blur_offered {
-                tr("Available on this desktop.")
-            } else {
-                tr("Not offered by this desktop (for example GNOME or X11); only KDE Plasma on Wayland offers it.")
-            }
-            .to_owned(),
-        ),
-        switch(settings.appearance.blur, Change::Blur),
-    )
-}
-
-/// Steps of the opacity stepper, in percent.
-const OPACITY_STEP: u32 = 5;
-
-/// The "Transparency" section: the opacity of the terminal area and a note while a change
-/// waits for a restart (see `theme::surface`). Blur is in the page's "Advanced" block.
-fn transparency_rows(settings: &Settings) -> Vec<Element<'_, Message>> {
-    let percent = settings.appearance.background_opacity;
-    let (down, up) = step_targets(
-        percent as f32,
-        OPACITY_STEP as f32,
-        MIN_OPACITY as f32,
-        MAX_OPACITY as f32,
-    );
-    let opacity = stepper(
-        stepper_value(percent.to_string(), VALUE_WIDTH - 20.0),
-        Some("%"),
-        down.map(|value| Message::Set(Change::Opacity(value as u32))),
-        up.map(|value| Message::Set(Change::Opacity(value as u32))),
-        false,
-    );
-    let mut rows = vec![
-        heading(tr("Transparency")),
-        setting(
-            tr("Background opacity").to_owned(),
-            Some(tr("Below 100 % the desktop shows through the terminal area; tabs, bars and menus stay opaque. Light schemes stay more readable with a higher opacity.").to_owned()),
-            opacity,
-        ),
-    ];
-    if needs_restart(settings) {
-        rows.push(overlay::hint(tr(
-            "See-through windows and blur take effect after a restart of Patina.",
-        )));
-    }
-    rows
-}
-
 /// The settings ask for see-through windows that were not created so: only a new start gives
 /// the windows their alpha channel and blur. (Back to opaque shows at once.)
-fn needs_restart(settings: &Settings) -> bool {
+pub(crate) fn needs_restart(settings: &Settings) -> bool {
     let transparent = settings.appearance.background_opacity < MAX_OPACITY;
     transparent
         && (!theme::surface::window_transparent()
@@ -2067,55 +1696,6 @@ fn blur_offered() -> bool {
             .any(|name| name.eq_ignore_ascii_case("kde"))
     });
     wayland && kde
-}
-
-/// The "Interface size" section: the stepper with its typable value, the hint, and a
-/// warning while the typed text is no valid size.
-fn scale_rows<'a>(percent: u32, typed: Option<&str>) -> Vec<Element<'a, Message>> {
-    let invalid = typed.is_some_and(|text| parse_ui_scale(text).is_none());
-    let mut rows = vec![
-        heading(tr("Interface size")),
-        row![ui_scale_stepper(percent, typed, invalid)]
-            .align_y(Alignment::Center)
-            .into(),
-        overlay::hint(tr(
-            "Scales bars, buttons and dialogs. The terminal text keeps its own size.",
-        )),
-    ];
-    if invalid {
-        rows.push(error_hint(range_hint(
-            dim::UI_SCALE_MIN,
-            dim::UI_SCALE_MAX,
-            true,
-        )));
-    }
-    rows
-}
-
-/// The "−  100 %  +" control of the interface size (steps of `UI_SCALE_STEP`); the value can
-/// also be typed (from `UI_SCALE_MIN` to `UI_SCALE_MAX`) and applies on Enter or when the field
-/// is left.
-fn ui_scale_stepper<'a>(percent: u32, typed: Option<&str>, invalid: bool) -> Element<'a, Message> {
-    let (down, up) = step_targets(
-        percent as f32,
-        dim::UI_SCALE_STEP as f32,
-        dim::UI_SCALE_MIN as f32,
-        dim::UI_SCALE_MAX as f32,
-    );
-    let shown = typed.map_or_else(|| percent.to_string(), str::to_owned);
-    stepper(
-        value_input_with_submit(
-            UI_SCALE_FIELD,
-            &shown,
-            Message::UiScaleInput,
-            Message::UiScaleSubmit,
-            VALUE_WIDTH - 20.0,
-        ),
-        Some("%"),
-        down.map(|value| Message::Set(Change::UiScale(value as u32))),
-        up.map(|value| Message::Set(Change::UiScale(value as u32))),
-        invalid,
-    )
 }
 
 pub(crate) fn pick_style(_: &iced::Theme, status: pick_list::Status) -> pick_list::Style {
@@ -2176,327 +1756,10 @@ pub(crate) fn range_hint(min: u32, max: u32, whole: bool) -> String {
 // Terminal
 // ---------------------------------------------------------------------------
 
-/// Images in the terminal: on or off, and for ssh panes (only offered while images are on).
-fn image_rows(settings: &Settings) -> Vec<Element<'_, Message>> {
-    let mut rows = vec![setting(
-        tr("Show images in the terminal (kitty graphics, Sixel)").to_owned(),
-        Some(tr("Only direct transfer; files and shared memory are refused. Limits: 4096×4096-pixel images (16 MP), 128 MiB per pane.").to_owned()),
-        switch(settings.terminal.images, Change::Images),
-    )];
-    if settings.terminal.images {
-        rows.push(setting(
-            tr("Also in ssh panes").to_owned(),
-            Some(tr("Panes of a host and panes with ssh or tsh in the foreground. Output from other machines is trusted less, so this is off unless you turn it on.").to_owned()),
-            switch(settings.terminal.images_ssh, Change::ImagesSsh),
-        ));
-    }
-    rows
-}
-
-/// "Open links with": the keys held for a click on a link, or off.
-fn link_modifier_row(settings: &Settings) -> Element<'_, Message> {
-    use crate::config::LinkModifier;
-    let options = vec![
-        (LinkModifier::Ctrl, tr("Ctrl+click").to_owned()),
-        (LinkModifier::CtrlShift, tr("Ctrl+Shift+click").to_owned()),
-        (LinkModifier::Off, tr("Off").to_owned()),
-    ];
-    setting(
-        tr("Open links with").to_owned(),
-        Some(tr("Web, mail, file and program links in the terminal. Off: a click only selects; the context menu still offers \u{201c}Open link\u{201d}.").to_owned()),
-        segmented(options, settings.terminal.link_modifier, Change::LinkModifier),
-    )
-}
-
-pub fn terminal<'a>(
-    settings: &'a Settings,
-    edits: &'a Edits,
-    hosts: &'a crate::settings_hosts::State,
-    editor: &'a crate::settings_editor::State,
-    keymap: &'a crate::keymap::Keymap,
-) -> Element<'a, Message> {
-    let shapes = vec![
-        (CursorShapeSetting::Block, tr("Block").to_owned()),
-        (CursorShapeSetting::Beam, tr("Beam").to_owned()),
-        (CursorShapeSetting::Underline, tr("Underline").to_owned()),
-    ];
-    let lines = settings.terminal.scrollback_lines;
-    let shown = scrollback_text(edits.scrollback.as_deref(), lines);
-    let invalid = parse_scrollback(&shown).is_none();
-    let (down, up) = step_targets(
-        lines as f32,
-        SCROLLBACK_STEP,
-        0.0,
-        MAX_SCROLLBACK_LINES as f32,
-    );
-    let to_message = |value: f32| Message::Set(Change::ScrollbackLines(value.round() as u32));
-    let scrollback = stepper(
-        value_input("scrollback", &shown, Message::ScrollbackInput, 72.0),
-        None,
-        down.map(to_message),
-        up.map(to_message),
-        invalid,
-    );
-    let mut history = vec![setting(tr("Scrollback lines").to_owned(), None, scrollback)];
-    if invalid {
-        history.push(error_hint(range_hint(0, MAX_SCROLLBACK_LINES, true)));
-    }
-    history.push(setting(
-        tr("Copy on select").to_owned(),
-        Some(tr("Also copy to the clipboard when text is selected (the primary selection is always set).").to_owned()),
-        switch(settings.terminal.copy_on_select, Change::CopyOnSelect),
-    ));
-    history.push(link_modifier_row(settings));
-    history.push(clipboard_history_row(settings));
-    page(vec![
-        section(
-            Some(tr("Cursor")),
-            vec![
-                setting(
-                    tr("Cursor shape").to_owned(),
-                    None,
-                    segmented(shapes, settings.terminal.cursor_shape, Change::CursorShape),
-                ),
-                setting(
-                    tr("Cursor blink").to_owned(),
-                    None,
-                    switch(settings.terminal.cursor_blink, Change::CursorBlink),
-                ),
-            ],
-        ),
-        section(Some(tr("Scrollback and selection")), history),
-        section(Some(tr("Images")), image_rows(settings)),
-        section(
-            Some(tr("Log highlighting")),
-            vec![setting(
-                tr("Highlight log output").to_owned(),
-                Some(
-                    tr("Colours IP addresses, hashes, URLs, timestamps and error words in the terminal, and entries of your IOC lists (terminal.ioc_files in config.toml) in a strong style. A click on a coloured text copies it. A profile can switch it on or off for its own panes (log_highlight).")
-                        .to_owned(),
-                ),
-                switch(settings.terminal.log_highlight, Change::LogHighlight),
-            ),
-            setting(
-                tr("Mark IOCs in the output").to_owned(),
-                Some(
-                    tr("A dotted line under the IP addresses, domains, URLs, e-mail addresses and hashes that \"Find IOCs\" takes, in the visible output of every pane. It never changes the colours of the text, so it goes together with log highlighting. A right click on a marked value copies it, also defanged.")
-                        .to_owned(),
-                ),
-                switch(settings.terminal.mark_iocs, Change::MarkIocs),
-            ),
-            setting(
-                tr("Timestamps in UTC and local time").to_owned(),
-                Some(
-                    tr("The pointer over a timestamp in the output (ISO 8601, syslog, web server logs, Unix time in seconds or milliseconds) shows it in UTC and in local time. A time without a zone is taken as local time and marked so.")
-                        .to_owned(),
-                ),
-                switch(settings.terminal.time_hover, Change::TimeHover),
-            )],
-        ),
-        section(Some(tr("Notifications")), notification_rows(settings)),
-        crate::settings_editor::section(editor, settings, keymap),
-        section(
-            Some(tr("Evidence log")),
-            crate::settings_hosts::recording_rows(hosts, settings),
-        ),
-        advanced(Category::Terminal, terminal_changed(settings), || {
-            vec![
-                section(
-                    Some(tr("Shell")),
-                    vec![
-                        setting(
-                            tr("Shell integration").to_owned(),
-                            Some(
-                                tr("Marks prompts and commands in new bash, zsh and fish panes (separators, red mark for failed commands, header with time, duration and exit code; jump with Ctrl+Shift+Up/Down, to failed commands with Shift+Alt+Up/Down). Only plain local shells are set up; applies to new panes.")
-                                    .to_owned(),
-                            ),
-                            switch(settings.shell.integration, Change::ShellIntegration),
-                        ),
-                        setting(
-                            tr("Highlight user@host in the prompt").to_owned(),
-                            Some(
-                                tr("Colours user@host in the prompt in bold (verdigris; copper for root, red on live hosts) and shows it in the pane's header row. A colour hint only: output can never trigger anything, and the confirmation before dangerous commands applies only to panes opened as live hosts. Without the shell integration (ssh, other shells) it also estimates where commands start and end; such blocks are marked as estimated.")
-                                    .to_owned(),
-                            ),
-                            switch(
-                                settings.terminal.highlight_user_host,
-                                Change::HighlightUserHost,
-                            ),
-                        ),
-                        setting(
-                            tr("Git info in the pane header").to_owned(),
-                            Some(
-                                tr("Shows branch, changed files, ahead/behind and the last commit of the folder a local pane is in. Patina only runs read-only git commands on this computer (never fetch, pull or push) and never looks at panes of hosts.")
-                                    .to_owned(),
-                            ),
-                            switch(settings.terminal.git_info, Change::GitInfo),
-                        ),
-                        setting(
-                            tr("File browser follows the pane's folder").to_owned(),
-                            Some(
-                                tr("While the file browser is open, it shows the folder of the focused pane when that changes: the folder its shell reports (OSC 7) or, for a local shell, the one the system knows. A host's folder is only shown while the file browser is connected to that pane's host; it never connects by itself.")
-                                    .to_owned(),
-                            ),
-                            switch(settings.terminal.files_follow, Change::FilesFollow),
-                        ),
-                        setting(
-                            tr("Guard CSV copies against formulas").to_owned(),
-                            Some(
-                                tr("The table view's Copy as CSV puts a ' before cells that start with =, +, -, @, a tab or a carriage return, so a spreadsheet shows them as text instead of running them as formulas. Plain numbers stay as they are.")
-                                    .to_owned(),
-                            ),
-                            switch(settings.terminal.csv_formula_guard, Change::CsvFormulaGuard),
-                        ),
-                    ],
-                ),
-                section(Some(tr("Notifications")), vec![notify_delay_row(settings)]),
-                section(
-                    Some(tr("Evidence log")),
-                    crate::settings_hosts::recording_advanced_rows(hosts, settings),
-                ),
-                section(
-                    Some(tr("Keyboard")),
-                    vec![setting(
-                        tr("Kitty keyboard protocol").to_owned(),
-                        Some(tr("Programs that ask for it (such as Neovim, Helix or fish 4) get every key with its modifiers unambiguously. Off: all programs get the classic xterm keys. Patina's shortcuts are not affected.").to_owned()),
-                        switch(settings.terminal.kitty_keyboard, Change::KittyKeyboard),
-                    )],
-                ),
-            ]
-        }),
-    ])
-}
-
-/// How many options of the Terminal page's "Advanced" block differ from the default.
-pub(crate) fn terminal_changed(settings: &Settings) -> usize {
-    usize::from(!settings.shell.integration)
-        + usize::from(!settings.terminal.highlight_user_host)
-        + usize::from(!settings.terminal.git_info)
-        + usize::from(!settings.terminal.files_follow)
-        + usize::from(!settings.terminal.csv_formula_guard)
-        + usize::from(
-            settings.notifications.finished_after_secs
-                != crate::config::DEFAULT_FINISHED_AFTER_SECS,
-        )
-        + crate::settings_hosts::recording_changed(settings)
-        + usize::from(!settings.terminal.kitty_keyboard)
-}
-
-/// The seconds a command may run before it notifies: a ladder of round values.
-const NOTIFY_STEPS: [u32; 18] = [
-    1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600, 900, 1800, 3600,
-];
-
-/// The values the "−" and "+" buttons of the notification delay lead to: the next
-/// lower and higher rung of the ladder (`None` at the ends).
-pub(crate) fn notify_steps(secs: u32) -> (Option<u32>, Option<u32>) {
-    let down = NOTIFY_STEPS
-        .iter()
-        .rev()
-        .find(|step| **step < secs)
-        .copied();
-    let up = NOTIFY_STEPS.iter().find(|step| **step > secs).copied();
-    (down, up)
-}
-
-/// How long a command must run before it notifies (in the Terminal page's "Advanced" block).
-fn notify_delay_row<'a>(settings: &Settings) -> Element<'a, Message> {
-    let secs = settings.notifications.finished_after_secs;
-    let (down, up) = notify_steps(secs);
-    let delay = stepper(
-        stepper_value(secs.to_string(), VALUE_WIDTH - 20.0),
-        Some("s"),
-        down.map(|value| Message::Set(Change::NotifyAfterSecs(value))),
-        up.map(|value| Message::Set(Change::NotifyAfterSecs(value))),
-        false,
-    );
-    setting(
-        tr("Only for commands that ran at least").to_owned(),
-        None,
-        delay,
-    )
-}
-
-/// The seconds of silence after which a coding agent counts as waiting: 0 (never) and round
-/// values within the limits.
-const AGENT_QUIET_STEPS: [u32; 15] = [
-    0, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600, 900, 1800, 3600,
-];
-
-/// The values the "−" and "+" buttons of the coding agents' silence delay lead to.
-pub(crate) fn agent_quiet_steps(secs: u32) -> (Option<u32>, Option<u32>) {
-    let down = AGENT_QUIET_STEPS
-        .iter()
-        .rev()
-        .find(|step| **step < secs)
-        .copied();
-    let up = AGENT_QUIET_STEPS.iter().find(|step| **step > secs).copied();
-    (down, up)
-}
-
-/// After how long silence alone makes a coding agent count as waiting (0: "Off").
-fn agent_quiet_row<'a>(settings: &Settings) -> Element<'a, Message> {
-    let secs = settings.notifications.agent_quiet_secs;
-    let (down, up) = agent_quiet_steps(secs);
-    let shown = if secs == 0 {
-        tr("Off").to_owned()
-    } else {
-        secs.to_string()
-    };
-    let delay = stepper(
-        stepper_value(shown, VALUE_WIDTH - 20.0),
-        (secs > 0).then_some("s"),
-        down.map(|value| Message::Set(Change::NotifyAgentQuietSecs(value))),
-        up.map(|value| Message::Set(Change::NotifyAgentQuietSecs(value))),
-        false,
-    );
-    setting(
-        tr("Also count silence as waiting after").to_owned(),
-        Some(
-            tr("A question or approval prompt at the bottom of the agent's screen is the main sign that it waits. Silence alone counts only after this time; Off: never.")
-                .to_owned(),
-        ),
-        delay,
-    )
-}
-
-fn notification_rows<'a>(settings: &'a Settings) -> Vec<Element<'a, Message>> {
-    let mut rows = vec![setting(
-        tr("Notify when long commands finish").to_owned(),
-        Some(
-            tr("Shows a short notice with the exit code and marks the tab when a command ends where you cannot see it (another tab or window, a maximised pane, the hidden dropdown); a click on the notice shows the pane. Commands are recognised by the shell integration, or by a prompt with user@host coming back.")
-                .to_owned(),
-        ),
-        switch(settings.notifications.enabled, Change::NotifyEnabled),
-    )];
-    // The desktop part only acts while the notices are on.
-    if settings.notifications.enabled {
-        rows.push(setting(
-            tr("Also as a desktop notification").to_owned(),
-            Some(
-                tr("Off by default. Sent with notify-send, also while the window is in the background: program name, exit code and duration, nothing else. Only for local panes with the shell integration.")
-                    .to_owned(),
-            ),
-            switch(settings.notifications.desktop, Change::NotifyDesktop),
-        ));
-    }
-    rows.push(setting(
-        tr("Watch coding agents").to_owned(),
-        Some(
-            tr("Marks the tab and shows a notice when a coding agent (claude, codex, aider, …) in a pane waits for your input, and after a restart offers to resume it. Your desktop notifications setting applies.")
-                .to_owned(),
-        ),
-        switch(settings.notifications.agents, Change::NotifyAgents),
-    ));
-    // Always shown, so the settings search can lead to it.
-    rows.push(agent_quiet_row(settings));
-    rows
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::GroupLayout;
+    use crate::config::{CursorShapeSetting, GroupLayout, MAX_FONT_SIZE, MIN_FONT_SIZE};
 
     #[test]
     fn a_pick_list_shows_its_entries_masked_in_presentation_mode() {
@@ -2548,22 +1811,6 @@ mod tests {
         assert!(update_check_overridden(Some("1")));
         assert!(!update_check_overridden(Some("0")));
         assert!(!update_check_overridden(None));
-    }
-
-    #[test]
-    fn number_fields_show_typed_text_only_while_it_is_meaningful() {
-        // Nothing typed: the current value.
-        assert_eq!(font_size_text(None, 14.0), "14");
-        assert_eq!(font_size_text(None, 12.5), "12.5");
-        // Invalid text stays (with the hint); valid text that matches the value stays too.
-        assert_eq!(font_size_text(Some("abc"), 14.0), "abc");
-        assert_eq!(font_size_text(Some("14.0"), 14.0), "14.0");
-        // Valid text that is no longer the value (zoomed meanwhile): the value wins.
-        assert_eq!(font_size_text(Some("20"), 14.0), "14");
-        assert_eq!(scrollback_text(None, 10_000), "10000");
-        assert_eq!(scrollback_text(Some("-"), 10_000), "-");
-        assert_eq!(scrollback_text(Some("0100"), 100), "0100");
-        assert_eq!(scrollback_text(Some("5"), 100), "100");
     }
 
     #[test]
@@ -2628,57 +1875,6 @@ mod tests {
             .map(|c| c.value),
             Some(None)
         );
-    }
-
-    #[test]
-    fn the_desktop_switch_is_shown_only_while_notices_are_on() {
-        let mut settings = Settings::default();
-        // The delay is in the page's "Advanced" block; the coding agents' switch and their
-        // silence delay are always there.
-        assert_eq!(notification_rows(&settings).len(), 4);
-        settings.notifications.enabled = false;
-        assert_eq!(notification_rows(&settings).len(), 3);
-        settings.notifications.agents = false;
-        assert_eq!(notification_rows(&settings).len(), 3);
-        let applied = Change::NotifyDesktop(true).applied_to(&Settings::default());
-        assert!(applied.notifications.desktop);
-        assert!(!Settings::default().notifications.desktop);
-    }
-
-    #[test]
-    fn notification_delay_steps_through_round_values() {
-        assert_eq!(notify_steps(10), (Some(5), Some(15)));
-        assert_eq!(notify_steps(1), (None, Some(2)));
-        assert_eq!(notify_steps(3600), (Some(1800), None));
-        // Values from the config file that are no rung: the neighbours.
-        assert_eq!(notify_steps(7), (Some(5), Some(10)));
-        assert_eq!(notify_steps(4000), (Some(3600), None));
-        assert_eq!(notify_steps(0), (None, Some(1)));
-        // Every rung is inside the allowed range.
-        assert!(NOTIFY_STEPS.windows(2).all(|pair| pair[0] < pair[1]));
-        assert_eq!(NOTIFY_STEPS[0], crate::config::MIN_FINISHED_AFTER_SECS);
-        assert_eq!(
-            NOTIFY_STEPS[NOTIFY_STEPS.len() - 1],
-            crate::config::MAX_FINISHED_AFTER_SECS
-        );
-    }
-
-    #[test]
-    fn agent_silence_steps_through_off_and_round_values() {
-        use crate::config::{DEFAULT_AGENT_QUIET_SECS, MAX_AGENT_QUIET_SECS, MIN_AGENT_QUIET_SECS};
-        assert_eq!(agent_quiet_steps(0), (None, Some(MIN_AGENT_QUIET_SECS)));
-        assert_eq!(agent_quiet_steps(MIN_AGENT_QUIET_SECS), (Some(0), Some(15)));
-        assert_eq!(
-            agent_quiet_steps(DEFAULT_AGENT_QUIET_SECS),
-            (Some(45), Some(90))
-        );
-        assert_eq!(agent_quiet_steps(MAX_AGENT_QUIET_SECS), (Some(1800), None));
-        assert_eq!(agent_quiet_steps(70), (Some(60), Some(90)));
-        assert!(AGENT_QUIET_STEPS.windows(2).all(|pair| pair[0] < pair[1]));
-        assert!(AGENT_QUIET_STEPS.contains(&DEFAULT_AGENT_QUIET_SECS));
-        assert!(AGENT_QUIET_STEPS
-            .iter()
-            .all(|step| crate::config::clamp_agent_quiet_secs(*step) == *step));
     }
 
     #[test]

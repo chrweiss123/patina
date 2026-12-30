@@ -9,10 +9,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Log highlighting", "Log-Hervorhebung"),
     ("Highlight log output", "Log-Ausgaben hervorheben"),
     (
-        "Colours IP addresses, hashes, URLs, timestamps and error words in the terminal, and entries of your IOC lists (terminal.ioc_files in config.toml) in a strong style. A click on a coloured text copies it. A profile can switch it on or off for its own panes (log_highlight).",
-        "Färbt IP-Adressen, Hashes, URLs, Zeitstempel und Fehlerwörter im Terminal ein, Einträge Ihrer IOC-Listen (terminal.ioc_files in config.toml) besonders kräftig. Ein Klick auf einen gefärbten Text kopiert ihn. Ein Profil kann es für seine eigenen Bereiche ein- oder ausschalten (log_highlight).",
-    ),
-    (
         "IOC list “{path}”: not an absolute path.",
         "IOC-Liste „{path}“: kein absoluter Pfad.",
     ),
