@@ -899,11 +899,13 @@ mod tests {
 
     // ---- Attack tests (security review C5) ----
 
+    /// Runs `f` and fails when it used more than `limit` of this thread's CPU time: the work is
+    /// measured, not the load of the machine the test runs on.
     fn within<R>(what: &str, limit: std::time::Duration, f: impl FnOnce() -> R) -> R {
-        let start = std::time::Instant::now();
+        let start = crate::cpu_time::CpuInstant::now();
         let out = f();
         let took = start.elapsed();
-        assert!(took < limit, "{what} took {took:?}");
+        assert!(took < limit, "{what} took {took:?} of CPU time");
         out
     }
 

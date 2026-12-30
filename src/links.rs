@@ -385,10 +385,18 @@ pub fn classify(url: &str) -> Result<Kind, Reject> {
     if scheme.eq_ignore_ascii_case("file") {
         return check_file(rest, crate::snippet_scope::local_hostname()).map(|()| Kind::File);
     }
-    if option_like(rest) {
+    if option_like(rest) || (scheme.eq_ignore_ascii_case("ssh") && !ssh_port_ok(rest)) {
         return Err(Reject::Host);
     }
     Ok(Kind::Other)
+}
+
+/// Whether the port of an `ssh://[user@]host[:port]` link (the part after `ssh:`) is 1 to 65535
+/// in plain digits, so a host handler never reads it as part of the host name or as an option.
+fn ssh_port_ok(rest: &str) -> bool {
+    let body = rest.strip_prefix("//").unwrap_or(rest);
+    let authority = body.split(['/', '?', '#']).next().unwrap_or(body);
+    crate::hosts::split_port(authority).is_some()
 }
 
 /// Does the part of another scheme's link after the colon start like a command-line option,
@@ -1085,11 +1093,30 @@ mod tests {
         }
         for url in [
             "ssh://user@host",
+            "ssh://user@host:2222/path",
+            "ssh://[::1]:2222",
+            "ssh://host/-x:99999",
             "ssh://host/-x",
             "x-custom:a-b",
             "ssh://a-b",
         ] {
             assert_eq!(classify(url), Ok(Kind::Other), "{url}");
+        }
+    }
+
+    #[test]
+    fn ssh_links_need_a_valid_port() {
+        for url in [
+            "ssh://host:0",
+            "ssh://host:65536",
+            "ssh://user@host:99999/x",
+            "ssh://host:",
+            "ssh://host:22x",
+            "ssh://host:-1",
+            "ssh://[::1]:x",
+            "ssh://[::1]x",
+        ] {
+            assert_eq!(classify(url), Err(Reject::Host), "{url}");
         }
     }
 

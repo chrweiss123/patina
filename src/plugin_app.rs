@@ -5716,7 +5716,7 @@ mod tests {
         let wasm = |name: &str| {
             std::fs::read(dir.join(name)).unwrap_or_else(|error| panic!("{name}: {error}"))
         };
-        let runtime = Runtime::start().unwrap();
+        let runtime = Runtime::start_for_slow_hosts().unwrap();
         // alarm-feed keeps what it has seen in its store (in memory here).
         let kv = crate::plugin::store::Store::memory("alarm-feed", crate::plugin::store::MAX_TOTAL);
         runtime
@@ -5896,7 +5896,8 @@ mod tests {
             .expect("PATINA_EXAMPLES_WASM: the folder with the built example plugins");
         let wasm = std::fs::read(dir.join("alarm_list.wasm")).expect("alarm_list.wasm");
         let manifest = include_str!("../examples/plugins/alarm-list/manifest.toml");
-        let runtime = Runtime::start().unwrap();
+        // A loaded runner may need more than the production time limit of a call (2 s).
+        let runtime = Runtime::start_for_slow_hosts().unwrap();
         let kv = crate::plugin::store::Store::memory("alarm-list", crate::plugin::store::MAX_TOTAL);
         runtime
             .load_with("alarm-list", wasm, super::LOAD_TIMEOUT, 5, Some(kv.clone()))

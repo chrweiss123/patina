@@ -40,7 +40,6 @@ use crate::check_profiles::{self, CommandOutput, Detected, Profiles, Status};
 use crate::cleantext::{one_line_max, same_name};
 use crate::connection::Launch;
 use crate::hosts::lists::HostList;
-use crate::hosts::Connect;
 use crate::i18n::tr;
 
 /// `[checks] interval_minutes`: default, smallest, largest.
@@ -242,7 +241,7 @@ pub struct Target {
 /// which ends in `-- host`; anything else is refused (a check must never put its command where
 /// ssh reads options).
 pub fn target(launch: &Launch) -> Result<Target, String> {
-    if launch.connect != Connect::Ssh {
+    if !launch.connect.is_ssh() {
         return Err(tr("Connection checks work with ssh hosts only.").to_owned());
     }
     let (program, args) = launch.command()?;
@@ -1192,6 +1191,7 @@ fn encode_char(c: char, out: &mut String) {
 
 #[cfg(test)]
 mod tests {
+    use crate::hosts::Connect;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
