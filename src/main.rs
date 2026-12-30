@@ -83,6 +83,8 @@ mod hyperlinks;
 mod i18n;
 mod icons;
 mod instance;
+mod inventory_import;
+mod inventory_store;
 mod jobs;
 mod kbd_guard;
 mod keyed_state;

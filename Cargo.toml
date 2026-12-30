@@ -108,6 +108,7 @@ chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["
 qrcode = { version = "0.14.1", default-features = false }
 # The 3.0 shell (src/shell/): the layout tree it draws, the ids it uses and the design tokens.
 patina-ids = { path = "crates/patina-ids" }
+patina-inventory = { path = "crates/patina-inventory" }
 patina-layout = { path = "crates/patina-layout" }
 patina-tokens = { path = "crates/patina-tokens" }
 # Argon2id (RFC 9106) of Patina's own vault (secrets/kdf.rs) and Argon2d/Argon2id of KeePass

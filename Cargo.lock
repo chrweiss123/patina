@@ -3464,6 +3464,7 @@ dependencies = [
  "memchr",
  "minisign-verify",
  "patina-ids",
+ "patina-inventory",
  "patina-layout",
  "patina-link",
  "patina-relay",
