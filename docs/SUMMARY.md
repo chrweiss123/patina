@@ -119,6 +119,7 @@
 - [Modules and dock points](modules.md)
 - [Customise the window](customize.md)
 - [Rights of 3.0](rights.md)
+- [Security review of 3.0](security-review-3.md)
 - [The layout tree](layout-tree.md)
 - [The shell widgets](shell-widgets.md)
 

@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use patina_ids::{PluginId, Right};
 use patina_plugin_host::{Gate, RightGate};
-use patina_rights::{Grant, Level, Request, Scope, Subject, Who};
+use patina_rights::{Decision, Grant, Level, Request, Scope, Subject, Who};
 
 use crate::rights_app::{self, Verdict};
 
@@ -34,6 +34,11 @@ pub trait Engine: Send + Sync {
     /// engine's own answer then stands.
     fn grant_session(&self, subject: &Subject, right: &str, resource: Option<&str>);
     fn revoke(&self, subject: &Subject, right: &str, resource: Option<&str>);
+    /// Whether the engine would answer `Allow` for `right` without a resource right now: nothing
+    /// is logged, asked or used up. For what is delivered to a plugin without a call of its own
+    /// (events, the data of a mark), which must stop when the user takes a right back or the
+    /// policy forbids it.
+    fn permits(&self, subject: &Subject, right: &str) -> bool;
 }
 
 /// The one engine of the app.
@@ -68,6 +73,16 @@ impl Engine for RightsApp {
                 },
             )
         });
+    }
+
+    fn permits(&self, subject: &Subject, right: &str) -> bool {
+        let request = Request {
+            subject: subject.clone(),
+            right: Right(right.to_owned()),
+            resource: None,
+            why: None,
+        };
+        rights_app::with(|engine| matches!(engine.decide(&request), Decision::Allow))
     }
 
     fn revoke(&self, subject: &Subject, right: &str, resource: Option<&str>) {
@@ -200,7 +215,19 @@ impl AppGate {
 
     /// Whether the consent covers the right (the engine is not asked).
     pub fn granted(&self, id: &PluginId, right: &str) -> bool {
-        self.consent(id).is_some_and(|c| c.covers(right))
+        let Some(consent) = self.consent(id) else {
+            return false;
+        };
+        if !consent.covers(right) {
+            return false;
+        }
+        // The consent is the user's answer at install; the engine still has the policy and the
+        // answers taken back since. A target of the network is asked with its own resource.
+        match engine_right(right) {
+            None => true,
+            Some(engine) if engine == "net.fetch" => true,
+            Some(engine) => self.engine.permits(&consent.subject(id), &engine),
+        }
     }
 
     pub fn consent(&self, id: &PluginId) -> Option<Consented> {
