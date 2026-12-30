@@ -303,6 +303,8 @@ pub struct Plugins {
     /// The kinds of events each plugin subscribed to.
     subscribed: BTreeMap<String, BTreeSet<EventKind>>,
     pub trees: BTreeMap<TreeKey, UiState>,
+    /// What the counter items of the bars show, by their channel (`plugin.<id>.<item>`).
+    pub counters: BTreeMap<String, crate::plugin::counter::Reading>,
     catalog: Catalog,
     /// Events are delivered one batch at a time, in order.
     pub events_in_flight: bool,
@@ -370,6 +372,7 @@ impl Plugins {
             bus: Bus::new(),
             subscribed: BTreeMap::new(),
             trees: BTreeMap::new(),
+            counters: BTreeMap::new(),
             catalog: Catalog::new(Locale::new("en")),
             events_in_flight: false,
             listing: false,
@@ -593,6 +596,7 @@ impl Plugins {
             Ok((l10n, declared)) => {
                 let module = ModuleId(format!("plugin.{id}"));
                 self.catalog.remove_module(&module);
+                self.counters.extend(declared.counters);
                 for (name, text) in l10n {
                     let lang = name
                         .trim_start_matches("l10n/")
@@ -631,6 +635,21 @@ impl Plugins {
         }
     }
 
+    /// A plugin published `data` on its channel `name`: when that is the channel of one of its
+    /// counters, the counter shows it. Anything else (and data that is no number) changes nothing.
+    pub fn counter_update(&mut self, plugin: &str, name: &str, data: &str) -> bool {
+        let Some(reading) = self.counters.get_mut(&format!("plugin.{plugin}.{name}")) else {
+            return false;
+        };
+        match crate::plugin::counter::parse(data, reading.color) {
+            Some(new) if new != *reading => {
+                *reading = new;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The plugin is stopped with a reason.
     pub fn fail(&mut self, id: &str, reason: String) {
         self.unload(id);
@@ -661,6 +680,9 @@ impl Plugins {
         self.bus.unsubscribe_plugin(&plugin_id);
         self.subscribed.remove(id);
         self.trees.retain(|k, _| k.plugin != id);
+        let own = format!("plugin.{id}.");
+        self.counters
+            .retain(|channel, _| !channel.starts_with(&own));
         let module = ModuleId(format!("plugin.{id}"));
         let _ = self.registry.remove(&module);
         self.catalog.remove_module(&module);

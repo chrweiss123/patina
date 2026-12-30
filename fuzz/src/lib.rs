@@ -394,6 +394,7 @@ mod layout_json;
 mod library_files;
 mod link;
 mod plugin7_files;
+mod plugin_counter;
 mod plugin_repos;
 mod plugin_stores;
 mod preview_files;
@@ -448,6 +449,7 @@ pub use preview_files::{preview_markdown, preview_structured};
 pub fn lua_script_load(data: &[u8]) {
     patina_plugin_host::lua::fuzz::script(data);
 }
+pub use plugin_counter::plugin_counter;
 pub use plugin_repos::plugin_repos;
 pub use plugin_stores::plugin_store;
 pub use readings::meter;

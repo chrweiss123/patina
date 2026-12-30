@@ -57,6 +57,22 @@ pub fn color_name(color: wit::Color) -> Option<&'static str> {
     })
 }
 
+/// The name of a WIT colour as the plugin API writes it (the colours of a counter).
+fn api_color(color: wit::Color) -> &'static str {
+    match color {
+        wit::Color::Default => "default",
+        wit::Color::Dim => "dim",
+        wit::Color::Accent => "accent",
+        wit::Color::Success => "success",
+        wit::Color::Warning => "warning",
+        wit::Color::Danger => "danger",
+        wit::Color::Info => "info",
+        wit::Color::Yellow => "yellow",
+        wit::Color::Orange => "orange",
+        wit::Color::Purple => "purple",
+    }
+}
+
 fn token(color: wit::Color) -> String {
     color_name(color).unwrap_or("text").to_owned()
 }
@@ -124,6 +140,27 @@ fn setting_kind(plugin: &str, k: &wit::SettingKind) -> Kind {
 }
 
 /// The dock contributions of what the plugin registered.
+/// The counter items of `c` with the number and colour they start at, by their channel (the
+/// global id of the item). A start that is not a number a counter shows is left out.
+pub fn counters(
+    id: &PluginId,
+    c: &wit::Contributions,
+) -> Vec<(String, crate::plugin::counter::Reading)> {
+    c.bar_items
+        .iter()
+        .filter_map(|b| match &b.content {
+            wit::ItemContent::Counter(counter) => Some((
+                global(id, &b.id),
+                crate::plugin::counter::Reading {
+                    value: counter.value,
+                    color: api_color(counter.color),
+                },
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
 pub fn contributions(id: &PluginId, c: &wit::Contributions) -> Result<Contributions, String> {
     let owner = module_of(id);
     let mut out = Contributions::default();

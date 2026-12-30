@@ -366,6 +366,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "plugin_counter"
+path = "fuzz_targets/plugin_counter.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "plugin_repos"
 path = "fuzz_targets/plugin_repos.rs"
 test = false

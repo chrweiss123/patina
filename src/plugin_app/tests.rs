@@ -1287,3 +1287,131 @@ fn the_names_in_an_event_are_masked_while_the_presentation_mode_is_on() {
         masked.data
     );
 }
+
+const METER: &str = r#"
+function init()
+  patina.docks.register{
+    bar_items = {
+      {id = "n", bar = "top-bar", title = "t", content = {counter = {label = "t", value = 2, color = "success"}}},
+      {id = "v", bar = "status-bar", title = "t", content = {view = "v"}},
+      {id = "e", bar = "status-bar", title = "t", content = {text = "t"}},
+      {id = "f", bar = "pane-footer", title = "t", applies = "pane.host == \"box\"", content = {text = "t"}},
+    },
+  }
+end
+function view(id, size) return ui.column{ ui.text("the whole view") } end
+"#;
+
+#[test]
+fn a_counter_shows_what_its_plugin_publishes_and_a_view_item_shows_the_whole_view() {
+    use crate::plugin_app::view::pill_kind;
+    use crate::theme::PillKind;
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let rights = ["dock.topbar", "dock.statusbar", "dock.pane.footer"];
+    let docks = "topbar = [\"n\"]\nstatusbar = [\"v\", \"e\"]\npane_footer = [\"f\"]";
+    let bytes = package(&manifest("meter", &rights, docks), METER);
+    install(&mut app, &data, &bytes, &rights).expect("installed");
+    start(&mut app, "meter").expect("runs");
+    app.plugin_sync_bars();
+
+    // The counter starts at what the plugin registered, with its colour.
+    let top = app.plugin_bar_items(Bar::TopBar);
+    assert_eq!(top.len(), 1);
+    assert_eq!(
+        (top[0].text.as_str(), top[0].kind),
+        ("Title 2", PillKind::Success)
+    );
+    assert_eq!(app.windows().next().unwrap().plugin_top, top);
+
+    // A number on the channel of the item moves it; a colour changes the pill; the colour stays
+    // when the next number has none.
+    let publish = |app: &mut App, name: &str, data: &str| {
+        let _ = app.plugin_request_handle(super::Request::Publish {
+            plugin: PluginId("meter".into()),
+            name: name.to_owned(),
+            data: data.to_owned(),
+        });
+    };
+    publish(&mut app, "n", "7");
+    assert_eq!(app.plugin_bar_items(Bar::TopBar)[0].text, "Title 7");
+    publish(&mut app, "n", r#"{"value": 9, "color": "danger"}"#);
+    let top = app.plugin_bar_items(Bar::TopBar);
+    assert_eq!(
+        (top[0].text.as_str(), top[0].kind),
+        ("Title 9", PillKind::Red)
+    );
+    publish(&mut app, "n", "-1");
+    let top = app.plugin_bar_items(Bar::TopBar);
+    assert_eq!(
+        (top[0].text.as_str(), top[0].kind),
+        ("Title -1", PillKind::Red)
+    );
+    // The top bar the window draws follows at once.
+    assert_eq!(app.windows().next().unwrap().plugin_top[0].text, "Title -1");
+
+    // Nothing that is no number, no unknown colour, no other name, no too long text changes it.
+    for (name, data) in [
+        ("n", "many"),
+        ("n", "1.5"),
+        ("n", r#"{"value": 3, "color": "magenta"}"#),
+        ("n", &format!("{}5", " ".repeat(300))),
+        ("other", "5"),
+        ("e", "5"),
+        ("v", "5"),
+    ] {
+        publish(&mut app, name, data);
+        assert_eq!(
+            app.plugin_bar_items(Bar::TopBar)[0].text,
+            "Title -1",
+            "{name} {data:?}"
+        );
+    }
+    // The channel of a counter belongs to its owner only: a plugin that is not the owner has no
+    // counter of this name.
+    assert!(!app.plugins.counter_update("someone", "n", "100"));
+    assert_eq!(app.plugin_bar_items(Bar::TopBar)[0].text, "Title -1");
+
+    // A view item shows the whole view, once the plugin has sent it.
+    assert!(app
+        .plugin_bar_items(Bar::StatusBar)
+        .iter()
+        .all(|i| i.tree.is_none()));
+    let key = TreeKey::item("meter", "v");
+    tree(&mut app, &key, "meter");
+    let status = app.plugin_bar_items(Bar::StatusBar);
+    let view: Vec<_> = status.iter().filter(|i| i.tree.is_some()).collect();
+    assert_eq!(view.len(), 1);
+    assert_eq!(view[0].tree.as_ref(), Some(&key));
+    assert_eq!(view[0].text, "the whole view");
+    assert_eq!(status.len(), 2);
+    // It is drawn: the status bar has the pills and the view, the view in the room of an item.
+    drop(crate::plugin_app::view::item_tree(&app.plugins.trees[&key]));
+    assert!(app.status_bar(app.windows().next().unwrap()).is_some());
+
+    // The items of a pane's footer apply to that pane's host, not to the focused one's.
+    let footer = |app: &App| {
+        app.bar_items_of(Bar::PaneFooter, Some(app.focused()))
+            .iter()
+            .filter(|i| i.owner.as_str() == "plugin.meter")
+            .count()
+    };
+    assert_eq!(footer(&app), 0);
+    app.focused_mut().host = Some("box".to_owned());
+    assert_eq!(footer(&app), 1);
+
+    // Every colour token of the plugin API has a pill of its own, none shows as plain by mistake.
+    for name in crate::plugin::counter::COLORS {
+        let kind = pill_kind(name);
+        assert_eq!(
+            kind == PillKind::Neutral,
+            matches!(name, "default" | "dim"),
+            "{name}"
+        );
+    }
+
+    // Switched off, the counter is gone and a later number finds no counter.
+    app.plugins.stop("meter");
+    assert!(app.plugins.counters.is_empty());
+    assert!(!app.plugins.counter_update("meter", "n", "1"));
+}

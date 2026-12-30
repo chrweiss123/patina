@@ -315,6 +315,9 @@ impl App {
             Request::Publish { plugin, name, data } => {
                 if let Ok(event) = BusEvent::custom(&format!("plugin.{}.{name}", plugin.0), &data) {
                     self.plugins.publish(event);
+                    if self.plugins.counter_update(&plugin.0, &name, &data) {
+                        self.plugin_sync_bars();
+                    }
                     // The rules' channel trigger names a channel `<plugin>.<name>`; the engine
                     // keeps the event only if a rule watches that channel.
                     self.rules.queue(crate::rules_app::Queued::Channel {

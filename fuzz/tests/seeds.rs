@@ -322,6 +322,11 @@ fn export_file() {
 }
 
 #[test]
+fn plugin_counter() {
+    run("plugin_counter", patina_fuzz::plugin_counter);
+}
+
+#[test]
 fn plugin_repos() {
     run("plugin_repos", patina_fuzz::plugin_repos);
 }

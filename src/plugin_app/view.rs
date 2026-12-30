@@ -8,7 +8,10 @@ use iced::{Element, Length, Task};
 use patina_docks::{Bar, BarItem, ItemContent, Owned};
 use patina_ids::PluginId;
 
-use super::{Msg, TreeKey};
+pub(crate) use super::TreeKey;
+use super::{Msg, ITEM_SIZE};
+pub(crate) use crate::plugin_ui::UiMsg;
+
 use crate::i18n::{fill, tr};
 use crate::plugin_ui::{self, ViewCtx};
 use crate::theme::{self, dim, PillKind};
@@ -37,6 +40,9 @@ pub(crate) struct MenuEntry {
     pub label: String,
 }
 
+/// The views of the plugins, by what shows them.
+pub(crate) type Trees = std::collections::BTreeMap<TreeKey, plugin_ui::UiState>;
+
 /// An item of a bar as the bar draws it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BarView {
@@ -49,17 +55,43 @@ pub(crate) struct BarView {
     pub kind: PillKind,
     /// The local id of the command a button runs.
     pub command: Option<String>,
+    /// The view of the plugin an item of the kind `view` shows whole (its tree is in
+    /// `Plugins::trees`); the bar gives it [`ITEM_SIZE`].
+    pub tree: Option<TreeKey>,
 }
 
-fn pill_kind(color: &str) -> PillKind {
+/// The pill of a colour: a token of the design (`convert::color_name`, what a badge has) or a
+/// colour name of the plugin API (what a counter has).
+pub(crate) fn pill_kind(color: &str) -> PillKind {
     match color {
         "success" => PillKind::Success,
         "yellow" => PillKind::Yellow,
-        "orange" | "red" => PillKind::Orange,
+        "orange" | "warning" => PillKind::Orange,
+        "red" | "danger" => PillKind::Red,
         "purple" => PillKind::Purple,
         "info" | "accent" => PillKind::Info,
         _ => PillKind::Neutral,
     }
+}
+
+/// The whole view of a view item, drawn into the room a bar gives it ([`item_size`]); what does
+/// not fit is cut off.
+pub(crate) fn item_tree<'a>(state: &'a plugin_ui::UiState) -> Element<'a, plugin_ui::UiMsg> {
+    let size = item_size();
+    let ctx = ViewCtx::new(size.width, size.height, unix_now());
+    container(plugin_ui::view(state, &ctx))
+        .width(size.width)
+        .height(size.height)
+        .clip(true)
+        .into()
+}
+
+/// The room a view item takes in a bar.
+pub(crate) fn item_size() -> iced::Size {
+    iced::Size::new(
+        dim::scaled(ITEM_SIZE.width as f32),
+        dim::scaled(ITEM_SIZE.height as f32),
+    )
 }
 
 /// The first text a tree shows (a bar item of a `view`).
@@ -268,6 +300,7 @@ impl App {
         }
         let id = PluginId(plugin.to_owned());
         let item = &owned.value;
+        let mut tree = None;
         let (text, kind, command) = match &item.content {
             ItemContent::Text(t) => (
                 self.plugins.text(plugin, t.as_str()),
@@ -284,15 +317,22 @@ impl App {
                 PillKind::Neutral,
                 super::convert::local(&id, command.as_str()).map(str::to_owned),
             ),
-            ItemContent::Counter { label, .. } => (
-                self.plugins.text(plugin, label.as_str()),
-                PillKind::Neutral,
-                None,
-            ),
+            ItemContent::Counter { label, channel } => {
+                let reading = self.plugins.counters.get(channel)?;
+                let label = self.plugins.text(plugin, label.as_str());
+                (
+                    format!("{label} {}", reading.value).trim().to_owned(),
+                    pill_kind(reading.color),
+                    None,
+                )
+            }
             ItemContent::View(view) => {
                 let local = super::convert::local(&id, view.as_str())?;
-                let state = self.plugins.trees.get(&TreeKey::item(plugin, local))?;
-                (first_text(state)?, PillKind::Neutral, None)
+                let key = TreeKey::item(plugin, local);
+                let state = self.plugins.trees.get(&key)?;
+                let text = first_text(state).unwrap_or_default();
+                tree = Some(key);
+                (text, PillKind::Neutral, None)
             }
         };
         let tip = format!(
@@ -307,6 +347,7 @@ impl App {
             tip: self.present_text(tip),
             kind,
             command,
+            tree,
         })
     }
 
@@ -412,7 +453,7 @@ impl App {
     /// The items in the head and the foot of a terminal pane: the plugins' items of the header
     /// above the canvas (the pane's own header items stand in the strip), the footer's below.
     pub(crate) fn with_pane_bars<'a>(
-        &self,
+        &'a self,
         win: &Win,
         pane: &crate::Pane,
         canvas: Element<'a, Message>,

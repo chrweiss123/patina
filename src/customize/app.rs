@@ -92,6 +92,7 @@ fn pill_of(id: &str, text: String, tip: String, kind: PillKind) -> BarView {
         tip,
         kind,
         command: None,
+        tree: None,
     }
 }
 
@@ -148,6 +149,19 @@ impl App {
         self.bars
             .active
             .visible_items(bar, &self.bars.stored.layout, &self.plugin_when_context())
+    }
+
+    /// The same for `pane`: `applies` sees that pane, not the focused one (a header of a pane
+    /// that is not focused follows its own host).
+    pub(crate) fn bar_items_of(&self, bar: Bar, pane: Option<&Pane>) -> Vec<&Owned<BarItem>> {
+        let Some(pane) = pane else {
+            return self.bar_items(bar);
+        };
+        self.bars.active.visible_items(
+            bar,
+            &self.bars.stored.layout,
+            &self.plugin_when_context_of(pane),
+        )
     }
 
     /// Whether the built-in item is in its bar now.
@@ -294,14 +308,14 @@ impl App {
     /// user's order. `None` when nothing is shown. Head bar and the pane header's own items are
     /// drawn by `titlebar` and `panename`.
     pub(crate) fn bar_row<'a>(
-        &self,
+        &'a self,
         bar: Bar,
         win: &Win,
         pane: Option<&Pane>,
         plugins_only: bool,
     ) -> Option<Element<'a, Message>> {
         let views: Vec<BarView> = self
-            .bar_items(bar)
+            .bar_items_of(bar, pane)
             .into_iter()
             .filter_map(|owned| {
                 if owned.owner.as_str().starts_with("plugin.") {
@@ -318,6 +332,21 @@ impl App {
         }
         Some(
             row(views.iter().map(|item| {
+                // A view item shows its whole view.
+                if let Some((key, state)) = item
+                    .tree
+                    .as_ref()
+                    .and_then(|key| Some((key, self.plugins.trees.get(key)?)))
+                {
+                    let key = key.clone();
+                    let tree = crate::plugin_app::view::item_tree(state).map(move |msg| {
+                        Message::Plugin(crate::plugin_app::Msg::Ui {
+                            key: key.clone(),
+                            msg,
+                        })
+                    });
+                    return crate::tip::tip(tree, item.tip.clone(), crate::tip::Position::Bottom);
+                }
                 let press = (!item.plugin.is_empty()).then(|| {
                     Message::Title(crate::titlebar::Event::PluginItem {
                         plugin: item.plugin.clone(),
@@ -333,7 +362,7 @@ impl App {
     }
 
     /// The status bar at the bottom of the window, `None` without items.
-    pub(crate) fn status_bar<'a>(&self, win: &Win) -> Option<Element<'a, Message>> {
+    pub(crate) fn status_bar<'a>(&'a self, win: &Win) -> Option<Element<'a, Message>> {
         let row = self.bar_row(Bar::StatusBar, win, None, false)?;
         Some(
             container(row)

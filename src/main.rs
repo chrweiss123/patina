@@ -3318,6 +3318,9 @@ impl App {
                     return self.run_plugin_command(&plugin, &command);
                 }
             }
+            Bar::PluginUi { key, msg } => {
+                return self.plugin_message(crate::plugin_app::Msg::Ui { key, msg });
+            }
             Bar::ToggleMaximize => return self.window_task(iced::window::toggle_maximize),
             Bar::CloseWindow => return self.request_close_window(),
             Bar::Resize(direction) => {
@@ -6496,6 +6499,7 @@ impl App {
                     .bar_meter(win)
                     .filter(|_| placed(titlebar::TopEntry::Meter)),
                 items: &win.plugin_top,
+                trees: &self.plugins.trees,
                 strip_offset: win.tab_scroll,
                 automatic: self
                     .automatic_pill()
