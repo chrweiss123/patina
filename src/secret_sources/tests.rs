@@ -45,13 +45,13 @@ fn kdbx_copy(dir: &Path, file: &str, name: &str) -> PathBuf {
 }
 
 /// A provider in memory: entries, values, unlocked or not; counts locks and reads.
-struct FakeProvider {
+pub(crate) struct FakeProvider {
     id: String,
     entries: Vec<ProviderEntry>,
     values: HashMap<String, Vec<u8>>,
-    unlocked: Mutex<bool>,
+    pub(crate) unlocked: Mutex<bool>,
     locks: AtomicUsize,
-    reads: AtomicUsize,
+    pub(crate) reads: AtomicUsize,
     /// Entries listed under another name than they were made with (reference → name).
     renamed: Mutex<HashMap<String, String>>,
     /// Runs on every read of a value (an attack that happens while it is read).
@@ -59,7 +59,11 @@ struct FakeProvider {
 }
 
 impl FakeProvider {
-    fn new(id: &str, entries: &[(&str, &str, &str, &str)], unlocked: bool) -> Arc<FakeProvider> {
+    pub(crate) fn new(
+        id: &str,
+        entries: &[(&str, &str, &str, &str)],
+        unlocked: bool,
+    ) -> Arc<FakeProvider> {
         Arc::new(FakeProvider {
             id: id.into(),
             entries: entries
@@ -156,7 +160,7 @@ impl Provider for FakeProvider {
 }
 
 /// Adds `provider` as a source of `kind` and runs its first look here.
-fn add_source(
+pub(crate) fn add_source(
     app: &mut App,
     kind: SourceKind,
     file: Option<KdbxFile>,
@@ -169,7 +173,7 @@ fn add_source(
 }
 
 /// What a background look (with an unlock) would bring, handed to the app.
-fn look_now(app: &mut App, provider: &dyn Provider, unlock: Option<Unlock>) {
+pub(crate) fn look_now(app: &mut App, provider: &dyn Provider, unlock: Option<Unlock>) {
     let looked = look(provider, app.secret_sources.epoch, unlock);
     let _ = app.update(Message::Secrets(crate::secrets_app::Msg::Sources(
         Done::Looked(looked),

@@ -1141,7 +1141,10 @@ every key.
   An entry that is empty, longer than 1024 bytes or contains a control character
   (such as a line break) is refused. Patina overwrites its copy after writing;
   the D-Bus library's own decryption buffers are not overwritten. In
-  presentation mode the offer shows neither host, user nor labels.
+  presentation mode the offer shows neither host, user nor labels. Entries of the
+  vault and of the password managers of the Secrets page are offered only while
+  the vault is unlocked and the manager is: a lock (or an unlock) renews the
+  offer with the next message, so an offer on screen never outlives the lock.
 - **Serial consoles, telnet and mosh.** Patina opens a serial device itself,
   only paths in `/dev/tty*`, `/dev/rfcomm*` or `/dev/serial/` named in a
   profile, with `O_NOCTTY` and close-on-exec, and claims it exclusively

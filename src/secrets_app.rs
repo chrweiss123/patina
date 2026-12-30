@@ -472,7 +472,9 @@ impl App {
                 win.secret_card = None;
             }
         }
-        self.secret_sources_sync()
+        let sources = self.secret_sources_sync();
+        let filler = self.password_vault_sync();
+        Task::batch([sources, filler])
     }
 
     /// "Secret details…" and its list.

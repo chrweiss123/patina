@@ -24,7 +24,7 @@ pub mod files;
 pub mod name;
 pub mod page;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
