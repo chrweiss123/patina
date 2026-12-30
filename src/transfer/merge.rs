@@ -9,7 +9,6 @@
 //! | Host lists & notes | lists by name, notes by host (the file wins) | the file's lists and notes |
 //! | Saved broadcast selections | by name (the file wins in place, new ones last), up to the limit | the file's selections |
 //! | Own color schemes | the file's are written (the file wins) | ... and other local ones removed |
-//! | Plugins | new or different ones go to the install review | (not offered) |
 //! | SSH tunnels | by name (the file wins in place, new ones last), up to the limit | the file's tunnels |
 //!
 //! Always kept: the settings of this device (`config::DEVICE_KEYS`) and the environment of each
@@ -20,7 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::imported::{Imported, PluginImport, ThemeImport};
+use super::imported::{Imported, ThemeImport};
 use super::{Area, Mode};
 use crate::broadcast_saved::{self, Selection};
 use crate::cleantext::same_name;
@@ -42,15 +41,6 @@ pub struct LocalTheme {
     pub name: String,
 }
 
-/// An installed plugin.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LocalPlugin {
-    pub name: String,
-    pub version: String,
-    /// See `imported::plugin_hash`.
-    pub hash: u64,
-}
-
 /// The state an import is merged into.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Current {
@@ -64,7 +54,6 @@ pub struct Current {
     /// Patina cannot use, past the first 32, a second file of a stem): an import never writes
     /// over these.
     pub blocked_themes: BTreeSet<String>,
-    pub plugins: Vec<LocalPlugin>,
     /// The VPN profiles of `vpn.toml`.
     pub vpn: Vec<crate::vpn::Profile>,
 }
@@ -87,8 +76,6 @@ pub struct Merged {
     /// The saved broadcast selections when they are imported.
     pub selections: Option<Vec<Selection>>,
     pub themes: Option<ThemeChanges>,
-    /// Plugins that are new or differ from the installed ones (each goes through the review).
-    pub plugins: Vec<PluginImport>,
     /// The VPN profiles when they are imported.
     pub vpn: Option<Vec<crate::vpn::Profile>>,
     /// Hints of the merge (translated), by area.
@@ -673,19 +660,6 @@ pub fn merge(imported: &Imported, current: &Current, choices: &BTreeMap<Area, Mo
             merged.notices.insert(Area::Themes, notices);
         }
     }
-    if let (Some(_), Some(file)) = (chosen(Area::Plugins), &imported.plugins) {
-        merged.plugins = file
-            .iter()
-            .filter(|plugin| {
-                current
-                    .plugins
-                    .iter()
-                    .find(|local| local.name == plugin.name)
-                    .is_none_or(|local| local.hash != plugin.hash)
-            })
-            .cloned()
-            .collect();
-    }
     merged
 }
 
@@ -903,7 +877,7 @@ pub(crate) mod tests {
     use crate::session_state::testing::{Layout as Tree, SplitAxis};
     use crate::session_state::{LaunchSnap, TabOptions};
     use crate::snippet_scope::Scope;
-    use crate::transfer::bundle::{Bundle, Meta, PluginEntry, FORMAT};
+    use crate::transfer::bundle::{Bundle, Meta, FORMAT};
 
     pub(crate) fn list(name: &str, hosts: &[&str], device_only: bool) -> HostList {
         HostList {
@@ -941,7 +915,7 @@ pub(crate) mod tests {
     }
 
     /// The state of this device: settings with a profile (and its environment), shortcuts, two
-    /// snippets, a shared and a device-only host list with notes, a color scheme, a plugin.
+    /// snippets, a shared and a device-only host list with notes, a color scheme.
     pub(crate) fn current() -> Current {
         let mut settings = Settings::default();
         settings.general.log_level = config::LogLevelSetting::Debug;
@@ -986,11 +960,6 @@ pub(crate) mod tests {
                 },
             ],
             blocked_themes: BTreeSet::new(),
-            plugins: vec![LocalPlugin {
-                name: "demo".into(),
-                version: "1.0.0".into(),
-                hash: 7,
-            }],
             vpn: Vec::new(),
         }
     }
@@ -1056,14 +1025,6 @@ pub(crate) mod tests {
                 ("old".into(), "name = \"Old\"\n".into()),
                 ("new".into(), "name = \"New\"\n".into()),
             ],
-            plugins: vec![PluginEntry {
-                name: "demo".into(),
-                archive: crate::plugin::fixtures::unsigned(
-                    crate::plugin::fixtures::MANIFEST,
-                    crate::plugin::fixtures::WASM,
-                ),
-                grants: None,
-            }],
         };
         Imported::from_bundle(bundle)
     }
@@ -1361,7 +1322,6 @@ pub(crate) mod tests {
             },
             texts: [(Area::Settings, config.to_owned())].into_iter().collect(),
             themes: Vec::new(),
-            plugins: Vec::new(),
         };
         let current = current();
         for mode in [Mode::Merge, Mode::Replace] {
@@ -1603,20 +1563,6 @@ pub(crate) mod tests {
         assert_eq!(themes.write.len(), 2);
         assert_eq!(themes.remove, ["gone.toml"]);
         assert!(merged.notices[&Area::Themes][0].contains("old.toml"));
-    }
-
-    #[test]
-    fn plugins_go_to_the_review_unless_they_are_the_same() {
-        let mut current = current();
-        let imported = imported();
-        let merged = merge(&imported, &current, &only(Area::Plugins, Mode::Merge));
-        assert_eq!(merged.plugins.len(), 1, "another hash");
-        current.plugins[0].hash = imported.plugins.as_ref().unwrap()[0].hash;
-        let merged = merge(&imported, &current, &only(Area::Plugins, Mode::Merge));
-        assert!(merged.plugins.is_empty(), "the same plugin");
-        current.plugins.clear();
-        let merged = merge(&imported, &current, &only(Area::Plugins, Mode::Merge));
-        assert_eq!(merged.plugins.len(), 1, "a new plugin");
     }
 
     #[test]

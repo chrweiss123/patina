@@ -10,7 +10,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Settings & shortcuts", "Einstellungen & Kürzel"),
     ("Host lists & notes", "Hostlisten & Notizen"),
     ("Own color schemes", "Eigene Farbschemata"),
-    ("Plugins and their rights", "Plugins und ihre Rechte"),
     // Reading the export file.
     (
         "This is not a Patina export file.",
@@ -42,9 +41,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "the list of areas does not match the content",
         "die Liste der Bereiche passt nicht zum Inhalt",
     ),
-    ("plugin rights without the plugin", "Plugin-Rechte ohne das Plugin"),
     ("too many color schemes", "zu viele Farbschemata"),
-    ("too many plugins", "zu viele Plugins"),
     ("a name is used twice", "ein Name kommt doppelt vor"),
     ("a name is not valid", "ein Name ist ungültig"),
     ("a header is broken", "ein Kopfeintrag ist kaputt"),
@@ -52,14 +49,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "The color scheme file {file} cannot be used and is left out.",
         "Die Farbschema-Datei {file} ist nicht brauchbar und wird ausgelassen.",
-    ),
-    (
-        "The plugin {name} cannot be imported: {error}",
-        "Das Plugin {name} kann nicht importiert werden: {error}",
-    ),
-    (
-        "The plugin's name does not match its file name.",
-        "Der Name des Plugins passt nicht zu seinem Dateinamen.",
     ),
     // Merging.
     (
@@ -140,18 +129,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "1 list marked “Only on this device” stays as it is.",
         "1 als „Nur auf diesem Gerät“ markierte Liste bleibt, wie sie ist.",
     ),
-    (
-        "Each plugin opens the install review; you decide about its rights again.",
-        "Jedes Plugin öffnet die Installationsprüfung; du entscheidest erneut über seine Rechte.",
-    ),
-    ("version {version}", "Version {version}"),
-    ("update {old} → {new}", "Update {old} → {new}"),
-    (
-        "differs from the installed one",
-        "weicht vom installierten ab",
-    ),
-    ("Signed", "Signiert"),
-    ("allowed there: {rights}", "dort erlaubt: {rights}"),
     // The settings page.
     ("Export & Import", "Export & Import"),
     ("Export", "Exportieren"),
@@ -179,16 +156,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "1 Farbschema-Datei ist nicht brauchbar und wird ausgelassen.",
     ),
     (
-        "The plugin {name} cannot be exported: {error}",
-        "Das Plugin {name} kann nicht exportiert werden: {error}",
-    ),
-    (
-        "A plugin cannot be exported: {problem}",
-        "Ein Plugin kann nicht exportiert werden: {problem}",
-    ),
-    (
-        "The export would be larger than 64 MB; leave out the plugins and try again.",
-        "Der Export wäre größer als 64 MB; lass die Plugins weg und versuche es noch einmal.",
+        "The export would be larger than 64 MB; leave out some areas and try again.",
+        "Der Export wäre größer als 64 MB; lass einige Bereiche weg und versuche es noch einmal.",
     ),
     (
         "Enter a full path (or one starting with ~/).",
@@ -273,24 +242,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The whole config.toml, with the settings of this device and the environment variables of the profiles, was saved as {path}.",
         "Die ganze config.toml, mit den Einstellungen dieses Geräts und den Umgebungsvariablen der Profile, wurde als {path} gesichert.",
     ),
-    (
-        "The plugin {name} from the import was left out: another plugin file was opened for review.",
-        "Das Plugin {name} aus dem Import wurde ausgelassen: Eine andere Plugin-Datei wurde zur Prüfung geöffnet.",
-    ),
-    // Imported plugins in the install review
-    (
-        "From the import: its rights are asked for again. Only those on by default that the other device allowed are on.",
-        "Aus dem Import: Seine Rechte werden neu abgefragt. Eingeschaltet sind nur die standardmäßig aktiven, die das andere Gerät erlaubt hat.",
-    ),
-    (
-        "More plugins from the import wait for your review: {count}",
-        "Weitere Plugins aus dem Import warten auf deine Prüfung: {count}",
-    ),
-    (
-        "Allowed on the other device: {rights}",
-        "Auf dem anderen Gerät erlaubt: {rights}",
-    ),
-    // Saved broadcast selections and plugin approvals in the export (added at the merge).
+    // Saved broadcast selections in the export (added at the merge).
     (
         "{count} saved broadcast selections do not fit and are left out.",
         "{count} gespeicherte Broadcast-Auswahlen passen nicht mehr hinein und werden ausgelassen.",
@@ -318,13 +270,5 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "There is no file for saved broadcast selections here.",
         "Hier gibt es keine Datei für gespeicherte Broadcast-Auswahlen.",
-    ),
-    (
-        "Servers approved on the other device: {names}",
-        "Auf dem anderen Gerät freigegebene Server: {names}",
-    ),
-    (
-        "Channels approved on the other device: {names}",
-        "Auf dem anderen Gerät freigegebene Kanäle: {names}",
     ),
 ];

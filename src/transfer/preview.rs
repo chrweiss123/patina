@@ -359,81 +359,6 @@ fn fill_area(preview: &mut AreaPreview, imported: &Imported, current: &Current, 
                 }
             }
         }
-        Area::Plugins => {
-            preview.notices.push(
-                tr("Each plugin opens the install review; you decide about its rights again.")
-                    .to_owned(),
-            );
-            let Some(plugins) = &imported.plugins else {
-                return;
-            };
-            for plugin in plugins {
-                let local = current
-                    .plugins
-                    .iter()
-                    .find(|local| local.name == plugin.name);
-                let mut parts = Vec::new();
-                match local {
-                    Some(local) if local.hash == plugin.hash => {
-                        preview.unchanged += 1;
-                        continue;
-                    }
-                    None => parts.push(fill(
-                        tr("version {version}"),
-                        &[("version", &plugin.version)],
-                    )),
-                    Some(local) if local.version != plugin.version => parts.push(fill(
-                        tr("update {old} → {new}"),
-                        &[("old", &local.version), ("new", &plugin.version)],
-                    )),
-                    Some(_) => parts.push(tr("differs from the installed one").to_owned()),
-                }
-                parts.push(
-                    if plugin.signed {
-                        tr("Signed")
-                    } else {
-                        tr("Unsigned")
-                    }
-                    .to_owned(),
-                );
-                if !plugin.granted.is_empty() {
-                    let rights: Vec<&str> =
-                        plugin.granted.iter().map(|right| right.label()).collect();
-                    parts.push(fill(
-                        tr("allowed there: {rights}"),
-                        &[("rights", &rights.join(", "))],
-                    ));
-                }
-                // Servers and channels do not fit into the line: a notice each.
-                for (approved, template) in [
-                    (
-                        &plugin.hosts,
-                        tr("Servers approved on the other device: {names}"),
-                    ),
-                    (
-                        &plugin.reads,
-                        tr("Channels approved on the other device: {names}"),
-                    ),
-                ] {
-                    if !approved.is_empty() {
-                        let names: Vec<&str> = approved.iter().map(String::as_str).collect();
-                        let text = fill(template, &[("names", &names.join(", "))]);
-                        preview
-                            .notices
-                            .push(format!("{}: {text}", cut(&plugin.name, MAX_LABEL)));
-                    }
-                }
-                let sensitive = plugin
-                    .granted
-                    .iter()
-                    .any(|right| right.sensitive() || *right == crate::plugin::Right::Network);
-                let kind = match local {
-                    None => ChangeKind::Added,
-                    Some(_) => ChangeKind::Changed,
-                };
-                preview.change(kind, &plugin.name, Some(parts.join(" · ")), sensitive);
-            }
-        }
     }
 }
 
@@ -825,7 +750,7 @@ mod tests {
     }
 
     #[test]
-    fn color_schemes_and_plugins() {
+    fn color_schemes() {
         let mut current = current();
         current.themes.push(crate::transfer::merge::LocalTheme {
             stem: "gone".into(),
@@ -860,25 +785,6 @@ mod tests {
             "{:?}",
             themes.notices
         );
-        let plugins = area(&previews, Area::Plugins);
-        assert_eq!(labels(plugins, ChangeKind::Changed), ["demo"]);
-        assert!(!plugins.changes[0].sensitive);
-        assert!(!plugins.notices.is_empty());
-        current.plugins.clear();
-        let previews = preview(&imported, &current, &modes(Mode::Merge));
-        assert_eq!(
-            labels(area(&previews, Area::Plugins), ChangeKind::Added),
-            ["demo"]
-        );
-        current.plugins.push(crate::transfer::merge::LocalPlugin {
-            name: "demo".into(),
-            version: "1.0.0".into(),
-            hash: imported.plugins.as_ref().unwrap()[0].hash,
-        });
-        let previews = preview(&imported, &current, &modes(Mode::Merge));
-        let plugins = area(&previews, Area::Plugins);
-        assert!(plugins.changes.is_empty());
-        assert_eq!(plugins.unchanged, 1);
     }
 
     #[test]
@@ -941,7 +847,7 @@ mod tests {
     }
 
     #[test]
-    fn saved_selections_and_plugin_approvals() {
+    fn saved_selections() {
         let previews = preview(&imported(), &current(), &modes(Mode::Merge));
         let selections = area(&previews, Area::Selections);
         assert_eq!(labels(selections, ChangeKind::Changed), ["web"]);
@@ -955,24 +861,6 @@ mod tests {
         assert_eq!(
             labels(area(&previews, Area::Selections), ChangeKind::Removed),
             ["Lab"]
-        );
-        // Servers and channels the other device approved are named; network is to be checked.
-        let mut imported = imported();
-        let plugin = &mut imported.plugins.as_mut().unwrap()[0];
-        plugin.granted.insert(crate::plugin::Right::Network);
-        plugin.hosts.insert("api.example.org".into());
-        plugin.reads.insert("other.alarms".into());
-        let previews = preview(&imported, &current(), &modes(Mode::Merge));
-        let plugins = area(&previews, Area::Plugins);
-        assert!(plugins.changes[0].sensitive);
-        let notices = plugins.notices.join("\n");
-        assert!(
-            notices.contains("demo: Servers approved on the other device: api.example.org"),
-            "{notices}"
-        );
-        assert!(
-            notices.contains("demo: Channels approved on the other device: other.alarms"),
-            "{notices}"
         );
     }
 

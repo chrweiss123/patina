@@ -5,7 +5,7 @@
 //! problem and is not offered. Host lists marked "Only on this device" are dropped here too: an
 //! export never holds them, so a file that does was made by hand.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::bundle::{Bundle, Meta};
 use super::Area;
@@ -13,7 +13,6 @@ use crate::broadcast_saved::{self, Selection};
 use crate::hosts::lists::{self, HostsFile};
 use crate::i18n::{count_text, fill, tr};
 use crate::layouts::SavedLayout;
-use crate::plugin::Right;
 use crate::snippets::Snippets;
 
 /// A color scheme file of the export.
@@ -23,25 +22,6 @@ pub struct ThemeImport {
     pub text: String,
     /// The scheme's name.
     pub name: String,
-}
-
-/// A plugin of the export, read far enough to compare and review it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PluginImport {
-    pub name: String,
-    /// The plugin archive as it was exported.
-    pub archive: Vec<u8>,
-    pub version: String,
-    pub signed: bool,
-    /// The rights the other device granted (only those the manifest asks for and this version
-    /// can grant). A suggestion: nothing is granted from it.
-    pub granted: BTreeSet<Right>,
-    /// The servers of its manifest the other device approved (a suggestion, as `granted`).
-    pub hosts: BTreeSet<String>,
-    /// The channels of other plugins the other device let it read (a suggestion, as `granted`).
-    pub reads: BTreeSet<String>,
-    /// Of the manifest and the module (see [`plugin_hash`]).
-    pub hash: u64,
 }
 
 /// The content of an export file.
@@ -56,7 +36,6 @@ pub struct Imported {
     pub hosts: Option<HostsFile>,
     pub selections: Option<Vec<Selection>>,
     pub themes: Option<Vec<ThemeImport>>,
-    pub plugins: Option<Vec<PluginImport>>,
     /// The SSH tunnels (each with its problem, if any; none starts by itself).
     pub tunnels: Option<crate::tunnels::TunnelSet>,
     /// The workspaces (an export holds no environment variables, a backup does).
@@ -67,15 +46,6 @@ pub struct Imported {
     pub notices: BTreeMap<Area, Vec<String>>,
     /// Areas of the file that cannot be imported at all, with the reason (translated).
     pub problems: BTreeMap<Area, String>,
-}
-
-/// The hash a plugin is compared by: its manifest and its module.
-pub fn plugin_hash(manifest: &str, wasm: &[u8]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    manifest.hash(&mut hasher);
-    wasm.hash(&mut hasher);
-    hasher.finish()
 }
 
 impl Imported {
@@ -95,7 +65,6 @@ impl Imported {
             hosts: None,
             selections: None,
             themes: None,
-            plugins: None,
             tunnels: None,
             workspaces: None,
             vpn: None,
@@ -124,22 +93,6 @@ impl Imported {
                 }
             }
             imported.themes = Some(themes);
-        }
-        if imported.meta.areas.contains(&Area::Plugins) {
-            let mut plugins = Vec::new();
-            for entry in bundle.plugins {
-                match read_plugin(&entry.name, entry.archive, entry.grants.as_deref()) {
-                    Ok(plugin) => plugins.push(plugin),
-                    Err(error) => imported.notice(
-                        Area::Plugins,
-                        fill(
-                            tr("The plugin {name} cannot be imported: {error}"),
-                            &[("name", &entry.name), ("error", &error)],
-                        ),
-                    ),
-                }
-            }
-            imported.plugins = Some(plugins);
         }
         imported
     }
@@ -237,37 +190,9 @@ impl Imported {
                 self.vpn = Some(parsed.profiles);
             }
             // Never one file.
-            Area::Themes | Area::Plugins => {}
+            Area::Themes => {}
         }
     }
-}
-
-/// A plugin of the export: its archive and manifest must be readable, the manifest must name the
-/// plugin as the file does, and a signature must verify (the install review would refuse it too;
-/// one that does not is never shown as "Signed").
-fn read_plugin(name: &str, archive: Vec<u8>, grants: Option<&str>) -> Result<PluginImport, String> {
-    let parsed = crate::plugin::archive::parse(&archive).map_err(|error| error.message())?;
-    let manifest =
-        crate::plugin::manifest::parse(&parsed.manifest).map_err(|error| error.message())?;
-    if manifest.name != name {
-        return Err(tr("The plugin's name does not match its file name.").to_owned());
-    }
-    if let Some(sig) = &parsed.signature {
-        crate::plugin::trust::verify(sig, parsed.manifest.as_bytes(), &parsed.wasm)?;
-    }
-    let grants = grants
-        .map(|text| crate::plugin::install::parse_grants(text, &manifest))
-        .unwrap_or_default();
-    Ok(PluginImport {
-        name: name.to_owned(),
-        hash: plugin_hash(&parsed.manifest, &parsed.wasm),
-        version: manifest.version,
-        signed: parsed.signature.is_some(),
-        granted: grants.rights,
-        hosts: grants.hosts,
-        reads: grants.reads,
-        archive,
-    })
 }
 
 #[cfg(test)]
@@ -294,7 +219,7 @@ mod tests {
             ("broken".into(), "this is no theme\n".into()),
         ];
         let imported = Imported::from_bundle(bundle);
-        assert_eq!(imported.areas().count(), 11);
+        assert_eq!(imported.areas().count(), 10);
         assert_eq!(imported.workspaces.as_ref().unwrap().list[0].name, "Lab");
         assert_eq!(
             imported.settings.as_deref(),
@@ -312,15 +237,6 @@ mod tests {
         assert_eq!(themes.len(), 1);
         assert_eq!(themes[0].name, "Good one");
         assert!(imported.notices[&Area::Themes][0].contains("broken.toml"));
-        let plugins = imported.plugins.as_ref().unwrap();
-        assert_eq!(plugins.len(), 1);
-        assert_eq!(plugins[0].name, "demo");
-        assert_eq!(plugins[0].version, "1.0.0");
-        assert!(!plugins[0].signed);
-        assert_eq!(
-            plugins[0].granted,
-            [Right::Hosts].into_iter().collect::<BTreeSet<_>>()
-        );
         let tunnels = imported.tunnels.as_ref().unwrap();
         assert_eq!(tunnels.list.len(), 1);
         assert_eq!(tunnels.list[0].name, "db");
@@ -349,48 +265,8 @@ mod tests {
         bundle
             .texts
             .insert(Area::Hosts, "[[list]]\nname = \"a\"\nhosts = [1, \n".into());
-        bundle.plugins[0].name = "other".into();
-        bundle.plugins.push(crate::transfer::bundle::PluginEntry {
-            name: "broken".into(),
-            archive: b"not an archive".to_vec(),
-            grants: None,
-        });
         let imported = Imported::from_bundle(bundle);
         assert!(imported.problems.contains_key(&Area::Hosts));
         assert!(imported.hosts.is_none());
-        assert!(imported.plugins.as_ref().unwrap().is_empty());
-        let notices = &imported.notices[&Area::Plugins];
-        assert_eq!(notices.len(), 2, "{notices:?}");
-        assert!(notices[0].contains("other") && notices[1].contains("broken"));
-    }
-
-    #[test]
-    fn a_plugin_counts_as_signed_only_when_its_signature_verifies() {
-        use crate::plugin::archive::SignatureFiles;
-        use crate::plugin::fixtures;
-        let good = read_plugin("demo", fixtures::signed(&fixtures::signature_a()), None).unwrap();
-        assert!(good.signed);
-        // The three files are there, but key A did not make signature B.
-        let mixed = SignatureFiles {
-            public_key: fixtures::PUB_A.into(),
-            ..fixtures::signature_b()
-        };
-        assert!(read_plugin("demo", fixtures::signed(&mixed), None).is_err());
-        let garbage = SignatureFiles {
-            public_key: "garbage".into(),
-            manifest_sig: "garbage".into(),
-            wasm_sig: "garbage".into(),
-        };
-        assert!(read_plugin("demo", fixtures::signed(&garbage), None).is_err());
-        let unsigned = fixtures::unsigned(fixtures::MANIFEST, fixtures::WASM);
-        assert!(!read_plugin("demo", unsigned, None).unwrap().signed);
-    }
-
-    #[test]
-    fn the_hash_follows_manifest_and_module() {
-        let a = plugin_hash("api = 1\n", b"\0asm");
-        assert_eq!(a, plugin_hash("api = 1\n", b"\0asm"));
-        assert_ne!(a, plugin_hash("api = 2\n", b"\0asm"));
-        assert_ne!(a, plugin_hash("api = 1\n", b"\0asm\x01"));
     }
 }

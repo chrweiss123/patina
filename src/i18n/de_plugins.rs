@@ -279,10 +279,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Safe mode: Patina was started with --no-plugins, no plugin runs.",
         "Abgesicherter Modus: Patina wurde mit --no-plugins gestartet, kein Plugin läuft.",
     ),
-    (
-        "Plugins cannot be installed: there is no home folder.",
-        "Plugins lassen sich nicht installieren: Es gibt keinen Home-Ordner.",
-    ),
     ("Install from file", "Aus Datei installieren"),
     (
         "/path/to/plugin.patina-plugin",

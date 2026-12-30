@@ -11,15 +11,14 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use super::bundle::{self, Bundle, BundleError, Meta, PluginEntry};
-use super::imported::{plugin_hash, Imported, PluginImport};
-use super::merge::{self, Current, LocalPlugin, LocalTheme};
+use super::bundle::{self, Bundle, BundleError, Meta};
+use super::imported::Imported;
+use super::merge::{self, Current, LocalTheme};
 use super::{Area, Mode};
 use crate::broadcast_saved::{self, Selection};
 use crate::config::Settings;
 use crate::hosts::lists::{self, HostsFile};
 use crate::i18n::{fill, tr};
-use crate::plugin::{archive, install};
 
 /// Where the areas of this device are.
 #[derive(Clone, Debug)]
@@ -32,8 +31,6 @@ pub struct Sources {
     pub selections: Option<PathBuf>,
     /// The folder of the own color schemes (`None`: none).
     pub themes: Option<PathBuf>,
-    /// Patina's data folder with the installed plugins (`None`: none).
-    pub data: Option<PathBuf>,
     /// `vpn.toml` (`None`: no VPN profiles).
     pub vpn: Option<PathBuf>,
 }
@@ -64,8 +61,8 @@ pub fn shown(path: &Path) -> String {
 
 /// Gathers the chosen areas for an export. A host list file that cannot be read stops the
 /// export (no export that silently lacks an area, or lets a host of a list marked "Only on this
-/// device" through a layout or a snippet); color scheme files and plugins that cannot be used
-/// are left out with a notice.
+/// device" through a layout or a snippet); color scheme files that cannot be used are left
+/// out with a notice.
 pub fn collect(
     areas: &BTreeSet<Area>,
     sources: &Sources,
@@ -110,7 +107,6 @@ fn gather(
         },
         texts: Default::default(),
         themes: Vec::new(),
-        plugins: Vec::new(),
     };
     let mut notices = Vec::new();
     let mut held_themes = Vec::new();
@@ -253,11 +249,6 @@ fn gather(
                         held_themes.push(theme.file);
                         bundle.themes.push((theme.stem, theme.text));
                     }
-                }
-            }
-            Area::Plugins => {
-                if let Some(dir) = &sources.data {
-                    bundle.plugins = plugins(dir, &mut notices);
                 }
             }
             Area::Tunnels => {
@@ -429,71 +420,10 @@ fn blocked_themes(dir: &Path, usable: &[LocalTheme]) -> BTreeSet<String> {
         .collect()
 }
 
-/// The installed plugins, each as the plugin archive it was installed from, with its rights.
-fn plugins(data: &Path, notices: &mut Vec<String>) -> Vec<PluginEntry> {
-    let (installed, problems) = install::list(data);
-    // A plugin folder that cannot be read is not in the file: say so here, not on the other
-    // device.
-    notices.extend(problems.iter().map(|problem| {
-        fill(
-            tr("A plugin cannot be exported: {problem}"),
-            &[("problem", problem)],
-        )
-    }));
-    let mut plugins = Vec::new();
-    for plugin in installed {
-        match repack(&plugin) {
-            Ok(archive) => plugins.push(PluginEntry {
-                name: plugin.name().to_owned(),
-                archive,
-                grants: Some(install::serialize_grants(&plugin.grants)),
-            }),
-            Err(error) => notices.push(fill(
-                tr("The plugin {name} cannot be exported: {error}"),
-                &[("name", plugin.name()), ("error", &error)],
-            )),
-        }
-    }
-    plugins
-}
-
-/// The plugin archive of an installed plugin: its files, packed again in the order of a plugin
-/// file, and checked as an install would check it.
-pub fn repack(plugin: &install::Installed) -> Result<Vec<u8>, String> {
-    let mut files = vec![
-        (archive::MANIFEST, archive::MAX_MANIFEST),
-        (archive::WASM, archive::MAX_WASM),
-    ];
-    if plugin.signed() {
-        files.extend([
-            (archive::PUBLIC_KEY, archive::MAX_SMALL),
-            (archive::MANIFEST_SIG, archive::MAX_SMALL),
-            (archive::WASM_SIG, archive::MAX_SMALL),
-        ]);
-    }
-    let mut members: Vec<(&str, Vec<u8>)> = Vec::new();
-    for (name, max) in files {
-        let bytes = crate::config::read_capped_to(&plugin.dir.join(name), max as u64)
-            .map_err(|error| format!("{name}: {error}"))?;
-        if bytes.len() > max {
-            return Err(archive::ArchiveError::TooLarge.message());
-        }
-        members.push((name, bytes));
-    }
-    let list: Vec<(&str, &[u8])> = members
-        .iter()
-        .map(|(name, bytes)| (*name, bytes.as_slice()))
-        .collect();
-    let bytes =
-        crate::ustar::write(&list).map_err(|_| archive::ArchiveError::BadHeader.message())?;
-    archive::parse(&bytes).map_err(|error| error.message())?;
-    Ok(bytes)
-}
-
 /// The export file as bytes, at most `max` of them.
 pub fn encode(bundle: &Bundle, max: u64) -> Result<Vec<u8>, String> {
     let too_large = || {
-        tr("The export would be larger than 64 MB; leave out the plugins and try again.").to_owned()
+        tr("The export would be larger than 64 MB; leave out some areas and try again.").to_owned()
     };
     match bundle::write(bundle) {
         Ok(bytes) if bytes.len() as u64 <= max => Ok(bytes),
@@ -637,7 +567,7 @@ pub struct Loaded {
     pub current: Current,
     /// The file (shown).
     pub source: String,
-    /// The file as it was opened (the source of its plugins in the install review).
+    /// The file as it was opened.
     pub path: PathBuf,
 }
 
@@ -654,39 +584,15 @@ pub struct Applied {
     pub vpn: Option<Vec<crate::vpn::Profile>>,
     /// Color scheme files were written or removed.
     pub themes: bool,
-    /// Plugins for the install review.
-    pub plugins: Vec<PluginImport>,
     /// The areas imported.
     pub areas: Vec<Area>,
-    /// The backup of what the import changed; `None` when it changed nothing a backup holds
-    /// (only plugins, which go to the install review).
+    /// The backup of what the import changed; `None` when nothing was chosen.
     pub backup: Option<PathBuf>,
     /// The full copy of `config.toml` next to it (with the settings of this device and the
     /// environment variables of the profiles), when the settings were imported.
     pub config_copy: Option<PathBuf>,
     /// What went wrong on the way, and what the saves said (translated).
     pub notices: Vec<String>,
-}
-
-/// The installed plugins as an import compares them.
-fn installed_plugins(data: &Path) -> Vec<LocalPlugin> {
-    install::list(data)
-        .0
-        .iter()
-        .filter_map(|plugin| {
-            let read = |name: &str, max: usize| {
-                crate::config::read_capped_to(&plugin.dir.join(name), max as u64).ok()
-            };
-            let manifest =
-                String::from_utf8(read(archive::MANIFEST, archive::MAX_MANIFEST)?).ok()?;
-            let wasm = read(archive::WASM, archive::MAX_WASM)?;
-            Some(LocalPlugin {
-                name: plugin.name().to_owned(),
-                version: plugin.manifest.version.clone(),
-                hash: plugin_hash(&manifest, &wasm),
-            })
-        })
-        .collect()
 }
 
 /// The state of this device an import is merged into. An area that cannot be changed here gets
@@ -733,16 +639,6 @@ pub fn current(sources: &Sources) -> (Current, BTreeMap<Area, String>) {
             (Vec::new(), BTreeSet::new())
         }
     };
-    let plugins = match &sources.data {
-        Some(data) => installed_plugins(data),
-        None => {
-            problems.insert(
-                Area::Plugins,
-                tr("Plugins cannot be installed: there is no home folder.").to_owned(),
-            );
-            Vec::new()
-        }
-    };
     let vpn = match &sources.vpn {
         Some(path) => vpn_profiles(path).unwrap_or_else(|error| {
             problems.insert(Area::Vpn, error);
@@ -763,7 +659,6 @@ pub fn current(sources: &Sources) -> (Current, BTreeMap<Area, String>) {
         selections,
         themes,
         blocked_themes,
-        plugins,
     };
     (current, problems)
 }
@@ -873,11 +768,11 @@ fn prune(dir: &Path, ending: &str, written: &Path) {
 }
 
 /// Imports the chosen areas: first a backup of what they change (into `backups`; without it
-/// nothing is changed; none when only plugins are chosen), with a full copy of `config.toml` when the settings are imported (the
-/// backup, an export file, never holds the settings of this device and the profiles'
-/// environment variables). Then the merge against the state as it is now, then the color
+/// nothing is changed; none when nothing is chosen), with a full copy of `config.toml` when the
+/// settings are imported (the backup, an export file, never holds the settings of this device
+/// and the profiles' environment variables). Then the merge against the state as it is now, then the color
 /// scheme files and the host lists are written: only over files the backup holds. The settings
-/// are returned for the application to take over; the plugins go to the install review.
+/// are returned for the application to take over.
 pub fn apply(
     imported: &Imported,
     choices: &BTreeMap<Area, Mode>,
@@ -898,13 +793,9 @@ pub fn apply(
         .filter(|(area, _)| usable(area))
         .map(|(area, mode)| (*area, *mode))
         .collect();
-    let saved: BTreeSet<Area> = choices
-        .keys()
-        .copied()
-        .filter(|area| *area != Area::Plugins)
-        .collect();
-    // Plugins only go to the install review: an import of nothing else changes nothing a backup
-    // could bring back, so it writes none (an empty one would also push a real one out).
+    let saved: BTreeSet<Area> = choices.keys().copied().collect();
+    // An import of nothing changes nothing a backup could bring back, so it writes none (an
+    // empty one would also push a real one out).
     let (backup, held_themes) = if saved.is_empty() {
         (None, Vec::new())
     } else {
@@ -983,7 +874,6 @@ pub fn apply(
         hosts,
         selections,
         themes,
-        plugins: merged.plugins,
         areas: choices.keys().copied().collect(),
         backup,
         config_copy,
@@ -1094,7 +984,6 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use crate::hosts::lists::{HostList, HostNote};
-    use crate::plugin::{fixtures, Right};
     use crate::test_dir::TempDir;
 
     fn mode(path: &Path) -> u32 {
@@ -1123,7 +1012,6 @@ mod tests {
             hosts: None,
             selections: None,
             themes: None,
-            data: None,
             vpn: None,
         }
     }
@@ -1512,7 +1400,6 @@ mod tests {
                 .iter()
                 .map(|(stem, name)| ((*stem).to_owned(), format!("name = \"{name}\"\n")))
                 .collect(),
-            plugins: Vec::new(),
         })
     }
 
@@ -1726,7 +1613,6 @@ mod tests {
             .into_iter()
             .collect(),
             themes: Vec::new(),
-            plugins: Vec::new(),
         });
         let choices = [(Area::Settings, Mode::Replace), (Area::Hosts, Mode::Merge)]
             .into_iter()
@@ -1784,7 +1670,7 @@ mod tests {
         assert_eq!(collected.bundle.meta.created, 7);
         // There are no VPN profiles here: their area is left out.
         assert_eq!(collected.bundle.meta.areas, without_vpn());
-        assert!(collected.bundle.themes.is_empty() && collected.bundle.plugins.is_empty());
+        assert!(collected.bundle.themes.is_empty());
     }
 
     #[test]
@@ -1815,60 +1701,22 @@ mod tests {
     }
 
     #[test]
-    fn plugins_are_packed_again_as_installed() {
-        let data = TempDir::missing("data");
-        let bytes = fixtures::signed(&fixtures::signature_a());
-        let review = install::inspect_bytes(&bytes, Path::new("/x.patina-plugin"), &data).unwrap();
-        install::commit(&review, &[Right::Hosts].into_iter().collect(), &data, 100).unwrap();
-        let mut sources = sources();
-        sources.data = Some(data.0.clone());
-        let collected = collect(&[Area::Plugins].into_iter().collect(), &sources, 1).unwrap();
-        let plugin = &collected.bundle.plugins[0];
-        assert_eq!(plugin.name, "demo");
-        assert_eq!(
-            archive::parse(&plugin.archive).unwrap(),
-            archive::parse(&bytes).unwrap()
-        );
-        assert!(plugin.grants.as_deref().unwrap().contains("hosts"));
-        assert!(collected.notices.is_empty(), "{:?}", collected.notices);
-        // The whole export reads back, the plugin with the rights the other device granted.
+    fn an_import_of_nothing_writes_no_backup() {
+        let sources = sources();
+        let collected = collect(&[Area::Themes].into_iter().collect(), &sources, 1).unwrap();
         let encoded = encode(&collected.bundle, bundle::MAX_EXPORT_BYTES).unwrap();
         let imported = Imported::from_bundle(bundle::read(&encoded).unwrap());
-        let plugins = imported.plugins.unwrap();
-        assert!(plugins[0].signed);
-        assert_eq!(
-            plugins[0].granted,
-            [Right::Hosts].into_iter().collect::<BTreeSet<_>>()
-        );
-    }
-
-    #[test]
-    fn an_import_of_plugins_only_writes_no_backup() {
-        let data = TempDir::missing("data");
-        let bytes = fixtures::signed(&fixtures::signature_a());
-        let review = install::inspect_bytes(&bytes, Path::new("/x.patina-plugin"), &data).unwrap();
-        install::commit(&review, &[Right::Hosts].into_iter().collect(), &data, 100).unwrap();
-        let mut sources = sources();
-        sources.data = Some(data.0.clone());
-        let plugins: BTreeSet<Area> = [Area::Plugins].into_iter().collect();
-        let collected = collect(&plugins, &sources, 1).unwrap();
-        let encoded = encode(&collected.bundle, bundle::MAX_EXPORT_BYTES).unwrap();
-        let imported = Imported::from_bundle(bundle::read(&encoded).unwrap());
-        // Another device, without the plugin, with as many backups as are kept.
-        let other = TempDir::missing("other");
-        sources.data = Some(other.0.clone());
+        // As many backups as are kept.
         let dir = TempDir::new();
         let backups = dir.0.join("backups");
         let kept: Vec<PathBuf> = (0..KEEP_BACKUPS as u64)
             .map(|n| write_backup(&backups, b"real", 1_766_400_000 + n).unwrap())
             .collect();
-        let choices = [(Area::Plugins, Mode::Merge)].into_iter().collect();
+        let choices = BTreeMap::new();
         let applied = apply(&imported, &choices, &sources, Some(&backups), 1_766_500_000).unwrap();
         assert_eq!(applied.backup, None);
         assert_eq!(applied.config_copy, None);
-        assert_eq!(applied.areas, [Area::Plugins]);
-        assert_eq!(applied.plugins.len(), 1);
-        assert_eq!(applied.plugins[0].name, "demo");
+        assert!(applied.areas.is_empty());
         // The backups there are stay, and no other file was added.
         let mut names: Vec<PathBuf> = fs::read_dir(&backups)
             .unwrap()
@@ -1877,36 +1725,9 @@ mod tests {
         names.sort();
         assert_eq!(names, kept);
         assert!(kept.iter().all(|path| fs::read(path).unwrap() == b"real"));
-        // Nor does it need the folder: it holds nothing of this device.
+        // Nor does it need the folder.
         let applied = apply(&imported, &choices, &sources, None, 1_766_500_001).unwrap();
         assert_eq!(applied.backup, None);
-        assert_eq!(applied.plugins.len(), 1);
-    }
-
-    #[test]
-    fn a_plugin_that_cannot_be_read_is_left_out_with_a_notice() {
-        let data = TempDir::missing("data");
-        let bytes = fixtures::signed(&fixtures::signature_a());
-        let review = install::inspect_bytes(&bytes, Path::new("/x.patina-plugin"), &data).unwrap();
-        install::commit(&review, &[Right::Hosts].into_iter().collect(), &data, 100).unwrap();
-        // A plugin folder without its manifest.
-        fs::create_dir(crate::plugin::plugins_dir(&data.0).join("broken")).unwrap();
-        let mut sources = sources();
-        sources.data = Some(data.0.clone());
-        let collected = collect(&[Area::Plugins].into_iter().collect(), &sources, 1).unwrap();
-        let names: Vec<&str> = collected
-            .bundle
-            .plugins
-            .iter()
-            .map(|plugin| plugin.name.as_str())
-            .collect();
-        assert_eq!(names, ["demo"]);
-        assert_eq!(collected.notices.len(), 1, "{:?}", collected.notices);
-        assert!(
-            collected.notices[0].contains("broken"),
-            "{:?}",
-            collected.notices
-        );
     }
 
     #[test]

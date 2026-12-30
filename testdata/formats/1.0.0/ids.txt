@@ -55,7 +55,6 @@ action zoom_out
 action zoom_reset
 area hosts
 area layouts
-area plugins
 area rules
 area selections
 area settings
