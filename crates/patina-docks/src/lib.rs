@@ -22,4 +22,4 @@ pub use contrib::{
 };
 pub use pattern::{MarkPattern, PatternError};
 pub use pending::{Binding, Command, Section};
-pub use validate::{limits, DockError, Problem};
+pub use validate::{limits, valid_msg, DockError, Problem};

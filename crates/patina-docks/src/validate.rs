@@ -88,7 +88,7 @@ impl fmt::Display for DockError {
 impl std::error::Error for DockError {}
 
 /// A Fluent message id, optionally with an attribute: `name` or `name.attr`.
-pub(crate) fn valid_msg(m: &MsgRef) -> bool {
+pub fn valid_msg(m: &MsgRef) -> bool {
     fn ident(s: &str) -> bool {
         s.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
             && s.bytes()
