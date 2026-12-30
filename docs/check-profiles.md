@@ -36,7 +36,7 @@ gets the `show` and `display` probes. A probe that is refused or gets no answer 
 detection (the badge says unknown). A check whose command was a probe uses the probe's
 output. The version is read from the output and compared with the versions the profile
 supports. A device no profile recognises, or a version outside the range, shows
-an ⓘ with the reason and a prepared GitHub issue "Support for <vendor> <version>". You see
+an ⓘ with the reason and a prepared GitHub issue "Support for `<vendor>` `<version>`". You see
 the issue before anything is sent; it holds no host names, addresses, serial numbers or
 command output.
 
