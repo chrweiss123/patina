@@ -29,8 +29,7 @@ use crate::settings_ui::{Category, Message};
 use crate::theme::{dim, ButtonKind};
 use crate::tunnels::allowed::{self, PolicyRefusal};
 use crate::tunnels::{
-    self, check_set, is_loopback, parse_port, Kind, Tunnel, TunnelSet, DEFAULT_BIND,
-    MAX_NAME_CHARS, MAX_TUNNELS,
+    self, check_set, parse_port, Kind, Tunnel, TunnelSet, DEFAULT_BIND, MAX_NAME_CHARS, MAX_TUNNELS,
 };
 
 /// Id of the box of a long list.

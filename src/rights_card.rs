@@ -15,7 +15,7 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use iced::widget::{column, row};
 use iced::{Element, Length, Subscription, Task};
-use patina_rights::{Level, Scope, Subject};
+use patina_rights::{Level, Scope};
 
 use crate::cleantext;
 use crate::focus::{self, Scope as FocusScope, Spec};
@@ -177,7 +177,7 @@ pub fn dialog<'a>(view: &View, anim: f32, shown: Option<usize>) -> Element<'a, M
                 ButtonKind::Secondary
             };
             buttons = buttons.push(focus::control(
-                overlay::action(scope_label(scope), kind, message.clone()),
+                overlay::action(scope_label(scope), kind, message),
                 Spec::press(message),
                 radius,
             ));
@@ -265,7 +265,7 @@ fn ticks() -> impl iced::futures::Stream<Item = Message> {
 mod tests {
     use super::*;
     use patina_ids::{PluginId, Right};
-    use patina_rights::Prompt;
+    use patina_rights::{Prompt, Subject};
 
     fn asked(subject: Subject, resource: Option<&str>, why: Option<&str>) -> Asked {
         Asked {

@@ -29,7 +29,7 @@ use crate::tmux_cm::{Command as TmuxCommand, PaneLine};
 use crate::tmux_layout::{self, ApplyError, Cell};
 use crate::tmux_link::{self, End, Link, LinkEvent, PanePort, WindowInfo};
 use crate::windows::WinKey;
-use crate::{editor_app, guard, policy, App, Message, Pane};
+use crate::{editor_app, guard, App, Message, Pane};
 
 /// Names a tmux connection while Patina runs.
 pub(crate) type LinkId = u64;
@@ -1346,7 +1346,7 @@ mod tests {
     use super::*;
     use crate::keymap::Action;
     use crate::palette_entries::Command;
-    use crate::policy::Policy;
+    use crate::policy::{self, Policy};
     use crate::test_dir::TempDir;
     use crate::test_env::key_press as press;
 

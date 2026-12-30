@@ -157,7 +157,7 @@ mod tests {
         assert_eq!(titled, ids);
         for (id, english) in TITLES {
             assert_ne!(
-                tr_in(Lang::De, *english),
+                tr_in(Lang::De, english),
                 *english,
                 "{id} has no German title"
             );

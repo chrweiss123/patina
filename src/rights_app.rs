@@ -34,8 +34,16 @@ use patina_rights::{
 use crate::i18n::tr;
 use crate::{policy, rights_store};
 
+#[allow(
+    dead_code,
+    reason = "the question flow: asked by the plugin host, walked by the tests"
+)]
 /// The most questions waiting at once.
 pub const MAX_QUEUE: usize = 32;
+#[allow(
+    dead_code,
+    reason = "the question flow: asked by the plugin host, walked by the tests"
+)]
 /// The most questions of one subject waiting at once; more are refused.
 pub const MAX_PER_SUBJECT: usize = 4;
 
@@ -46,6 +54,13 @@ pub struct Asked {
     pub prompt: Prompt,
 }
 
+// The question flow (`Verdict`, `request`, the queue) is the interface of the plugin host and
+// of the modules (see `rights_gate`). The card, the answers and the tests walk it; the first
+// caller outside comes with the host.
+#[allow(
+    dead_code,
+    reason = "the question flow: asked by the plugin host, walked by the tests"
+)]
 /// What a request comes to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -85,6 +100,10 @@ pub enum Answer {
 struct Service {
     engine: Engine,
     queue: VecDeque<Asked>,
+    #[allow(
+        dead_code,
+        reason = "the question flow: asked by the plugin host, walked by the tests"
+    )]
     next_id: u64,
     store: Option<PathBuf>,
     notices: Vec<String>,
@@ -145,6 +164,10 @@ impl Service {
     }
 
     /// The decision for `r`, logged; a question that has to go to the user is queued.
+    #[allow(
+        dead_code,
+        reason = "the question flow: asked by the plugin host, walked by the tests"
+    )]
     fn request(&mut self, r: &Request, now: u64) -> Verdict {
         match self.engine.check(r, now) {
             Decision::Allow => Verdict::Allow,
@@ -155,6 +178,10 @@ impl Service {
         }
     }
 
+    #[allow(
+        dead_code,
+        reason = "the question flow: asked by the plugin host, walked by the tests"
+    )]
     fn enqueue(&mut self, prompt: Prompt) -> Verdict {
         let same = |a: &Prompt| {
             a.subject == prompt.subject && a.right == prompt.right && a.resource == prompt.resource
@@ -348,6 +375,10 @@ pub fn may_ever(right: &str) -> bool {
 
 /// Asks for any subject, logged. `Asked` means a card waits for the user; the caller tries
 /// again after [`answer`], and treats `Asked` like a refusal until then.
+#[allow(
+    dead_code,
+    reason = "the question flow: asked by the plugin host, walked by the tests"
+)]
 pub fn request(request: &Request) -> Verdict {
     with_service(|service| service.request(request, now()))
 }
@@ -390,6 +421,10 @@ pub fn subject_gone(subject: &Subject) {
 }
 
 /// Ends the questions of a subject without touching its grants (a window closed).
+#[allow(
+    dead_code,
+    reason = "the question flow: asked by the plugin host, walked by the tests"
+)]
 pub fn cancel_questions_of(subject: &Subject) {
     with_service(|service| {
         service
@@ -399,6 +434,10 @@ pub fn cancel_questions_of(subject: &Subject) {
 }
 
 /// The start or the end of the session: `Session` and `Once` answers go, questions end.
+#[allow(
+    dead_code,
+    reason = "the question flow: asked by the plugin host, walked by the tests"
+)]
 pub fn end_session() {
     with_service(|service| {
         service.engine.end_session();
@@ -407,6 +446,10 @@ pub fn end_session() {
 }
 
 /// Tells the time (grants with an end drop out).
+#[allow(
+    dead_code,
+    reason = "the question flow: asked by the plugin host, walked by the tests"
+)]
 pub fn tick() {
     with_service(|service| service.engine.tick(now()));
 }

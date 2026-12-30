@@ -14,7 +14,7 @@
 use patina_link::{Grant, Rights, TrustLevel};
 
 use crate::i18n::tr;
-use crate::policy::{Policy, MAX_GUEST_MINUTES};
+use crate::policy::Policy;
 
 /// What the policy allows for devices, as it was when this was made.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +60,7 @@ impl DeviceRules {
         Self::of(&Policy::unrestricted())
     }
 
+    #[cfg(test)]
     pub fn strictest() -> Self {
         Self::of(&Policy::strictest())
     }

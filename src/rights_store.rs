@@ -84,6 +84,7 @@ impl Dropped {
 }
 
 /// `rights.toml` beside the config file.
+#[cfg(not(test))]
 pub fn path() -> Option<PathBuf> {
     Some(config::config_path()?.with_file_name(FILE))
 }

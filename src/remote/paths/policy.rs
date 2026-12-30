@@ -64,10 +64,12 @@ impl RemoteRules {
         Self::of(crate::policy::current())
     }
 
+    #[cfg(test)]
     pub fn unrestricted() -> Self {
         Self::of(&Policy::unrestricted())
     }
 
+    #[cfg(test)]
     pub fn strictest() -> Self {
         Self::of(&Policy::strictest())
     }

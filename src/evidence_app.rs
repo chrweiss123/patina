@@ -25,7 +25,7 @@ use crate::evidence_list::{self, ExportView, Listing, Msg};
 use crate::focus::{self, Scope};
 use crate::i18n::{self, fill, tr};
 use crate::session::PaneId;
-use crate::{blocks, clock, guard, menu, policy, recorder, snippet_scope, updater};
+use crate::{blocks, clock, guard, menu, recorder, snippet_scope, updater};
 use crate::{printable, reason_text, App, Message, Pane, RecordingInfo};
 
 /// Bytes of the clipboard's limit kept for the header and command of "Copy block as

@@ -305,11 +305,6 @@ impl Policy {
         policy
     }
 
-    /// A policy of these rules (for tests and the rights page).
-    pub fn of_rights(rights: RightsPolicy) -> Self {
-        Self::with_rights(rights)
-    }
-
     /// The rules of the engine.
     pub fn rights(&self) -> &RightsPolicy {
         &self.rights
@@ -962,13 +957,6 @@ struct Reader {
 /// A key or entry of the file as a problem shows it.
 fn shown(text: &str) -> String {
     crate::cleantext::one_line_max(text, 40)
-}
-
-/// A plugin repository address in its normal form.
-fn repo_url(text: &str) -> Option<String> {
-    repo::RepoUrl::parse(text)
-        .ok()
-        .map(|url| url.as_str().to_owned())
 }
 
 /// Reads `pattern=rest` of a rule line: the pattern before the first `=`.

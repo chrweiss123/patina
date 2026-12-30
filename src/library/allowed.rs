@@ -64,9 +64,8 @@ mod tests {
             None
         );
         assert_eq!(urls(&Policy::unrestricted()), None);
-        for strict in [Policy::strictest()] {
-            assert!(!enabled(&strict));
-            assert!(refusal(&strict, "https://git.corp.example/team.git").is_some());
-        }
+        let strict = Policy::strictest();
+        assert!(!enabled(&strict));
+        assert!(refusal(&strict, "https://git.corp.example/team.git").is_some());
     }
 }

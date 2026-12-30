@@ -15,6 +15,10 @@ use crate::rights_app::{self, Verdict};
 
 /// The app's implementation of the host's [`RightGate`].
 #[derive(Clone, Copy, Debug, Default)]
+#[allow(
+    dead_code,
+    reason = "handed to the plugin host when it asks for a gate"
+)]
 pub struct RightsApp;
 
 impl RightGate for RightsApp {

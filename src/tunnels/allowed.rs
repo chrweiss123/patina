@@ -78,6 +78,7 @@ pub fn check(policy: &Policy, kind: Kind, bind: &str) -> Result<(), PolicyRefusa
 }
 
 /// Whether the policy limits the listen addresses at all.
+#[cfg(test)]
 pub fn bind_limited(policy: &Policy) -> bool {
     !policy.allows("tunnel.listen", Some("0.0.0.0")) || !policy.allows("tunnel.listen", Some("::"))
 }

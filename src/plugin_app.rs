@@ -2845,6 +2845,10 @@ impl App {
             plugin.cancel_exchanges();
         }
         self.plugins.board().clear_plugin(name);
+        // Its questions end and the answers it was given go with it.
+        crate::rights_app::subject_gone(&patina_rights::Subject::Plugin(patina_ids::PluginId(
+            name.to_owned(),
+        )));
         // The keyring asks to unlock only if it holds one of the plugin's tokens.
         let store = self.plugins.store();
         let owner = name.to_owned();
@@ -2928,6 +2932,12 @@ impl App {
                 &[("plugin", name), ("error", &error.to_string())],
             ));
             return Task::none();
+        }
+        if !enabled {
+            // A plugin that is off asks nothing; its answers stay for when it is back on.
+            crate::rights_app::cancel_questions_of(&patina_rights::Subject::Plugin(
+                patina_ids::PluginId(name.to_owned()),
+            ));
         }
         self.reload_plugins()
     }
@@ -6767,7 +6777,6 @@ mod tests {
 
     #[test]
     fn approved_hosts_follow_the_policy() {
-        use crate::plugin::net::parse_host_entry;
         use crate::policy::{self, Policy};
         let mut app = net_app(Arc::new(Offline));
         policy::set_policy_for_test(Policy::net_only(&["other.example:443"]));
