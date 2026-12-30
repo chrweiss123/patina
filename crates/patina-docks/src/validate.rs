@@ -3,7 +3,7 @@
 
 use crate::contrib::{BarItem, Contributions, DockPoint, ItemContent};
 use crate::pattern::PatternError;
-use crate::pending::is_color_token;
+use patina_commands::Source;
 use patina_ids::{valid_id, ModuleId, MsgRef};
 use patina_when::When;
 use std::collections::HashSet;
@@ -24,6 +24,8 @@ pub mod limits {
     pub const COMMANDS: usize = 256;
     pub const BINDINGS: usize = 256;
     pub const SETTINGS_SECTIONS: usize = 16;
+    /// Settings items over all sections of one owner.
+    pub const SETTINGS_ITEMS: usize = 256;
     pub const HOVER_LINES: usize = 16;
     pub const HOVER_BUTTONS: usize = 4;
     pub const MIN_VIEW_WIDTH: f32 = 120.0;
@@ -87,6 +89,11 @@ impl fmt::Display for DockError {
 }
 impl std::error::Error for DockError {}
 
+/// A short text that tells two bindings of one owner apart: `command@chord`.
+pub(crate) fn binding_key(b: &patina_commands::Binding) -> String {
+    format!("{}@{}", b.command, b.chord)
+}
+
 /// A Fluent message id, optionally with an attribute: `name` or `name.attr`.
 pub fn valid_msg(m: &MsgRef) -> bool {
     fn ident(s: &str) -> bool {
@@ -96,6 +103,15 @@ pub fn valid_msg(m: &MsgRef) -> bool {
     }
     let s = m.as_str();
     s.len() <= 128 && s.split('.').count() <= 2 && s.split('.').all(ident)
+}
+
+/// True when `name` is a colour token (`Tokens::color_named`): plugins name tokens, never RGB.
+fn is_color_token(name: &str) -> bool {
+    static TOKENS: std::sync::OnceLock<patina_tokens::Tokens> = std::sync::OnceLock::new();
+    TOKENS
+        .get_or_init(patina_tokens::Tokens::dark)
+        .color_named(name)
+        .is_some()
 }
 
 fn valid_icon(s: &str) -> bool {
@@ -321,12 +337,25 @@ impl Contributions {
             }
             c.msg(P::Command, id, &cmd.title);
             c.when(P::Command, id, &cmd.when);
+            if cmd.right.as_ref().is_some_and(|r| !valid_id(r.as_str())) {
+                c.err(P::Command, id, Problem::BadId);
+            }
+            // the argument specs are checked again by the command registry; here only what a
+            // plugin could get wrong in the texts
+            for a in &cmd.args {
+                c.msg(P::Command, id, &a.title);
+            }
         }
         let mut seen = HashSet::new();
         for b in &self.bindings {
-            let key = b.key();
+            let key = binding_key(b);
             // a binding may only run a command of its owner
             c.global(P::Command, b.command.as_str());
+            // a module declares defaults; the user's own bindings come from the settings file and
+            // the source of a plugin's bindings is set by `apply_commands`
+            if b.source != Source::Default {
+                c.err(P::Command, &key, Problem::BadValue("source"));
+            }
             if !seen.insert(key.clone()) {
                 c.err(P::Command, &key, Problem::Duplicate);
             }
@@ -335,13 +364,28 @@ impl Contributions {
 
         c.too_many(P::Settings, self.settings.len(), limits::SETTINGS_SECTIONS);
         let mut seen = HashSet::new();
+        let mut n_items = 0;
         for s in &self.settings {
             c.global_unique(P::Settings, &s.id, &mut seen);
             if &s.owner != owner {
                 c.err(P::Settings, &s.id, Problem::NotOwned);
             }
             c.msg(P::Settings, &s.id, &s.title);
+            n_items += s.items.len();
+            for it in &s.items {
+                // an item key is global: `<owner>.<name>`
+                if !valid_id(&it.key) {
+                    c.err(P::Settings, &it.key, Problem::BadId);
+                } else if !Contributions::owns(owner, &it.key) {
+                    c.err(P::Settings, &it.key, Problem::NotOwned);
+                }
+                c.msg(P::Settings, &it.key, &it.title);
+                if let Some(h) = &it.help {
+                    c.msg(P::Settings, &it.key, h);
+                }
+            }
         }
+        c.too_many(P::Settings, n_items, limits::SETTINGS_ITEMS);
 
         if c.errors.is_empty() {
             Ok(())

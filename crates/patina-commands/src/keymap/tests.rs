@@ -31,23 +31,6 @@ fn ctx(pairs: &[(&str, &str)]) -> Context {
     c
 }
 
-/// The `when` crate may still be the stub: evaluation always true, overlap always true.
-/// Tests of context behaviour call this and return early (with a note) while it is.
-fn when_is_real() -> bool {
-    let ok = when("focus == \"a\"");
-    let eval_real = !ok.eval(&Context::default());
-    let overlap_real = !ok.may_overlap(&when("focus == \"b\""));
-    eval_real && overlap_real
-}
-macro_rules! needs_real_when {
-    () => {
-        if !when_is_real() {
-            eprintln!("patina-when is still the stub: skipped");
-            return;
-        }
-    };
-}
-
 /// All shortcuts of 2.x (src/keymap.rs, `Action::default_chord`): the 2.x action id and the
 /// default chord, as the 2.x config writes it. The 3.0 command ids are chosen by the modules;
 /// what the keymap must do is to express each of these as a `Binding`.
@@ -153,7 +136,6 @@ fn every_2x_shortcut_is_a_binding() {
 /// Shortcuts that 2.x applies only in some state (`App::shortcut_applies`) are `when` here.
 #[test]
 fn state_bound_2x_shortcuts_are_expressed_by_when() {
-    needs_real_when!();
     let mut km = defaults();
     km.bindings
         .retain(|b| b.command != cid("v2.insert_password"));
@@ -272,7 +254,6 @@ fn user_beats_plugin_beats_default_for_one_chord() {
 
 #[test]
 fn a_higher_source_shadows_only_where_its_context_applies() {
-    needs_real_when!();
     let mut km = Keymap::new();
     km.add(
         bind("ctrl+shift+q", "core.term", Source::Default).with_when(when("focus == \"terminal\"")),
@@ -423,7 +404,6 @@ fn rebind_frees_the_old_chord_and_takes_the_new_one() {
 
 #[test]
 fn a_rebind_keeps_the_arguments_of_the_binding_it_replaces() {
-    needs_real_when!();
     let mut km = Keymap::new();
     let args = Args::new()
         .with("dir", ArgValue::Text("left".into()))
@@ -602,7 +582,6 @@ fn lookup_in_ignores_commands_the_registry_cannot_run() {
 
 #[test]
 fn chord_of_prefers_a_binding_that_applies_everywhere() {
-    needs_real_when!();
     let mut km = Keymap::new();
     km.add(bind("ctrl+shift+q", "a.b", Source::Default).with_when(when("focus == \"input\"")))
         .unwrap();

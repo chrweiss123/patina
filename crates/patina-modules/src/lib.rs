@@ -8,9 +8,11 @@
 #![forbid(unsafe_code)]
 
 mod registry;
+mod rights_adapter;
 
 pub use patina_docks::{ActiveContributions, ActiveDiff, ContribKey, Contributions, DockPoint};
 pub use registry::{ModuleError, Registry, RightCheck, Switched};
+pub use rights_adapter::{dock_rights, subject_of, EngineRights};
 
 use patina_ids::{ModuleId, MsgRef};
 use serde::{Deserialize, Serialize};
