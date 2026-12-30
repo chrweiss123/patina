@@ -63,7 +63,7 @@ the window is restored. See [Modules](modules.md).
 - A file on a host is read over SFTP with the size checked first. The path is never part of a
   shell command.
 - A link in Markdown goes through the [link checks](mouse.md) and is never opened by
-  itself. A remote image is never fetched; only a PNG below the folder of the file is shown (at most 16,
+  itself. A remote image is never fetched; only a PNG below the folder of a file on this computer is shown (a file on a remote host shows no images) (at most 16,
   2 MiB each, never through a link, never from a path with `..` and never from a folder that
   is a link to somewhere else).
 - YAML is read with a small strict reader: anchors, aliases and tags are not followed, so a

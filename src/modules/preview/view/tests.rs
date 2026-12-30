@@ -320,3 +320,20 @@ fn an_image_never_comes_from_outside_the_folder_of_the_document() {
     assert!(!inside("../other/b.png"));
     assert!(!inside("img/missing.png"));
 }
+
+#[test]
+fn no_image_is_ever_read_from_a_remote_host() {
+    use crate::modules::files::browser::Shared;
+    use crate::test_dir::TempDir;
+    let root = TempDir::new();
+    std::fs::write(root.path().join("a.png"), png()).unwrap();
+    let dir = root.path().to_str().unwrap().to_owned();
+    let full = format!("{dir}/a.png");
+    // The same file is read from the local disk ...
+    assert!(image_of(&Fs::Local, &dir, &full).is_some());
+    // ... and not through a connection to a host (here the fake server, never ssh).
+    let session =
+        crate::modules::files::app::spawn("", &[], Some(root.path().to_path_buf())).unwrap();
+    let remote = Fs::Remote(Shared::new(session));
+    assert!(image_of(&remote, "/", "/a.png").is_none());
+}

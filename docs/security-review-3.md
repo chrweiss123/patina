@@ -95,16 +95,15 @@ dropped. A listing with problems does not drop anything. Test:
 cannot be interrupted, so a component made to compile for a very long time stopped every other
 plugin. Fix: the compile runs on a helper thread of its own with a wall-clock limit of 30
 seconds; past it the plugin is refused with a clear reason, and the worker is never involved.
-Only one compile runs at a time (a second one is refused until the first has ended, so a hostile
-package cannot pile up threads). Tests:
+Compiles within their limit run side by side (Patina starts all enabled plugins at once); while one that ran past the limit still runs, no new one starts, so a hostile package cannot pile up threads. The offline check (`patina --plugin-tool verify`) and the install review use the same bounded compile. Tests:
 `a_compile_that_takes_too_long_is_refused_and_never_holds_the_worker` and
-`a_compile_that_panics_frees_the_next_one`.
+`a_compile_that_panics_frees_the_next_one`, `the_offline_check_ends_by_the_same_time_limit_and_nothing_starts_while_one_is_stuck` and `plugins_that_load_at_the_same_time_are_all_compiled`.
 
 **F8, Markdown images.** The check let `../x.png` through, and a folder that is a link to
 somewhere else led out of the document's folder (only a PNG is shown, but the file is not the
 document's). Fix: a path with a `..` part is not an image path, and on the local disk the path
-must still be inside the folder of the document after every link on the way is resolved. Tests:
-`local` in the Markdown tests and `an_image_never_comes_from_outside_the_folder_of_the_document`.
+must still be inside the folder of the document after every link on the way is resolved. A document on a remote host shows no images at all, because Patina cannot see the links on the way there. Tests:
+`local` in the Markdown tests and `an_image_never_comes_from_outside_the_folder_of_the_document` and `no_image_is_ever_read_from_a_remote_host`.
 
 **F9, one-use grants.** A grant of one use that has no resource answered any resource of that
 subject and right. The app only makes such grants with the resource it asked about, so no path
@@ -160,8 +159,3 @@ needs the real names has the mode switched off. Test:
 - **The user clicks "allow".** A plugin that asks for `net.fetch` to a name and `pane.read`
   can send what it reads to that name. The policy keys `only` and `never` close that for
   organisations; for a person the card is the defence.
-- **The offline check.** `patina --plugin-tool verify` and the install review compile the
-  component on their own thread without the 30-second limit; they never run on the worker, so
-  they can make an install wait but not stop a running plugin.
-- **A folder that is a link on a remote host.** A Markdown image on a remote host is checked by
-  its name only (no `..`); the server resolves the path.

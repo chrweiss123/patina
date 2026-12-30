@@ -22,8 +22,12 @@ pub fn allowed(m: &Manifest) -> Allowed {
 /// Checks the component against the rights of `m`: size, a valid component of the world
 /// `plugin`, every import allowed.
 pub fn check(bytes: &[u8], m: &Manifest) -> Result<(), String> {
-    let engine = patina_plugin_host::engine().map_err(|e| e.to_string())?;
-    patina_plugin_host::check(&engine, bytes, &allowed(m)).map_err(|e| match e {
+    check_within(bytes, m, patina_plugin_host::limits::COMPILE_LIMIT)
+}
+
+/// [`check`] with the time the host gives a compile (a component that needs longer is refused).
+pub fn check_within(bytes: &[u8], m: &Manifest, limit: std::time::Duration) -> Result<(), String> {
+    patina_plugin_host::check_bounded(bytes.to_vec(), allowed(m), limit).map_err(|e| match e {
         LoadError::Import {
             import,
             right: Some(family),
