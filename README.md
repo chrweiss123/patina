@@ -22,7 +22,7 @@
 <table>
   <tr>
     <td width="50%"><img alt="Broadcast to four hosts through the input line: the outputs are compared and web4, which answers differently, gets a Differs pill" src="assets/screenshots/broadcast.png"></td>
-    <td width="50%"><img alt="Settings, Plugins: the installed example plugins as tiles with their state and a switch each" src="assets/screenshots/plugins.png"></td>
+    <td width="50%"><img alt="Customise mode: the items of the head bar, pane header, pane footer and status bar as chips to drag, the docks of the sidebar views, and the module switches" src="assets/screenshots/customize.png"></td>
   </tr>
 </table>
 
