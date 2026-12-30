@@ -16,7 +16,7 @@
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use super::MAX_BYTES;
+use super::{MAX_BYTES, MIN_BYTES};
 use crate::files::{self, Fs};
 use crate::i18n::tr;
 use crate::sftp::Kind;
@@ -100,9 +100,17 @@ fn on_procfs(file: &std::fs::File) -> bool {
 }
 
 /// Reads `path`: the first [`MAX_BYTES`], or with `tail` the last ones.
-pub fn load(fs: &Fs, path: &str, tail: bool, follow_links: bool) -> Result<Loaded, String> {
+/// `max` is the most bytes read (at most [`MAX_BYTES`]).
+pub fn load(
+    fs: &Fs,
+    path: &str,
+    tail: bool,
+    follow_links: bool,
+    max: usize,
+) -> Result<Loaded, String> {
     check_path(path)?;
-    let limit = MAX_BYTES as u64;
+    let max = max.clamp(MIN_BYTES, MAX_BYTES);
+    let limit = max as u64;
     match fs {
         Fs::Local => {
             let mut file = open(path, follow_links)?;
@@ -114,7 +122,7 @@ pub fn load(fs: &Fs, path: &str, tail: bool, follow_links: bool) -> Result<Loade
             // One more byte tells whether the file grew past the limit meanwhile.
             read_all(&mut file, limit + 1, &mut bytes)?;
             let more = bytes.len() as u64 > limit;
-            bytes.truncate(MAX_BYTES);
+            bytes.truncate(max);
             Ok(done(bytes, Some(size), start, more))
         }
         Fs::Remote(session) => {
@@ -189,7 +197,7 @@ mod tests {
         let file = dir.join("a.txt");
         std::fs::write(&file, "hello\n").unwrap();
         let path = file.to_str().unwrap();
-        let loaded = load(&Fs::Local, path, false, true).unwrap();
+        let loaded = load(&Fs::Local, path, false, true, MAX_BYTES).unwrap();
         assert_eq!(loaded.bytes, b"hello\n");
         assert_eq!(loaded.size, Some(6));
         assert!(!loaded.truncated);
@@ -217,7 +225,10 @@ mod tests {
             dir.join("missing").to_str().unwrap(),
             "",
         ] {
-            assert!(load(&Fs::Local, bad, false, true).is_err(), "{bad}");
+            assert!(
+                load(&Fs::Local, bad, false, true, MAX_BYTES).is_err(),
+                "{bad}"
+            );
             assert!(size_of(&Fs::Local, bad, true).is_err(), "{bad}");
         }
     }
@@ -230,12 +241,17 @@ mod tests {
         let link = dir.join("link.txt");
         symlink(&file, &link).unwrap();
         let path = link.to_str().unwrap();
-        assert_eq!(load(&Fs::Local, path, false, true).unwrap().bytes, b"x");
-        assert!(load(&Fs::Local, path, false, false).is_err());
+        assert_eq!(
+            load(&Fs::Local, path, false, true, MAX_BYTES)
+                .unwrap()
+                .bytes,
+            b"x"
+        );
+        assert!(load(&Fs::Local, path, false, false, MAX_BYTES).is_err());
         // a link to a device is refused after it was resolved
         let dev = dir.join("dev");
         symlink("/dev/zero", &dev).unwrap();
-        assert!(load(&Fs::Local, dev.to_str().unwrap(), false, true).is_err());
+        assert!(load(&Fs::Local, dev.to_str().unwrap(), false, true, MAX_BYTES).is_err());
     }
 
     #[test]
@@ -250,11 +266,11 @@ mod tests {
         }
         std::fs::write(&file, &text).unwrap();
         let path = file.to_str().unwrap();
-        let head = load(&Fs::Local, path, false, true).unwrap();
+        let head = load(&Fs::Local, path, false, true, MAX_BYTES).unwrap();
         assert_eq!(head.bytes.len(), MAX_BYTES);
         assert!(head.truncated && !head.tail);
         assert!(head.bytes.starts_with(b"line 0000000\n"));
-        let tail = load(&Fs::Local, path, true, true).unwrap();
+        let tail = load(&Fs::Local, path, true, true, MAX_BYTES).unwrap();
         assert!(tail.truncated && tail.tail);
         assert!(tail.bytes.starts_with(b"line "), "starts at a line");
         assert!(tail
@@ -276,17 +292,17 @@ mod tests {
         }
         std::fs::write(dir.join("big.log"), &big).unwrap();
         let fs = remote(dir.path());
-        let loaded = load(&fs, "/a.txt", false, true).unwrap();
+        let loaded = load(&fs, "/a.txt", false, true, MAX_BYTES).unwrap();
         assert_eq!(loaded.bytes, b"remote text\n");
         assert_eq!(loaded.size, Some(12));
-        assert!(load(&fs, "/sub", false, true).is_err());
-        assert!(load(&fs, "/missing", false, true).is_err());
+        assert!(load(&fs, "/sub", false, true, MAX_BYTES).is_err());
+        assert!(load(&fs, "/missing", false, true, MAX_BYTES).is_err());
         // a path with shell characters is only a name
-        assert!(load(&fs, "/a.txt; echo hi", false, true).is_err());
-        let head = load(&fs, "/big.log", false, true).unwrap();
+        assert!(load(&fs, "/a.txt; echo hi", false, true, MAX_BYTES).is_err());
+        let head = load(&fs, "/big.log", false, true, MAX_BYTES).unwrap();
         assert_eq!(head.bytes.len(), MAX_BYTES);
         assert!(head.truncated);
-        let tail = load(&fs, "/big.log", true, true).unwrap();
+        let tail = load(&fs, "/big.log", true, true, MAX_BYTES).unwrap();
         assert!(tail.tail && tail.bytes.starts_with(b"row "));
         assert!(tail
             .bytes
@@ -296,7 +312,7 @@ mod tests {
     #[test]
     fn unusable_paths_are_refused_before_anything_is_opened() {
         for bad in ["", "a\0b", &"x".repeat(5000)] {
-            assert!(load(&Fs::Local, bad, false, true).is_err());
+            assert!(load(&Fs::Local, bad, false, true, MAX_BYTES).is_err());
         }
     }
 }

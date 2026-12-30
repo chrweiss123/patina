@@ -89,6 +89,7 @@ mod de_plugins;
 mod de_policy;
 mod de_polish;
 mod de_present;
+mod de_preview;
 mod de_profiles;
 mod de_recording;
 mod de_relay_share;
@@ -129,7 +130,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 118] = [
+const TABLES: [&[(&str, &str)]; 119] = [
     de_layout::ENTRIES,
     de_forms::ENTRIES,
     de_store::ENTRIES,
@@ -217,6 +218,7 @@ const TABLES: [&[(&str, &str)]; 118] = [
     de_jobs::ENTRIES,
     de_coding_agents::ENTRIES,
     de_present::ENTRIES,
+    de_preview::ENTRIES,
     de_workspaces::ENTRIES,
     de_git::ENTRIES,
     de_follow::ENTRIES,

@@ -24,6 +24,7 @@ pub mod markdown;
 pub mod source;
 pub mod text;
 pub mod tree;
+pub mod view;
 pub mod yaml;
 
 use crate::graphics::decode::{self, Rgba};
@@ -32,6 +33,8 @@ use tree::{ParseError, Value};
 
 /// The most of a file that is read (the start; a log: the end).
 pub const MAX_BYTES: usize = 8 << 20;
+/// The smallest limit a setting may ask for.
+pub const MIN_BYTES: usize = 64 << 10;
 /// Hex dump: the first bytes of a binary file.
 pub const HEX_BYTES: usize = 4096;
 /// Markdown is drawn from its first lines only (every block is a widget).

@@ -69,20 +69,19 @@ pub fn parse(text: &str, delimiter: char) -> Table {
     let mut quoted = false;
     let mut was_quoted = false;
     let mut chars = text.chars().peekable();
-    let mut push_cell =
-        |row: &mut Vec<String>, cell: &mut String, len: &mut usize, cut: &mut bool| {
-            if *len > MAX_CELL {
-                cell.push('…');
-                *cut = true;
-            }
-            if row.len() < MAX_COLS {
-                row.push(std::mem::take(cell));
-            } else {
-                cell.clear();
-                *cut = true;
-            }
-            *len = 0;
-        };
+    let push_cell = |row: &mut Vec<String>, cell: &mut String, len: &mut usize, cut: &mut bool| {
+        if *len > MAX_CELL {
+            cell.push('…');
+            *cut = true;
+        }
+        if row.len() < MAX_COLS {
+            row.push(std::mem::take(cell));
+        } else {
+            cell.clear();
+            *cut = true;
+        }
+        *len = 0;
+    };
     while let Some(c) = chars.next() {
         if quoted {
             match c {
