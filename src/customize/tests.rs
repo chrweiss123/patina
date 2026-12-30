@@ -311,8 +311,10 @@ fn items_of_a_module_that_is_off_leave_the_bars_and_the_list_and_come_back_in_pl
     let on = Rig::new();
     assert!(on.state.layout.top.contains(&r("broadcast", "button")));
     // The user's order, saved while the module was on.
-    let mut stored = Stored::default();
-    stored.layout = on.state.layout.clone();
+    let mut stored = Stored {
+        layout: on.state.layout.clone(),
+        ..Stored::default()
+    };
     stored.layout.top.swap(0, 5);
     let off = active(&["broadcast"]);
     let drawn = resolved(&stored, &off);

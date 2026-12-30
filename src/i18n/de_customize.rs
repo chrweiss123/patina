@@ -22,7 +22,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Hier ist nichts: ein Element hineinziehen",
     ),
     ("Tabs", "Tabs"),
-    ("Patina", "Patina"),
     ("Add to {bar}", "In „{bar}“ einfügen"),
     ("Move left", "Nach links"),
     ("Move right", "Nach rechts"),

@@ -15,12 +15,15 @@ use iced::advanced::{mouse, renderer, Clipboard, Shell, Widget};
 use iced::{Element, Event, Length, Rectangle, Size};
 use patina_docks::Bar;
 
+/// What the bar tells about the drag: where it hovers, or nothing.
+pub type Hover<'a, M> = Rc<dyn Fn(Option<(Bar, usize)>) -> M + 'a>;
+
 pub struct DropBar<'a, M> {
     content: Element<'a, M>,
     bar: Bar,
     active: bool,
     marker: Option<usize>,
-    on_hover: Rc<dyn Fn(Option<(Bar, usize)>) -> M + 'a>,
+    on_hover: Hover<'a, M>,
 }
 
 pub fn drop_bar<'a, M: 'a>(
@@ -28,7 +31,7 @@ pub fn drop_bar<'a, M: 'a>(
     bar: Bar,
     active: bool,
     marker: Option<usize>,
-    on_hover: Rc<dyn Fn(Option<(Bar, usize)>) -> M + 'a>,
+    on_hover: Hover<'a, M>,
 ) -> DropBar<'a, M> {
     DropBar {
         content: content.into(),

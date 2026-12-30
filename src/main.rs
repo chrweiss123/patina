@@ -5201,7 +5201,7 @@ impl App {
             return self.modal_key(modal, key, modifiers, text, false);
         }
         // Customise mode takes every key: nothing reaches a shell.
-        if let Some(task) = self.customize_key(&key, modifiers) {
+        if let Some(task) = self.customize_key(key, modifiers) {
             return task;
         }
         // The bars have the keyboard focus (Ctrl+Shift+N): Tab moves, Enter presses, Escape leaves.
@@ -13267,8 +13267,8 @@ mod tests {
                     ai: false,
                     ai_levels: false,
                 },
-                // The clipboard module's entry and the core's customise entry.
-                module_entries: 2,
+                // The clipboard module's entry.
+                module_entries: 1,
                 ..menu::State::at(position)
             })
         );
@@ -14639,9 +14639,9 @@ mod tests {
         let mut app = app_with_config(&dir);
         ctrl(&mut app, "+", false);
         assert_eq!(app.metrics.font_size, 15.0, "the zoom still works");
-        // One from loading (the path is unusable), one each for host-info.toml and modules.toml
-        // beside it, one from saving.
-        assert_eq!(app.notices.len(), 4);
+        // One from loading (the path is unusable), one each for host-info.toml, modules.toml and
+        // bars.toml beside it, one from saving.
+        assert_eq!(app.notices.len(), 5);
         let _ = app.update(Message::NoticesDismiss);
         assert!(app.notices.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
@@ -19602,13 +19602,13 @@ mod tests {
         let id = app.focused().id;
         let _ = app.update(Message::View(
             id,
-            ViewEvent::Resized(Size::new(800.0, 760.0)),
+            ViewEvent::Resized(Size::new(800.0, 700.0)),
         ));
-        app.w.window_height = 820.0;
+        app.w.window_height = 760.0;
         app.focused()
             .origin
             .set(Some(iced::Point::new(100.0, 50.0)));
-        blocks::tests::feed_session(&app.focused().session, &"line\r\n".repeat(80));
+        blocks::tests::feed_session(&app.focused().session, &"line\r\n".repeat(40));
         let (row, _) = app
             .focused()
             .session

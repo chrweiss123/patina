@@ -6,8 +6,8 @@ footer** (below it) and the **status bar** (at the bottom of the window). Every 
 a module (or to Patina itself), and you choose which items stand in which bar and in which
 order.
 
-Open customise mode with the command **Customise the window** (command palette, or the context
-menu of a pane). **Esc** or **Done** leaves it.
+Open customise mode with the command **Customise the window**
+(command palette). **Esc** or **Done** leaves it.
 
 ## What you see
 
