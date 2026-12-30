@@ -105,11 +105,6 @@ mod de_runbooks;
 mod de_runtime;
 mod de_schemes;
 mod de_search;
-mod de_secret_access;
-mod de_secret_providers;
-mod de_secret_sources;
-mod de_secrets_ui;
-mod de_secrets_vault;
 mod de_security_key;
 mod de_sessions;
 mod de_settings;
@@ -255,11 +250,11 @@ const TABLES: [&[(&str, &str)]; 128] = [
     de_panels::ENTRIES,
     de_misc::ENTRIES,
     de_modules::ENTRIES,
-    de_secrets_ui::ENTRIES,
-    de_secrets_vault::ENTRIES,
-    de_secret_access::ENTRIES,
-    de_secret_providers::ENTRIES,
-    de_secret_sources::ENTRIES,
+    crate::modules::secrets::de_secrets_ui::ENTRIES,
+    crate::modules::secrets::de_secrets_vault::ENTRIES,
+    crate::modules::secrets::de_secret_access::ENTRIES,
+    crate::modules::secrets::de_secret_providers::ENTRIES,
+    crate::modules::secrets::de_secret_sources::ENTRIES,
     crate::modules::checks::de_checks::ENTRIES,
     crate::modules::checks::de_check_profiles::ENTRIES,
     de_timeline::ENTRIES,

@@ -17,9 +17,9 @@ use crate::focus::{self, Spec};
 use crate::i18n::{count_text, fill, tr};
 use crate::overlay;
 use crate::present_view::text;
-use crate::secrets::Approval;
+use crate::modules::secrets::vault::Approval;
 use crate::settings_pages::{button_of, confirm_row, error_hint, muted, section, segmented_of};
-use crate::settings_secrets::{approval_label, Typed};
+use crate::modules::secrets::settings::{approval_label, Typed};
 use crate::settings_ui::Message;
 use crate::theme::{dim, ButtonKind};
 
@@ -344,12 +344,12 @@ impl State {
 }
 
 fn send(msg: Msg) -> Option<Message> {
-    Some(Message::Secrets(crate::settings_secrets::Msg::Sources(msg)))
+    Some(Message::Secrets(crate::modules::secrets::settings::Msg::Sources(msg)))
 }
 
 fn input(field: Field) -> impl Fn(String) -> Message {
     move |text| {
-        Message::Secrets(crate::settings_secrets::Msg::Sources(Msg::Input(
+        Message::Secrets(crate::modules::secrets::settings::Msg::Sources(Msg::Input(
             field,
             Typed::new(text),
         )))
@@ -377,7 +377,7 @@ fn field<'a>(
         .width(Length::Fixed(dim::scaled(320.0)))
         .style(overlay::input_style(dim::radius_button_large()));
     if let Some(submit) = submit {
-        widget = widget.on_submit(Message::Secrets(crate::settings_secrets::Msg::Sources(
+        widget = widget.on_submit(Message::Secrets(crate::modules::secrets::settings::Msg::Sources(
             submit,
         )));
     }
@@ -474,9 +474,9 @@ fn source_block<'a>(
                 tr("Remove “{name}” from the list? The file itself stays."),
                 &[("name", &source.title)],
             ),
-            Message::Secrets(crate::settings_secrets::Msg::Sources(Msg::CancelRemove)),
+            Message::Secrets(crate::modules::secrets::settings::Msg::Sources(Msg::CancelRemove)),
             tr("Remove"),
-            Message::Secrets(crate::settings_secrets::Msg::Sources(Msg::Remove)),
+            Message::Secrets(crate::modules::secrets::settings::Msg::Sources(Msg::Remove)),
         ));
     }
     if source.status == Status::LoggedOut {
@@ -656,7 +656,7 @@ pub fn scripts_section(state: &State) -> Element<'_, Message> {
         line(
             tr("Level for every script"),
             segmented_of(levels(), state.shown.level, |level| {
-                Message::Secrets(crate::settings_secrets::Msg::Sources(Msg::Level(level)))
+                Message::Secrets(crate::modules::secrets::settings::Msg::Sources(Msg::Level(level)))
             }),
         ),
         muted(
@@ -683,9 +683,9 @@ pub fn scripts_section(state: &State) -> Element<'_, Message> {
     if state.confirm_clear {
         rows.push(confirm_row(
             tr("Clear the access log?"),
-            Message::Secrets(crate::settings_secrets::Msg::Sources(Msg::CancelClear)),
+            Message::Secrets(crate::modules::secrets::settings::Msg::Sources(Msg::CancelClear)),
             tr("Clear log"),
-            Message::Secrets(crate::settings_secrets::Msg::Sources(Msg::ClearLog)),
+            Message::Secrets(crate::modules::secrets::settings::Msg::Sources(Msg::ClearLog)),
         ));
     }
     if state.shown.log.is_empty() {

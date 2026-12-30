@@ -17,8 +17,8 @@ use super::{
 };
 use crate::i18n::{fill, tr};
 use crate::password::{self, Choice, Target};
-use crate::secret_access::log::{Decision, Record};
-use crate::secret_providers::{Listing, ProviderError, ProviderState};
+use crate::modules::secrets::access::log::{Decision, Record};
+use crate::modules::secrets::providers::{Listing, ProviderError, ProviderState};
 use crate::{updater, App, Message};
 
 /// The ids of the filler's choices from a password manager start so (then the script name).
@@ -61,7 +61,7 @@ pub enum Done {
 }
 
 fn done(done: Done) -> Message {
-    Message::Secrets(crate::secrets_app::Msg::Sources(done))
+    Message::Secrets(crate::modules::secrets::app::Msg::Sources(done))
 }
 
 /// Unlocks the provider if asked, then looks at it (blocks: on a background thread).
@@ -105,7 +105,7 @@ fn look_task(provider: Arc<dyn Provider>, epoch: u64, unlock: Option<Unlock>) ->
 /// The filler's value of `entry` (blocks: on a background thread), checked like a keyring's.
 pub(super) fn fill_job(
     provider: &dyn Provider,
-    entry: &crate::secret_providers::EntryRef,
+    entry: &crate::modules::secrets::providers::EntryRef,
 ) -> Result<crate::password_app::SecretBox, String> {
     let secret = provider.value(entry).map_err(|error| error.message())?;
     crate::password_app::checked_secret(password::Secret::new(secret.expose().to_vec()))
@@ -117,7 +117,7 @@ pub(super) fn fill_named(
     provider: &dyn Provider,
     place: (SourceKind, &str),
     name: &SecretRef,
-    entry: &crate::secret_providers::EntryRef,
+    entry: &crate::modules::secrets::providers::EntryRef,
 ) -> Result<crate::password_app::SecretBox, String> {
     super::check_named(provider, place, name, entry).map_err(|error| error.message())?;
     fill_job(provider, entry)
@@ -252,7 +252,7 @@ impl App {
         {
             self.secret_sources.log_read = Some(Instant::now());
             tasks.push(Task::perform(
-                updater::blocking(|| crate::secret_access::log::recent(super::page::LOG_ROWS)),
+                updater::blocking(|| crate::modules::secrets::access::log::recent(super::page::LOG_ROWS)),
                 |result| done(Done::Log(result.unwrap_or_default())),
             ));
         }
@@ -277,7 +277,7 @@ impl App {
                     SourceKind::Keyring,
                     None,
                     Arc::new(
-                        crate::secret_providers::secret_service::SecretServiceProvider::new(
+                        crate::modules::secrets::providers::secret_service::SecretServiceProvider::new(
                             crate::keyring::Keyring::session(),
                         ),
                     ),
@@ -288,7 +288,7 @@ impl App {
             sources.bw_looked = true;
             tasks.push(Task::perform(
                 updater::blocking(|| {
-                    crate::secret_providers::bitwarden::BitwardenProvider::find()
+                    crate::modules::secrets::providers::bitwarden::BitwardenProvider::find()
                         .program()
                         .map(PathBuf::from)
                 }),
@@ -318,7 +318,7 @@ impl App {
                 .iter()
                 .any(|source| source.file.as_ref() == Some(&file));
             if !known {
-                let provider = Arc::new(crate::secret_providers::kdbx::KdbxProvider::new(
+                let provider = Arc::new(crate::modules::secrets::providers::kdbx::KdbxProvider::new(
                     file.path.clone(),
                 ));
                 let at = sources
@@ -345,7 +345,7 @@ impl App {
                         SourceKind::Bitwarden,
                         None,
                         Arc::new(
-                            crate::secret_providers::bitwarden::BitwardenProvider::with_program(
+                            crate::modules::secrets::providers::bitwarden::BitwardenProvider::with_program(
                                 Some(program),
                             ),
                         ),
@@ -559,8 +559,8 @@ impl App {
                 self.secret_sources.log_read = Some(Instant::now());
                 Task::perform(
                     updater::blocking(|| {
-                        crate::secret_access::log::clear();
-                        crate::secret_access::log::recent(super::page::LOG_ROWS)
+                        crate::modules::secrets::access::log::clear();
+                        crate::modules::secrets::access::log::recent(super::page::LOG_ROWS)
                     }),
                     |result| done(Done::Log(result.unwrap_or_default())),
                 )

@@ -1319,18 +1319,18 @@ fn without_vault_values(record: &mut Record, before_more: bool) {
     let cut = |text: &String| before_more || text.len() + 512 >= MAX_LINE;
     match record {
         Record::Command { text, .. } | Record::Note { text, .. } => {
-            crate::secrets::mask::redact_in_place(text);
+            crate::modules::secrets::vault::mask::redact_in_place(text);
         }
         Record::Output { text, .. } => {
             let before = cut(text);
-            crate::secrets::mask::redact_piece_in_place(text, false, before);
+            crate::modules::secrets::vault::mask::redact_piece_in_place(text, false, before);
         }
         Record::More { text, .. } => {
             let before = cut(text);
-            crate::secrets::mask::redact_piece_in_place(text, true, before);
+            crate::modules::secrets::vault::mask::redact_piece_in_place(text, true, before);
         }
         Record::Context { value, .. } => {
-            crate::secrets::mask::redact_in_place(value);
+            crate::modules::secrets::vault::mask::redact_in_place(value);
         }
         Record::End { .. } => {}
     }
@@ -2220,7 +2220,7 @@ mod tests {
 
     #[test]
     fn values_of_the_unlocked_vault_are_replaced_before_records_are_written() {
-        crate::secrets::mask::tests::publish_values(&["Pl4ntain-77", "ab"]);
+        crate::modules::secrets::vault::mask::tests::publish_values(&["Pl4ntain-77", "ab"]);
         let mut records = vec![
             Record::Command {
                 at: 1,
@@ -2239,7 +2239,7 @@ mod tests {
         let mut out = Vec::new();
         let mut text = String::new();
         write_records(&mut out, &mut records, &mut text).unwrap();
-        crate::secrets::mask::publish(None);
+        crate::modules::secrets::vault::mask::publish(None);
         let written = String::from_utf8(out).unwrap();
         assert!(!written.contains("Pl4ntain"), "{written}");
         assert_eq!(
@@ -2254,7 +2254,7 @@ mod tests {
 
     #[test]
     fn a_value_cut_by_a_long_line_is_hidden_in_both_records() {
-        crate::secrets::mask::tests::publish_values(&["Pl4ntain-77"]);
+        crate::modules::secrets::vault::mask::tests::publish_values(&["Pl4ntain-77"]);
         let value = "Pl4ntain-77";
         for at in 1..value.len() {
             let mut records = vec![
@@ -2287,7 +2287,7 @@ mod tests {
         let mut out = Vec::new();
         write_records(&mut out, &mut records, &mut String::new()).unwrap();
         assert!(!String::from_utf8(out).unwrap().contains("Pl4n"));
-        crate::secrets::mask::publish(None);
+        crate::modules::secrets::vault::mask::publish(None);
     }
 
     #[test]

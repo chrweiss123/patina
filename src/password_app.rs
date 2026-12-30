@@ -359,7 +359,7 @@ impl App {
             self.secrets
                 .lock_count()
                 .load(std::sync::atomic::Ordering::SeqCst),
-            self.secrets.vault().map_or(0, crate::secrets::Vault::len),
+            self.secrets.vault().map_or(0, crate::modules::secrets::vault::Vault::len),
             open.0,
             open.1,
         )
@@ -492,7 +492,7 @@ impl App {
             self.password_fetched(serial, send, result);
             return Task::none();
         }
-        if id.starts_with(crate::secret_sources::app::FILLER_ID) {
+        if id.starts_with(crate::modules::secrets::sources::app::FILLER_ID) {
             if let Some(offer) = &mut self.passwords.offer {
                 offer.phase = Phase::Busy;
             }
@@ -515,7 +515,7 @@ impl App {
     /// The value of the vault entry `name`, checked like a keyring's secret; the vault must
     /// still be unlocked.
     fn password_from_vault(&mut self, name: &str) -> Result<SecretBox, String> {
-        let key = crate::secrets::SecretName::new(name).map_err(|err| err.to_string())?;
+        let key = crate::modules::secrets::vault::SecretName::new(name).map_err(|err| err.to_string())?;
         self.secrets.touch();
         let value = self
             .secrets
@@ -576,7 +576,7 @@ impl App {
             return;
         }
         // Whatever the manager gave is masked from now on (a program that echoes it after all).
-        crate::secrets::mask::learn(&[crate::secrets::SecretValue::new(secret.expose())]);
+        crate::modules::secrets::vault::mask::learn(&[crate::modules::secrets::vault::SecretValue::new(secret.expose())]);
         let pane = self.focused_mut();
         let mut written = pane.session.write_secret(secret.expose());
         drop(secret);
@@ -988,7 +988,7 @@ mod tests {
 
     #[test]
     fn vault_entries_come_first_only_while_the_vault_is_unlocked() {
-        use crate::secrets::{Approval, NewEntry, SecondFactor, SecretName, SecretValue, Vault};
+        use crate::modules::secrets::vault::{Approval, NewEntry, SecondFactor, SecretName, SecretValue, Vault};
         let dir = crate::test_dir::TempDir::sub("password-vault");
         let (mut app, store) = app_with_entry(&dir);
         let host = hostname().expect("a host name");
@@ -999,7 +999,7 @@ mod tests {
             SecondFactor::None,
         )
         .unwrap();
-        app.secrets = crate::secrets::Secrets::new(Some(path));
+        app.secrets = crate::modules::secrets::vault::Secrets::new(Some(path));
         app.secrets.opened(vault);
         let entry = |used_in: Vec<String>| NewEntry {
             value: SecretValue::new(b"Vault-Pa55-q"),
@@ -1040,12 +1040,12 @@ mod tests {
         assert_eq!(offered.len(), 1);
         assert_eq!(offered[0].label, "This machine (test)");
         // A vault locked after the offer types nothing.
-        let mut unlocked = crate::secrets::Secrets::new(Some(dir.join("vault")));
+        let mut unlocked = crate::modules::secrets::vault::Secrets::new(Some(dir.join("vault")));
         unlocked.opened(
             Vault::unlock(
                 &dir.join("vault"),
                 &SecretValue::new(b"correct horse battery"),
-                &crate::secrets::NoFido,
+                &crate::modules::secrets::vault::NoFido,
             )
             .unwrap(),
         );
@@ -1070,7 +1070,7 @@ mod tests {
 
     /// The vault of the tests with one entry for this machine, unlocked in `app`.
     fn open_vault_with_entry(app: &mut App, dir: &Path) {
-        use crate::secrets::{Approval, NewEntry, SecondFactor, SecretName, SecretValue, Vault};
+        use crate::modules::secrets::vault::{Approval, NewEntry, SecondFactor, SecretName, SecretValue, Vault};
         let path = dir.join("vault");
         let vault = Vault::create(
             &path,
@@ -1078,7 +1078,7 @@ mod tests {
             SecondFactor::None,
         )
         .unwrap();
-        app.secrets = crate::secrets::Secrets::new(Some(path));
+        app.secrets = crate::modules::secrets::vault::Secrets::new(Some(path));
         app.secrets.opened(vault);
         let host = hostname().expect("a host name");
         app.secrets
@@ -1164,8 +1164,8 @@ mod tests {
 
     #[test]
     fn a_password_manager_that_locks_takes_its_entries_off_the_offer() {
-        use crate::secret_sources::tests::{add_source, look_now, FakeProvider};
-        use crate::secret_sources::SourceKind;
+        use crate::modules::secrets::sources::tests::{add_source, look_now, FakeProvider};
+        use crate::modules::secrets::sources::SourceKind;
         let dir = crate::test_dir::TempDir::sub("password-source");
         let (mut app, store) = app_with_entry(&dir);
         open_vault_with_entry(&mut app, &dir);
@@ -1275,7 +1275,7 @@ mod tests {
         let offered = choices(&app);
         let _ = app.update(Message::Password(Msg::Insert(false)));
         hand_over(&mut app, &store, &offered[0], false);
-        assert!(crate::secrets::mask::finds(SECRET).is_empty());
+        assert!(crate::modules::secrets::vault::mask::finds(SECRET).is_empty());
         enter(&mut app);
         wait_for_line(&app, |line| line == hex(SECRET));
         // The vault is open: the value is known from the moment it is typed, until the lock.
@@ -1288,11 +1288,11 @@ mod tests {
             .collect();
         hand_over(&mut app, &store, &offered[0], false);
         assert_eq!(
-            crate::secrets::mask::finds(&format!("x {SECRET}")),
+            crate::modules::secrets::vault::mask::finds(&format!("x {SECRET}")),
             vec![2..14]
         );
         assert!(app.secrets.lock());
-        assert!(crate::secrets::mask::finds(SECRET).is_empty());
+        assert!(crate::modules::secrets::vault::mask::finds(SECRET).is_empty());
     }
 
     #[test]

@@ -154,7 +154,7 @@ pub enum Command {
     /// Forget every entry of the clipboard history.
     ClearClips,
     /// "Secret details…" and the secret card (see `secrets_app.rs`).
-    Secrets(crate::secrets_app::Cmd),
+    Secrets(crate::modules::secrets::app::Cmd),
     /// The settings dialog on one page.
     SettingsPage(Category),
     /// The kept shells of a paired device (on the "Remote access" page).

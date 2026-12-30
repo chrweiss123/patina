@@ -261,7 +261,7 @@ impl App {
         // only looks like an indicator, such as a password that reads as a domain).
         if sent
             .iter()
-            .any(|value| !crate::secrets::mask::finds(value).is_empty())
+            .any(|value| !crate::modules::secrets::vault::mask::finds(value).is_empty())
         {
             if let Some(state) = self.w.iocs.as_mut() {
                 state.note = Some((
@@ -762,7 +762,7 @@ mod tests {
         let mut app = app_with(Some(SIX));
         // A password of the vault (or one a password manager gave) that looks like a domain, in
         // mixed case: the card shows domains in lower case.
-        crate::secrets::mask::tests::publish_values(&["Gx7pw.Corp-Intranet.com"]);
+        crate::modules::secrets::vault::mask::tests::publish_values(&["Gx7pw.Corp-Intranet.com"]);
         open_with(&mut app, "Gx7pw.Corp-Intranet.com 192.0.2.1");
         for index in 0..2 {
             let _ = app.update(Message::Iocs(Msg::Toggle(index)));
@@ -811,7 +811,7 @@ mod tests {
         for copy in &copies {
             assert!(!iocs::refang(copy).contains("corp-intranet"), "{copy:?}");
         }
-        crate::secrets::mask::publish(None);
+        crate::modules::secrets::vault::mask::publish(None);
     }
 
     thread_local! {

@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 use crate::logging::Rotator;
-use crate::secrets::Approval;
+use crate::modules::secrets::vault::Approval;
 
 pub const FILE_NAME: &str = "secrets-access.log";
 const MAX_FILES: usize = 3;
@@ -27,7 +27,7 @@ pub const KEEP: usize = 200;
 const MAX_FIELD: usize = 300;
 /// Longest list of names (characters): all of a request's names (at most 16 of 255 bytes, with
 /// the commas), so that a request cannot push a name out of its own log line.
-const MAX_NAMES_FIELD: usize = super::proto::MAX_NAMES * (crate::secret_sources::MAX_REF + 1);
+const MAX_NAMES_FIELD: usize = super::proto::MAX_NAMES * (crate::modules::secrets::sources::MAX_REF + 1);
 
 /// What became of a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

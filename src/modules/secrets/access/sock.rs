@@ -29,8 +29,8 @@ use super::log::{Decision, Record};
 use super::peer::{self, Requester};
 use super::proto::{self, Answer, ProtoError, Received};
 use crate::instance::SocketGuard;
-use crate::secret_sources::SecretRef;
-use crate::secrets::Approval;
+use crate::modules::secrets::sources::SecretRef;
+use crate::modules::secrets::vault::Approval;
 
 pub const SOCKET_NAME: &str = "secrets.sock";
 const LOCK_NAME: &str = "secrets.lock";

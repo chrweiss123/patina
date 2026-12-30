@@ -362,7 +362,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
         }
         // The approval card asking (0) and asking for the vault password first (1).
         Modal::SecretAccess => (variant < 2).then(|| {
-            crate::secret_access::tests::show_card(app, SAMPLE, variant == 1);
+            crate::modules::secrets::access::tests::show_card(app, SAMPLE, variant == 1);
             true
         }),
         // A plugin asking for the network (0) and the AI asking to type into a pane (1).
@@ -455,13 +455,13 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             single(true)
         }
         Modal::SecretCard => {
-            use crate::secrets::{Approval, NewEntry, SecondFactor, SecretName, SecretValue};
+            use crate::modules::secrets::vault::{Approval, NewEntry, SecondFactor, SecretName, SecretValue};
             let dir = crate::test_dir::TempDir::new();
             let path = dir.join("vault");
             let password = SecretValue::new(b"correct horse battery");
-            let vault = crate::secrets::Vault::create(&path, &password, SecondFactor::None)
+            let vault = crate::modules::secrets::vault::Vault::create(&path, &password, SecondFactor::None)
                 .expect("a vault");
-            app.secrets = crate::secrets::Secrets::new(Some(path));
+            app.secrets = crate::modules::secrets::vault::Secrets::new(Some(path));
             app.secrets.opened(vault);
             let entry = NewEntry {
                 value: SecretValue::new(b"token=hunter2"),
@@ -477,7 +477,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             let name = SecretName::new("db-prod-7.example.net").expect("a name");
             app.secrets.vault_mut().unwrap().put(name, entry).unwrap();
             let _ = app.run_palette_command(crate::palette_entries::Command::Secrets(
-                crate::secrets_app::Cmd::Show("db-prod-7.example.net".into()),
+                crate::modules::secrets::app::Cmd::Show("db-prod-7.example.net".into()),
             ));
             single(true)
         }

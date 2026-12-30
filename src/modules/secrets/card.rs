@@ -19,8 +19,8 @@ use crate::focus::{self, Effect, Scope, Spec};
 use crate::i18n::{fill, tr};
 use crate::overlay::{self, CardKind, Place};
 use crate::present_view::text;
-use crate::secrets::{Approval, Entry, SecretValue};
-use crate::settings_secrets::{approval_label, Typed, REVEAL};
+use crate::modules::secrets::vault::{Approval, Entry, SecretValue};
+use crate::modules::secrets::settings::{approval_label, Typed, REVEAL};
 use crate::theme::{self, dim, ButtonKind, PillKind};
 use crate::{cleantext, fonts};
 
@@ -249,6 +249,6 @@ mod tests {
 
     #[test]
     fn the_card_is_translated() {
-        crate::i18n::tests::assert_translated(include_str!("secret_card.rs"));
+        crate::i18n::tests::assert_translated(include_str!("card.rs"));
     }
 }

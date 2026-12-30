@@ -222,7 +222,7 @@ impl App {
             self.settings.recording.redact_patterns.clone(),
             hosts,
             users,
-            crate::secrets::mask::generation(),
+            crate::modules::secrets::vault::mask::generation(),
         );
         if self.present.built.as_ref() == Some(&built) {
             return;

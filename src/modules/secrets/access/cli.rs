@@ -20,7 +20,7 @@ use zeroize::Zeroizing;
 
 use super::proto::{Denied, ProtoError, Received, MAX_NAMES};
 use super::sock::{self, ConnectError, CLIENT_WAIT};
-use crate::secret_sources::SecretRef;
+use crate::modules::secrets::sources::SecretRef;
 
 /// The exit codes of `patina secret get` and of `patina run` before the program starts.
 pub mod exit {

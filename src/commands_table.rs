@@ -930,7 +930,7 @@ pub fn fixed(id: &str) -> Option<Fixed> {
         "ai.log" => Fixed::AiLog,
         "ai.docs" => Fixed::AiDocs,
         "ai.agent" => Fixed::AiAgent,
-        "secrets.details" => Fixed::Secrets(crate::secrets_app::Cmd::List),
+        "secrets.details" => Fixed::Secrets(crate::modules::secrets::app::Cmd::List),
         "search.semantic.open" => Fixed::Search(crate::semsearch::Cmd::Open),
         "search.semantic.delete" => Fixed::Search(crate::semsearch::Cmd::DeleteIndex),
         "tunnels.list" => Fixed::Tunnels,

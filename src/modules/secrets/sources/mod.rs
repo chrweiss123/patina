@@ -36,12 +36,12 @@ use zeroize::Zeroizing;
 pub use files::{KdbxFile, MAX_FILES};
 pub use name::{SecretRef, SourceKind, MAX_REF};
 
-use crate::secret_access::{Fetch, FetchError, Source as BrokerSource};
-use crate::secret_providers::{
+use crate::modules::secrets::access::{Fetch, FetchError, Source as BrokerSource};
+use crate::modules::secrets::providers::{
     bitwarden::BitwardenProvider, kdbx::KdbxProvider, EntryRef, Listing, LockedPart, ProviderEntry,
     ProviderError, ProviderState, SecretProvider,
 };
-use crate::secrets::{Approval, Credential, SecretValue, Vault, MAX_VALUE};
+use crate::modules::secrets::vault::{Approval, Credential, SecretValue, Vault, MAX_VALUE};
 
 /// How a source is unlocked (what the user gave on the page).
 pub enum Unlock {
@@ -69,8 +69,8 @@ fn wrong_unlock() -> ProviderError {
     ProviderError::Failed("unlock".to_owned())
 }
 
-impl<B: crate::secret_providers::secret_service::ServiceBus> Provider
-    for crate::secret_providers::secret_service::SecretServiceProvider<B>
+impl<B: crate::modules::secrets::providers::secret_service::ServiceBus> Provider
+    for crate::modules::secrets::providers::secret_service::SecretServiceProvider<B>
 {
     fn open(&self, how: Unlock) -> Result<(), ProviderError> {
         match how {
@@ -100,7 +100,7 @@ impl Provider for BitwardenProvider {
     }
 
     fn logged_in(&self) -> Option<bool> {
-        use crate::secret_providers::bitwarden::Status;
+        use crate::modules::secrets::providers::bitwarden::Status;
         match self.status() {
             Ok(Status::Unauthenticated) => Some(false),
             _ => Some(true),
@@ -299,7 +299,7 @@ pub struct Sources {
     /// `bw` was looked for (once per Patina).
     pub bw_looked: bool,
     /// The newest lines of the access log as last read, and when.
-    pub log: Vec<crate::secret_access::log::Record>,
+    pub log: Vec<crate::modules::secrets::access::log::Record>,
     pub log_read: Option<std::time::Instant>,
     /// The vault was unlocked when the sources last looked: its lock is to be followed.
     pub vault_open: bool,
@@ -393,7 +393,7 @@ pub fn lock_providers(providers: &[Arc<dyn Provider>]) {
 pub struct Lookup<'a> {
     pub vault: &'a Vault,
     pub sources: &'a Sources,
-    /// The vault's lock counter ([`crate::secrets::Secrets::lock_count`]): a value read on a
+    /// The vault's lock counter ([`crate::modules::secrets::vault::Secrets::lock_count`]): a value read on a
     /// thread is dropped when it changed meanwhile.
     pub locks: Arc<AtomicU64>,
 }
@@ -468,7 +468,7 @@ impl BrokerSource for Lookup<'_> {
             .collect();
         let locks = self.locks.clone();
         let opened_at = locks.load(Ordering::SeqCst);
-        let mask = crate::secrets::mask::handle();
+        let mask = crate::modules::secrets::vault::mask::handle();
         Some(Box::new(move || {
             let mut values = Vec::with_capacity(plans.len());
             // What the managers gave: masked from now on (presentation mode, exports, copies,

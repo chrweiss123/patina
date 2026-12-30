@@ -16,7 +16,7 @@ use crate::i18n::{fill, tr};
 use crate::icons::Glyph;
 use crate::overlay::{self, CardKind, Place};
 use crate::present_view::{secret_input, text};
-use crate::secrets::Approval;
+use crate::modules::secrets::vault::Approval;
 use crate::theme::{self, ButtonKind, PillKind};
 
 /// The keyboard focus slot of "Allow once" (after "Deny", slot 0).

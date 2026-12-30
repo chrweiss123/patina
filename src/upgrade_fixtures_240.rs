@@ -10,8 +10,8 @@ use std::fs;
 
 use super::upgrade_230::{copied, files};
 use super::*;
-use crate::secret_access::log::{AccessLog, Decision};
-use crate::secrets::{Approval, NoFido, Password, Policy, SecretName, Vault};
+use crate::modules::secrets::access::log::{AccessLog, Decision};
+use crate::modules::secrets::vault::{Approval, NoFido, Password, Policy, SecretName, Vault};
 use crate::test_dir::TempDir;
 
 const VERSION: &str = "2.4.x";

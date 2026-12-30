@@ -17,7 +17,7 @@
 
 use std::fmt;
 
-use crate::secrets::SecretName;
+use crate::modules::secrets::vault::SecretName;
 
 /// The longest name a script may ask for, in bytes (the protocol's length byte).
 pub const MAX_REF: usize = 255;
@@ -61,7 +61,7 @@ pub enum SecretRef {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RefError {
     /// Not a valid vault name.
-    Vault(crate::secrets::NameError),
+    Vault(crate::modules::secrets::vault::NameError),
     /// A `:` but no known source before it.
     UnknownSource,
     /// Nothing after the `:`.

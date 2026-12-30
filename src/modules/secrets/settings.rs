@@ -24,7 +24,7 @@ use crate::focus::{self, Spec};
 use crate::i18n::{count_text, fill, tr};
 use crate::overlay;
 use crate::present_view::text;
-use crate::secrets::{Approval, NewEntry, Password, SecretName, SecretValue, MIN_PASSWORD_CHARS};
+use crate::modules::secrets::vault::{Approval, NewEntry, Password, SecretName, SecretValue, MIN_PASSWORD_CHARS};
 use crate::settings_pages::{
     button_of, confirm_row, error_hint, field_button, muted, note_hint, page, secret_row, section,
     segmented_of, setting, tick,
@@ -137,7 +137,7 @@ pub enum Msg {
     Rekey,
     CancelRekey,
     /// A message of the "Sources" or "Scripts" section (`secret_sources/page.rs`).
-    Sources(crate::secret_sources::page::Msg),
+    Sources(crate::modules::secrets::sources::page::Msg),
 }
 
 /// What the application has to do for the page. Passwords and values are not in here: the
@@ -157,7 +157,7 @@ pub enum Request {
     /// Change the password (and the security key).
     Rekey,
     /// Something for the password managers or the script level.
-    Sources(crate::secret_sources::page::Request),
+    Sources(crate::modules::secrets::sources::page::Request),
 }
 
 /// Where the vault stands.
@@ -250,7 +250,7 @@ pub struct State {
     pub rekey: Option<Rekey>,
     pub revealed: Option<Reveal>,
     /// The "Sources" and "Scripts" sections.
-    pub sources: crate::secret_sources::page::State,
+    pub sources: crate::modules::secrets::sources::page::State,
 }
 
 /// A rough strength of a new password, from its length and kinds of characters: a hint, not a
@@ -586,7 +586,7 @@ impl State {
     }
 
     /// The application opens the editor with a secret (its value too, wiped on close).
-    pub fn edit(&mut self, name: &str, entry: &crate::secrets::Entry) {
+    pub fn edit(&mut self, name: &str, entry: &crate::modules::secrets::vault::Entry) {
         self.rekey = None;
         self.editor = Some(Editor {
             original: Some(name.to_owned()),
@@ -744,12 +744,12 @@ pub fn view(state: &State) -> Element<'_, Message> {
         Phase::NoVault => sections.push(create_section(state)),
         Phase::Locked => {
             sections.push(unlock_section(state));
-            sections.push(crate::secret_sources::page::scripts_section(&state.sources));
+            sections.push(crate::modules::secrets::sources::page::scripts_section(&state.sources));
         }
         Phase::Unlocked => {
             sections.extend(unlocked_sections(state));
-            sections.push(crate::secret_sources::page::sources_section(&state.sources));
-            sections.push(crate::secret_sources::page::scripts_section(&state.sources));
+            sections.push(crate::modules::secrets::sources::page::sources_section(&state.sources));
+            sections.push(crate::modules::secrets::sources::page::scripts_section(&state.sources));
         }
     }
     page(sections)
@@ -1386,6 +1386,6 @@ mod tests {
 
     #[test]
     fn the_page_is_translated() {
-        crate::i18n::tests::assert_translated(include_str!("settings_secrets.rs"));
+        crate::i18n::tests::assert_translated(include_str!("settings.rs"));
     }
 }

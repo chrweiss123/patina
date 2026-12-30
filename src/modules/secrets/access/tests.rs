@@ -23,8 +23,8 @@ use super::peer::{Process, Requester};
 use super::proto::{self, Answer, Denied, Received};
 use super::sock::{self, ConnectError, Hooks};
 use crate::instance::SocketGuard;
-use crate::secret_sources::SecretRef;
-use crate::secrets::{Approval, Credential, FidoError, NewEntry, SecretName, SecretValue};
+use crate::modules::secrets::sources::SecretRef;
+use crate::modules::secrets::vault::{Approval, Credential, FidoError, NewEntry, SecretName, SecretValue};
 use crate::test_dir::TempDir;
 
 /// Secrets in memory: name → (level, value); `key`: a security key is set up.
@@ -1234,11 +1234,11 @@ fn only_one_patina_serves_and_only_from_a_private_folder() {
 pub(crate) fn app_with(
     secrets: &[(&str, Approval)],
     open: bool,
-) -> (crate::App, TempDir, Option<crate::secrets::Vault>) {
+) -> (crate::App, TempDir, Option<crate::modules::secrets::vault::Vault>) {
     let mut app = crate::test_env::app();
     let dir = TempDir::new();
     let path = dir.join("vault");
-    let mut vault = crate::secrets::test_vault(&path);
+    let mut vault = crate::modules::secrets::vault::test_vault(&path);
     for (secret, approval) in secrets {
         vault
             .put(
@@ -1253,7 +1253,7 @@ pub(crate) fn app_with(
             )
             .unwrap();
     }
-    app.secrets = crate::secrets::Secrets::new(Some(path));
+    app.secrets = crate::modules::secrets::vault::Secrets::new(Some(path));
     let kept = if open {
         app.secrets.opened(vault);
         None
@@ -1386,7 +1386,7 @@ fn free_needs_no_card_but_a_locked_vault_asks_for_its_password() {
     assert!(app.secret_access_card(1.0, Some(0)).is_some());
     // A wrong password: the card says so and keeps waiting.
     let _ = app.secret_access_message(Msg::Unlocked(Unlocked::for_tests(Err(
-        crate::secrets::Error::Unlock,
+        crate::modules::secrets::vault::Error::Unlock,
     ))));
     assert!(rx.try_recv().is_err());
     assert!(app.secret_access_card(1.0, Some(0)).is_some());

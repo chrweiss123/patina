@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 use super::broker::{Broker, Incoming, NoVault, Phase, Source, TouchJob};
 use super::card;
 use crate::focus::{self, Scope};
-use crate::secrets::{Approval, Error, Fido2, Fido2Cli, FidoError, NoFido, Password, Vault};
+use crate::modules::secrets::vault::{Approval, Error, Fido2, Fido2Cli, FidoError, NoFido, Password, Vault};
 use crate::{App, Message};
 
 /// How often the card is refreshed while requests wait (arming, countdown, hung-up requesters).
@@ -133,7 +133,7 @@ impl App {
         let lookup = self
             .secrets
             .vault()
-            .map(|vault| crate::secret_sources::Lookup {
+            .map(|vault| crate::modules::secrets::sources::Lookup {
                 vault,
                 sources: &self.secret_sources,
                 locks: self.secrets.lock_count(),
@@ -188,7 +188,7 @@ impl App {
                         let lookup =
                             self.secrets
                                 .vault()
-                                .map(|vault| crate::secret_sources::Lookup {
+                                .map(|vault| crate::modules::secrets::sources::Lookup {
                                     vault,
                                     sources: &self.secret_sources,
                                     locks: self.secrets.lock_count(),

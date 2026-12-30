@@ -3916,7 +3916,7 @@ mod tests {
     #[test]
     fn texts_from_a_pane_reach_a_plugin_without_the_values_of_the_vault_and_the_managers() {
         use crate::plugin::api::{Context, RuleEvent};
-        use crate::secrets::{mask, SecretValue};
+        use crate::modules::secrets::vault::{mask, SecretValue};
         use std::borrow::Cow;
         mask::tests::publish_values(&["Vault-Pass-77"]);
         mask::learn(&[SecretValue::new(b"Keyring-Pass-88")]);

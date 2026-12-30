@@ -133,7 +133,7 @@ pub struct Settings {
     /// Live sharing: hints, guests' times, the outer layer (see `remote/share/settings.rs`).
     pub sharing: crate::remote::share::settings::ShareSettings,
     /// Patina Secrets: when the vault locks itself (see `secrets/`).
-    pub secrets: crate::secrets::SecretSettings,
+    pub secrets: crate::modules::secrets::vault::SecretSettings,
     /// Connection checks of host panes (see `checks.rs`).
     pub checks: crate::modules::checks::engine::Settings,
     /// The file preview pane (see `preview/`).
@@ -2256,7 +2256,7 @@ impl Reader<'_> {
             ("extras", _) => self.extras_pair(key, &name, value),
             ("sharing", _) => self.sharing_pair(key, &name, value),
             ("secrets", "lock_after_minutes") => {
-                use crate::secrets::LOCK_MINUTES;
+                use crate::modules::secrets::vault::LOCK_MINUTES;
                 self.out.secrets.lock_after_minutes = self.int_in(
                     &name,
                     &value,
@@ -2274,7 +2274,7 @@ impl Reader<'_> {
                 self.out.secrets.script_access = self.choice(
                     &name,
                     &value,
-                    crate::secrets::Approval::from_id,
+                    crate::modules::secrets::vault::Approval::from_id,
                     base.secrets.script_access,
                 );
                 true
@@ -2759,7 +2759,7 @@ impl Reader<'_> {
     /// The KeePass files of the Secrets page: unusable items (not absolute paths) are left out
     /// with a notice, repeats dropped, at most `secret_sources::MAX_FILES`.
     fn kdbx_files(&mut self, name: &str, value: Value, fallback: &[String]) -> Vec<String> {
-        use crate::secret_sources::{KdbxFile, MAX_FILES};
+        use crate::modules::secrets::sources::{KdbxFile, MAX_FILES};
         let Value::Array(items) = value else {
             self.invalid(name);
             return fallback.to_vec();
@@ -6242,7 +6242,7 @@ mod tests {
 
     #[test]
     fn the_level_for_scripts_is_read_leniently_and_written_back() {
-        use crate::secrets::Approval;
+        use crate::modules::secrets::vault::Approval;
         assert_eq!(parse("").settings.secrets.script_access, Approval::Confirm);
         for (text, level) in [
             ("free", Approval::Free),
@@ -6305,7 +6305,7 @@ mod tests {
         let report = parse(&format!("[secrets]\nkdbx_files = [{}]\n", many.join(", ")));
         assert_eq!(
             report.settings.secrets.kdbx_files.len(),
-            crate::secret_sources::MAX_FILES
+            crate::modules::secrets::sources::MAX_FILES
         );
     }
 

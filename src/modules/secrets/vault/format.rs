@@ -482,7 +482,7 @@ pub fn decode_entries(plaintext: &LockedBytes) -> Option<BTreeMap<SecretName, En
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::secrets::kdf::tests::TEST_POLICY;
+    use crate::modules::secrets::vault::kdf::tests::TEST_POLICY;
 
     fn key(byte: u8) -> LockedBytes {
         LockedBytes::from_slice(&[byte; KEY_LEN])

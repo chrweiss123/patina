@@ -48,7 +48,7 @@ use crate::settings_policy;
 use crate::settings_profiles;
 use crate::settings_rights;
 use crate::settings_rules;
-use crate::settings_secrets;
+use crate::modules::secrets::settings as settings_secrets;
 use crate::settings_selections;
 use crate::settings_snippets;
 use crate::settings_transfer;

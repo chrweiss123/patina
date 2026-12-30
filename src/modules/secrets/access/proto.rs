@@ -22,8 +22,8 @@ use std::time::Instant;
 
 use zeroize::Zeroizing;
 
-use crate::secret_sources::{SecretRef, MAX_REF};
-use crate::secrets::{SecretValue, MAX_VALUE};
+use crate::modules::secrets::sources::{SecretRef, MAX_REF};
+use crate::modules::secrets::vault::{SecretValue, MAX_VALUE};
 
 pub const MAGIC: &[u8; 4] = b"PSEC";
 pub const VERSION: u8 = 1;

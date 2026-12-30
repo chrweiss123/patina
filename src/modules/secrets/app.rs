@@ -23,11 +23,11 @@ use std::time::Instant;
 use iced::Task;
 
 use crate::i18n::tr;
-use crate::secrets::{
-    self, Error, FactorChange, Fido2, Fido2Cli, LockReason, NewEntry, NewKey, NoFido, Password,
+use crate::modules::secrets::vault::{
+    self as secrets, Error, FactorChange, Fido2, Fido2Cli, LockReason, NewEntry, NewKey, NoFido, Password,
     SecondFactor, SecretName, SecretValue, Vault,
 };
-use crate::settings_secrets::{self, KeyChange, Phase, Request, Row, Shown};
+use crate::modules::secrets::settings::{self as settings_secrets, KeyChange, Phase, Request, Row, Shown};
 use crate::{updater, App, Message};
 
 /// A result handed from a background thread to the app once.
@@ -67,9 +67,9 @@ pub(crate) enum Msg {
     /// A shown value may have to go (every second while one is shown).
     RevealTick,
     /// A message of the secret card.
-    Card(crate::secret_card::Msg),
+    Card(crate::modules::secrets::card::Msg),
     /// A background result for the password managers (`secret_sources/`).
-    Sources(crate::secret_sources::app::Done),
+    Sources(crate::modules::secrets::sources::app::Done),
 }
 
 /// What the palette asks for.
@@ -507,7 +507,7 @@ impl App {
                         hint: entry
                             .user()
                             .map(str::to_owned)
-                            .or_else(|| crate::secret_card::used_text(entry.used_in())),
+                            .or_else(|| crate::modules::secrets::card::used_text(entry.used_in())),
                         shortcut: None,
                         command: Command::Secrets(Cmd::Show(name.as_str().to_owned())),
                         dimmed: false,
@@ -519,7 +519,7 @@ impl App {
                 let entry = SecretName::new(&name)
                     .ok()
                     .and_then(|key| vault.get(&key))
-                    .map(|entry| crate::secret_card::State::new(&name, entry));
+                    .map(|entry| crate::modules::secrets::card::State::new(&name, entry));
                 self.secrets.touch();
                 self.w.secret_card = entry;
                 Task::none()
@@ -527,8 +527,8 @@ impl App {
         }
     }
 
-    fn secret_card_message(&mut self, message: crate::secret_card::Msg) -> Task<Message> {
-        use crate::secret_card::Msg as CardMsg;
+    fn secret_card_message(&mut self, message: crate::modules::secrets::card::Msg) -> Task<Message> {
+        use crate::modules::secrets::card::Msg as CardMsg;
         let Some(name) = self.w.secret_card.as_ref().map(|card| card.name.clone()) else {
             return Task::none();
         };
@@ -619,7 +619,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::palette_entries;
-    use crate::settings_secrets::{Field, Msg as PageMsg, Typed};
+    use crate::modules::secrets::settings::{Field, Msg as PageMsg, Typed};
     use crate::settings_ui::{Category, Message as SettingsMessage};
 
     fn typed(text: &str) -> Typed {
@@ -916,7 +916,7 @@ mod tests {
         let card_msg = |app: &mut App, msg| {
             let _ = app.update(Message::Secrets(Msg::Card(msg)));
         };
-        card_msg(&mut app, crate::secret_card::Msg::Reveal);
+        card_msg(&mut app, crate::modules::secrets::card::Msg::Reveal);
         let shown = app
             .w
             .secret_card
@@ -927,7 +927,7 @@ mod tests {
             .unwrap();
         assert_eq!(shown.0.as_str(), "Sapote-31");
         assert!(app.secrets_revealing());
-        card_msg(&mut app, crate::secret_card::Msg::Copy);
+        card_msg(&mut app, crate::modules::secrets::card::Msg::Copy);
         assert_eq!(
             app.present.copies.borrow().last().map(String::as_str),
             Some("Sapote-31")
@@ -942,7 +942,7 @@ mod tests {
         assert!(!app.is_open(Modal::SecretCard));
         // A lock closes an open card.
         let _ = app.run_palette_command(Command::Secrets(Cmd::Show("db".into())));
-        card_msg(&mut app, crate::secret_card::Msg::Reveal);
+        card_msg(&mut app, crate::modules::secrets::card::Msg::Reveal);
         app.secrets.lock();
         let _ = app.update(Message::Secrets(Msg::RevealTick));
         assert!(app.w.secret_card.is_none());
@@ -950,6 +950,6 @@ mod tests {
 
     #[test]
     fn the_module_is_translated() {
-        crate::i18n::tests::assert_translated(include_str!("secrets_app.rs"));
+        crate::i18n::tests::assert_translated(include_str!("app.rs"));
     }
 }

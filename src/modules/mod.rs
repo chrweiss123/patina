@@ -35,7 +35,7 @@ pub(crate) mod page;
 mod presentation;
 pub(crate) mod preview;
 mod relay;
-mod secrets;
+pub(crate) mod secrets;
 mod soc;
 pub mod store;
 mod switch;
