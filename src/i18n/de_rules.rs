@@ -337,7 +337,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Only this pane gets the command, never a broadcast.",
         "Nur dieses Pane bekommt den Befehl, nie ein Broadcast.",
     ),
-    ("Receive events of your rules", "Ereignisse deiner Regeln empfangen"),
     // Automatic
     ("Automatic is switched off.", "Die Automatik ist ausgeschaltet."),
     ("Automatic is paused.", "Die Automatik ist pausiert."),

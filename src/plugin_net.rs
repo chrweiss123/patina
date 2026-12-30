@@ -322,15 +322,9 @@ mod tests {
         Net::for_tests(server.ca(), ROOMY).fetch(&plan_for(server, path), &[], ROOMY.total)
     }
 
-    /// `path` with the short timeouts of the client and of the request (for `/slow`).
+    /// `path` with a request that may take one second (for `/slow`).
     fn fetch_short(server: &Server, path: &str) -> Result<Fetched, FetchError> {
-        let transfer = Transfer {
-            connect: SHORT.connect,
-            total: SHORT.total,
-            ..SMALL
-        };
-        let plan = plan_at(host(server), path, transfer);
-        Net::for_tests(server.ca(), SHORT).fetch(&plan, &[], SHORT.total)
+        fetch_with(server, path, wide(SMALL_BODY, 3, 1))
     }
 
     /// `path` with the transfer `transfer`.

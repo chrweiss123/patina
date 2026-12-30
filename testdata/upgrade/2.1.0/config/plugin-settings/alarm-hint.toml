@@ -1,4 +1,0 @@
-# Settings of the plugin "alarm-hint" (Patina, Settings → Plugins).
-format_version = 1
-min-count = 3
-show-zero = true

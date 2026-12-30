@@ -362,14 +362,9 @@ pub const ENTRIES: &[Entry] = &[
     part(Rules, "Rule log").advanced(),
     // Plugins
     whole(Plugins),
-    row(Plugins, None, "Plugin documentation").keywords(&["docs", "help", "hilfe"]),
-    part(Plugins, "Repositories").keywords(&["fetch", "repository"]),
-    row(
-        Plugins,
-        Some("Repositories"),
-        "Check for plugin updates once a day",
-    ),
+    row(Plugins, None, "Documentation").keywords(&["docs", "help", "hilfe"]),
     part(Plugins, "Install from file"),
+    part(Plugins, "Installed plugins"),
     // AI assistant
     whole(Ai).keywords(&["ki", "llm", "ollama", "openai", "chat"]),
     part(Ai, "Assistant"),

@@ -800,13 +800,28 @@ fn write_files(local: &Local) -> Written {
             written.failed += writes.len();
             continue;
         };
-        let ok = writes.iter().all(|(key, value)| match value {
-            Some(value) => store.set(key, value.as_bytes()).is_ok(),
-            None => store.delete(key).is_ok(),
+        // All of a plugin's writes or none: what was written before a failure is put back.
+        let mut undo: Vec<(&str, Option<Vec<u8>>)> = Vec::new();
+        let ok = writes.iter().all(|(key, value)| {
+            let before = store.get(key).ok().flatten();
+            let done = match value {
+                Some(value) => store.set(key, value.as_bytes()).is_ok(),
+                None => store.delete(key).is_ok(),
+            };
+            if done {
+                undo.push((key, before));
+            }
+            done
         });
         if ok {
             store.flush();
         } else {
+            for (key, before) in undo.into_iter().rev() {
+                let _ = match before {
+                    Some(bytes) => store.set(key, &bytes),
+                    None => store.delete(key).map(|_| ()),
+                };
+            }
             written.failed += writes.len();
         }
     }

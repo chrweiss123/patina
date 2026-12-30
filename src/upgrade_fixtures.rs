@@ -32,7 +32,10 @@ fn copied(temp: &TempDir, version: &str) -> (PathBuf, PathBuf) {
         .join(version);
     let (config, data) = (temp.0.join("config/patina"), temp.0.join("data"));
     copy(&root.join("config"), &config);
-    copy(&root.join("data"), &data);
+    fs::create_dir_all(&data).unwrap();
+    if root.join("data").is_dir() {
+        copy(&root.join("data"), &data);
+    }
     (config, data)
 }
 
@@ -299,9 +302,8 @@ fn the_check_of_the_2_1_folders_finds_nothing_and_writes_nothing() {
     assert_eq!(files(&temp.0), before);
 }
 
-/// The files the check reads since 2.2 (host info, serial consoles, AI levels, stored plugin
-/// data, team libraries), broken: one notice each, and still no file changes (a broken store
-/// is not set aside, as a start would do).
+/// The files the check reads since 2.2 (host info, serial consoles, AI levels, team libraries),
+/// broken: one notice each, and still no file changes.
 #[test]
 fn the_check_reports_broken_2_1_files_without_changing_them() {
     let temp = TempDir::new();
@@ -322,8 +324,6 @@ fn the_check_reports_broken_2_1_files_without_changing_them() {
         config_dir.join("ai-levels.toml"),
         "\n[[host]]\nlevel = \"secret\"\n",
     );
-    let store = crate::plugin::store::dir(&data, "alarm-list").join(crate::plugin::store::FILE);
-    fs::write(&store, "{\"version\":2,\"entries\":{}}").unwrap();
     fs::write(
         data.join("library/ops-team")
             .join(crate::library::store::FILE),
@@ -333,22 +333,12 @@ fn the_check_reports_broken_2_1_files_without_changing_them() {
     let before = files(&temp.0);
     let notices = crate::config_check::notices(&config_dir.join("config.toml"), Some(&data));
     let notices = without_layouts(notices);
-    assert_eq!(notices.len(), 5, "{notices:#?}");
-    for (notice, part) in notices.iter().zip([
-        "host-info.toml",
-        "serial.toml",
-        "ai-levels.toml",
-        "alarm-list",
-        "library",
-    ]) {
+    assert_eq!(notices.len(), 4, "{notices:#?}");
+    for (notice, part) in notices
+        .iter()
+        .zip(["host-info.toml", "serial.toml", "ai-levels.toml", "library"])
+    {
         assert!(notice.contains(part), "{notice}");
     }
     assert_eq!(files(&temp.0), before);
-    fs::write(&store, "not json").unwrap();
-    let notices = without_layouts(crate::config_check::notices(
-        &config_dir.join("config.toml"),
-        Some(&data),
-    ));
-    assert!(notices[3].contains("cannot be used"), "{notices:#?}");
-    assert!(store.exists());
 }

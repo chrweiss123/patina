@@ -203,10 +203,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     // Rules suggested by plugins.
     ("Suggest rules", "Regeln vorschlagen"),
-    (
-        "Shown in Settings → Rules: you accept each one, and none runs without asking.",
-        "Erscheinen unter Einstellungen → Regeln: Du nimmst jede einzeln an, keine läuft ohne Rückfrage.",
-    ),
     ("Dismiss", "Verwerfen"),
     ("Review…", "Prüfen …"),
     (
