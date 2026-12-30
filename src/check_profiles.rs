@@ -18,6 +18,8 @@
 //! anything is read or allocated, patterns run on a linear engine with limits, nothing panics);
 //! [`enhancement_issue`] puts no host data into what may leave the machine.
 
+#[cfg(test)]
+mod attack;
 mod command;
 mod format;
 mod issue;

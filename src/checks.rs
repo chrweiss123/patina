@@ -508,7 +508,12 @@ fn floor_args(verb: &str, args: &[&str]) -> bool {
             object.is_some_and(|o| matches!(*o, "link" | "addr" | "address" | "route" | "neigh"))
                 && tail.len() <= 3
                 && tail.first().is_none_or(|w| matches!(**w, "show" | "list"))
-                && !tail.iter().any(|w| w.starts_with('-'))
+                // A name or address after `show`: no option, no word the remote shell would
+                // treat specially (`=ls` of zsh, `+x`), no `..`.
+                && tail.iter().skip(1).all(|w| {
+                    w.starts_with(|c: char| c.is_ascii_alphanumeric() || c == ':')
+                        && !w.contains("..")
+                })
         }
         _ => false,
     }

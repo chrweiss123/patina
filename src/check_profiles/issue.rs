@@ -100,7 +100,22 @@ pub fn clean_version(raw: &str) -> Option<String> {
     let words_ok = rest
         .split(|c: char| !c.is_ascii_alphabetic())
         .all(|run| run.len() <= 2 || VERSION_WORDS.contains(&run.to_ascii_lowercase().as_str()));
-    (ok && words_ok && !word_has_host_data(text)).then(|| text.to_owned())
+    // Host data glued to a few letters (`v00-00-5e-00-53-01`) is host data as well.
+    let glued = word_has_host_data(&text[lead..]);
+    (ok && words_ok && !word_has_host_data(text) && !glued).then(|| text.to_owned())
+}
+
+/// Whether `word` holds an IPv4 address, also inside a longer word (`at192.0.2.1:22`): four
+/// numbers of up to three digits with dots between them.
+fn has_ipv4(word: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    word.split(|c: char| !c.is_ascii_digit() && c != '.')
+        .any(|run| {
+            let parts: Vec<&str> = run.split('.').collect();
+            parts
+                .windows(4)
+                .any(|four| four.iter().all(|p| digits(p) && p.len() <= 3))
+        })
 }
 
 /// Whether one word (punctuation around it already taken off) looks like host data.
@@ -110,7 +125,6 @@ pub fn host_like(word: &str) -> bool {
     }
     let lower = word.to_ascii_lowercase();
     let hex = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_hexdigit());
-    let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
     // E-mail, user@host, @mention, web addresses, paths.
     if word.contains('@') || word.contains("://") || word.starts_with('~') {
         return true;
@@ -127,15 +141,7 @@ pub fn host_like(word: &str) -> bool {
     }
     // IPv4, also inside a longer word (`at192.0.2.1:22`): four numbers of up to three digits
     // with dots between them.
-    let has_ipv4 = word
-        .split(|c: char| !c.is_ascii_digit() && c != '.')
-        .any(|run| {
-            let parts: Vec<&str> = run.split('.').collect();
-            parts
-                .windows(4)
-                .any(|four| four.iter().all(|p| digits(p) && p.len() <= 3))
-        });
-    if has_ipv4 {
+    if has_ipv4(word) {
         return true;
     }
     // IPv6: two colons or more, only hex digits and dots (embedded IPv4), before a zone
@@ -191,9 +197,26 @@ pub fn host_like(word: &str) -> bool {
         && word.chars().filter(|c| c.is_ascii_digit()).count() >= 3
 }
 
+/// Whether `word` holds an IPv4 address written with dashes or underscores, as cloud host names
+/// do (`ip-192-0-2-44`). Real dots stay what they are: `6.1.0-13` is a version.
+fn has_dashed_ipv4(word: &str) -> bool {
+    let dotted: String = word
+        .chars()
+        .map(|c| match c {
+            '-' | '_' => '.',
+            '.' => 'x',
+            c => c,
+        })
+        .collect();
+    has_ipv4(&dotted)
+}
+
 /// Whether a word of a text holds host data: the word as a whole, or one of the pieces between
 /// brackets, quotes and the like (`device(sw1.example.net)`).
 fn word_has_host_data(word: &str) -> bool {
+    if has_dashed_ipv4(word) {
+        return true;
+    }
     let trim = |piece: &str| -> String {
         piece
             .trim_matches(|c: char| matches!(c, '.' | ',' | ';' | ':' | '!' | '?'))

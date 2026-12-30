@@ -311,6 +311,7 @@ fn interface_name(word: &str) -> bool {
     let rest = word.trim_start_matches(|c: char| c.is_ascii_alphabetic() || c == '-');
     let letters = &word[..word.len() - rest.len()];
     !rest.is_empty()
+        && !rest.contains("..")
         && !letters.starts_with('-')
         && letters.len() <= 24
         && rest.starts_with(|c: char| c.is_ascii_digit())
@@ -349,7 +350,7 @@ fn only(args: &[&str], allowed: &[&str]) -> bool {
 /// `df` with output options and file system types to leave out or show (no paths).
 fn df_args(args: &[&str]) -> bool {
     let fs_type = |word: &str| {
-        !word.is_empty()
+        word.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
             && word
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.')
@@ -380,6 +381,17 @@ fn df_args(args: &[&str]) -> bool {
     true
 }
 
+/// An interface name, an address or a prefix after `ip … show`: letters, digits and `. - _ : /`
+/// only, starting with a letter, a digit or `:` (`::1`), and no `..`. The login shell of the
+/// remote side sees the word too, and a word such as `=ls` (zsh) or `+x` is no name.
+fn ip_name(word: &str) -> bool {
+    word.starts_with(|c: char| c.is_ascii_alphanumeric() || c == ':')
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '/'))
+        && !word.contains("..")
+}
+
 /// `ip [-o|-s|-br|-d|-4|-6] link|addr|route|neigh [show|list [[dev] NAME]]`.
 fn ip_args(args: &[&str]) -> bool {
     let mut rest = args
@@ -396,8 +408,8 @@ fn ip_args(args: &[&str]) -> bool {
         [] => true,
         [show, more @ ..] if matches!(**show, "show" | "list") => match more {
             [] => true,
-            [name] => !name.starts_with('-'),
-            [dev, name] => **dev == "dev" && !name.starts_with('-'),
+            [name] => ip_name(name),
+            [dev, name] => **dev == "dev" && ip_name(name),
             _ => false,
         },
         _ => false,
