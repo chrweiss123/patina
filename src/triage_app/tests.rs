@@ -372,3 +372,51 @@ fn refused_user_sets_are_named_when_the_card_opens() {
     assert!(card.loaded.refused[0].message().contains("evil.toml"));
     triage_card::rebuild(card);
 }
+
+#[test]
+fn a_set_does_not_start_into_text_typed_at_the_prompt() {
+    crate::i18n::set_language(crate::i18n::Lang::En);
+    let mut app = app();
+    let pane = opened(&mut app);
+    feed(&app, pane, PROMPT);
+    // Half a command at the prompt: the first command of the set would complete it.
+    let _ = app.any_pane_mut(pane).expect("pane").line.feed(b"rm -rf ");
+    ui(&mut app, Msg::Approve);
+    ui(&mut app, Msg::Run);
+    assert_eq!(card(&app).stage, Stage::Approve);
+    assert!(card(&app)
+        .notice
+        .as_deref()
+        .is_some_and(|notice| notice.contains("prompt is not empty")));
+    assert_eq!(sent(&app, pane), "");
+    // A line the shell changed in ways Patina cannot follow (history, completion) is no better.
+    app.any_pane_mut(pane).expect("pane").line.reset();
+    app.any_pane_mut(pane).expect("pane").line.mark_uncertain();
+    ui(&mut app, Msg::Run);
+    assert_eq!(card(&app).stage, Stage::Approve);
+    assert_eq!(sent(&app, pane), "");
+    // Cleared, it starts.
+    app.any_pane_mut(pane).expect("pane").line.reset();
+    ui(&mut app, Msg::Run);
+    assert_eq!(card(&app).stage, Stage::Running);
+    assert_eq!(sent(&app, pane), "who\r");
+}
+
+#[test]
+fn a_set_in_a_pane_with_a_full_screen_program_or_an_estimated_prompt_does_not_start() {
+    crate::i18n::set_language(crate::i18n::Lang::En);
+    let mut app = app();
+    let pane = opened(&mut app);
+    // A prompt that only looks like one (no shell integration marks it).
+    feed(&app, pane, "ops@web-1:~$ ");
+    ui(&mut app, Msg::Approve);
+    ui(&mut app, Msg::Run);
+    assert_eq!(card(&app).stage, Stage::Approve);
+    assert_eq!(sent(&app, pane), "");
+    // A full-screen program that shows a marked prompt in its own screen.
+    feed(&app, pane, "\x1b[?1049h");
+    feed(&app, pane, PROMPT);
+    ui(&mut app, Msg::Run);
+    assert_eq!(card(&app).stage, Stage::Approve);
+    assert_eq!(sent(&app, pane), "");
+}

@@ -226,6 +226,13 @@ impl App {
                 tr("Not started: Patina sees no prompt in this pane, so it cannot tell when a command ends (shell integration or a user@host prompt is needed).")
                     .to_owned(),
             ),
+            // What is typed at the prompt would be the start of the first command (`rm -rf `
+            // + `ls -la` is another command than either): the line must be empty, as far as
+            // Patina can tell (it follows what it sends to the pane, see `guard::LineBuffer`).
+            (None, Some(pane)) if !pane.line.line().is_empty() || pane.line.uncertain() => Some(
+                tr("Not started: the prompt is not empty. Clear the line (Ctrl+U) and open the card again.")
+                    .to_owned(),
+            ),
             // The card showed another host: the user approved the set for that one.
             (None, Some(_)) if host != target.host => Some(fill(
                 tr("Not started: the pane is on {host} now, not on the host the card showed. Open the card again."),

@@ -159,6 +159,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Nicht gestartet: Befehl {number}: {reason}",
     ),
     (
+        "Not started: the prompt is not empty. Clear the line (Ctrl+U) and open the card again.",
+        "Nicht gestartet: Der Prompt ist nicht leer. Leere die Zeile (Strg+U) und öffne die Karte erneut.",
+    ),
+    (
         "Not started: the pane is gone.",
         "Nicht gestartet: Das Pane ist weg.",
     ),
