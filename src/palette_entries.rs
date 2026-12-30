@@ -716,7 +716,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     crate::agents::palette_entries(&snapshot.agents, &mut entries);
     reopen(snapshot, &mut entries);
     bookmarks(snapshot, &mut entries);
-    settings_pages(&mut entries);
+    settings_pages(snapshot, &mut entries);
     schemes(snapshot, &mut entries);
     host_lists(snapshot, &mut entries);
     info(&mut entries);
@@ -1330,9 +1330,12 @@ fn tabs(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     }
 }
 
-fn settings_pages(out: &mut Vec<PaletteEntry>) {
+fn settings_pages(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     let other = i18n::other_language();
     for category in Category::ALL {
+        if !snapshot.modules.is_enabled(category.owner()) {
+            continue;
+        }
         let page = category.english_label();
         out.push(PaletteEntry {
             dimmed: false,

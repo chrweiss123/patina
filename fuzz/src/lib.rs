@@ -133,6 +133,12 @@ mod patina {
     pub mod present;
     pub mod present_settings;
     pub mod present_view;
+    // The old paths of the modules that moved into `modules/`.
+    pub use modules::relay as remote;
+    pub use modules::tunnels::{
+        list as tunnel_list, page as settings_tunnels, ssh as tunnels, vpn,
+        vpn_page as settings_vpn,
+    };
     pub mod modules {
         pub mod clipboard {
             #[path = "history.rs"]
@@ -141,6 +147,49 @@ mod patina {
         #[path = "page.rs"]
         pub mod page;
         pub mod store;
+        pub mod relay {
+            pub mod devices {
+                pub mod access;
+                pub mod book;
+                pub mod brake;
+                pub mod evidence;
+                pub mod fido;
+                pub mod keys;
+                pub mod page;
+                pub mod pairing;
+                pub mod policy;
+                pub mod qr;
+            }
+            // The relay list, the policy keys and the settings sections of the paths (the
+            // connections need the relay client and the keyring, which the fuzz crate does not
+            // build).
+            pub mod paths {
+                pub mod page;
+                pub mod policy;
+                pub mod relays;
+                pub mod shell_proto;
+            }
+            // Relay management: stand-ins for the pages, the real ones need the relay client and
+            // the keyring (see `team_stub.rs`).
+            #[path = "../../../fuzz/src/team_stub.rs"]
+            pub mod team;
+            // Live sharing without the application side (`app.rs`, `lock.rs`, `status.rs`).
+            pub mod share {
+                pub mod command;
+                pub mod hub;
+                pub mod policy;
+                pub mod proto;
+                pub mod screen;
+                pub mod settings;
+            }
+        }
+        pub mod tunnels {
+            pub mod list;
+            pub mod page;
+            pub mod ssh;
+            pub mod vpn;
+            pub mod vpn_page;
+        }
         pub mod preview {
             pub mod csv;
             pub mod doc;
@@ -156,47 +205,11 @@ mod patina {
     pub mod profiles;
     pub mod progress;
     pub mod recorder;
+    pub mod recovery;
+    pub mod render_mode;
     pub mod rights_app;
     pub mod rights_store;
     pub mod rights_titles;
-    pub mod remote {
-        pub mod devices {
-            pub mod access;
-            pub mod book;
-            pub mod brake;
-            pub mod evidence;
-            pub mod fido;
-            pub mod keys;
-            pub mod page;
-            pub mod pairing;
-            pub mod policy;
-            pub mod qr;
-        }
-        // The relay list, the policy keys and the settings sections of the paths (the
-        // connections need the relay client and the keyring, which the fuzz crate does not
-        // build).
-        pub mod paths {
-            pub mod page;
-            pub mod policy;
-            pub mod relays;
-            pub mod shell_proto;
-        }
-        // Relay management: stand-ins for the pages, the real ones need the relay client and
-        // the keyring (see `team_stub.rs`).
-        #[path = "../../fuzz/src/team_stub.rs"]
-        pub mod team;
-        // Live sharing without the application side (`app.rs`, `lock.rs`, `status.rs`).
-        pub mod share {
-            pub mod command;
-            pub mod hub;
-            pub mod policy;
-            pub mod proto;
-            pub mod screen;
-            pub mod settings;
-        }
-    }
-    pub mod recovery;
-    pub mod render_mode;
     pub mod rule_form;
     pub mod rules;
     pub mod rules_suggest;
@@ -253,9 +266,7 @@ mod patina {
     pub mod settings_snippets;
     pub mod settings_tools;
     pub mod settings_transfer;
-    pub mod settings_tunnels;
     pub mod settings_ui;
-    pub mod settings_vpn;
     pub mod settings_workspaces;
     pub mod sftp;
     pub mod shell_modes;
@@ -281,8 +292,6 @@ mod patina {
     pub mod tokens_iced;
     pub mod toolcheck;
     pub mod transfer;
-    pub mod tunnel_list;
-    pub mod tunnels;
     pub mod tzif;
     pub mod update_check;
     pub mod updater;
@@ -290,7 +299,6 @@ mod patina {
     pub mod userhost;
     pub mod ustar;
     pub mod view;
-    pub mod vpn;
     pub mod whatsnew;
     pub mod workspaces;
 }
