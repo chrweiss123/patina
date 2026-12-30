@@ -13,10 +13,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use mlua::{
-    chunk::ChunkMode, Function, HookTriggers, Lua, LuaOptions, MultiValue, StdLib, Table, Value,
-    VmState,
-};
+use mlua::{chunk::ChunkMode, Function, Lua, LuaOptions, MultiValue, StdLib, Table, Value};
+
+use super::hook;
 
 use crate::limits::*;
 use crate::wasm::Budget;
@@ -94,6 +93,14 @@ pub(super) struct Sandbox {
     pub shared: Rc<Shared>,
 }
 
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        // SAFETY: the state is still alive here (the fields drop after this) and `new`
+        // installed the hook on it.
+        unsafe { hook::remove(self.lua.state()) };
+    }
+}
+
 const PRELUDE: &str = include_str!("prelude.lua");
 
 impl Sandbox {
@@ -108,17 +115,9 @@ impl Sandbox {
         )?;
         lua.set_memory_limit(budget.memory)?;
         let shared = Rc::new(Shared::new(budget));
-        let hook = shared.clone();
-        lua.set_hook(
-            HookTriggers::new().every_nth_instruction(LUA_HOOK_COUNT),
-            move |_, _| {
-                if hook.dead().is_some() || !hook.spend(u64::from(LUA_HOOK_COUNT)) || hook.over() {
-                    Err(limit_error())
-                } else {
-                    Ok(VmState::Continue)
-                }
-            },
-        )?;
+        // SAFETY: the state is live and used on this thread only; `Drop` removes the hook
+        // before the `Rc` goes.
+        unsafe { hook::install(lua.state(), &shared) };
         let h = host(&lua, &shared)?;
         let (env, entry): (Table, Function) = lua
             .load(PRELUDE)

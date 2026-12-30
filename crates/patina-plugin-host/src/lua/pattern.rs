@@ -304,9 +304,9 @@ impl<'a, M: Meter> Matcher<'a, M> {
             return Err(Stop::Error(format!("invalid capture index %{}", l + 1)));
         }
         let (init, cap) = self.capture[l];
-        let len = match cap {
-            Cap::Len(n) => n,
-            _ => 0,
+        // A position capture has no text (the C library compares with a huge length: no match).
+        let Cap::Len(len) = cap else {
+            return Ok(None);
         };
         let text = &self.src[init..init + len];
         Ok(self.src[s..].starts_with(text).then_some(s + len))

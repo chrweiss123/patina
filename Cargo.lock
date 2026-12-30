@@ -3657,6 +3657,7 @@ dependencies = [
  "memchr",
  "mlua",
  "patina-ids",
+ "serde_json",
  "wasmtime",
  "wat",
  "wit-component",

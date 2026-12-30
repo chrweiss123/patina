@@ -94,7 +94,11 @@ fn a_script_runs_and_reports_through_the_store() {
 }
 
 fn assert_nil(expr: &str) {
-    assert_eq!(ok(&format!("return {expr} == nil")), "true", "{expr} is still there");
+    assert_eq!(
+        ok(&format!("return {expr} == nil")),
+        "true",
+        "{expr} is still there"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -104,10 +108,32 @@ fn assert_nil(expr: &str) {
 #[test]
 fn every_removed_global_is_nil() {
     for g in [
-        "io", "os", "debug", "package", "dofile", "loadfile", "loadstring", "print", "warn",
-        "collectgarbage", "coroutine", "getfenv", "setfenv", "module", "arg", "jit", "ffi",
-        "string.dump", "string.pack", "string.unpack", "string.packsize", "math.random",
-        "math.randomseed", "newproxy", "gcinfo", "unpack",
+        "io",
+        "os",
+        "debug",
+        "package",
+        "dofile",
+        "loadfile",
+        "loadstring",
+        "print",
+        "warn",
+        "collectgarbage",
+        "coroutine",
+        "getfenv",
+        "setfenv",
+        "module",
+        "arg",
+        "jit",
+        "ffi",
+        "string.dump",
+        "string.pack",
+        "string.unpack",
+        "string.packsize",
+        "math.random",
+        "math.randomseed",
+        "newproxy",
+        "gcinfo",
+        "unpack",
     ] {
         assert_nil(g);
     }
@@ -121,9 +147,15 @@ fn the_real_globals_are_not_reachable() {
     assert_eq!(ok("return getmetatable('').__index == string"), "true");
     assert_eq!(ok("return getmetatable('').__index.dump"), "nil");
     assert_eq!(ok("return getmetatable(_G)"), "nil");
-    assert_eq!(ok("local n = 0 for _ in pairs(_G) do n = n + 1 end return n < 40"), "true");
+    assert_eq!(
+        ok("local n = 0 for _ in pairs(_G) do n = n + 1 end return n < 40"),
+        "true"
+    );
     // Nothing found through `string` leads to the C functions of the pattern library.
-    assert_eq!(ok("return tostring(string.find):find('builtin') == nil"), "true");
+    assert_eq!(
+        ok("return tostring(string.find):find('builtin') == nil"),
+        "true"
+    );
 }
 
 #[test]
@@ -131,9 +163,18 @@ fn load_takes_text_only() {
     assert_eq!(ok("return load('return 1 + 1')()"), "2");
     // The loaded chunk lives in the script's world.
     assert_eq!(ok("return load('return io')()"), "nil");
-    assert_eq!(ok("local f, e = load('\\27Lua\\84\\0') return f == nil and e ~= nil"), "true");
-    assert_eq!(ok("local f, e = load(function() return nil end) return f == nil"), "true");
-    assert_eq!(ok("local f, e = load('return +') return f == nil and e ~= nil"), "true");
+    assert_eq!(
+        ok("local f, e = load('\\27Lua\\84\\0') return f == nil and e ~= nil"),
+        "true"
+    );
+    assert_eq!(
+        ok("local f, e = load(function() return nil end) return f == nil"),
+        "true"
+    );
+    assert_eq!(
+        ok("local f, e = load('return +') return f == nil and e ~= nil"),
+        "true"
+    );
     // An environment may be given, as in Lua.
     assert_eq!(ok("return load('return x', 'c', 't', {x = 7})()"), "7");
     // A chunk over the limit is refused, not parsed.
@@ -145,7 +186,8 @@ fn load_takes_text_only() {
 
 #[test]
 fn require_reads_only_the_plugins_own_files() {
-    let mut f = files("function on_command() patina.store.set('r', require('util.text').twice('ab')) end");
+    let mut f =
+        files("function on_command() patina.store.set('r', require('util.text').twice('ab')) end");
     f.insert(
         "util/text.lua".into(),
         "local M = {} function M.twice(s) return s .. s end return M".into(),
@@ -155,7 +197,16 @@ fn require_reads_only_the_plugins_own_files() {
     command(&mut g.guest).unwrap();
     assert_eq!(g.api.kv.lock().unwrap()["r"], b"abab");
 
-    for name in ["../secret", "/etc/passwd", "a//b", ".hidden", "Upper", "util.text.lua", "io", "x\\0y"] {
+    for name in [
+        "../secret",
+        "/etc/passwd",
+        "a//b",
+        ".hidden",
+        "Upper",
+        "util.text.lua",
+        "io",
+        "x\\0y",
+    ] {
         let r = eval(&format!("return require({name:?})")).unwrap_err();
         assert!(matches!(r, CallError::Trap(_)), "{name}: {r:?}");
     }
@@ -196,14 +247,21 @@ fn nothing_survives_a_call() {
 #[test]
 fn a_finalizer_cannot_be_set() {
     // A finalizer runs with the hook off: it could never be stopped.
-    let r = eval("setmetatable({}, {__gc = function() while true do end end}) return 1").unwrap_err();
-    assert!(matches!(&r, CallError::Trap(m) if m.contains("__gc")), "{r:?}");
+    let r =
+        eval("setmetatable({}, {__gc = function() while true do end end}) return 1").unwrap_err();
+    assert!(
+        matches!(&r, CallError::Trap(m) if m.contains("__gc")),
+        "{r:?}"
+    );
 }
 
 #[test]
 fn the_error_of_a_script_is_a_trap_or_its_own_table() {
     let r = eval("error('boom')").unwrap_err();
-    assert!(matches!(&r, CallError::Trap(m) if m.contains("boom")), "{r:?}");
+    assert!(
+        matches!(&r, CallError::Trap(m) if m.contains("boom")),
+        "{r:?}"
+    );
     let r = eval("local x = nil return x.y").unwrap_err();
     assert!(matches!(r, CallError::Trap(_)));
     let r = eval("error({code = 'not-found', message = 'no such thing'})").unwrap_err();
@@ -225,19 +283,37 @@ fn the_error_of_a_script_is_a_trap_or_its_own_table() {
 
 #[test]
 fn an_infinite_loop_ends_by_fuel() {
-    let b = Budget { fuel: 5_000_000, ticks: 600, memory: 32 << 20 };
-    assert_eq!(eval_with("while true do end", b).unwrap_err(), CallError::OutOfFuel);
+    let b = Budget {
+        fuel: 5_000_000,
+        ticks: 600,
+        memory: 32 << 20,
+    };
+    assert_eq!(
+        eval_with("while true do end", b).unwrap_err(),
+        CallError::OutOfFuel
+    );
 }
 
 #[test]
 fn an_infinite_loop_ends_by_the_clock() {
-    let b = Budget { fuel: u64::MAX / 2, ticks: 3, memory: 32 << 20 };
-    assert_eq!(eval_with("while true do end", b).unwrap_err(), CallError::TimeLimit);
+    let b = Budget {
+        fuel: u64::MAX / 2,
+        ticks: 3,
+        memory: 32 << 20,
+    };
+    assert_eq!(
+        eval_with("while true do end", b).unwrap_err(),
+        CallError::TimeLimit
+    );
 }
 
 #[test]
 fn a_limit_cannot_be_caught_by_pcall() {
-    let b = Budget { fuel: 5_000_000, ticks: 600, memory: 32 << 20 };
+    let b = Budget {
+        fuel: 5_000_000,
+        ticks: 600,
+        memory: 32 << 20,
+    };
     for body in [
         // The loop inside is stopped; the one around it must not go on.
         "while true do pcall(function() while true do end end) end",
@@ -252,20 +328,30 @@ fn a_limit_cannot_be_caught_by_pcall() {
     ] {
         eprintln!("BODY {body}");
         let mut f = guest_with(
-            files(&format!("function on_command() local function f() {body} end f() end")),
+            files(&format!(
+                "function on_command() local function f() {body} end f() end"
+            )),
             Allowed::all(),
             allow(),
             b,
         )
         .unwrap();
-        assert_eq!(command(&mut f.guest).unwrap_err(), CallError::OutOfFuel, "{body}");
+        assert_eq!(
+            command(&mut f.guest).unwrap_err(),
+            CallError::OutOfFuel,
+            "{body}"
+        );
         assert!(f.api.kv.lock().unwrap().get("after").is_none(), "{body}");
     }
 }
 
 #[test]
 fn memory_is_limited_and_the_error_cannot_be_caught() {
-    let b = Budget { fuel: u64::MAX / 2, ticks: 600, memory: 8 << 20 };
+    let b = Budget {
+        fuel: u64::MAX / 2,
+        ticks: 600,
+        memory: 8 << 20,
+    };
     for body in [
         "local t = {} for i = 1, 1e9 do t[i] = i end",
         "local s = 'x' while true do s = s .. s end",
@@ -304,7 +390,10 @@ fn big_strings_are_refused_before_they_are_made() {
     assert!(matches!(r, CallError::Trap(m) if m.contains("too large")));
     assert_eq!(ok("return #('x'):rep(1000, ',')"), "1999");
     let r = eval("local s = ('x'):rep(10 * 1024 * 1024) return #s:gsub('x', 'yy')").unwrap_err();
-    assert!(matches!(&r, CallError::Trap(m) if m.contains("too large")), "{r:?}");
+    assert!(
+        matches!(&r, CallError::Trap(m) if m.contains("too large")),
+        "{r:?}"
+    );
     let r = eval("return #string.format('%99999d', 1)");
     assert!(r.is_err());
 }
@@ -313,21 +402,40 @@ fn big_strings_are_refused_before_they_are_made() {
 fn deep_recursion_is_an_error_not_a_crash() {
     // With the memory of the product the stack limit of Lua comes first; with a small one the
     // memory limit does.
-    let big = Budget { memory: 128 << 20, ..budget() };
-    let r = eval_with("local function f(n) return 1 + f(n + 1) end return f(1)", big).unwrap_err();
-    assert!(matches!(&r, CallError::Trap(m) if m.contains("stack overflow")), "{r:?}");
+    let big = Budget {
+        memory: 128 << 20,
+        ..budget()
+    };
+    let r = eval_with(
+        "local function f(n) return 1 + f(n + 1) end return f(1)",
+        big,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&r, CallError::Trap(m) if m.contains("stack overflow")),
+        "{r:?}"
+    );
     assert_eq!(
-        eval_with("local function f(n) return 1 + f(n + 1) end local ok, e = pcall(f, 1) return ok", big).unwrap(),
+        eval_with(
+            "local function f(n) return 1 + f(n + 1) end local ok, e = pcall(f, 1) return ok",
+            big
+        )
+        .unwrap(),
         "false"
     );
     let r = eval("local function f(n) return 1 + f(n + 1) end return f(1)").unwrap_err();
-    assert!(matches!(r, CallError::OutOfMemory | CallError::Trap(_)), "{r:?}");
+    assert!(
+        matches!(r, CallError::OutOfMemory | CallError::Trap(_)),
+        "{r:?}"
+    );
     // Through metamethods and C functions (the C stack).
     let r = eval("local t = setmetatable({}, {}) getmetatable(t).__index = function(t, k) return t[k] end return t.x")
         .unwrap_err();
     assert!(matches!(r, CallError::Trap(_)), "{r:?}");
-    let r = eval("local function f() return tostring(setmetatable({}, {__tostring = f})) end return f()")
-        .unwrap_err();
+    let r = eval(
+        "local function f() return tostring(setmetatable({}, {__tostring = f})) end return f()",
+    )
+    .unwrap_err();
     assert!(matches!(r, CallError::Trap(_)), "{r:?}");
     // A deeply nested source is refused by the parser.
     let src = format!("return {}1{}", "(".repeat(100_000), ")".repeat(100_000));
@@ -344,7 +452,10 @@ fn coroutines_are_not_there() {
 fn patterns_end_by_their_budget() {
     // The classic: it would run for years in the C library.
     let r = eval("return ('a'):rep(1e6):find('.-.-.-b')").unwrap_err();
-    assert!(matches!(&r, CallError::Trap(m) if m.contains("too complex")), "{r:?}");
+    assert!(
+        matches!(&r, CallError::Trap(m) if m.contains("too complex")),
+        "{r:?}"
+    );
     for body in [
         "return (('a'):rep(200000)):find('a*a*a*a*b')",
         "return (('a'):rep(200000)):match('.*.*.*.*x')",
@@ -352,10 +463,17 @@ fn patterns_end_by_their_budget() {
         "for w in (('a'):rep(1e6)):gmatch('.-.-.-b') do end",
     ] {
         let r = eval(body).unwrap_err();
-        assert!(matches!(&r, CallError::Trap(m) if m.contains("complex")), "{body}: {r:?}");
+        assert!(
+            matches!(&r, CallError::Trap(m) if m.contains("complex")),
+            "{body}: {r:?}"
+        );
     }
     // Caught and tried again, the budget of the whole call is what ends it.
-    let b = Budget { fuel: 200_000_000, ticks: 600, memory: 64 << 20 };
+    let b = Budget {
+        fuel: 200_000_000,
+        ticks: 600,
+        memory: 64 << 20,
+    };
     let r = eval_with(
         "local s = ('a'):rep(1e6) while true do pcall(string.find, s, '.-.-.-b') end",
         b,
@@ -363,7 +481,11 @@ fn patterns_end_by_their_budget() {
     .unwrap_err();
     assert_eq!(r, CallError::OutOfFuel);
     // And a long pattern job is stopped by the clock.
-    let b = Budget { fuel: u64::MAX / 2, ticks: 2, memory: 64 << 20 };
+    let b = Budget {
+        fuel: u64::MAX / 2,
+        ticks: 2,
+        memory: 64 << 20,
+    };
     let r = eval_with(
         "local s = ('a'):rep(1e6) while true do pcall(string.find, s, '.-.-.-b') end",
         b,
@@ -375,10 +497,19 @@ fn patterns_end_by_their_budget() {
 #[test]
 fn patterns_work_like_lua() {
     assert_eq!(ok("return ('THE (quick) fox'):find('%((%a+)%)')"), "5");
-    assert_eq!(ok("return select(3, ('THE (quick) fox'):find('%((%a+)%)'))"), "quick");
+    assert_eq!(
+        ok("return select(3, ('THE (quick) fox'):find('%((%a+)%)'))"),
+        "quick"
+    );
     assert_eq!(ok("return ('  trim  '):match('^%s*(.-)%s*$')"), "trim");
-    assert_eq!(ok("return ('hello'):gsub('l+', function(m) return '<' .. m .. '>' end)"), "he<ll>o");
-    assert_eq!(ok("return ('$name is $age'):gsub('%$(%w+)', {name = 'Ann', age = 30})"), "Ann is 30");
+    assert_eq!(
+        ok("return ('hello'):gsub('l+', function(m) return '<' .. m .. '>' end)"),
+        "he<ll>o"
+    );
+    assert_eq!(
+        ok("return ('$name is $age'):gsub('%$(%w+)', {name = 'Ann', age = 30})"),
+        "Ann is 30"
+    );
     assert_eq!(ok("return ('abc'):gsub('', '-')"), "-a-b-c-");
     assert_eq!(ok("return ('abc'):gsub('%w', '%0%0', 2)"), "aabbc");
     assert_eq!(ok("return ('x'):gsub('x', '%1')"), "x");
@@ -387,8 +518,14 @@ fn patterns_work_like_lua() {
     assert_eq!(ok("return ('abc'):find('b', -1)"), "nil");
     assert_eq!(ok("return ('abc'):find('')"), "1");
     assert_eq!(ok("return ('abc'):find('', 10)"), "nil");
-    assert_eq!(ok("return ('k=v; k2=v2'):gsub('(%w+)=(%w+)', '%2=%1')"), "v=k; v2=k2");
-    assert_eq!(ok("local n = 0 for a, b in ('k=v, x=y'):gmatch('(%w+)=(%w+)') do n = n + 1 end return n"), "2");
+    assert_eq!(
+        ok("return ('k=v; k2=v2'):gsub('(%w+)=(%w+)', '%2=%1')"),
+        "v=k; v2=k2"
+    );
+    assert_eq!(
+        ok("local n = 0 for a, b in ('k=v, x=y'):gmatch('(%w+)=(%w+)') do n = n + 1 end return n"),
+        "2"
+    );
     assert_eq!(ok("return ('()'):find('()', 1)"), "1");
     // Errors of a malformed pattern are errors of the script, not crashes.
     for p in ["[a", "%", "(", "%b", "%f", "(()", "[%"] {
@@ -401,21 +538,41 @@ fn patterns_work_like_lua() {
 fn the_table_functions_run_under_the_budget() {
     assert_eq!(ok("local t = {1, 2, 3} table.insert(t, 4) table.insert(t, 1, 0) return table.concat(t, ',')"), "0,1,2,3,4");
     assert_eq!(ok("local t = {1, 2, 3} local x = table.remove(t, 1) return x .. ':' .. table.concat(t, ',')"), "1:2,3");
-    assert_eq!(ok("local t = {1, 2, 3} return table.remove(t) .. ':' .. #t"), "3:2");
-    assert_eq!(ok("local t = table.move({1, 2, 3}, 1, 3, 2) return table.concat(t, ',')"), "1,1,2,3");
-    assert_eq!(ok("local t = {3, 1, 2} table.sort(t) return table.concat(t, ',')"), "1,2,3");
+    assert_eq!(
+        ok("local t = {1, 2, 3} return table.remove(t) .. ':' .. #t"),
+        "3:2"
+    );
+    assert_eq!(
+        ok("local t = table.move({1, 2, 3}, 1, 3, 2) return table.concat(t, ',')"),
+        "1,1,2,3"
+    );
+    assert_eq!(
+        ok("local t = {3, 1, 2} table.sort(t) return table.concat(t, ',')"),
+        "1,2,3"
+    );
     // A table that claims to be huge cannot keep the host in a C loop.
-    let b = Budget { fuel: 5_000_000, ticks: 600, memory: 32 << 20 };
+    let b = Budget {
+        fuel: 5_000_000,
+        ticks: 600,
+        memory: 32 << 20,
+    };
     let r = eval_with(
         "local t = setmetatable({}, {__len = function() return 1e12 end}) table.insert(t, 1, 'x')",
         b,
     )
     .unwrap_err();
     assert_eq!(r, CallError::OutOfFuel);
-    let r = eval("local t = setmetatable({}, {__len = function() return 1e12 end}) table.sort(t)").unwrap_err();
-    assert!(matches!(&r, CallError::Trap(m) if m.contains("too long")), "{r:?}");
+    let r = eval("local t = setmetatable({}, {__len = function() return 1e12 end}) table.sort(t)")
+        .unwrap_err();
+    assert!(
+        matches!(&r, CallError::Trap(m) if m.contains("too long")),
+        "{r:?}"
+    );
     let r = eval("table.move({}, 1, 1e12, 1)").unwrap_err();
-    assert!(matches!(&r, CallError::Trap(m) if m.contains("too many")), "{r:?}");
+    assert!(
+        matches!(&r, CallError::Trap(m) if m.contains("too many")),
+        "{r:?}"
+    );
     assert!(eval("table.unpack({}, 1, 1e18)").is_err());
 }
 
@@ -433,13 +590,20 @@ fn a_script_that_fails_to_parse_is_not_loaded() {
     assert!(matches!(r, Err(LoadError::Invalid(m)) if m.contains("main.lua")));
     let mut f = files("x = 1");
     f.insert("../evil.lua".into(), "x = 1".into());
-    assert!(matches!(guest_with(f, Allowed::all(), allow(), budget()), Err(LoadError::Invalid(_))));
+    assert!(matches!(
+        guest_with(f, Allowed::all(), allow(), budget()),
+        Err(LoadError::Invalid(_))
+    ));
     let mut f = files("x = 1");
-    f.insert("big.lua".into(), "-".repeat(crate::limits::MAX_LUA_FILE + 1));
-    assert!(matches!(guest_with(f, Allowed::all(), allow(), budget()), Err(LoadError::TooLarge)));
+    f.insert(
+        "big.lua".into(),
+        "-".repeat(crate::limits::MAX_LUA_FILE + 1),
+    );
+    assert!(matches!(
+        guest_with(f, Allowed::all(), allow(), budget()),
+        Err(LoadError::TooLarge)
+    ));
 }
-
-
 
 // ---------------------------------------------------------------------------------------------
 // The rights gate: the script reaches the host only through `Gated`
@@ -482,11 +646,16 @@ local function all()
 end
 ";
 
-fn report(gate: Arc<dyn crate::RightGate>, allowed: Allowed) -> (Arc<Recorder>, Vec<(String, String)>) {
+fn report(
+    gate: Arc<dyn crate::RightGate>,
+    allowed: Allowed,
+) -> (Arc<Recorder>, Vec<(String, String)>) {
     let main = format!("{TRY_ALL}\nfunction init() all() end");
     let mut f = guest_with(files(&main), allowed, gate, budget()).unwrap();
     let r = dispatch(&mut f.guest, &Call::Init).unwrap_err();
-    let CallError::Plugin(e) = r else { panic!("{r:?}") };
+    let CallError::Plugin(e) = r else {
+        panic!("{r:?}")
+    };
     let pairs = e
         .message
         .split(' ')
@@ -514,7 +683,11 @@ fn a_gate_that_denies_everything_stops_every_call() {
 fn a_gate_that_asks_makes_every_call_wait_for_the_user() {
     let (api, results) = report(Arc::new(Fixed(Gate::Ask)), Allowed::all());
     for (name, code) in &results {
-        let want = if name == "log" { "ok" } else { "needs-approval" };
+        let want = if name == "log" {
+            "ok"
+        } else {
+            "needs-approval"
+        };
         assert_eq!(code, want, "{name}");
     }
     assert!(api.calls().is_empty());
@@ -524,7 +697,12 @@ fn a_gate_that_asks_makes_every_call_wait_for_the_user() {
 fn only_what_the_gate_allows_reaches_the_api() {
     struct OnlyStore;
     impl crate::RightGate for OnlyStore {
-        fn check(&self, _: &patina_ids::PluginId, right: &patina_ids::Right, _: Option<&str>) -> Gate {
+        fn check(
+            &self,
+            _: &patina_ids::PluginId,
+            right: &patina_ids::Right,
+            _: Option<&str>,
+        ) -> Gate {
             if right.0 == "store" {
                 Gate::Allow
             } else {
@@ -565,14 +743,23 @@ fn an_interface_without_a_right_in_the_manifest_is_refused_by_name() {
 fn the_sizes_of_the_gate_apply_to_scripts_too() {
     let r = eval("return pcall(patina.store.set, 'k', ('x'):rep(2 * 1024 * 1024))").unwrap();
     assert_eq!(r, "false");
-    let r = eval("local ok, e = pcall(patina.store.set, 'k', ('x'):rep(2 * 1024 * 1024)) return e.code").unwrap();
+    let r = eval(
+        "local ok, e = pcall(patina.store.set, 'k', ('x'):rep(2 * 1024 * 1024)) return e.code",
+    )
+    .unwrap();
     assert_eq!(r, "too-large");
     assert_eq!(
         ok("local ok, e = pcall(patina.net.fetch, {target = 't', path = 'no-slash'}) return e.code"),
         "invalid"
     );
-    assert_eq!(ok("local ok, e = pcall(patina.timer.start, 't', 10) return e.code"), "invalid");
-    assert_eq!(ok("local ok, e = pcall(patina.docks.register, {}) return e.code"), "unavailable");
+    assert_eq!(
+        ok("local ok, e = pcall(patina.timer.start, 't', 10) return e.code"),
+        "invalid"
+    );
+    assert_eq!(
+        ok("local ok, e = pcall(patina.docks.register, {}) return e.code"),
+        "unavailable"
+    );
     // A value that is no text: an error of the script, not of the host.
     let r = eval("return patina.store.set({}, 'v')").unwrap_err();
     assert!(matches!(r, CallError::Trap(_)), "{r:?}");
@@ -580,9 +767,15 @@ fn the_sizes_of_the_gate_apply_to_scripts_too() {
 
 #[test]
 fn the_store_keeps_bytes_and_the_host_answers_come_back() {
-    assert_eq!(ok("patina.store.set('a', 'x\\0y') return #patina.store.get('a')"), "3");
+    assert_eq!(
+        ok("patina.store.set('a', 'x\\0y') return #patina.store.get('a')"),
+        "3"
+    );
     assert_eq!(ok("return patina.store.get('missing')"), "nil");
-    assert_eq!(ok("patina.store.set('n', 42) return patina.store.get('n')"), "42");
+    assert_eq!(
+        ok("patina.store.set('n', 42) return patina.store.get('n')"),
+        "42"
+    );
     assert_eq!(ok("local r = patina.net.fetch{target = 'api', path = '/x', method = 'POST', headers = {{'a', 'b'}}, body = 'x'} return r.status .. ':' .. #r.body .. ':' .. #r.headers"), "200:0:0");
     assert_eq!(ok("return patina.panes.read_text(1, 10) == ''"), "true");
     assert_eq!(ok("return patina.panes.cwd(1)"), "nil");
@@ -636,10 +829,20 @@ end
 "#;
 
 fn rights(names: &[&str]) -> Allowed {
-    Allowed::from_rights(names.iter().map(|n| patina_ids::Right((*n).to_owned())).collect::<Vec<_>>().iter())
+    Allowed::from_rights(
+        names
+            .iter()
+            .map(|n| patina_ids::Right((*n).to_owned()))
+            .collect::<Vec<_>>()
+            .iter(),
+    )
 }
 
-fn lua_runtime(main: &str, allowed: Allowed, gate: Arc<dyn crate::RightGate>) -> (Runtime, Arc<Recorder>) {
+fn lua_runtime(
+    main: &str,
+    allowed: Allowed,
+    gate: Arc<dyn crate::RightGate>,
+) -> (Runtime, Arc<Recorder>) {
     let rt = Runtime::start().unwrap();
     let api = Arc::new(Recorder::default());
     rt.load_lua(
@@ -675,9 +878,18 @@ fn a_script_registers_a_sidebar_view_and_renders_a_list() {
     assert!(api.calls().iter().any(|c| c.starts_with("timer_start")));
 
     let r = rt
-        .call(&id, Call::View { id: "alarms".into(), size: SIZE }, WAIT)
+        .call(
+            &id,
+            Call::View {
+                id: "alarms".into(),
+                size: SIZE,
+            },
+            WAIT,
+        )
         .unwrap();
-    let Reply::Tree(TreeChange::Full(tree)) = r else { panic!("{r:?}") };
+    let Reply::Tree(TreeChange::Full(tree)) = r else {
+        panic!("{r:?}")
+    };
     let root = &tree.nodes[tree.root as usize];
     assert!(matches!(root.kind, Kind::Column(_)));
     assert!(matches!(root.size.width, Length::Fixed(w) if w == 300.0));
@@ -686,7 +898,10 @@ fn a_script_registers_a_sidebar_view_and_renders_a_list() {
         panic!("no list")
     };
     assert_eq!(
-        list.items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(),
+        list.items
+            .iter()
+            .map(|i| i.key.as_str())
+            .collect::<Vec<_>>(),
         ["a1", "a2", "a3"]
     );
     assert_eq!(list.items[0].color, Some(Color::Danger));
@@ -696,29 +911,64 @@ fn a_script_registers_a_sidebar_view_and_renders_a_list() {
     // The row of the first item: a badge and a bold text.
     let row = &tree.nodes[list.items[0].node as usize];
     assert!(matches!(&row.kind, Kind::Row(r) if r.stack.spacing == 8.0));
-    let Kind::Badge(b) = &tree.nodes[row.children[0] as usize].kind else { panic!() };
+    let Kind::Badge(b) = &tree.nodes[row.children[0] as usize].kind else {
+        panic!()
+    };
     assert_eq!((b.text.as_str(), b.color), ("danger", Color::Danger));
-    let Kind::Text(t) = &tree.nodes[row.children[1] as usize].kind else { panic!() };
+    let Kind::Text(t) = &tree.nodes[row.children[1] as usize].kind else {
+        panic!()
+    };
     assert_eq!(t.spans[0].text, "Disk almost full");
     assert!(t.spans[0].bold);
 
     // Commands, UI events and toasts reach the plugin and, through it, the API.
     assert_eq!(
-        rt.call(&id, Call::Command { id: "ack".into(), args: vec![("id".into(), "a2".into())] }, WAIT),
+        rt.call(
+            &id,
+            Call::Command {
+                id: "ack".into(),
+                args: vec![("id".into(), "a2".into())]
+            },
+            WAIT
+        ),
         Ok(Reply::Done)
     );
     assert_eq!(api.kv.lock().unwrap()["acked"], b"a2");
     let click = UiEvent::Click(UiTarget {
         id: "alarm-list".into(),
-        item: Some(ItemRef { list_id: "alarm-list".into(), key: "a3".into() }),
+        item: Some(ItemRef {
+            list_id: "alarm-list".into(),
+            key: "a3".into(),
+        }),
     });
-    assert_eq!(rt.call(&id, Call::Ui { view: "alarms".into(), event: click }, WAIT), Ok(Reply::Done));
+    assert_eq!(
+        rt.call(
+            &id,
+            Call::Ui {
+                view: "alarms".into(),
+                event: click
+            },
+            WAIT
+        ),
+        Ok(Reply::Done)
+    );
     assert_eq!(api.kv.lock().unwrap()["ui"], b"click:alarm-list:a3:nil");
     let change = UiEvent::Change(UiChange {
-        target: UiTarget { id: "q".into(), item: None },
+        target: UiTarget {
+            id: "q".into(),
+            item: None,
+        },
         value: "text".into(),
     });
-    rt.call(&id, Call::Ui { view: "alarms".into(), event: change }, WAIT).unwrap();
+    rt.call(
+        &id,
+        Call::Ui {
+            view: "alarms".into(),
+            event: change,
+        },
+        WAIT,
+    )
+    .unwrap();
     assert_eq!(api.kv.lock().unwrap()["ui"], b"change:q:-:text");
     assert!(api.calls().iter().any(|c| c.starts_with("toast")));
 }
@@ -729,7 +979,10 @@ fn the_same_script_without_the_dock_right_does_not_register() {
     // The allowed set has no dock interface: `patina.docks` is a clear error, the call fails
     // with it and registers nothing.
     let r = rt.call(&pid("lua"), Call::Init, WAIT).unwrap_err();
-    assert!(matches!(&r, CallError::Plugin(e) if e.code == ErrorCode::Denied), "{r:?}");
+    assert!(
+        matches!(&r, CallError::Plugin(e) if e.code == ErrorCode::Denied),
+        "{r:?}"
+    );
     assert!(api.registered.lock().unwrap().is_empty());
 }
 
@@ -738,17 +991,34 @@ fn a_script_without_the_function_answers_unsupported() {
     let (rt, _) = lua_runtime("function on_event() end", Allowed::all(), allow());
     let id = pid("lua");
     for call in [
-        Call::View { id: "v".into(), size: SIZE },
-        Call::Pane { kind: "k".into(), pane: 1, size: SIZE },
+        Call::View {
+            id: "v".into(),
+            size: SIZE,
+        },
+        Call::Pane {
+            kind: "k".into(),
+            pane: 1,
+            size: SIZE,
+        },
         Call::Marks("text".into()),
-        Call::Command { id: "c".into(), args: vec![] },
+        Call::Command {
+            id: "c".into(),
+            args: vec![],
+        },
     ] {
         assert_eq!(rt.call(&id, call, WAIT), Err(CallError::Unsupported));
     }
     // Calls that need no answer do nothing.
     assert_eq!(rt.call(&id, Call::Init, WAIT), Ok(Reply::Done));
     assert_eq!(
-        rt.call(&id, Call::SettingsChanged { key: "k".into(), value: Value::Flag(true) }, WAIT),
+        rt.call(
+            &id,
+            Call::SettingsChanged {
+                key: "k".into(),
+                value: Value::Flag(true)
+            },
+            WAIT
+        ),
         Ok(Reply::Done)
     );
 }
@@ -783,7 +1053,16 @@ fn what_a_script_answers_is_checked_like_what_a_component_answers() {
       end"#;
     let (rt, _) = lua_runtime(main, Allowed::all(), allow());
     let id = pid("lua");
-    let call = |v: &str| rt.call(&id, Call::View { id: v.into(), size: SIZE }, WAIT);
+    let call = |v: &str| {
+        rt.call(
+            &id,
+            Call::View {
+                id: v.into(),
+                size: SIZE,
+            },
+            WAIT,
+        )
+    };
     for bad in ["dup", "deep", "icon", "kind", "plain", "cycle", "bad color"] {
         let r = call(bad).unwrap_err();
         assert!(matches!(r, CallError::Invalid(_)), "{bad}: {r:?}");
@@ -821,14 +1100,36 @@ fn a_script_answers_updates_marks_and_cards() {
     let (rt, _) = lua_runtime(main, Allowed::all(), allow());
     let id = pid("lua");
 
-    let r = rt.call(&id, Call::View { id: "x".into(), size: SIZE }, WAIT).unwrap();
-    let Reply::Tree(TreeChange::Update(patches)) = r else { panic!("{r:?}") };
+    let r = rt
+        .call(
+            &id,
+            Call::View {
+                id: "x".into(),
+                size: SIZE,
+            },
+            WAIT,
+        )
+        .unwrap();
+    let Reply::Tree(TreeChange::Update(patches)) = r else {
+        panic!("{r:?}")
+    };
     assert_eq!(patches.len(), 2);
-    let Patch::ListUpdate(l) = &patches[0] else { panic!() };
-    assert_eq!((l.id.as_str(), l.remove.clone(), l.order.clone()), ("l", vec!["old".to_owned()], Some(vec!["b".to_owned(), "a".to_owned()])));
+    let Patch::ListUpdate(l) = &patches[0] else {
+        panic!()
+    };
+    assert_eq!(
+        (l.id.as_str(), l.remove.clone(), l.order.clone()),
+        (
+            "l",
+            vec!["old".to_owned()],
+            Some(vec!["b".to_owned(), "a".to_owned()])
+        )
+    );
     assert_eq!(l.upsert.len(), 2);
     assert_eq!(l.pool.len(), 3);
-    let Patch::Replace(t) = &patches[1] else { panic!() };
+    let Patch::Replace(t) = &patches[1] else {
+        panic!()
+    };
     assert_eq!(t.nodes[t.root as usize].id.as_deref(), Some("t"));
 
     let text = "ok ERROR 42 and ERROR 7!";
@@ -842,8 +1143,21 @@ fn a_script_answers_updates_marks_and_cards() {
     assert_eq!(m[0].style.underline, Underline::Wavy);
     assert_eq!(m[0].hover.as_deref(), Some("err"));
 
-    let ctx = HoverCtx { pane: Some(3), text: "ERROR 42".into(), data: Some("ERROR 42".into()) };
-    let r = rt.call(&id, Call::Hover { id: "err".into(), ctx }, WAIT).unwrap();
+    let ctx = HoverCtx {
+        pane: Some(3),
+        text: "ERROR 42".into(),
+        data: Some("ERROR 42".into()),
+    };
+    let r = rt
+        .call(
+            &id,
+            Call::Hover {
+                id: "err".into(),
+                ctx,
+            },
+            WAIT,
+        )
+        .unwrap();
     let Reply::Card(c) = r else { panic!() };
     assert_eq!(c.title, "Error ERROR 42");
     assert_eq!(c.body.len(), 2);
@@ -857,7 +1171,9 @@ fn a_script_answers_updates_marks_and_cards() {
         Allowed::all(),
         allow(),
     );
-    let r = rt2.call(&pid("lua"), Call::Marks("short".into()), WAIT).unwrap_err();
+    let r = rt2
+        .call(&pid("lua"), Call::Marks("short".into()), WAIT)
+        .unwrap_err();
     assert!(matches!(r, CallError::Invalid(_)), "{r:?}");
 }
 
@@ -869,7 +1185,11 @@ fn events_commands_and_settings_reach_the_script() {
     "#;
     let (rt, api) = lua_runtime(main, Allowed::all(), allow());
     let id = pid("lua");
-    let ev = Event { kind: "pane.opened".into(), pane: Some(7), data: r#"{"a":1}"#.into() };
+    let ev = Event {
+        kind: "pane.opened".into(),
+        pane: Some(7),
+        data: r#"{"a":1}"#.into(),
+    };
     rt.call(&id, Call::Event(ev), WAIT).unwrap();
     assert_eq!(api.kv.lock().unwrap()["event"], br#"pane.opened|7|{"a":1}"#);
     for (v, want) in [
@@ -878,7 +1198,15 @@ fn events_commands_and_settings_reach_the_script() {
         (Value::Number(1.5), "k=1.5:floatnumber"),
         (Value::Text("t".into()), "k=t:nilstring"),
     ] {
-        rt.call(&id, Call::SettingsChanged { key: "k".into(), value: v }, WAIT).unwrap();
+        rt.call(
+            &id,
+            Call::SettingsChanged {
+                key: "k".into(),
+                value: v,
+            },
+            WAIT,
+        )
+        .unwrap();
         assert_eq!(api.kv.lock().unwrap()["setting"], want.as_bytes());
     }
 }
@@ -929,10 +1257,18 @@ fn contributions_of_every_kind_are_read() {
     assert_eq!(c.menu[0].group, MenuGroup::Selection);
     assert_eq!(c.commands[0].args[0].choices, ["1", "2"]);
     assert_eq!(c.commands[0].right.as_deref(), Some("commands.run"));
-    assert_eq!(c.bindings[0].args, [("a".to_owned(), "1".to_owned()), ("b".to_owned(), "2".to_owned())]);
+    assert_eq!(
+        c.bindings[0].args,
+        [
+            ("a".to_owned(), "1".to_owned()),
+            ("b".to_owned(), "2".to_owned())
+        ]
+    );
     let s = &c.settings[0].settings;
     assert!(matches!(s[1].kind, SettingKind::Integer((1, 9, 2))));
-    assert!(matches!(&s[2].kind, SettingKind::Choice(o) if o[1].label == "Bee" && o[0].label == "a"));
+    assert!(
+        matches!(&s[2].kind, SettingKind::Choice(o) if o[1].label == "Bee" && o[0].label == "a")
+    );
     assert!(s[2].restart);
     assert!(matches!(&s[3].kind, SettingKind::Text(t) if t.secret));
     assert_eq!(s[3].help.as_deref(), Some("h"));
@@ -944,5 +1280,141 @@ fn contributions_of_every_kind_are_read() {
         allow(),
     );
     let r = rt.call(&pid("lua"), Call::Init, WAIT).unwrap_err();
-    assert!(matches!(&r, CallError::Plugin(e) if e.code == ErrorCode::Invalid && e.message.contains("views[1]")), "{r:?}");
+    assert!(
+        matches!(&r, CallError::Plugin(e) if e.code == ErrorCode::Invalid && e.message.contains("views[1]")),
+        "{r:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// More attacks, and the helpers
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn a_script_learns_no_addresses() {
+    assert_eq!(ok("return tostring({})"), "table");
+    assert_eq!(
+        ok("return tostring(print) .. tostring(function() end)"),
+        "nilfunction"
+    );
+    assert_eq!(
+        ok("return string.format('%s|%s', {}, function() end)"),
+        "table|function"
+    );
+    assert_eq!(
+        ok("return tostring(setmetatable({}, {__tostring = function() return 'mine' end}))"),
+        "mine"
+    );
+    assert_eq!(
+        ok("return string.format('%5.2f|%d|%s', 1.5, 3, 'x')"),
+        " 1.50|3|x"
+    );
+    assert_eq!(ok("return string.format('100%%')"), "100%");
+    for f in ["%p", "%-5p", "%5.1p", "x %% %p"] {
+        let r = eval(&format!("return string.format({f:?}, {{}})")).unwrap_err();
+        assert!(
+            matches!(&r, CallError::Trap(m) if m.contains("%p")),
+            "{f}: {r:?}"
+        );
+    }
+    assert!(eval("return ('%p'):format('x')").is_err());
+}
+
+#[test]
+fn closing_a_variable_cannot_outlive_the_limits() {
+    // The handler of a to-be-closed variable runs while a dead call unwinds.
+    let b = Budget {
+        fuel: 3_000_000,
+        ticks: 600,
+        memory: 32 << 20,
+    };
+    let r = eval_with(
+        "local x <close> = setmetatable({}, {__close = function() while true do end end}) while true do end",
+        b,
+    )
+    .unwrap_err();
+    assert_eq!(r, CallError::OutOfFuel);
+}
+
+#[test]
+fn closing_values_of_every_kind_cannot_outlive_the_limits() {
+    let b = Budget {
+        fuel: 3_000_000,
+        ticks: 600,
+        memory: 32 << 20,
+    };
+    // The closing value of a generic `for`, a metatable changed after the declaration, and a
+    // handler that fails and loops inside `pcall`.
+    for src in [
+        "local mt = {__close = function() end} local c = setmetatable({}, mt) mt.__close = function() while true do end end for _ in function() return nil end, nil, nil, c do while true do end end",
+        "local mt = {__close = function() end} local x <close> = setmetatable({}, mt) mt.__close = function() pcall(function() while true do end end) while true do end end while true do end",
+        "local x <close> = setmetatable({}, {__close = function() error('x') end}) while true do end",
+    ] {
+        assert_eq!(eval_with(src, b.clone()).unwrap_err(), CallError::OutOfFuel, "{src}");
+    }
+}
+
+#[test]
+fn the_string_library_cannot_be_turned_against_the_host() {
+    // The metatable of strings leads to the table `string`; changing it changes this call only.
+    assert!(eval("string.find = nil return ('x'):find('x')").is_err());
+    // Whatever the script does to `string`, `math`, `table`, `_G`, the next call is untouched.
+    assert_eq!(ok("return ('x'):find('x')"), "1");
+    // rawset on the globals, setmetatable on the globals, on `string`:
+    assert_eq!(ok("rawset(_G, 'x', 1) setmetatable(_G, {__index = function() return 5 end}) return undefinedname"), "5");
+    assert_eq!(
+        ok("setmetatable(string, {__index = function() error('boom') end}) return #('abc')"),
+        "3"
+    );
+}
+
+#[test]
+fn json_goes_both_ways() {
+    assert_eq!(ok("local t = patina.json.decode('{\"a\": [1, 2.5, \"x\", true, null], \"b\": {\"c\": 7}}') return t.a[1] .. ':' .. t.a[2] .. ':' .. t.a[3] .. ':' .. tostring(t.a[4]) .. ':' .. tostring(t.a[5] == patina.json.null) .. ':' .. t.b.c .. ':' .. math.type(t.a[1])"), "1:2.5:x:true:true:7:integer");
+    assert_eq!(
+        ok("return patina.json.encode({b = {1, 2, {x = 'y'}}, a = true, c = patina.json.null})"),
+        r#"{"a":true,"b":[1,2,{"x":"y"}],"c":null}"#
+    );
+    assert_eq!(
+        ok("return patina.json.encode('quote\" \\\\n')"),
+        r#""quote\" \\n""#
+    );
+    assert_eq!(
+        ok("local v, e = patina.json.decode('{oops') return tostring(v) .. ':' .. e:sub(1, 5)"),
+        "nil:json:"
+    );
+    assert_eq!(
+        ok("return patina.json.decode(('['):rep(1000) .. (']'):rep(1000)) == nil"),
+        "true"
+    );
+    // What cannot be written is an error of the script.
+    for v in [
+        "function() end",
+        "0/0",
+        "{[{}] = 1}",
+        "string.char(255)",
+        "(function() local t = {} t[1] = t return t end)()",
+    ] {
+        let r = eval(&format!("return patina.json.encode({v})")).unwrap_err();
+        assert!(matches!(r, CallError::Trap(_)), "{v}: {r:?}");
+    }
+    let r =
+        eval("return #patina.json.encode(patina.json.decode('[' .. ('0,'):rep(1.5e5) .. '0]'))")
+            .unwrap();
+    assert!(r.parse::<usize>().unwrap() >= 300_000, "{r}");
+    // More entries than the list cap is an error, not a slow call.
+    assert!(matches!(
+        eval("return patina.json.encode(patina.json.decode('[' .. ('0,'):rep(5e5) .. '0]'))")
+            .unwrap_err(),
+        CallError::Trap(_)
+    ));
+    // Over the cap of 2 MiB the text is refused, not parsed.
+    assert_eq!(
+        ok("return patina.json.decode('[' .. ('0,'):rep(2e6) .. '0]') == nil"),
+        "true"
+    );
+    assert_eq!(
+        ok("return patina.json.decode(('['):rep(3e6)) == nil"),
+        "true"
+    );
 }

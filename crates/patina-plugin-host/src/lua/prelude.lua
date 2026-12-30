@@ -10,6 +10,7 @@ local rawpcall, rawxpcall, rawerror = pcall, xpcall, error
 local rawsetmetatable = setmetatable
 local type, select, tostring, rawget, ipairs = type, select, tostring, rawget, ipairs
 local mtype, tointeger, maxinteger = math.type, math.tointeger, math.maxinteger
+local unpack = table.unpack
 
 -- Errors of the host are tables with a stable `code` (the error codes of the WIT file).
 local ERR = {
@@ -72,6 +73,43 @@ local S = G.string
 S.dump, S.pack, S.packsize, S.unpack = nil, nil, nil, nil
 for k, f in pairs(H.string) do S[k] = f end
 E.string = S
+
+-- The script must not learn where objects live in memory: no addresses in `tostring` of tables
+-- and functions (the default text is `table: 0x...`), none in `string.format("%s")`, no `%p`.
+local nativetostring = G.tostring
+local function plain(v)
+  local t = type(v)
+  if t == "string" or t == "number" or t == "boolean" or t == "nil" then return nativetostring(v) end
+  local mt = G.getmetatable(v)
+  if type(mt) == "table" and rawget(mt, "__tostring") ~= nil then return nativetostring(v) end
+  return t
+end
+E.tostring = plain
+local nativeformat, sfind, smatch, ssub = S.format, S.find, S.match, S.sub
+S.format = function(f, ...)
+  if type(f) == "string" then
+    local i = 1
+    while true do
+      local s = sfind(f, "%", i, true)
+      if not s then break end
+      if ssub(f, s + 1, s + 1) == "%" then
+        i = s + 2
+      else
+        if smatch(f, "^[%-+ #0]*%d*%.?%d*(.)", s + 1) == "p" then
+          rawerror("bad argument #1 to 'format' (invalid conversion '%p')", 2)
+        end
+        i = s + 1
+      end
+    end
+  end
+  local n = select("#", ...)
+  local args = { ... }
+  for k = 1, n do
+    local t = type(args[k])
+    if t ~= "string" and t ~= "number" and t ~= "boolean" and t ~= "nil" then args[k] = plain(args[k]) end
+  end
+  return nativeformat(f, unpack(args, 1, n))
+end
 
 -- math: no random numbers (as for WebAssembly plugins).
 local M = G.math

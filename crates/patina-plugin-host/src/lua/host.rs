@@ -184,6 +184,7 @@ pub(super) fn build(
 ) -> mlua::Result<Table> {
     let h = lua.create_table()?;
     h.set("string", strlib::table(lua, shared)?)?;
+    h.set("json", super::json::table_of(lua, shared)?)?;
     h.set("max_move", MAX_LUA_MOVE)?;
     h.set("max_sort", MAX_LUA_SORT)?;
     let (a, all) = (lua.create_table()?, lua.create_table()?);

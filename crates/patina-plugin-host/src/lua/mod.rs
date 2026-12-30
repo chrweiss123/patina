@@ -14,7 +14,9 @@
 #[macro_use]
 mod convert;
 mod contrib;
+mod hook;
 mod host;
+mod json;
 mod pattern;
 mod sandbox;
 mod strlib;

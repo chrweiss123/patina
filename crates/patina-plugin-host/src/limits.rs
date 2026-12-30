@@ -114,3 +114,5 @@ pub const LUA_HOOK_COUNT: u32 = 100;
 pub const MAX_LUA_LIST: usize = 200_000;
 /// How deep a table the script hands over may nest.
 pub const MAX_LUA_DEPTH: usize = 64;
+/// The longest JSON text `patina.json.decode` takes.
+pub const MAX_LUA_JSON: usize = 2 << 20;
