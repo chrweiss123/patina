@@ -116,6 +116,8 @@ pub struct Timer {
 #[derive(Clone, Debug)]
 pub struct Declared {
     pub docks: patina_docks::Contributions,
+    /// The counters of the bar items with the number they start at, by their channel.
+    pub counters: Vec<(String, crate::plugin::counter::Reading)>,
 }
 
 /// The one thing that is shared between the UI thread and the worker.
@@ -642,7 +644,8 @@ impl HostApi for PluginApi {
             .map_err(|problems| error(ErrorCode::Invalid, problems.join("; ")))?;
         let docks = super::convert::contributions(&self.id, &contributions)
             .map_err(|m| error(ErrorCode::Invalid, m))?;
-        *declared = Some(Declared { docks });
+        let counters = super::convert::counters(&self.id, &contributions);
+        *declared = Some(Declared { docks, counters });
         Ok(())
     }
 

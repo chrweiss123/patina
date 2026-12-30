@@ -43,7 +43,7 @@ A new plugin starts switched on. An update keeps the switch: a plugin you switch
 | Right | What it allows |
 |---|---|
 | `dock.sidebar` | a view in a [sidebar](plugin-sidebars.md) |
-| `dock.pane` | a pane type: a whole pane or tab |
+| `dock.pane` | a pane type: a whole pane or tab, possibly with a terminal below |
 | `dock.pane.header`, `dock.pane.footer` | fields, badges, buttons above and below a pane |
 | `dock.mark` | marks on terminal text |
 | `dock.hover` | a card with text and buttons when you point at a mark |
@@ -97,11 +97,35 @@ under **Settings → Plugins → Repositories** with its address and the fingerp
 its owner published it elsewhere: Patina pins that key and never takes it from the server, and
 every later list must be signed with it. A list signed by another key, an older list than the
 last one and a package that differs from its entry are refused. Patina contacts a repository only
-when you press **Fetch**, **Install** or **Update**, over https. **Fetch** shows the plugins the
+when you press **Fetch**, **Install** or **Update**, over https, and, if you switched it on for
+that repository, once a day (see below). **Fetch** shows the plugins the
 list offers under **Available plugins**; **Install** and **Update** download the package, check it
 against its entry and open the usual review. An administrator can add repositories in the
 [policy](policy.md); they are marked and cannot be removed. To run a repository of your own, see the
 [plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/repository.html).
+
+Each repository has three choices of its own, all **off until you switch them on**:
+
+- **Use this repository** (your own repositories; one the policy sets stays as it is set): off,
+  Patina does not contact it at all.
+- **Look at its list once a day**: Patina fetches the list about once every 24 hours (and only
+  while Patina runs) and shows a notice when it offers a newer version of a plugin you have
+  installed. It only looks: nothing is downloaded or installed, and no other repository is
+  contacted without your click.
+- **Trusted**: plugins of this repository install and update **without the review**. It is bound
+  to the fingerprint pinned for the address (a repository that comes back with another key is not
+  trusted) and still needs the policy to allow it. Even then the review opens whenever a package
+  asks for something new that is risky: a right the review marks (what a pane shows, typing into
+  panes, and the like) or a new server. An update that asks for nothing new keeps your choices as
+  they are, including rights you took back. After such an install the page says so, and the
+  rights are under **Rights** as usual.
+
+In the review of a package from a repository you can also **trust its signing key**: from then on
+packages of repositories signed with that key install and update without the review in the same
+way. The trusted keys are listed under **Repositories** with a button to forget them. A package
+you load from a file, or whose signature is missing or changed, always opens the review.
+Administrators switch trusting off with `deny = ["plugin.trust.*"]` or limit it to named
+repositories and keys ([policy](policy.md)).
 
 ## Managing plugins
 

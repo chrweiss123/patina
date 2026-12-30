@@ -25,6 +25,10 @@ id = "clipboard.write"
 why = "Copies the address when you press the Copy button."
 
 [[rights]]
+id = "pane.read"
+why = "Gets the address under the pointer, to tell what kind of address it is on the card."
+
+[[rights]]
 id = "dock.mark"
 why = "Underlines IPv4 addresses in the terminal text."
 

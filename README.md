@@ -51,7 +51,8 @@ English and German.
   without any access of their own and only get the rights you tick, one by one,
   at install; each place they may add to (sidebar, pane, bars, marks, menus,
   settings) has a right of its own, and they reach only the servers you
-  approved.
+  approved. Every plugin runs on a thread of its own with limits on time,
+  memory and queued calls, so a slow plugin delays no other.
 - **A policy for companies.** Administrators can switch plugins off, limit
   their rights, servers and repositories, restrict SSH tunnels, the AI
   assistant, VPNs and remote access, and control updates with
@@ -256,7 +257,7 @@ A short tour: [First steps](docs/getting-started.md). More in
   [Colour schemes](docs/colour-schemes.md), [Images](docs/images.md),
   [Performance meter](docs/performance-meter.md), [Font](docs/fonts.md)
 - **Plugins:** sidebar views, pane types, pane headers and footers, marks and hover
-  cards, menu entries, commands, bars and settings pages; sandboxed, signed, installed from a
+  cards, menu entries, commands, bars (counters, whole views) and settings pages; sandboxed, signed, installed from a
   file –
   [Plugins](docs/plugins.md), [Plugin sidebars](docs/plugin-sidebars.md)
 - **Modules** (3.0): every built-in feature is a module you can switch off in Settings → Modules.
@@ -298,7 +299,7 @@ Patina has no account and no telemetry. It goes on the network only for the
 update check (signed packages from GitHub, can be switched off), for plugin
 requests to the servers you approved at install, for plugin repositories (none
 is built in; only those you or your administrator added, and only when you press
-Fetch, Install or Update), for
+Fetch, Install or Update, or once a day for a repository you switched that on for), for
 team libraries over git and wiki uploads (only on your click, only to the
 addresses you entered), for the AI providers you set up (off by default), for remote access, live sharing,
 relay management and sharing over a relay (only through the relays you registered or your administrator preset, and the direct path on
@@ -313,8 +314,8 @@ More in [Security](docs/security.md), the [system policy](docs/policy.md) and
 ## Plugins
 
 A plugin is a WebAssembly component or a few Lua files that add to Patina at
-fixed dock points: views in the left and right sidebars, whole panes and tabs,
-fields and buttons above and below a
+fixed dock points: views in the left and right sidebars, whole panes and tabs
+(with a terminal below, if they want), fields and buttons above and below a
 pane, marks on terminal text with hover cards, context menu entries, commands
 and shortcuts, items in the top and status bar, and pages in the settings.
 They run in a sandbox without files, programs or network of their own. You tick

@@ -47,7 +47,13 @@ A button runs a command; it runs no code of its own, and the command goes throug
 check. Give the user the way to a larger view with a button that opens a
 [sidebar view](dock-sidebar.md) or a [pane](dock-pane.md).
 
-Update a `counter` or a `view` with `docks.refresh(id)` ([right](rights.md) `dock.refresh`).
+Update a `view` with `docks.refresh(id)` ([right](rights.md) `dock.refresh`). Update a `counter`
+by publishing on the channel that has the item's id as its name: `events.publish("alarms", "7")`
+([right](rights.md) `events.publish`). The text is a whole number, or a small JSON object with a
+colour: `{"value": 7, "color": "danger"}`. The colours are `default`, `dim`, `accent`, `success`,
+`warning`, `danger`, `info`, `yellow`, `orange`, `purple`; anything else (a fraction, a text of
+more than 256 characters, a colour that is not one of these) is ignored and the counter keeps
+what it shows. Only the plugin itself can set its own counters.
 
 ## The user decides
 

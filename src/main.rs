@@ -911,6 +911,8 @@ struct Win {
     customize: Option<customize::State>,
     /// The hover card of a plugin's mark under the pointer: the pane and the mark.
     plugin_card: Option<(PaneId, view::PluginMark)>,
+    /// The card the plugin built for that mark, once it answered (see `plugin_app/marks.rs`).
+    plugin_live: Option<plugin_app::marks::LiveCard>,
     /// The terminal pane that had the focus last (plugin answers type there while a plugin
     /// view has the focus, see `plugin_view_app.rs`).
     terminal_focus: Option<PaneId>,
@@ -2299,8 +2301,10 @@ impl App {
         if let Some(pane) = self.attach_next(size, &leaf) {
             return Some(pane);
         }
-        // A plugin pane comes back and reads its tree again (see `plugin_app/panes.rs`).
-        if let Some(view) = leaf.plugin_view.as_ref().filter(|view| view.is_valid()) {
+        // A plugin pane comes back and reads its tree again (see `plugin_app/panes.rs`); one with
+        // a terminal of its own comes back as the shell below (the view is put on it at the end).
+        let view = leaf.plugin_view.clone().filter(|view| view.is_valid());
+        if let Some(view) = view.as_ref().filter(|view| !view.terminal) {
             return self.plugin_view_restored(size, view, leaf.name.clone());
         }
         let mut pane = match leaf.valid_launch() {
@@ -2335,6 +2339,13 @@ impl App {
             }
         };
         pane.broadcast_excluded = leaf.excluded;
+        if let Some(view) = view.filter(|_| pane.launch.is_none()) {
+            pane.plugin_view = Some(Box::new(plugin_app::PaneOpen::new(
+                &view.plugin,
+                &view.panel,
+                true,
+            )));
+        }
         Some(pane)
     }
 
@@ -2439,6 +2450,7 @@ impl App {
                 .map(|open| session_state::ViewSnap {
                     plugin: open.plugin.clone(),
                     panel: open.kind.clone(),
+                    terminal: open.terminal,
                 }),
         }
     }
@@ -3306,6 +3318,9 @@ impl App {
                     return self.run_plugin_command(&plugin, &command);
                 }
             }
+            Bar::PluginUi { key, msg } => {
+                return self.plugin_message(crate::plugin_app::Msg::Ui { key, msg });
+            }
             Bar::ToggleMaximize => return self.window_task(iced::window::toggle_maximize),
             Bar::CloseWindow => return self.request_close_window(),
             Bar::Resize(direction) => {
@@ -3887,6 +3902,7 @@ impl App {
                     self.apply_settings();
                     self.apply_extras(&old.extras, old.meter.clock);
                     self.sync_editor_settings(&old.editor, true);
+                    self.plugin_setting_changed(&old);
                     return self.sync_plugins_setting();
                 }
                 return Task::none();
@@ -6095,8 +6111,8 @@ impl App {
                 return Task::none();
             }
             ViewEvent::PluginMark(mark) => {
-                self.w.plugin_card = mark.map(|mark| (id, mark));
-                return Task::none();
+                self.w.plugin_card = mark.clone().map(|mark| (id, mark));
+                return self.plugin_hover_wanted(id, mark.as_ref());
             }
             ViewEvent::CopyMatch(text) => {
                 let end = self.update_view(id, ViewEvent::Select(Selecting::End));
@@ -6483,6 +6499,7 @@ impl App {
                     .bar_meter(win)
                     .filter(|_| placed(titlebar::TopEntry::Meter)),
                 items: &win.plugin_top,
+                trees: &self.plugins.trees,
                 strip_offset: win.tab_scroll,
                 automatic: self
                     .automatic_pill()
@@ -6521,7 +6538,7 @@ impl App {
             return self.with_drop_overlay(ctx, pane, content);
         }
         // A plugin view: no terminal, nothing of a terminal's around it.
-        if let Some(open) = pane.plugin_view.as_deref() {
+        if let Some(open) = pane.plugin_view.as_deref().filter(|open| !open.terminal) {
             let content = self.plugin_view_content(tab, ctx, pane, open, focused);
             return self.with_drop_overlay(ctx, pane, content);
         }
@@ -6566,7 +6583,7 @@ impl App {
             ligatures: self.settings.appearance.ligatures,
             loghl: self.log_highlighter(pane),
             ioc_marks: self.ioc_marker(pane),
-            plugin_marks: self.plugins.marks(),
+            plugin_marks: self.plugin_pane_marks(pane),
             present: self.present_masker(),
             time_hover: self.settings.terminal.time_hover,
         };
@@ -6745,6 +6762,8 @@ impl App {
         let canvas = self.with_agent_bar(canvas, pane, bar_width);
         // The items plugins put in the head and the foot of a pane.
         let canvas = self.with_pane_bars(win, pane, canvas);
+        // A plugin pane with a terminal: the plugin's tree above it.
+        let canvas = self.with_plugin_tree(canvas, pane);
         // The rounded pane: its padding keeps text away from the corners and the
         // canvas out of the dividers' grab zones (see divider.rs). The border
         // and glow show the state: focused (verdigris), broadcasting (copper),

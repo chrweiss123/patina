@@ -74,7 +74,8 @@ function init()
     marks = {
       { id = "ipv4", pattern = IPV4, color = "info", underline = "dotted", hover = "ip" },
     },
-    -- The card is declared here (its texts are message ids) and drawn by `hover` below.
+    -- The card is declared here (its texts are message ids): it is shown at once, and replaced by
+    -- what `hover` below answers (with the right `pane.read` the plugin gets the marked text).
     hovers = {
       { id = "ip", title = "hover-ip", body = { "hover-ip-body" },
         buttons = { { label = "hover-ip-copy", command = "copy-ip" } } },

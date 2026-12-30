@@ -742,12 +742,12 @@ fn fit_pieces(pieces: &[Piece], room: f32) -> Vec<Piece> {
     fitted
 }
 
-fn pieces_widget<'a>(
+fn pieces_widget<'a, M: 'a>(
     parts: Vec<Piece>,
     wrapping: present_view::text::Wrapping,
     width: Length,
     align: iced::alignment::Horizontal,
-) -> Element<'a, UiMsg> {
+) -> Element<'a, M> {
     if let [p] = parts.as_slice() {
         return text(p.text.clone())
             .size(p.size)
@@ -767,6 +767,16 @@ fn pieces_widget<'a>(
         .width(width)
         .align_x(align)
         .into()
+}
+
+/// One line of styled spans (a line of a hover card), masked in presentation mode.
+pub fn spans_line<'a, M: 'a>(spans: &[wit::Span]) -> Element<'a, M> {
+    pieces_widget(
+        pieces(crate::tokens_iced::tokens(), spans),
+        present_view::text::Wrapping::Word,
+        Length::Shrink,
+        iced::alignment::Horizontal::Left,
+    )
 }
 
 fn text_view<'a>(t: &Tokens, n: &wit::TextNode, width: Length) -> Element<'a, UiMsg> {

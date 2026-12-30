@@ -225,14 +225,12 @@ const ROWS: &[Row] = &[
     ("commands.invoke", A, K, D, D, NAMED, NO_ROLES),
     // Clipboard, notifications, store, network.
     ("clipboard.write",   A, K, D, D, 0, NO_ROLES),
-    ("clipboard.read",    A, E, D, D, POWERFUL, NO_ROLES),
     ("clipboard.history", A, D, D, D, USER_ONLY, NO_ROLES),
     ("notify.desktop", A, K, D, D, 0, NO_ROLES),
     ("notify.toast",   A, A, D, D, 0, NO_ROLES),
     ("store.use",      A, A, D, D, 0, NO_ROLES),
     ("net.fetch",      A, K, D, D, POWERFUL | NAMED, NO_ROLES),
     ("net.token",      A, K, D, D, POWERFUL | NAMED, NO_ROLES),
-    ("inventory.read",    A, K, D, D, 0, NO_ROLES),
     ("inventory.provide", A, K, D, D, 0, NO_ROLES),
     ("snippets.read",     A, K, D, D, 0, NO_ROLES),
     ("rules.suggest", A, K, D, D, 0, NO_ROLES),
@@ -246,8 +244,6 @@ const ROWS: &[Row] = &[
     // Secrets (script access: Free = Allow, Confirm = AskEach, Blocked = Deny).
     ("secrets.read",   A, E, D, E, POWERFUL | NAMED, NO_ROLES),
     ("secrets.list",   A, K, D, D, NAMED, NO_ROLES),
-    ("secrets.write",  A, E, D, D, POWERFUL | NAMED, NO_ROLES),
-    ("secrets.export", A, D, D, D, POWERFUL | USER_ONLY, NO_ROLES),
     // The AI: assistant and the five levels of the agent.
     ("ai.chat",            A, D, D, D, NAMED | USER_ONLY, NO_ROLES),
     ("ai.agent.read",      A, D, A, D, 0, NO_ROLES),

@@ -18,6 +18,7 @@
 //! variants to Fluent messages where the UI shows them.
 
 pub mod archive;
+pub mod counter;
 pub mod manifest;
 pub mod net;
 pub mod repo;

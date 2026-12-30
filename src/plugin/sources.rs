@@ -2,7 +2,8 @@
 //! The plugin repositories the user (or the system policy) chose, and the trusted sources.
 //!
 //! `plugin-repos.toml` holds the repositories the user added (an address and the **fingerprint**
-//! of the repository key, pinned when it was added), the switch for the daily check and the
+//! of the repository key, pinned when it was added), the repositories the user switched the daily
+//! look on for (none until then) and the
 //! trusted sources: repositories and signing keys whose plugins install and update without the
 //! rights review (the rights the manifest asks for are granted, as far as the system policy
 //! allows them, except those the user took back for the installed version). What trust does not
@@ -20,7 +21,7 @@ use super::repo::{one_line, valid_rel_path, RepoError, MAX_REPO_NAME};
 use super::sign;
 use super::valid_name;
 use crate::config::{parse_line, quote, Line, Value};
-use crate::policy::Policy;
+use crate::policy::{Policy, MAX_POLICY_REPOS};
 
 pub const MAX_USER_REPOS: usize = 16;
 /// The most repositories whose last accepted list is remembered (user and policy repositories).
@@ -39,10 +40,6 @@ pub fn key_ok(key: &str) -> bool {
     sign::fingerprint_ok(key)
 }
 
-#[allow(
-    dead_code,
-    reason = "trusted sources (install without the review) are not wired into the app"
-)]
 /// The end of a fingerprint for compact places: `…` and its first 12 characters.
 pub fn short_key(key: &str) -> String {
     let start: String = key.chars().take(12).collect();
@@ -243,6 +240,18 @@ impl TrustList {
     }
 }
 
+/// A repository whose list is looked at once a day (the user switched that on for it): its
+/// address and the key pinned then, and when it was looked at last (Unix seconds, 0: never).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DailyRepo {
+    pub url: String,
+    pub key: String,
+    pub checked: u64,
+}
+
+/// The shortest time between two daily looks at one repository.
+pub const DAILY_EVERY: u64 = 24 * 60 * 60;
+
 /// The newest list accepted from a repository: a later list must not be older.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeenList {
@@ -257,7 +266,9 @@ pub struct SeenList {
 /// and trusted sources (the policy's repositories are never stored as repositories here).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RepoFile {
-    pub check_daily: bool,
+    /// The repositories looked at once a day. Nothing is, until the user switches it on for a
+    /// repository; an address with another key is not (the key is pinned like for the trust).
+    pub daily: Vec<DailyRepo>,
     /// User repositories only.
     pub repos: Vec<RepoDef>,
     pub seen: Vec<SeenList>,
@@ -265,6 +276,49 @@ pub struct RepoFile {
 }
 
 impl RepoFile {
+    /// Whether the repository at `url` with the pinned `key` is looked at daily.
+    pub fn daily_on(&self, url: &str, key: &str) -> bool {
+        self.daily.iter().any(|d| d.url == url && d.key == key)
+    }
+
+    /// When the repository was looked at last (Unix seconds), if it is checked daily.
+    pub fn checked(&self, url: &str, key: &str) -> Option<u64> {
+        self.daily
+            .iter()
+            .find(|d| d.url == url && d.key == key)
+            .map(|d| d.checked)
+    }
+
+    /// Switches the daily look at a repository on or off; false if nothing changed (also when
+    /// the list is full or the key is no fingerprint).
+    pub fn set_daily(&mut self, url: &str, key: &str, on: bool) -> bool {
+        let had = self.daily_on(url, key);
+        if on && !had && self.daily.len() < MAX_USER_REPOS + MAX_POLICY_REPOS && key_ok(key) {
+            self.daily.push(DailyRepo {
+                url: url.to_owned(),
+                key: key.to_owned(),
+                checked: 0,
+            });
+            return true;
+        }
+        if !on && had {
+            self.daily.retain(|d| d.url != url || d.key != key);
+            return true;
+        }
+        false
+    }
+
+    /// Notes that the repository was looked at `now`; false if it is not checked daily.
+    pub fn note_checked(&mut self, url: &str, key: &str, now: u64) -> bool {
+        match self.daily.iter_mut().find(|d| d.url == url && d.key == key) {
+            Some(d) => {
+                d.checked = now.min(i64::MAX as u64);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// `generated` of the newest list accepted from the repository at `url` with the pinned
     /// `key`.
     pub fn last_generated(&self, url: &str, key: &str) -> Option<u64> {
@@ -317,6 +371,7 @@ struct Draft {
     enabled: Option<bool>,
     added: u64,
     generated: u64,
+    checked: u64,
 }
 
 impl Draft {
@@ -330,6 +385,7 @@ impl Draft {
             ("enabled", Value::Bool(on)) => self.enabled = Some(on),
             ("added", Value::Int(secs)) => self.added = u64::try_from(secs).unwrap_or(0),
             ("generated", Value::Int(secs)) => self.generated = u64::try_from(secs).unwrap_or(0),
+            ("checked", Value::Int(secs)) => self.checked = u64::try_from(secs).unwrap_or(0),
             _ => {}
         }
     }
@@ -364,6 +420,7 @@ enum Table {
     Seen,
     TrustedRepo,
     TrustedKey,
+    Daily,
     Other,
 }
 
@@ -398,6 +455,16 @@ pub fn parse_repo_file(text: &str) -> RepoFile {
                     file.trusted.set_key(&key, &draft.label, true, draft.added);
                 }
             }
+            Table::Daily => {
+                if let (Some(url), Some(key)) = (
+                    draft.url.and_then(|url| RepoUrl::parse(&url).ok()),
+                    draft.key,
+                ) {
+                    if file.set_daily(url.as_str(), &key, true) {
+                        file.note_checked(url.as_str(), &key, draft.checked);
+                    }
+                }
+            }
             Table::Top | Table::Other => {}
         }
     }
@@ -417,16 +484,14 @@ pub fn parse_repo_file(text: &str) -> RepoFile {
                     "seen" => Table::Seen,
                     "trusted_repo" => Table::TrustedRepo,
                     "trusted_key" => Table::TrustedKey,
+                    "daily_repo" => Table::Daily,
                     _ => Table::Other,
                 };
             }
             Some(Line::Pair(key, value)) => match table {
-                Table::Top => {
-                    if let ("check_daily", Value::Bool(on)) = (key.as_str(), value) {
-                        file.check_daily = on;
-                    }
-                }
-                Table::Other => {}
+                // The old switch `check_daily` (for all repositories, never used) is ignored:
+                // the daily look is chosen per repository.
+                Table::Top | Table::Other => {}
                 _ => draft.pair(&key, value),
             },
             _ => {}
@@ -441,7 +506,6 @@ pub fn serialize_repo_file(file: &RepoFile) -> String {
         "# Plugin repositories (Patina, Settings → Plugins).\n",
         crate::formats::Kind::PluginRepos,
     );
-    out += &format!("check_daily = {}\n", file.check_daily);
     for repo in &file.repos {
         out += &format!(
             "\n[[repo]]\nid = {}\nname = {}\nurl = {}\nkey = {}\nenabled = {}\nadded = {}\n",
@@ -460,6 +524,14 @@ pub fn serialize_repo_file(file: &RepoFile) -> String {
             quote(&seen.url),
             quote(&seen.key),
             seen.generated.min(i64::MAX as u64)
+        );
+    }
+    for daily in &file.daily {
+        out += &format!(
+            "\n[[daily_repo]]\nurl = {}\nkey = {}\nchecked = {}\n",
+            quote(&daily.url),
+            quote(&daily.key),
+            daily.checked.min(i64::MAX as u64)
         );
     }
     file.trusted.serialize(&mut out);
@@ -564,23 +636,14 @@ pub fn effective_repos(file: &RepoFile, policy: &Policy) -> Vec<RepoView> {
     out
 }
 
-#[allow(
-    dead_code,
-    reason = "trusted sources (install without the review) are not wired into the app"
-)]
-/// Where a package came from.
+/// Where a package came from. Only a package from a repository can skip the review; a file the
+/// user chose or dropped always opens it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Origin {
-    /// A file the user chose or dropped.
-    File,
     /// A repository (its id).
     Repo { id: String },
 }
 
-#[allow(
-    dead_code,
-    reason = "trusted sources (install without the review) are not wired into the app"
-)]
 /// The trusted source a plugin came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Via {
@@ -590,10 +653,6 @@ pub enum Via {
     Key { key: String },
 }
 
-#[allow(
-    dead_code,
-    reason = "trusted sources (install without the review) are not wired into the app"
-)]
 impl Via {
     /// How the log writes it: `repo.<id>` or `key.<fingerprint>`.
     pub fn log_id(&self) -> String {
@@ -612,28 +671,16 @@ impl Via {
     }
 }
 
-#[allow(
-    dead_code,
-    reason = "trusted sources (install without the review) are not wired into the app"
-)]
 /// Whether the repository at `url` with the pinned `key` is trusted now (marked and allowed).
 pub fn repo_trusted(list: &TrustList, policy: &Policy, url: &str, key: &str) -> bool {
     policy.repo_trust_allowed(url) && list.has_repo(url, key)
 }
 
-#[allow(
-    dead_code,
-    reason = "trusted sources (install without the review) are not wired into the app"
-)]
 /// Whether the signing key `key` is trusted now (marked and allowed).
 pub fn key_trusted(list: &TrustList, policy: &Policy, key: &str) -> bool {
     policy.key_trust_allowed(key) && list.has_key(key)
 }
 
-#[allow(
-    dead_code,
-    reason = "trusted sources (install without the review) are not wired into the app"
-)]
 /// The trusted source of a reviewed package from `origin`, if it may skip the review: from a
 /// trusted repository the policy allows, or signed with a trusted key. Never for a danger (a
 /// changed key, an unsigned file where a signed one was) or an unsigned file.
@@ -647,17 +694,16 @@ pub fn via(
     if !policy.trust_allowed() || review.danger() {
         return None;
     }
-    if let Origin::Repo { id } = origin {
-        let view = views
-            .iter()
-            .find(|view| view.def.id == *id && view.blocked.is_none());
-        if let Some(view) = view {
-            if repo_trusted(list, policy, view.def.url.as_str(), &view.def.key) {
-                return Some(Via::Repo {
-                    id: id.clone(),
-                    name: view.def.name.clone(),
-                });
-            }
+    let Origin::Repo { id } = origin;
+    let view = views
+        .iter()
+        .find(|view| view.def.id == *id && view.blocked.is_none());
+    if let Some(view) = view {
+        if repo_trusted(list, policy, view.def.url.as_str(), &view.def.key) {
+            return Some(Via::Repo {
+                id: id.clone(),
+                name: view.def.name.clone(),
+            });
         }
     }
     let key = review.trust.key()?;
@@ -666,10 +712,37 @@ pub fn via(
     })
 }
 
-#[allow(
-    dead_code,
-    reason = "trusted sources (install without the review) are not wired into the app"
-)]
+/// Whether a package may be installed without the review although its source is trusted:
+/// only when it asks for nothing new that is risky. `rights` and `targets` are what
+/// [`trusted_grants`] chose; `risky(right)` says that a right is one the review marks (a
+/// powerful one, or one that reads what panes show). A right the installed version had
+/// already, and a server it was already allowed to contact, need no new answer; everything
+/// else new opens the review, so an update never gains a risky right unseen.
+pub fn quiet_trust(
+    review: &Review,
+    rights: &BTreeSet<String>,
+    targets: &BTreeSet<String>,
+    risky: impl Fn(&str) -> bool,
+) -> bool {
+    let known_right = |right: &String| {
+        review
+            .previous
+            .as_ref()
+            .is_some_and(|c| c.granted.contains(right))
+    };
+    let known_target = |target: &String| {
+        review
+            .previous
+            .as_ref()
+            .is_some_and(|c| c.targets.contains(target))
+    };
+    rights
+        .iter()
+        .filter(|right| !known_right(right))
+        .all(|right| !risky(right))
+        && targets.iter().all(known_target)
+}
+
 /// What a trusted source grants without a review: every right and target the manifest asks for
 /// and the policy allows, except what the user took back for the installed version (asked at
 /// that time, not granted). `allowed`: the policy's answer for a right (and a target for

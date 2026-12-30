@@ -1,0 +1,28 @@
+version = 1
+[[repo]]
+id = "corp"
+name = "Corp"
+url = "https://plugins.example.com/patina/"
+key = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+enabled = false
+added = 100
+
+[[seen]]
+url = "https://plugins.example.com/patina/"
+key = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+generated = 1700000000
+
+[[daily_repo]]
+url = "https://plugins.example.com/patina/"
+key = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+checked = 1700000500
+
+[[trusted_repo]]
+url = "https://plugins.example.com/patina/"
+key = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+added = 5
+
+[[trusted_key]]
+key = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+label = "Jane Doe"
+added = 6

@@ -36,13 +36,21 @@ takes the key from the server); from then on every list must be signed by that k
 ## What Patina checks
 
 - The address is https, and a repository is contacted only when the user asks (Fetch, Install,
-  Update).
+  Update), or once a day if the user switched that on for this repository (it fetches the list
+  and nothing else).
 - The list must be signed by the pinned key. A list signed by another key is refused, and so is a
   list older than the last one Patina accepted, so an old list cannot bring back an old version.
 - A list that does not hold plugins of API 7 (`"format": 7`) is refused.
 - A package must match its entry in size, SHA-256, signer and manifest before anything is
   written; then it goes through the same review as a file, and nothing is installed before the
   user presses Install. A plugin is never replaced by an older version from a list.
+
+A user may also mark your repository, or your signing key, as **trusted**. Plugins from a trusted
+source install and update without the review, except when a new version asks for something new
+that is risky (a right the review marks, such as `pane.read` or `pane.send`, or a new server): then
+the review opens as for any package. So an update that keeps its rights is installed unseen, and
+one that wants more is not. Keep the rights of your plugin stable between versions to keep that
+true for your users.
 
 To raise the version of a plugin, change `version` in `plugin.toml`, pack, sign with the same key,
 replace the old file in `files/` with the new one and run `index` again. The list has one version

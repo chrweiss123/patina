@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! A pane of a plugin's pane type. It has no terminal: its session is idle (no process, no PTY,
-//! `write` does nothing) and never runs, and the app keeps it out of everything that needs a
-//! terminal (see `Pane::is_content_only`): keys go to the pane's widgets and only shortcuts
-//! pass, nothing is written to a session, it is never part of a broadcast or a search. The
-//! session keeps it (`session_state::ViewSnap`) and brings it back; it then asks the plugin for
-//! its tree again.
+//! A pane of a plugin's pane type. Without `embeds-terminal` it has no terminal: its session is
+//! idle (no process, no PTY, `write` does nothing) and never runs, and the app keeps it out of
+//! everything that needs a terminal (see `Pane::is_content_only`): keys go to the pane's widgets
+//! and only shortcuts pass, nothing is written to a session, it is never part of a broadcast or
+//! a search. With `embeds-terminal` it is a normal shell pane with the plugin's tree above the
+//! terminal (a split the user drags): the terminal is any other pane, so the plugin gets no
+//! input or output of it unless it holds the `pane.*` rights. The session keeps it
+//! (`session_state::ViewSnap`) and brings it back; it then asks the plugin for its tree again.
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
@@ -30,12 +32,42 @@ use crate::{
 pub struct PaneOpen {
     pub plugin: String,
     pub kind: String,
+    /// A terminal of its own below the tree.
+    pub terminal: bool,
+    /// The share of the tree in the pane, in thousandths (the divider moves it; not saved).
+    pub tree_share: u16,
+}
+
+/// The tree gets 55 % of a pane with a terminal; a drag stays between these shares.
+const TREE_SHARE: u16 = 550;
+const SHARE_RANGE: std::ops::RangeInclusive<u16> = 100..=900;
+
+impl PaneOpen {
+    pub fn new(plugin: &str, kind: &str, terminal: bool) -> Self {
+        Self {
+            plugin: plugin.to_owned(),
+            kind: kind.to_owned(),
+            terminal,
+            tree_share: TREE_SHARE,
+        }
+    }
+
+    /// The divider moved by `delta`, a fraction of the pane.
+    fn drag(&mut self, delta: f32) {
+        if delta.is_finite() {
+            let share = f32::from(self.tree_share) + delta * 1000.0;
+            self.tree_share = (share.round() as i32).clamp(
+                i32::from(*SHARE_RANGE.start()),
+                i32::from(*SHARE_RANGE.end()),
+            ) as u16;
+        }
+    }
 }
 
 impl Pane {
-    /// Whether the pane shows a plugin's tree.
+    /// Whether the pane shows a plugin's tree and nothing else (no terminal under it).
     pub(crate) fn is_plugin_view(&self) -> bool {
-        self.plugin_view.is_some()
+        self.plugin_view.as_deref().is_some_and(|o| !o.terminal)
     }
 }
 
@@ -84,6 +116,16 @@ impl App {
     /// A pane of the pane type `kind` of `plugin`: an idle terminal that never runs, of `size`.
     /// `None` at the limit of panes.
     fn plugin_pane_new(&mut self, size: GridSize, plugin: &str, kind: &str) -> Option<Pane> {
+        // A pane type with a terminal: a plain shell with the view on top of it.
+        if self
+            .plugin_pane_type(plugin, kind)
+            .is_some_and(|t| t.embeds_terminal)
+        {
+            let cwd = self.focused().session.working_directory();
+            let mut pane = self.spawn_pane(size, cwd)?;
+            pane.plugin_view = Some(Box::new(PaneOpen::new(plugin, kind, true)));
+            return Some(pane);
+        }
         // No process, no PTY: only the most panes in all count (see `recovery_app.rs`).
         if self.idle_pane_limit_reached() {
             return None;
@@ -102,10 +144,7 @@ impl App {
         pane.launched = true;
         pane.status = connection::Status::Disconnected;
         pane.title = self.plugin_pane_title(plugin, kind);
-        pane.plugin_view = Some(Box::new(PaneOpen {
-            plugin: plugin.to_owned(),
-            kind: kind.to_owned(),
-        }));
+        pane.plugin_view = Some(Box::new(PaneOpen::new(plugin, kind, false)));
         Some(pane)
     }
 
@@ -232,6 +271,88 @@ impl App {
         Some(Task::none())
     }
 
+    /// What the plugin's tree of the pane `id` shows: the tree, or a note while there is none.
+    fn plugin_tree_body<'a>(&'a self, open: &'a PaneOpen, id: PaneId) -> Element<'a, Message> {
+        let key = open.key(id);
+        match self.plugins.trees.get(&key) {
+            Some(state) if !state.is_empty() => iced::widget::responsive(move |size| {
+                let view_ctx =
+                    ViewCtx::new(size.width, size.height, crate::plugin_app::view::unix_now());
+                let key = key.clone();
+                let tree: Element<'_, plugin_ui::UiMsg> = plugin_ui::view(state, &view_ctx);
+                scrollable(tree.map(move |msg| {
+                    Message::Plugin(Msg::Ui {
+                        key: key.clone(),
+                        msg,
+                    })
+                }))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+            })
+            .into(),
+            _ if self.plugin_pane_type(&open.plugin, &open.kind).is_none() => text(tr(
+                "The plugin of this pane does not run. The pane keeps its place.",
+            ))
+            .size(dim::font_ui())
+            .into(),
+            _ => text(tr("Waiting for the plugin…"))
+                .size(dim::font_ui())
+                .into(),
+        }
+    }
+
+    /// `canvas`, the terminal of a pane type with `embeds-terminal`, under the plugin's tree; the
+    /// divider between them is the user's to drag.
+    pub(crate) fn with_plugin_tree<'a>(
+        &'a self,
+        canvas: Element<'a, Message>,
+        pane: &'a Pane,
+    ) -> Element<'a, Message> {
+        let Some(open) = pane.plugin_view.as_deref().filter(|o| o.terminal) else {
+            return canvas;
+        };
+        let id = pane.id;
+        let tokens = crate::tokens_iced::tokens();
+        let sink: crate::shell::split::Sink<'a, Message> = std::rc::Rc::new(move |msg| match msg {
+            crate::shell::ShellMsg::Resize { delta, .. } => {
+                Message::Plugin(Msg::PaneSplit(id, delta))
+            }
+            _ => Message::FocusPane(id),
+        });
+        let tree = container(self.plugin_tree_body(open, id))
+            .padding(Padding {
+                bottom: dim::space_s(),
+                ..Padding::ZERO
+            })
+            .width(Length::Fill)
+            .height(Length::Fill);
+        // A click in the tree (not taken by a control) gives the pane the focus.
+        let tree = mouse_area(tree).on_press(Message::FocusPane(id));
+        let share = f32::from(open.tree_share);
+        crate::shell::split::split(
+            crate::pages::Axis::Horizontal,
+            Vec::new(),
+            vec![share, 1000.0 - share],
+            vec![tree.into(), canvas],
+            sink,
+            crate::shell::style::with_alpha(tokens.color.border_strong, 1.0),
+            crate::shell::style::color(tokens.color.accent),
+        )
+        .min_sizes(vec![dim::scaled(80.0), dim::scaled(80.0)])
+        .into()
+    }
+
+    /// The divider of a pane with a terminal moved.
+    pub(crate) fn plugin_pane_split(&mut self, id: PaneId, delta: f32) {
+        if let Some(open) = self
+            .any_pane_mut(id)
+            .and_then(|p| p.plugin_view.as_deref_mut())
+        {
+            open.drag(delta);
+        }
+    }
+
     /// The content of the pane of a plugin: a small header (title, close) over the plugin's
     /// tree, in the rounded pane frame.
     pub(crate) fn plugin_view_content<'a>(
@@ -270,33 +391,7 @@ impl App {
             tr("Close pane"),
             Message::Plugin(Msg::ClosePane(id)),
         ));
-        let key = open.key(id);
-        let body: Element<'a, Message> = match self.plugins.trees.get(&key) {
-            Some(state) if !state.is_empty() => iced::widget::responsive(move |size| {
-                let view_ctx =
-                    ViewCtx::new(size.width, size.height, crate::plugin_app::view::unix_now());
-                let key = key.clone();
-                let tree: Element<'_, plugin_ui::UiMsg> = plugin_ui::view(state, &view_ctx);
-                scrollable(tree.map(move |msg| {
-                    Message::Plugin(Msg::Ui {
-                        key: key.clone(),
-                        msg,
-                    })
-                }))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into()
-            })
-            .into(),
-            _ if self.plugin_pane_type(&open.plugin, &open.kind).is_none() => text(tr(
-                "The plugin of this pane does not run. The pane keeps its place.",
-            ))
-            .size(dim::font_ui())
-            .into(),
-            _ => text(tr("Waiting for the plugin…"))
-                .size(dim::font_ui())
-                .into(),
-        };
+        let body = self.plugin_tree_body(open, id);
         let content = column![header, crate::overlay::divider(), body]
             .spacing(dim::space_s())
             .width(Length::Fill)

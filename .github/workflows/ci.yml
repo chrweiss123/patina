@@ -1072,7 +1072,10 @@ jobs:
             "$RUNNER_TEMP/site-extra/plugins" "$keys/throwaway.key" "$keys/throwaway.pub"
           rm -rf "$keys"
       - name: Check the scripts
-        run: shellcheck packaging/repo/*.sh ci/*.sh packaging/pkg-version.sh
+        run: |
+          shellcheck packaging/repo/*.sh ci/*.sh packaging/pkg-version.sh
+          # Every other script of the repository: errors only (they were not checked before).
+          git ls-files -z '*.sh' | xargs -0 shellcheck -S error
       - name: The README shows the fingerprint of the repository key
         run: |
           GNUPGHOME=$(mktemp -d)

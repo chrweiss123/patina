@@ -11,7 +11,7 @@ use super::{Msg as PluginMsg, State};
 use crate::i18n::{fill, tr};
 use crate::plugin::archive::MAX_ARCHIVE;
 use crate::plugin::install::{self, Review};
-use crate::settings_plugins::{self, Listing, RepoLocks, RepoRow, Request, Row, RowState};
+use crate::settings_plugins::{self, Listing, RepoData, RepoLocks, Request, Row, RowState};
 use crate::settings_ui;
 use crate::{App, Message};
 
@@ -27,14 +27,18 @@ pub(crate) enum Msg {
     /// A change of the folder was done (the text to show).
     Changed(Result<String, String>),
     /// The repositories were read or one was removed (with a warning, if any).
-    Repos(Result<(Vec<RepoRow>, Option<String>), String>),
+    Repos(Result<(RepoData, Option<String>), String>),
     /// A repository was added.
-    RepoAdded(Result<Vec<RepoRow>, String>),
+    RepoAdded(Result<RepoData, String>),
     /// The list of a repository was fetched and verified.
     RepoListed(Result<Listing, String>),
-    /// A package of a repository was downloaded, checked against its entry and read for the
-    /// review (and the name of the repository).
-    Downloaded(Result<(Box<Review>, String), String>),
+    /// A package of a repository was downloaded and checked against its entry: read for the
+    /// review, or, from a trusted source, installed.
+    Downloaded(Result<super::repos::Got, String>),
+    /// A choice of a repository or a trusted key was changed (the repositories as they are now).
+    RepoChanged(Result<crate::settings_plugins::RepoData, String>),
+    /// The daily look found these newer plugins in the repositories.
+    Daily(Vec<super::repos::Found>),
 }
 
 fn page(msg: Msg) -> Message {
@@ -162,13 +166,55 @@ impl App {
                     let page = &mut dialog.plugins;
                     page.end_repo();
                     match result {
-                        Ok((review, name)) => {
+                        Ok(super::repos::Got::Review(review, name)) => {
                             page.repo_note = None;
                             page.set_review(*review);
                             page.set_source(Some(name));
                         }
+                        Ok(super::repos::Got::Installed { id, via }) => {
+                            page.close_review();
+                            page.repo_say(
+                                fill(
+                                    tr("Installed “{plugin}” without the review: “{source}” is a source you trust. Its rights are under “Rights”."),
+                                    &[("plugin", &id), ("source", &crate::plugin::shown(&via, 60))],
+                                ),
+                                false,
+                            );
+                            return self.plugin_relist();
+                        }
                         Err(why) => page.repo_say(why, true),
                     }
+                }
+                Task::none()
+            }
+            Msg::RepoChanged(result) => {
+                if let Some(dialog) = &mut self.settings_dialog {
+                    let page = &mut dialog.plugins;
+                    page.end_repo();
+                    match result {
+                        Ok(data) => page.set_repos(data),
+                        Err(why) => page.repo_say(why, true),
+                    }
+                }
+                Task::none()
+            }
+            Msg::Daily(found) => {
+                if !found.is_empty() {
+                    let list = found
+                        .iter()
+                        .map(|f| {
+                            format!(
+                                "{} {}",
+                                crate::plugin::shown(&f.plugin, 40),
+                                crate::plugin::shown(&f.version, 20)
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    self.add_notice(fill(
+                        tr("Newer plugins are available: {list}. Open Settings → Plugins, fetch the list of the repository and look at the update."),
+                        &[("list", &list)],
+                    ));
                 }
                 Task::none()
             }
@@ -181,7 +227,11 @@ impl App {
                     dialog.plugins.close_review();
                 }
                 self.plugin_say(fill(tr("Installed “{plugin}”."), &[("plugin", &id)]), false);
-                self.plugin_relist()
+                // The key may have been trusted with it.
+                if let Some(dialog) = &mut self.settings_dialog {
+                    dialog.plugins.repos_loaded = false;
+                }
+                Task::batch([self.plugin_relist(), self.plugin_repos_load()])
             }
             Msg::Installed(Err(reason)) => {
                 self.plugin_say(reason, true);
@@ -271,6 +321,14 @@ impl App {
                 },
                 Msg::Repos,
             ),
+            Request::RepoFlag { id, flag, on } => self.plugin_repo_job(
+                move |path, policy| super::repos::set_flag(&path, policy, &id, flag, on, now()),
+                Msg::RepoChanged,
+            ),
+            Request::KeyForget(key) => self.plugin_repo_job(
+                move |path, policy| super::repos::forget_key(&path, policy, &key),
+                Msg::RepoChanged,
+            ),
             Request::RepoFetch(id) => {
                 let net = self.plugins.net();
                 self.plugin_repo_job(
@@ -285,18 +343,25 @@ impl App {
                     );
                     return Task::none();
                 };
-                let found = self.settings_dialog.as_ref().and_then(|d| {
-                    let entry = d.plugins.entry(&repo, &plugin)?.clone();
-                    Some((entry, d.plugins.repo(&repo)?.name.clone()))
-                });
-                let Some((entry, name)) = found else {
+                let entry = self
+                    .settings_dialog
+                    .as_ref()
+                    .and_then(|d| d.plugins.entry(&repo, &plugin).cloned());
+                let Some(entry) = entry else {
                     return Task::none();
                 };
                 let net = self.plugins.net();
                 self.plugin_repo_job(
                     move |path, policy| {
-                        super::repos::review(&*net, &path, policy, &repo, &entry, &dir)
-                            .map(|review| (Box::new(review), name))
+                        super::repos::fetch_package(
+                            &*net,
+                            &path,
+                            policy,
+                            &repo,
+                            &entry,
+                            &dir,
+                            now(),
+                        )
                     },
                     Msg::Downloaded,
                 )
@@ -305,12 +370,43 @@ impl App {
         }
     }
 
+    /// The daily look at the repositories the user chose it for (see `repos::daily_check`):
+    /// the one contact without a click. Nothing happens for a repository without that choice,
+    /// when plugins are off or in safe mode, or when the policy holds the repositories off.
+    pub(crate) fn plugin_daily_check(&mut self) -> Task<Message> {
+        let policy = crate::policy::current();
+        let Some(path) = self.plugins.repos_file.clone() else {
+            return Task::none();
+        };
+        if self.plugins.safe_mode || self.plugins.off || !policy.repos_allowed() {
+            return Task::none();
+        }
+        let installed = self
+            .plugins
+            .list
+            .iter()
+            .map(|p| {
+                let m = &p.installed.package.manifest;
+                (m.id.clone(), m.version.clone())
+            })
+            .collect();
+        let net = self.plugins.net();
+        Task::perform(
+            crate::updater::blocking(move || {
+                super::repos::daily_check(&*net, &path, policy, &installed, now())
+            }),
+            |found| page(Msg::Daily(found.unwrap_or_default())),
+        )
+    }
+
     /// What the page asked for.
     pub(crate) fn plugin_request(&mut self, request: Request) -> Task<Message> {
         if matches!(
             request,
             Request::RepoAdd { .. }
                 | Request::RepoRemove(_)
+                | Request::RepoFlag { .. }
+                | Request::KeyForget(_)
                 | Request::RepoFetch(_)
                 | Request::RepoGet { .. }
         ) {
@@ -325,6 +421,7 @@ impl App {
                 granted,
                 targets,
                 accept,
+                trust_key,
             } => {
                 let Some(review) = self
                     .settings_dialog
@@ -334,9 +431,10 @@ impl App {
                 else {
                     return Task::none();
                 };
+                let repos_file = self.plugins.repos_file.clone();
                 Task::perform(
                     crate::updater::blocking(move || {
-                        install::commit(
+                        let installed = install::commit(
                             &review,
                             Some(&granted),
                             Some(&targets),
@@ -344,8 +442,22 @@ impl App {
                             &dir,
                             now(),
                         )
-                        .map(|installed| installed.id().to_owned())
-                        .map_err(|e| e.to_string())
+                        .map_err(|e| e.to_string())?;
+                        // Trusting the key is asked for in the review; it counts only once the
+                        // install worked, and the policy decides again.
+                        if let (true, Some(file), Some(key)) =
+                            (trust_key, repos_file.as_deref(), review.trust.key())
+                        {
+                            let label = review.package.manifest.authors.join(", ");
+                            let _ = super::repos::trust_key(
+                                file,
+                                crate::policy::current(),
+                                key,
+                                &label,
+                                now(),
+                            );
+                        }
+                        Ok(installed.id().to_owned())
                     }),
                     |result| {
                         page(Msg::Installed(
@@ -406,6 +518,8 @@ impl App {
             }
             Request::RepoAdd { .. }
             | Request::RepoRemove(_)
+            | Request::RepoFlag { .. }
+            | Request::KeyForget(_)
             | Request::RepoFetch(_)
             | Request::RepoGet { .. } => Task::none(),
         }
@@ -583,6 +697,7 @@ impl App {
         let locks = RepoLocks {
             repos: policy.locked(crate::policy::Locked::Repos),
             user: policy.locked(crate::policy::Locked::UserRepos),
+            trust_locked: policy.locked(crate::policy::Locked::TrustedSources),
         };
         if let Some(dialog) = &mut self.settings_dialog {
             dialog.plugins.rows = rows;

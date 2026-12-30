@@ -34,14 +34,17 @@ end
 | `host.connected`, `host.disconnected` | a pane's connection comes and goes |
 | `block.finished` | a command ends (shell integration, OSC 133); the data has its exit code and duration |
 | `cwd.changed` | the working directory changes (OSC 7) |
-| `prompt.mark` | a prompt mark (OSC 133 A, B, C) |
-| `output` | output arrived: the **number of bytes** only, never the text |
-| `setting.changed`, `module.toggled` | a setting changes, a module goes on or off |
+| `prompt.mark` | a prompt mark (OSC 133 A, B, C); the data says which (`prompt-start`, `input-start`, `output-start`) |
+| `output` | output arrived: the **number of bytes** only, never the text. Needs `events.output` **and** `pane.read`. At most one event per pane every quarter of a second, with the sum since the last |
+| `setting.changed` | a setting of Patina changed; the data names the setting (`section.key`), never its value. One event per setting, at most 32 for one change |
+| `module.toggled` | a module went on or off (the module and the new state) |
 | `custom` | an event another plugin or module published |
 | `timer` | a [timer](host.md#timer) of the plugin fires; the data is the timer id |
 
 The `data` of the other kinds is a JSON text. `pane` is the pane's number, when the event belongs to one. To read what a pane shows, a plugin
-needs `pane.read`: events never carry terminal text. Up to 64 kinds per plugin.
+needs `pane.read`: events never carry terminal text. Up to 64 kinds per plugin. Every kind
+has its own right (`events.<kind>`, for example `events.prompt` for `prompt.mark`); nothing is
+counted or collected for a kind while no plugin with that right listens for it.
 
 ## Publishing
 
@@ -52,7 +55,9 @@ convention, at most 16 KiB):
 patina.events.publish("alarms-changed", patina.json.encode({count = 3}))
 ```
 
-The name is made global as `plugin.<plugin id>.<name>`. Receivers subscribe to the kind
+The name is made global as `plugin.<plugin id>.<name>`. The user's [rules](../../rules.md) can
+watch the same data: a rule with the trigger "channel" and the channel `<plugin id>.<name>` fires
+when the plugin publishes there. Receivers subscribe to the kind
 `custom`, so a plugin that reads a channel of another plugin needs the right `events.custom`.
 What a plugin does with data it receives is limited by its other rights as before: reading adds
 no way out.

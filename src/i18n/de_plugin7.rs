@@ -308,4 +308,51 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The list cannot be remembered, so it is not used.",
         "Die Liste lässt sich nicht merken und wird deshalb nicht verwendet.",
     ),
+    ("On", "An"),
+    ("Forget", "Vergessen"),
+    ("Use this repository", "Dieses Repository verwenden"),
+    (
+        "Look at its list once a day (the only time Patina contacts it without a click)",
+        "Die Liste einmal am Tag ansehen (der einzige Fall, in dem Patina es ohne Klick kontaktiert)",
+    ),
+    (
+        "Trusted: its plugins install and update without the review, as long as they ask for nothing risky that is new and the key stays the pinned one",
+        "Vertrauenswürdig: Seine Plugins werden ohne Prüfung installiert und aktualisiert, solange sie nichts Neues mit Risiko anfordern und der Schlüssel der angeheftete bleibt",
+    ),
+    (
+        "Trust the key {key} from now on: plugins of repositories signed with it install and update without this review, as long as they ask for nothing risky that is new",
+        "Dem Schlüssel {key} ab jetzt vertrauen: Plugins aus Repositories, die damit signiert sind, werden ohne diese Prüfung installiert und aktualisiert, solange sie nichts Neues mit Risiko anfordern",
+    ),
+    (
+        "A signing key you trust: plugins of repositories signed with it install and update without the review ({label}).",
+        "Ein Signaturschlüssel, dem du vertraust: Plugins aus Repositories, die damit signiert sind, werden ohne Prüfung installiert und aktualisiert ({label}).",
+    ),
+    (
+        "Installed “{plugin}” without the review: “{source}” is a source you trust. Its rights are under “Rights”.",
+        "„{plugin}“ ohne Prüfung installiert: „{source}“ ist eine Quelle, der du vertraust. Die Rechte stehen unter „Rechte“.",
+    ),
+    (
+        "Newer plugins are available: {list}. Open Settings → Plugins, fetch the list of the repository and look at the update.",
+        "Neuere Plugins sind verfügbar: {list}. Öffne Einstellungen → Plugins, hole die Liste des Repositorys und sieh dir das Update an.",
+    ),
+    (
+        "This repository is set by the system policy and cannot be changed.",
+        "Dieses Repository stammt aus der Systemrichtlinie und lässt sich nicht ändern.",
+    ),
+    (
+        "This repository is switched off.",
+        "Dieses Repository ist ausgeschaltet.",
+    ),
+    (
+        "The system policy does not allow trusting this repository.",
+        "Die Systemrichtlinie erlaubt es nicht, diesem Repository zu vertrauen.",
+    ),
+    (
+        "The system policy does not allow trusting this key.",
+        "Die Systemrichtlinie erlaubt es nicht, diesem Schlüssel zu vertrauen.",
+    ),
+    (
+        "There are too many trusted sources.",
+        "Es gibt zu viele vertrauenswürdige Quellen.",
+    ),
 ];

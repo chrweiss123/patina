@@ -39,4 +39,4 @@ mod view;
 mod tests;
 
 pub use state::{Applied, Item, Node, Pick, Slot, UiState, MAX_DRAWN_ITEMS, MAX_DRAWN_NODES};
-pub use view::{view, UiMsg, ViewCtx};
+pub use view::{spans_line, view, UiMsg, ViewCtx};

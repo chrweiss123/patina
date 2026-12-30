@@ -135,6 +135,20 @@ jobs:
               --ignored --exact "tests::examples::$test" | tee "$RUNNER_TEMP/e2e.log"
             grep -q "test result: ok. 1 passed" "$RUNNER_TEMP/e2e.log"
           done
+      - name: Run the checks of the app on the example plugins (packing, imports against rights, what init registers against plugin.toml)
+        if: matrix.part == 1
+        env:
+          RUSTFLAGS: -D warnings
+          PATINA_EXAMPLES_WASM: ${{ runner.temp }}/components
+        shell: bash
+        run: |
+          # The two ignored tests of src/plugin/examples_check.rs need the built components
+          # (the Lua example's check runs with the other tests). Exactly these, one by one.
+          for test in alarm_list status_counter; do
+            cargo test --locked --bin patina -- \
+              --ignored --exact "plugin::examples_check::$test" | tee "$RUNNER_TEMP/check.log"
+            grep -q "test result: ok. 1 passed" "$RUNNER_TEMP/check.log"
+          done
 
   test:
     name: Tests

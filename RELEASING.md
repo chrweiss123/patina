@@ -137,8 +137,9 @@ secrets and may write (`contents: write`). It:
 2. signs every package with the minisign release key and checks each signature against
    `assets/minisign.pub`, the key built into Patina;
 3. builds the official plugin repository (the example plugins, packed and signed with the
-   release key, `index.json` signed and checked against `assets/minisign.pub`;
-   `ci/plugin-repo.sh`) and takes the documentation of the job plugin-docs (the handbook,
+   plugin repository key, `index.json` signed and checked against the fingerprint of
+   `assets/plugin-repo.pub`; `ci/plugin-repo.sh`, see "The plugin repository key" below) and
+   takes the documentation of the job plugin-docs (the handbook,
    the plugin book and the SDK's API reference). Both are published with the package
    repositories (step 5), at `/patina/plugins/` and `/patina/docs/` (the plugin book at
    `/patina/docs/plugins/`);
@@ -155,6 +156,33 @@ secrets and may write (`contents: write`). It:
    does not push to the AUR itself: the AUR package `patina-bin` is updated from this file;
 7. waits up to ten minutes until GitHub Pages serves the new version, the handbook and this
    release's plugin list (each only a warning when it does not).
+
+### The plugin repository key
+
+The official plugin repository is signed with a key of its own (a hybrid Ed25519 + ML-DSA-87 key
+made by `patina --plugin-tool keygen`), not with the minisign key of the release files. The
+release job needs two things that are not in the repository yet and that only the owner can set
+up; without them the job "Sign and publish" stops at "Build the official plugin repository":
+
+1. Make the key on a machine you trust (a Patina of this version):
+
+   ```bash
+   patina --plugin-tool keygen plugin-repo        # plugin-repo.key (secret), plugin-repo.pub
+   patina --plugin-tool fingerprint plugin-repo.pub
+   ```
+
+2. Store the **whole content** of `plugin-repo.key` as the secret `PLUGIN_REPO_KEY` (the
+   environment `release`, next to the other signing secrets). The file never goes into the
+   repository, a log or a chat; keep an offline copy.
+3. Commit `plugin-repo.pub` as `assets/plugin-repo.pub` (it is public). The release job checks
+   the whole repository against it.
+4. Publish the fingerprint on a second channel (the README, the website): a user adds the
+   official repository (`https://chrweiss123.github.io/patina/plugins/`) with that fingerprint
+   (Settings → Plugins → Repositories); Patina has no repository built in and never takes a key
+   from a server.
+
+A new key later means every user adds the repository again with the new fingerprint (Patina
+refuses a list signed by another key than the pinned one), so keep the key.
 
 ## 6. Check the result
 
@@ -258,12 +286,15 @@ ones under "After the release" right after it.
   ```
 
 - [ ] Every file of the release has a `.minisig` that verifies (section 6), and the plugin
-  list verifies:
+  list verifies against the fingerprint of the plugin repository key (a hybrid signature of
+  its own, not minisign):
 
   ```bash
-  curl -fsSLO https://chrweiss123.github.io/patina/plugins/index.json
-  curl -fsSLO https://chrweiss123.github.io/patina/plugins/index.json.minisig
-  minisign -Vm index.json -p assets/minisign.pub
+  mkdir plugin-repo && cd plugin-repo
+  for f in repo.pub index.json index.json.sig; do
+    curl -fsSLO "https://chrweiss123.github.io/patina/plugins/$f"
+  done
+  patina --plugin-tool verify . --fingerprint "$(patina --plugin-tool fingerprint ../assets/plugin-repo.pub)"
   ```
 
 - [ ] The fingerprint of the repository key in the README is that of
