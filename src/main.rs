@@ -154,6 +154,7 @@ mod persist_sock;
 mod picker;
 mod plugin;
 mod plugin_net;
+mod plugin_ui;
 mod policy;
 mod portal;
 mod present;

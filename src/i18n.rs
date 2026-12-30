@@ -88,6 +88,7 @@ mod de_plugin_files;
 mod de_plugin_net;
 mod de_plugin_repos;
 mod de_plugin_ui;
+mod de_plugin_ui_tree;
 mod de_plugin_v5_display;
 mod de_plugin_views;
 mod de_plugins;
@@ -137,7 +138,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 126] = [
+const TABLES: [&[(&str, &str)]; 127] = [
     de_layout::ENTRIES,
     de_forms::ENTRIES,
     de_store::ENTRIES,
@@ -210,6 +211,7 @@ const TABLES: [&[(&str, &str)]; 126] = [
     de_menu_settings::ENTRIES,
     de_rule_editor::ENTRIES,
     de_plugin_ui::ENTRIES,
+    de_plugin_ui_tree::ENTRIES,
     de_plugin_views::ENTRIES,
     de_tunnels::ENTRIES,
     de_editor::ENTRIES,
