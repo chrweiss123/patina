@@ -240,6 +240,11 @@ impl Registry {
         !self.disabled.contains(owner)
     }
 
+    /// The owners that have at least one command, by id.
+    pub fn owners(&self) -> BTreeSet<ModuleId> {
+        self.commands.values().map(|c| c.owner.clone()).collect()
+    }
+
     /// The command, whether or not it is switched off or applies.
     pub fn get(&self, id: &CommandId) -> Option<&Command> {
         self.commands.get(id)
@@ -327,12 +332,6 @@ mod tests {
         }
         r
     }
-    /// The `when` crate may still be the stub that evaluates everything to true.
-    fn when_is_real() -> bool {
-        let w = When::parse("focus == \"terminal\"");
-        w.is_ok_and(|w| !w.eval(&Context::default()))
-    }
-
     #[test]
     fn ids_are_unique_and_inside_the_owner_name_space() {
         let mut r = reg(&[("ai.ask", "ai")]);
@@ -471,11 +470,14 @@ mod tests {
     }
 
     #[test]
+    fn owners_lists_every_owner_once() {
+        let r = reg(&[("ai.ask", "ai"), ("ai.stop", "ai"), ("pane.close", "pane")]);
+        let o: Vec<_> = r.owners().iter().map(ToString::to_string).collect();
+        assert_eq!(o, ["ai", "pane"]);
+    }
+
+    #[test]
     fn when_decides_where_a_command_is_offered() {
-        if !when_is_real() {
-            eprintln!("patina-when is still the stub: skipped");
-            return;
-        }
         let mut r = Registry::new();
         let mut c = cmd("pane.reconnect", "pane");
         c.when = When::parse("pane.is_ssh").unwrap();
@@ -574,10 +576,6 @@ mod tests {
 
     #[test]
     fn a_denied_caller_learns_nothing_about_the_context() {
-        if !when_is_real() {
-            eprintln!("patina-when is still the stub: skipped");
-            return;
-        }
         let mut r = Registry::new();
         let mut c = cmd("secrets.copy", "secrets");
         c.right = Some(Right("secrets.read".into()));
