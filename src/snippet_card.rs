@@ -71,8 +71,6 @@ pub struct State {
     /// The pane that had the focus when the card opened (the snippet's scope was checked for
     /// it); the app inserts only while it still has the focus.
     pub pane: Option<crate::session::PaneId>,
-    /// The plugin the snippet comes from, if any (see `App::snippet_send`).
-    pub plugin: Option<String>,
 }
 
 impl State {
@@ -97,7 +95,6 @@ impl State {
             fields,
             focus: focus::Ring::starting_at(0),
             pane: None,
-            plugin: None,
         }
     }
 

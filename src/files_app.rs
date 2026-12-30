@@ -778,7 +778,7 @@ impl App {
             return Task::none();
         };
         self.w.sidebar.focused = false;
-        self.snippet_send(command, false, None)
+        self.snippet_send(command, false)
     }
 
     fn files_confirm(&mut self) -> Task<Message> {

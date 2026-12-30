@@ -461,6 +461,10 @@ impl Guest for WasmGuest {
     }
 
     fn on_event(&mut self, event: &Event) -> CallResult<()> {
+        // A one-shot timer that fired is not counted any more.
+        if event.kind == "timer" {
+            self.gated.timer_fired(&event.data);
+        }
         plugin_err(self.run(|p, s| p.call_on_event(s, event))?)
     }
 

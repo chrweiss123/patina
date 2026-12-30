@@ -680,33 +680,6 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             app.w.dnd.card = Some(card);
             Some(true)
         }
-        Modal::PluginFile => {
-            use crate::plugin::file::{Ask, Request};
-            let ask = match variant {
-                0 => Ask::Save {
-                    name: format!("{SAMPLE}.json"),
-                    content: vec![b'x'; 10],
-                },
-                1 => Ask::Open {
-                    extensions: vec!["json".into()],
-                    max_bytes: 1 << 20,
-                    binary: false,
-                },
-                _ => return None,
-            };
-            let mut dialog = crate::plugin_app::file::Dialog::new(
-                "demo",
-                Default::default(),
-                "Demo",
-                None,
-                Request { ask, state: None },
-            );
-            dialog.typed = format!("/home/{SAMPLE}/x.json");
-            dialog.error = Some(format!("cannot write {SAMPLE}"));
-            dialog.entries = vec![(SAMPLE.to_owned(), true), (format!("{SAMPLE}.json"), false)];
-            app.w.plugin_file = Some(dialog);
-            Some(true)
-        }
         Modal::Docs => {
             use crate::ai::docs_card::{Ask, Msg, Setup, Stage};
             if variant > 3 {
@@ -1303,23 +1276,6 @@ fn presentation_mode_masks_bars_headers_menus_and_notices() {
         }),
         ("notice bar", |app, _| {
             app.notices.push(format!("Config: {SAMPLE}"));
-            true
-        }),
-        ("plugin notice", |app, _| {
-            app.w.toast = Some(crate::toast::Toast {
-                text: format!("Alarm on {SAMPLE}"),
-                until: std::time::Instant::now() + std::time::Duration::from_secs(60),
-                action: None,
-                plugin: Some(Box::new(crate::plugin_display::ToastNotice {
-                    plugin: "alarms".into(),
-                    title: SAMPLE.into(),
-                    level: crate::plugin::display::Level::Warning,
-                    action: Some((
-                        "Show".into(),
-                        crate::plugin::display::Click::Command("show".into()),
-                    )),
-                })),
-            });
             true
         }),
         ("plugin header element", |app, _| {

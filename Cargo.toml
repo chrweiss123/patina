@@ -117,6 +117,10 @@ patina-rights = { path = "crates/patina-rights" }
 patina-plugin-host = { path = "crates/patina-plugin-host" }
 patina-layout = { path = "crates/patina-layout" }
 patina-tokens = { path = "crates/patina-tokens" }
+patina-events = { path = "crates/patina-events" }
+patina-fluent = { path = "crates/patina-fluent" }
+patina-modules = { path = "crates/patina-modules" }
+patina-commands = { path = "crates/patina-commands" }
 # Argon2id (RFC 9106) of Patina's own vault (secrets/kdf.rs) and Argon2d/Argon2id of KeePass
 # databases (secret_providers/kdbx/). RustCrypto, pure Rust, MIT OR Apache-2.0; no password-hash
 # strings, no random numbers of its own (salts come from the OS); `zeroize` wipes its working

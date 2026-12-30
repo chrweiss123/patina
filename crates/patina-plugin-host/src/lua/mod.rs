@@ -210,6 +210,10 @@ impl Guest for LuaGuest {
     }
 
     fn on_event(&mut self, e: &Event) -> CallResult<()> {
+        // A one-shot timer that fired is not counted any more.
+        if e.kind == "timer" {
+            self.gated.timer_fired(&e.data);
+        }
         self.call(
             "on_event",
             false,

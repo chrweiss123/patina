@@ -208,7 +208,7 @@ impl App {
             teleport,
             ..
         } = self.settings.hosts;
-        let extra = self.plugin_host_sources();
+        let extra = Default::default();
         Task::perform(
             updater::blocking(move || {
                 crate::picker::load(ssh_config, lists, history, teleport, extra)
@@ -248,7 +248,6 @@ impl App {
         id: u64,
         result: Result<crate::picker::Found, String>,
     ) -> Task<Message> {
-        self.plugin_host_outcomes();
         let state = &mut self.w.cockpit;
         if state.loading != Some(id) {
             return Task::none();

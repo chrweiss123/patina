@@ -358,11 +358,8 @@ impl Local {
                     return write.clone().map(Item::Data);
                 }
                 let store = self.store(&plugin)?;
-                store
-                    .get(name)
-                    .ok()??
-                    .and_then(|bytes| String::from_utf8(bytes).ok())
-                    .map(Item::Data)
+                let bytes = store.get(name).ok()??;
+                String::from_utf8(bytes).ok().map(Item::Data)
             }
         }
     }

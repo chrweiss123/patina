@@ -85,8 +85,6 @@ pub enum Msg {
     Agent(crate::ai::agent::app::Msg),
     /// A message of the semantic search (also the answers of its work).
     Search(crate::semsearch_app::Msg),
-    /// A message of a plugin sidebar (also the plugin's answers).
-    PluginPanel(crate::plugin_panel_app::Msg),
 }
 
 /// What a panel draws: the title, buttons beside it, its content and the key hint at the
@@ -199,16 +197,7 @@ impl App {
             Panel::Plugin => self.plugin_panel_view(win),
             Panel::Remote => self.share_panel(win),
         };
-        let (width, handle) = match win.sidebar.open? {
-            Panel::Plugin if win.plugin_panel.open.is_some() => (
-                self.plugin_sidebar_width(win),
-                Some(crate::plugin_sidebar_width::handle(
-                    &win.plugin_panel.resize,
-                )),
-            ),
-            _ => (WIDTH, None),
-        };
-        Some(frame(content, win.sidebar.focused, width, handle))
+        Some(frame(content, win.sidebar.focused, WIDTH, None))
     }
 
     /// Opens `panel` with the keyboard in the sidebar, or closes it if it is open.
@@ -258,7 +247,6 @@ impl App {
             Msg::Ai(message) => return self.ai_message(message),
             Msg::Agent(message) => return self.agent_message(message),
             Msg::Search(message) => return self.search_message(message),
-            Msg::PluginPanel(message) => return self.plugin_panel_message(message),
         }
         Task::none()
     }
@@ -280,7 +268,7 @@ impl App {
             Panel::Ai => self.ai_key(key, modifiers),
             Panel::Agent => self.agent_key(key, modifiers),
             Panel::Search => self.semsearch_key(key, modifiers),
-            Panel::Plugin => self.plugin_panel_key(key, modifiers),
+            Panel::Plugin => None,
             Panel::Remote => None,
         };
         if let Some(task) = handled {

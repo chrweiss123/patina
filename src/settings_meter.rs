@@ -556,7 +556,7 @@ pub fn view<'a>(
     page(sections)
 }
 
-/// The plugins with header bar entries (right `status.bar`), each with a switch; none: no section.
+/// The plugins with header bar entries (right `dock.topbar`), each with a switch; none: no section.
 fn plugins_section<'a>(
     meter: &'a MeterSettings,
     plugins: &'a [crate::settings_plugins::Row],
@@ -564,7 +564,7 @@ fn plugins_section<'a>(
     let installed: std::sync::Arc<[String]> = plugins.iter().map(|row| row.name.clone()).collect();
     let rows: Vec<Element<'a, Message>> = plugins
         .iter()
-        .filter(|row| row.api >= 4 && row.granted.contains(&crate::plugin::Right::StatusBar))
+        .filter(|row| row.granted.contains("dock.topbar"))
         .map(|row| {
             let shown = !meter.hidden_plugins.contains(&row.name);
             let name = row.name.clone();
@@ -1382,10 +1382,9 @@ mod tests {
             )
             .expect("changed");
         assert_eq!(pruned.meter.hidden_plugins, ["alarms"]);
-        // Only plugins of API 4 with the right get a switch.
+        // Only plugins with the right for the top bar get a switch.
         let mut entries = crate::settings_plugins::tests::row("alarms");
-        entries.api = 4;
-        entries.granted.insert(crate::plugin::Right::StatusBar);
+        entries.granted.insert("dock.topbar".to_owned());
         let plain = crate::settings_plugins::tests::row("plain");
         assert!(plugins_section(&hidden.meter, std::slice::from_ref(&plain)).is_none());
         let rows = [entries, plain];

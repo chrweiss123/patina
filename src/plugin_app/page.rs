@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The Plugins page of the settings (see `settings_plugins`): what the application does for it.
+//! Everything that touches files runs off the UI thread.
+
+#[cfg(test)]
+use std::collections::BTreeSet;
+use std::io::Read as _;
+use std::path::PathBuf;
+
+use iced::Task;
+
+use super::{Msg as PluginMsg, State};
+use crate::i18n::{fill, tr};
+use crate::plugin::archive::MAX_ARCHIVE;
+use crate::plugin::install::{self, Review};
+use crate::settings_plugins::{self, Request, Row, RowState};
+use crate::settings_ui;
+use crate::{App, Message};
+
+/// What happens on the Plugins page after the user asked for something.
+#[derive(Clone, Debug)]
+pub(crate) enum Msg {
+    /// A plugin file dropped on a window.
+    Dropped(PathBuf),
+    /// The file was read and checked.
+    Inspected(Result<Box<Review>, String>),
+    /// The plugin was installed (its id).
+    Installed(Result<String, String>),
+    /// A change of the folder was done (the text to show).
+    Changed(Result<String, String>),
+}
+
+fn page(msg: Msg) -> Message {
+    Message::Plugin(PluginMsg::Page(msg))
+}
+
+/// Reads a plugin file: no more than the archive limit.
+fn read_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(MAX_ARCHIVE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_ARCHIVE {
+        return Err(tr("The file is too big for a plugin.").to_owned());
+    }
+    Ok(bytes)
+}
+
+fn now() -> u64 {
+    u64::try_from(crate::plugin_app::view::unix_now()).unwrap_or(0)
+}
+
+impl App {
+    /// A plugin file dropped on the window: the settings open on the Plugins page with its
+    /// review. Other files are ignored.
+    pub(crate) fn plugin_dropped(&mut self, file: PathBuf) -> Task<Message> {
+        if !settings_plugins::is_plugin_file(&file) {
+            return Task::none();
+        }
+        self.open_settings();
+        let shown =
+            self.settings_message(settings_ui::Message::Select(settings_ui::Category::Plugins));
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.plugins.show_list();
+            dialog.plugins.set_path(&file);
+        }
+        Task::batch([shown, self.plugin_inspect(file)])
+    }
+
+    fn plugin_inspect(&mut self, file: PathBuf) -> Task<Message> {
+        let Some(dir) = self.plugins.data_dir.clone() else {
+            self.plugin_say(tr("Plugins cannot be installed: there is no data folder.").to_owned(), true);
+            return Task::none();
+        };
+        Task::perform(
+            crate::updater::blocking(move || {
+                let bytes = read_file(&file)?;
+                install::inspect(&bytes, &dir)
+                    .map(Box::new)
+                    .map_err(|e| e.to_string())
+            }),
+            |result| page(Msg::Inspected(result.unwrap_or_else(|e| Err(e.to_string())))),
+        )
+    }
+
+    fn plugin_say(&mut self, text: String, error: bool) {
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.plugins.note = Some((text, error));
+        }
+    }
+
+    /// The answers to what the page asked for.
+    pub(crate) fn plugin_page_message(&mut self, msg: Msg) -> Task<Message> {
+        match msg {
+            Msg::Dropped(path) => self.plugin_dropped(path),
+            Msg::Inspected(Ok(review)) => {
+                if let Some(dialog) = &mut self.settings_dialog {
+                    dialog.plugins.set_review(*review);
+                }
+                Task::none()
+            }
+            Msg::Inspected(Err(reason)) => {
+                self.plugin_say(reason, true);
+                Task::none()
+            }
+            Msg::Installed(Ok(id)) => {
+                if let Some(dialog) = &mut self.settings_dialog {
+                    dialog.plugins.close_review();
+                }
+                self.plugin_say(
+                    fill(tr("Installed “{plugin}”."), &[("plugin", &id)]),
+                    false,
+                );
+                self.plugin_relist()
+            }
+            Msg::Installed(Err(reason)) => {
+                self.plugin_say(reason, true);
+                Task::none()
+            }
+            Msg::Changed(result) => {
+                match result {
+                    Ok(text) if !text.is_empty() => self.plugin_say(text, false),
+                    Ok(_) => {}
+                    Err(reason) => self.plugin_say(reason, true),
+                }
+                self.plugin_relist()
+            }
+        }
+    }
+
+    fn plugin_relist(&mut self) -> Task<Message> {
+        match self.plugins.data_dir.clone() {
+            Some(dir) => self.plugin_listing(dir),
+            None => Task::none(),
+        }
+    }
+
+    /// What the page asked for.
+    pub(crate) fn plugin_request(&mut self, request: Request) -> Task<Message> {
+        let Some(dir) = self.plugins.data_dir.clone() else {
+            return Task::none();
+        };
+        match request {
+            Request::Inspect(path) => self.plugin_inspect(path),
+            Request::Install {
+                granted,
+                targets,
+                accept,
+            } => {
+                let Some(review) = self
+                    .settings_dialog
+                    .as_ref()
+                    .and_then(|d| d.plugins.review())
+                    .cloned()
+                else {
+                    return Task::none();
+                };
+                Task::perform(
+                    crate::updater::blocking(move || {
+                        install::commit(&review, Some(&granted), Some(&targets), accept, &dir, now())
+                            .map(|installed| installed.id().to_owned())
+                            .map_err(|e| e.to_string())
+                    }),
+                    |result| page(Msg::Installed(result.unwrap_or_else(|e| Err(e.to_string())))),
+                )
+            }
+            Request::SetEnabled(id, on) => Task::perform(
+                crate::updater::blocking(move || {
+                    install::set_enabled(&dir, &id, on).map(|()| String::new())
+                }),
+                |result| page(Msg::Changed(result.unwrap_or_else(|e| Err(e.to_string())))),
+            ),
+            Request::SetConsent {
+                id,
+                granted,
+                targets,
+            } => Task::perform(
+                crate::updater::blocking(move || {
+                    install::set_consent(&dir, &id, &granted, &targets)
+                        .map(|_| String::new())
+                        .map_err(|e| e.to_string())
+                }),
+                |result| page(Msg::Changed(result.unwrap_or_else(|e| Err(e.to_string())))),
+            ),
+            Request::Remove(id) => {
+                // Stopped first: its store is flushed and its timers end before the files go.
+                self.plugins.stop(&id);
+                self.plugin_drop_gone_views();
+                let secrets = self.plugins.secrets();
+                let keys = self.plugins.find(&id).map(|p| {
+                    let m = &p.installed.package.manifest;
+                    m.settings
+                        .iter()
+                        .flat_map(|s| &s.items)
+                        .filter(|i| crate::plugin::values::is_secret(i))
+                        .map(|i| crate::plugin::secret::slot(&m.id, Some(&i.key)))
+                        .collect::<Vec<_>>()
+                });
+                Task::perform(
+                    crate::updater::blocking(move || {
+                        for slot in keys.into_iter().flatten() {
+                            let _ = secrets.delete(&slot);
+                        }
+                        let _ = crate::plugin::store::remove(&dir, &id);
+                        let _ = crate::plugin::values::remove(&dir, &id);
+                        install::remove(&dir, &id)
+                            .map(|()| tr("The plugin was removed.").to_owned())
+                            .map_err(|e| e.to_string())
+                    }),
+                    |result| page(Msg::Changed(result.unwrap_or_else(|e| Err(e.to_string())))),
+                )
+            }
+            Request::OpenDocs => {
+                self.open_link(settings_plugins::DOCS_URL);
+                Task::none()
+            }
+        }
+    }
+
+    /// Whether the settings dialog is open on the Plugins page.
+    fn plugin_page_shown(&self) -> bool {
+        self.settings_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.category == settings_ui::Category::Plugins)
+    }
+
+    /// What the Plugins page shows, if the settings dialog is open on it.
+    pub(crate) fn plugin_page_refresh(&mut self) {
+        if !self.plugin_page_shown() {
+            return;
+        }
+        let rows = self.plugin_rows();
+        let problems = self.plugins.problems.clone();
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.plugins.rows = rows;
+            dialog.plugins.problems = problems;
+        }
+    }
+
+    /// The plugins as the settings page shows them.
+    fn plugin_rows(&self) -> Vec<Row> {
+        self.plugins
+            .list
+            .iter()
+            .map(|plugin| {
+                let m = &plugin.installed.package.manifest;
+                let consent = &plugin.installed.consent;
+                Row {
+                    name: m.id.clone(),
+                    title: crate::plugin::shown(&m.name, 60),
+                    version: m.version.clone(),
+                    author: crate::plugin::shown(&m.authors.join(", "), 80),
+                    description: crate::plugin::shown(&m.description, 200),
+                    key: plugin.installed.package.signer.clone(),
+                    enabled: consent.enabled,
+                    state: match &plugin.state {
+                        State::Off => RowState::Off,
+                        State::Loading => RowState::Loading,
+                        State::Running => RowState::Running,
+                        State::Failed(why) => RowState::Failed(crate::plugin::shown(why, 200)),
+                    },
+                    asked: m
+                        .rights
+                        .iter()
+                        .map(|r| (r.id.clone(), r.why.clone()))
+                        .collect(),
+                    granted: consent.granted.clone(),
+                    targets: m.net.iter().map(|t| t.id()).collect(),
+                    approved: consent.targets.clone(),
+                }
+            })
+            .collect()
+    }
+
+    /// The switch "Plugins" changed: everything stops, or the enabled plugins start again.
+    pub(crate) fn sync_plugins_setting(&mut self) -> Task<Message> {
+        let on = self.settings.plugins.enabled;
+        if self.plugins.off == !on {
+            return Task::none();
+        }
+        self.plugins.off = !on;
+        if on {
+            self.plugin_start_enabled()
+        } else {
+            let ids: Vec<String> = self.plugins.list.iter().map(|p| p.id().to_owned()).collect();
+            for id in ids {
+                self.plugins.stop(&id);
+            }
+            self.plugin_drop_gone_views();
+            Task::none()
+        }
+    }
+}
+
+/// Which plugins the rows hold, for tests.
+#[cfg(test)]
+pub(crate) fn names(rows: &[Row]) -> BTreeSet<String> {
+    rows.iter().map(|r| r.name.clone()).collect()
+}

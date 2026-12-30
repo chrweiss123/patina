@@ -106,48 +106,20 @@ pub fn meter_space(items: &[meter::Item], window_width: f32) -> f32 {
     }
 }
 
-/// Longest plugin hint shown in the header, in characters (the tooltip has the rest).
-pub const HINT_CHARS: usize = 32;
-
-/// The text of a plugin hint as the pill shows it.
-fn hint_label(text: &str) -> String {
-    crate::plugin::shown(text, HINT_CHARS)
-}
-
-/// The width a plugin hint takes in the header (with the gap before it) beside a meter taking
-/// `meter_space`; 0 without a hint or when it would take the room of the last two tabs.
-pub fn hint_space(hint: Option<&str>, window_width: f32, meter_space: f32) -> f32 {
-    let Some(text) = hint else {
-        return 0.0;
-    };
-    pill_space(&hint_label(text), window_width, meter_space)
-}
-
 /// How many of the plugins' header elements fit beside the `taken` room (in their order), and
 /// the width they take with their gaps; each takes the room of a pill with its icon.
 pub fn items_space(
-    items: &[crate::plugin_display::HeaderItem],
+    items: &[crate::plugin_app::view::BarView],
     window_width: f32,
     taken: f32,
 ) -> (usize, f32) {
     let padding = theme::pill_padding();
     let mut width = 0.0;
     for (count, item) in items.iter().enumerate() {
-        let label = crate::plugin_display::item_label(item);
-        let mut own = padding.left + padding.right + dim::bar_gap();
-        if !label.is_empty() {
-            own += text_width(&label, dim::font_caption());
-        }
-        if item.icon.is_some() {
-            own += crate::plugin_display::item_icon_size();
-        }
-        // The counters of API 4 in semibold, a little wider than the estimate says.
-        for (count, _) in &item.counters {
-            own += 1.1 * text_width(&count.to_string(), dim::font_caption());
-        }
-        let parts =
-            usize::from(!label.is_empty()) + usize::from(item.icon.is_some()) + item.counters.len();
-        own += dim::space_xs() * parts.saturating_sub(1) as f32;
+        let own = padding.left
+            + padding.right
+            + dim::bar_gap()
+            + text_width(&item.text, dim::font_caption());
         if meter_room(window_width) - taken - width < own {
             return (count, width);
         }
@@ -289,8 +261,11 @@ pub enum Event {
     AutomaticPause,
     /// The tunnels pill: open the list of SSH tunnels.
     OpenTunnels,
-    /// The header element of a plugin (its name).
-    PluginItem(String),
+    /// An item of a plugin in the bar: the plugin, and the command a button runs.
+    PluginItem {
+        plugin: String,
+        command: Option<String>,
+    },
 }
 
 /// A tab as the bar shows it.
@@ -390,10 +365,8 @@ pub struct Bar<'a> {
     pub keymap: &'a Keymap,
     /// The performance meter, while it is switched on.
     pub meter: Option<BarMeter<'a>>,
-    /// The newest plugin hint (`text`, and the tooltip `tip` naming the plugin).
-    pub hint: Option<(&'a str, &'a str)>,
-    /// The header elements of plugins of API 3 (as many as there is room for).
-    pub items: &'a [crate::plugin_display::HeaderItem],
+    /// The top bar items of plugins (as many as there is room for).
+    pub items: &'a [crate::plugin_app::view::BarView],
     /// Horizontal scroll offset of the tab strip (for the fades at its edges).
     pub strip_offset: f32,
     /// Automatic rules: `Some(paused)` while automatic is active (the pill), `None` otherwise.
@@ -1306,15 +1279,8 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         .meter
         .as_ref()
         .map_or(0.0, |m| meter_space(m.items, bar.window_width));
-    let hint_width = hint_space(
-        bar.hint.map(|(text, _)| text),
-        bar.window_width,
-        meter_width,
-    );
-    let (item_count, items_width) =
-        items_space(bar.items, bar.window_width, meter_width + hint_width);
-    // The legacy hint and the plugins' elements.
-    let hints_width = hint_width + items_width;
+    let (item_count, items_width) = items_space(bar.items, bar.window_width, meter_width);
+    let hints_width = items_width;
     let automatic_width =
         automatic_space(bar.automatic, bar.window_width, meter_width + hints_width);
     let tunnel_width = tunnel_space(
@@ -1458,21 +1424,15 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
                 Event::OpenMeter,
             )
         });
-    // A plugin's hint: a plain pill (no button), the plugin named in the tooltip.
-    let hint: Option<Element<'_, Event>> =
-        bar.hint.filter(|_| hint_width > 0.0).map(|(text, tip)| {
-            let pill = container(
-                crate::present_view::text(hint_label(text))
-                    .size(dim::font_caption())
-                    .wrapping(iced::widget::text::Wrapping::None),
-            )
-            .padding(theme::pill_padding())
-            .style(theme::pill_style(theme::PillKind::Info));
-            tip::tip(pill, tip.to_owned(), tip::Position::Bottom)
-        });
-    // The plugins' own elements (API 3), each with its plugin in the tooltip.
+    // The plugins' own items, each with its plugin in the tooltip.
     let items = row(bar.items[..item_count].iter().map(|item| {
-        crate::plugin_display::item_view(item, Event::PluginItem(item.plugin.clone()))
+        crate::plugin_app::view::pill(
+            item,
+            Some(Event::PluginItem {
+                plugin: item.plugin.clone(),
+                command: item.command.clone(),
+            }),
+        )
     }))
     .spacing(dim::bar_gap())
     .align_y(iced::Alignment::Center);
@@ -1497,7 +1457,6 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
     let controls = row![
         tunnels,
         automatic,
-        hint,
         (item_count > 0).then_some(items),
         search,
         meter,
@@ -1729,22 +1688,6 @@ mod tests {
         // A narrow window or a meter that takes the room: no pill.
         assert_eq!(automatic_space(Some(false), 200.0, 0.0), 0.0);
         assert_eq!(automatic_space(Some(false), 1200.0, 5000.0), 0.0);
-    }
-
-    #[test]
-    fn a_plugin_hint_takes_room_only_when_there_is_some() {
-        assert_eq!(hint_space(None, 1200.0, 0.0), 0.0);
-        let short = hint_space(Some("3 alerts"), 1200.0, 0.0);
-        assert!(short > 0.0);
-        // Long hints are cut: they take no more room than the cut text.
-        let long = hint_space(Some(&"x".repeat(500)), 1200.0, 0.0);
-        assert_eq!(
-            long,
-            hint_space(Some(&"x".repeat(HINT_CHARS + 10)), 1200.0, 0.0)
-        );
-        // A narrow window or a wide meter leaves no room.
-        assert_eq!(hint_space(Some("3 alerts"), 200.0, 0.0), 0.0);
-        assert_eq!(hint_space(Some("3 alerts"), 1200.0, 5000.0), 0.0);
     }
 
     #[test]

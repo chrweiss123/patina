@@ -337,22 +337,9 @@ impl App {
             | Message::Rename(pane, _)
             | Message::RecordingStop(pane) => Some(*pane),
             // A plugin view in a pane (the answers of plugin views go to the current window).
-            Message::PluginView(
-                crate::plugin_view_app::Msg::Pane(pane, _)
-                | crate::plugin_view_app::Msg::Focus(pane)
-                | crate::plugin_view_app::Msg::Close(pane),
-            ) => Some(*pane),
+            Message::Plugin(crate::plugin_app::Msg::ClosePane(pane)) => Some(*pane),
             _ => None,
         };
-        // A plugin's answer goes where its pane is now, and is never dropped: it also ends the
-        // plugin's "busy" (the window it came from may be gone).
-        if let Message::Plugin(crate::plugin_app::Msg::Reply {
-            pane: Some(pane), ..
-        }) = &message
-        {
-            let key = self.owner_of(*pane).unwrap_or(self.current);
-            return Some((key, message));
-        }
         let key = match pane {
             // A hidden tunnel console is in no window: the current one handles its events.
             Some(pane) if self.tunnels.owns(pane) => self.current,
@@ -1056,13 +1043,7 @@ impl Win {
     /// The geometry of the tab strip now.
     pub(crate) fn strip(&self) -> titlebar::StripLayout {
         let meter = titlebar::meter_space(&self.meter_items, self.window_width);
-        let hint = titlebar::hint_space(
-            self.plugin_hint.as_ref().map(|hint| hint.text.as_str()),
-            self.window_width,
-            meter,
-        );
-        let hint =
-            hint + titlebar::items_space(&self.plugin_items, self.window_width, meter + hint).1;
+        let hint = titlebar::items_space(&self.plugin_top, self.window_width, meter).1;
         // The pills next to the meter, as the header lays them out (`titlebar::view`).
         let (automatic, tunnels) = &self.header_pills;
         let automatic = titlebar::automatic_space(*automatic, self.window_width, meter + hint);

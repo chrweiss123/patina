@@ -202,15 +202,11 @@ pub enum Command {
     /// Insert the snippet of this name into the focused pane (asks for placeholder values first;
     /// the text then takes the path of a paste: broadcast, confirmations, the live host guard).
     InsertSnippet(String),
-    /// Insert the snippet `name` a plugin offers (the same path as the user's own snippets, but
-    /// it never presses Enter by itself, and one with a line break asks first, showing its whole
-    /// text).
-    InsertPluginSnippet { plugin: String, name: String },
     /// Run the command `command` of the plugin `plugin`.
     Plugin { plugin: String, command: String },
     /// Show or hide the sidebar `panel` of the plugin `plugin`.
     PluginPanel { plugin: String, panel: String },
-    /// Show the sidebar `panel` of the plugin `plugin` in a new pane (`tab`: a new tab).
+    /// Open a pane of the pane type `panel` of the plugin `plugin` (`tab`: in a new tab).
     PluginView {
         plugin: String,
         panel: String,
@@ -333,8 +329,6 @@ pub struct SnippetInfo {
     pub misses: Vec<String>,
     /// How many panes it would reach (more than one with broadcast on).
     pub panes: usize,
-    /// The plugin that offers it (its name and title); `None`: one of the user's own.
-    pub plugin: Option<(String, String)>,
 }
 
 /// A command of a plugin as the palette sees it.
@@ -348,6 +342,8 @@ pub struct PluginCommandInfo {
     pub powerful: Powerful,
     /// One of its sidebars (API 3), not a command: the entry opens it.
     pub panel: bool,
+    /// One of its pane types: the entry opens a pane.
+    pub pane: bool,
 }
 
 /// Why a plugin is powerful (its commands say so in the palette).
@@ -454,7 +450,7 @@ pub struct Snapshot<'a> {
     pub recording: Option<bool>,
     /// The profiles, the built-in one first.
     pub profiles: Vec<ProfileInfo>,
-    /// The snippets, in the user's order, then those of plugins.
+    /// The snippets, in the user's order.
     pub snippets: Vec<SnippetInfo>,
     /// The commands of running plugins with the right `palette`.
     pub plugin_commands: Vec<PluginCommandInfo>,
@@ -1292,25 +1288,10 @@ fn snippets(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
                 fill(tr("Only for {scope}"), &[("scope", &scope)])
             }
         };
-        let (id, command, hint) = match &snippet.plugin {
-            // A plugin's snippet always names the plugin, so it cannot pass for one of the user's.
-            Some((plugin, plugin_title)) => (
-                format!("plugin-snippet:{plugin}:{}", snippet.name),
-                Command::InsertPluginSnippet {
-                    plugin: plugin.clone(),
-                    name: snippet.name.clone(),
-                },
-                fill(
-                    tr("Plugin: {plugin} · {hint}"),
-                    &[("hint", &hint), ("plugin", &plain(plugin_title))],
-                ),
-            ),
-            None => (
-                format!("snippet:{}", snippet.name),
-                Command::InsertSnippet(snippet.name.clone()),
-                hint,
-            ),
-        };
+        let (id, command) = (
+            format!("snippet:{}", snippet.name),
+            Command::InsertSnippet(snippet.name.clone()),
+        );
         out.push(PaletteEntry {
             dimmed: !fits,
             id,
@@ -1362,6 +1343,23 @@ fn plugin_commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             continue;
         }
         let plugin = plain(&command.plugin_title);
+        if command.pane {
+            out.push(PaletteEntry {
+                dimmed: false,
+                id: format!("plugin-pane:{}:{}", command.plugin, command.id),
+                kind: Kind::Plugin,
+                title,
+                alt_title: None,
+                hint: Some(fill(tr("Plugin pane: {plugin}"), &[("plugin", &plugin)])),
+                shortcut: None,
+                command: Command::PluginView {
+                    plugin: command.plugin.clone(),
+                    panel: command.id.clone(),
+                    tab: false,
+                },
+            });
+            continue;
+        }
         if command.panel {
             out.push(PaletteEntry {
                 dimmed: false,
@@ -2688,7 +2686,6 @@ mod tests {
             scope: Some("web-*".into()),
             misses: misses.iter().map(|m| (*m).to_owned()).collect(),
             panes,
-            plugin: None,
         }
     }
 
@@ -3256,6 +3253,7 @@ mod tests {
                 title: "Go".into(),
                 powerful: Powerful::No,
                 panel: false,
+                pane: false,
             }],
             shared_connection: Some("root@web01".into()),
             host_docs: true,

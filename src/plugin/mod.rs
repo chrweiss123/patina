@@ -26,6 +26,7 @@ pub mod sign;
 pub mod sources;
 pub mod store;
 pub mod trust;
+pub mod values;
 
 #[cfg(test)]
 pub mod fixtures;
@@ -78,4 +79,12 @@ pub fn keys_path(data_dir: &std::path::Path) -> std::path::PathBuf {
 /// A one-line text from a plugin for the UI: hidden characters removed, at most `max` characters.
 pub fn shown(text: &str, max: usize) -> String {
     crate::cleantext::ellipsize(&crate::cleantext::one_line(text), max).0
+}
+
+/// Who is named in a question to the user and in the log of a plugin's action: the folder name
+/// and the title the plugin gave itself (a one-line text).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sender {
+    pub name: String,
+    pub title: String,
 }

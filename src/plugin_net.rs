@@ -154,7 +154,7 @@ impl Fetcher for Net {
     fn fetch(
         &self,
         plan: &Plan,
-        auth: Option<(&str, &str)>,
+        auth: &[(&str, &str)],
         limit: Duration,
     ) -> Result<Fetched, FetchError> {
         let url = plan.url();
@@ -168,25 +168,33 @@ impl Fetcher for Net {
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str()))
             .chain(gzip)
-            .chain(auth);
+            .chain(auth.iter().map(|(name, value)| (*name, *value)));
         let connect = v3.then_some(transfer.connect);
         let result = match plan.method {
-            Method::Get => {
-                let mut request = self.agent.get(&url);
+            Method::Get | Method::Delete => {
+                let mut request = if plan.method == Method::Delete {
+                    self.agent.delete(&url)
+                } else {
+                    self.agent.get(&url)
+                };
                 for (name, value) in headers {
                     request = request.header(name, value);
                 }
                 timed(request.config(), total, connect).build().call()
             }
-            Method::Post => {
-                let mut request = self.agent.post(&url);
+            Method::Post | Method::Put => {
+                let mut request = if plan.method == Method::Put {
+                    self.agent.put(&url)
+                } else {
+                    self.agent.post(&url)
+                };
                 for (name, value) in headers {
                     request = request.header(name, value);
                 }
-                let body = plan.body.as_deref().unwrap_or_default();
+                let body: &[u8] = plan.body.as_deref().unwrap_or_default();
                 timed(request.config(), total, connect)
                     .build()
-                    .send(body.as_bytes())
+                    .send(body)
             }
         };
         let mut response = result.map_err(|error| fetch_error(&error))?;
@@ -305,12 +313,12 @@ mod tests {
     }
 
     fn fetch(server: &Server, path: &str) -> Result<Fetched, FetchError> {
-        Net::for_tests(server.ca(), ROOMY).fetch(&plan_for(server, path), None, ROOMY.total)
+        Net::for_tests(server.ca(), ROOMY).fetch(&plan_for(server, path), &[], ROOMY.total)
     }
 
     /// `fetch` with the client's short timeouts (for `/slow`).
     fn fetch_short(server: &Server, path: &str) -> Result<Fetched, FetchError> {
-        Net::for_tests(server.ca(), SHORT).fetch(&plan_for(server, path), None, SHORT.total)
+        Net::for_tests(server.ca(), SHORT).fetch(&plan_for(server, path), &[], SHORT.total)
     }
 
     #[test]
@@ -349,8 +357,8 @@ mod tests {
         let net = Net::for_tests(server.ca(), ROOMY);
         let mut post = plan_for(&server, "/echo");
         post.method = Method::Post;
-        post.body = Some("{\"q\":1}".into());
-        let echoed = net.fetch(&post, None, ROOMY.total).unwrap();
+        post.body = Some(b"{\"q\":1}".to_vec());
+        let echoed = net.fetch(&post, &[], ROOMY.total).unwrap();
         assert_eq!(echoed.body, b"{\"q\":1}");
         let seen = server.seen();
         assert_eq!(
@@ -358,14 +366,14 @@ mod tests {
             ("POST", &b"{\"q\":1}"[..])
         );
         let failed = net
-            .fetch(&plan_for(&server, "/status/500"), None, ROOMY.total)
+            .fetch(&plan_for(&server, "/status/500"), &[], ROOMY.total)
             .unwrap();
         assert_eq!((failed.status, failed.body.as_slice()), (500, &b"oops"[..]));
         // The token header goes only where it is given.
         let with = net
             .fetch(
                 &plan_for(&server, "/echo-auth"),
-                Some(("authorization", "Bearer tok3n")),
+                &[("authorization", "Bearer tok3n")],
                 ROOMY.total,
             )
             .unwrap();
@@ -412,7 +420,7 @@ mod tests {
         let plan = net::plan(&approved, &request, &[]).unwrap();
         let net = Net::for_tests(server.ca(), ROOMY);
         assert_eq!(
-            net.fetch(&plan, None, ROOMY.total),
+            net.fetch(&plan, &[], ROOMY.total),
             Err(FetchError::Connect)
         );
     }
@@ -544,7 +552,7 @@ mod tests {
     fn fetch_v3(server: &Server, path: &str, transfer: Transfer) -> Result<Fetched, FetchError> {
         let mut plan = plan_for(server, path);
         plan.transfer = transfer;
-        Net::for_tests(server.ca(), SHORT).fetch(&plan, None, transfer.total)
+        Net::for_tests(server.ca(), SHORT).fetch(&plan, &[], transfer.total)
     }
 
     #[test]

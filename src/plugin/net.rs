@@ -164,6 +164,8 @@ pub fn valid_dns_name(name: &str) -> bool {
 pub enum Method {
     Get,
     Post,
+    Put,
+    Delete,
 }
 
 /// One request as a plugin asked for it (read by `api::parse_fetch`, not checked yet).
@@ -284,8 +286,8 @@ pub struct Plan {
     pub path: String,
     /// Header names in lower case.
     pub headers: Vec<(String, String)>,
-    /// POST only.
-    pub body: Option<String>,
+    /// POST and PUT only.
+    pub body: Option<Vec<u8>>,
     /// The token whose header Patina adds, if any.
     pub secret: SecretRef,
     /// Limits and timeouts ([`Transfer::V2`] from [`plan`]; the exchange sets API 3's).
@@ -308,7 +310,7 @@ pub struct Refused {
 
 /// A character that may stand in a URL as a plugin writes it: visible ASCII without the ones
 /// that parsers read differently (`\`, quotes, angle brackets, braces, `|`, `^`, `` ` ``).
-fn url_char(b: u8) -> bool {
+pub fn url_char(b: u8) -> bool {
     (0x21..=0x7e).contains(&b)
         && !matches!(
             b,
@@ -317,7 +319,7 @@ fn url_char(b: u8) -> bool {
 }
 
 /// A header the plugin may set: a few content-negotiation headers and `x-…`.
-fn header_allowed(name: &str) -> bool {
+pub fn header_allowed(name: &str) -> bool {
     matches!(
         name,
         "accept" | "accept-language" | "content-type" | "if-none-match" | "if-modified-since"
@@ -332,7 +334,7 @@ pub fn header_name_ok(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-fn header_value_ok(value: &str) -> bool {
+pub fn header_value_ok(value: &str) -> bool {
     value.len() <= MAX_HEADER_VALUE && header_text_ok(value)
 }
 
@@ -387,7 +389,8 @@ pub fn plan(
         (Method::Get, Some(_)) => return Err(refused()),
         (Method::Get, None) => None,
         (Method::Post, Some(body)) if body.len() > MAX_REQUEST_BODY => return Err(refused()),
-        (Method::Post, body) => Some(body.clone().unwrap_or_default()),
+        (Method::Post, body) => Some(body.clone().unwrap_or_default().into_bytes()),
+        (_, _) => None,
     };
     if request.headers.len() > MAX_HEADERS {
         return Err(refused());
@@ -488,12 +491,12 @@ pub struct Fetched {
 /// Makes checked requests (`plugin_net.rs`; tests use fakes). Blocking: never called on the UI
 /// thread.
 pub trait Fetcher: Send + Sync {
-    /// Sends `plan`, with `auth` (header name and value) added if given, and waits at most
+    /// Sends `plan`, with the `auth` headers (name and value) added, and waits at most
     /// `limit` for the whole response.
     fn fetch(
         &self,
         plan: &Plan,
-        auth: Option<(&str, &str)>,
+        auth: &[(&str, &str)],
         limit: Duration,
     ) -> Result<Fetched, FetchError>;
 }
@@ -683,10 +686,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             (post.method, post.body.as_deref()),
-            (Method::Post, Some("{}"))
+            (Method::Post, Some(&b"{}"[..]))
         );
         let empty = with(&|r| r.method = Some("POST".into())).unwrap();
-        assert_eq!(empty.body.as_deref(), Some(""));
+        assert_eq!(empty.body.as_deref(), Some(&b""[..]));
         assert!(
             with(&|r| r.body = Some("x".into())).is_err(),
             "GET with a body"

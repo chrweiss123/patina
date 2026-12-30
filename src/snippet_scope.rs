@@ -328,8 +328,6 @@ pub struct Pending {
     pub misses: Vec<String>,
     /// How many panes it would reach.
     pub total: usize,
-    /// The plugin that offers the snippet (`None`: one of the user's own).
-    pub plugin: Option<String>,
     /// `false`: its "Send Enter" is left out (picked from the input editor's list).
     pub enter: bool,
 }
@@ -683,7 +681,6 @@ mod tests {
             scope: "web-*".into(),
             misses: strings(misses),
             total,
-            plugin: None,
             enter: true,
         }
     }

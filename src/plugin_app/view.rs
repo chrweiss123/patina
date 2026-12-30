@@ -1,0 +1,404 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What plugins contribute, drawn into the shell: the sidebar view, the items of the bars, the
+//! entries of the context menu. Every text goes through `present_text` (presentation mode) and
+//! is cut; every colour is a token of the design; trees are drawn by `plugin_ui`.
+
+use iced::widget::{container, scrollable};
+use iced::{Element, Length, Task};
+use patina_docks::{Bar, ItemContent};
+use patina_ids::PluginId;
+
+use super::{Msg, TreeKey};
+use crate::i18n::{fill, tr};
+use crate::plugin_ui::{self, ViewCtx};
+use crate::theme::{self, dim, PillKind};
+use crate::{sidebar, App, Message, Win};
+
+/// Entries of plugins in one context menu, at most.
+pub(crate) const MAX_MENU_ROWS: usize = 10;
+/// Items of plugins in one bar, at most.
+pub(crate) const MAX_BAR_ITEMS: usize = 6;
+/// The longest text of a bar item, in characters.
+pub(crate) const ITEM_CHARS: usize = 32;
+
+/// A plugin's sidebar view shown in a window: the plugin and the local id of the view.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Side {
+    pub open: Option<(String, String)>,
+}
+
+/// A plugin's entry of the open context menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MenuEntry {
+    pub plugin: String,
+    /// The local id of the command it runs.
+    pub command: String,
+    /// "<plugin>: <entry>", masked in presentation mode.
+    pub label: String,
+}
+
+/// An item of a bar as the bar draws it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BarView {
+    pub plugin: String,
+    pub id: String,
+    /// What is shown (cut, masked).
+    pub text: String,
+    /// The tooltip: the plugin and the item's title.
+    pub tip: String,
+    pub kind: PillKind,
+    /// The local id of the command a button runs.
+    pub command: Option<String>,
+}
+
+fn pill_kind(color: &str) -> PillKind {
+    match color {
+        "success" => PillKind::Success,
+        "yellow" => PillKind::Yellow,
+        "orange" | "red" => PillKind::Orange,
+        "purple" => PillKind::Purple,
+        "info" | "accent" => PillKind::Info,
+        _ => PillKind::Neutral,
+    }
+}
+
+/// The first text a tree shows (a bar item of a `view`).
+fn first_text(state: &plugin_ui::UiState) -> Option<String> {
+    use patina_plugin_host::wit::patina::plugin::types::Kind;
+    (0..state.node_count()).find_map(|ix| match &state.node(ix)?.kind {
+        Kind::Text(t) => Some(t.spans.iter().map(|s| s.text.as_str()).collect::<String>()),
+        Kind::Badge(b) => Some(b.text.clone()),
+        Kind::Chip(c) => Some(c.label.clone()),
+        Kind::Tile(t) => Some(format!("{} {}", t.label, t.value)),
+        _ => None,
+    })
+}
+
+impl App {
+    /// The trees that are shown now and need an answer from their plugin: the sidebar views of
+    /// all windows and the bar items with a view.
+    pub(crate) fn plugin_wanted_trees(&self) -> Vec<TreeKey> {
+        let mut keys: Vec<TreeKey> = self
+            .windows()
+            .filter_map(|w| w.plugin_side.open.as_ref())
+            .map(|(plugin, view)| TreeKey::view(plugin, view))
+            .collect();
+        for bar in Bar::ALL {
+            for item in self.plugins.active.bar_items(bar) {
+                if let ItemContent::View(view) = &item.value.content {
+                    let Some(plugin) = item.owner.as_str().strip_prefix("plugin.") else {
+                        continue;
+                    };
+                    let id = PluginId(plugin.to_owned());
+                    if let Some(local) = super::convert::local(&id, view.as_str()) {
+                        let key = TreeKey::item(plugin, local);
+                        if !self.plugins.trees.contains_key(&key) && !keys.contains(&key) {
+                            keys.push(key);
+                        }
+                    }
+                }
+            }
+        }
+        keys.extend(self.plugin_pane_keys());
+        // A tree that is asked for already (or failed to come) is not asked for again until the
+        // plugin says it changed (`docks.refresh`).
+        keys.retain(|k| !self.plugins.trees.contains_key(k));
+        keys
+    }
+
+    /// A sidebar that shows a view of a plugin that is gone is closed.
+    pub(crate) fn plugin_drop_gone_views(&mut self) {
+        let alive: Vec<(String, String)> = self
+            .plugins
+            .active
+            .views
+            .iter()
+            .filter_map(|v| {
+                let plugin = v.owner.as_str().strip_prefix("plugin.")?;
+                let local = super::convert::local(&PluginId(plugin.to_owned()), v.value.id.as_str())?;
+                Some((plugin.to_owned(), local.to_owned()))
+            })
+            .collect();
+        let mut closed = false;
+        for win in self.windows_mut() {
+            if win
+                .plugin_side
+                .open
+                .as_ref()
+                .is_some_and(|open| !alive.contains(open))
+            {
+                win.plugin_side.open = None;
+                if win.sidebar.open == Some(sidebar::Panel::Plugin) {
+                    win.sidebar = sidebar::Slot::default();
+                }
+                closed = true;
+            }
+        }
+        let _ = closed;
+    }
+
+    /// Shows the view `view` of `plugin` in the sidebar, or closes it when it shows already.
+    pub(crate) fn toggle_plugin_panel(&mut self, plugin: &str, view: &str) -> Task<Message> {
+        let target = (plugin.to_owned(), view.to_owned());
+        if self.w.plugin_side.open.as_ref() == Some(&target)
+            && self.w.sidebar.shows(sidebar::Panel::Plugin)
+        {
+            self.close_sidebar();
+            return Task::none();
+        }
+        let exists = self.plugins.active.views.iter().any(|v| {
+            v.owner.as_str() == format!("plugin.{plugin}")
+                && v.value.id.as_str() == super::global(&PluginId(plugin.to_owned()), view)
+        });
+        if !exists {
+            self.show_toast(fill(
+                tr("Plugin “{plugin}” does not run, or it has no such sidebar."),
+                &[("plugin", &self.plugin_title(plugin))],
+            ));
+            return Task::none();
+        }
+        self.w.plugin_side.open = Some(target);
+        self.focus_sidebar(sidebar::Panel::Plugin);
+        // Shown again: the plugin draws it anew.
+        self.plugins.trees.remove(&TreeKey::view(plugin, view));
+        Task::batch([crate::focus::release_text(), self.plugin_fetch_trees()])
+    }
+
+    /// The shortcut that shows a plugin sidebar: the first one, or the one shown.
+    pub(crate) fn plugin_panel_shortcut(&mut self) -> Task<Message> {
+        if self.w.sidebar.shows(sidebar::Panel::Plugin) {
+            self.close_sidebar();
+            return Task::none();
+        }
+        let first = self.plugins.active.views.first().and_then(|v| {
+            let plugin = v.owner.as_str().strip_prefix("plugin.")?;
+            let local = super::convert::local(&PluginId(plugin.to_owned()), v.value.id.as_str())?;
+            Some((plugin.to_owned(), local.to_owned()))
+        });
+        match first {
+            Some((plugin, view)) => self.toggle_plugin_panel(&plugin, &view),
+            None => {
+                self.show_toast(tr("No plugin offers a sidebar.").to_owned());
+                Task::none()
+            }
+        }
+    }
+
+    pub(crate) fn plugin_panel_opened(&mut self) -> Task<Message> {
+        self.plugin_fetch_trees()
+    }
+
+    /// What the plugin sidebar shows in the frame of the sidebar.
+    pub(crate) fn plugin_panel_view<'a>(&'a self, win: &'a Win) -> sidebar::Content<'a> {
+        let hint = tr("Esc: back to the terminal").to_owned();
+        let Some((plugin, view)) = win.plugin_side.open.clone() else {
+            return sidebar::Content {
+                title: tr("Plugin sidebar").to_owned(),
+                buttons: Vec::new(),
+                body: crate::present_view::text(tr("No plugin sidebar is open.")).into(),
+                hint,
+            };
+        };
+        let owner = PluginId(plugin.clone());
+        let title = self
+            .plugins
+            .active
+            .views
+            .iter()
+            .find(|v| v.value.id.as_str() == super::global(&owner, &view))
+            .map(|v| self.plugins.text(&plugin, v.value.title.as_str()))
+            .unwrap_or_else(|| view.clone());
+        let title = self.present_text(fill(
+            tr("{plugin}: {entry}"),
+            &[("plugin", &self.plugin_title(&plugin)), ("entry", &title)],
+        ));
+        let key = TreeKey::view(&plugin, &view);
+        let body: Element<'a, Message> = match self.plugins.trees.get(&key) {
+            Some(state) if !state.is_empty() => {
+                let ctx = ViewCtx::new(
+                    sidebar::WIDTH - 2.0 * dim::space_l(),
+                    600.0,
+                    crate::plugin_app::view::unix_now(),
+                );
+                let tree: Element<'a, plugin_ui::UiMsg> = plugin_ui::view(state, &ctx);
+                scrollable(tree.map(move |msg| {
+                    Message::Plugin(Msg::Ui {
+                        key: key.clone(),
+                        msg,
+                    })
+                }))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+            }
+            _ => crate::present_view::text(tr("Waiting for the plugin…")).into(),
+        };
+        sidebar::Content {
+            title,
+            buttons: Vec::new(),
+            body: container(body).width(Length::Fill).into(),
+            hint,
+        }
+    }
+
+    /// The items of `bar`, as they are drawn (up to [`MAX_BAR_ITEMS`]).
+    pub(crate) fn plugin_bar_items(&self, bar: Bar) -> Vec<BarView> {
+        let ctx = self.plugin_when_context();
+        let layout = patina_docks::BarLayout::defaults(&self.plugins.active);
+        self.plugins
+            .active
+            .visible_items(bar, &layout, &ctx)
+            .into_iter()
+            .filter_map(|owned| {
+                let plugin = owned.owner.as_str().strip_prefix("plugin.")?;
+                if self.settings.meter.hidden_plugins.iter().any(|h| h == plugin) {
+                    return None;
+                }
+                let id = PluginId(plugin.to_owned());
+                let item = &owned.value;
+                let (text, kind, command) = match &item.content {
+                    ItemContent::Text(t) => (self.plugins.text(plugin, t.as_str()), PillKind::Neutral, None),
+                    ItemContent::Badge { text, color } => {
+                        (self.plugins.text(plugin, text.as_str()), pill_kind(color), None)
+                    }
+                    ItemContent::Button { label, command } => (
+                        self.plugins.text(plugin, label.as_str()),
+                        PillKind::Neutral,
+                        super::convert::local(&id, command.as_str()).map(str::to_owned),
+                    ),
+                    ItemContent::Counter { label, .. } => {
+                        (self.plugins.text(plugin, label.as_str()), PillKind::Neutral, None)
+                    }
+                    ItemContent::View(view) => {
+                        let local = super::convert::local(&id, view.as_str())?;
+                        let state = self.plugins.trees.get(&TreeKey::item(plugin, local))?;
+                        (first_text(state)?, PillKind::Neutral, None)
+                    }
+                };
+                let tip = format!(
+                    "{}: {}",
+                    self.plugin_title(plugin),
+                    self.plugins.text(plugin, item.title.as_str())
+                );
+                Some(BarView {
+                    plugin: plugin.to_owned(),
+                    id: item.id.clone(),
+                    text: self.present_text(crate::plugin::shown(&text, ITEM_CHARS)),
+                    tip: self.present_text(tip),
+                    kind,
+                    command,
+                })
+            })
+            .take(MAX_BAR_ITEMS)
+            .collect()
+    }
+
+    /// What `applies` expressions see.
+    fn plugin_when_context(&self) -> patina_when::Context {
+        use patina_when::Value;
+        let mut ctx = patina_when::Context::default();
+        let pane = self.focused();
+        let ssh = pane.launch.is_some();
+        ctx.set("pane.is_ssh", Value::Bool(ssh));
+        ctx.set(
+            "pane.kind",
+            Value::Text(if ssh { "ssh" } else { "terminal" }.to_owned()),
+        );
+        if let Some(host) = &pane.host {
+            ctx.set("pane.host", Value::Text(host.clone()));
+        }
+        ctx.set("focus", Value::Text("terminal".to_owned()));
+        ctx.set(
+            "selection",
+            Value::Bool(pane.session.copy_text(false).is_some()),
+        );
+        ctx
+    }
+
+    /// Puts the context menu entries of the running plugins into the menu of `pane`.
+    pub(crate) fn finish_plugin_menu(
+        &mut self,
+        pane: crate::PaneId,
+        state: &mut crate::menu::State,
+    ) {
+        let entries = if state.block_only || self.pane_by_id(pane).is_none_or(|p| p.is_content_only()) {
+            Vec::new()
+        } else {
+            self.plugin_menu_entries(state.can_copy)
+        };
+        state.plugin_entries = entries.len() as u8;
+        self.w.menu_plugins = entries;
+    }
+
+    fn plugin_menu_entries(&self, selected: bool) -> Vec<MenuEntry> {
+        let ctx = {
+            let mut c = self.plugin_when_context();
+            c.set("selection", patina_when::Value::Bool(selected));
+            c
+        };
+        self.plugins
+            .active
+            .menu
+            .iter()
+            .filter(|m| m.value.applies.eval(&ctx))
+            .filter_map(|m| {
+                let plugin = m.owner.as_str().strip_prefix("plugin.")?;
+                let command = super::convert::local(&PluginId(plugin.to_owned()), m.value.command.as_str())?;
+                Some(MenuEntry {
+                    plugin: plugin.to_owned(),
+                    command: command.to_owned(),
+                    label: self.present_text(fill(
+                        tr("{plugin}: {entry}"),
+                        &[
+                            ("plugin", &self.plugin_title(plugin)),
+                            ("entry", &self.plugins.text(plugin, m.value.title.as_str())),
+                        ],
+                    )),
+                })
+            })
+            .take(MAX_MENU_ROWS)
+            .collect()
+    }
+
+    /// A click on a plugin's entry of the context menu.
+    pub(crate) fn run_plugin_menu(&mut self, index: u8) -> Task<Message> {
+        let Some(entry) = self.w.menu_plugins.get(usize::from(index)).cloned() else {
+            return Task::none();
+        };
+        self.run_plugin_command(&entry.plugin, &entry.command)
+    }
+}
+
+/// Seconds since the epoch, for the ages a tree shows.
+pub(crate) fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+/// A pill of a bar item, as a title bar or a status bar draws it.
+pub(crate) fn pill<'a, M: Clone + 'a>(item: &BarView, on_press: Option<M>) -> Element<'a, M> {
+    let label = crate::present_view::text(item.text.clone())
+        .size(dim::font_caption())
+        .wrapping(iced::widget::text::Wrapping::None);
+    let pill = container(label)
+        .padding(theme::pill_padding())
+        .style(theme::pill_style(item.kind));
+    let body: Element<'a, M> = match on_press {
+        Some(message) => iced::widget::mouse_area(pill).on_press(message).into(),
+        None => pill.into(),
+    };
+    crate::tip::tip(body, item.tip.clone(), crate::tip::Position::Bottom)
+}
+
+impl App {
+    /// The top bar of every window shows what the plugins offer now.
+    pub(crate) fn plugin_sync_bars(&mut self) {
+        let items = self.plugin_bar_items(Bar::TopBar);
+        for win in self.windows_mut() {
+            if win.plugin_top != items {
+                win.plugin_top = items.clone();
+            }
+        }
+    }
+}

@@ -16,7 +16,6 @@ use crate::blocks::{self, BlockId, FinishedBlock};
 use crate::broadcast::Origin;
 use crate::cleantext::{one_line_max, same_name};
 use crate::i18n::{fill, tr};
-use crate::plugin::api;
 use crate::rules::ask::Ask;
 use crate::rules::engine::{
     Action, BuildOptions, Engine, Event, Facts, Rule, Suggestion, Trigger, EVENT_BUDGET,
@@ -801,30 +800,33 @@ impl App {
         let (channel, data) = match &firing.channel {
             Some((channel, data)) => (
                 Some(channel.clone()),
-                serde_json::from_str(data).ok().map(Arc::new),
+                serde_json::from_str::<serde_json::Value>(data).ok().map(Arc::new),
             ),
             None => (None, None),
         };
-        let event = api::RuleEvent {
-            rule: rule.name.clone(),
-            trigger: trigger.id(),
-            event: firing.connection.map(ConnEvent::id),
-            host: firing.host.clone(),
-            live,
-            exit: firing.exit,
-            command: firing
+        let mut data = serde_json::json!({
+            "rule": rule.name,
+            "trigger": trigger.id(),
+            "event": firing.connection.map(ConnEvent::id),
+            "host": firing.host,
+            "live": live,
+            "exit": firing.exit,
+            "channel": channel,
+            "data": data.as_deref(),
+        });
+        // What the screen showed only goes to a plugin that may read screens.
+        if self.plugin_may(name, "pane.read") {
+            data["command"] = serde_json::json!(firing
                 .command
                 .as_deref()
-                .map(|command| one_line_max(command, MAX_EVENT_COMMAND_CHARS)),
-            values: values
+                .map(|command| one_line_max(command, MAX_EVENT_COMMAND_CHARS)));
+            data["values"] = serde_json::json!(values
                 .0
                 .into_iter()
                 .map(|(name, value)| (name, template::clean_value(&value).0))
-                .collect(),
-            channel,
-            data,
-        };
-        match self.plugin_rule_event(name, event, firing.pane) {
+                .collect::<std::collections::BTreeMap<_, _>>());
+        }
+        match self.plugin_rule_event(name, &data.to_string()) {
             Ok(task) => (Outcome::Sent, task),
             Err(outcome) => (outcome, Task::none()),
         }
