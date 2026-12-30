@@ -1202,7 +1202,7 @@ mod tests {
         let (mut app, store) = app_with_entry(&dir);
         // Two panes in a broadcast, the first one focused; the evidence log of the first runs.
         app.split_focused(crate::pages::Axis::Vertical);
-        let ids = crate::broadcast_app::tab_pane_ids(app.tab());
+        let ids = crate::modules::broadcast::app::tab_pane_ids(app.tab());
         let (first, second) = (ids[0], ids[1]);
         let handle = app.w.locate(first).unwrap().1;
         app.set_focus(handle);

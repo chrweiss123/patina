@@ -15,10 +15,10 @@ use super::bundle::{self, Bundle, BundleError, Meta, PluginEntry};
 use super::imported::{plugin_hash, Imported, PluginImport};
 use super::merge::{self, Current, LocalPlugin, LocalTheme};
 use super::{Area, Mode};
-use crate::broadcast_saved::{self, Selection};
 use crate::config::Settings;
 use crate::hosts::lists::{self, HostsFile};
 use crate::i18n::{fill, tr};
+use crate::modules::broadcast::saved::{self as broadcast_saved, Selection};
 use crate::plugin::{archive, install};
 
 /// Where the areas of this device are.

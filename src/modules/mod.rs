@@ -25,7 +25,7 @@ mod agents;
 mod ai;
 mod app;
 mod blocks;
-mod broadcast;
+pub(crate) mod broadcast;
 mod case;
 mod checks;
 pub(crate) mod clipboard;

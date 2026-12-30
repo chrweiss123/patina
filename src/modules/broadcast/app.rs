@@ -12,15 +12,15 @@ use std::collections::HashSet;
 use iced::keyboard::{Key, Modifiers};
 use iced::{Element, Task};
 
-use crate::broadcast::{self, Origin, Ring, RingId};
-use crate::broadcast_filter::{self, Facts};
-use crate::broadcast_history;
-use crate::broadcast_menu::{self, Choice};
-use crate::broadcast_pick::{self, Clicks, Outcome, PickRow};
-use crate::broadcast_save::{self, SaveCard};
-use crate::broadcast_saved;
 use crate::i18n::{fill, tr};
 use crate::keymap::Action;
+use crate::modules::broadcast::filter::{self as broadcast_filter, Facts};
+use crate::modules::broadcast::history as broadcast_history;
+use crate::modules::broadcast::menu::{self as broadcast_menu, Choice};
+use crate::modules::broadcast::pick::{self as broadcast_pick, Clicks, Outcome, PickRow};
+use crate::modules::broadcast::ring::{self as broadcast, Origin, Ring, RingId};
+use crate::modules::broadcast::save::{self as broadcast_save, SaveCard};
+use crate::modules::broadcast::saved as broadcast_saved;
 use crate::session::PaneId;
 use crate::urlhost;
 use crate::view::CellMetrics;
@@ -361,7 +361,7 @@ impl App {
         let labels = hosts
             .iter()
             .filter_map(|host| self.inventory.labels_of(host))
-            .flat_map(|l| crate::broadcast_filter::labels_of(&l.tags, &l.groups))
+            .flat_map(|l| crate::modules::broadcast::filter::labels_of(&l.tags, &l.groups))
             .collect();
         Facts {
             name: pick_name(pane),

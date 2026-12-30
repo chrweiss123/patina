@@ -27,8 +27,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::broadcast_filter::{self, Facts};
 use crate::i18n::{count_text, fill, tr};
+use crate::modules::broadcast::filter::{self as broadcast_filter, Facts};
 use crate::session::PaneId;
 
 /// The file's name in the config folder.

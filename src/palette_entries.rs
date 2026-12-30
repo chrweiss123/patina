@@ -254,7 +254,7 @@ pub enum Command {
     /// The focused pane goes back to the window's text size ("Zoom panes with Ctrl+mouse wheel").
     ResetPaneZoom,
     /// A choice of the broadcast menu (start a broadcast for the tab or the group, stop it).
-    Broadcast(crate::broadcast_menu::Choice),
+    Broadcast(crate::modules::broadcast::menu::Choice),
     /// Exclude the focused pane from the broadcast or include it again (as its context menu).
     ToggleBroadcastPane,
     /// Start a broadcast over the open panes of the saved selection of this name.
@@ -960,7 +960,7 @@ fn broadcast_extras(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             "Broadcast history: {command}",
             Some(("command", &plain(&entry.command))),
             Some(entry.detail.clone()),
-            Command::Broadcast(crate::broadcast_menu::Choice::Recall(entry.seq)),
+            Command::Broadcast(crate::modules::broadcast::menu::Choice::Recall(entry.seq)),
         ));
     }
 }
@@ -2145,7 +2145,7 @@ mod tests {
         assert_eq!(entry.hint.as_deref(), Some("19:49 · 6 hosts"));
         assert_eq!(
             entry.command,
-            Command::Broadcast(crate::broadcast_menu::Choice::Recall(7))
+            Command::Broadcast(crate::modules::broadcast::menu::Choice::Recall(7))
         );
     }
 

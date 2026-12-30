@@ -13,9 +13,9 @@ use alacritty_terminal::grid::Dimensions;
 use iced::Task;
 
 use crate::blocks::{self, BlockId, FinishedBlock};
-use crate::broadcast::Origin;
 use crate::cleantext::{one_line_max, same_name};
 use crate::i18n::{fill, tr};
+use crate::modules::broadcast::ring::Origin;
 use crate::plugin::api;
 use crate::rules::ask::Ask;
 use crate::rules::engine::{
@@ -1242,8 +1242,8 @@ mod tests {
         assert_ne!(first, second);
         app.set_ring(
             &[first, second],
-            Some(crate::broadcast::Ring {
-                id: crate::broadcast::RingId(1),
+            Some(crate::modules::broadcast::ring::Ring {
+                id: crate::modules::broadcast::ring::RingId(1),
                 whole: true,
             }),
         );
@@ -1314,8 +1314,8 @@ mod tests {
         let other = app.focused().id;
         app.set_ring(
             &[pane, other],
-            Some(crate::broadcast::Ring {
-                id: crate::broadcast::RingId(1),
+            Some(crate::modules::broadcast::ring::Ring {
+                id: crate::modules::broadcast::ring::RingId(1),
                 whole: true,
             }),
         );
@@ -1640,8 +1640,8 @@ mod tests {
         let other = app.focused().id;
         app.set_ring(
             &[pane, other],
-            Some(crate::broadcast::Ring {
-                id: crate::broadcast::RingId(1),
+            Some(crate::modules::broadcast::ring::Ring {
+                id: crate::modules::broadcast::ring::RingId(1),
                 whole: true,
             }),
         );

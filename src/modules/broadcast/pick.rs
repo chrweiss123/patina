@@ -24,12 +24,12 @@ use iced::keyboard::{Key, Modifiers};
 use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, space};
 use iced::{Background, Border, Element, Length, Padding, Size};
 
-use crate::broadcast::RingId;
-use crate::broadcast_filter::{self, Facts, LiveFilter};
 use crate::fonts;
 use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::listwindow::{self, View};
+use crate::modules::broadcast::filter::{self as broadcast_filter, Facts, LiveFilter};
+use crate::modules::broadcast::ring::RingId;
 use crate::overlay::{self, CardKind, Place};
 use crate::picker::{self, KeyCommand};
 use crate::session::PaneId;

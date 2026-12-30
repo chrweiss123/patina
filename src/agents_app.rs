@@ -28,8 +28,8 @@ use iced::widget::container;
 use iced::{Element, Length, Subscription, Task};
 
 use crate::agents::{self, AgentInfo, State, Tracker};
-use crate::broadcast::Origin;
 use crate::i18n::{fill, tr};
+use crate::modules::broadcast::ring::Origin;
 use crate::notify::{self, TabMark};
 use crate::overlay::{self, BarKind};
 use crate::session::PaneId;

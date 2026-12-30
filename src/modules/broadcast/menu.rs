@@ -15,10 +15,10 @@ use iced::keyboard::{Key, Modifiers};
 use iced::widget::{button, column, container, mouse_area, row};
 use iced::{Element, Length, Point, Size};
 
-use crate::broadcast::RingId;
 use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::layouts;
+use crate::modules::broadcast::ring::RingId;
 use crate::overlay::{self, CardKind};
 use crate::profile_menu::{self, MAX_ROWS};
 use crate::session::PaneId;
@@ -187,7 +187,7 @@ pub fn rows(context: &Context) -> Vec<Row> {
         tr("Broadcast to {panes}"),
         &[(
             "panes",
-            &crate::broadcast::receiving_text(receiving, members.len()),
+            &crate::modules::broadcast::ring::receiving_text(receiving, members.len()),
         )],
     ))];
     rows.extend(members.iter().map(|member| Row {

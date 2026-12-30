@@ -1696,8 +1696,9 @@ touch "$D/stop"
         for (_, pane) in app.tab_mut().panes.iter_mut() {
             pane.live = false;
         }
-        let _ =
-            app.run_palette_command(Command::Broadcast(crate::broadcast_menu::Choice::AllInTab));
+        let _ = app.run_palette_command(Command::Broadcast(
+            crate::modules::broadcast::menu::Choice::AllInTab,
+        ));
         type_text(&mut app, "x");
         wait(
             || {

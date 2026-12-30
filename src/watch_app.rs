@@ -28,8 +28,8 @@ use iced::widget::container;
 use iced::{Element, Length, Task};
 
 use crate::blocks::{self, BlockId};
-use crate::broadcast::Origin;
 use crate::i18n::{count_text, fill, tr};
+use crate::modules::broadcast::ring::Origin;
 use crate::overlay::{self, BarKind};
 use crate::session::PaneId;
 use crate::theme::{self, dim, ButtonKind, PillKind};

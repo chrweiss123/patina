@@ -916,9 +916,9 @@ pub fn row_of(id: &str) -> Option<&'static Row> {
 /// that has no palette handler of its own (the `Action` rows, and the menu-only rows, which the
 /// context menu runs itself).
 pub fn fixed(id: &str) -> Option<Fixed> {
-    use crate::broadcast_menu::Choice as Broadcast;
     use crate::case_card::Cmd as Case;
     use crate::menu::BlockOp;
+    use crate::modules::broadcast::menu::Choice as Broadcast;
     use crate::tabmenu::Choice as TabChoice;
     Some(match id {
         "terminal.reset" => Fixed::ResetTerminal,
