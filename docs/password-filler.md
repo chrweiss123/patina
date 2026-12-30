@@ -58,6 +58,9 @@ secret-tool store --label='root@db01' patina-host db01 patina-user root
 
 It asks for the password. Saving from within Patina is not offered yet.
 
+While Patina's own [vault](secrets.md#the-password-filler) is unlocked, its entries whose
+"where used" names the host (and user) come first in the list, labelled "Vault: name".
+
 ## A locked keyring
 
 Searching never asks to unlock anything. When matching entries may be in a locked keyring, the

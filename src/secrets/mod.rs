@@ -42,17 +42,6 @@
 //! - Errors: [`Error`]; a wrong password, a wrong security key and a changed file are all
 //!   [`Error::Unlock`]. Messages never contain values.
 
-// Until the socket, the command line and the settings page (the next steps of 2.4) use it,
-// parts of the API are reached from the tests only.
-#![cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        unused_imports,
-        reason = "the API of the vault for the socket, the command line and the settings page"
-    )
-)]
-
 mod fido;
 mod format;
 mod kdf;
@@ -121,6 +110,10 @@ pub enum Error {
     /// The vault opened, but its content is not well-formed.
     Damaged,
     PasswordTooShort,
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "for the socket and the command line")
+    )]
     Name(NameError),
     /// Another secret has this name in another case.
     NameTaken,
@@ -441,6 +434,10 @@ impl Vault {
     }
 
     /// The names, sorted.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "for the socket and the command line")
+    )]
     pub fn names(&self) -> impl Iterator<Item = &SecretName> {
         self.entries.keys()
     }
@@ -454,6 +451,10 @@ impl Vault {
         self.entries.get(name)
     }
 
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "for the socket and the command line")
+    )]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -468,6 +469,10 @@ impl Vault {
     }
 
     /// The security key's credential (for [`Fido2::touch`]).
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "for the socket and the command line")
+    )]
     pub fn credential(&self) -> Option<Credential> {
         self.header
             .fido
@@ -477,12 +482,20 @@ impl Vault {
 
     /// A fresh touch of the vault's security key (blocking, up to 40 s): the "confirm +
     /// touch" approval level. [`FidoError::NotSetUp`] without a security key.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "for the socket and the command line")
+    )]
     pub fn touch(&self, fido: &dyn Fido2) -> Result<(), Error> {
         let credential = self.credential().ok_or(FidoError::NotSetUp)?;
         Ok(fido.touch(&credential)?)
     }
 
     /// The Argon2 parameters of the file.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "for the socket and the command line")
+    )]
     pub fn kdf_params(&self) -> KdfParams {
         self.header.kdf
     }

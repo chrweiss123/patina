@@ -74,11 +74,10 @@ impl Typed {
         *self = Typed::default();
     }
 
-    /// The text as a vault password or value (the field is wiped and empty afterwards).
+    /// The text as a vault password or value (the field is empty afterwards, the text wiped
+    /// by `SecretValue::from_string`).
     pub fn take_secret(&mut self) -> SecretValue {
-        let value = SecretValue::new(self.0.as_bytes());
-        self.clear();
-        value
+        SecretValue::from_string(std::mem::take(&mut *self.0))
     }
 }
 
@@ -271,12 +270,12 @@ pub fn strength(password: &str) -> Option<&'static str> {
     if password.chars().any(|c| !c.is_alphanumeric()) {
         pool += 33;
     }
-    let distinct = {
-        let mut seen: Vec<char> = password.chars().collect();
-        seen.sort_unstable();
-        seen.dedup();
-        seen.len()
-    };
+    // Counted in place (no copy of the password is made), over its first 256 characters.
+    let distinct = password
+        .char_indices()
+        .take(256)
+        .filter(|(at, c)| !password[..*at].contains(*c))
+        .count();
     // Repeated characters ("aaaaaaaa1") count once per kind they add.
     let length = chars.min(distinct * 2) as f64;
     let bits = length * f64::from(pool.max(2)).log2();

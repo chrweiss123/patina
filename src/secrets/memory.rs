@@ -282,6 +282,10 @@ impl SecretValue {
     }
 
     /// Constant-time comparison with another value.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "for the socket and the command line")
+    )]
     pub fn ct_eq(&self, other: &SecretValue) -> bool {
         self.0.ct_eq(other.as_bytes())
     }

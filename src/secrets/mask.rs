@@ -106,11 +106,6 @@ impl ValueMatcher {
         })
     }
 
-    /// How many values are looked for.
-    pub fn len(&self) -> usize {
-        self.index.len()
-    }
-
     fn prefix(&self, (start, _): (usize, usize)) -> &[u8] {
         &self.bytes.as_slice()[start..start + PREFIX]
     }
@@ -203,6 +198,20 @@ fn with_current<T>(f: impl FnOnce(&mut Current) -> T) -> T {
     CURRENT.with(|cell| f(&mut cell.borrow_mut()))
 }
 
+/// Reads the current state (searches run side by side).
+#[cfg(not(test))]
+fn read_current<T>(f: impl FnOnce(&Current) -> T) -> T {
+    let current = CURRENT
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    f(&current)
+}
+
+#[cfg(test)]
+fn read_current<T>(f: impl FnOnce(&Current) -> T) -> T {
+    CURRENT.with(|cell| f(&cell.borrow()))
+}
+
 /// Makes the values of `vault` the ones to mask (`None`: the vault locked, nothing is masked
 /// any more and the old matcher's memory is wiped once no search holds it).
 pub fn publish(vault: Option<&Vault>) {
@@ -219,12 +228,12 @@ pub fn publish(vault: Option<&Vault>) {
 
 /// Changes with every [`publish`].
 pub fn generation() -> u64 {
-    with_current(|current| current.generation)
+    read_current(|current| current.generation)
 }
 
 /// The current matcher, if the vault is unlocked and has values to mask.
 pub fn current() -> Option<Arc<ValueMatcher>> {
-    with_current(|current| current.matcher.clone())
+    read_current(|current| current.matcher.clone())
 }
 
 /// Where values of the unlocked vault stand in `text` (see [`ValueMatcher::finds`]).
@@ -274,7 +283,7 @@ pub mod tests {
     #[test]
     fn values_are_found_where_they_stand_and_nowhere_else() {
         let m = matcher(&["hunter2-x", "S3cr3t!", "tok_ABCDEF"]);
-        assert_eq!(m.len(), 3);
+        assert_eq!(m.index.len(), 3);
         let text = "pw=hunter2-x and S3cr3t! but not hunter2 or S3cr3t";
         assert_eq!(m.finds(text), vec![3..12, 17..24]);
         assert_eq!(
@@ -294,7 +303,7 @@ pub mod tests {
         let binary = [SecretValue::new(&[0xff, 0xfe, 0x00, 0x41, 0x42])];
         assert!(ValueMatcher::new(&binary).is_none());
         let m = matcher(&["abc", "abcd"]);
-        assert_eq!(m.len(), 1);
+        assert_eq!(m.index.len(), 1);
         assert_eq!(m.finds("abc abcd"), vec![4..8]);
         // Four characters, not four bytes: "äöü" is six bytes but three characters.
         assert!(ValueMatcher::new(&values(&["äöü"])).is_none());
