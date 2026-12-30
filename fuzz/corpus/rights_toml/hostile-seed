@@ -1,0 +1,6 @@
+version = 1
+[[grant]]
+who = "script:a\u202Eb"
+right = "secrets.read"
+resource = "x\u0007y"
+level = "allow"

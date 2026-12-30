@@ -1,0 +1,10 @@
+version = 3
+[rights]
+only = [
+  "net.fetch=api.example.com:443",
+  "net.fetch=*.corp.example:8443", # team
+  "tunnel.listen=127.0.0.1",
+  "tunnel.listen=::1",
+  "remote.pair=",
+]
+never = ["plugin.repo.use=official", "remote.relay.connect=relay.other.example"]

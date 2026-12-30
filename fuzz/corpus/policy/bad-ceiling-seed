@@ -1,0 +1,6 @@
+version = 3
+[rights]
+deny = ["nothing.here"]
+ceiling = ["tunnel.start=sometimes"]
+[ghost]
+x = 1

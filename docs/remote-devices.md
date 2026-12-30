@@ -137,7 +137,7 @@ it was last active, and whether a window or another device shows it now.
   only: a connection that is already open is never slowed down by it.
 - At most 64 paired devices; at most 4 questions wait at once.
 - The system policy can lower the highest level, bound guests and require a security key
-  (see [System policy](policy.md#remote-access)).
+  (see [System policy](policy.md#from-the-2x-keys-to-rules)).
 
 ## Security notes
 

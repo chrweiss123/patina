@@ -5,7 +5,7 @@
 //! `csum,WxH,X,Y,ID` for one pane, `csum,WxH,X,Y{cell,cell…}` for panes side by side and
 //! `…[cell,…]` for panes on top of each other, nested to any depth. `parse` reads it with
 //! strict checks (the string comes from the host), `tree` turns the n-ary cells into the
-//! binary splits of `pane_grid`, and `apply` makes a tab's grid look like a new layout,
+//! binary splits (`pages::Shape`), and `apply` makes a tab's grid look like a new layout,
 //! keeping every pane (and its session) whose tmux id stays.
 //!
 //! tmux decides the sizes: every pane's terminal gets exactly its layout size; Patina only
@@ -13,7 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use iced::widget::pane_grid::{Axis, Configuration};
+use crate::pages::{Axis, Shape};
 use patina_layout::Node as PaneTree;
 
 use crate::pages::Panes;
@@ -216,7 +216,7 @@ impl Cell {
     }
 }
 
-/// The binary form of a layout, as `pane_grid` arranges panes.
+/// The binary form of a layout, as `pages::Shape` has it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tree {
     Leaf(u32),
@@ -326,17 +326,14 @@ pub fn client_size(
 
 /// A fresh grid arrangement for `tree`; `take(id)` gives each pane's value (`None` if one
 /// is missing).
-pub fn configuration<T>(
-    tree: &Tree,
-    take: &mut impl FnMut(u32) -> Option<T>,
-) -> Option<Configuration<T>> {
+pub fn shape<T>(tree: &Tree, take: &mut impl FnMut(u32) -> Option<T>) -> Option<Shape<T>> {
     Some(match tree {
-        Tree::Leaf(id) => Configuration::Pane(take(*id)?),
-        Tree::Split { axis, ratio, a, b } => Configuration::Split {
+        Tree::Leaf(id) => Shape::Pane(take(*id)?),
+        Tree::Split { axis, ratio, a, b } => Shape::Split {
             axis: *axis,
             ratio: *ratio,
-            a: Box::new(configuration(a, take)?),
-            b: Box::new(configuration(b, take)?),
+            a: Box::new(shape(a, take)?),
+            b: Box::new(shape(b, take)?),
         },
     })
 }
@@ -469,7 +466,7 @@ pub fn same_tree(a: &Tree, b: &Tree) -> bool {
 
 #[cfg(any(test, fuzzing))]
 pub fn grid(tree: &Tree) -> Panes<u32> {
-    Panes::from_configuration(configuration(tree, &mut Some).expect("all present"), &|v| {
+    Panes::from_shape(shape(tree, &mut Some).expect("all present"), &|v| {
         u64::from(*v)
     })
     .expect("a grid")
@@ -619,13 +616,13 @@ mod tests {
     }
 
     #[test]
-    fn configuration_needs_every_pane() {
+    fn shape_needs_every_pane() {
         let cell = parse(&layout("100x30,0,0{50x30,0,0,1,49x30,51,0,2}")).expect("row");
         let tree = tree(&cell);
         let state = grid(&tree);
         assert_eq!(state.len(), 2);
         assert!(same_tree(&grid_tree(&state), &tree));
-        assert!(configuration(&tree, &mut |id| (id == 1).then_some(id)).is_none());
+        assert!(shape(&tree, &mut |id| (id == 1).then_some(id)).is_none());
     }
 
     #[test]

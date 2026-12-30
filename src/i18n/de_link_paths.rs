@@ -231,8 +231,5 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The system policy does not allow this relay.",
         "Die Systemrichtlinie erlaubt dieses Relay nicht.",
     ),
-    ("Any relay", "Jedes Relay"),
-    ("Forbidden relays", "Verbotene Relays"),
     ("Preset relays", "Vorgegebene Relays"),
-    ("Direct path", "Direktweg"),
 ];

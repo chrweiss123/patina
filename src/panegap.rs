@@ -3,27 +3,21 @@
 //! (see `theme::surface`).
 //!
 //! The window itself is cleared to nothing then, so the gaps need their own paint: a canvas
-//! behind the pane grid fills its area with the window colour and leaves a rounded hole
-//! where each pane is. The holes come from the same calculation the pane grid lays its
-//! panes out with (`pane_regions` of its layout), so they line up with the panes.
+//! behind the panes fills its area with the window colour and leaves a rounded hole where
+//! each pane is. The holes come from the same calculation the split widgets lay the panes
+//! out with (`Page::geometry`), so they line up with the panes.
 
 use iced::widget::canvas::{self, fill, Fill, Frame, Geometry, Path, Program};
-use iced::widget::pane_grid;
 use iced::{mouse, Point, Rectangle, Renderer, Size, Theme};
+use patina_layout::{Page, DIVIDER};
 
 use crate::theme;
 
-/// The gap canvas of one tab's grid.
+/// The gap canvas of one tab's panes.
 pub struct Gaps {
-    /// The grid's layout (a copy: it is small).
-    pub layout: pane_grid::Node,
-    /// One pane fills the grid.
-    pub maximized: bool,
-    /// Space between the panes.
-    pub spacing: f32,
-    /// The smallest pane side the grid allows.
-    pub min_size: f32,
-    /// The space between the canvas edge and the grid: left, top, right, bottom.
+    /// The page of the tab (a copy: it is small).
+    pub page: Page,
+    /// The space between the canvas edge and the panes: left, top, right, bottom.
     pub padding: [f32; 4],
 }
 
@@ -35,20 +29,20 @@ impl Gaps {
             (size.width - left - right).max(0.0),
             (size.height - top - bottom).max(0.0),
         );
-        let regions: Vec<Rectangle> = if self.maximized {
-            vec![Rectangle::new(Point::ORIGIN, inner)]
-        } else {
-            self.layout
-                .pane_regions(self.spacing, self.min_size, inner)
-                .into_values()
-                .collect()
+        // A zoomed pane has the area alone.
+        let area = patina_layout::Size {
+            width: inner.width,
+            height: inner.height,
         };
-        regions
-            .into_iter()
-            .map(|region| Rectangle {
-                x: region.x + left,
-                y: region.y + top,
-                ..region
+        let geometry = self.page.geometry(area, DIVIDER, true);
+        geometry
+            .panes
+            .iter()
+            .map(|(_, r)| Rectangle {
+                x: r.x + left,
+                y: r.y + top,
+                width: r.width,
+                height: r.height,
             })
             .collect()
     }
@@ -87,72 +81,66 @@ impl<Message> Program<Message> for Gaps {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iced::widget::pane_grid::{Axis, Configuration, State};
+    use crate::pages::{Axis, Panes};
 
-    fn gaps(state: &State<()>, maximized: bool) -> Gaps {
+    fn gaps(panes: &Panes<()>) -> Gaps {
         Gaps {
-            layout: state.layout().clone(),
-            maximized,
-            spacing: 8.0,
-            min_size: 60.0,
+            page: panes.page().clone(),
             padding: [8.0, 0.0, 8.0, 8.0],
         }
+    }
+
+    /// Panes 0 | 1, and 2 below 1 when `three`.
+    fn panes(n: u64) -> Panes<()> {
+        let mut panes = Panes::new(0, ());
+        if n > 1 {
+            panes.split(Axis::Vertical, 0, 1, ()).unwrap();
+        }
+        if n > 2 {
+            panes.split(Axis::Horizontal, 1, 2, ()).unwrap();
+        }
+        panes
     }
 
     #[test]
     fn the_holes_are_where_the_panes_are() {
         let size = Size::new(1016.0, 608.0);
-        // One pane: the whole grid inside the padding.
-        let (one, _) = State::new(());
+        // One pane: the whole area inside the padding.
         assert_eq!(
-            gaps(&one, false).holes(size),
+            gaps(&panes(1)).holes(size),
             [Rectangle::new(
                 Point::new(8.0, 0.0),
                 Size::new(1000.0, 600.0)
             )]
         );
-        // Two panes side by side: the spacing between them stays.
-        let two = State::with_configuration(Configuration::Split {
-            axis: Axis::Vertical,
-            ratio: 0.5,
-            a: Box::new(Configuration::Pane(())),
-            b: Box::new(Configuration::Pane(())),
-        });
-        let holes = gaps(&two, false).holes(size);
+        // Two panes side by side: the divider between them stays.
+        let holes = gaps(&panes(2)).holes(size);
         assert_eq!(holes.len(), 2);
         assert_eq!(holes[0].x, 8.0);
         assert_eq!(holes[1].x + holes[1].width, 1008.0);
-        assert!((holes[1].x - (holes[0].x + holes[0].width) - 8.0).abs() < 0.01);
-        // Three panes: the same regions the grid gives its panes, moved by the padding.
-        let three = State::with_configuration(Configuration::Split {
-            axis: Axis::Vertical,
-            ratio: 0.5,
-            a: Box::new(Configuration::Pane(())),
-            b: Box::new(Configuration::Split {
-                axis: Axis::Horizontal,
-                ratio: 0.3,
-                a: Box::new(Configuration::Pane(())),
-                b: Box::new(Configuration::Pane(())),
-            }),
-        });
-        let holes = gaps(&three, false).holes(size);
-        let regions: Vec<Rectangle> = three
-            .layout()
-            .pane_regions(8.0, 60.0, Size::new(1000.0, 600.0))
-            .into_values()
-            .collect();
-        assert_eq!(holes.len(), 3);
-        for (hole, region) in holes.iter().zip(&regions) {
-            assert_eq!((hole.x, hole.y), (region.x + 8.0, region.y));
-            assert_eq!(hole.size(), region.size());
-        }
-        // A maximised pane fills the grid alone.
-        assert_eq!(
-            gaps(&three, true).holes(size),
-            gaps(&one, false).holes(size)
+        assert!((holes[1].x - (holes[0].x + holes[0].width) - DIVIDER).abs() < 0.01);
+        // Three panes: the rectangles the layout gives them, moved by the padding.
+        let three = panes(3);
+        let holes = gaps(&three).holes(size);
+        let geometry = three.page().geometry(
+            patina_layout::Size {
+                width: 1000.0,
+                height: 600.0,
+            },
+            DIVIDER,
+            true,
         );
+        assert_eq!(holes.len(), 3);
+        for (hole, (_, rect)) in holes.iter().zip(&geometry.panes) {
+            assert_eq!((hole.x, hole.y), (rect.x + 8.0, rect.y));
+            assert_eq!((hole.width, hole.height), (rect.width, rect.height));
+        }
+        // A zoomed pane fills the area alone.
+        let mut zoomed = panes(3);
+        assert!(zoomed.maximize(1));
+        assert_eq!(gaps(&zoomed).holes(size), gaps(&panes(1)).holes(size));
         // A canvas smaller than its padding has an empty hole, no negative one.
-        let tiny = gaps(&one, false).holes(Size::new(4.0, 4.0));
+        let tiny = gaps(&panes(1)).holes(Size::new(4.0, 4.0));
         assert_eq!(tiny[0].size(), Size::new(0.0, 0.0));
     }
 }

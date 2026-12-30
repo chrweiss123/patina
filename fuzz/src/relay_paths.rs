@@ -5,7 +5,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 
-use crate::config::Value;
+use crate::policy;
 use crate::remote::paths::page::parse_addresses;
 use crate::remote::paths::policy::RemoteRules;
 use crate::remote::paths::relays::{
@@ -169,20 +169,18 @@ pub fn relay_invite(data: &[u8]) {
         check_invite(&invite);
     }
 
-    // The policy: `name=<line without code>`, all lines or none.
-    let items: Vec<String> = text.lines().map(str::to_owned).collect();
-    let mut rules = RemoteRules::strictest();
-    rules.enabled = true;
-    if rules.apply("preset_relays", Value::Array(items)) {
-        for relay in &rules.preset {
-            check_relay(relay);
-            // A preset relay is allowed even where the list of allowed relays is empty.
-            assert_eq!(rules.check_relay(relay), Ok(()));
-            assert!(rules.is_preset(&relay.name));
-        }
-        let _ = rules.summary();
-    } else {
-        assert!(rules.preset.is_empty());
+    // The policy: `name=<line without code>`, each line on its own.
+    for line in text.lines() {
+        let Some(relay) = policy::preset_relay(line) else {
+            continue;
+        };
+        check_relay(&relay);
+        // A preset relay is allowed even where the list of allowed relays is empty.
+        let mut policy = policy::Policy::strictest();
+        policy.preset_relays = vec![relay.clone()];
+        let rules = RemoteRules::of(&policy);
+        assert!(rules.is_preset(&relay.name));
+        assert_eq!(rules.effective(&[]), [relay]);
     }
 }
 

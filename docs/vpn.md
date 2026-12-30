@@ -152,7 +152,7 @@ Still reached outside the VPN:
 
 ## Policy and export
 
-The [system policy](policy.md#vpn-for-panes) can forbid the VPN for panes, or allow
+The [system policy](policy.md#from-the-2x-keys-to-rules) can forbid the VPN for panes, or allow
 only some profiles or endpoints. [Export and import](export-import.md) carries the
 profiles without their keys: on the other computer, import the `.conf` file
 again to use a profile there.

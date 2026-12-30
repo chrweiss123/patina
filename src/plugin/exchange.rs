@@ -947,13 +947,8 @@ mod tests {
 
     #[test]
     fn the_policy_refuses_servers_the_user_approved() {
-        use crate::policy::{self, Policy, Server as Allowed};
-        policy::set_policy_for_test(Policy {
-            servers: Some(vec![Allowed::Exact(
-                net::parse_host_entry("other.example").unwrap(),
-            )]),
-            ..Policy::unrestricted()
-        });
+        use crate::policy::{self, Policy};
+        policy::set_policy_for_test(Policy::net_only(&["other.example:443"]));
         let log = actlog::ActionLog::open(None).shared();
         let server = Server::new(|_| ok("{}"));
         let ask = fetch(&["https://alarms.example.com/x"], None);

@@ -110,8 +110,7 @@ impl State {
 
 /// The "Sharing" section (on the "Remote access" page).
 pub fn sharing_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
-    let policy = crate::policy::current();
-    let rules = &policy.sharing;
+    let rules = &crate::remote::share::policy::SharePolicy::current();
     let s = &settings.sharing;
     let msg = |m: Msg| Message::Sharing(m);
     let minutes = |value: u32| count_text(value as usize, "1 minute", "{count} minutes");

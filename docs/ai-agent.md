@@ -88,10 +88,11 @@ ended (one after the other), in one message.
   another choice of rights or a run that stops at one of its [limits](#limits); then every command needs the dialog again.
 - **Live hosts**: on a live host (and in a pane that takes part in a broadcast) every command
   needs the dialog, at every level and also when it is on the allow list.
-- With `[rules] allow_automatic = false` in the system policy (no command runs without
-  asking) neither **Allow list** nor **Autonomous** is offered.
-- The system policy can forbid levels with `[ai] agent_forbid` (see
-  [System policy](policy.md#ai-assistant)); the agent then uses the next lower allowed level.
+- With `deny = ["rules.auto"]` in the system policy (no command runs without asking) neither
+  **Allow list** nor **Autonomous** is offered.
+- The system policy can forbid levels with `deny = ["ai.agent.autonomous"]` and the like (see
+  [System policy](policy.md#from-the-2x-keys-to-rules)); the agent then uses the next lower
+  allowed level. A ceiling of `ask` on a level makes every command of it ask.
 
 ## Prompt injection
 

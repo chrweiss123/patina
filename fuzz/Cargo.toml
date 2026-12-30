@@ -66,6 +66,8 @@ patina-commands = { path = "../crates/patina-commands" }
 patina-relay = { path = "../relay", default-features = false }
 # The pure crates of Patina 3.0 (crates/): their parsers are fuzzed as normal dependencies.
 patina-ids = { path = "../crates/patina-ids" }
+patina-rights = { path = "../crates/patina-rights" }
+patina-tokens = { path = "../crates/patina-tokens" }
 patina-settings = { path = "../crates/patina-settings" }
 patina-inventory = { path = "../crates/patina-inventory" }
 # The Lua guest of the plugin host (crates/patina-plugin-host/src/lua/fuzz.rs, built under `cfg(fuzzing)`).
@@ -82,7 +84,6 @@ quick-xml = { version = "0.41.0", default-features = false }
 # The pure 3.0 crates, used as normal dependencies (their parsers have targets here).
 patina-when = { path = "../crates/patina-when" }
 patina-docks = { path = "../crates/patina-docks" }
-patina-tokens = { path = "../crates/patina-tokens" }
 patina-fluent = { path = "../crates/patina-fluent" }
 
 [lints.rust]
@@ -430,6 +431,13 @@ bench = false
 [[bin]]
 name = "policy"
 path = "fuzz_targets/policy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rights_toml"
+path = "fuzz_targets/rights_toml.rs"
 test = false
 doc = false
 bench = false

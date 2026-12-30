@@ -117,7 +117,7 @@ impl App {
         };
         // The console of an SSH tunnel is never handed to plugins (as rules leave it out), nor
         // a plugin view (it has no terminal).
-        if found.is_tunnel() || found.is_plugin_view() {
+        if found.is_tunnel() || found.is_content_only() {
             return Vec::new();
         }
         let host = self

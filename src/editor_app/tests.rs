@@ -938,10 +938,7 @@ fn the_settings_and_the_policy_decide_where_the_history_is_kept() {
     )];
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, history::serialize(&hosts)).unwrap();
-    crate::policy::set_policy_for_test(crate::policy::Policy {
-        editor_history: HistoryMode::Memory,
-        ..crate::policy::Policy::unrestricted()
-    });
+    crate::policy::set_policy_for_test(crate::policy::Policy::denying(&["input.history.file"]));
     let wanted = config::EditorSettings::default();
     let (held, notices) = open_history_at(Some(path.clone()), &wanted, true);
     assert!(notices.is_empty() && held.hosts().is_empty());

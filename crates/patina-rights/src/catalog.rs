@@ -236,6 +236,7 @@ const ROWS: &[Row] = &[
     ("inventory.provide", A, K, D, D, 0, NO_ROLES),
     ("snippets.read",     A, K, D, D, 0, NO_ROLES),
     ("rules.suggest", A, K, D, D, 0, NO_ROLES),
+    ("ioc.enrich",    A, K, D, D, 0, NO_ROLES),
     ("rules.auto",    A, D, D, D, USER_ONLY, NO_ROLES),
     ("rules.plugin",  A, D, D, D, USER_ONLY, NO_ROLES),
     // Never granted to plugins (files and programs of API 3 to 5).

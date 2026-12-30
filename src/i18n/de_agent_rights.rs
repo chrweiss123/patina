@@ -14,7 +14,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Suggest", "Vorschlagen"),
     ("Run after approval", "Ausführen nach Freigabe"),
     ("Autonomous", "Autonom"),
-    ("Forbidden agent rights", "Verbotene Agentenrechte"),
     (
         "Not offered with the rights “Read only”.",
         "Mit den Rechten „Nur lesen“ nicht angeboten.",

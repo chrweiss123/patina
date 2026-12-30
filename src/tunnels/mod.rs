@@ -357,6 +357,7 @@ pub fn parse_bind(text: &str) -> Option<IpAddr> {
 }
 
 /// Whether `bind` is a loopback address (127.0.0.0/8 or ::1).
+#[cfg(test)]
 pub fn is_loopback(bind: &str) -> bool {
     parse_bind(bind).is_some_and(|address| address.is_loopback())
 }

@@ -500,20 +500,20 @@ impl TabSnap {
     }
 }
 
-/// The page of a tab as the session keeps it: the tree of `page` with the data of every pane
-/// from `data`, without the panes `skip` names (their room goes to a neighbour). No zoom: the
+/// The page of a tab as the session keeps it: the tree of `page` with the leaf of every pane
+/// from `data` (a terminal's state, or the kind and state of a pane of another kind), without the panes `skip` names (their room goes to a neighbour). No zoom: the
 /// full tree is kept. `None` when every pane is left out.
 pub fn snapshot_page(
     page: &Page,
     skip: &dyn Fn(PaneId) -> bool,
-    data: &dyn Fn(PaneId) -> PaneSnap,
+    data: &dyn Fn(PaneId) -> Leaf,
 ) -> Option<Page> {
     let mut page = page.clone();
     page.id = TabId(1);
     page.title = None;
     page.zoom = None;
     crate::pages::map_leaves(&mut page.root, &mut |leaf| {
-        *leaf = data(leaf.id.0).leaf(leaf.id.0);
+        *leaf = data(leaf.id.0);
     });
     let skipped: Vec<PaneId> = page
         .root
@@ -794,6 +794,10 @@ fn sanitize_page(mut page: Page, dropped_launches: &mut usize) -> Option<Page> {
         return None;
     }
     crate::pages::map_leaves(&mut page.root, &mut |leaf| {
+        // A pane of another kind keeps its state: only its kind knows what it holds.
+        if leaf.kind.as_str() != crate::pages::TERMINAL {
+            return;
+        }
         let pane = PaneSnap::of_leaf(leaf);
         *dropped_launches += usize::from(pane.launch.as_ref().is_some_and(|l| !l.is_valid()));
         let id = leaf.id.0;
@@ -1489,7 +1493,7 @@ mod tests {
         assert_eq!(state.len(), 3);
         assert_eq!(leaf_handles(state.layout()).len(), 3);
         let back = snapshot_page(state.page(), &|_| false, &|id| {
-            state.get(id).unwrap().clone()
+            state.get(id).unwrap().leaf(id)
         })
         .unwrap();
         assert_eq!(back, tab.page);
@@ -1514,7 +1518,7 @@ mod tests {
         let leaf = |id: PaneId| PaneSnap::of_leaf(page.root.find(patina_ids::PaneId(id)).unwrap());
         let named = |cwd: &'static str| move |id: PaneId| leaf(id).cwd.as_deref() == Some(cwd);
         let tree = |skip: &dyn Fn(PaneId) -> bool| {
-            snapshot_page(&page, skip, &leaf).map(|page| Layout::of(&page.root))
+            snapshot_page(&page, skip, &|id| leaf(id).leaf(id)).map(|page| Layout::of(&page.root))
         };
         // Nothing left out: as it is.
         assert_eq!(tree(&|_| false), Some(layout.clone()));
@@ -2219,7 +2223,7 @@ mod tests {
             .collect();
         let state = crate::pages::Panes::from_valid_page(page, contents).unwrap();
         let back = snapshot_page(state.page(), &|_| false, &|id| {
-            state.get(id).unwrap().clone()
+            state.get(id).unwrap().leaf(id)
         });
         assert_eq!(
             back.map(|page| Layout::of(&page.root)),
@@ -2521,7 +2525,7 @@ mod tests {
             .unwrap()
             .contains("\"profile\": \"Work\""));
         assert_eq!(load(&file).unwrap(), snapshot);
-        // The profile is per pane, through a pane grid.
+        // The profile is per pane, through the panes of a page.
         assert_eq!(with.pane().profile, Some("Work".to_owned()));
 
         // Files without the field, with a wrong type, or with a hostile name.

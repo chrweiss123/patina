@@ -29,7 +29,7 @@ use crate::tmux_cm::{Command as TmuxCommand, PaneLine};
 use crate::tmux_layout::{self, ApplyError, Cell};
 use crate::tmux_link::{self, End, Link, LinkEvent, PanePort, WindowInfo};
 use crate::windows::WinKey;
-use crate::{editor_app, guard, policy, App, Message, Pane};
+use crate::{editor_app, guard, App, Message, Pane};
 
 /// Names a tmux connection while Patina runs.
 pub(crate) type LinkId = u64;
@@ -218,7 +218,7 @@ impl App {
 
     /// What the palette offers (`None` while the policy forbids the tmux integration).
     pub(crate) fn tmux_palette(&self) -> Option<TmuxInfo> {
-        if !policy::current().tmux_allowed() {
+        if !crate::rights_app::would_allow("tmux.connect", None) {
             return None;
         }
         let tab_phase = self
@@ -256,7 +256,7 @@ impl App {
     /// "Connect with tmux": attaches to the tmux session `patina` on the focused pane's ssh
     /// host (made there by tmux if it does not exist).
     pub(crate) fn tmux_connect(&mut self) -> Task<Message> {
-        if !policy::current().tmux_allowed() {
+        if !crate::rights_app::allowed("tmux.connect", None) {
             self.add_notice(
                 tr("The system policy does not allow the tmux integration.").to_owned(),
             );
@@ -628,7 +628,7 @@ impl App {
         // The panes count against the pane limit while the tab is built.
         let unplaced = self.recovery.unplaced;
         let mut made = Vec::new();
-        let config = tmux_layout::configuration(&tree, &mut |pane| {
+        let config = tmux_layout::shape(&tree, &mut |pane| {
             let (columns, lines) = sizes.get(&pane).copied()?;
             let size = virtual_grid(columns, lines);
             let new = self.tmux_spawn(link, pane, size)?;
@@ -644,7 +644,7 @@ impl App {
             }
             return None;
         };
-        let panes = crate::pages::Panes::from_configuration(config, &|pane: &Pane| pane.id)?;
+        let panes = crate::pages::Panes::from_shape(config, &|pane: &Pane| pane.id)?;
         let mut tab = self.new_tab_of(panes);
         tab.tmux = Some(TabRef {
             link,
@@ -826,9 +826,9 @@ impl App {
                 }
                 Err(ApplyError::NoKeeper) => {
                     // Not one pane stays: a new grid of the fresh panes.
-                    let config = tmux_layout::configuration(&tree, &mut |pane| fresh.remove(&pane));
+                    let config = tmux_layout::shape(&tree, &mut |pane| fresh.remove(&pane));
                     let new = config.and_then(|config| {
-                        crate::pages::Panes::from_configuration(config, &|pane: &Pane| pane.id)
+                        crate::pages::Panes::from_shape(config, &|pane: &Pane| pane.id)
                     });
                     if let Some(mut new) = new {
                         new.set_tab(self.w.tabs[index].id);
@@ -1044,7 +1044,7 @@ impl App {
 
     /// Reconnect of the link `id`: the same tabs and panes show the session again.
     pub(crate) fn tmux_reconnect(&mut self, id: LinkId) -> Task<Message> {
-        if !policy::current().tmux_allowed() {
+        if !crate::rights_app::allowed("tmux.connect", None) {
             self.add_notice(
                 tr("The system policy does not allow the tmux integration.").to_owned(),
             );
@@ -1347,7 +1347,7 @@ mod tests {
     use super::*;
     use crate::keymap::Action;
     use crate::palette_entries::Command;
-    use crate::policy::Policy;
+    use crate::policy::{self, Policy};
     use crate::test_dir::TempDir;
     use crate::test_env::key_press as press;
 
@@ -1878,10 +1878,7 @@ touch "$D/stop"
     fn the_policy_and_other_panes_refuse_tmux() {
         let dir = TempDir::for_programs();
         let mut app = host_app(script(&dir, "exit 0\n"));
-        policy::set_policy_for_test(Policy {
-            tmux: false,
-            ..Policy::unrestricted()
-        });
+        policy::set_policy_for_test(Policy::denying(&["tmux.connect"]));
         assert_eq!(app.tmux_palette(), None);
         let _ = app.run_command(Command::TmuxConnect);
         assert!(app.tmux.links.is_empty());
@@ -2010,10 +2007,7 @@ touch "$D/stop"
         app.settings.hosts.share_connections = false;
         assert_eq!(connect(&mut app), own);
         app.settings.hosts.share_connections = true;
-        policy::set_policy_for_test(Policy {
-            connection_sharing: false,
-            ..Policy::unrestricted()
-        });
+        policy::set_policy_for_test(Policy::denying(&["ssh.share"]));
         assert_eq!(connect(&mut app), own);
         policy::set_policy_for_test(Policy::unrestricted());
         // The network went away while the host pane used the shared connection: the link

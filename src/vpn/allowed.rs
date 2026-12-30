@@ -1,31 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The `[vpn]` table of the system policy: whether panes may have a VPN, and which profiles
-//! and endpoints they may use.
+//! What the system policy allows for the VPN of panes, asked of the rights engine: `vpn.import`
+//! and `vpn.start` on the profile's name, `vpn.endpoint` on the host of each peer.
 //!
 //! ```toml
-//! [vpn]
-//! enabled = true                       # false: no VPN for any pane, no import
-//! profiles = ["office"]                # only profiles with these names
-//! endpoints = ["vpn.corp.example"]     # only peers at these hosts (exact, any port)
+//! [rights]
+//! deny = ["vpn.*"]                                    # no VPN for panes
+//! only = ["vpn.import=office", "vpn.start=office"]    # only this profile
+//! only = ["vpn.endpoint=vpn.corp.example"]            # peers only at these hosts
 //! ```
-//!
-//! A value Patina does not understand makes that setting as strict as possible (no VPN, or no
-//! profile, or no endpoint), as for every table of the policy.
 
-use crate::config::Value;
-use crate::i18n::{fill, tr};
+use crate::i18n::tr;
+use crate::policy::Policy;
 
 use super::{conf, Profile};
-
-/// What the policy allows for the pane VPN.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VpnRules {
-    pub enabled: bool,
-    /// `None`: any profile name; `Some(list)`: only these (an empty list: none).
-    pub profiles: Option<Vec<String>>,
-    /// `None`: any endpoint; `Some(list)`: only peers at these hosts, compared without case.
-    pub endpoints: Option<Vec<String>>,
-}
 
 /// Why the policy refuses a profile.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,149 +32,86 @@ impl Refusal {
     }
 }
 
-impl VpnRules {
-    pub fn unrestricted() -> Self {
-        Self {
-            enabled: true,
-            profiles: None,
-            endpoints: None,
-        }
-    }
+/// A VPN for panes is not switched off (`right`: `vpn.start` or `vpn.import`).
+pub fn enabled(policy: &Policy, right: &str) -> bool {
+    policy.may_ever(right)
+}
 
-    pub fn strictest() -> Self {
-        Self {
-            enabled: false,
-            profiles: Some(Vec::new()),
-            endpoints: Some(Vec::new()),
-        }
+/// Whether `profile` may be imported (`right` `vpn.import`) or started (`vpn.start`): its name
+/// and the host of every peer.
+pub fn check(policy: &Policy, right: &str, profile: &Profile) -> Result<(), Refusal> {
+    if !enabled(policy, right) {
+        return Err(Refusal::Disabled);
     }
-
-    /// Whether `profile` may be imported and started.
-    pub fn check(&self, profile: &Profile) -> Result<(), Refusal> {
-        if !self.enabled {
-            return Err(Refusal::Disabled);
-        }
-        if let Some(names) = &self.profiles {
-            if !names.contains(&profile.name) {
-                return Err(Refusal::Profile);
-            }
-        }
-        if let Some(hosts) = &self.endpoints {
-            let allowed = |endpoint: &str| {
-                conf::split_endpoint(endpoint)
-                    .is_some_and(|(host, _)| hosts.iter().any(|h| h.eq_ignore_ascii_case(host)))
-            };
-            if !profile.peers.iter().all(|peer| allowed(&peer.endpoint)) {
-                return Err(Refusal::Endpoint);
-            }
-        }
-        Ok(())
+    if !policy.allows(right, Some(&profile.name)) {
+        return Err(Refusal::Profile);
     }
-
-    pub(crate) fn apply(&mut self, key: &str, value: Value) -> bool {
-        match (key, value) {
-            ("enabled", Value::Bool(on)) => self.enabled = on,
-            ("profiles", Value::Array(names)) if names.iter().all(|n| super::file::name_ok(n)) => {
-                self.profiles = Some(names);
-            }
-            ("endpoints", Value::Array(hosts))
-                if hosts
-                    .iter()
-                    .all(|h| conf::domain_ok(h) || h.parse::<std::net::IpAddr>().is_ok()) =>
-            {
-                self.endpoints = Some(hosts);
-            }
-            _ => return false,
-        }
-        true
+    let host_ok = |endpoint: &str| {
+        conf::split_endpoint(endpoint)
+            .is_some_and(|(host, _)| policy.allows("vpn.endpoint", Some(host)))
+    };
+    if !profile.peers.iter().all(|peer| host_ok(&peer.endpoint)) {
+        return Err(Refusal::Endpoint);
     }
-
-    pub(crate) fn make_strictest(&mut self, key: &str) -> bool {
-        match key {
-            "enabled" => self.enabled = false,
-            "profiles" => self.profiles = Some(Vec::new()),
-            "endpoints" => self.endpoints = Some(Vec::new()),
-            _ => return false,
-        }
-        true
-    }
-
-    /// The rows of the Policy page.
-    pub fn summary(&self) -> Vec<(String, String)> {
-        let list = |items: &Option<Vec<String>>, any: &str| match items {
-            None => any.to_owned(),
-            Some(items) if items.is_empty() => tr("None").to_owned(),
-            Some(items) => fill(tr("Only these: {list}"), &[("list", &items.join(", "))]),
-        };
-        let mut rows = vec![(
-            tr("VPN for panes").to_owned(),
-            if self.enabled {
-                tr("Allowed")
-            } else {
-                tr("Not allowed")
-            }
-            .to_owned(),
-        )];
-        if self.enabled {
-            rows.push((
-                tr("VPN profiles").to_owned(),
-                list(&self.profiles, tr("Any profile")),
-            ));
-            rows.push((
-                tr("VPN endpoints").to_owned(),
-                list(&self.endpoints, tr("Any endpoint")),
-            ));
-        }
-        rows
-    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::parse;
+
+    fn policy(text: &str) -> Policy {
+        let parsed = crate::policy::parse(&format!("version = 3\n[rights]\n{text}\n"));
+        assert_eq!(parsed.broken, None);
+        parsed.policy
+    }
 
     fn profile(name: &str, endpoint: &str) -> Profile {
-        Profile {
-            name: name.into(),
-            peers: vec![super::super::Peer {
-                public_key: String::new(),
-                endpoint: endpoint.into(),
-                allowed_ips: Vec::new(),
-                keepalive: None,
-                preshared: false,
-            }],
-            ..Profile::default()
-        }
+        let text = format!(
+            "[Interface]\nPrivateKey = {}\nAddress = 10.0.0.2/32\n[Peer]\nPublicKey = {}\nAllowedIPs = 10.0.0.0/24\nEndpoint = {endpoint}\n",
+            "YEocPqXJwRb83gvbnQeRNIJ1rNRXUKtnEbyNr7WJtmE=", "mDFMzkSBFzbtfndZjJtN9NbwImWgMhtCLkQMFOsjmgg="
+        );
+        let mut imported = conf::parse(&text).expect("a profile");
+        imported.profile.name = name.to_owned();
+        imported.profile.clone()
     }
 
     #[test]
-    fn the_table_is_read_from_the_policy() {
-        let parsed = parse(
-            "[vpn]\nenabled = true\nprofiles = [\"office\"]\nendpoints = [\"VPN.corp.example\"]\n",
+    fn profiles_and_peer_hosts_are_resources() {
+        let rules = policy(
+            "only = [\"vpn.import=office\", \"vpn.start=office\", \"vpn.endpoint=vpn.corp.example\"]",
         );
-        assert_eq!(parsed.problems, []);
-        let rules = parsed.policy.vpn;
+        let office = profile("office", "vpn.corp.example:51820");
+        assert_eq!(check(&rules, "vpn.start", &office), Ok(()));
+        assert_eq!(check(&rules, "vpn.import", &office), Ok(()));
         assert_eq!(
-            rules.check(&profile("office", "vpn.corp.example:51820")),
-            Ok(())
-        );
-        assert_eq!(
-            rules.check(&profile("lab", "vpn.corp.example:51820")),
+            check(
+                &rules,
+                "vpn.start",
+                &profile("home", "vpn.corp.example:51820")
+            ),
             Err(Refusal::Profile)
         );
         assert_eq!(
-            rules.check(&profile("office", "other.example:51820")),
+            check(
+                &rules,
+                "vpn.start",
+                &profile("office", "other.example:51820")
+            ),
             Err(Refusal::Endpoint)
         );
-        assert_eq!(rules.summary().len(), 3);
-        let off = parse("[vpn]\nenabled = false\n").policy.vpn;
-        assert_eq!(off.check(&profile("office", "h:1")), Err(Refusal::Disabled));
-        assert_eq!(off.summary().len(), 1);
-        // A value that is not understood: that setting as strict as possible.
-        let odd = parse("[vpn]\nprofiles = [\"a/b\"]\n").policy.vpn;
-        assert_eq!(odd.profiles, Some(Vec::new()));
-        assert!(odd.enabled);
-        assert_eq!(VpnRules::unrestricted().check(&profile("x", "h:1")), Ok(()));
+    }
+
+    #[test]
+    fn off_means_off_and_nothing_means_open() {
+        let office = profile("office", "vpn.corp.example:51820");
+        assert_eq!(check(&Policy::unrestricted(), "vpn.start", &office), Ok(()));
+        for rules in [policy("deny = [\"vpn.*\"]"), Policy::strictest()] {
+            assert_eq!(check(&rules, "vpn.start", &office), Err(Refusal::Disabled));
+            assert_eq!(check(&rules, "vpn.import", &office), Err(Refusal::Disabled));
+        }
+        for refusal in [Refusal::Disabled, Refusal::Profile, Refusal::Endpoint] {
+            assert!(!refusal.message().is_empty());
+        }
     }
 }

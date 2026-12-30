@@ -1,13 +1,3 @@
-version = 2
-colour = "red"
-[plugins]
-enabled = "no"
-deny_rights = ["nope"]
-allowed_servers = ["10.0.0.1", "*.", "ok.example"]
-enabled = true
-[future]
-x = 1
-[[allowed_plugin]]
-name = "Bad Name"
-[updates]
-mode = notice
+version = 3
+[rights]
+deny = "tunnel.*"

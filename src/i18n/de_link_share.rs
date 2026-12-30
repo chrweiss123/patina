@@ -182,11 +182,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "„{name}“ darf das in seiner Vertrauensstufe nicht.",
     ),
     ("Sharing panes", "Panes teilen"),
-    ("Guests with a one-time code", "Gäste mit Einmal-Code"),
-    (
-        "Sharing panes of flagged hosts and VPNs",
-        "Panes markierter Hosts und VPNs teilen",
-    ),
     // Settings
     ("Hint for these hosts", "Hinweis bei diesen Hosts"),
     (

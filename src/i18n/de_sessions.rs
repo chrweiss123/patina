@@ -2,7 +2,6 @@
 //! German translations (persistent sessions: shells kept in the background). Key = English text exactly as passed to `tr()`.
 
 pub const ENTRIES: &[(&str, &str)] = &[
-    ("Persistent sessions", "Persistente Sitzungen"),
     (
         "Keep shells running in the background",
         "Shells im Hintergrund weiterlaufen lassen",

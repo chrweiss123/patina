@@ -135,7 +135,7 @@ impl RulesState {
 
 fn build_options() -> BuildOptions {
     BuildOptions {
-        plugin_rules: crate::policy::current().plugin_rules_allowed(),
+        plugin_rules: crate::rights_app::would_allow("rules.plugin", None),
     }
 }
 
@@ -260,7 +260,7 @@ impl App {
                 // Rules leave tunnel consoles alone.
                 let Some((tab, p)) = self
                     .tab_and_pane(*pane)
-                    .filter(|(_, p)| !p.is_tunnel() && !p.is_plugin_view())
+                    .filter(|(_, p)| !p.is_tunnel() && !p.is_content_only())
                 else {
                     return Task::none();
                 };
@@ -626,7 +626,7 @@ impl App {
     /// Automatic is switched on and the policy allows it (the header pill shows, the shortcut
     /// applies).
     pub(crate) fn automatic_active(&self) -> bool {
-        self.settings.rules.automatic.enabled && crate::policy::current().automatic_allowed()
+        self.settings.rules.automatic.enabled && crate::rights_app::would_allow("rules.auto", None)
     }
 
     /// For the header bar: `Some(paused)` while automatic is active.
@@ -685,7 +685,7 @@ impl App {
         let decision = gate::gate(&gate::Inputs {
             global_on: self.settings.rules.automatic.enabled,
             paused: self.rules.runtime.paused,
-            policy_allows: crate::policy::current().automatic_allowed(),
+            policy_allows: crate::rights_app::would_allow("rules.auto", None),
             rule_allows: rule.automatic,
             has_placeholders,
             command: &rendered.command,
@@ -1748,10 +1748,7 @@ mod tests {
 
     #[test]
     fn the_policy_can_forbid_automatic() {
-        crate::policy::set_policy_for_test(crate::policy::Policy {
-            automatic: false,
-            ..crate::policy::Policy::unrestricted()
-        });
+        crate::policy::set_policy_for_test(crate::policy::Policy::denying(&["rules.auto"]));
         let mut app = app();
         let pane = app.focused().id;
         automatic(&mut app, "uptime");

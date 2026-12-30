@@ -105,4 +105,4 @@ no window is open, it lets your own paired devices reach the kept shells. Its so
 or screen, any program running as your user can attach to the kept shells.
 Keep the feature off if that matters. More in [Security](security.md).
 Administrators can forbid the feature with the
-[system policy](policy.md#persistent-sessions) (`[sessions] persistent = false`).
+[system policy](policy.md#from-the-2x-keys-to-rules) (`[sessions] persistent = false`).
