@@ -1309,13 +1309,6 @@ pub(crate) fn recording_advanced_rows<'a>(
     rows
 }
 
-/// How many options of the evidence log's "Advanced" rows differ from the default (counted
-/// on the Terminal page's "Advanced" header).
-pub(crate) fn recording_changed(settings: &Settings) -> usize {
-    usize::from(!settings.recording.folder.trim().is_empty())
-        + usize::from(settings.recording.keep_days != 0)
-}
-
 /// What exports and "Copy block as evidence" redact by default, and the own patterns.
 fn redaction_rows<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
     use crate::evidence::redact::{Category, MAX_REDACT_PATTERNS};

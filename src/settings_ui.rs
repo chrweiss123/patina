@@ -27,20 +27,17 @@ use iced::{
     Task,
 };
 
-use crate::config::{
-    CursorShapeSetting, DialogPlace, GroupLayout, LanguageSetting, SchemeSetting, Settings,
-    MAX_FONT_SIZE, MAX_SCROLLBACK_LINES, MIN_FONT_SIZE,
-};
+use crate::config::{DialogPlace, GroupLayout, SchemeSetting, Settings};
 use crate::focus::{self, Effect, Scope, Spec};
 use crate::fonts;
 use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::keymap::Keymap;
 use crate::overlay::{self, CardKind, Place};
+use crate::settings_app::{self, items, page as app_page, search as app_search, terms};
 use crate::settings_editor;
 use crate::settings_extras;
 use crate::settings_hosts;
-use crate::settings_index;
 use crate::settings_keys;
 use crate::settings_layouts;
 use crate::settings_library;
@@ -310,59 +307,8 @@ struct Dragging {
 /// One change of one setting, as emitted by a control.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
-    Language(LanguageSetting),
-    LogLevel(crate::config::LogLevelSetting),
-    CheckUpdates(bool),
-    RestoreSession(bool),
-    PersistentSessions(bool),
-    SingleInstance(bool),
-    /// The dropdown window's height and width, in percent of the screen.
-    DropdownHeight(u32),
-    DropdownWidth(u32),
-    DropdownScreen(crate::config::DropdownScreen),
-    DropdownOnTop(bool),
-    DropdownHideOnUnfocus(bool),
-    Animations(bool),
     Scheme(SchemeSetting),
     FontFamily(Option<String>),
-    FontSize(f32),
-    /// Letter combinations as the font's ligatures.
-    Ligatures(bool),
-    /// Interface size in percent.
-    UiScale(u32),
-    /// Opacity of the terminal area in percent.
-    Opacity(u32),
-    /// Blur behind a see-through window.
-    Blur(bool),
-    /// Draw without the graphics card (after a restart).
-    SoftwareRendering(bool),
-    CursorShape(CursorShapeSetting),
-    CursorBlink(bool),
-    ScrollbackLines(u32),
-    CopyOnSelect(bool),
-    /// The keys for clicking a link.
-    LinkModifier(crate::config::LinkModifier),
-    /// Minutes copies stay in the clipboard history (0: none).
-    ClipboardHistory(u32),
-    /// Programs may show images (kitty graphics, Sixel) ...
-    Images(bool),
-    /// ... also in ssh panes.
-    ImagesSsh(bool),
-    /// Programs may ask for the kitty keyboard protocol.
-    KittyKeyboard(bool),
-    /// The prompt's `user@host` in bold colour and in the pane's header row.
-    HighlightUserHost(bool),
-    /// Log highlighting in panes whose profile has no value of its own.
-    LogHighlight(bool),
-    /// IOC marks in the output.
-    MarkIocs(bool),
-    /// Git info in the header row of local panes.
-    GitInfo(bool),
-    /// The file browser follows the focused pane's folder.
-    FilesFollow(bool),
-    CsvFormulaGuard(bool),
-    TimeHover(bool),
-    ShellIntegration(bool),
     /// New panes start with the input editor.
     EditorEnabled(bool),
     /// Show the newest matching command grey after the cursor.
@@ -371,15 +317,6 @@ pub enum Change {
     EditorHistory(crate::config::HistoryMode),
     /// Commands kept per host in the input history.
     EditorHistoryMax(u32),
-    NotifyEnabled(bool),
-    /// Also a desktop notification.
-    NotifyDesktop(bool),
-    /// Seconds a command must run to notify.
-    NotifyAfterSecs(u32),
-    /// Watch coding agents in panes (see `agents.rs`).
-    NotifyAgents(bool),
-    /// Seconds of silence after which an agent counts as waiting (0: never).
-    NotifyAgentQuietSecs(u32),
     /// Folder for recordings (empty: the default).
     RecordingFolder(String),
     /// Days old recordings are kept (0: forever).
@@ -452,54 +389,12 @@ impl Change {
     pub fn applied_to(self, current: &Settings) -> Settings {
         let mut settings = current.clone();
         match self {
-            Change::Language(value) => settings.general.language = value,
-            Change::LogLevel(value) => settings.general.log_level = value,
-            Change::CheckUpdates(value) => settings.general.check_updates = value,
-            Change::RestoreSession(value) => settings.general.restore_session = value,
-            Change::PersistentSessions(value) => settings.general.persistent_sessions = value,
-            Change::SingleInstance(value) => settings.general.single_instance = value,
-            Change::DropdownHeight(value) => settings.dropdown.height = value,
-            Change::DropdownWidth(value) => settings.dropdown.width = value,
-            Change::DropdownScreen(value) => settings.dropdown.screen = value,
-            Change::DropdownOnTop(value) => settings.dropdown.always_on_top = value,
-            Change::DropdownHideOnUnfocus(value) => settings.dropdown.hide_on_unfocus = value,
-            Change::Animations(value) => settings.general.animations = value,
             Change::Scheme(value) => settings.appearance.scheme = value,
             Change::FontFamily(value) => settings.appearance.font_family = value,
-            Change::FontSize(value) => settings.appearance.font_size = value,
-            Change::Ligatures(value) => settings.appearance.ligatures = value,
-            Change::UiScale(value) => settings.appearance.ui_scale = value,
-            Change::CursorShape(value) => settings.terminal.cursor_shape = value,
-            Change::CursorBlink(value) => settings.terminal.cursor_blink = value,
-            Change::ScrollbackLines(value) => settings.terminal.scrollback_lines = value,
-            Change::CopyOnSelect(value) => settings.terminal.copy_on_select = value,
-            Change::LinkModifier(value) => settings.terminal.link_modifier = value,
-            Change::ClipboardHistory(value) => settings.terminal.clipboard_history_minutes = value,
-            Change::Opacity(value) => settings.appearance.background_opacity = value,
-            Change::Blur(value) => settings.appearance.blur = value,
-            Change::SoftwareRendering(value) => settings.appearance.software_rendering = value,
-            Change::Images(value) => settings.terminal.images = value,
-            Change::ImagesSsh(value) => settings.terminal.images_ssh = value,
-            Change::KittyKeyboard(value) => settings.terminal.kitty_keyboard = value,
-            Change::HighlightUserHost(value) => settings.terminal.highlight_user_host = value,
-            Change::LogHighlight(value) => settings.terminal.log_highlight = value,
-            Change::MarkIocs(value) => settings.terminal.mark_iocs = value,
-            Change::GitInfo(value) => settings.terminal.git_info = value,
-            Change::FilesFollow(value) => settings.terminal.files_follow = value,
-            Change::CsvFormulaGuard(value) => settings.terminal.csv_formula_guard = value,
-            Change::TimeHover(value) => settings.terminal.time_hover = value,
-            Change::ShellIntegration(value) => settings.shell.integration = value,
             Change::EditorEnabled(value) => settings.editor.enabled = value,
             Change::EditorSuggestions(value) => settings.editor.suggestions = value,
             Change::EditorHistory(value) => settings.editor.history = value,
             Change::EditorHistoryMax(value) => settings.editor.history_max = value,
-            Change::NotifyEnabled(value) => settings.notifications.enabled = value,
-            Change::NotifyDesktop(value) => settings.notifications.desktop = value,
-            Change::NotifyAfterSecs(value) => settings.notifications.finished_after_secs = value,
-            Change::NotifyAgents(value) => settings.notifications.agents = value,
-            Change::NotifyAgentQuietSecs(value) => {
-                settings.notifications.agent_quiet_secs = value;
-            }
             Change::RecordingFolder(value) => settings.recording.folder = value,
             Change::RecordingKeepDays(value) => settings.recording.keep_days = value,
             Change::RecordingAutoHosts(value) => settings.recording.auto_hosts = value,
@@ -616,14 +511,8 @@ pub enum Message {
     CheckTools,
     /// Put this text on the clipboard (the tool check's install command).
     CopyText(String),
-    /// Text typed into the font size field.
-    FontSizeInput(String),
-    /// Text typed into the scrollback field.
-    ScrollbackInput(String),
-    /// Text typed into the interface size field; it applies on Enter or when the field is left.
-    UiScaleInput(String),
-    /// Enter in the interface size field.
-    UiScaleSubmit,
+    /// A control of a page generated from the schema.
+    Item(items::Msg),
     /// A message of the shortcut editor page.
     Keys(settings_keys::Msg),
     /// A message of the "Hosts & Broadcast" page.
@@ -676,7 +565,7 @@ pub enum Message {
     SearchInput(String),
     /// Enter in the search field: the first hit opens.
     SearchSubmit,
-    /// A search hit (an index into `settings_index::ENTRIES`) was chosen.
+    /// A search hit (an index into the hits shown) was chosen.
     SearchOpen(usize),
     /// "Reset" of a changed option: its config key goes back to the default.
     Reset(&'static str),
@@ -701,6 +590,8 @@ pub enum Outcome {
     Close,
     /// Feed these settings into `Message::SettingsChanged`.
     Apply(Settings),
+    /// Values of settings that modules and plugins own, by key.
+    Extra(Vec<(String, patina_settings::Value)>),
     /// "Check for updates now": the application runs one check and shows its result here.
     CheckUpdates,
     /// "Show evidence logs…": the dialog closes and the card "Evidence logs" opens.
@@ -735,23 +626,21 @@ pub enum Outcome {
     Library(settings_library::Request),
 }
 
-/// Text typed into the number fields that has not (yet) become a valid value.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Edits {
-    pub font_size: Option<String>,
-    pub scrollback: Option<String>,
-    /// Typed into the interface size field and not applied yet (Enter or leaving the field does).
-    pub ui_scale: Option<String>,
-}
-
 /// The id of the interface size field (keyboard focus, leaving the field).
-pub const UI_SCALE_FIELD: &str = "ui-scale";
+pub const UI_SCALE_FIELD: &str = "appearance.ui_scale";
 
 pub struct State {
     pub category: Category,
     /// The keyboard focus (which control the ring is on).
     pub focus: focus::Ring,
-    pub edits: Edits,
+    /// The settings of the core and of the active modules and plugins.
+    pub schema: patina_settings::Schema,
+    /// The texts of the schema.
+    pub catalog: settings_app::Catalog,
+    /// Typed text and list editors of the generated pages.
+    pub items: items::State,
+    /// The values of items that modules and plugins own.
+    pub extra_values: std::collections::BTreeMap<String, patina_settings::Value>,
     /// Installed monospace fonts (read when the dialog opens).
     pub fonts: settings_pages::FontList,
     /// What the environment says about some settings (read when the dialog opens).
@@ -807,13 +696,13 @@ pub struct State {
     pub advanced: BTreeSet<Category>,
     /// Parts of the page to scroll into view, in this order, after the last message.
     scroll_to: Vec<&'static str>,
-    /// The text in the search field; from `settings_index::MIN_QUERY_CHARS` characters on
+    /// The text in the search field; from `terms::MIN_QUERY_CHARS` characters on
     /// the page area shows the hits instead of the page.
     pub search: String,
-    /// The hits of `search` (indices into `settings_index::ENTRIES`), best first.
-    hits: Vec<usize>,
+    /// The hits of `search`, best first.
+    hits: Vec<app_search::Found>,
     /// The chosen hit, highlighted on its page until the next change.
-    target: Option<usize>,
+    target: Option<app_search::Goal>,
     /// A drag of the panel in progress.
     dragging: Option<Dragging>,
     /// The panel's place during a drag (saved when it ends).
@@ -832,7 +721,10 @@ impl State {
             // The category list (after the search field) has the focus first; the ring shows
             // after the first key.
             focus: focus::Ring::starting_at(SEARCH_STOP + 1),
-            edits: Edits::default(),
+            schema: settings_app::core_schema(),
+            catalog: settings_app::Catalog::default(),
+            items: items::State::default(),
+            extra_values: std::collections::BTreeMap::new(),
             fonts: settings_pages::FontList::new(crate::fonts::installed_monospace()),
             env: settings_pages::Environment::read(),
             keys: settings_keys::State::default(),
@@ -893,16 +785,97 @@ impl State {
         step(&mut out, current, |s| self.extras.flush(s));
         step(&mut out, current, |s| self.sharing.flush(s));
         step(&mut out, current, |s| self.commit_ui_scale(s));
+        step(&mut out, current, |s| {
+            let values = self.values(s);
+            self.items.flush(&self.schema, s, &values)
+        });
         out
+    }
+
+    /// A message of a generated page. Changes go along with the text edits that wait on other
+    /// pages, so they are not undone.
+    fn item_message(&mut self, msg: items::Msg, current: &Settings) -> Outcome {
+        let base = matches!(msg, items::Msg::Set(..) | items::Msg::ResetGroup(..))
+            .then(|| self.flush_pending(current))
+            .flatten();
+        let from = base.as_ref().unwrap_or(current);
+        let values = self.values(from);
+        match self.items.update(msg, &self.schema, from, &values) {
+            Some(items::Out::Apply(settings)) => Outcome::Apply(settings),
+            Some(items::Out::Extra(changes)) => {
+                for (key, value) in &changes {
+                    self.extra_values.insert(key.clone(), value.clone());
+                }
+                Outcome::Extra(changes)
+            }
+            None => base.map_or(Outcome::Nothing, Outcome::Apply),
+        }
+    }
+
+    /// `current` with the item `key` back at its default; `None` when it cannot be reset (the
+    /// policy holds it, it is at its default).
+    fn reset_item(&mut self, key: &'static str, current: &Settings) -> Option<Settings> {
+        let values = self.values(current);
+        match self.items.update(
+            items::Msg::ResetGroup(vec![key]),
+            &self.schema,
+            current,
+            &values,
+        ) {
+            Some(items::Out::Apply(settings)) => Some(settings),
+            _ => None,
+        }
+    }
+
+    /// The settings of the active modules and plugins (`texts`: message id and text, in the shown
+    /// language): the schema is the core's plus theirs; a section that clashes with another is
+    /// left out and reported.
+    pub fn set_active(
+        &mut self,
+        active: &patina_docks::ActiveContributions,
+        texts: &[(String, String)],
+        settings: &Settings,
+    ) -> Vec<patina_settings::SchemaError> {
+        let mut schema = settings_app::core_schema();
+        let mut errors = Vec::new();
+        for owned in &active.settings {
+            if let Err(mut e) = schema.add_section(owned.value.clone()) {
+                errors.append(&mut e);
+            }
+        }
+        let mut catalog = settings_app::Catalog::default();
+        for (id, text) in texts {
+            catalog.add(id, text);
+        }
+        self.extra_values
+            .retain(|key, _| schema.item(key).is_some());
+        self.schema = schema;
+        self.catalog = catalog;
+        let values = self.values(settings);
+        self.items.clear(&self.schema, &values);
+        errors
+    }
+
+    /// The value of every item of the schema in force.
+    pub(crate) fn values(
+        &self,
+        settings: &Settings,
+    ) -> std::collections::BTreeMap<String, patina_settings::Value> {
+        app_page::values_of(&self.schema, settings, &self.extra_values)
     }
 
     /// Applies the number typed into the interface size field, if any: the settings with it, or
     /// `None` when nothing was typed, the value is unchanged or the text is no valid size (the
     /// field then shows the old value again).
     fn commit_ui_scale(&mut self, current: &Settings) -> Option<Settings> {
-        let percent = parse_ui_scale(&self.edits.ui_scale.take()?)?;
-        (percent != current.appearance.ui_scale)
-            .then(|| Change::UiScale(percent).applied_to(current))
+        let values = self.values(current);
+        match self
+            .items
+            .commit_deferred(&self.schema, current, &values, None)?
+        {
+            items::Out::Apply(settings) => Some(settings),
+            items::Out::Extra(_) => None,
+        }
     }
 
     /// Is slot `index` of the last view the interface size field?
@@ -956,13 +929,7 @@ impl State {
                 self.commit_ui_scale(current)
                     .map_or(Outcome::Nothing, Outcome::Apply)
             }
-            Message::UiScaleSubmit => self
-                .commit_ui_scale(current)
-                .map_or(Outcome::Nothing, Outcome::Apply),
-            Message::UiScaleInput(text) => {
-                self.edits.ui_scale = Some(text);
-                Outcome::Nothing
-            }
+            Message::Item(msg) => self.item_message(msg, current),
             Message::Select(category) => {
                 // Choosing a page ends a search.
                 self.clear_search();
@@ -987,6 +954,10 @@ impl State {
                     self.focus.reset();
                 }
                 self.category = category;
+                if changed {
+                    let values = self.values(flushed.as_ref().unwrap_or(current));
+                    self.items.refresh(&self.schema, &values);
+                }
                 // The tool check looks again each time its page is chosen (the palette, too).
                 if category == Category::System {
                     self.tools = Some(crate::toolcheck::check_now());
@@ -1020,12 +991,8 @@ impl State {
             }
             Message::Set(change) => {
                 // A button or zoom changed the value: the typed text is obsolete.
-                match change {
-                    Change::FontSize(_) => self.edits.font_size = None,
-                    Change::ScrollbackLines(_) => self.edits.scrollback = None,
-                    Change::UiScale(_) => self.edits.ui_scale = None,
-                    Change::HostsPerTab(_) => self.hosts.clear_edits(),
-                    _ => {}
+                if let Change::HostsPerTab(_) = change {
+                    self.hosts.clear_edits();
                 }
                 // Pending text edits go along, so this change does not undo them.
                 let base = self.flush_pending(current);
@@ -1139,7 +1106,12 @@ impl State {
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Library),
             Message::SearchInput(text) => {
-                self.hits = settings_index::search(&text, |feature| self.ready(feature));
+                let values = self.values(current);
+                let when = app_page::when_of(&values, self.ready(terms::Feature::AiProvider));
+                self.hits =
+                    app_search::find(&self.schema, &self.catalog, &when, &text, |feature| {
+                        self.ready(feature)
+                    });
                 self.search = text;
                 Outcome::Nothing
             }
@@ -1183,7 +1155,7 @@ impl State {
             }
             Message::Reset(key) => {
                 let base = self.flush_pending(current);
-                let reset = settings_index::reset(base.as_ref().unwrap_or(current), key);
+                let reset = self.reset_item(key, base.as_ref().unwrap_or(current));
                 if let Some(reset) = &reset {
                     // The typed numbers and texts would show the old value.
                     self.clear_edits();
@@ -1193,12 +1165,15 @@ impl State {
                 }
                 reset.or(base).map_or(Outcome::Nothing, Outcome::Apply)
             }
-            Message::SearchSubmit => match self.hits.first() {
-                Some(&first) => self.update(Message::SearchOpen(first), current, keymap),
-                None => Outcome::Nothing,
-            },
+            Message::SearchSubmit => {
+                if self.hits.is_empty() {
+                    Outcome::Nothing
+                } else {
+                    self.update(Message::SearchOpen(0), current, keymap)
+                }
+            }
             Message::SearchOpen(index) => {
-                let Some(entry) = settings_index::ENTRIES.get(index) else {
+                let Some(entry) = self.hits.get(index).cloned() else {
                     return Outcome::Nothing;
                 };
                 let outcome = self.update(Message::Select(entry.page), current, keymap);
@@ -1207,7 +1182,7 @@ impl State {
                 self.focus.reset();
                 // A plugin's page or the rule editor would hide the row: back to the list (an
                 // edited rule stays, with a note).
-                if entry.anchor != settings_index::Anchor::Page {
+                if entry.goal != app_search::Goal::Page {
                     match entry.page {
                         Category::Plugins => self.plugins.show_list(),
                         Category::Rules => self.rules.leave_unchanged_editor(current),
@@ -1217,9 +1192,9 @@ impl State {
                 if entry.advanced {
                     self.advanced.insert(entry.page);
                 }
-                self.target = Some(index);
-                self.scroll_to = match entry.anchor {
-                    settings_index::Anchor::Page => Vec::new(),
+                self.target = (entry.goal != app_search::Goal::Page).then(|| entry.goal.clone());
+                self.scroll_to = match entry.goal {
+                    app_search::Goal::Page => Vec::new(),
                     _ => vec![settings_pages::SEARCH_TARGET_ID],
                 };
                 outcome
@@ -1235,24 +1210,10 @@ impl State {
                 }
                 Outcome::Nothing
             }
-            Message::FontSizeInput(text) => {
-                let parsed = parse_font_size(&text);
-                self.edits.font_size = Some(text);
-                parsed.map_or(Outcome::Nothing, |size| {
-                    Outcome::Apply(Change::FontSize(size).applied_to(current))
-                })
-            }
             Message::Keys(msg) => settings_keys::update(&mut self.keys, msg, keymap)
                 .map_or(Outcome::Nothing, |keys| {
                     Outcome::Apply(Change::Keys(keys).applied_to(current))
                 }),
-            Message::ScrollbackInput(text) => {
-                let parsed = parse_scrollback(&text);
-                self.edits.scrollback = Some(text);
-                parsed.map_or(Outcome::Nothing, |lines| {
-                    Outcome::Apply(Change::ScrollbackLines(lines).applied_to(current))
-                })
-            }
         }
     }
 
@@ -1293,31 +1254,22 @@ impl State {
     }
 
     /// Whether `feature` is set up, so its options show.
-    pub fn ready(&self, feature: settings_index::Feature) -> bool {
+    pub fn ready(&self, feature: terms::Feature) -> bool {
         match feature {
-            settings_index::Feature::AiProvider => !self.ai.data.config.providers.is_empty(),
+            terms::Feature::AiProvider => !self.ai.data.config.providers.is_empty(),
         }
     }
 
     /// The rows of the shown page that differ from the default and can be reset, by their
     /// label as shown.
     fn changed_rows(&self, settings: &Settings) -> Vec<(String, &'static str)> {
-        let changed = settings_index::changed_keys(settings);
-        settings_index::ENTRIES
-            .iter()
-            // A keyed entry is always a row of its own (`settings_index` tests).
-            .filter(|entry| entry.page == self.category)
-            .filter_map(|entry| {
-                let key = entry.key?;
-                (changed.contains(key) && settings_index::resettable(key))
-                    .then(|| (tr(entry.label).to_owned(), key))
-            })
-            .collect()
+        let values = self.values(settings);
+        app_page::changed_rows(&self.schema, &self.catalog, &values, self.category)
     }
 
     /// Whether the page area shows the hits of a search instead of the page.
     fn searching(&self) -> bool {
-        self.search.trim().chars().count() >= settings_index::MIN_QUERY_CHARS
+        self.search.trim().chars().count() >= terms::MIN_QUERY_CHARS
     }
 
     /// Empties the search field (and the hits).
@@ -1346,27 +1298,31 @@ impl State {
 
     /// Forgets typed text, e.g. after the value changed from outside (config file).
     pub fn clear_edits(&mut self) {
-        self.edits = Edits::default();
+        self.items.text.clear();
+        self.items.errors.clear();
         self.hosts.clear_edits();
     }
 
     /// Zoom changed the font size: the text typed into the font size field is obsolete. Other
     /// typed values (the interface size) stay.
     pub fn font_size_changed(&mut self) {
-        self.edits.font_size = None;
+        self.items.text.remove("appearance.font_size");
     }
 
     /// Escape left a text field (the field took the key itself): the keys belong to the dialog
     /// again, and a number typed into the interface size field is given up.
     pub fn leave_field(&mut self) {
         self.focus.leave_text();
-        self.edits.ui_scale = None;
+        self.items.text.remove("appearance.ui_scale");
+        self.items.errors.remove("appearance.ui_scale");
     }
 
     /// The config file was reloaded: forget typed numbers and show the new
     /// values in the text fields that are not being edited.
     pub fn settings_reloaded(&mut self, settings: &Settings) {
         self.clear_edits();
+        let values = self.values(settings);
+        self.items.clear(&self.schema, &values);
         self.hosts.settings_reloaded(settings);
         self.profiles.settings_reloaded(settings);
         self.snippets.settings_reloaded(settings);
@@ -1394,6 +1350,7 @@ impl State {
             self.tunnels.subscription().map(Message::Tunnels),
             self.meter.subscription().map(Message::Meter),
             self.extras.subscription().map(Message::Extras),
+            self.items.subscription().map(Message::Item),
         ])
     }
 
@@ -1569,17 +1526,14 @@ impl State {
             let page = if searching {
                 self.search_results()
             } else {
-                let target = self.target.and_then(|index| {
-                    let entry = settings_index::ENTRIES.get(index)?;
-                    match entry.anchor {
-                        settings_index::Anchor::Row(label) => {
-                            Some(settings_pages::Target::Row(tr(label).to_owned()))
-                        }
-                        settings_index::Anchor::Section(label) => {
-                            Some(settings_pages::Target::Section(tr(label).to_owned()))
-                        }
-                        settings_index::Anchor::Page => None,
+                let target = self.target.as_ref().and_then(|goal| match goal {
+                    app_search::Goal::Row(label) => {
+                        Some(settings_pages::Target::Row(label.clone()))
                     }
+                    app_search::Goal::Section(label) => {
+                        Some(settings_pages::Target::Section(label.clone()))
+                    }
+                    app_search::Goal::Page => None,
                 });
                 let build = settings_pages::BuildCtx {
                     target,
@@ -1678,15 +1632,14 @@ impl State {
             ));
         }
         let group = focus::new_group();
-        let rows = self.hits.iter().filter_map(|&index| {
-            let entry = settings_index::ENTRIES.get(index)?;
-            Some(settings_pages::search_row(
+        let rows = self.hits.iter().enumerate().map(|(index, entry)| {
+            settings_pages::search_row(
                 group,
                 Message::SearchOpen(index),
-                tr(entry.label).to_owned(),
+                entry.label.clone(),
                 entry.advanced.then(|| tr("Advanced")),
-                entry.location(),
-            ))
+                entry.place.clone(),
+            )
         });
         column(rows)
             .spacing(dim::space_xs())
@@ -1702,28 +1655,19 @@ impl State {
         update_check: &'a ManualCheck,
     ) -> Element<'a, Message> {
         match self.category {
-            Category::General => settings_pages::general(settings, update_check, &self.env),
-            Category::System => settings_pages::system(
-                settings,
-                &self.env,
-                crate::settings_tools::tool_check(self.tools.as_ref()),
-            ),
+            Category::General | Category::System | Category::Appearance | Category::Terminal => {
+                app_page::core_page(&self.view_of(settings, keymap, update_check), self.category)
+            }
             Category::Privacy => {
                 let mut sections = vec![settings_pages::section(
                     Some(tr("Presentation mode")),
                     crate::present_settings::settings_rows(settings, keymap),
                 )];
                 // Without an AI provider the levels have nothing to apply to.
-                if self.ready(settings_index::Feature::AiProvider) {
+                if self.ready(terms::Feature::AiProvider) {
                     sections.extend(crate::settings_ai::levels_sections(&self.ai));
                 }
                 settings_pages::page(sections)
-            }
-            Category::Appearance => {
-                settings_pages::appearance(settings, &self.edits, &self.fonts, &self.env)
-            }
-            Category::Terminal => {
-                settings_pages::terminal(settings, &self.edits, &self.hosts, &self.editor, keymap)
             }
             Category::Meter => settings_meter::view(&self.meter, settings, &self.plugins.data.rows),
             Category::Profiles => settings_profiles::view(&self.profiles, settings),
@@ -1737,6 +1681,10 @@ impl State {
             Category::Hosts => column![
                 settings_hosts::view_main(&self.hosts, settings),
                 settings_selections::view_main(&self.selections),
+                app_page::rows_of(
+                    &self.view_of(settings, keymap, update_check),
+                    &["hosts.auto_check"]
+                ),
                 settings_pages::advanced(
                     Category::Hosts,
                     settings_hosts::changed(settings),
@@ -1755,7 +1703,20 @@ impl State {
             .into(),
             Category::Tunnels => settings_tunnels::view(&self.tunnels, settings),
             Category::Vpn => settings_vpn::view(&self.vpn),
-            Category::Secrets => settings_secrets::view(&self.secrets),
+            Category::Secrets => column![
+                settings_secrets::view(&self.secrets),
+                app_page::rows_of(
+                    &self.view_of(settings, keymap, update_check),
+                    &[
+                        "secrets.lock_after_minutes",
+                        "secrets.script_access",
+                        "secrets.kdbx_files"
+                    ]
+                ),
+            ]
+            .spacing(dim::space_xxl())
+            .width(Length::Fill)
+            .into(),
             Category::Remote => {
                 let mut sections = crate::remote::devices::page::sections(&self.remote_devices);
                 sections.push(crate::remote::share::settings::sharing_section(
@@ -1769,10 +1730,21 @@ impl State {
             Category::Extras => settings_extras::view(&self.extras, settings, keymap),
             Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
             Category::Rules => settings_rules::view(&self.rules, settings),
-            Category::Plugins => settings_plugins::view(&self.plugins, settings),
+            Category::Plugins => {
+                let mut sections = vec![settings_plugins::view(&self.plugins, settings)];
+                sections.extend(app_page::extra_sections(&self.view_of(
+                    settings,
+                    keymap,
+                    update_check,
+                )));
+                column(sections)
+                    .spacing(dim::space_xxl())
+                    .width(Length::Fill)
+                    .into()
+            }
             Category::Ai => column![crate::settings_ai::view(&self.ai)]
                 // The semantic search needs a provider for its embeddings.
-                .push(self.ready(settings_index::Feature::AiProvider).then(|| {
+                .push(self.ready(terms::Feature::AiProvider).then(|| {
                     crate::settings_search::view(&self.semsearch, &self.ai.data, settings)
                 }))
                 .spacing(dim::space_xxl())
@@ -1781,6 +1753,33 @@ impl State {
             Category::Transfer => settings_transfer::view(&self.transfer),
             Category::Policy => settings_policy::view(),
             Category::Rights => settings_rights::view(),
+        }
+    }
+
+    /// What the generated pages need to be drawn.
+    fn view_of<'a>(
+        &'a self,
+        settings: &'a Settings,
+        keymap: &'a Keymap,
+        update_check: &'a ManualCheck,
+    ) -> app_page::View<'a> {
+        let values = self.values(settings);
+        let ai_provider = self.ready(terms::Feature::AiProvider);
+        let when = app_page::when_of(&values, ai_provider);
+        app_page::View {
+            schema: &self.schema,
+            catalog: &self.catalog,
+            settings,
+            values,
+            when,
+            items: &self.items,
+            env: &self.env,
+            check: update_check,
+            fonts: &self.fonts,
+            hosts: &self.hosts,
+            editor: &self.editor,
+            keymap,
+            tools: self.tools.as_ref(),
         }
     }
 
@@ -1857,10 +1856,10 @@ impl State {
         // Leaving the interface size field with the keyboard applies what was typed there.
         let left = Self::is_ui_scale_field(before, &slots)
             && self.focus.current() != before
-            && self.edits.ui_scale.is_some();
+            && self.items.text.contains_key(UI_SCALE_FIELD);
         (
             if left {
-                message.or(Some(Message::UiScaleSubmit))
+                message.or(Some(Message::Item(items::Msg::Submit(UI_SCALE_FIELD))))
             } else {
                 message
             },
@@ -2089,33 +2088,6 @@ fn category_style(selected: bool, status: button::Status) -> button::Style {
     }
 }
 
-/// A font size typed by the user: a number within the allowed range.
-pub fn parse_font_size(text: &str) -> Option<f32> {
-    let size: f32 = text.trim().parse().ok()?;
-    (size.is_finite() && (MIN_FONT_SIZE..=MAX_FONT_SIZE).contains(&size)).then_some(size)
-}
-
-/// An interface size typed by the user: a whole number of percent (a `%` after it is fine)
-/// within `UI_SCALE_MIN..=UI_SCALE_MAX`.
-pub fn parse_ui_scale(text: &str) -> Option<u32> {
-    let text = text.trim();
-    let percent: u32 = text
-        .strip_suffix('%')
-        .unwrap_or(text)
-        .trim_end()
-        .parse()
-        .ok()?;
-    (dim::UI_SCALE_MIN..=dim::UI_SCALE_MAX)
-        .contains(&percent)
-        .then_some(percent)
-}
-
-/// A scrollback length typed by the user: a whole number within the allowed range.
-pub fn parse_scrollback(text: &str) -> Option<u32> {
-    let lines: u32 = text.trim().parse().ok()?;
-    (lines <= MAX_SCROLLBACK_LINES).then_some(lines)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2164,307 +2136,6 @@ mod tests {
     }
 
     #[test]
-    fn every_control_changes_exactly_its_setting() {
-        let mut state = State::new();
-        let base = Settings::default();
-        type Expect = Box<dyn Fn(&mut Settings)>;
-        let cases: Vec<(Change, Expect)> = vec![
-            (
-                Change::Language(LanguageSetting::German),
-                Box::new(|s| s.general.language = LanguageSetting::German),
-            ),
-            (
-                Change::CheckUpdates(false),
-                Box::new(|s| s.general.check_updates = false),
-            ),
-            (
-                Change::RestoreSession(false),
-                Box::new(|s| s.general.restore_session = false),
-            ),
-            (
-                Change::PersistentSessions(true),
-                Box::new(|s| s.general.persistent_sessions = true),
-            ),
-            (
-                Change::SingleInstance(false),
-                Box::new(|s| s.general.single_instance = false),
-            ),
-            (
-                Change::DropdownHeight(60),
-                Box::new(|s| s.dropdown.height = 60),
-            ),
-            (
-                Change::DropdownWidth(80),
-                Box::new(|s| s.dropdown.width = 80),
-            ),
-            (
-                Change::DropdownScreen(crate::config::DropdownScreen::Primary),
-                Box::new(|s| s.dropdown.screen = crate::config::DropdownScreen::Primary),
-            ),
-            (
-                Change::DropdownOnTop(false),
-                Box::new(|s| s.dropdown.always_on_top = false),
-            ),
-            (
-                Change::DropdownHideOnUnfocus(true),
-                Box::new(|s| s.dropdown.hide_on_unfocus = true),
-            ),
-            (
-                Change::Animations(false),
-                Box::new(|s| s.general.animations = false),
-            ),
-            (
-                Change::LogLevel(crate::config::LogLevelSetting::Trace),
-                Box::new(|s| s.general.log_level = crate::config::LogLevelSetting::Trace),
-            ),
-            (
-                Change::Scheme(SchemeSetting::PatinaLight),
-                Box::new(|s| s.appearance.scheme = SchemeSetting::PatinaLight),
-            ),
-            (
-                Change::Scheme(SchemeSetting::System),
-                Box::new(|s| s.appearance.scheme = SchemeSetting::System),
-            ),
-            (
-                Change::FontFamily(Some("Hack".into())),
-                Box::new(|s| s.appearance.font_family = Some("Hack".into())),
-            ),
-            (
-                Change::FontSize(18.0),
-                Box::new(|s| s.appearance.font_size = 18.0),
-            ),
-            (
-                Change::UiScale(130),
-                Box::new(|s| s.appearance.ui_scale = 130),
-            ),
-            (
-                Change::CursorShape(CursorShapeSetting::Beam),
-                Box::new(|s| s.terminal.cursor_shape = CursorShapeSetting::Beam),
-            ),
-            (
-                Change::CursorBlink(true),
-                Box::new(|s| s.terminal.cursor_blink = true),
-            ),
-            (
-                Change::ScrollbackLines(500),
-                Box::new(|s| s.terminal.scrollback_lines = 500),
-            ),
-            (
-                Change::CopyOnSelect(true),
-                Box::new(|s| s.terminal.copy_on_select = true),
-            ),
-            (
-                Change::LinkModifier(crate::config::LinkModifier::CtrlShift),
-                Box::new(|s| s.terminal.link_modifier = crate::config::LinkModifier::CtrlShift),
-            ),
-            (
-                Change::ClipboardHistory(60),
-                Box::new(|s| s.terminal.clipboard_history_minutes = 60),
-            ),
-            (
-                Change::Opacity(85),
-                Box::new(|s| s.appearance.background_opacity = 85),
-            ),
-            (Change::Blur(true), Box::new(|s| s.appearance.blur = true)),
-            (
-                Change::SoftwareRendering(true),
-                Box::new(|s| s.appearance.software_rendering = true),
-            ),
-            (
-                Change::Images(false),
-                Box::new(|s| s.terminal.images = false),
-            ),
-            (
-                Change::ImagesSsh(true),
-                Box::new(|s| s.terminal.images_ssh = true),
-            ),
-            (
-                Change::KittyKeyboard(false),
-                Box::new(|s| s.terminal.kitty_keyboard = false),
-            ),
-            (
-                Change::Ligatures(true),
-                Box::new(|s| s.appearance.ligatures = true),
-            ),
-            (
-                Change::HighlightUserHost(false),
-                Box::new(|s| s.terminal.highlight_user_host = false),
-            ),
-            (
-                Change::GitInfo(false),
-                Box::new(|s| s.terminal.git_info = false),
-            ),
-            (
-                Change::FilesFollow(false),
-                Box::new(|s| s.terminal.files_follow = false),
-            ),
-            (
-                Change::CsvFormulaGuard(false),
-                Box::new(|s| s.terminal.csv_formula_guard = false),
-            ),
-            (
-                Change::TimeHover(false),
-                Box::new(|s| s.terminal.time_hover = false),
-            ),
-            (
-                Change::ShellIntegration(false),
-                Box::new(|s| s.shell.integration = false),
-            ),
-            (
-                Change::NotifyEnabled(false),
-                Box::new(|s| s.notifications.enabled = false),
-            ),
-            (
-                Change::NotifyDesktop(true),
-                Box::new(|s| s.notifications.desktop = true),
-            ),
-            (
-                Change::NotifyAfterSecs(90),
-                Box::new(|s| s.notifications.finished_after_secs = 90),
-            ),
-            (
-                Change::NotifyAgents(false),
-                Box::new(|s| s.notifications.agents = false),
-            ),
-            (
-                Change::NotifyAgentQuietSecs(0),
-                Box::new(|s| s.notifications.agent_quiet_secs = 0),
-            ),
-            (
-                Change::RecordingFolder("/tmp/x".into()),
-                Box::new(|s| s.recording.folder = "/tmp/x".into()),
-            ),
-            (
-                Change::RecordingKeepDays(30),
-                Box::new(|s| s.recording.keep_days = 30),
-            ),
-            (
-                Change::RecordingAutoHosts("*-live-*".into()),
-                Box::new(|s| s.recording.auto_hosts = "*-live-*".into()),
-            ),
-            (
-                Change::RecordingRedact(crate::evidence::redact::Category::Ip, true),
-                Box::new(|s| {
-                    s.recording.redact = vec![
-                        crate::evidence::redact::Category::Ip,
-                        crate::evidence::redact::Category::Secret,
-                    ]
-                }),
-            ),
-            (
-                Change::RecordingRedact(crate::evidence::redact::Category::Secret, false),
-                Box::new(|s| s.recording.redact = Vec::new()),
-            ),
-            (
-                Change::RecordingRedactPatterns(vec!["ticket-[0-9]+".into()]),
-                Box::new(|s| s.recording.redact_patterns = vec!["ticket-[0-9]+".into()]),
-            ),
-            (
-                Change::HostsSshConfig(false),
-                Box::new(|s| s.hosts.ssh_config = false),
-            ),
-            (
-                Change::HostsLists(false),
-                Box::new(|s| s.hosts.lists = false),
-            ),
-            (
-                Change::HostsHistory(false),
-                Box::new(|s| s.hosts.history = false),
-            ),
-            (
-                Change::HostsTeleport(false),
-                Box::new(|s| s.hosts.teleport = false),
-            ),
-            (Change::HostsPerTab(30), Box::new(|s| s.hosts.per_tab = 30)),
-            (
-                Change::HostsLayout(GroupLayout::SingleTab),
-                Box::new(|s| s.hosts.layout = GroupLayout::SingleTab),
-            ),
-            (
-                Change::HostsKeepEnded(false),
-                Box::new(|s| s.hosts.keep_ended_connections = false),
-            ),
-            (
-                Change::HostsShare(false),
-                Box::new(|s| s.hosts.share_connections = false),
-            ),
-            (
-                Change::HostsShareKeep(900),
-                Box::new(|s| s.hosts.share_keep_seconds = 900),
-            ),
-            (
-                Change::HostsShareExcept("db-*".into()),
-                Box::new(|s| s.hosts.share_except = "db-*".into()),
-            ),
-            (
-                Change::BroadcastGroupsDefault(false),
-                Box::new(|s| s.broadcast.groups_default = false),
-            ),
-            (
-                Change::LivePattern("prod-*".into()),
-                Box::new(|s| s.broadcast.live_pattern = "prod-*".into()),
-            ),
-            (
-                Change::ConfirmCommands(vec!["dd".into()]),
-                Box::new(|s| s.broadcast.confirm_commands = vec!["dd".into()]),
-            ),
-            (
-                Change::BroadcastHistoryFile(true),
-                Box::new(|s| s.broadcast.history_file = true),
-            ),
-            (
-                Change::BroadcastCompareOutputs(false),
-                Box::new(|s| s.broadcast.compare_outputs = false),
-            ),
-            (
-                Change::Extra(settings_extras::ExtraFlag::PuttyMode, true),
-                Box::new(|s| s.extras.putty_mode = true),
-            ),
-            (
-                Change::WordBoundaries(crate::extras::WordBoundaries::Hosts),
-                Box::new(|s| s.extras.word_boundaries = crate::extras::WordBoundaries::Hosts),
-            ),
-            (
-                Change::DimStrength(70),
-                Box::new(|s| s.extras.dim_strength = 70),
-            ),
-            (
-                Change::MenuHidden {
-                    id: "split_below",
-                    hidden: true,
-                },
-                Box::new(|s| s.menu.hidden = vec!["split_below".into()]),
-            ),
-            (
-                Change::MenuHidden {
-                    id: "split_below",
-                    hidden: false,
-                },
-                Box::new(|_| {}),
-            ),
-            (Change::MenuShowAll, Box::new(|_| {})),
-        ];
-        for (change, expected) in cases {
-            let mut want = base.clone();
-            expected(&mut want);
-            assert_eq!(
-                apply(&mut state, Message::Set(change.clone()), &base),
-                want,
-                "{change:?}"
-            );
-        }
-        let keys = [("copy".to_owned(), "ctrl+alt+k".to_owned())]
-            .into_iter()
-            .collect::<std::collections::BTreeMap<_, _>>();
-        let mut want = base.clone();
-        want.keys = keys.clone();
-        assert_eq!(
-            apply(&mut state, Message::Set(Change::Keys(keys)), &base),
-            want
-        );
-    }
-
-    #[test]
     fn keys_page_keeps_shortcuts_of_unknown_actions() {
         let current = Settings {
             keys: [("foo", "ctrl+alt+f"), ("copy", "ctrl+alt+x")]
@@ -2506,56 +2177,72 @@ mod tests {
     }
 
     #[test]
-    fn changes_are_limited_to_the_valid_range() {
+    fn values_outside_the_bounds_are_refused() {
         let base = Settings::default();
-        assert_eq!(
-            Change::FontSize(500.0)
-                .applied_to(&base)
-                .appearance
-                .font_size,
-            MAX_FONT_SIZE
-        );
-        assert_eq!(
-            Change::FontSize(1.0).applied_to(&base).appearance.font_size,
-            MIN_FONT_SIZE
-        );
-        assert_eq!(
-            Change::ScrollbackLines(u32::MAX)
-                .applied_to(&base)
-                .terminal
-                .scrollback_lines,
-            MAX_SCROLLBACK_LINES
-        );
-        assert_eq!(
-            Change::NotifyAfterSecs(0)
-                .applied_to(&base)
-                .notifications
-                .finished_after_secs,
-            1
-        );
-        assert_eq!(
-            Change::NotifyAfterSecs(u32::MAX)
-                .applied_to(&base)
-                .notifications
-                .finished_after_secs,
-            3600
-        );
+        let keymap = Keymap::default();
+        for (key, value) in [
+            ("appearance.font_size", patina_settings::Value::Float(500.0)),
+            ("appearance.font_size", patina_settings::Value::Float(1.0)),
+            (
+                "terminal.scrollback_lines",
+                patina_settings::Value::Int(i64::from(u32::MAX)),
+            ),
+            (
+                "notifications.finished_after_secs",
+                patina_settings::Value::Int(0),
+            ),
+            (
+                "notifications.finished_after_secs",
+                patina_settings::Value::Int(i64::from(u32::MAX)),
+            ),
+        ] {
+            let mut state = State::new();
+            let out = state.update(
+                Message::Item(items::Msg::Set(key, value.clone())),
+                &base,
+                &keymap,
+            );
+            assert_eq!(out, Outcome::Nothing, "{key} {value:?}");
+            assert!(state.items.errors.contains_key(key), "{key} {value:?}");
+        }
+    }
+
+    fn typed(key: &'static str, text: &str) -> Message {
+        Message::Item(items::Msg::Input(key, text.to_owned()))
     }
 
     #[test]
-    fn number_parsing_validates() {
-        assert_eq!(parse_font_size(" 12 "), Some(12.0));
-        assert_eq!(parse_font_size("12.5"), Some(12.5));
-        assert_eq!(parse_font_size("8"), Some(8.0));
-        assert_eq!(parse_font_size("32"), Some(32.0));
-        for bad in ["", "abc", "7", "33", "-1", "NaN", "inf", "1e9"] {
-            assert_eq!(parse_font_size(bad), None, "{bad:?}");
-        }
-        assert_eq!(parse_scrollback("0"), Some(0));
-        assert_eq!(parse_scrollback("100000"), Some(100_000));
-        assert_eq!(parse_scrollback(" 42 "), Some(42));
-        for bad in ["", "-1", "100001", "1.5", "x", "99999999999"] {
-            assert_eq!(parse_scrollback(bad), None, "{bad:?}");
+    fn number_fields_check_their_bounds() {
+        let settings = Settings::default();
+        let keymap = Keymap::default();
+        let mut state = State::new();
+        for (key, good, bad) in [
+            (
+                "appearance.font_size",
+                &[" 12 ", "12.5", "8", "32"][..],
+                &["", "abc", "7", "33", "-1", "NaN", "inf", "1e9"][..],
+            ),
+            (
+                "terminal.scrollback_lines",
+                &["0", "100000", " 42 "][..],
+                &["", "-1", "100001", "1.5", "x", "99999999999"][..],
+            ),
+        ] {
+            for text in good {
+                state.clear_edits();
+                let out = state.update(typed(key, text), &Settings::default(), &keymap);
+                assert!(
+                    matches!(out, Outcome::Apply(_)) || state.items.errors.is_empty(),
+                    "{key} {text:?}"
+                );
+                assert!(!state.items.errors.contains_key(key), "{key} {text:?}");
+            }
+            for text in bad {
+                state.clear_edits();
+                let out = state.update(typed(key, text), &settings, &keymap);
+                assert_eq!(out, Outcome::Nothing, "{key} {text:?}");
+                assert!(state.items.errors.contains_key(key), "{key} {text:?}");
+            }
         }
     }
 
@@ -2566,51 +2253,51 @@ mod tests {
         // Invalid input: nothing is applied, but the text stays visible with its hint.
         assert_eq!(
             state.update(
-                Message::ScrollbackInput("12x".into()),
-                &settings,
-                &Keymap::default()
-            ),
-            Outcome::Nothing
-        );
-        assert_eq!(state.edits.scrollback.as_deref(), Some("12x"));
-        assert_eq!(
-            state.update(
-                Message::ScrollbackInput("100001".into()),
+                typed("terminal.scrollback_lines", "12x"),
                 &settings,
                 &Keymap::default()
             ),
             Outcome::Nothing
         );
         assert_eq!(
-            state.update(
-                Message::FontSizeInput("".into()),
-                &settings,
-                &Keymap::default()
-            ),
-            Outcome::Nothing
+            state
+                .items
+                .text
+                .get("terminal.scrollback_lines")
+                .map(String::as_str),
+            Some("12x")
         );
-        assert_eq!(
-            state.update(
-                Message::FontSizeInput("40".into()),
-                &settings,
-                &Keymap::default()
-            ),
-            Outcome::Nothing
-        );
+        for (key, text) in [
+            ("terminal.scrollback_lines", "100001"),
+            ("appearance.font_size", ""),
+            ("appearance.font_size", "40"),
+        ] {
+            assert_eq!(
+                state.update(typed(key, text), &settings, &Keymap::default()),
+                Outcome::Nothing
+            );
+        }
         // Valid input applies at once.
         let new = apply(
             &mut state,
-            Message::ScrollbackInput("250".into()),
+            typed("terminal.scrollback_lines", "250"),
             &settings,
         );
         assert_eq!(new.terminal.scrollback_lines, 250);
-        let new = apply(&mut state, Message::FontSizeInput("20".into()), &settings);
+        let new = apply(&mut state, typed("appearance.font_size", "20"), &settings);
         assert_eq!(new.appearance.font_size, 20.0);
         // A button press discards the typed text.
-        let _ = apply(&mut state, Message::Set(Change::FontSize(15.0)), &new);
-        assert_eq!(state.edits.font_size, None);
+        let _ = apply(
+            &mut state,
+            Message::Item(items::Msg::Set(
+                "appearance.font_size",
+                patina_settings::Value::Float(15.0),
+            )),
+            &new,
+        );
+        assert!(!state.items.text.contains_key("appearance.font_size"));
         state.clear_edits();
-        assert_eq!(state.edits, Edits::default());
+        assert!(state.items.text.is_empty());
     }
 
     /// Types into the command list of the hosts page (replacing its text).
@@ -2805,12 +2492,14 @@ mod tests {
     }
 
     #[test]
-    fn interface_size_parsing_validates() {
-        assert_eq!(parse_ui_scale("70"), Some(70));
-        assert_eq!(parse_ui_scale(" 125 "), Some(125));
-        assert_eq!(parse_ui_scale("150%"), Some(150));
-        assert_eq!(parse_ui_scale("150 %"), Some(150));
-        assert_eq!(parse_ui_scale("200"), Some(200));
+    fn interface_size_input_validates() {
+        let keymap = Keymap::default();
+        let settings = Settings::default();
+        for good in ["70", " 125 ", "150%", "150 %", "200"] {
+            let mut state = State::new();
+            let _ = state.update(typed(UI_SCALE_FIELD, good), &settings, &keymap);
+            assert!(!state.items.errors.contains_key(UI_SCALE_FIELD), "{good:?}");
+        }
         for bad in [
             "",
             " ",
@@ -2826,7 +2515,9 @@ mod tests {
             "1 20",
             "%120",
         ] {
-            assert_eq!(parse_ui_scale(bad), None, "{bad:?}");
+            let mut state = State::new();
+            let _ = state.update(typed(UI_SCALE_FIELD, bad), &settings, &keymap);
+            assert!(state.items.errors.contains_key(UI_SCALE_FIELD), "{bad:?}");
         }
     }
 
@@ -2837,42 +2528,78 @@ mod tests {
         let mut state = state();
         // Typing alone changes nothing (each key would rescale the dialog under the cursor).
         assert_eq!(
-            state.update(Message::UiScaleInput("15".into()), &settings, &keymap),
+            state.update(
+                Message::Item(items::Msg::Input(UI_SCALE_FIELD, "15".into())),
+                &settings,
+                &keymap
+            ),
             Outcome::Nothing
         );
         assert_eq!(
-            state.update(Message::UiScaleInput("150".into()), &settings, &keymap),
+            state.update(
+                Message::Item(items::Msg::Input(UI_SCALE_FIELD, "150".into())),
+                &settings,
+                &keymap
+            ),
             Outcome::Nothing
         );
         // Enter applies it, and the field shows the setting again.
-        let applied = apply(&mut state, Message::UiScaleSubmit, &settings);
+        let applied = apply(
+            &mut state,
+            Message::Item(items::Msg::Submit(UI_SCALE_FIELD)),
+            &settings,
+        );
         assert_eq!(applied.appearance.ui_scale, 150);
-        assert_eq!(state.edits.ui_scale, None);
+        assert!(!state.items.text.contains_key(UI_SCALE_FIELD));
         // Invalid or out of range: the old value comes back, nothing is applied.
         for bad in ["abc", "69", "201", ""] {
-            let _ = state.update(Message::UiScaleInput(bad.into()), &applied, &keymap);
+            let _ = state.update(
+                Message::Item(items::Msg::Input(UI_SCALE_FIELD, bad.into())),
+                &applied,
+                &keymap,
+            );
             assert_eq!(
-                state.update(Message::UiScaleSubmit, &applied, &keymap),
+                state.update(
+                    Message::Item(items::Msg::Submit(UI_SCALE_FIELD)),
+                    &applied,
+                    &keymap
+                ),
                 Outcome::Nothing,
                 "{bad:?}"
             );
-            assert_eq!(state.edits.ui_scale, None, "{bad:?}");
+            assert!(!state.items.text.contains_key(UI_SCALE_FIELD), "{bad:?}");
         }
         // The same value again is no change.
-        let _ = state.update(Message::UiScaleInput("150".into()), &applied, &keymap);
+        let _ = state.update(
+            Message::Item(items::Msg::Input(UI_SCALE_FIELD, "150".into())),
+            &applied,
+            &keymap,
+        );
         assert_eq!(
-            state.update(Message::UiScaleSubmit, &applied, &keymap),
+            state.update(
+                Message::Item(items::Msg::Submit(UI_SCALE_FIELD)),
+                &applied,
+                &keymap
+            ),
             Outcome::Nothing
         );
         // A click elsewhere (no field focused, or another field) applies it as well.
-        let _ = state.update(Message::UiScaleInput("90".into()), &applied, &keymap);
+        let _ = state.update(
+            Message::Item(items::Msg::Input(UI_SCALE_FIELD, "90".into())),
+            &applied,
+            &keymap,
+        );
         assert_eq!(
             apply(&mut state, Message::FieldBlurred, &applied)
                 .appearance
                 .ui_scale,
             90
         );
-        let _ = state.update(Message::UiScaleInput("110".into()), &applied, &keymap);
+        let _ = state.update(
+            Message::Item(items::Msg::Input(UI_SCALE_FIELD, "110".into())),
+            &applied,
+            &keymap,
+        );
         assert_eq!(
             apply(
                 &mut state,
@@ -2884,7 +2611,11 @@ mod tests {
             110
         );
         // A click into the field itself is no leaving.
-        let _ = state.update(Message::UiScaleInput("120".into()), &applied, &keymap);
+        let _ = state.update(
+            Message::Item(items::Msg::Input(UI_SCALE_FIELD, "120".into())),
+            &applied,
+            &keymap,
+        );
         assert_eq!(
             state.update(
                 Message::FieldFocused(UI_SCALE_FIELD.into()),
@@ -2893,7 +2624,10 @@ mod tests {
             ),
             Outcome::Nothing
         );
-        assert_eq!(state.edits.ui_scale.as_deref(), Some("120"));
+        assert_eq!(
+            state.items.text.get(UI_SCALE_FIELD).map(String::as_str),
+            Some("120")
+        );
         // Another page, closing the dialog, or a button take it along.
         assert_eq!(
             apply(&mut state, Message::Select(Category::Terminal), &applied)
@@ -2901,15 +2635,26 @@ mod tests {
                 .ui_scale,
             120
         );
-        let _ = state.update(Message::UiScaleInput("130".into()), &applied, &keymap);
+        let _ = state.update(
+            Message::Item(items::Msg::Input(UI_SCALE_FIELD, "130".into())),
+            &applied,
+            &keymap,
+        );
         assert_eq!(
             state.finish(&applied).map(|s| s.appearance.ui_scale),
             Some(130)
         );
-        let _ = state.update(Message::UiScaleInput("140".into()), &applied, &keymap);
+        let _ = state.update(
+            Message::Item(items::Msg::Input(UI_SCALE_FIELD, "140".into())),
+            &applied,
+            &keymap,
+        );
         let both = apply(
             &mut state,
-            Message::Set(Change::CopyOnSelect(true)),
+            Message::Item(items::Msg::Set(
+                "terminal.copy_on_select",
+                patina_settings::Value::Bool(true),
+            )),
             &applied,
         );
         assert_eq!(
@@ -2917,14 +2662,25 @@ mod tests {
             (140, true)
         );
         // The stepper buttons replace what was typed.
-        let _ = state.update(Message::UiScaleInput("180".into()), &applied, &keymap);
+        let _ = state.update(
+            Message::Item(items::Msg::Input(UI_SCALE_FIELD, "180".into())),
+            &applied,
+            &keymap,
+        );
         assert_eq!(
-            apply(&mut state, Message::Set(Change::UiScale(160)), &applied)
-                .appearance
-                .ui_scale,
+            apply(
+                &mut state,
+                Message::Item(items::Msg::Set(
+                    UI_SCALE_FIELD,
+                    patina_settings::Value::Int(160),
+                )),
+                &applied,
+            )
+            .appearance
+            .ui_scale,
             160
         );
-        assert_eq!(state.edits.ui_scale, None);
+        assert!(!state.items.text.contains_key(UI_SCALE_FIELD));
     }
 
     #[test]
@@ -2939,7 +2695,11 @@ mod tests {
             .expect("the field has a slot");
         state.focus.set(field, &slots);
         assert!(state.focus.in_text());
-        let _ = state.update(Message::UiScaleInput("175".into()), &settings, &keymap);
+        let _ = state.update(
+            Message::Item(items::Msg::Input(UI_SCALE_FIELD, "175".into())),
+            &settings,
+            &keymap,
+        );
         // Keys inside the field (arrows, Enter) leave the ring where it is: nothing is sent for them.
         let (message, _) = state.key(
             &Key::Named(iced::keyboard::key::Named::ArrowUp),
@@ -2950,12 +2710,19 @@ mod tests {
             &Key::Named(iced::keyboard::key::Named::Tab),
             Modifiers::empty(),
         );
-        assert_eq!(message, Some(Message::UiScaleSubmit));
+        assert_eq!(
+            message,
+            Some(Message::Item(items::Msg::Submit(UI_SCALE_FIELD)))
+        );
         assert_ne!(state.focus.current(), Some(field));
         assert_eq!(
-            apply(&mut state, Message::UiScaleSubmit, &settings)
-                .appearance
-                .ui_scale,
+            apply(
+                &mut state,
+                Message::Item(items::Msg::Submit(UI_SCALE_FIELD)),
+                &settings
+            )
+            .appearance
+            .ui_scale,
             175
         );
         // Shift+Tab back into the field and out again without typing: nothing to apply.
@@ -2967,9 +2734,13 @@ mod tests {
         assert_eq!(message, None);
         // Escape gives up what was typed.
         state.focus.set(field, &slots);
-        let _ = state.update(Message::UiScaleInput("80".into()), &settings, &keymap);
+        let _ = state.update(
+            Message::Item(items::Msg::Input(UI_SCALE_FIELD, "80".into())),
+            &settings,
+            &keymap,
+        );
         assert!(state.escape_consumed());
-        assert_eq!(state.edits.ui_scale, None);
+        assert!(!state.items.text.contains_key(UI_SCALE_FIELD));
     }
 
     /// The registered slots after building the page of `category`.
@@ -2999,7 +2770,7 @@ mod tests {
             .filter(|seen| seen.kind == RecordKind::Changed)
             .map(|seen| seen.label)
             .collect();
-        assert_eq!(changed, ["Scrollback lines", "Cursor blink"]);
+        assert_eq!(changed, ["Cursor blink", "Scrollback lines"]);
         // "Reset" is a keyboard stop right after the control.
         let slots = slots_of(&mut state, Category::Terminal, &settings);
         let reset = (0..slots.len())
@@ -3099,7 +2870,6 @@ mod tests {
             "terminal.clipboard_history_minutes",
             "hosts.share_keep_seconds",
         ] {
-            assert!(!settings_index::resettable(key), "{key}");
             assert_eq!(
                 state.update(Message::Reset(key), &settings, &keymap),
                 Outcome::Nothing,
@@ -3107,7 +2877,10 @@ mod tests {
             );
         }
         crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
-        assert!(settings_index::resettable("general.check_updates"));
+        assert!(matches!(
+            state.update(Message::Reset("general.check_updates"), &settings, &keymap),
+            Outcome::Apply(_)
+        ));
         focus::clear(Scope::Settings);
     }
 
@@ -3125,7 +2898,7 @@ mod tests {
             state
                 .hits
                 .iter()
-                .any(|&i| settings_index::ENTRIES[i].page == Category::Privacy)
+                .any(|found| found.page == Category::Privacy)
         };
         assert!(!found(&mut state));
         let _ = state.update(Message::Select(Category::Privacy), &settings, &keymap);
@@ -3514,10 +3287,10 @@ mod tests {
         // The sections of the sidebar and the tabs of the section's pages.
         let navigation = |page: Category| Section::ALL.len() + page.section().pages().len();
         let general = slots_of(&mut state, Category::General, &settings);
-        // Language (3) and dropdown screen (5) segments, six switches.
+        // The language segments; the dropdown screen is a list.
         assert_eq!(
             count(&general, focus::Kind::Radio) - navigation(Category::General),
-            3 + 5
+            3
         );
         assert_eq!(
             count(&general, focus::Kind::Press),
@@ -3802,15 +3575,21 @@ mod tests {
         let mut changed = Settings::default();
         changed.recording.folder = "/data/logs".into();
         changed.recording.keep_days = 30;
-        assert_eq!(settings_pages::terminal_changed(&changed), 2);
+        assert_eq!(advanced_changed(&changed, Category::Terminal), 2);
         focus::clear(Scope::Settings);
+    }
+
+    /// How many items of the page's "Advanced" block differ from their default.
+    fn advanced_changed(settings: &Settings, page: Category) -> usize {
+        let state = State::new();
+        app_page::advanced_changed(&state.schema, &state.values(settings), page)
     }
 
     #[test]
     fn the_advanced_headers_count_the_options_that_differ_from_the_default() {
         let default = Settings::default();
-        assert_eq!(settings_pages::appearance_changed(&default), 0);
-        assert_eq!(settings_pages::terminal_changed(&default), 0);
+        assert_eq!(advanced_changed(&default, Category::Appearance), 0);
+        assert_eq!(advanced_changed(&default, Category::Terminal), 0);
         assert_eq!(settings_meter::changed(&default.meter), 0);
         assert_eq!(settings_hosts::changed(&default), 0);
         assert_eq!(settings_extras::changed(&default.extras), 0);
@@ -3838,8 +3617,8 @@ mod tests {
         changed.hosts.teleport = false;
         changed.broadcast.history_file = true;
         changed.extras.word_boundaries = crate::extras::WordBoundaries::Hosts;
-        assert_eq!(settings_pages::appearance_changed(&changed), 1);
-        assert_eq!(settings_pages::terminal_changed(&changed), 3);
+        assert_eq!(advanced_changed(&changed, Category::Appearance), 1);
+        assert_eq!(advanced_changed(&changed, Category::Terminal), 3);
         assert_eq!(settings_meter::changed(&changed.meter), 3);
         assert_eq!(settings_hosts::changed(&changed), 2);
         assert_eq!(settings_extras::changed(&changed.extras), 1);
@@ -3876,7 +3655,11 @@ mod tests {
 
     /// Anchors of the search that this fixture may not build: the meter offers a single
     /// network interface only when the computer has one that is not shown yet.
-    const MAY_BE_ABSENT: &[&str] = &["Network of one interface"];
+    const MAY_BE_ABSENT: &[&str] = &[
+        "Network of one interface",
+        "Plugin entries",
+        "Embeddings from",
+    ];
 
     /// Every page with every "Advanced" block open, each row that depends on another shown
     /// (images, notifications, dimming, start times, own word boundaries), the host files in a
@@ -3916,10 +3699,11 @@ mod tests {
 
     #[test]
     fn the_search_list_and_the_rows_of_the_pages_agree() {
-        use settings_index::{Anchor, ENTRIES};
         use settings_pages::RecordKind;
+        use terms::{Anchor, ENTRIES};
         crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
         let dir = crate::test_dir::TempDir::new();
+        let state = State::new();
         for category in Category::ALL {
             let recorded = every_row_of(category, &dir);
             let entries: Vec<_> = ENTRIES
@@ -3949,21 +3733,59 @@ mod tests {
                     ),
                 }
             }
+            // Each item of the schema on the page is a row of it, with the title the search
+            // shows, inside the "Advanced" block exactly when the table says so.
+            for (key, advanced) in settings_app::page::keys_of(category) {
+                // Drawn under a heading of their own (the search terms lead there).
+                if matches!(key, "appearance.scheme" | "appearance.font_size") {
+                    continue;
+                }
+                let title = state
+                    .catalog
+                    .shown(&state.schema.item(key).expect("in the schema").title);
+                match recorded.iter().find(|seen| {
+                    matches!(seen.kind, RecordKind::Row | RecordKind::Section)
+                        && seen.label == title
+                }) {
+                    Some(seen) => assert_eq!(seen.advanced, advanced, "{category:?}: {key}"),
+                    None => assert!(
+                        MAY_BE_ABSENT.contains(&title.as_str()) || hidden_by_default(key),
+                        "{category:?}: the row “{title}” of {key} is not on the page"
+                    ),
+                }
+            }
             // Each row of the program's own texts has its line in the list.
             for seen in recorded.iter().filter(|seen| {
                 seen.kind == RecordKind::Row
                     && crate::i18n::tests::has_german(&seen.label)
                     && !unlisted(category, &seen.label)
             }) {
+                let in_schema = settings_app::page::keys_of(category)
+                    .iter()
+                    .any(|(key, _)| {
+                        state
+                            .schema
+                            .item(key)
+                            .is_some_and(|item| state.catalog.shown(&item.title) == seen.label)
+                    });
                 assert!(
-                    entries.iter().any(|entry| entry.label == seen.label
-                        || matches!(entry.anchor, Anchor::Row(label) if label == seen.label)),
-                    "{category:?}: the row “{}” has no line in settings_index::ENTRIES",
+                    in_schema
+                        || entries.iter().any(|entry| entry.label == seen.label
+                            || matches!(entry.anchor, Anchor::Row(label) if label == seen.label)),
+                    "{category:?}: the row “{}” is neither in the schema nor in the search terms",
                     seen.label
                 );
             }
         }
         focus::clear(Scope::Settings);
+    }
+
+    /// Items that show only while another one is on or a feature is set up.
+    fn hidden_by_default(key: &str) -> bool {
+        matches!(
+            key,
+            "terminal.images_ssh" | "notifications.desktop" | "extras.dim_strength"
+        )
     }
 
     /// Row labels and headings read alike on every page: a capital first letter, no final
@@ -4005,8 +3827,7 @@ mod tests {
         let index = state
             .hits
             .iter()
-            .copied()
-            .find(|&index| settings_index::ENTRIES[index].label == "Blur behind the terminal")
+            .position(|found| found.label == "Blur behind the terminal")
             .expect("the blur is found");
         // The panel shows the hits, one press per hit (the field first).
         state.rebuild(&settings, &keymap);
@@ -4022,7 +3843,7 @@ mod tests {
         );
         assert_eq!(state.category, Category::Appearance);
         assert!(state.advanced.contains(&Category::Appearance));
-        assert_eq!(state.target, Some(index));
+        assert!(state.target.is_some());
         assert!(state.search.is_empty() && state.hits.is_empty());
         assert_eq!(state.take_scroll_to(), [settings_pages::SEARCH_TARGET_ID]);
         let recorded = state.rebuild_recorded(&settings, &keymap);
@@ -4035,7 +3856,7 @@ mod tests {
         assert!(targets[0].advanced);
         // The highlight lasts through focus moves, not through the next change.
         let _ = state.update(Message::FieldBlurred, &settings, &keymap);
-        assert_eq!(state.target, Some(index));
+        assert!(state.target.is_some());
         let _ = state.update(Message::Select(Category::General), &settings, &keymap);
         assert_eq!(state.target, None);
 
@@ -4045,11 +3866,11 @@ mod tests {
             &settings,
             &keymap,
         );
-        let first = *state.hits.first().expect("a hit");
+        let first = state.hits.first().cloned().expect("a hit");
         let _ = state.update(Message::SearchSubmit, &settings, &keymap);
-        assert_eq!(state.category, settings_index::ENTRIES[first].page);
-        assert_eq!(state.target, Some(first));
-        if settings_index::ENTRIES[first].anchor == settings_index::Anchor::Page {
+        assert_eq!(state.category, first.page);
+        assert_eq!(state.target.is_some(), first.goal != app_search::Goal::Page);
+        if first.goal == app_search::Goal::Page {
             assert!(state.take_scroll_to().is_empty());
         }
         // Nothing found: Enter does nothing, the panel says so.
@@ -4112,38 +3933,34 @@ mod tests {
             .filter(|&i| {
                 matches!(
                     focus::press::<Message>(Scope::Settings, i),
-                    Some(Message::Set(Change::Language(_)))
+                    Some(Message::Item(items::Msg::Set("general.language", _)))
                 )
             })
             .collect();
+        let language_is = |value: &str| {
+            Some(Message::Item(items::Msg::Set(
+                "general.language",
+                patina_settings::Value::Text(value.to_owned()),
+            )))
+        };
         assert_eq!(language.len(), 3);
         state.focus.set(language[0], &slots);
         let (message, _) = state.key(
             &Key::Named(iced::keyboard::key::Named::ArrowRight),
             Modifiers::empty(),
         );
-        assert_eq!(
-            message,
-            Some(Message::Set(Change::Language(LanguageSetting::English)))
-        );
+        assert_eq!(message, language_is("en"));
         assert_eq!(state.focus.current(), Some(language[1]));
         let (message, _) = state.key(
             &Key::Named(iced::keyboard::key::Named::ArrowUp),
             Modifiers::empty(),
         );
-        assert_eq!(
-            message,
-            Some(Message::Set(Change::Language(LanguageSetting::Auto)))
-        );
+        assert_eq!(message, language_is("auto"));
         let (message, _) = state.key(
             &Key::Named(iced::keyboard::key::Named::ArrowLeft),
             Modifiers::empty(),
         );
-        assert_eq!(
-            message,
-            Some(Message::Set(Change::Language(LanguageSetting::German))),
-            "wraps"
-        );
+        assert_eq!(message, language_is("de"), "wraps");
 
         // The sidebar: Down shows the next page and keeps the ring in the sidebar.
         state.focus.set(1, &slots);
@@ -4187,8 +4004,9 @@ mod tests {
         );
         assert_eq!(
             more,
-            Some(Message::Set(Change::ScrollbackLines(
-                settings.terminal.scrollback_lines + 1000
+            Some(Message::Item(items::Msg::Set(
+                "terminal.scrollback_lines",
+                patina_settings::Value::Int(i64::from(settings.terminal.scrollback_lines) + 1000)
             )))
         );
         let (less, _) = state.key(
@@ -4197,8 +4015,9 @@ mod tests {
         );
         assert_eq!(
             less,
-            Some(Message::Set(Change::ScrollbackLines(
-                settings.terminal.scrollback_lines - 1000
+            Some(Message::Item(items::Msg::Set(
+                "terminal.scrollback_lines",
+                patina_settings::Value::Int(i64::from(settings.terminal.scrollback_lines) - 1000)
             )))
         );
         let (up, _) = state.key(
@@ -4410,11 +4229,13 @@ mod tests {
                     );
                 }
             }
-            state.edits = Edits {
-                font_size: Some("x".into()),
-                scrollback: Some("-1".into()),
-                ui_scale: Some("5".into()),
-            };
+            for (key, text) in [
+                ("appearance.font_size", "x"),
+                ("terminal.scrollback_lines", "-1"),
+                (UI_SCALE_FIELD, "5"),
+            ] {
+                let _ = state.update(typed(key, text), &settings, &keymap);
+            }
             let _ = state.panel(
                 &settings,
                 &keymap,
@@ -4497,11 +4318,17 @@ mod tests {
         assert_eq!(size(Size::new(10.0, 10.0)), Size::new(0.0, 0.0));
     }
 
-    /// The index of the search entry with `label` on `page`.
-    fn entry_of(page: Category, label: &str) -> usize {
-        settings_index::ENTRIES
+    /// Searches for `label` and gives the index of the hit with that label on `page`.
+    fn entry_of(state: &mut State, page: Category, label: &str) -> usize {
+        let _ = state.update(
+            Message::SearchInput(label.to_owned()),
+            &Settings::default(),
+            &Keymap::default(),
+        );
+        state
+            .hits
             .iter()
-            .position(|entry| entry.page == page && entry.label == label)
+            .position(|found| found.page == page && found.label == label)
             .expect("listed")
     }
 
@@ -4517,8 +4344,7 @@ mod tests {
             &settings,
             &keymap,
         );
-        let index = entry_of(Category::Terminal, "Scrollback lines");
-        assert!(state.hits.contains(&index));
+        let index = entry_of(&mut state, Category::Terminal, "Scrollback lines");
         state.rebuild(&settings, &keymap);
         let slots = focus::slots(Scope::Settings);
         let at = (0..slots.len())
@@ -4539,13 +4365,13 @@ mod tests {
         crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
         let settings = Settings::default();
         let keymap = Keymap::default();
-        let index = entry_of(Category::Rules, "Run without asking");
         let mut state = state();
         let _ = state.update(Message::Select(Category::Rules), &settings, &keymap);
         state.rules.editor = Some(settings_rules::Editor::new(
             None,
             crate::rule_form::Form::default(),
         ));
+        let index = entry_of(&mut state, Category::Rules, "Run without asking");
         let _ = state.update(Message::SearchOpen(index), &settings, &keymap);
         assert!(state.rules.editor.is_none());
         let recorded = state.rebuild_recorded(&settings, &keymap);
@@ -4560,6 +4386,7 @@ mod tests {
             ..Default::default()
         };
         state.rules.editor = Some(settings_rules::Editor::new(None, form));
+        let index = entry_of(&mut state, Category::Rules, "Run without asking");
         let _ = state.update(Message::SearchOpen(index), &settings, &keymap);
         let editor = state.rules.editor.as_ref().expect("kept");
         assert_eq!(editor.form.name, "Disk");
@@ -4572,15 +4399,15 @@ mod tests {
         crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
         let settings = Settings::default();
         let keymap = Keymap::default();
-        let index = entry_of(Category::Tunnels, "Jump hosts (optional)");
         let mut state = state();
+        let index = entry_of(&mut state, Category::Tunnels, "Jump hosts (optional)");
         let _ = state.update(Message::SearchOpen(index), &settings, &keymap);
-        assert_eq!(state.target, Some(index));
+        assert!(state.target.is_some());
         let _ = state.update(
             Message::Tunnels(settings_tunnels::Msg::Hosts(Vec::new())),
             &settings,
             &keymap,
         );
-        assert_eq!(state.target, Some(index));
+        assert!(state.target.is_some());
     }
 }

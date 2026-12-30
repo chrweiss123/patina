@@ -8,6 +8,13 @@ uses a small subset of TOML: `[tables]`, `[[arrays of tables]]` (for
 of strings (also over several lines, trailing comma allowed) and `#` comments.
 The values below are the defaults; comments marked "e.g." show an example.
 
+In 3.0 the plain settings (switches, numbers, choices, lists of the options below) are
+not in this file but in `settings.toml` beside it, which holds only the values that differ
+from the default and keeps keys it does not know. The settings window writes it; the keys
+and tables are the same as below. This file keeps the profiles, the shortcuts (`[keys]`),
+the window place and what is not a plain value. Patina does not read the plain values of a
+2.x `config.toml`.
+
 ```toml
 version = 1
 

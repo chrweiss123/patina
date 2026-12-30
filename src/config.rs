@@ -1215,9 +1215,33 @@ pub fn load_from(path: &Path) -> LoadReport {
     }
 }
 
-/// Re-reads the file. Values that are present but invalid keep their value from
-/// `current`, so a typo while editing does not reset a setting.
+/// Re-reads the settings: the config file (profiles, shortcuts and what is not a plain value)
+/// and `settings.toml` beside it (the plain values, see `settings_app`). Values that are present
+/// but invalid keep their value from `current`, so a typo while editing does not reset a
+/// setting.
 pub fn reload_from(path: &Path, current: &Settings) -> Reload {
+    use crate::settings_app::file;
+    let own = file::read(&file::path_beside(path));
+    let config = reload_config(path, current);
+    match (config, own) {
+        (Reload::Missing, None) => Reload::Missing,
+        (Reload::Unusable(notice), _) => Reload::Unusable(notice),
+        (Reload::Missing, Some(own)) => Reload::Loaded(file::overlay(
+            LoadReport {
+                settings: Settings::default(),
+                notices: Vec::new(),
+            },
+            current,
+            own,
+        )),
+        // No settings.toml (any more): the running plain values stay until the next save.
+        (Reload::Loaded(report), None) => Reload::Loaded(file::keep_current(report, current)),
+        (Reload::Loaded(report), Some(own)) => Reload::Loaded(file::overlay(report, current, own)),
+    }
+}
+
+/// The config file alone (see [`reload_from`]).
+fn reload_config(path: &Path, current: &Settings) -> Reload {
     let bytes = match read_capped(path) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Reload::Missing,
         Err(err) => {
@@ -1236,6 +1260,8 @@ pub fn reload_from(path: &Path, current: &Settings) -> Reload {
             tr("The config file is not valid UTF-8 text and was ignored.").to_owned(),
         );
     };
+    // The plain values live in settings.toml (`settings_app::file`), not here.
+    let text = crate::settings_app::file::without_plain(&text);
     let parsed = parse_onto(&text, current);
     if parsed.syntax_errors > 0 && parsed.recognized == 0 {
         return Reload::Unusable(
@@ -1250,6 +1276,18 @@ pub fn reload_from(path: &Path, current: &Settings) -> Reload {
 pub type Stamp = (SystemTime, u64);
 
 pub fn stamp_of(path: &Path) -> Option<Stamp> {
+    // The config file's state includes `settings.toml` beside it (see `settings_app::file`).
+    if path.file_name().is_some_and(|name| name == "config.toml") {
+        let own = single_stamp(&crate::settings_app::file::path_beside(path));
+        return match (single_stamp(path), own) {
+            (Some(a), Some(b)) => Some((a.0.max(b.0), a.1.wrapping_mul(1_000_003) ^ b.1)),
+            (a, b) => a.or(b),
+        };
+    }
+    single_stamp(path)
+}
+
+fn single_stamp(path: &Path) -> Option<Stamp> {
     let meta = fs::metadata(path).ok()?;
     // A folder (the colour scheme files) is stamped by what is in it.
     if meta.is_dir() {
@@ -3796,9 +3834,14 @@ pub(crate) fn entries(text: &str) -> Vec<(String, Value)> {
 /// `text` without the settings of [`DEVICE_KEYS`] (arrays over several lines included); every
 /// other line stays as it is. A foreign file may hold them, so the import strips them too.
 pub fn strip_device_keys(text: &str) -> String {
+    strip_keys(text, is_device_key)
+}
+
+/// `text` without the settings whose name (as in [`DEVICE_KEYS`]) `drop` says yes to.
+pub(crate) fn strip_keys(text: &str, drop: impl Fn(&str) -> bool) -> String {
     let mut out = String::with_capacity(text.len());
     walk(text, |setting, lines| {
-        if setting.is_some_and(|(name, _)| is_device_key(name)) {
+        if setting.is_some_and(|(name, _)| drop(name)) {
             return;
         }
         for line in lines {
@@ -4036,7 +4079,7 @@ const HEADER: [&str; 2] = [
 /// Saves the settings; first backs up a file that would lose content (see above), which
 /// includes comments of the user's own: the rewrite keeps only Patina's own.
 pub fn save(path: &Path, settings: &Settings, backups: &mut Backups) -> Result<Saved, SaveError> {
-    save_protected(
+    let saved = save_protected(
         path,
         crate::formats::Kind::Config,
         backups,
@@ -4046,8 +4089,16 @@ pub fn save(path: &Path, settings: &Settings, backups: &mut Backups) -> Result<S
             parsed.dropped > 0
                 || has_own_comments(text, &serialize(&parsed.report.settings), &HEADER)
         },
-        |file| file.write_all(serialize(settings).as_bytes()),
-    )
+        |file| file.write_all(config_text(settings).as_bytes()),
+    )?;
+    crate::settings_app::file::write(path, settings)?;
+    Ok(saved)
+}
+
+/// The text of the config file for `settings`: everything but the plain values, which go to
+/// `settings.toml` (see `settings_app::file`).
+fn config_text(settings: &Settings) -> String {
+    crate::settings_app::file::without_plain(&serialize(settings))
 }
 
 /// The protected save of every file Patina rewrites (see above): `loses` says whether a file's
@@ -4311,7 +4362,10 @@ fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
 /// Atomic write of the settings: see `write_atomic`. Does not look at what it replaces.
 #[cfg(test)]
 pub fn save_to(path: &Path, settings: &Settings) -> io::Result<()> {
-    write_atomic(path, |file| file.write_all(serialize(settings).as_bytes()))
+    write_atomic(path, |file| {
+        file.write_all(config_text(settings).as_bytes())
+    })?;
+    crate::settings_app::file::write(path, settings)
 }
 
 thread_local! {
@@ -6362,8 +6416,8 @@ mod tests {
         let report = load_from(&path);
         assert!(report.notices.is_empty());
         assert_eq!(report.settings, custom());
-        // No temp files are left behind.
-        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+        // No temp files are left behind: the config file and settings.toml.
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 2);
     }
 
     #[test]
@@ -6677,7 +6731,13 @@ mod tests {
         current
             .keys
             .insert("new-tab".to_owned(), "ctrl+t".to_owned());
-        fs::write(&path, "[appearance]\nfont_size = \"x\"\n[general]\ncheck_updates = 5\nrestore_session = false\n[keys]\nnew-tab = 3\n").unwrap();
+        // The plain values are read from settings.toml, the shortcuts from the config file.
+        fs::write(&path, "[keys]\nnew-tab = 3\n").unwrap();
+        fs::write(
+            path.with_file_name("settings.toml"),
+            "[appearance]\nfont_size = \"x\"\n[general]\ncheck_updates = 5\nrestore_session = false\n",
+        )
+        .unwrap();
         let Reload::Loaded(report) = reload_from(&path, &current) else {
             panic!("expected a loaded file")
         };
@@ -6694,7 +6754,11 @@ mod tests {
         assert_eq!(report.notices.len(), 3);
 
         // A missing key means the default (the user removed the line).
-        fs::write(&path, "[general]\nrestore_session = false\n").unwrap();
+        fs::write(
+            path.with_file_name("settings.toml"),
+            "[general]\nrestore_session = false\n",
+        )
+        .unwrap();
         let Reload::Loaded(report) = reload_from(&path, &current) else {
             panic!("expected a loaded file")
         };

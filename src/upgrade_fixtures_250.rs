@@ -21,7 +21,8 @@ fn the_checks_settings_of_2_5_load_cleanly_and_keep_every_value() {
     let (config_dir, _, _) = copied(&temp, VERSION);
     let path = config_dir.join("config.toml");
     let old = fs::read_to_string(&path).unwrap();
-    let report = config::load_from(&path);
+    // 3.0 reads no plain values of a 2.x config file (see upgrade_fixtures.rs).
+    let report = config::parse(&old);
     assert!(report.notices.is_empty(), "{:?}", report.notices);
     assert_eq!(needs_migration(Kind::Config, &old), None);
     // Every setting of the old file is written again with the same value; 2.6 adds keys.
@@ -50,7 +51,10 @@ fn the_checks_settings_of_2_5_load_cleanly_and_keep_every_value() {
     assert_eq!(saved.unwrap(), config::Saved::Written);
     assert!(!config::backup_path(&path).exists());
     assert_eq!(config::load_from(&path).settings, report.settings);
-    assert_eq!(fs::read_to_string(&path).unwrap(), written);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        crate::settings_app::file::without_plain(&written)
+    );
 }
 
 /// The host lists the checks opt in are read, opt the invented hosts in and are written back
@@ -60,7 +64,8 @@ fn the_host_lists_of_2_5_opt_hosts_in_and_are_written_back_unchanged() {
     use crate::checks::opted_in;
     let temp = TempDir::new();
     let (config_dir, _, _) = copied(&temp, VERSION);
-    let settings = config::load_from(&config_dir.join("config.toml")).settings;
+    let settings =
+        config::parse(&fs::read_to_string(config_dir.join("config.toml")).unwrap()).settings;
     let path = config_dir.join("hosts.toml");
     let old = fs::read(&path).unwrap();
     assert_eq!(lists::newer_notice_at(&path), None);
