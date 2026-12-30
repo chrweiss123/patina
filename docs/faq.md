@@ -24,10 +24,10 @@ Patina's host list, whose panes always keep `xterm-256color`. See
 
 ## Where are my settings, and how do I reset them?
 
-In `~/.config/patina/config.toml` (see [Configuration file](configuration.md)).
-Host lists, snippets, layouts, rules and tunnels have files of their own next
-to it. To start over with the defaults, close Patina and move `config.toml`
-somewhere else; the other files stay as they are. All folders are listed in
+The plain settings are in `~/.config/patina/settings.toml`, shortcuts and profiles in `config.toml`
+(see [Configuration file](configuration.md)). The host inventory, snippets, layouts, rules and
+tunnels have files of their own next to them. To start over with the defaults, close Patina and move
+`settings.toml` and `config.toml` somewhere else; the other files stay as they are. All folders are listed in
 [First steps](getting-started.md#where-your-files-are).
 
 ## How do I take my setup to another computer?
@@ -51,12 +51,12 @@ longer need them. See [Files and formats](formats.md#backups).
 
 ## Can I go back to an older version?
 
-Yes. Install the older package. The older Patina reads what it knows from the
-newer files, tells you once about what it does not know and keeps a `.bak`
-before it rewrites a file (plugin files are an exception). To get a file back
-exactly as the older version wrote it, copy its `.format-<N>.bak` over it while
-Patina is closed. See
-[Files and formats](formats.md#going-back-to-an-older-version).
+From 3.0 to 2.x: rename the folders back (see [Upgrading to 3.0](upgrading-to-3.md#going-back)),
+because 2.x does not read the files of 3.0. Between versions of 3.x: install the older package.
+The older Patina reads what it knows from the newer files, tells you once about what it does not
+know and keeps a `.bak` before it rewrites a file (plugin files are an exception). To get a file
+back exactly as the older version wrote it, copy its `.format-<N>.bak` over it while Patina is
+closed. See [Files and formats](formats.md#going-back-to-an-older-version).
 
 ## Why can programs not copy to my clipboard (OSC 52)?
 
