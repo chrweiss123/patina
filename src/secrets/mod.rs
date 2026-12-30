@@ -777,9 +777,14 @@ impl Secrets {
     /// watched from now on, and a lock before [`Secrets::opened`] keeps the vault locked.
     pub fn begin_unlock(&mut self) {
         self.watch_screen();
-        // A lock of the screen before this unlock does not count.
-        if let Some(screen) = self.screen.as_mut() {
-            let _ = screen.locked_since_last();
+        // A lock of the screen before this unlock does not count for it, but it locks a vault
+        // that is open (the regular check has not seen it yet).
+        if self
+            .screen
+            .as_mut()
+            .is_some_and(|screen| screen.locked_since_last())
+        {
+            self.lock();
         }
         self.unlocking = true;
     }
@@ -800,11 +805,15 @@ impl Secrets {
             .screen
             .as_mut()
             .is_some_and(|screen| screen.locked_since_last());
-        if std::mem::take(&mut self.unlocking) && locked {
+        // While the unlock ran, or while a vault was open (not seen yet by the regular check):
+        // the screen lock wins.
+        let during = std::mem::take(&mut self.unlocking) || self.vault.is_some();
+        if locked && during {
             log::info!(
                 "secrets: the screen was locked while the vault was unlocked; it stays locked"
             );
             drop(vault);
+            self.lock();
             return false;
         }
         // Without `begin_unlock`, a lock of the screen before this unlock does not count.

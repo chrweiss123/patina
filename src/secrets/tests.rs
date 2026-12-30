@@ -414,6 +414,16 @@ fn a_screen_lock_during_the_unlock_keeps_the_vault_locked() {
     secrets.begin_unlock();
     assert!(secrets.opened(unlock(&dir, "correct horse battery", &NoFido).unwrap()));
     assert!(secrets.is_unlocked());
+    // A screen lock the regular check has not seen yet is not swallowed by an unlock that
+    // starts or ends meanwhile: the open vault locks.
+    screen.0.store(true, Ordering::Release);
+    secrets.begin_unlock();
+    assert!(!secrets.is_unlocked());
+    secrets.begin_unlock();
+    assert!(secrets.opened(unlock(&dir, "correct horse battery", &NoFido).unwrap()));
+    screen.0.store(true, Ordering::Release);
+    assert!(!secrets.opened(unlock(&dir, "correct horse battery", &NoFido).unwrap()));
+    assert!(!secrets.is_unlocked());
 }
 
 #[test]
