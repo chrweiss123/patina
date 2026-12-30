@@ -277,6 +277,21 @@ fn text_tools() {
 }
 
 #[test]
+fn lua_script_load() {
+    run("lua_script_load", patina_fuzz::lua_script_load);
+}
+
+#[test]
+fn plugin7_manifest() {
+    run("plugin7_manifest", patina_fuzz::plugin7_manifest);
+}
+
+#[test]
+fn plugin7_archive() {
+    run("plugin7_archive", patina_fuzz::plugin7_archive);
+}
+
+#[test]
 fn plugin_archive() {
     run("plugin_archive", patina_fuzz::plugin_archive);
 }
@@ -489,4 +504,14 @@ fn core_chord() {
 #[test]
 fn core_args() {
     run("core_args", patina_fuzz::core_args);
+}
+
+#[test]
+fn decoder() {
+    run("decoder", patina_fuzz::decoder);
+}
+
+#[test]
+fn ioc_search() {
+    run("ioc_search", patina_fuzz::ioc_search);
 }

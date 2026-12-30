@@ -1,0 +1,9 @@
+2.10 2.30 2.60 1/97 4242
+system type		: MediaTek MT7621 ver:1 eco:3
+machine			: Ubiquiti UniFi Switch
+processor		: 0
+cpu model		: MIPS 1004Kc V2.15
+BogoMIPS		: 586.13
+processor		: 1
+cpu model		: MIPS 1004Kc V2.15
+BogoMIPS		: 586.13

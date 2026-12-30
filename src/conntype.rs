@@ -17,7 +17,7 @@ fn needed_program(connect: Connect) -> Option<&'static str> {
     match connect {
         Connect::Mosh => Some("mosh"),
         Connect::Telnet(_) => Some("telnet"),
-        Connect::Ssh | Connect::Tsh | Connect::Serial => None,
+        Connect::Ssh | Connect::SshPort(_) | Connect::Tsh | Connect::Serial => None,
     }
 }
 

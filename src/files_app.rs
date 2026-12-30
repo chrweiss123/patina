@@ -28,7 +28,7 @@ use iced::{Element, Length, Task};
 use crate::connection::Launch;
 use crate::evidence_list::size_text;
 use crate::files::{self, Copied, Fs, Kind, Listing, Preview, Session, Shared};
-use crate::hosts::{self, Connect};
+use crate::hosts;
 use crate::i18n::{count_text, fill, tr};
 use crate::icons::Glyph;
 use crate::overlay;
@@ -354,7 +354,7 @@ impl App {
             .filter_map(|pane| pane.launch.clone())
             .chain(self.w.files.remote.as_ref().map(|r| r.launch.clone()));
         for launch in launches {
-            if launch.connect == Connect::Ssh && !places.iter().any(|p| same_host(p, &launch)) {
+            if launch.connect.is_ssh() && !places.iter().any(|p| same_host(p, &launch)) {
                 places.push(launch);
             }
         }
@@ -1396,6 +1396,7 @@ fn panel_message(message: Msg) -> Message {
 
 #[cfg(test)]
 mod tests {
+    use crate::hosts::Connect;
     use std::path::Path;
 
     use iced::keyboard::key::Named;

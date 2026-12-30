@@ -984,14 +984,25 @@ fn a_revoked_key_ends_its_connections() {
     assert!(started.elapsed() < Duration::from_secs(8));
 }
 
-/// A client that redeemed an invitation named `name` and gives up writing after a second.
+/// A client that redeemed an invitation named `name` and gives up after a second (so a flood of
+/// frames ends when the relay stops taking them). On a loaded machine the set-up itself may
+/// take that second: it is tried again with a new invitation.
 fn impatient(relay: &TestRelay, name: &str) -> Client {
-    let code = relay.store().invite(name, 3600, 1).unwrap();
     let mut options = relay.options(tls());
     options.timeout = Duration::from_secs(1);
-    let mut client = Client::connect(&options).unwrap();
-    client.redeem(&code).unwrap();
-    client
+    let mut last = None;
+    for _ in 0..10 {
+        let code = relay.store().invite(name, 3600, 1).unwrap();
+        let set_up = Client::connect(&options).and_then(|mut client| {
+            client.redeem(&code)?;
+            Ok(client)
+        });
+        match set_up {
+            Ok(client) => return client,
+            Err(error) => last = Some(error),
+        }
+    }
+    panic!("no client after ten tries: {last:?}");
 }
 
 /// Sends large frames from `from` to `to` until the relay stops taking them.

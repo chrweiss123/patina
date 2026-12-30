@@ -408,6 +408,9 @@ pub(super) const ROWS: &[Row] = &[
     row("terminal.log_highlight", "soc", C::Terminal, "Highlight log output").words("ioc ip hash log analyse")
         .group("Log highlighting")
         .help("Colours IP addresses, hashes, URLs, timestamps and error words in the terminal, and entries of your IOC lists in a strong style. A click on a coloured text copies it. A profile can switch it on or off for its own panes (log_highlight)."),
+    row("terminal.mark_iocs", "soc", C::Terminal, "Mark IOCs in the output").words("ioc indicator soc defang markieren")
+        .group("Log highlighting")
+        .help("A dotted line under the IP addresses, domains, URLs, e-mail addresses and hashes that \"Find IOCs\" takes, in the visible output of every pane. It never changes the colours of the text, so it goes together with log highlighting. A right click on a marked value copies it, also defanged."),
     row("terminal.time_hover", "soc", C::Terminal, "Timestamps in UTC and local time").words("utc zeitzone time zone epoch unix syslog zeitstempel")
         .group("Log highlighting")
         .help("The pointer over a timestamp in the output (ISO 8601, syslog, web server logs, Unix time in seconds or milliseconds) shows it in UTC and in local time. A time without a zone is taken as local time and marked so."),
@@ -552,7 +555,20 @@ pub(super) const ROWS: &[Row] = &[
         .group("Sources")
         .adv()
         .help("Used only when tsh is installed and you are logged in."),
-    row("hosts.auto_check", "checks", C::Hosts, "Check connections automatically")
+    row("hosts.auto_check", "hosts", C::Hosts, "Check hosts in the cockpit by itself")
+        .help("The host cockpit checks the first hosts it shows by itself when it reads them; off: only when you ask."),
+    // Connection checks (their own section on the Hosts page)
+    row("checks.hosts", "checks", C::Hosts, "Check these hosts")
+        .kind(K::Text)
+        .group("Connection checks"),
+    row("checks.lists", "checks", C::Hosts, "Check these host lists and groups")
+        .kind(K::Text)
+        .group("Connection checks"),
+    row("checks.interval_minutes", "checks", C::Hosts, "Check every")
+        .kind(K::Int(1, 60, 1))
+        .group("Connection checks"),
+    row("checks.off", "checks", C::Hosts, "Connection checks")
+        .kind(K::Texts)
         .group("Connection checks"),
     // Broadcast
     row("broadcast.live_pattern", "broadcast", C::Hosts, "Live host pattern")
@@ -593,7 +609,7 @@ pub(super) const ROWS: &[Row] = &[
         .kind(K::Int(1, 720, 5)),
     row("secrets.script_access", "secrets", C::Secrets, "Access for scripts")
         .kind(K::Choice(ACCESS)),
-    row("secrets.kdbx_files", "secrets", C::Secrets, "KeePass files").kind(K::Paths),
+    row("secrets.kdbx_files", "secrets", C::Secrets, "KeePass files").kind(K::Texts),
     // Extras
     row("extras.copy_markdown", "extras", C::Extras, "Copy as Markdown")
         .group("Copy and paste")

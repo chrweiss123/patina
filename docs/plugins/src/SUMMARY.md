@@ -44,6 +44,12 @@
 - [Migration from API 4 to API 5](migration-v5.md)
 - [Layout: free sidebars](layout.md)
 
+# API 7 (Patina 3.0)
+
+- [plugin.toml](api7-manifest.md)
+- [The package and its signature](api7-package.md)
+- [Repositories and installing](api7-repository.md)
+
 # Shipping
 
 - [Testing locally](testing.md)

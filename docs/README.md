@@ -40,6 +40,8 @@ for writing plugins.
 - [Relay management](relay-management.md): approve devices, roles, features and the verified log of your own relay
 - [Sharing over a relay](relay-sharing.md): end-to-end encrypted folders with snippets and runbooks on your relay, rights and keys
 - [Shared ssh connections](ssh-sharing.md): one login per host for all its panes
+- [Connection checks](connection-checks.md): health of a server or network device as a badge in the pane header, read-only, over the shared connection
+- [Check profiles](check-profiles.md): how the connection checks recognise a device and read its read-only commands; your own profiles
 - [Password filler](password-filler.md): saved passwords from the system keyring at a password prompt, inserted on request
 - [Secrets](secrets.md): an encrypted vault of your own for passwords and tokens, with a security key as optional second factor; read-only password managers (Secret Service, KeePassXC, KeePass files, Bitwarden)
 - [tmux](tmux.md): tmux windows on an SSH host as tabs, tmux panes as panes
@@ -85,6 +87,8 @@ for writing plugins.
 - [Time zones](time-zones.md): clocks for more zones, timestamps in UTC and local time on hover
 - [Table view](table-view.md): CSV and JSON output as a table
 - [Case files](case-file.md): a timeline with a hash chain for an incident
+- [SOC tools](soc-tools.md): decode a selection (Base64, gzip, JWT, …) and find IOCs in a pane, with export and plugin lookups
+- [Timeline and triage sets](soc-timeline-triage.md): the commands of all panes by time, and read-only command sets run after an approval
 
 ## Look and feel
 
@@ -98,6 +102,8 @@ for writing plugins.
 
 - [Plugins](plugins.md): rights, network, tokens, channels, settings, installing, plugin repositories
 - [Plugin API 6: the WIT interface](plugins-6-wit.md): the world, rights and limits of WebAssembly component plugins
+- [Plugin API 7: Lua scripts](plugins-7-lua.md): the same plugin API as a few Lua files, the sandbox and its limits
+- [Plugin API 7: the WIT interface](plugins-7-wit.md): the world, rights and limits of WebAssembly component plugins
 - [Plugin sidebars](plugin-sidebars.md): lists, tables and editors of plugins in the sidebar (plugin API 3)
 
 ## For administrators

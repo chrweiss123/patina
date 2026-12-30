@@ -189,8 +189,15 @@ fn a_wrong_password_and_a_changed_file_are_the_same_error() {
         bad[at] ^= 0x01;
         std::fs::write(&path, &bad).unwrap();
         let err = unlock(&dir, "correct horse battery", &NoFido).err();
+        let kdf = format::MAGIC.len() + 1..format::MAGIC.len() + 13;
         if at < format::MAGIC.len() {
             assert!(matches!(err, Some(Error::Format | Error::Unlock)), "{at}");
+        } else if kdf.contains(&at) {
+            // A bit in the key derivation's numbers may lift them over the ceiling.
+            assert!(
+                matches!(err, Some(Error::Unlock | Error::KdfLimit)),
+                "byte {at}"
+            );
         } else {
             assert_eq!(err, Some(Error::Unlock), "byte {at}");
         }
@@ -239,6 +246,50 @@ fn a_wrong_password_and_a_changed_file_are_the_same_error() {
             .len(),
         1
     );
+}
+
+/// Attack: a vault file whose header asks Argon2 for gigabytes or minutes of work. It is refused
+/// with its own message, in both languages, before any key derivation (the test would run for
+/// minutes, or be killed for its memory, if one started), and the file is left as it is.
+#[test]
+fn a_header_that_asks_for_too_much_key_derivation_is_refused_before_any_work() {
+    let dir = TempDir::missing("secrets");
+    drop(create(&dir, "correct horse battery"));
+    let path = dir.0.join("vault");
+    let good = std::fs::read(&path).unwrap();
+    let at = format::MAGIC.len() + 1;
+    for (m_kib, t, p) in [
+        (u32::MAX, 3, 4),
+        (4 * 1024 * 1024, 3, 4),
+        (2 * 1024 * 1024, 16, 16),
+        (1024 * 1024 + 1, 3, 4),
+        (512 * 1024, 7, 4),
+        (512 * 1024, 3, 9),
+        (u32::MAX, u32::MAX, u32::MAX),
+    ] {
+        let mut bad = good.clone();
+        bad[at..at + 4].copy_from_slice(&m_kib.to_be_bytes());
+        bad[at + 4..at + 8].copy_from_slice(&t.to_be_bytes());
+        bad[at + 8..at + 12].copy_from_slice(&p.to_be_bytes());
+        std::fs::write(&path, &bad).unwrap();
+        // The real policy: the test's own would be as small as the test vault's parameters.
+        let started = std::time::Instant::now();
+        let err = Vault::unlock(&path, &pw("correct horse battery"), &NoFido).err();
+        assert_eq!(err, Some(Error::KdfLimit), "{m_kib} {t} {p}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            bad,
+            "the file is not touched"
+        );
+    }
+    for lang in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
+        crate::i18n::set_language(lang);
+        let text = Error::KdfLimit.to_string();
+        assert!(text.contains("key derivation") || text.contains("Schlüsselableitung"));
+        assert_ne!(text, Error::Unlock.to_string());
+    }
+    crate::i18n::set_language(crate::i18n::Lang::En);
 }
 
 #[test]

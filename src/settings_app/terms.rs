@@ -260,6 +260,7 @@ pub const ENTRIES: &[Entry] = &[
         "controlpersist",
         "mux",
     ]),
+    part(Hosts, "Connection checks").keywords(&["health", "monitoring", "updates", "load", "disk"]),
     part(Hosts, "Live hosts").keywords(&["production", "prod"]),
     row(Hosts, Some("Live hosts"), "Try a host name"),
     part(Hosts, "History"),

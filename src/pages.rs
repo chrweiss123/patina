@@ -2,20 +2,17 @@
 //! The panes of one tab: a `patina_layout::Page` (the structure: tree, weights, focus, zoom)
 //! and the content of every leaf, kept by pane id.
 //!
-//! The page is the single source of truth. Until the shell widgets draw the tree (see
-//! `src/shell/`), the tab is shown by iced's `pane_grid`; its state is derived from the page
-//! after every change of the structure (`grid`), and a divider that the user drags is mapped
-//! back to weights (`on_resize`). No other code touches the grid.
+//! The page is the single source of truth: the shell widgets (`src/shell/`) draw its tree and
+//! their messages come back as the operations below.
 //!
 //! A pane id is the id of its leaf (`session::PaneId`), so a handle and `Pane::id` are the same
 //! number. Ids are never reused within a session (the app counts them).
 
 use std::collections::HashMap;
 
-use iced::widget::pane_grid::{self, Configuration};
 use patina_ids::{PaneId as LeafId, PaneKind, TabId};
 pub use patina_layout::{Axis, Dir, Edge};
-use patina_layout::{Geometry, Leaf, Node, Page, Part, Size};
+use patina_layout::{Geometry, Leaf, Node, Page, Size};
 
 use crate::session::PaneId;
 
@@ -35,21 +32,28 @@ pub fn leaf(id: PaneId) -> Leaf {
 pub struct Panes<T> {
     page: Page,
     contents: HashMap<PaneId, T>,
-    /// What `pane_grid` draws; rebuilt from `page` by `sync`.
-    grid: pane_grid::State<PaneId>,
-    /// The dividers of `grid`: (path of the split in the tree, index of the divider in it).
-    dividers: HashMap<pane_grid::Split, (Vec<usize>, usize)>,
+}
+
+/// A tree of panes written as binary splits (`ratio` is the share of `a`): what builders of
+/// grids and of tmux layouts make. `Panes::from_shape` turns it into a page.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shape<T> {
+    Pane(T),
+    Split {
+        axis: Axis,
+        ratio: f32,
+        a: Box<Shape<T>>,
+        b: Box<Shape<T>>,
+    },
 }
 
 impl<T> Panes<T> {
     /// One pane, focused. The page id is set by the tab (`set_tab`).
     pub fn new(id: PaneId, content: T) -> Self {
-        let mut panes = Self::from_page(
+        Self::from_page(
             Page::new(TabId(0), leaf(id)),
             HashMap::from([(id, content)]),
-        );
-        panes.sync();
-        panes
+        )
     }
 
     /// A tree of panes. `None` unless the tree holds exactly the panes of `contents`, each once,
@@ -79,27 +83,17 @@ impl<T> Panes<T> {
         {
             return None;
         }
-        let mut panes = Self::from_page(page, contents);
-        panes.sync();
-        Some(panes)
+        Some(Self::from_page(page, contents))
     }
 
     fn from_page(page: Page, contents: HashMap<PaneId, T>) -> Self {
-        Self {
-            page,
-            contents,
-            grid: pane_grid::State::new(0).0,
-            dividers: HashMap::new(),
-        }
+        Self { page, contents }
     }
 
-    /// A tree from the binary configuration of iced (builders of grids and of tmux layouts).
-    pub fn from_configuration(
-        config: Configuration<T>,
-        id_of: &dyn Fn(&T) -> PaneId,
-    ) -> Option<Self> {
+    /// A tree from binary splits (builders of grids and of tmux layouts).
+    pub fn from_shape(shape: Shape<T>, id_of: &dyn Fn(&T) -> PaneId) -> Option<Self> {
         let mut contents = HashMap::new();
-        let root = node_of(config, id_of, &mut contents)?;
+        let root = node_of(shape, id_of, &mut contents)?;
         let focus = root.first_visible()?.0;
         Self::from_tree(TabId(0), root, focus, None, contents)
     }
@@ -109,10 +103,6 @@ impl<T> Panes<T> {
     }
 
     /// The page: the tree, the focus, the zoom.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "read by the session code of the next step")
-    )]
     pub fn page(&self) -> &Page {
         &self.page
     }
@@ -171,9 +161,7 @@ impl<T> Panes<T> {
         if !self.contains(id) || self.page.set_focus(leaf_id(id)).is_err() {
             return false;
         }
-        let ended = zoomed && self.page.zoom.is_none();
-        self.sync();
-        ended
+        zoomed && self.page.zoom.is_none()
     }
 
     /// The pane shown alone, if any.
@@ -186,18 +174,12 @@ impl<T> Panes<T> {
         if self.maximized().is_some() || self.len() < 2 || !self.contains(id) {
             return false;
         }
-        let shown = self.page.toggle_zoom(leaf_id(id)).unwrap_or(false);
-        self.sync();
-        shown
+        self.page.toggle_zoom(leaf_id(id)).unwrap_or(false)
     }
 
     /// Shows all panes again; returns whether a pane was maximised.
     pub fn restore(&mut self) -> bool {
-        let was = self.page.zoom.take().is_some();
-        if was {
-            self.sync();
-        }
-        was
+        self.page.zoom.take().is_some()
     }
 
     /// Puts `content` next to `target` (after it, or before it), halving the share of `target`.
@@ -223,7 +205,6 @@ impl<T> Panes<T> {
         // The app moves the focus itself (it has more to do than the page knows).
         self.page.focus = focus;
         self.contents.insert(id, content);
-        self.sync();
         Ok(())
     }
 
@@ -261,9 +242,7 @@ impl<T> Panes<T> {
                     let both = parts[at].weight + parts[at + 1].weight;
                     let delta = ratio.clamp(0.0, 1.0) * both - parts[at].weight;
                     let parent = parent.to_vec();
-                    if self.page.resize(&parent, at, delta).is_ok() {
-                        self.sync();
-                    }
+                    let _ = self.page.resize(&parent, at, delta);
                 }
             }
         }
@@ -275,7 +254,6 @@ impl<T> Panes<T> {
     pub fn close(&mut self, id: PaneId) -> Option<(T, PaneId)> {
         let (_, sibling) = self.page.close(leaf_id(id)).ok()?;
         let content = self.contents.remove(&id)?;
-        self.sync();
         Some((content, sibling.0))
     }
 
@@ -289,18 +267,13 @@ impl<T> Panes<T> {
             .is_ok();
         if moved {
             self.page.focus = focus;
-            self.sync();
         }
         moved
     }
 
     /// Exchanges the places of two panes.
     pub fn swap(&mut self, a: PaneId, b: PaneId) -> bool {
-        let swapped = self.page.swap(leaf_id(a), leaf_id(b)).is_ok();
-        if swapped {
-            self.sync();
-        }
-        swapped
+        self.page.swap(leaf_id(a), leaf_id(b)).is_ok()
     }
 
     /// Replaces the whole tree (a layout that comes from outside, as tmux's). Every leaf must be
@@ -345,7 +318,6 @@ impl<T> Panes<T> {
             .filter_map(|id| self.contents.remove(id))
             .collect();
         self.page = page;
-        self.sync();
         Some(dropped)
     }
 
@@ -364,75 +336,16 @@ impl<T> Panes<T> {
         self.page.geometry(area, patina_layout::DIVIDER, false)
     }
 
-    /// Gives every part of every split the same share (the shell widgets' "equalize").
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "used by the shell widgets (stage 2)")
-    )]
-    pub fn equalize(&mut self) {
-        self.page.equalize();
-        self.sync_ratios();
+    /// Gives the parts of the split at `path` the same share. `false`: no such split.
+    pub fn equalize_at(&mut self, path: &[usize]) -> bool {
+        self.page.equalize_at(path).is_ok()
     }
 
-    // ---- the grid of iced ----
-
-    /// What `pane_grid` shows: the content of a handle is the pane id.
-    pub fn grid(&self) -> &pane_grid::State<PaneId> {
-        &self.grid
-    }
-
-    /// The tree as iced lays it out (for the canvas behind see-through panes).
-    pub fn grid_layout(&self) -> &pane_grid::Node {
-        self.grid.layout()
-    }
-
-    /// A divider was dragged to `ratio` (the share of the part before it among the parts from
-    /// there on). Maps it to weights; `false` if the divider is unknown.
-    pub fn on_resize(&mut self, split: pane_grid::Split, ratio: f32) -> bool {
-        let Some((path, index)) = self.dividers.get(&split).cloned() else {
-            return false;
-        };
-        let Some(Node::Split { parts, .. }) = self.page.root.at(&path) else {
-            return false;
-        };
-        let rest: f32 = parts[index..].iter().map(|p| p.weight).sum();
-        let delta = ratio.clamp(0.0, 1.0) * rest - parts[index].weight;
-        if self.page.resize(&path, index, delta).is_err() {
-            return false;
-        }
-        self.sync_ratios();
-        true
-    }
-
-    /// Rebuilds the grid after a change of the structure.
-    fn sync(&mut self) {
-        let mut grid = pane_grid::State::with_configuration(configuration(&self.page.root));
-        self.dividers.clear();
-        index_dividers(
-            &self.page.root,
-            grid.layout(),
-            &mut Vec::new(),
-            &mut self.dividers,
-        );
-        if let Some(zoom) = self.page.zoom {
-            if let Some(handle) = handle_of(&grid, zoom.0) {
-                grid.maximize(handle);
-            }
-        }
-        self.grid = grid;
-    }
-
-    /// Brings the ratios of the grid in line with the weights (a drag changes no structure and
-    /// the grid keeps its dividers, so one that is being dragged stays the same).
-    fn sync_ratios(&mut self) {
-        for (split, (path, index)) in &self.dividers {
-            if let Some(Node::Split { parts, .. }) = self.page.root.at(path) {
-                let rest: f32 = parts[*index..].iter().map(|p| p.weight).sum();
-                if rest > 0.0 {
-                    self.grid.resize(*split, parts[*index].weight / rest);
-                }
-            }
-        }
+    /// A divider moved: part `index` of the split at `path` grows by `delta`, a fraction of the
+    /// whole split (the layout keeps every part above its smallest share). `false`: nothing
+    /// changed.
+    pub fn resize(&mut self, path: &[usize], index: usize, delta: f32) -> bool {
+        self.page.resize(path, index, delta).is_ok()
     }
 }
 
@@ -445,110 +358,27 @@ pub fn map_leaves(node: &mut Node, f: &mut dyn FnMut(&mut Leaf)) {
     }
 }
 
-fn handle_of(grid: &pane_grid::State<PaneId>, id: PaneId) -> Option<pane_grid::Pane> {
-    grid.iter()
-        .find(|(_, content)| **content == id)
-        .map(|(h, _)| *h)
-}
-
-/// The binary configuration iced draws: the parts of a split are a chain, every divider cuts
-/// the part before it from the rest. A stack shows its active item.
-fn configuration(node: &Node) -> Configuration<PaneId> {
-    match node {
-        Node::Leaf(l) => Configuration::Pane(l.id.0),
-        Node::Stack { items, active } => items
-            .get(*active)
-            .or_else(|| items.first())
-            .map_or(Configuration::Pane(0), configuration),
-        Node::Split { axis, parts } => chain(axis_of(*axis), parts),
-    }
-}
-
-fn chain(axis: pane_grid::Axis, parts: &[Part]) -> Configuration<PaneId> {
-    match parts {
-        [] => Configuration::Pane(0),
-        [only] => configuration(&only.node),
-        [first, rest @ ..] => {
-            let all: f32 = parts.iter().map(|p| p.weight).sum();
-            Configuration::Split {
-                axis,
-                ratio: if all > 0.0 { first.weight / all } else { 0.5 },
-                a: Box::new(configuration(&first.node)),
-                b: Box::new(chain(axis, rest)),
-            }
-        }
-    }
-}
-
-fn axis_of(axis: Axis) -> pane_grid::Axis {
-    match axis {
-        Axis::Horizontal => pane_grid::Axis::Horizontal,
-        Axis::Vertical => pane_grid::Axis::Vertical,
-    }
-}
-
-/// Walks the tree and the grid built from it together and names every grid divider.
-fn index_dividers(
-    node: &Node,
-    drawn: &pane_grid::Node,
-    path: &mut Vec<usize>,
-    out: &mut HashMap<pane_grid::Split, (Vec<usize>, usize)>,
-) {
-    match node {
-        Node::Leaf(_) => {}
-        Node::Stack { items, active } => {
-            if let Some(item) = items.get(*active) {
-                path.push(*active);
-                index_dividers(item, drawn, path, out);
-                path.pop();
-            }
-        }
-        Node::Split { parts, .. } => {
-            let mut cur = drawn;
-            for (index, part) in parts.iter().enumerate() {
-                path.push(index);
-                if index + 1 < parts.len() {
-                    if let pane_grid::Node::Split { id, a, b, .. } = cur {
-                        out.insert(*id, (path[..path.len() - 1].to_vec(), index));
-                        index_dividers(&part.node, a, path, out);
-                        cur = b;
-                    }
-                } else {
-                    index_dividers(&part.node, cur, path, out);
-                }
-                path.pop();
-            }
-        }
-    }
-}
-
-/// The tree of a binary configuration: a split inside a split of the same axis becomes one part
-/// more (`Node::binary` normalizes).
+/// The tree of a shape: a split inside a split of the same axis becomes one part more
+/// (`Node::binary` normalizes).
 fn node_of<T>(
-    config: Configuration<T>,
+    config: Shape<T>,
     id_of: &dyn Fn(&T) -> PaneId,
     contents: &mut HashMap<PaneId, T>,
 ) -> Option<Node> {
     match config {
-        Configuration::Pane(content) => {
+        Shape::Pane(content) => {
             let id = id_of(&content);
             contents
                 .insert(id, content)
                 .is_none()
                 .then(|| Node::Leaf(leaf(id)))
         }
-        Configuration::Split { axis, ratio, a, b } => {
-            let axis = match axis {
-                pane_grid::Axis::Horizontal => Axis::Horizontal,
-                pane_grid::Axis::Vertical => Axis::Vertical,
-            };
-            Some(Node::binary(
-                axis,
-                ratio,
-                node_of(*a, id_of, contents)?,
-                node_of(*b, id_of, contents)?,
-            ))
-        }
+        Shape::Split { axis, ratio, a, b } => Some(Node::binary(
+            axis,
+            ratio,
+            node_of(*a, id_of, contents)?,
+            node_of(*b, id_of, contents)?,
+        )),
     }
 }
 
@@ -607,52 +437,38 @@ mod tests {
     }
 
     #[test]
-    fn a_dragged_divider_changes_weights_and_keeps_the_grid_dividers() {
+    fn a_dragged_divider_changes_weights() {
         let mut panes = row();
-        let dividers: Vec<_> = panes.grid().layout().splits().copied().collect();
-        assert_eq!(dividers.len(), 2);
-        // The first divider of the chain: the share of pane 0 among all three.
-        let first = *panes.dividers.iter().find(|(_, (_, i))| *i == 0).unwrap().0;
-        assert!(panes.on_resize(first, 0.6));
+        // 0.5 | 0.25 | 0.25. The first divider: pane 0 grows by 0.1 of the whole split.
+        assert!(panes.resize(&[], 0, 0.1));
         let w = weights(&panes);
         assert!(
-            (w[0] - 0.6).abs() < 1e-5 && (w.iter().sum::<f32>() - 1.0).abs() < 1e-5,
+            (w[0] - 0.6).abs() < 1e-4 && (w.iter().sum::<f32>() - 1.0).abs() < 1e-5,
             "{w:?}"
         );
-        // The grid kept its split ids, so a drag in progress goes on, and shows the new share.
-        let after: Vec<_> = panes.grid().layout().splits().copied().collect();
-        assert_eq!(dividers, after);
-        // The second divider: the share of pane 1 among panes 1 and 2.
-        let second = *panes.dividers.iter().find(|(_, (_, i))| *i == 1).unwrap().0;
-        assert!(panes.on_resize(second, 0.25));
-        let w = weights(&panes);
-        assert!((w[1] / (w[1] + w[2]) - 0.25).abs() < 1e-4, "{w:?}");
-        assert!((w[0] - 0.6).abs() < 1e-4, "pane 0 keeps its share: {w:?}");
-        // A divider far past the minimum stops at it; an unknown one does nothing.
-        assert!(panes.on_resize(first, 0.0));
+        // The second divider moves 1 and 2 against each other; pane 0 keeps its share.
+        assert!(panes.resize(&[], 1, 0.05));
+        let w2 = weights(&panes);
+        assert!((w2[0] - w[0]).abs() < 1e-5, "{w2:?}");
+        assert!(w2[1] > w[1] && w2[2] < w[2], "{w2:?}");
+        // A divider far past the minimum stops at it; unknown dividers and paths do nothing.
+        assert!(panes.resize(&[], 0, -5.0));
         assert!(weights(&panes)[0] >= patina_layout::MIN_SHARE - 1e-6);
-        let mut other = row();
-        let foreign = *other.dividers.keys().next().unwrap();
-        let mut single = Panes::new(0, 0u64);
-        assert!(!single.on_resize(foreign, 0.5));
-        other.restore();
+        assert!(!panes.resize(&[], 7, 0.1));
+        assert!(!panes.resize(&[4], 0, 0.1));
+        assert!(!Panes::new(0, 0u64).resize(&[], 0, 0.1));
     }
 
     #[test]
-    fn the_grid_shows_the_zoom_and_the_weights() {
+    fn the_zoom_and_the_weights_are_in_the_page() {
         let mut panes = row();
         panes.split_ratio(Axis::Horizontal, 2, 3, 3, 0.25).unwrap();
         assert!(panes.maximize(3));
         assert_eq!(panes.maximized(), Some(3));
-        let shown = panes
-            .grid()
-            .maximized()
-            .and_then(|h| panes.grid().get(h))
-            .copied();
-        assert_eq!(shown, Some(3));
+        assert_eq!(panes.page().zoom, Some(patina_ids::PaneId(3)));
         assert!(!panes.maximize(1), "one zoom at a time");
         assert!(panes.restore());
-        assert_eq!(panes.grid().maximized(), None);
+        assert_eq!(panes.page().zoom, None);
         // 3 sits below 2 with 25 % for 2.
         let (axis, w) = match panes.layout() {
             Node::Split { parts, .. } => match &parts[2].node {
@@ -668,10 +484,38 @@ mod tests {
     #[test]
     fn equalize_gives_every_part_the_same_share() {
         let mut panes = row();
-        let first = *panes.dividers.iter().find(|(_, (_, i))| *i == 0).unwrap().0;
-        panes.on_resize(first, 0.7);
-        panes.equalize();
+        panes.resize(&[], 0, 0.3);
+        assert!(panes.equalize_at(&[]));
         assert!(weights(&panes).iter().all(|w| (w - 1.0 / 3.0).abs() < 1e-5));
+        panes.resize(&[], 1, 0.2);
+        assert!(panes.equalize_at(&[]));
+        assert!(weights(&panes).iter().all(|w| (w - 1.0 / 3.0).abs() < 1e-5));
+        assert!(!panes.equalize_at(&[9]));
+    }
+
+    #[test]
+    fn a_shape_becomes_a_tree_of_the_panes() {
+        let shape = Shape::Split {
+            axis: Axis::Vertical,
+            ratio: 0.5,
+            a: Box::new(Shape::Pane(1u64)),
+            b: Box::new(Shape::Split {
+                axis: Axis::Vertical,
+                ratio: 0.5,
+                a: Box::new(Shape::Pane(2)),
+                b: Box::new(Shape::Pane(3)),
+            }),
+        };
+        let panes = Panes::from_shape(shape, &|v| *v).unwrap();
+        assert_eq!(panes.order(), vec![1, 2, 3]);
+        assert!(matches!(panes.layout(), Node::Split { parts, .. } if parts.len() == 3));
+        let twice = Shape::Split {
+            axis: Axis::Vertical,
+            ratio: 0.5,
+            a: Box::new(Shape::Pane(1u64)),
+            b: Box::new(Shape::Pane(1)),
+        };
+        assert!(Panes::from_shape(twice, &|v| *v).is_none());
     }
 
     #[test]

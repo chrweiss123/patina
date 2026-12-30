@@ -24,6 +24,9 @@ mod case;
 mod case_app;
 mod case_card;
 mod changelog;
+mod check_profiles;
+mod checks;
+mod checks_app;
 mod cleantext;
 mod cliphistory;
 mod cliphistory_app;
@@ -44,6 +47,9 @@ mod conntype;
 mod copyfmt;
 mod cpu_time;
 mod crashlog;
+mod decoder;
+mod decoder_app;
+mod decoder_card;
 mod divider;
 mod dnd;
 mod dnd_app;
@@ -83,6 +89,11 @@ mod hyperlinks;
 mod i18n;
 mod icons;
 mod instance;
+mod ioc_marks;
+mod ioc_marks_app;
+mod iocs;
+mod iocs_app;
+mod iocs_card;
 mod jobs;
 mod kbd_guard;
 mod keyed_state;
@@ -118,11 +129,13 @@ mod outdiff_app;
 mod outdiff_card;
 mod overlay;
 mod pages;
+mod pages_app;
 #[cfg(test)]
 mod pages_app_tests;
 mod palette;
 mod palette_entries;
 mod palette_match;
+mod pane_kinds;
 mod panedrag;
 mod panegap;
 mod panelayout;
@@ -138,6 +151,7 @@ mod persist_ring;
 mod persist_sock;
 mod picker;
 mod plugin;
+mod plugin7;
 mod plugin_app;
 mod plugin_card;
 mod plugin_display;
@@ -206,6 +220,7 @@ mod session_state;
 mod settings_ai;
 mod settings_ai_levels;
 mod settings_app;
+mod settings_checks;
 mod settings_conn;
 mod settings_editor;
 mod settings_extras;
@@ -259,6 +274,9 @@ mod test_https;
 mod theme;
 mod themefile;
 mod ticker;
+mod timeline;
+mod timeline_app;
+mod timeline_card;
 mod timestamp;
 mod tip;
 mod titlebar;
@@ -273,6 +291,9 @@ mod tokens_shots;
 mod toolcheck;
 mod transfer;
 mod transfer_app;
+mod triage;
+mod triage_app;
+mod triage_card;
 mod tunnel_app;
 mod tunnel_list;
 mod tunnels;
@@ -307,15 +328,14 @@ use iced::futures::StreamExt;
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::canvas::{Cache, Canvas};
-use iced::widget::pane_grid::{self, PaneGrid};
 use iced::widget::{column, container, keyed, stack, Space};
-use iced::{Border, Color, Element, Length, Padding, Size, Subscription, Task, Theme};
+use iced::{Element, Length, Padding, Size, Subscription, Task, Theme};
 use pages::{Axis, Dir as Direction};
 use theme::PaneKind;
 
 use broadcast::Origin;
 use config::DEFAULT_FONT_SIZE;
-use divider::{min_pane_size, pane_padding_x, pane_padding_y, pane_spacing, split_grab_margin};
+use divider::{min_pane_size, pane_padding_x, pane_padding_y};
 use i18n::tr;
 use keymap::{Action, Keymap};
 use modal::Modal;
@@ -754,12 +774,16 @@ struct Pane {
     vpn: Option<vpn_app::PaneVpn>,
     /// Git info of its folder in the header row (see `git_app.rs`).
     git: git_app::PaneGit,
+    /// Its connection checks: badge, card, the run under way (see `checks_app.rs`).
+    checks: checks_app::PaneChecks,
     /// The coding agent in its foreground, and after a restart the offer to resume one (see
     /// `agents_app.rs`).
     agent: agents::PaneAgent,
     /// The plugin view it shows instead of a terminal (see `plugin_view_app.rs`): its session
     /// is idle and never runs.
     plugin_view: Option<Box<plugin_panel_app::Open>>,
+    /// The kind and state of a pane this build does not draw (see `pane_kinds.rs`).
+    foreign: Option<pane_kinds::Foreign>,
 }
 
 /// What the app remembers of a recording: where it goes and the hint shown at its start.
@@ -962,6 +986,8 @@ struct Win {
     link_confirm: Option<linkcard::Pending>,
     /// The link under the right click while the context menu is open (see `linkmenu.rs`).
     link_menu: Option<linkmenu::Target>,
+    /// The marked IOC under the right click while the context menu is open (`ioc_marks.rs`).
+    ioc_mark_menu: Option<ioc_marks_app::Target>,
     /// A snippet for other panes waiting for the answer to "insert anyway?".
     snippet_scope_confirm: Option<snippet_scope::Pending>,
     /// The open palette lists the snippets for other panes too (dimmed); off at every opening.
@@ -1000,10 +1026,18 @@ struct Win {
     secret_card: Option<secret_card::State>,
     /// The open comparison of two outputs ("Compare outputs"), otherwise `None`.
     outdiff: Option<outdiff_card::State>,
+    /// The open decoder card (SOC tools), otherwise `None`.
+    decoder: Option<decoder_card::State>,
+    /// The open IOC card (SOC tools), otherwise `None`.
+    iocs: Option<iocs_card::State>,
     /// The open card of watch mode (its form or its runs), otherwise `None`.
     watch_card: Option<watch_card::State>,
     /// The open card "Case file", otherwise `None`.
     case_card: Option<case_card::State>,
+    /// The open card "Timeline", otherwise `None`.
+    timeline: Option<timeline_card::State>,
+    /// The open card "Triage sets" (with a set's run), otherwise `None`.
+    triage: Option<triage_card::State>,
     /// Transitions in flight (overlay appearance, tab hover and selection).
     anims: anim::Anims<anim::Key>,
     /// What the animations were last synchronised with (to spot what changed).
@@ -1151,6 +1185,8 @@ struct App {
     notices: Vec<String>,
     /// Log highlighting: the IOC lists and the cache of row spans (see `loghl_app.rs`).
     loghl: loghl_app::State,
+    /// IOC marks in the output: the cache of row marks (see `ioc_marks.rs`).
+    ioc_marks: ioc_marks_app::State,
     /// The notices that came from the config file (the ones of its last read are in `notices` too):
     /// a reload replaces only these, so notices of other sources (themes, snippets, backups, save errors) stay.
     config_notices: Vec<String>,
@@ -1260,6 +1296,8 @@ struct App {
     persist: persist_app::State,
     /// Shared ssh connections of host panes (see `sshmux_app.rs`).
     mux: sshmux_app::State,
+    /// Connection checks (see `checks_app.rs`).
+    checks: checks_app::State,
     /// The tmux connections (see `tmux_app.rs`).
     tmux: tmux_app::Tmux,
     /// The AI assistant (see `ai/`).
@@ -1329,7 +1367,10 @@ enum Message {
     /// Text from the clipboard (or the primary selection) to paste.
     Paste(Option<String>),
     /// A divider was dragged with the mouse.
-    GridResized(pane_grid::ResizeEvent),
+    /// What the shell widgets tell about the tree of the shown tab (see `pages_app`).
+    Shell(shell::ShellMsg),
+    /// A click in a pane that is no terminal: it takes the focus.
+    FocusPane(PaneId),
     /// Message from the context menu.
     Menu(menu::Message),
     /// Event from the title bar.
@@ -1395,10 +1436,16 @@ enum Message {
     Table(table_card::Msg),
     /// The comparison of two outputs (see `outdiff_app.rs`).
     OutDiff(outdiff_card::Msg),
+    /// The decoder card (see `decoder_app.rs`).
+    Decoder(decoder_card::Msg),
+    /// The IOC card (see `iocs_app.rs`).
+    Iocs(iocs_card::Msg),
     /// The card "Documentation from command blocks" (see `ai/docs_app.rs`).
     Docs(ai::docs_card::Msg),
     /// The card "Case file" and its work in the background (see `case_app.rs`).
     Case(case_app::Event),
+    Timeline(timeline_app::Event),
+    Triage(triage_app::Event),
     /// The `user@host` pill of a pane was clicked: copy its host name.
     CopyPromptHost(PaneId),
     /// New window size.
@@ -1570,6 +1617,8 @@ enum Message {
     Rules(rules_app::Msg),
     /// Git info of local panes (see `git_app.rs`).
     Git(git_app::Msg),
+    /// Connection checks of host panes (see `checks_app.rs`).
+    Checks(checks_app::Msg),
 }
 
 impl Message {
@@ -2035,6 +2084,7 @@ impl App {
             settings,
             notices,
             loghl: Default::default(),
+            ioc_marks: Default::default(),
             config_notices: Vec::new(),
             crash_hint: logging::state_dir().and_then(|dir| crashlog::pending(&dir)),
             recovery: recovery_app::State::default(),
@@ -2087,6 +2137,7 @@ impl App {
             // Tests never reach the real runtime folder: they set a socket of their own.
             persist: persist_app::State::at(persist_app::socket_at_start()),
             mux: sshmux_app::State::new(),
+            checks: checks_app::State::default(),
             tmux: tmux_app::Tmux::default(),
             ai,
             semsearch: semsearch_app::Shared::open(logging::state_dir().as_deref()),
@@ -2221,8 +2272,13 @@ impl App {
             let mut made: HashMap<PaneId, Pane> = HashMap::new();
             for (origin, leaf) in saved.page.root.leaves().into_iter().enumerate() {
                 self.persist.next = self.persist.held_at(index, origin);
-                let snap = session_state::PaneSnap::of_leaf(leaf);
-                let Some(pane) = self.spawn_from_snap(size, snap, home.clone()) else {
+                let pane = if leaf.kind.as_str() == pages::TERMINAL {
+                    let snap = session_state::PaneSnap::of_leaf(leaf);
+                    self.spawn_from_snap(size, snap, home.clone())
+                } else {
+                    self.foreign_pane(size, leaf.kind.clone(), leaf.state.clone())
+                };
+                let Some(pane) = pane else {
                     continue;
                 };
                 self.count_unplaced(&pane);
@@ -2347,10 +2403,9 @@ impl App {
     /// What the session keeps of `tab`.
     fn tab_snap(tab: &Tab) -> session_state::TabSnap {
         use session_state::{GroupSnap, PaneSnap, TabSnap};
-        let leaf = |handle| {
-            tab.panes
-                .get(handle)
-                .map_or_else(PaneSnap::default, Self::pane_snap)
+        let leaf = |handle| match tab.panes.get(handle) {
+            Some(pane) => pane.saved_leaf(|| Self::pane_snap(pane)),
+            None => PaneSnap::default().leaf(handle),
         };
         // Tunnel consoles are never kept (a tab never holds only those).
         let console = |handle| tab.panes.get(handle).is_some_and(Pane::is_tunnel);
@@ -2541,7 +2596,7 @@ impl App {
         let terminal = [handle, tab.focus()].into_iter().find_map(|h| {
             tab.panes
                 .get(h)
-                .filter(|pane| !pane.is_plugin_view())
+                .filter(|pane| !pane.is_content_only())
                 .map(|pane| pane.id)
         });
         if terminal.is_some() {
@@ -4116,9 +4171,10 @@ impl App {
             Message::SearchKey(keyboard::Event::KeyReleased { .. }) => self.end_evidence_reveal(),
             Message::SearchKey(_) => {}
             Message::CommandFinished { pane, info } => {
+                let triage = self.triage_command_finished(pane, &info);
                 self.progress_ended(pane);
                 self.git_command_finished(pane);
-                let agent = self.agent_command_finished(pane, &info);
+                let agent = Task::batch([self.agent_command_finished(pane, &info), triage]);
                 self.rules.queue(rules_app::Queued::CommandEnd {
                     pane,
                     info: info.clone(),
@@ -4150,6 +4206,7 @@ impl App {
             Message::ScrollbackSaved(result, cut) => self.scrollback_saved(result, cut),
             Message::Rules(message) => return self.rules_message(message),
             Message::Git(msg) => return self.git_message(msg),
+            Message::Checks(msg) => return self.checks_message(msg),
             Message::CloseRequested => return self.request_close_window(),
             Message::QuitSignal => {
                 log::info!("ending on a signal: the session is saved and recordings finish");
@@ -4186,7 +4243,7 @@ impl App {
                     || self.focused().search.is_some()
                     || self.focused().rename.is_some()
                     || self.w.tab_rename.is_some()
-                    || self.focused().is_plugin_view()
+                    || self.focused().is_content_only()
                 {
                     return Task::none();
                 }
@@ -4200,11 +4257,8 @@ impl App {
             }
             Message::Paste(None) => {}
             // tmux arranges a tmux tab: its dividers stay.
-            Message::GridResized(event) => {
-                if self.tab().tmux.is_none() {
-                    self.tab_mut().panes.on_resize(event.split, event.ratio);
-                }
-            }
+            Message::Shell(message) => return self.shell_message(message),
+            Message::FocusPane(id) => self.plugin_view_focus(id),
             Message::Title(event) => return self.update_title(event),
             Message::TabMenu(message) => return self.tab_menu_message(message),
             Message::CloseConfirm(answer) => return self.close_confirm_message(answer),
@@ -4251,8 +4305,16 @@ impl App {
             Message::Evidence(event) => return self.evidence_event(event),
             Message::Table(message) => return self.table_message(message),
             Message::OutDiff(message) => return self.outdiff_message(message),
+            Message::Decoder(message) => return self.decoder_message(message),
+            Message::Iocs(message) => return self.iocs_message(message),
             Message::Docs(message) => return self.docs_message(message),
-            Message::Case(event) => return self.case_event(event),
+            Message::Case(event) => {
+                let task = self.case_event(event);
+                self.timeline_sync_case();
+                return task;
+            }
+            Message::Timeline(event) => return self.timeline_event(event),
+            Message::Triage(event) => return self.triage_event(event),
             Message::CopyPromptHost(id) => return self.copy_prompt_host(id),
             Message::WindowResized(size) => {
                 self.tmux_force_size();
@@ -4338,6 +4400,8 @@ impl App {
             menu::Message::Docs(pane) => self.host_docs(pane),
             menu::Message::OpenLink(pane) => self.menu_open_link(pane),
             menu::Message::CopyLink(pane) => self.menu_copy_link(pane),
+            menu::Message::CopyIoc(pane) => self.menu_copy_ioc(pane, false),
+            menu::Message::CopyIocDefanged(pane) => self.menu_copy_ioc(pane, true),
             menu::Message::DisconnectShared(pane) => {
                 self.sharing_message(sshmux_app::Msg::Disconnect(pane))
             }
@@ -4346,6 +4410,8 @@ impl App {
             menu::Message::ResetTerminal(id) => self.reset_terminal(id),
             menu::Message::Watch(pane) => self.watch_menu(pane),
             menu::Message::AskAi(pane) => self.ai_message(ai::chat_app::Msg::AskSelection(pane)),
+            menu::Message::Decode(pane) => self.open_decoder(pane),
+            menu::Message::FindIocs(pane) => self.open_iocs(pane),
             menu::Message::AiLevel(pane) => self.ai_message(ai::chat_app::Msg::ChooseLevel(pane)),
             menu::Message::AiAssist(pane) => self.agent_message(ai::agent::app::Msg::OpenFor(pane)),
             menu::Message::SaveScrollback(_)
@@ -4388,6 +4454,7 @@ impl App {
             menu::BlockOp::RunAgain => self.rerun_block(target),
             menu::BlockOp::CreateRule => self.create_rule_from_block(target),
             menu::BlockOp::OpenTable => self.open_table(target),
+            menu::BlockOp::FindIocs => self.open_block_iocs(target),
             menu::BlockOp::MarkCompare => self.mark_output(target),
             menu::BlockOp::CompareMarked => self.compare_with_marked(target),
             menu::BlockOp::AskAi => self.ai_message(ai::chat_app::Msg::AskBlock(target)),
@@ -4861,9 +4928,11 @@ impl App {
         self.ai_page_refresh();
         let context = self.snippet_context();
         let sharing_note = self.sharing_note();
+        let checks = self.checks_available();
         if let Some(dialog) = &mut self.settings_dialog {
             dialog.snippets.context = Some(context);
             dialog.hosts.sharing_note = sharing_note;
+            dialog.hosts.checks.available = checks;
         }
         self.plugin_page_refresh();
         self.vpn_page_refresh();
@@ -5394,6 +5463,7 @@ impl App {
         self.reevaluate_live();
         self.apply_user_host();
         self.apply_log_highlight();
+        self.apply_ioc_marks();
         self.sweep_recordings_if_due(Instant::now());
         // A profile may have got another scheme (its panes are drawn from a cache).
         self.note_system_scheme();
@@ -5861,7 +5931,7 @@ impl App {
     /// Opens the search bar in the focused pane (or puts the focus back into the input field).
     fn open_search(&mut self) -> Task<Message> {
         // A plugin view has no terminal to search in.
-        if self.focused().is_plugin_view() {
+        if self.focused().is_content_only() {
             return Task::none();
         }
         self.w.input_line_focused = false;
@@ -5932,7 +6002,7 @@ impl App {
     /// Opens the inline rename input in the focused pane (or puts the focus back into it).
     fn open_rename(&mut self) -> Task<Message> {
         // A plugin view has no name row (its header shows the view's title).
-        if self.focused().is_plugin_view() {
+        if self.focused().is_content_only() {
             return Task::none();
         }
         self.w.input_line_focused = false;
@@ -6174,8 +6244,20 @@ impl App {
                 let scrollback = blocks_app::scrollback_entries(pane, viewer, click);
                 let mut state = Self::pane_menu(pane, position, block, copy_extras, scrollback);
                 let link = linkmenu::at_click(pane, position, pane.metrics(metrics));
+                // The fields, not `App::ioc_marker`: the pane is borrowed from the window.
+                let mark = self.settings.terminal.mark_iocs.then(|| {
+                    ioc_marks_app::at_click(
+                        &self.ioc_marks.marker,
+                        pane,
+                        position,
+                        pane.metrics(metrics),
+                    )
+                });
+                let mark = mark.flatten();
                 state.link = link.as_ref().map(|_| id);
                 self.w.link_menu = link;
+                state.ioc_mark = mark.as_ref().map(|_| id);
+                self.w.ioc_mark_menu = mark;
                 self.finish_menu(id, &mut state);
                 self.w.menu = Some(state);
                 self.w.profile_menu = None;
@@ -6232,7 +6314,7 @@ impl App {
                 .panes
                 .iter()
                 .filter(|(_, pane)| {
-                    pane.status == connection::Status::Disconnected && !pane.is_plugin_view()
+                    pane.status == connection::Status::Disconnected && !pane.is_content_only()
                 })
                 .count()
                 > 1;
@@ -6254,36 +6336,34 @@ impl App {
             dragged_name,
             show_user_host,
         };
-        let grid = PaneGrid::new(tab.panes.grid(), |_handle, id, maximized| {
-            match tab.panes.get(*id) {
-                Some(pane) => self.pane_content(win, tab, &ctx, *id, pane, maximized),
-                None => {
-                    pane_grid::Content::new(Space::new().width(Length::Fill).height(Length::Fill))
+        // The tree of the page drawn by the shell widgets; a zoomed pane fills the area alone.
+        let leaf_ctx = ctx;
+        let views = shell::tree::Views {
+            t: *tokens_iced::tokens(),
+            sink: std::rc::Rc::new(Message::Shell),
+            leaf: std::rc::Rc::new(move |leaf| {
+                let zoomed = tab.panes.maximized().is_some();
+                match tab.panes.get(leaf.id.0) {
+                    Some(pane) => self.pane_content(win, tab, &leaf_ctx, leaf.id.0, pane, zoomed),
+                    None => Space::new().width(Length::Fill).height(Length::Fill).into(),
                 }
-            }
-        })
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .spacing(pane_spacing())
-        .min_size(min_pane_size())
-        .on_resize(split_grab_margin(), Message::GridResized)
-        .style(|_theme| pane_grid::Style {
-            hovered_region: pane_grid::Highlight {
-                background: iced::Background::Color(Color::TRANSPARENT),
-                border: Border::default(),
-            },
-            hovered_split: pane_grid::Line {
-                color: theme::tokens().verdigris,
-                width: pane_spacing(),
-            },
-            picked_split: pane_grid::Line {
-                color: theme::tokens().verdigris_hover,
-                width: pane_spacing(),
-            },
-        });
+            }),
+            tab: std::rc::Rc::new(|node| shell::stack::TabSpec::new(self.stack_title(tab, node))),
+            min_size: min_pane_size(),
+        };
+        let grid: Element<'_, Message> = match tab.panes.maximized().and_then(|id| {
+            tab.panes
+                .layout()
+                .leaves()
+                .into_iter()
+                .find(|l| l.id.0 == id)
+        }) {
+            Some(zoomed) => (views.leaf)(zoomed),
+            None => shell::tree::node_view(&views, tab.panes.layout(), &[]),
+        };
         // The key (tab ID) gives each tab its own widget state; this way the drawing
         // area reports its size again after a switch and the shell is adapted.
-        let grid = keyed::Column::with_children([(tab.id, Element::from(grid))])
+        let grid = keyed::Column::with_children([(tab.id, grid)])
             .width(Length::Fill)
             .height(Length::Fill);
         // The panes float on the window colour with a gap to the window edge (design 1);
@@ -6301,10 +6381,7 @@ impl App {
         // from a canvas behind the grid with a hole for each pane.
         let grid: Element<'_, Message> = if theme::surface::see_through() {
             let gaps = panegap::Gaps {
-                layout: tab.panes.grid_layout().clone(),
-                maximized: tab.panes.maximized().is_some(),
-                spacing: pane_spacing(),
-                min_size: min_pane_size(),
+                page: tab.panes.page().clone(),
                 padding: [gap, 0.0, gap, gap],
             };
             let gaps = Canvas::new(gaps).width(Length::Fill).height(Length::Fill);
@@ -6443,12 +6520,17 @@ impl App {
         handle: PaneId,
         pane: &'a Pane,
         maximized: bool,
-    ) -> pane_grid::Content<'a, Message> {
+    ) -> Element<'a, Message> {
         let focused = handle == tab.focus();
+        // A pane of a kind this build does not draw: a placeholder.
+        if let Some(foreign) = pane.foreign.as_ref() {
+            let content = self.foreign_content(ctx, pane, foreign, focused);
+            return self.with_drop_overlay(ctx, pane, content);
+        }
         // A plugin view: no terminal, nothing of a terminal's around it.
         if let Some(open) = pane.plugin_view.as_deref() {
             let content = self.plugin_view_content(tab, ctx, pane, open, focused);
-            return pane_grid::Content::new(self.with_drop_overlay(ctx, pane, content));
+            return self.with_drop_overlay(ctx, pane, content);
         }
         let metrics = pane.metrics(self.metrics);
         // A profile with its own scheme paints its pane's text area (and the pane's surface) in it.
@@ -6490,6 +6572,7 @@ impl App {
             selected_block: pane.blocks.selected,
             ligatures: self.settings.appearance.ligatures,
             loghl: self.log_highlighter(pane),
+            ioc_marks: self.ioc_marker(pane),
             present: self.present_masker(),
             time_hover: self.settings.terminal.time_hover,
             host_watch: self.plugins_watch_hosts(),
@@ -6549,7 +6632,10 @@ impl App {
                         .is_some_and(|l| l.connect.unencrypted()),
                     git: pane.git_info().map(git_app::header),
                     vpn: pane.vpn.as_ref().map(vpn_app::header),
-                    badges: self.pane_badges_view(pane.host.as_deref()),
+                    badges: checks_app::with_badge(
+                        self.checks_badge(id, &pane.checks),
+                        self.pane_badges_view(pane.host.as_deref()),
+                    ),
                 },
                 move |msg| Message::Rename(id, msg),
             );
@@ -6564,6 +6650,11 @@ impl App {
             canvas
         } else {
             iced::widget::stack![canvas, host_info_app::card(id, &pane.info)].into()
+        };
+        // The connection checks' card while it is open.
+        let canvas: Element<'_, Message> = match checks_app::card(id, &pane.checks) {
+            Some(card) => iced::widget::stack![canvas, card].into(),
+            None => canvas,
         };
         // The input editor's list of suggestions over the terminal, right above its bar.
         let canvas: Element<'_, Message> = match editor_app::list_overlay(pane, metrics) {
@@ -6715,7 +6806,7 @@ impl App {
             }
             None => content,
         };
-        pane_grid::Content::new(content)
+        content
     }
 
     /// `content` with the drop zones over it while a pane is moved by its name.
@@ -6985,11 +7076,29 @@ impl App {
         if let Some(card) = &win.outdiff {
             layers.push(outdiff_card::view(card, appear(anim::Key::OutDiff)).map(Message::OutDiff));
         }
+        if let Some(card) = &win.decoder {
+            layers.push(decoder_card::view(card, appear(anim::Key::Decoder)).map(Message::Decoder));
+        }
+        if let Some(card) = &win.iocs {
+            layers.push(iocs_card::view(card, appear(anim::Key::Iocs)).map(Message::Iocs));
+        }
         layers.extend(self.docs_layer(win, appear(anim::Key::Docs)));
         if let Some(card) = &win.case_card {
             layers.push(
                 case_card::view(card, self.case.as_ref(), appear(anim::Key::Case))
                     .map(|msg| Message::Case(case_app::Event::Ui(msg))),
+            );
+        }
+        if let Some(card) = &win.timeline {
+            layers.push(
+                timeline_card::view(card, appear(anim::Key::Timeline))
+                    .map(|msg| Message::Timeline(timeline_app::Event::Ui(msg))),
+            );
+        }
+        if let Some(card) = &win.triage {
+            layers.push(
+                triage_card::view(card, appear(anim::Key::Triage))
+                    .map(|msg| Message::Triage(triage_app::Event::Ui(msg))),
             );
         }
         // The settings dialog covers everything, the menu included.
@@ -7285,6 +7394,7 @@ impl App {
         subscriptions.push(self.plugin_layout_subscription());
         subscriptions.push(self.plugin_sidebar_subscription());
         subscriptions.push(self.git_subscription());
+        subscriptions.push(self.checks_subscription());
         subscriptions.push(self.files_follow_subscription());
         subscriptions.push(self.vpn_subscription());
         subscriptions.push(self.share_subscription());
@@ -8292,10 +8402,8 @@ impl App {
                 })
                 .collect();
             started += panes.len();
-            if let Some(config) = group::grid_configuration(panes) {
-                built.extend(pages::Panes::from_configuration(config, &|pane: &Pane| {
-                    pane.id
-                }));
+            if let Some(config) = group::grid_shape(panes) {
+                built.extend(pages::Panes::from_shape(config, &|pane: &Pane| pane.id));
             }
         }
         // Nothing starts until the tabs are pushed below.
@@ -10233,6 +10341,8 @@ impl App {
             }
             Command::EvidenceLogs => self.open_evidence_logs(),
             Command::Case(cmd) => self.case_command(cmd),
+            Command::Timeline => self.open_timeline(),
+            Command::Triage => self.open_triage(),
             Command::Broadcast(choice) => self.broadcast_choice(choice),
             Command::ToggleBroadcastPane => {
                 let id = self.focused().id;
@@ -10245,6 +10355,8 @@ impl App {
             }
             Command::CopyAsMarkdown => self.copy_markdown(self.focused().id),
             Command::SelectionCompare(mark) => self.selection_compare(mark),
+            Command::DecodeSelection => self.open_decoder(self.focused().id),
+            Command::FindIocs => self.open_iocs(self.focused().id),
             Command::Block(op) => self.palette_block_action(op),
             Command::ResetPaneZoom => {
                 let id = self.focused().id;
@@ -11161,8 +11273,10 @@ impl Pane {
             tmux: None,
             vpn: None,
             git: git_app::PaneGit::default(),
+            checks: checks_app::PaneChecks::default(),
             agent: agents::PaneAgent::default(),
             plugin_view: None,
+            foreign: None,
         }
     }
 
@@ -11174,7 +11288,7 @@ impl Pane {
 
     /// Whether the pane runs a local shell: neither a host pane nor a tunnel's console.
     fn is_local_shell(&self) -> bool {
-        self.launch.is_none() && !self.is_tunnel() && !self.is_plugin_view()
+        self.launch.is_none() && !self.is_tunnel() && !self.is_content_only()
     }
 
     /// The cell size the pane is drawn in: its own (zoomed with Ctrl+mouse wheel), else the
@@ -11200,6 +11314,7 @@ impl Pane {
             || self.note.is_some()
             || self.git.info.is_some()
             || self.vpn.is_some()
+            || self.checks.shows()
     }
 
     /// Makes `change` to the pane (`maximised`: it is the maximised pane of its tab), which
@@ -17463,11 +17578,9 @@ mod tests {
             name: "g".to_owned(),
         };
         let add_tab = |app: &mut App, panes: Vec<Pane>, group: Option<group::GroupTag>| {
-            let state = pages::Panes::from_configuration(
-                group::grid_configuration(panes).unwrap(),
-                &|pane: &Pane| pane.id,
-            )
-            .unwrap();
+            let state =
+                pages::Panes::from_shape(group::grid_shape(panes).unwrap(), &|pane: &Pane| pane.id)
+                    .unwrap();
             let mut tab = Tab::new(app.next_tab_id, state);
             app.next_tab_id += 1;
             tab.group = group;
@@ -17648,11 +17761,11 @@ mod tests {
         };
         let pane = app.spawn_disconnected(size, launch, None).unwrap();
         let id = pane.id;
-        let state = pages::Panes::from_configuration(
-            group::grid_configuration(vec![pane]).unwrap(),
-            &|pane: &Pane| pane.id,
-        )
-        .unwrap();
+        let state =
+            pages::Panes::from_shape(group::grid_shape(vec![pane]).unwrap(), &|pane: &Pane| {
+                pane.id
+            })
+            .unwrap();
         let mut tab = Tab::new(app.next_tab_id, state);
         app.next_tab_id += 1;
         tab.group = Some(group::GroupTag {
@@ -18236,7 +18349,7 @@ mod tests {
             }
         }
         assert_eq!(
-            flipped, 28,
+            flipped, 29,
             "every switch of the General, Terminal and Hosts pages"
         );
     }

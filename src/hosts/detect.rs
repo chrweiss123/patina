@@ -58,14 +58,21 @@ const TSH_VALUE_LONG: &[&str] = &[
 /// The program is recognised by its file name (`ssh`, `/usr/bin/ssh`). The host
 /// must pass [`validate_host`], otherwise the result is `None`; a user that does
 /// not pass [`validate_user`] is dropped. The remote command is ignored.
-pub fn ssh_destination(argv: &[String]) -> Option<(String, Option<String>)> {
+/// The destination of a command line, with the port of an `ssh` one (`-p`, `-o Port=` or
+/// `ssh://host:port`; the first one wins). A port that is not 1 to 65535 gives `None`: such a
+/// command never connects. `tsh` has no port here.
+pub fn ssh_endpoint(argv: &[String]) -> Option<(String, Option<String>, Option<u16>)> {
     let program = Path::new(argv.first()?).file_name()?.to_str()?;
-    let (destination, user) = match program {
+    let (destination, user, port) = match program {
         "ssh" => parse_ssh(&argv[1..])?,
-        "tsh" => parse_tsh(&argv[1..])?,
+        "tsh" => {
+            let (destination, user) = parse_tsh(&argv[1..])?;
+            (destination, user, None)
+        }
         _ => return None,
     };
-    validate_host(&destination).then(|| (destination, user.filter(|user| validate_user(user))))
+    validate_host(&destination)
+        .then(|| (destination, user.filter(|user| validate_user(user)), port))
 }
 
 /// Programs that show another computer, a container or a device, or a terminal session Patina
@@ -213,31 +220,34 @@ pub fn is_remote_command(argv: &[String]) -> bool {
         .any(|(i, arg)| names_remote(program_name(arg), &wrapped[i + 1..]))
 }
 
-/// Splits `user@host` at the last `@` (as ssh does) and `ssh://` URIs.
-fn split_destination(text: &str) -> (Option<String>, String) {
+/// Splits `user@host` at the last `@` (as ssh does) and `ssh://[user@]host[:port]` URIs (the
+/// port is part of neither user nor host). `None` for a URI with a bad port.
+fn split_destination(text: &str) -> Option<(Option<String>, String, Option<u16>)> {
     if let Some(uri) = text.strip_prefix("ssh://") {
-        let (user, rest) = match uri.rsplit_once('@') {
-            Some((user, rest)) => (Some(user.to_owned()), rest),
-            None => (None, uri),
+        let authority = uri.split(['/', '?', '#']).next().unwrap_or("");
+        let (without_port, port) = super::split_port(authority)?;
+        let (user, host) = match without_port.rsplit_once('@') {
+            Some((user, host)) => (Some(user.to_owned()), host),
+            None => (None, without_port),
         };
-        let host = match rest.strip_prefix('[') {
+        let host = match host.strip_prefix('[') {
             Some(inner) => inner.split(']').next().unwrap_or(""),
-            None => rest.split([':', '/']).next().unwrap_or(""),
+            None => host,
         };
-        return (user, host.to_owned());
+        return Some((user, host.to_owned(), port));
     }
-    match text.rsplit_once('@') {
-        Some((user, host)) => (Some(user.to_owned()), host.to_owned()),
-        None => (None, text.to_owned()),
-    }
+    Some(match text.rsplit_once('@') {
+        Some((user, host)) => (Some(user.to_owned()), host.to_owned(), None),
+        None => (None, text.to_owned(), None),
+    })
 }
 
-/// `User=x`, `User x` or `user = x` from an `-o` value.
-fn user_from_option(option: &str) -> Option<String> {
+/// The value of `key` in an `-o` value: `Key=x`, `Key x` or `key = x`.
+fn option_value(option: &str, key: &str) -> Option<String> {
     let option = option.trim_start();
     let key_end = option.find(|c: char| c == '=' || c.is_whitespace())?;
-    let (key, rest) = option.split_at(key_end);
-    if !key.eq_ignore_ascii_case("user") {
+    let (name, rest) = option.split_at(key_end);
+    if !name.eq_ignore_ascii_case(key) {
         return None;
     }
     let rest = rest.trim_start();
@@ -245,8 +255,9 @@ fn user_from_option(option: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
-fn parse_ssh(args: &[String]) -> Option<(String, Option<String>)> {
+fn parse_ssh(args: &[String]) -> Option<(String, Option<String>, Option<u16>)> {
     let mut user: Option<String> = None;
+    let mut port: Option<u16> = None;
     let mut host = None;
     let mut terminated = false;
     let mut i = 0;
@@ -276,9 +287,15 @@ fn parse_ssh(args: &[String]) -> Option<(String, Option<String>)> {
                             user.get_or_insert(value);
                         }
                         'o' => {
-                            if let Some(value) = user_from_option(&value) {
+                            if let Some(value) = option_value(&value, "user") {
                                 user.get_or_insert(value);
                             }
+                            if let Some(value) = option_value(&value, "port") {
+                                port.get_or_insert(super::parse_port(&value)?);
+                            }
+                        }
+                        'p' => {
+                            port.get_or_insert(super::parse_port(&value)?);
                         }
                         'O' | 'Q' => return None,
                         _ => {}
@@ -292,16 +309,19 @@ fn parse_ssh(args: &[String]) -> Option<(String, Option<String>)> {
             // The remote command starts here.
             break;
         }
-        let (from_destination, name) = split_destination(arg);
+        let (from_destination, name, from_uri) = split_destination(arg)?;
         if let Some(from_destination) = from_destination {
             user.get_or_insert(from_destination);
+        }
+        if let Some(from_uri) = from_uri {
+            port.get_or_insert(from_uri);
         }
         host = Some(name);
         if terminated {
             break;
         }
     }
-    Some((host?, user))
+    Some((host?, user, port))
 }
 
 fn parse_tsh(args: &[String]) -> Option<(String, Option<String>)> {
@@ -368,7 +388,7 @@ fn parse_tsh(args: &[String]) -> Option<(String, Option<String>)> {
             in_ssh = true;
             continue;
         }
-        let (from_destination, name) = split_destination(arg);
+        let (from_destination, name, _) = split_destination(arg)?;
         if let Some(from_destination) = from_destination {
             user.get_or_insert(from_destination);
         }
@@ -389,6 +409,69 @@ mod tests {
 
     fn hu(host: &str, user: Option<&str>) -> Option<(String, Option<String>)> {
         Some((host.to_owned(), user.map(str::to_owned)))
+    }
+
+    fn ssh_destination(argv: &[String]) -> Option<(String, Option<String>)> {
+        ssh_endpoint(argv).map(|(host, user, _)| (host, user))
+    }
+
+    fn endpoint(line: &str) -> Option<(String, Option<String>, Option<u16>)> {
+        let argv: Vec<String> = line.split(' ').map(str::to_owned).collect();
+        ssh_endpoint(&argv)
+    }
+
+    fn hup(
+        host: &str,
+        user: Option<&str>,
+        port: Option<u16>,
+    ) -> Option<(String, Option<String>, Option<u16>)> {
+        Some((host.to_owned(), user.map(str::to_owned), port))
+    }
+
+    #[test]
+    fn the_port_of_an_ssh_command_line() {
+        for (line, want) in [
+            ("ssh web01", hup("web01", None, None)),
+            ("ssh -p 2222 web01", hup("web01", None, Some(2222))),
+            (
+                "ssh -p2222 root@web01",
+                hup("web01", Some("root"), Some(2222)),
+            ),
+            ("ssh web01 -p 2222", hup("web01", None, Some(2222))),
+            ("ssh -o Port=2200 web01", hup("web01", None, Some(2200))),
+            (
+                "ssh ssh://admin@web01:2222",
+                hup("web01", Some("admin"), Some(2222)),
+            ),
+            ("ssh ssh://web01:2222/x@y", hup("web01", None, Some(2222))),
+            ("ssh ssh://[::1]:2222", hup("::1", None, Some(2222))),
+            ("ssh ssh://[::1]", hup("::1", None, None)),
+            ("ssh ssh://web01", hup("web01", None, None)),
+            // The first one wins, as in ssh.
+            ("ssh -p 2 ssh://web01:3", hup("web01", None, Some(2))),
+            // A command after the host is not read.
+            ("ssh web01 ls -p 99999", hup("web01", None, None)),
+        ] {
+            assert_eq!(endpoint(line), want, "{line}");
+        }
+        for line in [
+            "ssh -p 0 web01",
+            "ssh -p 65536 web01",
+            "ssh -p x web01",
+            "ssh -o Port=99999 web01",
+            "ssh ssh://web01:0",
+            "ssh ssh://web01:65536",
+            "ssh ssh://web01:",
+            "ssh ssh://[::1]:x",
+            "ssh ssh://[::1]2222",
+        ] {
+            assert_eq!(endpoint(line), None, "{line}");
+        }
+        // tsh has no port here.
+        assert_eq!(
+            endpoint("tsh ssh root@web01"),
+            hup("web01", Some("root"), None)
+        );
     }
 
     #[test]

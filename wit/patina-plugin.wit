@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Patina plugin API 6.
+// Patina plugin API 7.
 //
 // A plugin is a WebAssembly component of the world `plugin`. It exports what Patina calls
 // (`init`, `view`, `on-command`, ...) and may import what Patina offers (`host` interfaces). Every
@@ -14,7 +14,7 @@
 // l10n/*.ftl; what the plugin returns at run time (trees, cards) carries ready display text.
 // Colours are names of design tokens, never RGB. Ids are `[a-z0-9._-]`; a plugin names its
 // ids without its own prefix, Patina adds `plugin.<id>.`.
-package patina:plugin@6.0.0;
+package patina:plugin@7.0.0;
 
 interface types {
     enum error-code {

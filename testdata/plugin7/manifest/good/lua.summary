@@ -1,0 +1,6 @@
+demo 1.0.0 (api 7)
+name: Demo
+authors: Jane Doe <jane@example.org>
+license: MIT OR Apache-2.0
+script: main.lua
+modules: util.lua, format.lua

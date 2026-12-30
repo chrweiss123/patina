@@ -1,0 +1,5 @@
+Cisco Nexus Operating System (NX-OS) Software
+Software
+  BIOS: version 07.66
+  NXOS: version 7.0(3)I7(9)
+Kernel uptime is 0 day(s), 2 hour(s), 5 minute(s), 1 second(s)
