@@ -227,6 +227,7 @@ mod settings_ui;
 mod settings_vpn;
 mod settings_workspaces;
 mod sftp;
+mod shell;
 mod shell_modes;
 mod shellint;
 mod sidebar;
