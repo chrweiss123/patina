@@ -83,7 +83,7 @@ Keep a second way in: a vault tied to a security key does not open when the key 
 ## Locking
 
 The vault locks itself after 10 minutes without use (`lock_after_minutes` in the
-[`[secrets]` section](configuration.md), 1 to 720) and at once when the screen locks. Time
+[`[secrets]` section](configuration.md), 1 to 720) and within seconds when the screen locks. Time
 asleep counts as unused time. Reading a secret from a script does not count as use, so a
 script cannot keep the vault open. Locking wipes the key and every decrypted value from
 memory.

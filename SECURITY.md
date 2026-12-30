@@ -1852,10 +1852,13 @@ store's. It does not hide that a vault exists, nor its rough size.
   message contains one.
 - The vault locks after the idle time (`[secrets] lock_after_minutes`, measured
   on `CLOCK_BOOTTIME`, so sleep counts) and on a screen lock (logind `Lock`,
-  `ScreenSaver.ActiveChanged`); locking drops and wipes the key and all values.
+  `ScreenSaver.ActiveChanged`, seen within 5 s); locking drops and wipes the key
+  and all values. A screen lock while an unlock is still running keeps the
+  vault locked.
 - The file is read without following a link or waiting on a FIFO, with a
   16 MiB limit, and written atomically (folder 700, file 600, flushed, then the
-  folder flushed).
+  folder flushed). Writers take turns through a lock file (`vault.lock`), so
+  two Patinas writing at once never lose a change.
 
 **Accepted limits.**
 
