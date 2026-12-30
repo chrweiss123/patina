@@ -11,7 +11,7 @@ mod active;
 mod bars;
 mod contrib;
 pub mod pattern;
-pub mod pending;
+mod sync;
 mod validate;
 
 pub use active::{ActiveContributions, ActiveDiff, ContribKey, Owned};
@@ -20,6 +20,8 @@ pub use contrib::{
     Bar, BarItem, Contributions, DockPoint, HoverCard, ItemContent, Line, MarkRule, MarkStyle,
     MenuGroup, MenuItem, PaneType, SidebarView, Underline,
 };
+pub use patina_commands::{Binding, Command};
+pub use patina_settings::Section;
 pub use pattern::{MarkPattern, PatternError};
-pub use pending::{Binding, Command, Section};
+pub use sync::{apply_commands, schema_of, ApplyError};
 pub use validate::{limits, valid_msg, DockError, Problem};
