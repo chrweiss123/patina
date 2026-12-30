@@ -987,8 +987,13 @@ mod tests {
             .unwrap(),
         );
         app.secrets = unlocked;
+        // The answer ends the prompt of the offer above (made while the vault was locked): wait
+        // until the command is through, else the next `ask` can find that prompt still on the
+        // screen (echo is off until the shell goes on), `look` sees the same prompt and keeps
+        // its offer, made without the vault. Only a slow shell shows it.
         type_text(&mut app, "x");
         enter(&mut app);
+        wait_for_line(&app, |line| line == hex("x"));
         ask(&mut app, SILENT, true);
         look(&mut app, &store);
         assert_eq!(choices(&app)[0].id, "vault:box");
