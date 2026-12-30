@@ -1,0 +1,8 @@
+function on_command()
+  local t = patina.json.decode(('['):rep(100) .. (']'):rep(100))
+  local s = patina.json.encode({a = {1, 2, 3}, b = patina.json.null})
+  local r = patina.net.fetch{target = "x", path = "/"}
+  patina.store.set("s", s .. tostring(t))
+  string.format("%s%s", ("a"):rep(1e6), ("b"):rep(1e6))
+  table.concat({("a"):rep(1e7), ("b"):rep(1e7)})
+end
