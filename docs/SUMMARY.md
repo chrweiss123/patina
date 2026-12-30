@@ -110,6 +110,7 @@
 - [Protocol of remote access](protocol.md)
 - [Building from source](building.md)
 - [Architecture of 3.0](architecture-3.md)
+- [Rights of 3.0](rights.md)
 
 # Help
 
