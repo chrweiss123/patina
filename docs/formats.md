@@ -30,7 +30,7 @@ rename or delete one (see [Drag and drop](drag-and-drop.md) and the
 | File | Folder | What it holds | Format version | Stable | Exported | Since |
 |---|---|---|---|---|---|---|
 | `config.toml` | config | settings, shortcuts, profiles | `version = 1` | yes | yes | 0.4.0 |
-| `hosts.toml` | config | host lists, host notes and connection types | `version = 1` | yes | yes | 0.5.0 |
+| `inventory.json` | config | the [host inventory](hosts.md#the-host-inventory): typed-in hosts, tags and groups, host notes, connection types and host info | `"version": 1` | yes | partly (host lists, notes and connection types) | 3.0.0 |
 | `snippets.toml` | config | snippets | `version = 1` | yes | yes | 0.6.0 |
 | `layouts.toml` | config | saved layouts | `version = 1` | yes | yes | 0.7.0 |
 | `rules.toml` | config | rules | `version = 1` | yes | yes | 0.11.0 |
@@ -39,7 +39,6 @@ rename or delete one (see [Drag and drop](drag-and-drop.md) and the
 | `serial.toml` | config | serial consoles (device, speed, framing) | `version = 1` | yes | no | 2.0.0 |
 | `vpn.toml` | config | WireGuard profiles for the VPN of a pane, without keys (those are in the keyring) | `version = 1` | yes | yes | 2.0.0 |
 | `relays.toml` | config | registered relays, the relays of each paired device, the direct path; no keys (those are in the keyring) | `version = 1` | yes | no | 2.0.0 |
-| `host-info.toml` | config | host info: notes and documentation links per host, pattern or list | `version = 1` | yes | no | 2.1.0 |
 | `devices.toml` | config | paired devices of the remote access and this device's public keys (the private keys and pair secrets are in the keyring) | `version = 1` | no | no | 2.0.0 |
 | `broadcast-selections.json` | config | saved broadcast selections | `"version": 1` | yes | yes | 0.9.0 |
 | `plugin-repos.toml` | config | registered plugin repositories | `version = 1` | yes | no | 0.12.0 |
@@ -50,7 +49,6 @@ rename or delete one (see [Drag and drop](drag-and-drop.md) and the
 | `ai-levels.toml` | config | the [classification levels and redaction](ai-assistant.md#classification-levels) of the AI assistant | none | internal | no | 2.0.0 |
 | `themes/<name>.toml` | config | your own colour schemes (Patina never writes them) | optional `version = 1` | yes | yes | 0.6.0 |
 | `runbooks/<name>.md` | config | your [runbooks](runbooks.md) (Markdown) | none | – | no | 2.0.0 |
-| `host-tags.txt` | config | the tags of the [host cockpit](host-cockpit.md) | first line `# Patina host tags` | internal | no | 2.0.0 |
 | `/etc/patina/policy.toml` | system | the policy of your administrator | `version = 1` | yes | no | 0.11.0 |
 | `<name>.patina-export` | where you save it | an export | `format = 1` to `5` | yes | – | 0.9.0 |
 | `<label>-<time>.log` | recording folder | an evidence log (never rewritten) | first line `# Patina evidence log 1` | yes | no | 0.13.0 |
@@ -159,7 +157,7 @@ the config file since 2.0, the team log, the objects and backups of version 1 si
   format 1 without the line.
 - A file from a newer Patina (a higher number) is read as far as this version understands it.
   The notice bar says once: "… is from a newer Patina (format N); what this version does not
-  know is ignored." For `hosts.toml` the page Settings → Hosts says it; for plugin files there
+  know is ignored." For plugin files there
   is only a line in the log. Before Patina rewrites such a file, or one whose format version it
   cannot read, it keeps a copy as `<file>.bak`.
 
@@ -219,7 +217,7 @@ exported.
 | 2.1.0 | `host-info.toml`; new keys in `config.toml` |
 | 2.2.0 | new keys in `config.toml` |
 | 2.3.0 | `team/<relay>.log`, `team/<relay>.objects` and the relay team item in the keyring; in `config.toml` the keys `[notifications] agents` and `agent_quiet_secs`, `[terminal] files_follow` and `link_modifier`; in `session.json` the optional `agent` of a pane (the coding agent to offer to resume) |
-| 3.0.0 | `session.json` and `recovery.json` (`"version": 2`) keep a layout page per tab instead of a tree of splits; `layouts.toml` has a `page` per tab instead of `split` and `[[layout.tab.pane]]`. Files of 2.x are not read |
+| 3.0.0 | `session.json` and `recovery.json` (`"version": 2`) keep a layout page per tab instead of a tree of splits; `layouts.toml` has a `page` per tab instead of `split` and `[[layout.tab.pane]]`. Files of 2.x are not read; `inventory.json` holds the hosts, tags, groups, notes, connection types and host info, and `hosts.toml`, `host-info.toml` and `host-tags.txt` are not read (a host list is a group) |
 
 Every change from 0.4.0 to 2.3 added keys or files; nothing was renamed or removed, so every
 older file is read in full. 3.0 breaks that for the panes of sessions and layouts. The test files in `testdata/formats/` hold what each version wrote
@@ -231,8 +229,8 @@ and are read by the tests of every build.
 added are new keys and files. These formats stay readable and writable within a major
 version: `config.toml` (with the ids it
 uses: shortcut actions, context menu entries, colour scheme ids, extras, meter items, redaction
-categories), `hosts.toml`, `snippets.toml`, `layouts.toml`, `rules.toml`, `tunnels.toml`,
-`workspaces.toml`, `serial.toml`, `vpn.toml`, `relays.toml`, `host-info.toml`, `broadcast-selections.json`,
+categories), `inventory.json`, `snippets.toml`, `layouts.toml`, `rules.toml`, `tunnels.toml`,
+`workspaces.toml`, `serial.toml`, `vpn.toml`, `relays.toml`, `broadcast-selections.json`,
 `plugin-repos.toml`, `plugin-settings/<plugin>.toml`,
 `themes/<name>.toml`, `/etc/patina/policy.toml`, export files (formats 1 to 5), evidence logs
 (format 1 and the older plain logs), the keyring entries (except the relay team item of 2.3,

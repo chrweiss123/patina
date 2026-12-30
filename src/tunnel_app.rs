@@ -26,9 +26,8 @@ use crate::tunnels::file as tunnel_file;
 use crate::tunnels::status::{self, Phase, Reason};
 use crate::tunnels::{argv, probe, Kind, Tunnel};
 use crate::{
-    config, connection, failures, focus, netwatch, palette_entries, picker, policy,
-    settings_tunnels, settings_ui, tabmenu, titlebar, updater, App, Message, Pane, Session,
-    TermEvent,
+    config, connection, failures, focus, netwatch, palette_entries, policy, settings_tunnels,
+    settings_ui, tabmenu, titlebar, updater, App, Message, Pane, Session, TermEvent,
 };
 
 /// How long the ssh of a tunnel must keep running after its login before it counts as active
@@ -263,18 +262,10 @@ impl App {
         let config::Hosts {
             ssh_config, lists, ..
         } = self.settings.hosts;
-        Task::perform(
-            updater::blocking(move || {
-                settings_tunnels::ssh_hosts(
-                    picker::load(ssh_config, lists, false, false, Vec::new()).0,
-                )
-            }),
-            |result| {
-                Message::Settings(settings_ui::Message::Tunnels(settings_tunnels::Msg::Hosts(
-                    result.unwrap_or_default(),
-                )))
-            },
-        )
+        let hosts = settings_tunnels::ssh_hosts(self.inventory.rows(ssh_config, lists).0);
+        Task::done(Message::Settings(settings_ui::Message::Tunnels(
+            settings_tunnels::Msg::Hosts(hosts),
+        )))
     }
 }
 

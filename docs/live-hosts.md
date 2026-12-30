@@ -8,6 +8,11 @@ case is ignored. An entry with `*` or `?` must match the whole name
 included: `-live-` matches `dns-live-01`, but not `dns-live01` or
 `live-dns-01`.
 
+A host that carries the tag `live` in the [host inventory](hosts.md#the-host-inventory)
+is live too (give it the tag in Settings → Hosts & Broadcast → Hosts, or in the host cockpit).
+It counts everywhere the pattern does: the pane marks, the confirmation and the broadcast
+filters.
+
 Live panes are marked permanently: a red "LIVE" pill in the header row above
 the terminal, and a red dot in front of the tab title. When
 `live_pattern` changes, every open host pane is checked again.

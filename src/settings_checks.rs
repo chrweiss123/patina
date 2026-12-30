@@ -132,7 +132,7 @@ pub fn view<'a>(page: &'a Page, settings: &'a Settings) -> Element<'a, Message> 
     )];
     rows.push(setting(
         tr("Check these hosts").to_owned(),
-        Some(tr("Host name patterns separated by commas, e.g. web-*. Empty: none.").to_owned()),
+        Some(tr("Host name patterns or tag:name, group:name, separated by commas, e.g. web-*. Empty: none.").to_owned()),
         field(
             "checks-hosts",
             tr("e.g. web-*, db01"),

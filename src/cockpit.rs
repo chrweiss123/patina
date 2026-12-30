@@ -2,12 +2,9 @@
 //! The host cockpit's own logic (the panel is `cockpit_app.rs`): the tags of hosts, the search
 //! over hosts and their tags, and the reachability check.
 //!
-//! Tags are Patina's: they live in their own small file beside the config file
-//! (`host-tags.txt`, mode 600), never in `~/.ssh/config` (only ever read) nor in a host list.
-//! One line per host: the host name, then its tags, separated by spaces. The file is read with
-//! a size cap and every line is checked (a valid host name, at most [`MAX_TAGS`] tags of at
-//! most [`MAX_TAG_CHARS`] letters, digits, `-`, `_` or `.`); a file with lines Patina cannot
-//! read is never rewritten, so nothing written by hand gets lost.
+//! Tags are the inventory's (`inventory_app.rs`, file `inventory.json`), never written to
+//! `~/.ssh/config` (only ever read). What the user types is cleaned here: at most [`MAX_TAGS`]
+//! tags of at most [`MAX_TAG_CHARS`] letters, digits, `-`, `_` or `.`.
 //!
 //! The check opens a TCP connection to the host's ssh port (a telnet host's telnet port; serial
 //! consoles and mosh hosts are not checked) and closes it at once (Patina has
@@ -19,26 +16,18 @@
 //! ever runs when the user asks for it (or with the setting `hosts.auto_check`, off by default).
 
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::hosts::{self, Connect, Host};
-use crate::i18n::{fill, tr};
+use crate::i18n::tr;
 
-/// The tags file, beside the config file.
-pub const TAGS_FILE: &str = "host-tags.txt";
-/// Largest tags file read.
-pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
-/// Most hosts with tags.
-pub const MAX_HOSTS: usize = 10_000;
 /// Most tags of one host.
 pub const MAX_TAGS: usize = 16;
 /// Longest tag, in characters.
 pub const MAX_TAG_CHARS: usize = 32;
-const HEADER: &str = "# Patina host tags: one host per line, then its tags. Written by Patina.";
 
 /// How long one connection attempt of the check may take.
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(3);
@@ -49,11 +38,6 @@ const MAX_ADDRESSES: usize = 4;
 
 /// Tags by host (the key: [`hosts::host_key`] of the name).
 pub type Tags = BTreeMap<String, Vec<String>>;
-
-/// The tags file beside the config file `config`.
-pub fn tags_path_beside(config: &Path) -> PathBuf {
-    config.with_file_name(TAGS_FILE)
-}
 
 /// A tag as Patina keeps it: without a leading `#`, lowercase, 1 to [`MAX_TAG_CHARS`] letters,
 /// digits, `-`, `_` or `.`; `None` for anything else.
@@ -85,88 +69,6 @@ pub fn parse_typed(text: &str) -> (Vec<String>, usize) {
     (tags, dropped)
 }
 
-/// The file's content: the tags and the number of lines that could not be read (an invalid
-/// host or tag, too many tags, a second line for a host, more than [`MAX_HOSTS`] hosts).
-pub fn parse(text: &str) -> (Tags, usize) {
-    let mut tags = Tags::new();
-    let mut bad = 0;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let mut words = line.split_whitespace();
-        let host = words.next().unwrap_or_default();
-        let key = hosts::host_key(host);
-        let words: Vec<&str> = words.collect();
-        let cleaned: Vec<String> = words.iter().filter_map(|word| clean_tag(word)).collect();
-        let ok = hosts::validate_host(host)
-            && !cleaned.is_empty()
-            && cleaned.len() == words.len()
-            && cleaned.len() <= MAX_TAGS
-            && !tags.contains_key(&key)
-            && tags.len() < MAX_HOSTS;
-        if !ok {
-            bad += 1;
-            continue;
-        }
-        let mut unique: Vec<String> = Vec::new();
-        for tag in cleaned {
-            if !unique.contains(&tag) {
-                unique.push(tag);
-            }
-        }
-        tags.insert(key, unique);
-    }
-    (tags, bad)
-}
-
-/// The file's content for `tags` (hosts sorted; a host without tags is left out).
-pub fn serialize(tags: &Tags) -> String {
-    let mut out = format!("{HEADER}\n");
-    for (host, list) in tags.iter().filter(|(_, list)| !list.is_empty()) {
-        out.push_str(&format!("{host} {}\n", list.join(" ")));
-    }
-    out
-}
-
-/// Reads the tags file (missing: no tags) and the number of lines it could not read.
-pub fn load(path: &Path) -> Result<(Tags, usize), String> {
-    match crate::config::read_bounded(path, MAX_FILE_BYTES) {
-        Ok(Some(text)) => Ok(parse(&text)),
-        Ok(None) => Ok((Tags::new(), 0)),
-        Err(error) => Err(hosts::read_error(path, error)),
-    }
-}
-
-/// Gives the host `name` the tags `list` (none: removes it) and writes the file again (atomic,
-/// mode 600). The file is read first, so the tags another window saved stay; a file that cannot
-/// be read, or has lines Patina could not read, is left as it is. Returns all tags.
-pub fn set(path: &Path, name: &str, list: Vec<String>) -> Result<Tags, String> {
-    let (mut tags, bad) = load(path)?;
-    if bad > 0 {
-        return Err(fill(
-            tr("{file} has lines Patina cannot read; correct or remove them first."),
-            &[("file", &hosts::printable(&path.display().to_string()))],
-        ));
-    }
-    let key = hosts::host_key(name);
-    if list.is_empty() {
-        tags.remove(&key);
-    } else if tags.len() >= MAX_HOSTS && !tags.contains_key(&key) {
-        return Err(fill(
-            tr("At most {count} hosts can have tags."),
-            &[("count", &MAX_HOSTS.to_string())],
-        ));
-    } else {
-        tags.insert(key, list);
-    }
-    let text = serialize(&tags);
-    crate::config::write_atomic(path, |file| file.write_all(text.as_bytes()))
-        .map_err(|error| hosts::write_error(path, error))?;
-    Ok(tags)
-}
-
 /// The tags of `host`.
 pub fn tags_of<'a>(tags: &'a Tags, host: &str) -> &'a [String] {
     tags.get(&hosts::host_key(host))
@@ -176,8 +78,9 @@ pub fn tags_of<'a>(tags: &'a Tags, host: &str) -> &'a [String] {
 
 /// Whether a host matches the search `query`: every word of it must be found, case-insensitive,
 /// in the host name, the user, the source or a tag; a word starting with `#` only in the tags
-/// (the start of a tag; `#` alone: any tag).
-pub fn matches(host: &Host, source: &str, tags: &[String], query: &str) -> bool {
+/// (the start of a tag; `#` alone: any tag); `tag:x` is the same, and `group:x` finds the hosts
+/// of a group of the inventory. A plain word is also searched in the groups.
+pub fn matches(host: &Host, source: &str, tags: &[String], groups: &[String], query: &str) -> bool {
     let haystack = [
         host.name.to_lowercase(),
         host.user.as_deref().unwrap_or_default().to_lowercase(),
@@ -185,11 +88,19 @@ pub fn matches(host: &Host, source: &str, tags: &[String], query: &str) -> bool 
     ];
     query.split_whitespace().all(|word| {
         let word = word.to_lowercase();
-        match word.strip_prefix('#') {
+        if let Some(group) = word.strip_prefix("group:") {
+            return groups
+                .iter()
+                .any(|known| known.to_lowercase().starts_with(group));
+        }
+        match word.strip_prefix('#').or_else(|| word.strip_prefix("tag:")) {
             Some(tag) => tags.iter().any(|known| known.starts_with(tag)),
             None => {
                 haystack.iter().any(|field| field.contains(&word))
                     || tags.iter().any(|known| known.contains(&word))
+                    || groups
+                        .iter()
+                        .any(|known| known.to_lowercase().contains(&word))
             }
         }
     })
@@ -438,74 +349,39 @@ mod tests {
     }
 
     #[test]
-    fn tags_round_trip_through_the_file() {
-        let dir = TempDir::sub("cockpit-tags");
-        let path = tags_path_beside(&dir.join("patina").join("config.toml"));
-        assert_eq!(load(&path).unwrap(), (Tags::new(), 0), "a missing file");
-        let (typed, dropped) = parse_typed("#Prod, web  prod bad/tag dmz");
-        assert_eq!(typed, ["prod", "web", "dmz"]);
-        assert_eq!(dropped, 1);
-        set(&path, "Web01.example", typed.clone()).unwrap();
-        let all = set(&path, "db1", vec!["db".into()]).unwrap();
-        assert_eq!(load(&path).unwrap(), (all.clone(), 0));
-        assert_eq!(tags_of(&all, "WEB01.example"), typed.as_slice());
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            format!("{HEADER}\ndb1 db\nweb01.example prod web dmz\n")
-        );
-        assert_eq!(crate::hosts::files::test_support::mode(&path), 0o600);
-        // No tags: the host leaves the file.
-        let all = set(&path, "db1", Vec::new()).unwrap();
-        assert!(tags_of(&all, "db1").is_empty());
-        assert_eq!(parse(&serialize(&all)), (all, 0));
-    }
-
-    #[test]
-    fn the_parser_is_bounded_and_keeps_hand_written_lines() {
-        let many = (0..=MAX_TAGS)
-            .map(|i| format!("t{i}"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let text = format!(
-            "# comment\n\nweb1 a b a\nweb1 again\nbad;host x\nnotags\nweb2 ok bad/tag\nweb3 {many}\nweb4 {}\n[::1] v6\n",
-            "x".repeat(MAX_TAG_CHARS + 1)
-        );
-        let (tags, bad) = parse(&text);
-        assert_eq!(tags.len(), 2);
-        assert_eq!(tags["web1"], ["a", "b"]);
-        assert_eq!(tags["::1"], ["v6"]);
-        assert_eq!(bad, 6);
-        // More hosts than allowed: the rest is counted, not kept.
-        let lots: String = (0..MAX_HOSTS + 3).map(|i| format!("h{i} t\n")).collect();
-        let (tags, bad) = parse(&lots);
-        assert_eq!((tags.len(), bad), (MAX_HOSTS, 3));
-        // A file with such lines is never rewritten.
-        let dir = TempDir::sub("cockpit-tags-bad");
-        let path = dir.join("host-tags.txt");
-        std::fs::write(&path, "web1 a\nweb2 bad/tag\n").unwrap();
-        assert!(set(&path, "web3", vec!["c".into()]).is_err());
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "web1 a\nweb2 bad/tag\n"
-        );
-        // Too large a file is refused.
-        std::fs::write(&path, "a".repeat(MAX_FILE_BYTES as usize + 1)).unwrap();
-        assert!(load(&path).is_err());
-    }
-
-    #[test]
     fn search_finds_names_users_sources_and_tags() {
         let web = host("web01.example", Some("deploy"));
         let tags = vec!["prod".to_owned(), "frontend".to_owned()];
+        let groups = vec!["Berlin".to_owned()];
         for query in [
-            "", "WEB", "deploy", "web list", "#prod", "#fro", "front", "#",
+            "",
+            "WEB",
+            "deploy",
+            "web list",
+            "#prod",
+            "#fro",
+            "front",
+            "#",
+            "tag:prod",
+            "group:berlin",
+            "group:ber",
+            "group:",
+            "berlin",
+            "tag:prod group:berlin",
         ] {
-            assert!(matches(&web, "List web", &tags, query), "{query}");
+            assert!(matches(&web, "List web", &tags, &groups, query), "{query}");
         }
-        for query in ["db", "#web", "web #db", "#prod db"] {
-            assert!(!matches(&web, "List web", &tags, query), "{query}");
+        for query in [
+            "db",
+            "#web",
+            "web #db",
+            "#prod db",
+            "group:prod",
+            "tag:berlin",
+        ] {
+            assert!(!matches(&web, "List web", &tags, &groups, query), "{query}");
         }
-        assert!(!matches(&web, "List web", &[], "#"));
+        assert!(!matches(&web, "List web", &[], &[], "#"));
     }
 
     #[test]

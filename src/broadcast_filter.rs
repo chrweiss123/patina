@@ -6,7 +6,8 @@
 //! (any run of characters) or `?` (one character) must match a whole host name or the whole
 //! pane name; a pattern without them matches anywhere in either (the rule the live pattern
 //! uses, see `guard::is_live`). Case is ignored, and so are a `user@` and a trailing dot.
-//! No pattern keeps every pane.
+//! A pattern `tag:name` or `group:name` keeps the panes of the hosts that carry that tag or are
+//! in that group of the inventory (`inventory_app.rs`). No pattern keeps every pane.
 //!
 //! Pure functions only: they serve the selection card and the fuzz target.
 
@@ -25,6 +26,8 @@ pub struct Facts {
     pub hosts: Vec<String>,
     /// Shown as live (opened for a live host, or a host matching the live pattern).
     pub live: bool,
+    /// The labels of its hosts in the inventory: `tag:x` and `group:y`, lowercase.
+    pub labels: Vec<String>,
 }
 
 /// The quick filter beside the patterns.
@@ -74,13 +77,36 @@ fn normalise(text: &str) -> String {
     text.strip_suffix('.').unwrap_or(text).to_lowercase()
 }
 
+/// The label a pattern `tag:x` or `group:y` names (in the form [`Facts::labels`] has it).
+pub(crate) fn label_of(pattern: &str) -> Option<String> {
+    let (kind, name) = pattern.split_once(':')?;
+    (matches!(kind, "tag" | "group") && !name.is_empty()).then(|| format!("{kind}:{name}"))
+}
+
+/// The labels of a host as [`Facts::labels`] holds them.
+pub fn labels_of<'a>(
+    tags: impl IntoIterator<Item = &'a String>,
+    groups: impl IntoIterator<Item = &'a String>,
+) -> Vec<String> {
+    tags.into_iter()
+        .map(|tag| format!("tag:{tag}"))
+        .chain(
+            groups
+                .into_iter()
+                .map(|group| format!("group:{}", group.to_lowercase())),
+        )
+        .collect()
+}
+
 /// Whether `pattern` matches one of the pane's hosts or its name (see the module comment).
 pub fn matches(pattern: &str, facts: &Facts) -> bool {
     let pattern = normalise(pattern);
     if pattern.is_empty() {
         return false;
     }
-    if pattern.contains(['*', '?']) {
+    if let Some(label) = label_of(&pattern) {
+        facts.labels.iter().any(|known| known == &label)
+    } else if pattern.contains(['*', '?']) {
         facts
             .hosts
             .iter()
@@ -115,7 +141,25 @@ mod tests {
             name: name.to_owned(),
             hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
             live,
+            labels: Vec::new(),
         }
+    }
+
+    #[test]
+    fn tag_and_group_patterns_follow_the_labels_of_the_hosts() {
+        let mut dns = facts("bash", &["dns-live-01"], false);
+        dns.labels = labels_of(&["prod".to_owned()], &["Berlin".to_owned()]);
+        assert!(matches("tag:prod", &dns) && matches("TAG:Prod", &dns));
+        assert!(matches("group:berlin", &dns));
+        assert!(!matches("tag:berlin", &dns) && !matches("group:prod", &dns));
+        assert!(!matches("tag:", &dns), "an empty label matches nothing");
+        // Not a label name: an ordinary pattern, found in the name or the host.
+        assert!(!matches("tags:prod", &dns));
+        let named = facts("tag:prod", &[], false);
+        assert!(!matches("tag:prod", &named), "a pane name is no label");
+        let patterns = vec!["tag:prod".to_owned()];
+        assert!(passes(&patterns, LiveFilter::All, &dns));
+        assert!(!passes(&patterns, LiveFilter::All, &named));
     }
 
     #[test]

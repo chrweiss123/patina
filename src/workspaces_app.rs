@@ -161,7 +161,7 @@ impl App {
         if !space.layout.is_empty() {
             tasks.push(self.open_layout(&space.layout));
         }
-        let lists = hosts::lists::saved();
+        let lists = crate::inventory_lists::saved();
         for name in &space.host_lists {
             if !lists.iter().any(|list| same_name(&list.name, name)) {
                 self.add_notice(fill(

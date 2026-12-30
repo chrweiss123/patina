@@ -540,10 +540,12 @@ fn the_check_reports_broken_2_1_files_without_changing_them() {
         let old = fs::read_to_string(&path).unwrap();
         fs::write(path, old + text).unwrap();
     };
-    append(
-        config_dir.join("host-info.toml"),
-        "\n[[info]]\nname = \"\"\n",
-    );
+    // 3.0 does not read the 2.x host files; its inventory has its own check.
+    fs::write(
+        config_dir.join("inventory.json"),
+        r#"{"version": 1, "info": [{"name": "x", "hosts": ["h"], "links": ["javascript:alert(1)"]}]}"#,
+    )
+    .unwrap();
     append(
         config_dir.join("serial.toml"),
         "\n[[serial]]\nname = \"x\"\n",
@@ -565,7 +567,7 @@ fn the_check_reports_broken_2_1_files_without_changing_them() {
     let notices = without_layouts(notices);
     assert_eq!(notices.len(), 5, "{notices:#?}");
     for (notice, part) in notices.iter().zip([
-        "host-info.toml",
+        "inventory.json",
         "serial.toml",
         "ai-levels.toml",
         "alarm-list",

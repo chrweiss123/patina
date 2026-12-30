@@ -89,6 +89,10 @@ mod hyperlinks;
 mod i18n;
 mod icons;
 mod instance;
+mod inventory_app;
+mod inventory_import;
+mod inventory_lists;
+mod inventory_store;
 mod ioc_marks;
 mod ioc_marks_app;
 mod iocs;
@@ -230,6 +234,7 @@ mod settings_conn;
 mod settings_editor;
 mod settings_extras;
 mod settings_hosts;
+mod settings_inventory;
 mod settings_keys;
 mod settings_layouts;
 mod settings_library;
@@ -1282,7 +1287,8 @@ struct App {
     host_info: Arc<Vec<host_info::Entry>>,
     /// `host-info.toml` (next to the config file), watched for hand edits; no path: none
     /// (tests).
-    info_file: WatchedFile,
+    /// Every host: the ssh configuration, the typed-in hosts and the modules' (`inventory_app.rs`).
+    inventory: inventory_app::InventoryApp,
     /// Export and import of the settings (see `transfer_app.rs`).
     transfer: transfer_app::State,
     /// The SSH tunnels that run, and their hidden consoles (see `tunnel_app.rs`).
@@ -1985,9 +1991,14 @@ impl App {
         );
         // The saved layouts too (the name of the start layout is in the config file).
         let layouts_path = config_path.as_deref().map(layouts::path_beside);
-        let info_path = config_path
-            .as_deref()
-            .map(|path| path.with_file_name(host_info::FILE));
+        let mut inventory = inventory_app::InventoryApp::open(
+            config_path
+                .as_deref()
+                .map(|path| path.with_file_name(inventory_store::FILE)),
+            inventory_import::Roots::real(),
+        )
+        .publishing();
+        notices.extend(inventory.take_notices());
         if let Some(path) = &layouts_path {
             match layouts::reload_from(path) {
                 layouts::Reload::Loaded(loaded) => {
@@ -2002,7 +2013,7 @@ impl App {
             }
             notices.truncate(MAX_NOTICES);
         }
-        let (host_info, info_dropped) = host_info_app::read(info_path.as_deref());
+        let (host_info, info_dropped) = inventory.info();
         notices.extend(host_info_app::dropped_notice(info_dropped));
         // The saved broadcast selections (their own file next to the config file).
         let (selections, selection_notices) =
@@ -2140,7 +2151,7 @@ impl App {
             case: None,
             host_notes: Arc::new(notes_app::read()),
             host_info: Arc::new(host_info),
-            info_file: WatchedFile::new(info_path),
+            inventory,
             transfer: transfer_app::State::new(),
             tunnels: tunnel_app::Tunnels::default(),
             // Tests never reach the real runtime folder: they set a socket of their own.
@@ -4031,6 +4042,8 @@ impl App {
                     self.show_held_notice();
                     // The click that focused the window cannot approve a script's request.
                     self.secret_access.window_focused();
+                    // The inventory files may have changed while the window was away.
+                    self.reload_inventory();
                     rights_app::window_focused();
                 }
                 self.set_window_focus(focused);
@@ -4133,7 +4146,7 @@ impl App {
                 self.reload_workspaces();
                 self.reload_layouts();
                 self.reload_selections();
-                self.reload_host_info();
+                self.reload_inventory();
                 return self.sync_plugins_setting();
             }
             Message::NoticesDismiss => {
@@ -5014,7 +5027,7 @@ impl App {
                 .cloned()
                 .unwrap_or_else(|| tr("local").to_owned()),
             target,
-            lists: hosts::lists::saved(),
+            lists: crate::inventory_lists::saved(),
         }
     }
 
@@ -5045,6 +5058,7 @@ impl App {
                 ))
             });
         let saved_notes = dialog.hosts.take_saved_notes();
+        let inventory_changed = dialog.hosts.inventory.take_changed();
         // The Plugins page shows the application's plugins (after it was chosen, too), the
         // Export & Import page what the application did.
         self.plugin_page_refresh();
@@ -5053,6 +5067,9 @@ impl App {
         self.secrets_page_refresh();
         if let Some(notes) = saved_notes {
             self.set_host_notes(&hosts::lists::Notes::new(&notes));
+        }
+        if let Some(rescan) = inventory_changed {
+            self.inventory_changed(rescan);
         }
         let task = match outcome {
             settings_ui::Outcome::Nothing => Task::none(),
@@ -7484,8 +7501,8 @@ impl App {
             .chain(self.layouts_file.path.iter())
             .chain(self.selections.path.iter())
             .chain(self.themes_dir.path.iter())
-            .chain(self.info_file.path.iter())
             .cloned()
+            .chain(self.inventory.watched())
             .collect();
         if !watched.is_empty() {
             subscriptions.push(config::poll(watched).map(|()| Message::ConfigPoll));
@@ -7735,7 +7752,7 @@ fn color_answer(
 
 /// Names of the saved host lists (an unreadable file: none).
 fn saved_list_names() -> Vec<String> {
-    hosts::lists::saved()
+    crate::inventory_lists::saved()
         .into_iter()
         .map(|list| list.name)
         .collect()
@@ -7763,7 +7780,7 @@ impl App {
     /// hosts are only opened when the user presses "Open"; a list that is gone or
     /// unreadable opens the empty dialog.
     fn open_host_dialog_with_list(&mut self, name: &str) -> Task<Message> {
-        let list = hosts::lists::saved()
+        let list = crate::inventory_lists::saved()
             .into_iter()
             .find(|list| list.name == name);
         let Some(list) = list else {
@@ -7797,8 +7814,10 @@ impl App {
             hostdialog::Outcome::Open(request) => {
                 self.w.host_dialog = None;
                 // A failed save (or the backup it made) is reported, the hosts are opened anyway.
-                if let (Some(list), Some(path)) = (request.save, hosts::lists::default_path()) {
-                    match hosts::lists::add_list_keeping_mark(&path, list) {
+                if let (Some(list), Some(path)) =
+                    (request.save, crate::inventory_lists::default_path())
+                {
+                    match crate::inventory_lists::add_list_keeping_mark(&path, list) {
                         Ok(None) => {}
                         Ok(Some(notice)) | Err(notice) => self.add_notice(notice),
                     }
@@ -8501,7 +8520,7 @@ impl App {
                 Some(shown) => format!("{shown}@{}", host.name),
                 None => host.name.clone(),
             };
-            let live = live || guard::is_live(&host.name, &self.settings.broadcast.live_pattern);
+            let live = live || self.is_live_host(&host.name);
             members.push(group::Member {
                 title,
                 program,
@@ -9133,13 +9152,15 @@ impl App {
     /// pattern may have changed. A pane that becomes live gets its label strip.
     fn reevaluate_live(&mut self) {
         let pattern = self.settings.broadcast.live_pattern.clone();
+        let tagged = self.inventory.live_names();
         let metrics = self.metrics;
         for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
             for (maximised, pane) in tab.panes_mut_flagged() {
                 let Some(host) = pane.host.as_deref() else {
                     continue;
                 };
-                let live = guard::is_live(host, &pattern);
+                let live = guard::is_live(host, &pattern)
+                    || tagged.contains(&hosts::comparable_host(host));
                 if live != pane.live {
                     pane.change_strip(maximised, metrics, |pane| pane.live = live);
                 }
@@ -9671,7 +9692,7 @@ impl App {
             .and_then(panename::sanitize_name)
             .or_else(|| panename::sanitize_name(&launch.title()));
         pane.launched = true;
-        pane.live = guard::is_live(&launch.host, &self.settings.broadcast.live_pattern);
+        pane.live = self.is_live_host(&launch.host);
         pane.note = self.note_for(Some(launch.host.as_str()));
         pane.info = self.host_info_card(Some(launch.host.as_str()));
         pane.host = Some(launch.host.clone());
@@ -9710,20 +9731,16 @@ impl App {
         picker.set_notes(Arc::clone(&self.host_notes));
         picker.set_docs(
             Arc::clone(&self.host_info),
-            host_info_app::lists_for(&self.host_info),
+            host_info_app::lists_for(&self.host_info, &self.inventory.host_lists()),
         );
         let (id, search) = (picker.load_id, picker.search_id.clone());
         self.w.picker = Some(picker);
         let config::Hosts {
-            ssh_config,
-            lists,
-            history,
-            teleport,
-            ..
+            history, teleport, ..
         } = self.settings.hosts;
         let extra = self.plugin_host_sources();
         let load = Task::perform(
-            updater::blocking(move || picker::load(ssh_config, lists, history, teleport, extra)),
+            updater::blocking(move || picker::load(history, teleport, extra)),
             move |result| Message::Picker(picker::Msg::Loaded(id, result)),
         );
         // A note edited by hand shows when the picker opens.
@@ -9824,9 +9841,18 @@ impl App {
             picker::Msg::Loaded(id, result) => {
                 let result = result.map(|(mut hosts, errors, extras)| {
                     hosts.extend(devices);
+                    let (hosts, keys) = self.inventory.compose(
+                        hosts,
+                        self.settings.hosts.ssh_config,
+                        self.settings.hosts.lists,
+                    );
+                    picker.set_inventory(Arc::clone(self.inventory.inventory()), keys);
                     (hosts, errors, extras)
                 });
                 picker.loaded(id, result);
+                for notice in self.inventory.take_notices() {
+                    self.add_notice(notice);
+                }
                 // The plugins' host sources: their failures count as every call's do.
                 self.plugin_host_outcomes();
             }
@@ -9946,7 +9972,7 @@ impl App {
                 active: index == self.w.active,
             })
             .collect();
-        let host_lists = hosts::lists::saved();
+        let host_lists = crate::inventory_lists::saved();
         let plugin_snippets = self.plugin_snippets();
         // The panes a snippet would reach, looked at once (not once per snippet), and only if
         // a snippet has a scope.
@@ -10578,7 +10604,7 @@ impl App {
         // Meant for other panes: asked first (the panes are looked at again, they may have changed).
         if !snippet.scope.is_everywhere() {
             let reached = self.snippet_targets();
-            let host_lists = hosts::lists::saved();
+            let host_lists = crate::inventory_lists::saved();
             let misses = Self::scope_misses(&snippet.scope, &reached, &host_lists);
             if !misses.is_empty() {
                 self.w.menu = None;

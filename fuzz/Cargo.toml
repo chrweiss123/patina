@@ -226,6 +226,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "inventory_json"
+path = "fuzz_targets/inventory_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "host_list"
 path = "fuzz_targets/host_list.rs"
 test = false

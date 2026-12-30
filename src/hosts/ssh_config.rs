@@ -318,7 +318,7 @@ pub(super) fn split_args(text: &str) -> Option<Vec<String>> {
 /// is complete: `false` when a folder could not be listed (other than missing or not a folder,
 /// which glob(3) skips as well), a name in it is not UTF-8, or the matches were cut off at
 /// `MAX_GLOB_MATCHES`.
-pub(super) fn expand_glob(path: &Path) -> (Vec<PathBuf>, bool) {
+pub(crate) fn expand_glob(path: &Path) -> (Vec<PathBuf>, bool) {
     let mut complete = true;
     let mut current = vec![PathBuf::new()];
     for component in path.components() {

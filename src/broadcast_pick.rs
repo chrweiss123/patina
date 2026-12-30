@@ -671,6 +671,7 @@ mod tests {
                 name: name.into(),
                 hosts: vec![host.into()],
                 live,
+                labels: Vec::new(),
             },
             checked: false,
         }

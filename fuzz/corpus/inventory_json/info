@@ -1,0 +1,1 @@
+{"version": 1, "info": [{"name": "Web", "hosts": ["web-*"], "groups": ["front"], "level": "warning", "text": "Maintenance on **Tuesdays**.", "links": ["Wiki https://wiki.example.org/web"]}]}

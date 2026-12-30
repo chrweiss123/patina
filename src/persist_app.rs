@@ -20,9 +20,7 @@ use crate::persist_client::{Link, LinkError, Release};
 use crate::persist_proto::Refusal;
 use crate::session::{GridSize, Session};
 use crate::session_state::{self, PaneSnap, Snapshot};
-use crate::{
-    cell_pixels, connection, editor_app, guard, panename, windows, App, Message, Pane, Tab,
-};
+use crate::{cell_pixels, connection, editor_app, panename, windows, App, Message, Pane, Tab};
 
 /// The answer to "Keep your shells running?".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -563,7 +561,7 @@ impl App {
                     .and_then(panename::sanitize_name)
                     .or_else(|| panename::sanitize_name(&launch.title()));
                 pane.launched = true;
-                pane.live = guard::is_live(&launch.host, &self.settings.broadcast.live_pattern);
+                pane.live = self.is_live_host(&launch.host);
                 pane.note = self.note_for(Some(launch.host.as_str()));
                 pane.host = Some(launch.host.clone());
                 pane.status = connection::Status::Running;

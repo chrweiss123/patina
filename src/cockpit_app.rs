@@ -16,7 +16,6 @@
 use crate::present_view::{text, text_input};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use iced::keyboard::key::Named;
@@ -101,6 +100,8 @@ pub struct State {
     /// The highlighted row, an index into `shown`.
     pub selected: usize,
     pub tags: Tags,
+    /// The groups of the hosts in the inventory, by the same keys.
+    pub groups: Tags,
     /// The tags typed for the highlighted host, while they are edited.
     pub draft: Option<String>,
     /// The results of the checks by host key (only of hosts the user checked).
@@ -124,6 +125,7 @@ impl State {
 
     fn refilter(&mut self) {
         let tags = &self.tags;
+        let groups = &self.groups;
         let query = &self.query;
         self.shown = self
             .rows
@@ -139,6 +141,7 @@ impl State {
                     &row.host,
                     &sources,
                     cockpit::tags_of(tags, &row.host.name),
+                    cockpit::tags_of(groups, &row.host.name),
                     query,
                 )
             })
@@ -181,14 +184,6 @@ fn rows_of(hosts: Vec<Host>, extras: &hosts::extra::Extras) -> Vec<Row> {
 }
 
 impl App {
-    /// The tags file (none without a config file: tests).
-    fn cockpit_tags_path(&self) -> Option<PathBuf> {
-        self.config_file
-            .path
-            .as_deref()
-            .map(cockpit::tags_path_beside)
-    }
-
     /// The panel was opened: the hosts and tags are read again. Checks nothing (unless
     /// `hosts.auto_check` is on, once the hosts are there).
     pub(crate) fn cockpit_opened(&mut self) -> Task<Message> {
@@ -202,45 +197,20 @@ impl App {
         let id = NEXT_LOAD.fetch_add(1, Ordering::Relaxed);
         self.w.cockpit.loading = Some(id);
         let crate::config::Hosts {
-            ssh_config,
-            lists,
-            history,
-            teleport,
-            ..
+            history, teleport, ..
         } = self.settings.hosts;
         let extra = self.plugin_host_sources();
         Task::perform(
-            updater::blocking(move || {
-                crate::picker::load(ssh_config, lists, history, teleport, extra)
-            }),
+            updater::blocking(move || crate::picker::load(history, teleport, extra)),
             move |result| panel_message(Msg::Loaded(id, result)),
         )
     }
 
     fn cockpit_read_tags(&mut self) {
-        let path = self.cockpit_tags_path();
-        let state = &mut self.w.cockpit;
-        state.errors.clear();
-        let Some(path) = path else {
-            return;
-        };
-        match cockpit::load(&path) {
-            Ok((tags, bad)) => {
-                state.tags = tags;
-                if bad > 0 {
-                    state.errors.push(fill(
-                        count_text(
-                            bad,
-                            "{file}: 1 line could not be read.",
-                            "{file}: {count} lines could not be read.",
-                        )
-                        .as_str(),
-                        &[("file", &hosts::printable(&path.display().to_string()))],
-                    ));
-                }
-            }
-            Err(error) => state.errors.push(error),
-        }
+        self.w.cockpit.errors.clear();
+        self.reload_inventory();
+        self.w.cockpit.tags = self.inventory.tag_map();
+        self.w.cockpit.groups = self.inventory.group_map();
     }
 
     fn cockpit_loaded(
@@ -257,6 +227,12 @@ impl App {
         let highlighted = state.current().map(|row| row.host.clone());
         match result {
             Ok((hosts, errors, extras)) => {
+                let (hosts, _) = self.inventory.compose(
+                    hosts,
+                    self.settings.hosts.ssh_config,
+                    self.settings.hosts.lists,
+                );
+                let state = &mut self.w.cockpit;
                 state.rows = rows_of(hosts, &extras);
                 state.errors.extend(errors);
             }
@@ -287,7 +263,7 @@ impl App {
     /// info changed.
     pub(crate) fn cockpit_info_refresh(&mut self) {
         use crate::host_info_app::{host_target, lists_for, matching};
-        let lists = lists_for(&self.host_info);
+        let lists = lists_for(&self.host_info, &self.inventory.host_lists());
         let entries = std::sync::Arc::clone(&self.host_info);
         for win in self.windows_mut() {
             for row in &mut win.cockpit.rows {
@@ -342,7 +318,6 @@ impl App {
     }
 
     fn cockpit_save_tags(&mut self) {
-        let path = self.cockpit_tags_path();
         let state = &mut self.w.cockpit;
         let (Some(draft), Some(name)) = (
             state.draft.clone(),
@@ -350,13 +325,15 @@ impl App {
         ) else {
             return;
         };
-        let Some(path) = path else {
-            return;
-        };
         let (list, _) = cockpit::parse_typed(&draft);
-        match cockpit::set(&path, &name, list) {
-            Ok(tags) => {
-                state.tags = tags;
+        match self.inventory.set_tags(&name, &list.into_iter().collect()) {
+            Ok(()) => {
+                for notice in self.inventory.take_notices() {
+                    self.add_notice(notice);
+                }
+                let state = &mut self.w.cockpit;
+                state.tags = self.inventory.tag_map();
+                state.groups = self.inventory.group_map();
                 state.draft = None;
                 state.refilter();
             }
@@ -774,11 +751,7 @@ mod tests {
         let _ = app.update(panel_message(Msg::TagsInput("prod, #Database".into())));
         let _ = app.update(panel_message(Msg::SaveTags));
         assert_eq!(app.w.cockpit.draft, None);
-        let path = app.cockpit_tags_path().unwrap();
-        assert_eq!(
-            cockpit::load(&path).unwrap().0["db01"],
-            ["prod", "database"]
-        );
+        assert_eq!(app.inventory.tag_map()["db01"], ["database", "prod"]);
         // Typing in the sidebar searches; `#` only the tags.
         key(&mut app, Key::Character("d".into()), Some("d"));
         key(&mut app, Key::Character("b".into()), Some("b"));
@@ -795,7 +768,7 @@ mod tests {
         let _ = app.view();
         // The tags are there again after reading.
         let _ = app.update(panel_message(Msg::Reload));
-        assert_eq!(app.w.cockpit.tags["db01"], ["prod", "database"]);
+        assert_eq!(app.w.cockpit.tags["db01"], ["database", "prod"]);
     }
 
     #[test]
@@ -832,7 +805,7 @@ mod tests {
         );
         assert_eq!(shown_names(&app), ["alarm1", "alarm2", "web01"]);
         let row = &app.w.cockpit.rows[0];
-        assert_eq!(row.sources, "History · Alarms");
+        assert_eq!(row.sources, "Alarms · History");
         assert_eq!(
             row.extra.as_ref().and_then(|e| e.badge()).as_deref(),
             Some("2 crit")
@@ -971,7 +944,8 @@ mod tests {
             .collect();
         assert_eq!(names, ["config"]);
         assert!(app
-            .cockpit_tags_path()
+            .inventory
+            .path()
             .unwrap()
             .starts_with(dir.join("patina")));
     }

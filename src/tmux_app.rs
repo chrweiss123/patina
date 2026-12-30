@@ -29,7 +29,7 @@ use crate::tmux_cm::{Command as TmuxCommand, PaneLine};
 use crate::tmux_layout::{self, ApplyError, Cell};
 use crate::tmux_link::{self, End, Link, LinkEvent, PanePort, WindowInfo};
 use crate::windows::WinKey;
-use crate::{editor_app, guard, App, Message, Pane};
+use crate::{editor_app, App, Message, Pane};
 
 /// Names a tmux connection while Patina runs.
 pub(crate) type LinkId = u64;
@@ -703,7 +703,7 @@ impl App {
         session.set_remote(true);
         let mut new = Pane::new(id, session);
         new.editor = editor_app::PaneEditor::for_new_pane(self.settings.editor.enabled);
-        new.live = guard::is_live(&host, &self.settings.broadcast.live_pattern);
+        new.live = self.is_live_host(&host);
         new.note = self.note_for(Some(host.as_str()));
         new.host = Some(host);
         new.tmux = Some(PaneRef { link, pane });
@@ -1690,7 +1690,7 @@ touch "$D/stop"
         wait(|| keys_of(&dir, 1).len() == 23, "the typed text");
         std::thread::sleep(Duration::from_millis(200));
         assert!(!keys_of(&dir, 1).contains(&"0d".to_owned()));
-        let _ = app.update(Message::Guard(guard::Msg::Cancel));
+        let _ = app.update(Message::Guard(crate::guard::Msg::Cancel));
         // A broadcast over the tab types into both tmux panes.
         app.settings.broadcast.live_pattern = String::new();
         for (_, pane) in app.tab_mut().panes.iter_mut() {

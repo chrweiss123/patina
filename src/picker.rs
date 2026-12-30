@@ -17,6 +17,7 @@
 //! click); presentation mode hides them.
 
 use crate::present_view::{text, text_input};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -34,6 +35,8 @@ use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::overlay::{self, CardKind, Place};
 use crate::theme::{self, dim, ButtonKind, PillKind};
+use patina_ids::HostKey;
+use patina_inventory::Inventory;
 
 /// Most rows shown at once (the best matches); keeps typing fast with many hosts.
 pub const MAX_ROWS: usize = 200;
@@ -184,6 +187,14 @@ pub struct Picker {
     row_docs: Vec<Vec<Link>>,
     /// The row whose several links are listed below the list.
     docs_shown: Option<usize>,
+    /// The inventory the first `n_inv` hosts come from, and where each is (by key): quick connect
+    /// searches it with `Inventory::find` and shows the tags and groups of its rows as chips.
+    inventory: Option<Arc<Inventory>>,
+    inv_index: HashMap<String, usize>,
+    inv_keys: Vec<String>,
+    n_inv: usize,
+    /// The inventory key of each shown row (none for others and the typed host).
+    row_keys: Vec<Option<String>>,
 }
 
 /// Ids for the background loads.
@@ -219,9 +230,28 @@ impl Picker {
             doc_lists: Vec::new(),
             row_docs: Vec::new(),
             docs_shown: None,
+            inventory: None,
+            inv_index: HashMap::new(),
+            inv_keys: Vec::new(),
+            n_inv: 0,
+            row_keys: Vec::new(),
         };
         picker.refilter();
         picker
+    }
+
+    /// The inventory the leading hosts of the load come from: `keys[i]` is the key of host `i`.
+    /// Call it before `loaded`.
+    pub fn set_inventory(&mut self, inventory: Arc<Inventory>, keys: Vec<HostKey>) {
+        self.n_inv = keys.len();
+        self.inv_keys = keys.into_iter().map(|key| key.0).collect();
+        self.inv_index = self
+            .inv_keys
+            .iter()
+            .enumerate()
+            .map(|(i, key)| (key.clone(), i))
+            .collect();
+        self.inventory = Some(inventory);
     }
 
     pub fn loading(&self) -> bool {
@@ -350,12 +380,38 @@ impl Picker {
             typed = None;
         }
         self.typed_row = typed.is_some();
-        let matches = hosts::search(&self.query, all);
-        self.rows = typed
+        // The inventory's hosts are found by `Inventory::find` (name, host name, tags, groups),
+        // the others (history, serial consoles, paired devices) by the fuzzy search.
+        let split = self.n_inv.min(all.len());
+        let (own, others) = all.split_at(split);
+        let mut matches: Vec<(&Host, Option<String>)> = Vec::new();
+        match (&self.inventory, self.query.trim().is_empty()) {
+            (Some(inventory), false) => {
+                for found in inventory.find(&self.query) {
+                    if let Some(&i) = self.inv_index.get(&found.key.0) {
+                        matches.push((&all[i], Some(found.key.0.clone())));
+                    }
+                }
+            }
+            _ => {
+                for (i, host) in own.iter().enumerate().take(MAX_ROWS) {
+                    matches.push((host, self.inv_keys.get(i).cloned()));
+                }
+            }
+        }
+        matches.extend(
+            hosts::search(&self.query, others)
+                .into_iter()
+                .map(|h| (h, None)),
+        );
+        let (rows, keys): (Vec<Host>, Vec<Option<String>>) = typed
             .into_iter()
-            .chain(matches.into_iter().cloned())
+            .map(|host| (host, None))
+            .chain(matches.into_iter().map(|(h, k)| (h.clone(), k)))
             .take(MAX_ROWS)
-            .collect();
+            .unzip();
+        self.rows = rows;
+        self.row_keys = keys;
         self.highlight = self.highlight.min(self.rows.len().saturating_sub(1));
         self.row_docs = self
             .rows
@@ -575,18 +631,11 @@ fn typed_connection(query: &str) -> Option<(&str, Option<Connect>)> {
     }
 }
 
-/// Loads the hosts of the enabled built-in sources. Blocks (files, `tsh` with
+/// Loads the hosts of the enabled built-in sources (history, Teleport), the serial consoles and
+/// the plugins' sources; the inventory's own hosts join in `InventoryApp::compose`. Blocks (files, `tsh` with
 /// a timeout): only ever called on a background thread.
-pub fn load(
-    ssh_config: bool,
-    lists: bool,
-    history: bool,
-    teleport: bool,
-    extra: Vec<Box<dyn hosts::HostSource>>,
-) -> Found {
+pub fn load(history: bool, teleport: bool, extra: Vec<Box<dyn hosts::HostSource>>) -> Found {
     let mut registry = hosts::Registry::with_builtin(|id| match id {
-        hosts::SOURCE_SSH => ssh_config,
-        hosts::SOURCE_LISTS => lists,
         hosts::SOURCE_HISTORY => history,
         hosts::SOURCE_TELEPORT => teleport,
         _ => false,
@@ -732,6 +781,9 @@ fn source_kind(source: &SourceId) -> PillKind {
     }
 }
 
+/// Most tag and group chips of a row.
+const MAX_CHIPS: usize = 3;
+
 impl Picker {
     fn row_view(&self, index: usize, host: &Host) -> Element<'_, Msg> {
         let highlighted = index == self.highlight;
@@ -813,6 +865,13 @@ impl Picker {
             };
             line = line.push(overlay::tag(host.connect.kind().to_owned(), kind));
         }
+        // The tags and groups of the inventory, as chips (hidden in presentation mode: they
+        // may name customers or sites).
+        if !crate::present_view::active() {
+            for (chip, kind) in self.chips(index) {
+                line = line.push(overlay::tag(chip, kind));
+            }
+        }
         line = line.push(overlay::tag(source, source_kind(&host.source)));
         // Documentation links: hidden in presentation mode (a link may name anything).
         let links = self.doc_links(index);
@@ -840,6 +899,30 @@ impl Picker {
                 ..Padding::ZERO
             })
             .into()
+    }
+
+    /// The chips of the shown row `index`: its tags (neutral), then its groups (copper), at
+    /// most [`MAX_CHIPS`] together.
+    pub fn chips(&self, index: usize) -> Vec<(String, PillKind)> {
+        let host = self
+            .row_keys
+            .get(index)
+            .and_then(Option::as_deref)
+            .zip(self.inventory.as_deref())
+            .and_then(|(key, inventory)| inventory.get(&HostKey(key.to_owned())));
+        let Some(host) = host else {
+            return Vec::new();
+        };
+        host.tags
+            .iter()
+            .map(|tag| (format!("#{tag}"), PillKind::Neutral))
+            .chain(
+                host.groups
+                    .iter()
+                    .map(|group| (group.clone(), PillKind::Copper)),
+            )
+            .take(MAX_CHIPS)
+            .collect()
     }
 
     /// The search field with its magnifier, and the user field.
@@ -1736,5 +1819,52 @@ mod tests {
         assert_eq!(connection_to_record(&mut last, None), None);
         assert_eq!(last, None);
         assert_eq!(connection_to_record(&mut last, db.clone()), db);
+    }
+
+    #[test]
+    fn inventory_hosts_are_found_by_tag_and_group_and_show_chips() {
+        use crate::inventory_app::InventoryApp;
+        use crate::inventory_store::StoredHost;
+        let mut app = InventoryApp::open(None, None);
+        for name in ["web01", "web02", "db01"] {
+            app.add_manual(StoredHost {
+                name: name.into(),
+                ..StoredHost::default()
+            })
+            .unwrap();
+        }
+        let prod: std::collections::BTreeSet<String> = ["prod".to_owned()].into();
+        let site: std::collections::BTreeSet<String> = ["berlin".to_owned()].into();
+        app.set_labels("db01", &prod, &site).unwrap();
+        let history = host("old-box", None, SourceId::History);
+        let (rows, keys) = app.compose(vec![history.clone()], true, true);
+        assert_eq!(rows.len(), 4);
+        assert_eq!(keys.len(), 3, "the history row is not the inventory's");
+        let mut picker = Picker::new();
+        let id = picker.load_id;
+        picker.set_inventory(Arc::clone(app.inventory()), keys);
+        picker.loaded(id, Ok((rows, Vec::new(), Arc::default())));
+        // A tag and a group find the host; a name too.
+        picker.set_query("prod".into());
+        assert_eq!(names(&picker)[1..], ["db01"], "after the typed host");
+        picker.set_query("berlin".into());
+        assert_eq!(names(&picker)[1..], ["db01"]);
+        picker.set_query("web".into());
+        assert_eq!(names(&picker)[1..], ["web01", "web02"]);
+        // Other sources are searched as before.
+        picker.set_query("old".into());
+        assert!(names(&picker).contains(&"old-box"));
+        // The chips are the tags, then the groups.
+        picker.set_query("db01".into());
+        let at = picker.rows().iter().position(|h| h.name == "db01").unwrap();
+        let chips: Vec<String> = picker.chips(at).into_iter().map(|(t, _)| t).collect();
+        assert_eq!(chips, ["#prod", "berlin"]);
+        picker.set_query("old".into());
+        let at = picker
+            .rows()
+            .iter()
+            .position(|h| h.name == "old-box")
+            .unwrap();
+        assert!(picker.chips(at).is_empty());
     }
 }

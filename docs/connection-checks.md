@@ -14,10 +14,11 @@ Nothing is checked until you name hosts or host lists. Settings →
 **Hosts & Broadcast**, "Connection checks":
 
 - **Check these hosts**: host name patterns separated by commas
-  (`web-*, db01.example.com`). Only the host Patina connected the pane to
-  counts, never a host its prompt shows.
+  (`web-*, db01.example.com`), or labels of the [host inventory](hosts.md#the-host-inventory):
+  `tag:prod` and `group:berlin` take the hosts with that tag or in that group. Only the host
+  Patina connected the pane to counts, never a host its prompt shows.
 - **Check these host lists and groups**: names of your
-  [host lists](hosts.md) or groups, separated by commas. Their hosts, and the
+  [host lists](hosts.md) (the groups of the inventory) or tab groups, separated by commas. Their hosts, and the
   panes in the tabs of such a group, are checked.
 - **Check every**: 1 to 60 minutes (default 5). **Run now** in the card
   checks at once.

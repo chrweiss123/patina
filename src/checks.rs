@@ -207,8 +207,27 @@ fn entries(text: &str) -> impl Iterator<Item = &str> {
 /// Whether a pane connected to `host` (its launch host), in a tab of the group `group`, is
 /// opted in: `host` matches a pattern of `settings.hosts`, or a list or group of
 /// `settings.lists` is its tab's group or has it as a member (`lists`: the saved host lists).
+#[cfg(test)]
 pub fn opted_in(settings: &Settings, host: &str, group: Option<&str>, lists: &[HostList]) -> bool {
-    if entries(&settings.hosts).any(|pattern| crate::snippet_scope::host_matches(pattern, host)) {
+    opted_in_with(settings, host, group, lists, &[])
+}
+
+/// [`opted_in`] with the labels of the host in the inventory (`tag:x`, `group:y`, see
+/// `broadcast_filter::labels_of`): an entry of `settings.hosts` written `tag:x` or `group:y`
+/// opts in the hosts with that label.
+pub fn opted_in_with(
+    settings: &Settings,
+    host: &str,
+    group: Option<&str>,
+    lists: &[HostList],
+    labels: &[String],
+) -> bool {
+    let by_pattern =
+        |pattern: &str| match crate::broadcast_filter::label_of(&pattern.to_lowercase()) {
+            Some(label) => labels.contains(&label),
+            None => crate::snippet_scope::host_matches(pattern, host),
+        };
+    if entries(&settings.hosts).any(by_pattern) {
         return true;
     }
     let host = crate::hosts::comparable_host(host);
@@ -1231,6 +1250,37 @@ mod tests {
         assert!(opted_in(&settings, "WEB-7.example.com", None, &[]));
         assert!(opted_in(&settings, "root@db01.example.com.", None, &[]));
         assert!(!opted_in(&settings, "db02.example.com", None, &[]));
+        // A label of the inventory opts a host in.
+        let labelled = Settings {
+            hosts: "tag:prod, group:Berlin".into(),
+            ..Settings::default()
+        };
+        let labels = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert!(opted_in_with(
+            &labelled,
+            "x",
+            None,
+            &[],
+            &labels(&["tag:prod"])
+        ));
+        assert!(opted_in_with(
+            &labelled,
+            "x",
+            None,
+            &[],
+            &labels(&["group:berlin"])
+        ));
+        assert!(!opted_in_with(
+            &labelled,
+            "x",
+            None,
+            &[],
+            &labels(&["tag:dev"])
+        ));
+        assert!(
+            !opted_in(&labelled, "prod", None, &[]),
+            "a label is no host name"
+        );
         // A group by its tab, a list by its members.
         assert!(opted_in(&settings, "x.example.net", Some("OPS-DAY"), &[]));
         let lists = vec![HostList {

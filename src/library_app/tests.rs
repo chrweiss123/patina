@@ -13,7 +13,7 @@ fn app(dir: &TempDir, name: &str) -> App {
     std::fs::create_dir_all(&home).unwrap();
     let mut app = crate::test_env::app_with_config(&home);
     app.library.dir = Some(home.join("data").join(store::DIR));
-    app.library.hosts_file = Some(home.join("patina").join("hosts.toml"));
+    app.library.hosts_file = Some(home.join("patina").join("inventory.json"));
     app.library.data_dir = Some(home.join("data"));
     app.library.git = Some(git());
     app.library.run_now = true;
@@ -244,7 +244,7 @@ fn every_kind_travels_and_a_removed_library_leaves_its_items() {
     )
     .unwrap();
     let hosts_a = a.library.hosts_file.clone().unwrap();
-    lists::add_list(
+    crate::inventory_lists::add_list(
         &hosts_a,
         lists::HostList {
             name: "DNS".into(),
@@ -253,10 +253,10 @@ fn every_kind_travels_and_a_removed_library_leaves_its_items() {
         },
     )
     .unwrap();
-    lists::add_list(
+    crate::inventory_lists::add_list(
         &hosts_a,
         lists::HostList {
-            name: "Mine only".into(),
+            name: "Mine-only".into(),
             hosts: vec!["lab-1".into()],
             device_only: true,
             ..lists::HostList::default()
@@ -286,7 +286,7 @@ fn every_kind_travels_and_a_removed_library_leaves_its_items() {
     let _ = a.library_request(Request::Share(
         id_a.clone(),
         Kind::HostList,
-        "Mine only".into(),
+        "Mine-only".into(),
         None,
     ));
     assert_eq!(a.library.libraries[0].items.len(), 3);
@@ -303,7 +303,7 @@ fn every_kind_travels_and_a_removed_library_leaves_its_items() {
     assert!(std::fs::read_to_string(runbooks_b.join("restart.md"))
         .unwrap()
         .contains("systemctl restart x"));
-    let lists_b = lists::load(b.library.hosts_file.as_ref().unwrap()).unwrap();
+    let lists_b = crate::inventory_lists::load(b.library.hosts_file.as_ref().unwrap()).unwrap();
     assert_eq!(lists_b[0].name, "DNS");
     let store_b = kv::open(
         b.library.data_dir.as_ref().unwrap(),
@@ -324,16 +324,16 @@ fn every_kind_travels_and_a_removed_library_leaves_its_items() {
         .unwrap()
         .to_owned();
     let _ = b.library_request(Request::Copy(id_b.clone(), path));
-    let lists_b = lists::load(b.library.hosts_file.as_ref().unwrap()).unwrap();
-    assert!(lists_b.iter().any(|l| l.name == "DNS copy"), "{lists_b:?}");
-    assert_eq!(crate::library::badge(Kind::HostList, "DNS copy"), None);
+    let lists_b = crate::inventory_lists::load(b.library.hosts_file.as_ref().unwrap()).unwrap();
+    assert!(lists_b.iter().any(|l| l.name == "DNS-copy"), "{lists_b:?}");
+    assert_eq!(crate::library::badge(Kind::HostList, "DNS-copy"), None);
 
     // A removed library leaves its items as B's own.
     let _ = b.library_request(Request::Remove(id_b.clone()));
     assert!(b.library.libraries.is_empty());
     assert!(crate::library::badge(Kind::HostList, "DNS").is_none());
     assert_eq!(
-        lists::load(b.library.hosts_file.as_ref().unwrap())
+        crate::inventory_lists::load(b.library.hosts_file.as_ref().unwrap())
             .unwrap()
             .len(),
         2
@@ -672,7 +672,7 @@ fn a_host_list_marked_only_on_this_device_never_leaves_it() {
         device_only,
         ..lists::HostList::default()
     };
-    lists::add_list(&hosts_a, dns(&["dns-1"], false)).unwrap();
+    crate::inventory_lists::add_list(&hosts_a, dns(&["dns-1"], false)).unwrap();
     let _ = a.library_request(Request::Share(
         id_a.clone(),
         Kind::HostList,
@@ -681,18 +681,18 @@ fn a_host_list_marked_only_on_this_device_never_leaves_it() {
     ));
     publish(&mut a, &id_a);
     // A marks the list "Only on this device" and adds a host: nothing of it is published.
-    lists::add_list(&hosts_a, dns(&["dns-1", "secret-1"], true)).unwrap();
+    crate::inventory_lists::add_list(&hosts_a, dns(&["dns-1", "secret-1"], true)).unwrap();
     let _ = a.library_request(Request::Publish(id_a.clone()));
     assert_eq!(status(&a, &id_a), "Nothing to publish.");
     // An update from the library never replaces it (nor its mark).
     let id_b = add_library(&mut b, &remote);
     let _ = b.library_request(Request::Apply);
     let hosts_b = b.library.hosts_file.clone().unwrap();
-    lists::add_list(&hosts_b, dns(&["dns-1", "dns-2"], false)).unwrap();
+    crate::inventory_lists::add_list(&hosts_b, dns(&["dns-1", "dns-2"], false)).unwrap();
     publish(&mut b, &id_b);
     let _ = fetch(&mut a, &id_a);
     let _ = a.library_request(Request::Apply);
-    let lists_a = lists::load(&hosts_a).unwrap();
+    let lists_a = crate::inventory_lists::load(&hosts_a).unwrap();
     let mine = lists_a.iter().find(|l| l.name == "DNS").unwrap();
     assert!(mine.device_only);
     assert_eq!(mine.hosts.len(), 2);
@@ -1145,12 +1145,7 @@ fn host_info_goes_through_a_library_and_shows_at_once() {
     let remote = remote(dir.path());
     let (mut a, mut b) = (app(&dir, "a"), app(&dir, "b"));
     let id_a = add_library(&mut a, &remote);
-    let info_a = a
-        .library
-        .hosts_file
-        .clone()
-        .unwrap()
-        .with_file_name(host_info::FILE);
+    let info_a = a.library.hosts_file.clone().unwrap();
     let entry = |text: &str| host_info::Entry {
         name: "Web".into(),
         scope: crate::snippet_scope::Scope {
@@ -1161,7 +1156,7 @@ fn host_info_goes_through_a_library_and_shows_at_once() {
         text: text.into(),
         links: vec![host_info::Link::parse("Wiki https://wiki.example.org/web").unwrap()],
     };
-    host_info::save(&info_a, &[entry("Maintenance on **Tuesdays**")]).unwrap();
+    crate::inventory_lists::save_info(&info_a, &[entry("Maintenance on **Tuesdays**")]).unwrap();
     let candidates = candidates(&mut a, &id_a);
     assert_eq!(candidates.len(), 1, "{candidates:?}");
     assert_eq!(candidates[0].kind, Kind::HostInfo);
@@ -1176,19 +1171,14 @@ fn host_info_goes_through_a_library_and_shows_at_once() {
     // B takes it into its own file and shows it without a restart.
     let id_b = add_library(&mut b, &remote);
     let _ = b.library_request(Request::Apply);
-    let info_b = b
-        .library
-        .hosts_file
-        .clone()
-        .unwrap()
-        .with_file_name(host_info::FILE);
-    let read_b = || host_info::load(&info_b).unwrap().unwrap().entries;
+    let info_b = b.library.hosts_file.clone().unwrap();
+    let read_b = || crate::inventory_lists::load_info(&info_b).unwrap();
     assert_eq!(read_b(), [entry("Maintenance on **Tuesdays**")]);
     assert_eq!(*b.host_info, read_b());
     assert!(crate::library::badge(Kind::HostInfo, "Web").is_some());
 
     // A changes it: B's fetch shows the change, applying takes it.
-    host_info::save(&info_a, &[entry("Maintenance on Wednesdays")]).unwrap();
+    crate::inventory_lists::save_info(&info_a, &[entry("Maintenance on Wednesdays")]).unwrap();
     publish(&mut a, &id_a);
     assert!(fetch(&mut b, &id_b));
     let _ = b.library_request(Request::Apply);
@@ -1204,7 +1194,7 @@ fn host_info_goes_through_a_library_and_shows_at_once() {
         ),
     )
     .unwrap();
-    host_info::save(&info_a, &[entry("Maintenance on Fridays")]).unwrap();
+    crate::inventory_lists::save_info(&info_a, &[entry("Maintenance on Fridays")]).unwrap();
     publish(&mut a, &id_a);
     let _ = fetch(&mut b, &id_b);
     let _ = b.library_request(Request::Apply);
