@@ -22,7 +22,10 @@ RUN chmod 755 /opt/entrypoint.sh /opt/hooks/*.sh \
 ENV HOME=/work/home \
     ACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/hooks/job-started.sh \
     ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/opt/hooks/job-completed.sh \
-    RUNNER_TOOL_CACHE=/work/_tool
+    RUNNER_TOOL_CACHE=/work/job/tool \
+    TMPDIR=/work/job/tmp \
+    RUSTUP_HOME=/work/job/rustup \
+    CARGO_HOME=/work/job/cargo
 USER 2001:2001
 WORKDIR /work
 ENTRYPOINT ["/opt/entrypoint.sh"]
