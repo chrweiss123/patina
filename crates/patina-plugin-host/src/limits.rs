@@ -23,6 +23,9 @@ pub const TABLES: usize = 8;
 pub const WASM_STACK: usize = 512 << 10;
 /// The largest component that is loaded.
 pub const MAX_COMPONENT: usize = 16 << 20;
+/// How long compiling one component may take. The compile cannot be interrupted; it runs on a
+/// thread of its own (never on the worker) and a plugin that needs longer is refused.
+pub const COMPILE_LIMIT: Duration = Duration::from_secs(30);
 /// Calls that may wait for the worker; more are refused as busy.
 pub const QUEUE: usize = 64;
 /// Stack of the worker thread.

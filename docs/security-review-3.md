@@ -45,6 +45,10 @@ Severity is the reviewer's view of the damage if the weakness were used, not of 
 | F4 | Low | the memories of one WebAssembly call had no common limit | fixed |
 | F5 | Low (availability) | one plugin could hold the shared worker for nearly all the time | fixed |
 | F6 | Low | grants of a plugin folder deleted outside Patina stayed in `rights.toml` | fixed |
+| F7 | Low | compiling a component could hold the shared worker, uninterruptibly | fixed |
+| F8 | Low | a Markdown image path with `..` or through a linked folder left the document's folder | fixed |
+| F9 | Low | a one-use grant without a resource answered a question about any resource | fixed |
+| F10 | Low | events showed host names, folders and rule text in clear in presentation mode | fixed |
 
 **F1, a `never` entry without a port.** `never = ["net.fetch=evil.example"]` compared the entry
 with the resource `evil.example:443` as a whole and did not match, so the one resource the policy
@@ -87,6 +91,32 @@ listing of the installed plugins, the stored grants of plugins that are not inst
 dropped. A listing with problems does not drop anything. Test:
 `the_grants_of_a_plugin_whose_folder_is_gone_do_not_wait_for_the_next_plugin_of_that_name`.
 
+**F7, compile time.** A component of up to 16 MiB was compiled on the worker, and a compile
+cannot be interrupted, so a component made to compile for a very long time stopped every other
+plugin. Fix: the compile runs on a helper thread of its own with a wall-clock limit of 30
+seconds; past it the plugin is refused with a clear reason, and the worker is never involved.
+Compiles within their limit run side by side (Patina starts all enabled plugins at once); while one that ran past the limit still runs, no new one starts, so a hostile package cannot pile up threads. The offline check (`patina --plugin-tool verify`) and the install review use the same bounded compile. Tests:
+`a_compile_that_takes_too_long_is_refused_and_never_holds_the_worker` and
+`a_compile_that_panics_frees_the_next_one`, `the_offline_check_ends_by_the_same_time_limit_and_nothing_starts_while_one_is_stuck` and `plugins_that_load_at_the_same_time_are_all_compiled`.
+
+**F8, Markdown images.** The check let `../x.png` through, and a folder that is a link to
+somewhere else led out of the document's folder (only a PNG is shown, but the file is not the
+document's). Fix: a path with a `..` part is not an image path, and on the local disk the path
+must still be inside the folder of the document after every link on the way is resolved. A document on a remote host shows no images at all, because Patina cannot see the links on the way there. Tests:
+`local` in the Markdown tests and `an_image_never_comes_from_outside_the_folder_of_the_document` and `no_image_is_ever_read_from_a_remote_host`.
+
+**F9, one-use grants.** A grant of one use that has no resource answered any resource of that
+subject and right. The app only makes such grants with the resource it asked about, so no path
+used it, but the engine no longer relies on that: a one-use grant answers exactly the resource it
+names (or none). Test: `a_once_answer_without_a_resource_is_not_a_pass_for_every_resource`.
+
+**F10, presentation mode and events.** A plugin with `events.host` or `events.pane` got host
+names and folders in clear, and rule events carried the matched text, although the presentation
+mode masks the same names on the screen. Fix: while the mode is on, the host, the folder and the
+data text of every event are masked before the plugin gets them. No new right: a plugin that
+needs the real names has the mode switched off. Test:
+`the_names_in_an_event_are_masked_while_the_presentation_mode_is_on`.
+
 ## Checked without a finding
 
 - **Rights engine.** Strictest wins in every order of `deny`, `ceiling`, `lock`, `only`, `never`
@@ -126,12 +156,6 @@ dropped. A listing with problems does not drop anything. Test:
 
 ## Residual risks
 
-- **Compiling a large component.** A component of up to 16 MiB is compiled on the plugin worker
-  and the compile cannot be interrupted. A signed or approved plugin that is built to compile for
-  a long time slows the plugins down (not the terminal) until it is done. The size limit is the
-  only bound.
-- **Data a right gives.** A plugin that was given `events.pane` or `events.host` sees pane titles
-  and host names in clear, also in presentation mode. That is what the right says on its card.
 - **The user clicks "allow".** A plugin that asks for `net.fetch` to a name and `pane.read`
   can send what it reads to that name. The policy keys `only` and `never` close that for
   organisations; for a person the card is the defence.

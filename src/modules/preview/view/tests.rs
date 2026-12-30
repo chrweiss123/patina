@@ -299,3 +299,41 @@ fn the_path_field_opens_another_file_and_an_empty_pane_starts_in_it() {
         Some(Msg::PathCancel)
     ));
 }
+
+#[test]
+fn an_image_never_comes_from_outside_the_folder_of_the_document() {
+    use crate::test_dir::TempDir;
+    use std::os::unix::fs::symlink;
+    let root = TempDir::new();
+    let doc = root.path().join("doc");
+    let other = root.path().join("other");
+    std::fs::create_dir_all(doc.join("img")).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(doc.join("img/a.png"), png()).unwrap();
+    std::fs::write(other.join("b.png"), png()).unwrap();
+    // A folder in the document's folder that is a link to somewhere else.
+    symlink(&other, doc.join("out")).unwrap();
+    let dir = doc.to_str().unwrap();
+    let inside = |p: &str| stays_inside(&Fs::Local, dir, &format!("{dir}/{p}"));
+    assert!(inside("img/a.png"));
+    assert!(!inside("out/b.png"), "a link in the middle leads out");
+    assert!(!inside("../other/b.png"));
+    assert!(!inside("img/missing.png"));
+}
+
+#[test]
+fn no_image_is_ever_read_from_a_remote_host() {
+    use crate::modules::files::browser::Shared;
+    use crate::test_dir::TempDir;
+    let root = TempDir::new();
+    std::fs::write(root.path().join("a.png"), png()).unwrap();
+    let dir = root.path().to_str().unwrap().to_owned();
+    let full = format!("{dir}/a.png");
+    // The same file is read from the local disk ...
+    assert!(image_of(&Fs::Local, &dir, &full).is_some());
+    // ... and not through a connection to a host (here the fake server, never ssh).
+    let session =
+        crate::modules::files::app::spawn("", &[], Some(root.path().to_path_buf())).unwrap();
+    let remote = Fs::Remote(Shared::new(session));
+    assert!(image_of(&remote, "/", "/a.png").is_none());
+}

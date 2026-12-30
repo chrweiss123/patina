@@ -3,7 +3,7 @@
 Patina publishes **events** (a pane opened, a block of commands finished, a host connected ...)
 and a plugin may subscribe to the kinds it has the right for. A plugin may also publish events of
 its own, which other plugins and Patina's modules receive: that is how data goes between them.
-Events carry copied data; a slow subscriber never blocks the terminal (the oldest events of a full
+While the presentation mode is on, the host, the folder and the text of a custom event in the data are masked like everything else on the screen (the plugin gets the masked names, never the real ones). Events carry copied data; a slow subscriber never blocks the terminal (the oldest events of a full
 queue are dropped).
 
 ## Receiving

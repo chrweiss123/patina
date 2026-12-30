@@ -147,9 +147,11 @@ impl Document {
     }
 }
 
-/// Whether `url` is a relative path (no scheme, not absolute, no `//`).
+/// Whether `url` is a relative path (no scheme, not absolute, no `//`, never a `..` part: an
+/// image stays in the folder of the document or below it).
 pub fn local(url: &str) -> bool {
     !url.is_empty()
+        && !url.split(['/', '\\']).any(|part| part == "..")
         && !url.starts_with('/')
         && !url.starts_with('\\')
         && !url.starts_with('~')
@@ -1047,7 +1049,17 @@ mod tests {
         ] {
             assert!(!local(url), "{url}");
         }
-        assert!(local("docs/a.png") && local("../a.png"));
+        assert!(local("docs/a.png") && local("./a.png") && local("a..b/c.png"));
+        for url in [
+            "../a.png",
+            "a/../../b.png",
+            "a/..",
+            "..",
+            "a\\..\\b.png",
+            "./../a",
+        ] {
+            assert!(!local(url), "{url}");
+        }
     }
 
     #[test]

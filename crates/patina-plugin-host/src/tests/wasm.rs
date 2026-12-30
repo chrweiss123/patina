@@ -563,3 +563,136 @@ fn the_wit_package_has_the_version_of_the_plugin_api() {
         "{package} is not in the WIT file"
     );
 }
+
+#[test]
+fn a_compile_that_takes_too_long_is_refused_and_never_holds_the_worker() {
+    let rt = Runtime::start().unwrap();
+    let bytes = component("", &[("view", VIEW_UNCHANGED)]);
+    let (_, r) = load(
+        &rt,
+        "ok",
+        bytes.clone(),
+        Allowed::default(),
+        allow(),
+        Budget::default(),
+    );
+    r.unwrap();
+    // A compile that does not end in time (it cannot be interrupted: it only ends by itself).
+    let started = std::time::Instant::now();
+    let r = rt.compile_bounded(Duration::from_millis(100), |_| {
+        std::thread::sleep(Duration::from_millis(1500));
+        Err(LoadError::Invalid("late".to_owned()))
+    });
+    assert_eq!(r.err(), Some(LoadError::CompileTooLong));
+    assert!(started.elapsed() < Duration::from_millis(1200));
+    // The worker answers the calls of the plugins that run while the compile goes on ...
+    let t = std::time::Instant::now();
+    assert_eq!(rt.call(&pid("ok"), Call::Init, WAIT), Ok(Reply::Done));
+    assert!(
+        t.elapsed() < Duration::from_millis(1000),
+        "{:?}",
+        t.elapsed()
+    );
+    // ... no second compile starts meanwhile ...
+    let (_, r) = load(
+        &rt,
+        "second",
+        bytes.clone(),
+        Allowed::default(),
+        allow(),
+        Budget::default(),
+    );
+    assert_eq!(r, Err(LoadError::CompileBusy));
+    // ... and one does when the first has ended.
+    for _ in 0..100 {
+        std::thread::sleep(Duration::from_millis(50));
+        let (_, r) = load(
+            &rt,
+            "second",
+            bytes.clone(),
+            Allowed::default(),
+            allow(),
+            Budget::default(),
+        );
+        match r {
+            Err(LoadError::CompileBusy) => {}
+            other => {
+                other.unwrap();
+                return;
+            }
+        }
+    }
+    panic!("the compile never ended");
+}
+
+#[test]
+fn a_compile_that_panics_frees_the_next_one() {
+    let rt = Runtime::start().unwrap();
+    let r = rt.compile_bounded(WAIT, |_| panic!("hostile"));
+    assert!(matches!(r, Err(LoadError::Invalid(_))));
+    let bytes = component("", &[("view", VIEW_UNCHANGED)]);
+    let (_, r) = load(
+        &rt,
+        "ok",
+        bytes,
+        Allowed::default(),
+        allow(),
+        Budget::default(),
+    );
+    r.unwrap();
+}
+
+#[test]
+fn the_offline_check_ends_by_the_same_time_limit_and_nothing_starts_while_one_is_stuck() {
+    use crate::wasm::{bounded_check, check_bounded};
+    let started = std::time::Instant::now();
+    let r = bounded_check(Duration::from_millis(100), || {
+        std::thread::sleep(Duration::from_millis(1500));
+        Ok(())
+    });
+    assert_eq!(r, Err(LoadError::CompileTooLong));
+    assert!(started.elapsed() < Duration::from_millis(1200));
+    let bytes = component("", &[("view", VIEW_UNCHANGED)]);
+    assert_eq!(
+        check_bounded(bytes.clone(), Allowed::default(), WAIT),
+        Err(LoadError::CompileBusy),
+        "no new compile while a stuck one still runs"
+    );
+    for _ in 0..100 {
+        std::thread::sleep(Duration::from_millis(50));
+        match check_bounded(bytes.clone(), Allowed::default(), WAIT) {
+            Err(LoadError::CompileBusy) => {}
+            other => {
+                other.unwrap();
+                return;
+            }
+        }
+    }
+    panic!("the check never ended");
+}
+
+#[test]
+fn plugins_that_load_at_the_same_time_are_all_compiled() {
+    // Patina starts every enabled plugin at once: none of them may be refused as busy.
+    let rt = Runtime::start().unwrap();
+    let bytes = component("", &[("view", VIEW_UNCHANGED)]);
+    let threads: Vec<_> = (0..6)
+        .map(|n| {
+            let (rt, bytes) = (rt.clone(), bytes.clone());
+            std::thread::spawn(move || {
+                load(
+                    &rt,
+                    &format!("p{n}"),
+                    bytes,
+                    Allowed::default(),
+                    allow(),
+                    Budget::default(),
+                )
+                .1
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap().unwrap();
+    }
+}

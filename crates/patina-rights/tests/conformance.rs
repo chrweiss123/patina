@@ -156,7 +156,7 @@ fn cases() -> Vec<Case> {
         case("script: Confirm cannot be asked -> Deny", script(), "secrets.read", Want::Deny(Reason::NotAskable(E))).on("db"),
         case("script: Free = Allow for the kind", script(), "secrets.read", Want::Allow).on("db").grants(vec![(kscript.clone(), "secrets.read", None, A, Always)]),
         case("script: Blocked = Deny for the kind", script(), "secrets.read", Want::Deny(Reason::Denied)).on("db").grants(vec![(kscript.clone(), "secrets.read", None, D, Always)]),
-        case("script: a once grant (own card approved) opens one use", script(), "secrets.read", Want::Allow).on("db").grants(vec![gs(script(), "secrets.read", A, Once)]),
+        case("script: a once grant (own card approved) opens one use", script(), "secrets.read", Want::Allow).on("db").grants(vec![(Who::Subject(script()), "secrets.read", Some("db"), A, Once)]),
         case("script: entry level Blocked beats global Free", script(), "secrets.read", Want::Deny(Reason::Denied)).on("db")
             .grants(vec![(kscript.clone(), "secrets.read", None, A, Always), (kscript.clone(), "secrets.read", Some("db"), D, Always)]),
         case("script: other entries stay Free", script(), "secrets.read", Want::Allow).on("other")

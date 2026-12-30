@@ -14,9 +14,10 @@
 //! a refused answer ends the call, never the app.
 
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap};
@@ -34,6 +35,9 @@ use crate::wit::{Plugin, PluginPre};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoadError {
     TooLarge,
+    /// Compiling took longer than the limit, or another component is still being compiled.
+    CompileTooLong,
+    CompileBusy,
     /// Not a valid component, or one that does not fit the world `plugin`.
     Invalid(String),
     /// It imports something the plugin may not have.
@@ -48,6 +52,14 @@ impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             LoadError::TooLarge => write!(f, "the component is larger than {} MiB", MAX_COMPONENT >> 20),
+            LoadError::CompileTooLong => write!(
+                f,
+                "compiling the component took longer than {} seconds; the plugin is refused",
+                COMPILE_LIMIT.as_secs()
+            ),
+            LoadError::CompileBusy => f.write_str(
+                "another component is still being compiled; try again in a moment",
+            ),
             LoadError::Invalid(e) => write!(f, "the plugin cannot be loaded: {e}"),
             LoadError::Import { import, right: Some(r) } => write!(
                 f,
@@ -385,6 +397,70 @@ pub fn check(engine: &Engine, bytes: &[u8], allowed: &Allowed) -> Result<(), Loa
     prepare(engine, &component, allowed).map(|_| ())
 }
 
+/// [`check`] on a thread of its own with a wall-clock limit of `limit` (the offline check and the
+/// install review: compiling cannot be interrupted, so a component that needs longer is refused
+/// and the compile is left to end by itself). See [`bounded`].
+pub fn check_bounded(bytes: Vec<u8>, allowed: Allowed, limit: Duration) -> Result<(), LoadError> {
+    bounded_check(limit, move || {
+        let engine = engine().map_err(|e| LoadError::Invalid(first_line(&e)))?;
+        check(&engine, &bytes, &allowed)
+    })
+}
+
+/// The thread and the clock of [`check_bounded`]; `run` is the check.
+pub(crate) fn bounded_check(
+    limit: Duration,
+    run: impl FnOnce() -> Result<(), LoadError> + Send + 'static,
+) -> Result<(), LoadError> {
+    static ABANDONED: std::sync::OnceLock<Arc<AtomicUsize>> = std::sync::OnceLock::new();
+    bounded(limit, ABANDONED.get_or_init(Arc::default), run)
+}
+
+/// Runs `run` on a thread of its own and waits `limit` for it. Compiling cannot be interrupted:
+/// one that runs past the limit is left to end by itself (`abandoned` counts those), and while
+/// one is still running no new one starts, so a hostile package cannot pile up threads. Compiles
+/// that are within their limit run side by side.
+pub(crate) fn bounded<T: Send + 'static>(
+    limit: Duration,
+    abandoned: &Arc<AtomicUsize>,
+    run: impl FnOnce() -> Result<T, LoadError> + Send + 'static,
+) -> Result<T, LoadError> {
+    if abandoned.load(Ordering::SeqCst) > 0 {
+        return Err(LoadError::CompileBusy);
+    }
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    // Set by whoever of the two (the compile, the waiting caller) comes second.
+    let left = Arc::new(AtomicBool::new(false));
+    let theirs = left.clone();
+    let count = abandoned.clone();
+    let started = std::thread::Builder::new()
+        .name("patina-compile".into())
+        .stack_size(THREAD_STACK)
+        .spawn(move || {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
+                .unwrap_or_else(|_| Err(LoadError::Invalid("compiling crashed".to_owned())));
+            if theirs.swap(true, Ordering::SeqCst) {
+                count.fetch_sub(1, Ordering::SeqCst);
+            }
+            let _ = tx.send(r);
+        });
+    if let Err(e) = started {
+        return Err(LoadError::Invalid(e.to_string()));
+    }
+    match rx.recv_timeout(limit) {
+        Ok(r) => r,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            if !left.swap(true, Ordering::SeqCst) {
+                abandoned.fetch_add(1, Ordering::SeqCst);
+            }
+            Err(LoadError::CompileTooLong)
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Err(LoadError::Invalid("compiling crashed".to_owned()))
+        }
+    }
+}
+
 /// A loaded component: compiled once, instantiated for each call.
 pub struct WasmGuest {
     engine: Engine,
@@ -404,7 +480,18 @@ impl WasmGuest {
         budget: Budget,
     ) -> Result<WasmGuest, LoadError> {
         let component = check_component(engine, bytes, allowed)?;
-        let pre = prepare(engine, &component, allowed)?;
+        Self::load_compiled(engine, &component, allowed, gated, budget)
+    }
+
+    /// As [`WasmGuest::load`] for a component that [`check_component`] already compiled.
+    pub fn load_compiled(
+        engine: &Engine,
+        component: &Component,
+        allowed: &Allowed,
+        gated: Arc<Gated>,
+        budget: Budget,
+    ) -> Result<WasmGuest, LoadError> {
+        let pre = prepare(engine, component, allowed)?;
         Ok(WasmGuest {
             engine: engine.clone(),
             pre,

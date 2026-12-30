@@ -37,7 +37,7 @@ and may do nothing without an answer for what reads or sends. The user starts at
 
 A subject that cannot be asked (a script, a remote party) gets `Deny` where the answer would be
 `Ask`. The reason says which level it was, so that the app can show its own approval (the secrets
-card, the device card) and then grant once.
+card, the device card) and then grant once. A one-use answer is for the resource that was asked: a grant of one use without a resource answers only a question without a resource.
 
 ## Patterns
 

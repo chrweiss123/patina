@@ -11,13 +11,13 @@
 use std::collections::HashMap;
 use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::time::Duration;
 
 use patina_ids::PluginId;
-use wasmtime::Engine;
+use wasmtime::{component::Component, Engine};
 
 use crate::api::HostApi;
 use crate::gate::{Allowed, Gated, RightGate};
@@ -77,6 +77,9 @@ const GIVEN_UP: u8 = 2;
 pub struct Runtime {
     jobs: SyncSender<Job>,
     ticks: u64,
+    engine: Engine,
+    /// Compiles that ran past their limit and still run; none starts meanwhile.
+    abandoned: Arc<AtomicUsize>,
 }
 
 impl Runtime {
@@ -98,7 +101,7 @@ impl Runtime {
                     .and_then(|engine| Clock::start(&engine).map(|clock| (engine, clock)));
                 match setup {
                     Ok((engine, clock)) => {
-                        let _ = ready_tx.send(Ok(()));
+                        let _ = ready_tx.send(Ok(engine.clone()));
                         worker(&rx, &engine);
                         drop(clock);
                     }
@@ -107,10 +110,15 @@ impl Runtime {
                     }
                 }
             })?;
-        ready_rx
+        let engine = ready_rx
             .recv()
             .map_err(|_| io::Error::other("the plugin worker did not start"))??;
-        Ok(Runtime { jobs, ticks })
+        Ok(Runtime {
+            jobs,
+            ticks,
+            engine,
+            abandoned: Arc::default(),
+        })
     }
 
     fn send(&self, job: Job) -> Result<(), CallError> {
@@ -163,14 +171,28 @@ impl Runtime {
             budget,
         } = plugin;
         let gated = Arc::new(Gated::new(id.clone(), api, gate));
+        let for_check = allowed.clone();
+        let component = self.compile_bounded(COMPILE_LIMIT, move |engine| {
+            wasm::check_component(engine, &bytes, &for_check)
+        })?;
         self.load_guest(
             id,
             move |engine| {
-                WasmGuest::load(engine, &bytes, &allowed, gated, budget)
+                WasmGuest::load_compiled(engine, &component, &allowed, gated, budget)
                     .map(|g| Box::new(g) as Box<dyn Guest>)
             },
             timeout,
         )
+    }
+
+    /// Runs `compile` on a thread of its own (see [`wasm::bounded`]): it never holds the worker.
+    pub(crate) fn compile_bounded(
+        &self,
+        limit: Duration,
+        compile: impl FnOnce(&Engine) -> Result<Component, LoadError> + Send + 'static,
+    ) -> Result<Component, LoadError> {
+        let engine = self.engine.clone();
+        wasm::bounded(limit, &self.abandoned, move || compile(&engine))
     }
 
     /// Loads a Lua plugin; it fails when a file is not valid Lua source text.
