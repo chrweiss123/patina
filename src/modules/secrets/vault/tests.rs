@@ -936,3 +936,25 @@ fn every_text_has_a_german_translation() {
         crate::i18n::tests::assert_translated(source);
     }
 }
+
+/// The upgrade page promises that the vault file of 2.x, copied into the data folder of 3.0,
+/// opens with the same password (the fixture is what 2.4.0 wrote: Argon2id 512 MiB, 3 passes).
+#[test]
+fn the_vault_of_2_4_opens_in_3_0_with_its_password() {
+    let dir = TempDir::new();
+    let file = dir.0.join("vault");
+    let old = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("testdata/upgrade/2.4.x/data/secrets/vault");
+    std::fs::copy(old, &file).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(
+        Vault::unlock(&file, &pw("fixture passphrase 2.5"), &NoFido).err(),
+        Some(Error::Unlock)
+    );
+    let vault = Vault::unlock(&file, &pw("fixture passphrase 2.4"), &NoFido).unwrap();
+    assert_eq!(vault.len(), 4, "{vault:?}");
+    // What a successful open may have rewritten (stronger parameters) is still this vault.
+    drop(vault);
+    let again = Vault::unlock(&file, &pw("fixture passphrase 2.4"), &NoFido).unwrap();
+    assert_eq!(again.len(), 4);
+}
