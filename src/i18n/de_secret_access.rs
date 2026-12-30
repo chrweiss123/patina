@@ -32,7 +32,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "After “Allow once”, touch your security key.",
         "Berühre nach „Einmal erlauben“ deinen Sicherheitsschlüssel.",
     ),
-    ("Vault password", "Tresorpasswort"),
     (
         "Unlocking … (touch your security key if it blinks)",
         "Wird entsperrt … (berühre deinen Sicherheitsschlüssel, wenn er blinkt)",
