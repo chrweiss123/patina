@@ -1312,14 +1312,22 @@ fn write_loop(
 }
 
 /// The values of the unlocked vault in a record replaced before it is written (see
-/// `secrets::mask`; a value split over a line and its `More` record is not found).
-fn without_vault_values(record: &mut Record) {
+/// `secrets::mask`). A line longer than [`MAX_LINE`] goes on in `More` records: a value cut
+/// by that is hidden in both pieces. `before_more` says that the next record is one.
+fn without_vault_values(record: &mut Record, before_more: bool) {
+    // A piece the recorder cut ends close to the limit (the framer may have dropped a prompt).
+    let cut = |text: &String| before_more || text.len() + 512 >= MAX_LINE;
     match record {
-        Record::Command { text, .. }
-        | Record::Output { text, .. }
-        | Record::More { text, .. }
-        | Record::Note { text, .. } => {
+        Record::Command { text, .. } | Record::Note { text, .. } => {
             crate::secrets::mask::redact_in_place(text);
+        }
+        Record::Output { text, .. } => {
+            let before = cut(text);
+            crate::secrets::mask::redact_piece_in_place(text, false, before);
+        }
+        Record::More { text, .. } => {
+            let before = cut(text);
+            crate::secrets::mask::redact_piece_in_place(text, true, before);
         }
         Record::Context { value, .. } => {
             crate::secrets::mask::redact_in_place(value);
@@ -1337,8 +1345,10 @@ fn write_records(
     if records.is_empty() {
         return Ok(());
     }
-    for mut record in records.drain(..) {
-        without_vault_values(&mut record);
+    let mut pieces = records.drain(..).peekable();
+    while let Some(mut record) = pieces.next() {
+        let before_more = matches!(pieces.peek(), Some(Record::More { .. }));
+        without_vault_values(&mut record, before_more);
         format::write_record(&record, text);
     }
     out.write_all(text.as_bytes())?;
@@ -2240,6 +2250,44 @@ mod tests {
                 "@ user [SECRET]"
             ]
         );
+    }
+
+    #[test]
+    fn a_value_cut_by_a_long_line_is_hidden_in_both_records() {
+        crate::secrets::mask::tests::publish_values(&["Pl4ntain-77"]);
+        let value = "Pl4ntain-77";
+        for at in 1..value.len() {
+            let mut records = vec![
+                Record::Output {
+                    at: 1,
+                    text: format!("{}{}", "x".repeat(MAX_LINE - at), &value[..at]),
+                },
+                Record::More {
+                    at: 2,
+                    text: format!("{} tail", &value[at..]),
+                },
+            ];
+            let mut out = Vec::new();
+            let mut text = String::new();
+            write_records(&mut out, &mut records, &mut text).unwrap();
+            let written = String::from_utf8(out).unwrap();
+            let lines = records_of(&written);
+            assert_eq!(lines.len(), 2, "{at}");
+            assert!(
+                lines[0].ends_with("[SECRET]") && !lines[0].contains("Pl4"),
+                "{at}"
+            );
+            assert_eq!(lines[1], "+ [SECRET] tail", "{at}");
+        }
+        // The first record alone (its `More` comes in a later batch): cut by its length.
+        let mut records = vec![Record::Output {
+            at: 1,
+            text: format!("{}Pl4nta", "x".repeat(MAX_LINE - 6)),
+        }];
+        let mut out = Vec::new();
+        write_records(&mut out, &mut records, &mut String::new()).unwrap();
+        assert!(!String::from_utf8(out).unwrap().contains("Pl4n"));
+        crate::secrets::mask::publish(None);
     }
 
     #[test]

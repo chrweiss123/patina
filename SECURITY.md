@@ -1962,8 +1962,11 @@ environment) or that is approved by mistake.
   masking, in locked memory, until the vault locks (at most 256; a value read
   before a lock and delivered after it is not kept). So presentation mode, the
   evidence log, exports, copies, the clipboard history and the AI assistant
-  treat it like a vault value, plugins that may read the screen get it as
-  `[SECRET]`, and the IOC card sends no such value to a lookup plugin. What
+  treat it like a vault value, plugins get it as `[SECRET]` in everything a
+  request holds (screen, selection, command, rule event data, channels and the
+  answers of servers; one place builds every request), and the IOC card sends
+  no such value to a lookup plugin. The matching ignores case (a password that
+  reads as a domain is found in any spelling) and costs one linear pass. What
   Patina does not read, it cannot know: a value another program prints from a
   manager is masked only after Patina read it too. Values of password managers
   are never copied, shown or stored by Patina itself.

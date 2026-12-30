@@ -59,9 +59,11 @@ vault is unlocked).
   for scripts, never their values. The search finds names, users and places. **New secret**,
   **Edit** and **Delete** (after a question) change the vault at once; **Lock** locks it;
   **Change password** changes the password and, if you want, the security key.
-- **Show** reveals a value for 5 seconds; **Copy** puts it on the clipboard once. Neither
-  works on what presentation mode would show: while it is on, values stay hidden. Copies of
-  vault values never go into the clipboard history. The copy itself stays on the system
+- **Show** reveals a value for 5 seconds; **Copy** puts it on the clipboard once. While
+  presentation mode is on, Show stays closed (values stay hidden); Copy still copies the real
+  value, as you asked for it by name. Copies of vault values never go into the
+  clipboard history (with presentation mode on or off), and the evidence log writes such a
+  value as `[SECRET]` when it shows up in a pane. The copy itself stays on the system
   clipboard until something else is copied: locking the vault does not take it back, and every
   program of your desktop session can read the clipboard.
 - "Where used" takes places separated by commas. A place written as a host (`db01`,
@@ -251,8 +253,10 @@ While the vault is unlocked, its values count as secrets everywhere Patina masks
 
 Values shorter than 4 characters and values of blanks only are not looked for: they would mask
 ordinary text everywhere. The screen is searched line by line, so a value with a line break is
-found only in copies, exports and AI requests. A value split by the evidence log at its line
-limit (8 KiB) is not found. The matcher keeps its copy of the values in locked memory and is
+found only in copies, exports and AI requests. Upper and lower case do not matter (`Corp.Com`
+is found as `corp.com`; letters beyond ASCII only where their lower case takes as many bytes). A
+value cut by the evidence log at its line limit (8 KiB) is hidden in both pieces; so is the
+end of a long line that looks like the start of a value. The matcher keeps its copy of the values in locked memory and is
 dropped when the vault locks; from then on nothing is masked for the vault any more, as there
 is nothing in memory to look for.
 
@@ -263,9 +267,10 @@ like the vault's own and go when the vault locks, which also locks the managers.
 that prints such a value into a pane shows it masked in presentation mode, and the evidence log,
 exports, copies, the clipboard history and the AI assistant treat it like a value of the vault.
 A value read for the filler while the vault is locked is typed and not kept (nothing would
-bound how long it stays). Plugins with the right to read the screen or a selection get these
-texts with every known value replaced by `[SECRET]`, and the IOC card never sends such a
-value to a lookup plugin.
+bound how long it stays). Plugins get every text of a request with every known value
+replaced by `[SECRET]`: the screen, a selection, the command and its values, the data of a
+rule's event, the channels a request carries and the answers of servers delivered to the
+plugin. The IOC card never sends such a value to a lookup plugin.
 
 ## How it is protected
 

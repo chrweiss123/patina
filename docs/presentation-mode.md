@@ -81,7 +81,7 @@ Masked copies (a notice says that the copy is masked):
 - **Masking is display-only.** The programs in the panes, the shell, the evidence log,
   recordings, saved scrollback and saved block output still have the real text. Saving to a
   file is not masked: it is not a display.
-- Plugins that read the screen or the selection get the real text.
+- Plugins that read the screen or the selection get the real text, except for the values of the vault and of the password managers (`[SECRET]`).
 - Short host and user names are only found when Patina knows them (see the table above). A
   name it does not know and that has fewer than two dots (`bastion`, typed into a note or
   shown by a program) is shown.
