@@ -20,9 +20,9 @@ use iced::keyboard::{Key, Modifiers};
 use iced::widget::{column, container, responsive, row, scrollable};
 use iced::{Element, Length, Padding, Task};
 
-use crate::decoder::{self, Chain, Decoder, Error, JwtInfo};
 use crate::focus::{self, Effect, Scope, Spec};
-use crate::i18n::{count_text, fill, tr};
+use crate::i18n::tr;
+use crate::modules::soc::decoder::{self, Chain, Decoder, Error, JwtInfo};
 use crate::overlay::{self, CardKind, Place};
 use crate::theme::{self, dim, ButtonKind, PillKind};
 use crate::{clock, fonts};
@@ -145,9 +145,9 @@ impl State {
     pub fn copy(&mut self) -> String {
         let bytes = self.chain.current();
         self.note = Some(if decoder::is_text(bytes) {
-            tr("Result copied.").to_owned()
+            crate::modules::mt("soc", "result-copied").to_owned()
         } else {
-            tr("Result copied as hex.").to_owned()
+            crate::modules::mt("soc", "result-copied-as-hex").to_owned()
         });
         copied(bytes)
     }
@@ -177,33 +177,35 @@ impl State {
 
 /// "Selection → Base64 → Gzip".
 fn path(chain: &Chain) -> String {
-    let mut parts = vec![tr("Selection")];
+    let mut parts = vec![crate::modules::mt("soc", "selection")];
     parts.extend(chain.steps.iter().map(|step| tr(step.decoder.label())));
     parts.join(" → ")
 }
 
 /// "12 bytes · text" or "1,024 bytes · binary".
 fn size_label(bytes: &[u8]) -> String {
-    let size = count_text(bytes.len(), "1 byte", "{count} bytes");
+    let size = crate::modules::mtn("soc", "count-bytes", bytes.len());
     let kind = if decoder::is_text(bytes) {
-        tr("text")
+        crate::modules::mt("soc", "text")
     } else {
-        tr("binary")
+        crate::modules::mt("soc", "binary")
     };
     format!("{size} · {kind}")
 }
 
 /// The lines about a JWT: its `alg`, that the signature is not verified, its times.
 fn jwt_lines(info: &JwtInfo) -> Vec<String> {
-    let mut lines = vec![fill(
-        tr("Algorithm (alg): {alg}"),
+    let mut lines = vec![crate::modules::mta(
+        "soc",
+        "algorithm-alg-alg",
         &[("alg", info.alg.as_deref().unwrap_or("–"))],
     )];
     lines.push(if info.signature_bytes == 0 {
-        tr("No signature. Nothing was verified.").to_owned()
+        crate::modules::mt("soc", "no-signature-nothing-was-verified").to_owned()
     } else {
-        fill(
-            tr("Signature ({count} bytes) NOT verified: anyone could have made this token."),
+        crate::modules::mta(
+            "soc",
+            "signature-count-bytes-not-verified-anyone",
             &[("count", &info.signature_bytes.to_string())],
         )
     });
@@ -230,8 +232,8 @@ fn panel<'a>(state: &'a State, width: f32, result_height: f32, anim: f32) -> Ele
         let chain = &state.chain;
         let current = chain.current();
         let head = row![
-            overlay::title_sized(tr("Decode"), dim::font_title()),
-            overlay::pill(tr("Local only"), PillKind::Verdigris),
+            overlay::title_sized(crate::modules::mt("soc", "decode"), dim::font_title()),
+            overlay::pill(crate::modules::mt("soc", "local-only"), PillKind::Verdigris),
             iced::widget::space::horizontal(),
             text(size_label(current))
                 .size(dim::font_small())
@@ -245,8 +247,10 @@ fn panel<'a>(state: &'a State, width: f32, result_height: f32, anim: f32) -> Ele
         let room = !chain.cut && chain.steps.len() < decoder::MAX_STEPS;
         let suggestion = chain.suggestion();
         let auto_label = match suggestion {
-            Some(decoder) => fill(tr("Auto: {decoder}"), &[("decoder", tr(decoder.label()))]),
-            None => tr("Auto: nothing fits").to_owned(),
+            Some(decoder) => {
+                crate::modules::mta("soc", "auto-decoder", &[("decoder", tr(decoder.label()))])
+            }
+            None => crate::modules::mt("soc", "auto-nothing-fits").to_owned(),
         };
         let mut buttons: Vec<Element<'a, Msg>> = vec![button(
             auto_label,
@@ -314,17 +318,18 @@ fn panel<'a>(state: &'a State, width: f32, result_height: f32, anim: f32) -> Ele
         }
         if shown.cut {
             body = body.push(overlay::hint(if shown.binary {
-                tr("Only the first 4 KiB are shown as a hex dump; Copy result copies all of it.")
+                crate::modules::mt("soc", "only-the-first-4-kib-are-shown-as-a-hex")
             } else {
-                tr("Only the first 32 KiB are shown; Copy result copies all of it.")
+                crate::modules::mt("soc", "only-the-first-32-kib-are-shown-copy-result")
             }));
         }
         if shown.hidden {
-            body = body.push(overlay::hint(tr(
-                "Hidden characters (controls, direction marks) are shown as �.",
+            body = body.push(overlay::hint(crate::modules::mt(
+                "soc",
+                "hidden-characters-controls-direction-marks",
             )));
         }
-        let mut buttons = row![overlay::key_hint("Esc", tr("close"))]
+        let mut buttons = row![overlay::key_hint("Esc", crate::modules::mt("soc", "close"))]
             .spacing(dim::space_m())
             .align_y(iced::Alignment::Center);
         if let Some(note) = &state.note {
@@ -337,17 +342,17 @@ fn panel<'a>(state: &'a State, width: f32, result_height: f32, anim: f32) -> Ele
         buttons = buttons
             .push(iced::widget::space::horizontal())
             .push(button(
-                tr("Back").to_owned(),
+                crate::modules::mt("soc", "back").to_owned(),
                 ButtonKind::Secondary,
                 (!chain.steps.is_empty()).then_some(Msg::Back),
             ))
             .push(button(
-                tr("Copy result").to_owned(),
+                crate::modules::mt("soc", "copy-result").to_owned(),
                 ButtonKind::Secondary,
                 Some(Msg::Copy),
             ))
             .push(button(
-                tr("Close").to_owned(),
+                crate::modules::mt("soc", "close-2").to_owned(),
                 ButtonKind::Primary,
                 Some(Msg::Close),
             ));

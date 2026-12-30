@@ -149,14 +149,14 @@ editor, hosts, snippets, themes, the Modules page) and cannot be switched off.
 | `case` | `case.*` (`evidence.toggle`, `evidence.logs`, `open`, `new`, `list`, `add.pane`, `add.note`, `add.bookmarks`, `check`, `export`) | Evidence log | `evidence.record` | moved |
 | `secrets` | `secrets.*` (`details`) | Secrets | `secrets.*` | moved |
 | `checks` | none (a timer, no command) | Connection checks | none of its own | moved |
-| `soc` | `soc.*` (timeline, triage, decode, IOCs) | SOC tools | `ioc.*` | switchable |
+| `soc` | `soc.*` (`timeline`, `triage`, `decode`, `iocs.find`, `iocs.block`, `iocs.copy`, `iocs.copy-defanged`) | SOC tools | `ioc.*` | moved |
 | `relay` | `relay.*` (`share.pane`, `panel`, `stop`) | Remote access | `relay.*`, `remote.*`, `share.*`, `ssh.share` | moved |
-| `broadcast` | `broadcast.*` | Broadcast | none of its own | switchable |
+| `broadcast` | `broadcast.*` (`menu`, `input.toggle`, `start.tab`, `start.group`, `stop`, `pick`, `click`, `result`, `copy-hosts`, `pane.toggle`) | Broadcast | none of its own | moved |
 | `agents` | `agents.*` (none yet) | Coding agents | `ai.agent.*` | switchable |
 | `tunnels` | `tunnels.*` (`list`, `vpn`) | Tunnels, VPN | `tunnel.*`, `vpn.*` | moved |
-| `blocks` | `blocks.*` | Command blocks | none of its own | switchable |
+| `blocks` | `blocks.*` (`copy-output`, `copy-command`, `copy-block`, `copy-markdown`, `copy-evidence`, `add-to-case`, `save-output`, `select-output`, `open-table`, `mark-compare`, `compare-marked`, `run-again`, `create-rule`, `ask-ai`) | Command blocks | `ai.chat` (for `ask-ai`) | moved |
 | `filler` | `filler.*` (`insert`; needs `secrets`) | none | `secrets.read` | moved |
-| `presentation` | `presentation.*` | Presentation mode | none of its own | switchable |
+| `presentation` | `presentation.*` (`toggle`) | Presentation mode | none of its own | moved |
 | `clipboard` | `clipboard.*` | Clipboard history | `clipboard.history` | moved |
 | `preview` | `preview.*` (`open`, `selection`, `reload`, `find`, `copy`, `source`, `wrap`, `follow`) | File preview | none of its own | moved |
 
@@ -204,6 +204,36 @@ is already running ends by itself.
 What `tunnels` stops: every ssh tunnel is asked to stop like its "Stop" button does (SIGTERM, SIGKILL
 after the grace time), the list closes, and every pane in a VPN gets a plain shell again. `tunnels.toml`,
 `vpn.toml` and the keys stay.
+
+`broadcast` has moved: its code is `src/modules/broadcast/` (`ring.rs`, `app.rs`, `menu.rs`, `pick.rs`,
+`save.rs`, `saved.rs`, `history.rs`, `filter.rs`), its ten commands are in its `module.rs`, and its texts are
+its own Fluent files. `App::set_ring` is the only way into a broadcast and refuses while the module is off;
+switching it off ends every running broadcast.
+
+`blocks` has moved: its code (the header of a block, the state a pane keeps about its blocks, copy, save,
+rerun) is `src/modules/blocks/`, its fourteen commands are in its `module.rs`, and its texts are its own Fluent files.
+Switched off, the header of a block, the block menu, the entries for a block in the context menu, the
+palette entries and the settings section are gone, and nothing acts on a block. The detection of the
+blocks (`blocks.rs`) is the core's: done notices, the jump between prompts, the evidence log and the SOC
+tools read the blocks whether the module is on or not, so they keep working. `soc.iocs.block` is the SOC module's.
+
+`soc` has moved: the decoder, the IOC search and marks, the timeline and the triage sets live in
+`src/modules/soc/`, its seven commands are in its `module.rs`, and its texts are its own Fluent files.
+Switched off, it has no command, palette entry or settings section, the context menu has no "Decode
+selection", "Find IOCs" or "Copy IOC", the terminal marks no indicator, and its cards close (a triage
+set that runs is stopped with Ctrl+C first). The settings, the triage sets of the user and what the case
+file already holds stay. "Copy IOC" and "Copy IOC defanged" are entries of the menu on a marked
+indicator only; their `when` is `false`, so the palette does not offer them.
+
+`presentation` has moved too: the command with its shortcut (`presentation.toggle`), the header button
+with its menu and the settings rows live in `src/modules/presentation/`. The masking engine (`present.rs`,
+`present_view.rs`, `present_app.rs`) is core security infrastructure and stays: it masks everything else
+whether or not the module is on. Switching the module off while presentation mode is on ends the mode
+explicitly (with a notice); nothing can switch the mode on while the module is off.
+
+The texts of a module that has moved are Fluent messages. Code that has no `App` reads them with
+`crate::modules::mt("<module>", "<id>")` (a `&'static str`), `mta` (text arguments) and `mtn` (a count that
+picks the plural form); the central table `src/i18n/de_*.rs` no longer holds them.
 
 ## Notes for the plugin wiring
 

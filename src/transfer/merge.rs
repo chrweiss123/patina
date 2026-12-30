@@ -21,12 +21,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::imported::{Imported, ThemeImport};
 use super::{Area, Mode};
-use crate::broadcast_saved::{self, Selection};
 use crate::cleantext::same_name;
 use crate::config::{self, Settings};
 use crate::hosts::lists::{self, HostList, HostNote, HostsFile};
 use crate::i18n::{count_text, fill, tr};
 use crate::layouts::SavedLayout;
+use crate::modules::broadcast::saved::{self as broadcast_saved, Selection};
 use crate::session_state::PaneSnap;
 use crate::snippets::Snippet;
 

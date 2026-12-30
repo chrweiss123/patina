@@ -6,8 +6,8 @@
 use alacritty_terminal::grid::Dimensions;
 use iced::{Point, Task};
 
-use crate::ioc_marks::Marker;
-use crate::iocs::{self, Kind};
+use crate::modules::soc::ioc_marks::Marker;
+use crate::modules::soc::iocs::{self, Kind};
 use crate::session::PaneId;
 use crate::view::CellMetrics;
 use crate::{hostcopy, App, Message, Pane};
@@ -58,15 +58,12 @@ pub struct State {
 impl App {
     /// The marker for `pane` while IOC marks are on.
     pub(crate) fn ioc_marker(&self, _pane: &Pane) -> Option<&Marker> {
-        self.settings
-            .terminal
-            .mark_iocs
-            .then_some(&self.ioc_marks.marker)
+        self.ioc_marks_on().then_some(&self.ioc_marks.marker)
     }
 
     /// After the settings changed: the panes are drawn anew when the switch changed.
     pub(crate) fn apply_ioc_marks(&mut self) {
-        let on = self.settings.terminal.mark_iocs;
+        let on = self.ioc_marks_on();
         if self.ioc_marks.applied != Some(on) {
             self.ioc_marks.applied = Some(on);
             self.clear_pane_caches();

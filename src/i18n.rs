@@ -870,7 +870,6 @@ pub(crate) mod tests {
             "Run",
             "Paste",
             "Create rule from this block",
-            "Command block: create rule",
         ] {
             assert!(has_german(key), "missing German text: {key}");
         }

@@ -69,8 +69,4 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Include this pane in broadcast",
         "Dieses Pane wieder in den Broadcast aufnehmen",
     ),
-    (
-        "Command block: copy command and output",
-        "Befehlsblock: Befehl und Ausgabe kopieren",
-    ),
 ];

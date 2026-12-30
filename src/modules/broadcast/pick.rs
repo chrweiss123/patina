@@ -24,12 +24,11 @@ use iced::keyboard::{Key, Modifiers};
 use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, space};
 use iced::{Background, Border, Element, Length, Padding, Size};
 
-use crate::broadcast::RingId;
-use crate::broadcast_filter::{self, Facts, LiveFilter};
 use crate::fonts;
-use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::listwindow::{self, View};
+use crate::modules::broadcast::filter::{self as broadcast_filter, Facts, LiveFilter};
+use crate::modules::broadcast::ring::RingId;
 use crate::overlay::{self, CardKind, Place};
 use crate::picker::{self, KeyCommand};
 use crate::session::PaneId;
@@ -356,7 +355,7 @@ impl State {
     fn filter_field(&self) -> Element<'_, Msg> {
         let t = theme::tokens();
         let field = text_input(
-            tr("Filter by host or pane name, e.g. *-live-*, dns-*"),
+            crate::modules::mt("broadcast", "filter-by-host-or-pane-name-e-g-live-dns"),
             &self.query,
         )
         .id(self.filter_id.clone())
@@ -394,18 +393,39 @@ impl State {
                 .into()
         };
         let segments = row![
-            segment(tr("All panes"), LiveFilter::All),
-            segment(tr("Only live"), LiveFilter::Only),
-            segment(tr("Without live"), LiveFilter::Without),
+            segment(
+                crate::modules::mt("broadcast", "all-panes"),
+                LiveFilter::All
+            ),
+            segment(
+                crate::modules::mt("broadcast", "only-live"),
+                LiveFilter::Only
+            ),
+            segment(
+                crate::modules::mt("broadcast", "without-live"),
+                LiveFilter::Without
+            ),
         ]
         .spacing(dim::space_xxs());
         let any = !self.shown.is_empty();
         row![
             segments,
             space::horizontal(),
-            overlay::compact_action(tr("All"), ButtonKind::Ghost, any.then_some(Msg::All)),
-            overlay::compact_action(tr("None"), ButtonKind::Ghost, any.then_some(Msg::None)),
-            overlay::compact_action(tr("Invert"), ButtonKind::Ghost, any.then_some(Msg::Invert)),
+            overlay::compact_action(
+                crate::modules::mt("broadcast", "all"),
+                ButtonKind::Ghost,
+                any.then_some(Msg::All)
+            ),
+            overlay::compact_action(
+                crate::modules::mt("broadcast", "none"),
+                ButtonKind::Ghost,
+                any.then_some(Msg::None)
+            ),
+            overlay::compact_action(
+                crate::modules::mt("broadcast", "invert"),
+                ButtonKind::Ghost,
+                any.then_some(Msg::Invert)
+            ),
         ]
         .spacing(dim::space_s())
         .align_y(iced::Alignment::Center)
@@ -415,9 +435,12 @@ impl State {
     fn list(&self, height: f32) -> Element<'_, Msg> {
         if self.shown.is_empty() {
             return container(
-                text(tr("No pane matches the filter."))
-                    .size(dim::font_ui())
-                    .color(theme::tokens().text_tertiary),
+                text(crate::modules::mt(
+                    "broadcast",
+                    "no-pane-matches-the-filter",
+                ))
+                .size(dim::font_ui())
+                .color(theme::tokens().text_tertiary),
             )
             .padding(dim::space_xl())
             .height(Length::Fixed(height))
@@ -438,8 +461,9 @@ impl State {
     fn footer(&self) -> Element<'_, Msg> {
         let t = theme::tokens();
         let checked = self.rows.iter().filter(|row| row.checked).count();
-        let count = text(fill(
-            tr("{n} of {total} selected"),
+        let count = text(crate::modules::mta(
+            "broadcast",
+            "n-of-total-selected",
             &[
                 ("n", &checked.to_string()),
                 ("total", &self.rows.len().to_string()),
@@ -448,25 +472,29 @@ impl State {
         .size(dim::font_small())
         .color(t.text_icon);
         let hints = row![
-            overlay::key_hint("↑↓", tr("move")),
-            overlay::key_hint("Tab", tr("select")),
+            overlay::key_hint("↑↓", crate::modules::mt("broadcast", "move")),
+            overlay::key_hint("Tab", crate::modules::mt("broadcast", "select")),
         ]
         .spacing(dim::scaled(14.0));
         let primary = if self.editing.is_some() {
-            tr("Apply")
+            crate::modules::mt("broadcast", "apply")
         } else {
-            tr("Start broadcast")
+            crate::modules::mt("broadcast", "start-broadcast")
         };
         let line = row![
             hints,
             space::horizontal(),
             count,
             overlay::compact_action(
-                tr("Click in window"),
+                crate::modules::mt("broadcast", "click-in-window"),
                 ButtonKind::Ghost,
                 Some(Msg::ClickInWindow)
             ),
-            overlay::compact_action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::Cancel)),
+            overlay::compact_action(
+                crate::modules::mt("broadcast", "cancel"),
+                ButtonKind::Secondary,
+                Some(Msg::Cancel)
+            ),
             overlay::compact_action(
                 primary,
                 ButtonKind::Copper,
@@ -485,14 +513,17 @@ impl State {
     fn panel(&self, size: Size, anim: f32) -> Element<'_, Msg> {
         let header = row![
             overlay::icon_tile(Glyph::Broadcast, PillKind::Copper),
-            overlay::title_sized(tr("Choose panes for broadcast"), dim::scaled(17.0)),
+            overlay::title_sized(
+                crate::modules::mt("broadcast", "choose-panes-for-broadcast"),
+                dim::scaled(17.0)
+            ),
         ]
         .spacing(dim::space_l())
         .align_y(iced::Alignment::Center);
         let mut top = column![header, self.filter_field()].spacing(dim::space_l());
         if self.rejected > 0 {
             top = top.push(overlay::hint_colored(
-                tr("Some patterns are ignored (at most 32, no control characters)."),
+                crate::modules::mt("broadcast", "some-patterns-are-ignored-at-most-32-no"),
                 theme::tokens().copper_text,
             ));
         }
@@ -551,7 +582,7 @@ pub fn click_overlay<'a>(pane: PaneId, chosen: bool) -> Element<'a, Msg> {
         let pill = container(
             row![
                 icons::icon(Glyph::Check, t.copper_text, dim::scaled(12.0)),
-                text(tr("Selected"))
+                text(crate::modules::mt("broadcast", "selected"))
                     .size(dim::font_small())
                     .font(fonts::UI_SEMIBOLD)
                     .color(t.copper_text),
@@ -568,7 +599,7 @@ pub fn click_overlay<'a>(pane: PaneId, chosen: bool) -> Element<'a, Msg> {
             .into()
     } else {
         container(
-            text(tr("Click to select"))
+            text(crate::modules::mt("broadcast", "click-to-select"))
                 .size(dim::font_ui())
                 .color(t.text_tertiary),
         )
@@ -610,8 +641,9 @@ pub fn click_overlay<'a>(pane: PaneId, chosen: bool) -> Element<'a, Msg> {
 pub fn click_bar<'a>(chosen: usize) -> Element<'a, Msg> {
     let t = theme::tokens();
     let count = container(
-        text(fill(
-            tr("{count} selected"),
+        text(crate::modules::mta(
+            "broadcast",
+            "count-selected",
             &[("count", &chosen.to_string())],
         ))
         .size(dim::font_small())
@@ -621,18 +653,25 @@ pub fn click_bar<'a>(chosen: usize) -> Element<'a, Msg> {
     .style(theme::pill_style(PillKind::Copper));
     let content = row![
         icons::icon(Glyph::Broadcast, t.copper_text, dim::scaled(16.0)),
-        text(tr("Click panes to choose them for broadcast"))
-            .size(dim::font_ui())
-            .wrapping(text::Wrapping::None),
+        text(crate::modules::mt(
+            "broadcast",
+            "click-panes-to-choose-them-for-broadcast"
+        ))
+        .size(dim::font_ui())
+        .wrapping(text::Wrapping::None),
         count,
         space::horizontal(),
-        text(tr("Enter applies · Esc cancels"))
+        text(crate::modules::mt("broadcast", "enter-applies-esc-cancels"))
             .size(dim::font_small())
             .color(t.text_tertiary)
             .wrapping(text::Wrapping::None),
-        overlay::compact_action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::ClickCancel)),
         overlay::compact_action(
-            tr("Apply"),
+            crate::modules::mt("broadcast", "cancel"),
+            ButtonKind::Secondary,
+            Some(Msg::ClickCancel)
+        ),
+        overlay::compact_action(
+            crate::modules::mt("broadcast", "apply"),
             ButtonKind::Copper,
             (chosen > 0).then_some(Msg::ClickApply)
         ),

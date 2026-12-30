@@ -228,3 +228,21 @@ lifts the filter). "Go to pane" shows the pane in its tab and window,
 "Clear the list" forgets them. The list is kept in memory only (at most 50
 entries) and never saved; a normal logout (exit code 0) and "Disconnect all"
 are not failures.
+
+## As a module
+
+Broadcast is the module `broadcast` ([Modules](modules.md)). Its commands (`broadcast.menu`,
+`broadcast.input.toggle`, `broadcast.start.tab`, `broadcast.start.group`, `broadcast.stop`,
+`broadcast.pick`, `broadcast.click`, `broadcast.result`, `broadcast.copy-hosts`,
+`broadcast.pane.toggle`), the shortcuts Ctrl+Shift+B and Ctrl+Shift+I, the broadcast button of the
+header bar with its pill, the input line, the saved selections and the history in the palette, the
+"Exclude from broadcast" entry of the pane menu and the settings page are the module's.
+
+Switched off, all of that is gone, and nothing can start a broadcast: not a command, not the group
+default, not a plugin. **A broadcast that runs when the module goes off ends at once in every tab and
+window**, its input lines, menu and selection card close, and typing reaches only the focused pane from
+then on. The saved selections, the history file, the settings and the "left out" marks stay, so
+switching it on again brings the feature back (the broadcast itself does not start again).
+
+A command now runs only where the palette offers it: "Broadcast to all panes of the group" in a group
+tab, "Broadcast: show last result" while a result exists.

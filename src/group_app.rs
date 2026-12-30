@@ -225,7 +225,7 @@ impl App {
         pane.done_watch = None;
         // The blocks, their selection and the bookmarks were on the old session's lines.
         pane.clear_block_selection();
-        pane.blocks = crate::blocks_app::PaneBlocks::default();
+        pane.blocks = crate::modules::blocks::app::PaneBlocks::default();
         pane.bookmarks.get_mut().clear();
         pane.title.clear();
         pane.connection = None;

@@ -19,7 +19,7 @@ const CS: Modifiers = Modifiers::CTRL.union(Modifiers::SHIFT);
 
 /// The shortcuts of Patina 2.x that core keeps: the 2.x action id, the 3.0 command id and the default chord
 /// (the chords did not change with the ids).
-const TABLE_2X: [(&str, &str, Option<&str>); 61] = [
+const TABLE_2X: [(&str, &str, Option<&str>); 58] = [
     ("new_tab", "tab.new", Some("ctrl+shift+t")),
     ("new_window", "window.new", Some("ctrl+shift+m")),
     ("next_tab", "tab.next", Some("ctrl+pagedown")),
@@ -60,12 +60,6 @@ const TABLE_2X: [(&str, &str, Option<&str>); 61] = [
     ("rename_pane", "pane.rename", Some("ctrl+shift+r")),
     ("open_settings", "settings.open", Some("ctrl+comma")),
     ("open_host_list", "hosts.open", Some("ctrl+shift+l")),
-    ("toggle_broadcast", "broadcast.menu", Some("ctrl+shift+b")),
-    (
-        "broadcast_input",
-        "broadcast.input.toggle",
-        Some("ctrl+shift+i"),
-    ),
     ("toggle_editor", "editor.toggle", Some("ctrl+shift+j")),
     ("connect_to_host", "hosts.connect", Some("ctrl+shift+h")),
     ("prev_prompt", "prompt.prev", Some("ctrl+shift+up")),
@@ -115,11 +109,6 @@ const TABLE_2X: [(&str, &str, Option<&str>); 61] = [
         Some("ctrl+shift+alt+b"),
     ),
     ("job_overview", "jobs.overview", Some("ctrl+shift+alt+j")),
-    (
-        "toggle_presentation",
-        "presentation.toggle",
-        Some("ctrl+shift+alt+p"),
-    ),
     (
         "switch_workspace",
         "workspace.switch",
@@ -274,8 +263,6 @@ fn old_shortcuts_still_match() {
         ("f", Action::Search),
         ("t", Action::NewTab),
         ("r", Action::RenamePane),
-        ("b", Action::ToggleBroadcast),
-        ("i", Action::ToggleBroadcastInput),
         ("j", Action::ToggleEditor),
         ("l", Action::OpenHostList),
         ("h", Action::ConnectToHost),

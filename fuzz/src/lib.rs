@@ -41,11 +41,6 @@ mod patina {
     pub mod blocks;
     pub mod bookmarks;
     pub mod boxdraw;
-    pub mod broadcast;
-    pub mod broadcast_filter;
-    pub mod broadcast_history;
-    pub mod broadcast_menu;
-    pub mod broadcast_saved;
     pub mod capture;
     pub mod changelog;
     pub mod cleantext;
@@ -60,7 +55,6 @@ mod patina {
     pub mod copyfmt;
     pub mod cpu_time;
     pub mod crashlog;
-    pub mod decoder;
     pub mod divider;
     pub mod editor;
     pub mod envpath;
@@ -86,8 +80,6 @@ mod patina {
     pub mod inventory_import;
     pub mod inventory_lists;
     pub mod inventory_store;
-    pub mod ioc_marks;
-    pub mod iocs;
     pub mod kbd_guard;
     pub mod keymap;
     pub mod keys;
@@ -127,7 +119,6 @@ mod patina {
     pub mod policy;
     pub mod portal;
     pub mod present;
-    pub mod present_settings;
     pub mod present_view;
     // The old paths of the modules that moved into `modules/`.
     pub use modules::relay as remote;
@@ -186,6 +177,42 @@ mod patina {
         }
         #[path = "page.rs"]
         pub mod page;
+        // The texts of the modules need the whole module list; the fuzz crate shows the id.
+        pub fn mt(_module: &str, id: &'static str) -> &'static str {
+            id
+        }
+        pub fn mtt(_module: &str, id: &'static str) -> &'static str {
+            id
+        }
+        pub fn mta(_module: &str, id: &str, _args: &[(&str, &str)]) -> String {
+            id.to_owned()
+        }
+        pub fn mtn(_module: &str, id: &str, _count: usize) -> String {
+            id.to_owned()
+        }
+        pub mod broadcast {
+            pub fn palette_title(
+                _id: &str,
+                _excluded: Option<bool>,
+                _lang: crate::i18n::Lang,
+            ) -> Option<&'static str> {
+                None
+            }
+            pub mod filter;
+            pub mod history;
+            pub mod menu;
+            pub mod ring;
+            pub mod saved;
+        }
+        pub mod soc {
+            pub mod decoder;
+            pub mod ioc_marks;
+            pub mod iocs;
+        }
+        pub mod presentation {
+            pub const ID: &str = "presentation";
+            pub mod settings;
+        }
         pub mod store;
         pub mod relay {
             pub mod devices {

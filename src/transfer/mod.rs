@@ -106,8 +106,8 @@ pub static AREAS: [AreaInfo; 10] = [
         id: "selections",
         label: "Saved broadcast selections",
         file: Some((
-            crate::broadcast_saved::FILE_NAME,
-            crate::broadcast_saved::MAX_FILE_BYTES,
+            crate::modules::broadcast::saved::FILE_NAME,
+            crate::modules::broadcast::saved::MAX_FILE_BYTES,
         )),
         replace: true,
     },

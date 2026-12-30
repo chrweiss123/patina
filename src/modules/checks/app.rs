@@ -294,7 +294,9 @@ impl App {
                         let labels = self
                             .inventory
                             .labels_of(&launch.host)
-                            .map(|l| crate::broadcast_filter::labels_of(&l.tags, &l.groups))
+                            .map(|l| {
+                                crate::modules::broadcast::filter::labels_of(&l.tags, &l.groups)
+                            })
                             .unwrap_or_default();
                         checks::opted_in_with(
                             &settings,

@@ -8,8 +8,8 @@
 use iced::keyboard::{Key, Modifiers};
 use iced::Task;
 
-use crate::decoder_card::{self, Msg};
 use crate::focus::{self, Scope};
+use crate::modules::soc::decoder_card::{self, Msg};
 use crate::session::PaneId;
 use crate::{App, Message};
 
@@ -17,6 +17,9 @@ impl App {
     /// Opens the decoder card with the selection of `pane`; nothing without a selection that
     /// holds more than blanks. Menus and the cards that take typing close.
     pub(crate) fn open_decoder(&mut self, pane: PaneId) -> Task<Message> {
+        if !self.modules.is_enabled(super::ID) {
+            return Task::none();
+        }
         let Some(text) = self
             .pane_by_id(pane)
             .and_then(|pane| pane.session.copy_text(false))
@@ -72,10 +75,10 @@ impl App {
 mod tests {
     use iced::keyboard::key::Named;
 
-    use crate::decoder::Decoder;
-    use crate::decoder_card::Msg;
     use crate::menu;
     use crate::modal::Modal;
+    use crate::modules::soc::decoder::Decoder;
+    use crate::modules::soc::decoder_card::Msg;
     use crate::view::ViewEvent;
     use crate::{palette_entries, App, Message};
 

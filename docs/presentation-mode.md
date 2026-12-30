@@ -95,6 +95,17 @@ Masked copies (a notice says that the copy is masked):
 - A long line is searched across the rows it wraps over. A line longer than 256 rows is
   searched in parts.
 
+## As a module
+
+Presentation mode is the module `presentation` ([Modules](modules.md)). The module owns the
+command, the shortcut, the eye button with its menu and the settings page; the masking itself is
+part of Patina and works whether or not the module is on. Switched off, the module is gone from the
+menus, the palette, the shortcuts, the settings and the header bar (the eye button and its room),
+and nothing can switch the mode on. **Switching the module off while the mode is on ends the mode**
+at once, and a notice says so: the masking is never left running without its switch, and it is never
+dropped without a word. The mode is not saved, so switching the module on again does not bring it
+back. The choice of what is masked stays.
+
 ## Security notes
 
 Presentation mode protects against accidental disclosure on a shared screen. It is not

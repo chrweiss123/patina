@@ -16,7 +16,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Only with the AI assistant set up",
         "Nur mit eingerichtetem KI-Assistenten",
     ),
-    ("Command block: ask AI", "Befehlsblock: KI fragen"),
     ("AI request log", "Protokoll der KI-Anfragen"),
     ("Assistant", "Assistent"),
     ("Use the AI assistant", "KI-Assistenten verwenden"),

@@ -446,13 +446,15 @@ fn old_state_files_read_cleanly() {
     assert_eq!(hosts[0].user.as_deref(), Some("deploy"));
 
     let (sent, dropped) =
-        crate::broadcast_history::parse(&fixture("0.9.0", "broadcast-history.json")).unwrap();
+        crate::modules::broadcast::history::parse(&fixture("0.9.0", "broadcast-history.json"))
+            .unwrap();
     assert_eq!((sent.len(), dropped), (2, 0));
     assert_eq!(sent[0].command, "systemctl status nginx");
     assert_eq!(sent[1].hosts, ["web01", "db1", "#3"]);
 
     let (selections, dropped) =
-        crate::broadcast_saved::parse(&fixture("0.9.0", "broadcast-selections.json")).unwrap();
+        crate::modules::broadcast::saved::parse(&fixture("0.9.0", "broadcast-selections.json"))
+            .unwrap();
     assert_eq!((selections.len(), dropped), (3, 0));
     assert_eq!(selections[0].name, "DNS live");
     assert_eq!(selections[2].patterns, ["db*", "*-db-*"]);
@@ -539,9 +541,9 @@ const PINNED: [(Kind, &str, &str); 6] = [
 /// What this version writes for `old` (a file of `kind`).
 fn written(kind: Kind, old: &str) -> String {
     match kind {
-        Kind::BroadcastSelections => {
-            crate::broadcast_saved::serialize(&crate::broadcast_saved::parse(old).unwrap().0)
-        }
+        Kind::BroadcastSelections => crate::modules::broadcast::saved::serialize(
+            &crate::modules::broadcast::saved::parse(old).unwrap().0,
+        ),
         _ => {
             let temp = TempDir::new();
             let path = temp.0.join(spec(kind).file);

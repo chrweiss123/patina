@@ -12,15 +12,15 @@ use std::collections::HashSet;
 use iced::keyboard::{Key, Modifiers};
 use iced::{Element, Task};
 
-use crate::broadcast::{self, Origin, Ring, RingId};
-use crate::broadcast_filter::{self, Facts};
-use crate::broadcast_history;
-use crate::broadcast_menu::{self, Choice};
-use crate::broadcast_pick::{self, Clicks, Outcome, PickRow};
-use crate::broadcast_save::{self, SaveCard};
-use crate::broadcast_saved;
-use crate::i18n::{fill, tr};
+use crate::i18n::fill;
 use crate::keymap::Action;
+use crate::modules::broadcast::filter::{self as broadcast_filter, Facts};
+use crate::modules::broadcast::history as broadcast_history;
+use crate::modules::broadcast::menu::{self as broadcast_menu, Choice};
+use crate::modules::broadcast::pick::{self as broadcast_pick, Clicks, Outcome, PickRow};
+use crate::modules::broadcast::ring::{self as broadcast, Origin, Ring, RingId};
+use crate::modules::broadcast::save::{self as broadcast_save, SaveCard};
+use crate::modules::broadcast::saved as broadcast_saved;
 use crate::session::PaneId;
 use crate::urlhost;
 use crate::view::CellMetrics;
@@ -223,7 +223,9 @@ impl App {
         if !self.input_held(targets) {
             return false;
         }
-        self.show_toast(tr("A question about these panes is open in another window.").to_owned());
+        self.show_toast(
+            crate::modules::mt("broadcast", "a-question-about-these-panes-is-open-in").to_owned(),
+        );
         true
     }
 
@@ -231,6 +233,10 @@ impl App {
     /// (`None`). A pane leaves the ring it was in. The header rows follow (the broadcast pill),
     /// and input lines of tabs that no longer broadcast close.
     pub(crate) fn set_ring(&mut self, ids: &[PaneId], ring: Option<Ring>) {
+        // The one door into a broadcast: while the module is off, nothing joins one.
+        if ring.is_some() && !self.modules.is_enabled(super::ID) {
+            return;
+        }
         let wanted: HashSet<PaneId> = ids.iter().copied().collect();
         let metrics = self.metrics;
         for tab in windows::all_tabs_mut(&mut self.w, &mut self.parked) {
@@ -246,6 +252,26 @@ impl App {
             }
         }
         self.prune_input_lines();
+    }
+
+    /// Ends every broadcast in every window and closes what belongs to one: the input lines, the
+    /// menu, the selection card, click mode, a paste question. Marks of panes that were left out
+    /// stay (they show again when a pane takes part once more).
+    pub(crate) fn broadcast_end_all(&mut self) {
+        let members: Vec<PaneId> = self
+            .panes_in_display_order()
+            .filter(|(_, _, pane)| pane.ring.is_some())
+            .map(|(_, _, pane)| pane.id)
+            .collect();
+        self.set_ring(&members, None);
+        self.pick_click = None;
+        for win in self.windows_mut() {
+            win.broadcast_menu = None;
+            win.broadcast_pick = None;
+            win.broadcast_card = None;
+            win.pending_paste = None;
+            win.input_line_focused = false;
+        }
     }
 
     /// Starts a new broadcast over `ids` (`whole`: all panes of a tab or a group); the panes
@@ -361,7 +387,7 @@ impl App {
         let labels = hosts
             .iter()
             .filter_map(|host| self.inventory.labels_of(host))
-            .flat_map(|l| crate::broadcast_filter::labels_of(&l.tags, &l.groups))
+            .flat_map(|l| crate::modules::broadcast::filter::labels_of(&l.tags, &l.groups))
             .collect();
         Facts {
             name: pick_name(pane),
@@ -459,6 +485,9 @@ impl App {
         captured: bool,
     ) -> Task<Message> {
         let action = self.key_action(key, modifiers, text);
+        let menu_key = self
+            .key_command(key, modifiers, text)
+            .is_some_and(|(id, _)| id.as_str() == "broadcast.menu");
         let Some(state) = self.w.broadcast_pick.as_mut() else {
             return Task::none();
         };
@@ -466,7 +495,8 @@ impl App {
             return self.pick_outcome(outcome);
         }
         match action {
-            Some(Action::ToggleBroadcast) => {
+            // The shortcut of the broadcast menu closes the card as well.
+            _ if menu_key => {
                 self.w.broadcast_pick = None;
                 Task::none()
             }
@@ -697,9 +727,13 @@ impl App {
                     .iter()
                     .any(|(pane, facts)| facts.live && found.panes.contains(pane));
                 let detail = match found.panes.len() {
-                    0 => tr("No open pane").to_owned(),
-                    1 => tr("1 open pane").to_owned(),
-                    count => fill(tr("{count} open panes"), &[("count", &count.to_string())]),
+                    0 => crate::modules::mt("broadcast", "no-open-pane").to_owned(),
+                    1 => crate::modules::mt("broadcast", "t-1-open-pane").to_owned(),
+                    count => crate::modules::mta(
+                        "broadcast",
+                        "count-open-panes",
+                        &[("count", &count.to_string())],
+                    ),
                 };
                 broadcast_menu::Saved {
                     label,
@@ -719,8 +753,9 @@ impl App {
         let found = broadcast_saved::resolve(&selection, &self.all_facts());
         let shown = crate::hosts::printable(&selection.name);
         if found.panes.is_empty() {
-            self.show_toast(fill(
-                tr("No open pane matches “{name}”."),
+            self.show_toast(crate::modules::mta(
+                "broadcast",
+                "no-open-pane-matches-name",
                 &[("name", &shown)],
             ));
             return;
@@ -729,9 +764,9 @@ impl App {
         self.remember_patterns(&found.panes, selection.patterns.clone());
         if found.missing > 0 {
             let template = if found.missing == 1 {
-                tr("1 host of “{name}” is not open.")
+                crate::modules::mtt("broadcast", "t-1-host-of-name-is-not-open")
             } else {
-                tr("{count} hosts of “{name}” are not open.")
+                crate::modules::mtt("broadcast", "count-hosts-of-name-are-not-open")
             };
             self.show_toast(fill(
                 template,
@@ -834,7 +869,11 @@ impl App {
                 match result {
                     Ok(()) => {
                         self.w.broadcast_card = None;
-                        self.show_toast(fill(tr("Saved “{name}”."), &[("name", &name)]));
+                        self.show_toast(crate::modules::mta(
+                            "broadcast",
+                            "saved-name",
+                            &[("name", &name)],
+                        ));
                     }
                     Err(err) => {
                         if let Some(Card::Save(card)) = &mut self.w.broadcast_card {
@@ -953,9 +992,9 @@ impl App {
     fn history_detail(entry: &broadcast_history::Entry) -> String {
         let time = clock::fmt_hm(entry.at, clock::local_offset(entry.at));
         let template = if entry.panes == 1 {
-            tr("{time} · 1 host")
+            crate::modules::mtt("broadcast", "time-1-host")
         } else {
-            tr("{time} · {count} hosts")
+            crate::modules::mtt("broadcast", "time-count-hosts")
         };
         fill(
             template,
@@ -995,7 +1034,9 @@ impl App {
     pub(crate) fn recall_into_input_line(&mut self, command: String) -> Task<Message> {
         if self.w.pending_run.is_some() || self.w.pending_close.is_some() {
             // The question decides first; the command stays in the history.
-            self.show_toast(tr("Answer the open question first.").to_owned());
+            self.show_toast(
+                crate::modules::mt("broadcast", "answer-the-open-question-first").to_owned(),
+            );
             return Task::none();
         }
         if self.tab().input_line.is_none() {
@@ -1029,15 +1070,16 @@ impl App {
         // The dropdown window has no number (as in the search in all panes): hidden, it is
         // not among the windows "Window N" counts.
         if self.win(window).is_some_and(|win| win.dropdown) {
-            return fill(tr("Dropdown · {tab}"), &[("tab", &title)]);
+            return crate::modules::mta("broadcast", "dropdown-tab", &[("tab", &title)]);
         }
         let number = self
             .shown_keys()
             .iter()
             .position(|key| *key == window)
             .map_or(1, |index| index + 1);
-        fill(
-            tr("Window {n} · {tab}"),
+        crate::modules::mta(
+            "broadcast",
+            "window-n-tab",
             &[("n", &number.to_string()), ("tab", &title)],
         )
     }

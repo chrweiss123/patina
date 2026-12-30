@@ -495,7 +495,7 @@ mod tests {
 
     #[test]
     fn hiding_closes_the_broadcast_menu_and_cards() {
-        use crate::broadcast_menu::Choice;
+        use crate::modules::broadcast::menu::Choice;
         let mut app = app();
         toggle(&mut app);
         let key = dropdown(&app).key;

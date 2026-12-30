@@ -7,10 +7,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // Menu and palette
     ("Find IOCs", "IOCs suchen"),
     ("Find IOCs in output", "IOCs in der Ausgabe suchen"),
-    (
-        "Command block: find IOCs in output",
-        "Befehlsblock: IOCs in der Ausgabe suchen",
-    ),
     // Kinds, formats and verdicts
     ("E-mail", "E-Mail"),
     ("Plain list", "Einfache Liste"),

@@ -139,10 +139,13 @@ fn lists_load_cleanly_and_are_written_back_unchanged(version: &str) {
 
     let path = config_dir.join("broadcast-selections.json");
     let old = fs::read_to_string(&path).unwrap();
-    let (store, notices) = crate::broadcast_saved::Store::open(Some(path));
+    let (store, notices) = crate::modules::broadcast::saved::Store::open(Some(path));
     assert!(notices.is_empty(), "{notices:?}");
     assert_eq!(store.list.len(), 3);
-    assert_eq!(crate::broadcast_saved::serialize(&store.list), old);
+    assert_eq!(
+        crate::modules::broadcast::saved::serialize(&store.list),
+        old
+    );
 }
 
 /// The notices of the check without the one about the layouts file: the panes of 2.x layouts

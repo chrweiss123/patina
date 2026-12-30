@@ -9,10 +9,10 @@ use std::collections::BTreeMap;
 
 use super::bundle::{Bundle, Meta};
 use super::Area;
-use crate::broadcast_saved::{self, Selection};
 use crate::hosts::lists::{self, HostsFile};
 use crate::i18n::{count_text, fill, tr};
 use crate::layouts::SavedLayout;
+use crate::modules::broadcast::saved::{self as broadcast_saved, Selection};
 use crate::snippets::Snippets;
 
 /// A color scheme file of the export.

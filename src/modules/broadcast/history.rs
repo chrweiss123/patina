@@ -27,8 +27,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::{fill, tr};
-
 /// The file's name in the state folder.
 pub const FILE_NAME: &str = "broadcast-history.json";
 const VERSION: u32 = 1;
@@ -136,8 +134,9 @@ fn cleaned(mut entry: Entry) -> Option<Entry> {
 pub fn parse(text: &str) -> Result<(Vec<Entry>, usize), String> {
     let file: FileIn = serde_json::from_str(text).map_err(|err| err.to_string())?;
     if file.version != VERSION {
-        return Err(fill(
-            tr("unknown version {version}"),
+        return Err(crate::modules::mta(
+            "broadcast",
+            "unknown-version-version",
             &[("version", &file.version.to_string())],
         ));
     }
@@ -308,8 +307,9 @@ impl History {
                     history.push_back(entry);
                 }
             }
-            Err(err) => notices.push(fill(
-                tr("The broadcast history could not be read; it starts empty: {error}"),
+            Err(err) => notices.push(crate::modules::mta(
+                "broadcast",
+                "the-broadcast-history-could-not-be-read-it",
                 &[("error", &err)],
             )),
         }
@@ -404,8 +404,9 @@ impl History {
                 let first = !self.failed;
                 self.failed = true;
                 first.then(|| {
-                    fill(
-                        tr("The broadcast history could not be saved: {error}"),
+                    crate::modules::mta(
+                        "broadcast",
+                        "the-broadcast-history-could-not-be-saved",
                         &[("error", &err)],
                     )
                 })
@@ -434,8 +435,9 @@ impl History {
                     self.take_merged(older);
                     self.save()
                 }
-                Err(err) => Some(fill(
-                    tr("The broadcast history file could not be read; it stays as it is until the next command replaces it: {error}"),
+                Err(err) => Some(crate::modules::mta(
+                    "broadcast",
+                    "the-broadcast-history-file-could-not-be",
                     &[("error", &err)],
                 )),
             };
@@ -476,8 +478,9 @@ impl History {
         let path = self.path.as_ref()?;
         remove(path).err().map(|err| {
             log::warn!("could not delete the broadcast history file: {err}");
-            fill(
-                tr("The broadcast history file could not be deleted: {error}"),
+            crate::modules::mta(
+                "broadcast",
+                "the-broadcast-history-file-could-not-be-2",
                 &[("error", &err)],
             )
         })

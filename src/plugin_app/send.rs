@@ -10,9 +10,9 @@ use patina_ids::PluginId;
 use patina_plugin_host::wit::patina::plugin::types::{Error, ErrorCode};
 
 use super::api::error;
-use crate::broadcast::Origin;
 use crate::guard;
 use crate::i18n::{fill, tr};
+use crate::modules::broadcast::ring::Origin;
 use crate::App;
 
 /// Whether `text` may be typed into a pane: not empty, at most 64 KiB, no control characters

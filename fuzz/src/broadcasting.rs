@@ -3,10 +3,14 @@
 //! output from the raw bytes of a pane, normalising it, grouping, the copied report) and
 //! choosing panes by pattern (the filter and the file of saved selections).
 
-use crate::broadcast_filter::{self, Facts, LiveFilter, MAX_PATTERNS};
-use crate::broadcast_saved::{self, Selection, MAX_HOSTS, MAX_NAME_CHARS, MAX_SELECTIONS};
 use crate::cleantext;
 use crate::compare::{self, End, Input, Options, Outcome, Own};
+use crate::modules::broadcast::filter::{
+    self as broadcast_filter, Facts, LiveFilter, MAX_PATTERNS,
+};
+use crate::modules::broadcast::saved::{
+    self as broadcast_saved, Selection, MAX_HOSTS, MAX_NAME_CHARS, MAX_SELECTIONS,
+};
 use crate::snippet_scope;
 
 // ---------------------------------------------------------------------------

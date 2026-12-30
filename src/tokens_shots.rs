@@ -52,7 +52,7 @@ fn chrome_shots() {
         app.w.host_dialog = Some(crate::hostdialog::State::new(vec!["list".into()]));
         look(&mut app, "hostdialog");
         app.w.host_dialog = None;
-        app.w.pending_paste = Some(crate::broadcast::PendingPaste {
+        app.w.pending_paste = Some(crate::modules::broadcast::ring::PendingPaste {
             source: id,
             text: "a\nb".into(),
             targets: vec![id, id + 1, id + 2],

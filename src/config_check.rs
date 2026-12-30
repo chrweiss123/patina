@@ -34,8 +34,8 @@ pub fn notices(config: &Path, data: Option<&Path>) -> Vec<String> {
     );
     notices.extend(inventory.take_notices());
     notices.extend(crate::host_info_app::dropped_notice(inventory.info().1));
-    let selections = config.with_file_name(crate::broadcast_saved::FILE_NAME);
-    notices.extend(crate::broadcast_saved::Store::open(Some(selections)).1);
+    let selections = config.with_file_name(crate::modules::broadcast::saved::FILE_NAME);
+    notices.extend(crate::modules::broadcast::saved::Store::open(Some(selections)).1);
     match crate::serial::load(&config.with_file_name(crate::serial::FILE_NAME)) {
         Ok(parsed) if parsed.dropped > 0 || parsed.newer => notices.push(
             tr("serial.toml: some lines could not be read and would be lost on the next save.")

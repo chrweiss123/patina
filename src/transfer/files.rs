@@ -15,10 +15,10 @@ use super::bundle::{self, Bundle, BundleError, Meta};
 use super::imported::Imported;
 use super::merge::{self, Current, LocalTheme};
 use super::{Area, Mode};
-use crate::broadcast_saved::{self, Selection};
 use crate::config::Settings;
 use crate::hosts::lists::{self, HostsFile};
 use crate::i18n::{fill, tr};
+use crate::modules::broadcast::saved::{self as broadcast_saved, Selection};
 
 /// Where the areas of this device are.
 #[derive(Clone, Debug)]

@@ -31,7 +31,6 @@ use iced::widget::text_editor::{Binding, Content, KeyPress, Status};
 use iced::widget::{button, column, container, rich_text, row, scrollable, text_editor};
 use iced::{Background, Border, Color, Element, Length, Task};
 
-use crate::broadcast::{self, Origin};
 use crate::config::{EditorSettings, HistoryMode};
 use crate::editor::history::{self, History};
 use crate::editor::keys::{self, Command, EditKey, Motion, Outcome};
@@ -40,10 +39,12 @@ use crate::editor::{self, highlight, lex, Gate, PromptKey};
 use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::keymap::Keymap;
+use crate::modules::broadcast::history as broadcast_history;
+use crate::modules::broadcast::ring::{self as broadcast, Origin};
 use crate::session::PaneId;
 use crate::theme::{self, dim};
 use crate::view::CellMetrics;
-use crate::{broadcast_history, clock, focus, overlay, settings_editor, App, Message, Pane, Win};
+use crate::{clock, focus, overlay, settings_editor, App, Message, Pane, Win};
 
 /// The editor of one pane.
 pub(crate) struct PaneEditor {

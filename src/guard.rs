@@ -15,10 +15,10 @@ use crate::present_view::{span, text};
 use iced::widget::{column, container, row};
 use iced::{Element, Length};
 
-use crate::broadcast::Origin;
 use crate::focus::{self, Scope, Spec};
 use crate::i18n::{fill, tr};
 use crate::icons::Glyph;
+use crate::modules::broadcast::ring::Origin;
 use crate::overlay::{self, CardKind, Place};
 use crate::session::PaneId;
 use crate::theme::{self, ButtonKind, PillKind};
@@ -1118,14 +1118,14 @@ pub fn paste_note(pending: &PendingRun) -> Option<String> {
         Origin::Typed(_) | Origin::InputLine(_) | Origin::Plugin(..) => return None,
     };
     let text = String::from_utf8_lossy(&pending.bytes).into_owned();
-    let paste = crate::broadcast::PendingPaste {
+    let paste = crate::modules::broadcast::ring::PendingPaste {
         source,
         text,
         targets: pending.targets.clone(),
         snippet,
         editor,
     };
-    (paste.panes() > 1).then(|| crate::broadcast::question(&paste))
+    (paste.panes() > 1).then(|| crate::modules::broadcast::ring::question(&paste))
 }
 
 /// The pane and the host a rule's command would run in, as the confirmation names them.

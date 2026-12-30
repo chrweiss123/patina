@@ -33,6 +33,8 @@ impl App {
         for problem in self.modules.apply(&mut self.keymap) {
             log::warn!("modules: {problem}");
         }
+        crate::titlebar::set_presentation_button(self.modules.is_enabled("presentation"));
+        crate::titlebar::set_broadcast_button(self.modules.is_enabled("broadcast"));
         // The user's own shortcuts stay; a menu or the palette that is open lists the old state.
         self.w.menu = None;
         self.w.profile_menu = None;
@@ -119,9 +121,11 @@ impl App {
         let off: Vec<&str> = crate::menu::ENTRIES
             .iter()
             .filter(|entry| {
+                // A command that is not registered at all (its module was off from the start) is
+                // as gone as one whose module was switched off later.
                 registry
                     .get(&patina_ids::CommandId(entry.id.to_owned()))
-                    .is_some_and(|command| !registry.is_owner_enabled(&command.owner))
+                    .is_none_or(|command| !registry.is_owner_enabled(&command.owner))
                     || BUILTINS.iter().any(|b| {
                         !self.modules.is_enabled(b.id)
                             && super::menu_entries_of(b.id).contains(&entry.id)
