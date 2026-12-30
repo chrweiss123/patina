@@ -132,8 +132,10 @@ impl Pattern {
     }
 }
 
-/// The CPU time one output may take to read (all patterns of one check together).
-pub const OUTPUT_BUDGET: Duration = Duration::from_millis(250);
+/// The CPU time one output may take to read (all patterns of one check together). The tests run
+/// unoptimised builds on loaded machines: they get 20 times as much, the limit itself is tested
+/// with `Budget::new`.
+pub const OUTPUT_BUDGET: Duration = Duration::from_millis(if cfg!(test) { 5000 } else { 250 });
 
 /// A limit on the CPU time of the work on one output, checked between lines.
 pub struct Budget {
