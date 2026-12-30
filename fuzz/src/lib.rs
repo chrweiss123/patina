@@ -173,6 +173,16 @@ mod patina {
     // The KDBX reader and the providers that need no keyring (`secret_service` is left out
     // under `cfg(fuzzing)`: it needs the D-Bus keyring).
     pub mod secret_providers;
+    // Of the password managers' wiring only what the Secrets page and the config use: the
+    // remembered KeePass files, the names for scripts and the page's sections (the rest needs
+    // `main.rs` and the keyring).
+    pub mod secret_sources {
+        pub mod files;
+        pub mod name;
+        pub mod page;
+        pub use files::{KdbxFile, MAX_FILES};
+        pub use name::{SecretRef, SourceKind, MAX_REF};
+    }
     // The vault (without the screen lock's D-Bus listener under `cfg(fuzzing)`), its settings
     // page and a stand-in for its application side (`secrets_app.rs` needs `main.rs`).
     pub mod secrets;

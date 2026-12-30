@@ -892,7 +892,7 @@ impl Secrets {
     }
 
     #[cfg(test)]
-    fn with_screen(mut self, screen: Box<dyn ScreenLock>) -> Self {
+    pub(crate) fn with_screen(mut self, screen: Box<dyn ScreenLock>) -> Self {
         self.screen = Some(screen);
         self
     }

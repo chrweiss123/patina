@@ -339,6 +339,10 @@ impl App {
             error,
             opened,
         } = looked;
+        // An unlock that ended: a screen lock the regular check has not seen yet wins over it.
+        if opened {
+            self.secrets_tick();
+        }
         // A result from before the last lock, or the vault locked meanwhile: dropped. An unlock
         // that finished after the lock is undone (its key forgotten again), whatever the state
         // looked like.
@@ -464,6 +468,14 @@ impl App {
 
     /// Something the "Sources" or "Scripts" section asks for.
     pub(crate) fn secret_sources_request(&mut self, request: Request) -> Task<Message> {
+        // A screen lock (or the idle time) the regular check has not seen yet locks the vault
+        // first: then nothing is unlocked on its behalf.
+        if matches!(
+            request,
+            Request::Unlock(_) | Request::UnlockPart(..) | Request::Add
+        ) {
+            self.secrets_tick();
+        }
         self.secrets.touch();
         let epoch = self.secret_sources.epoch;
         let unlocked = self.secrets.is_unlocked();

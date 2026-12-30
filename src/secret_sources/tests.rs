@@ -909,6 +909,69 @@ fn a_vault_lock_locks_only_what_patina_unlocked() {
         .all(|s| s.view.state.is_none() && !s.opened));
 }
 
+/// A screen lock the test sets (`true`: locked since the last look).
+#[derive(Clone, Default)]
+struct FakeScreen(Arc<std::sync::atomic::AtomicBool>);
+
+impl crate::secrets::ScreenLock for FakeScreen {
+    fn locked_since_last(&mut self) -> bool {
+        self.0.swap(false, Ordering::AcqRel)
+    }
+}
+
+/// Attack: the screen locked a moment ago (the regular check, every 5 s, has not seen it) and
+/// someone at the keyboard unlocks a password manager, or an unlock ends just then: the vault
+/// locks first, nothing stays open.
+#[test]
+fn a_screen_lock_not_seen_yet_wins_over_a_password_manager_unlock() {
+    let (mut app, _dir, _) = app_with(&[], true);
+    let screen = FakeScreen::default();
+    app.secrets = std::mem::replace(&mut app.secrets, crate::secrets::Secrets::new(None))
+        .with_screen(Box::new(screen.clone()));
+    let provider = FakeProvider::new("bitwarden", &[("r1", "web01", "", "")], false);
+    add_source(&mut app, SourceKind::Bitwarden, None, provider.clone());
+    open_page(&mut app);
+    sources_msg(&mut app, PageMsg::OpenUnlock("bitwarden".into()));
+    sources_msg(&mut app, PageMsg::Input(Field::Password, typed("master")));
+    screen.0.store(true, Ordering::Release);
+    sources_msg(&mut app, PageMsg::Unlock);
+    assert!(
+        !app.secrets.is_unlocked(),
+        "the screen lock locked the vault"
+    );
+    assert!(!app.secret_sources.list[0].view.busy, "no unlock started");
+    assert_eq!(provider.state(), ProviderState::Locked);
+    assert!(page(&app).password.is_empty());
+    // Unlocked again; an unlock that ends right after a screen lock is undone.
+    app.secrets.opened(
+        crate::secrets::Vault::unlock(
+            app.secrets.path().unwrap(),
+            &crate::secrets::Password::new(b"correct horse battery"),
+            &crate::secrets::NoFido,
+        )
+        .unwrap(),
+    );
+    let _ = app.secret_sources_sync();
+    let epoch = app.secret_sources.epoch;
+    let looked = look(
+        provider.as_ref(),
+        epoch,
+        Some(Unlock::Master(Zeroizing::new(b"master".to_vec()))),
+    );
+    assert!(looked.opened);
+    screen.0.store(true, Ordering::Release);
+    let _ = app.update(Message::Secrets(crate::secrets_app::Msg::Sources(
+        Done::Looked(looked),
+    )));
+    assert!(!app.secrets.is_unlocked());
+    assert_eq!(app.secret_sources.list[0].view.state, None);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while provider.state() != ProviderState::Locked {
+        assert!(Instant::now() < deadline, "the session was not ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn an_unlock_that_ends_after_the_vault_lock_is_undone_whatever_it_lists() {
     let (mut app, _dir, _) = app_with(&[], true);
