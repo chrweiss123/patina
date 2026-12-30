@@ -97,6 +97,7 @@ for writing plugins.
 ## Plugins
 
 - [Plugins](plugins.md): rights, network, tokens, channels, settings, installing, plugin repositories
+- [Plugin API 6: the WIT interface](plugins-6-wit.md): the world, rights and limits of WebAssembly component plugins
 - [Plugin sidebars](plugin-sidebars.md): lists, tables and editors of plugins in the sidebar (plugin API 3)
 
 ## For administrators

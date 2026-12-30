@@ -88,6 +88,7 @@
 # Plugins
 
 - [Plugins](plugins.md)
+- [Plugin API 6: the WIT interface](plugins-6-wit.md)
 - [Plugin sidebars](plugin-sidebars.md)
 
 # For administrators

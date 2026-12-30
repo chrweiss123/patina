@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The worker: all plugin code (WebAssembly and Lua) runs on one thread, so the UI never waits
+//! for a plugin. Callers block on their own threads with a timeout; a call that is still queued
+//! when its caller gives up never runs; the worker survives panics of a job; a clock thread
+//! ends calls that run too long (see `wasm.rs`).
+//!
+//! Lessons of the 2.x sandbox (`src/plugin_rt.rs`) kept: a bounded queue (`Busy`, never
+//! unbounded), the `WAITING/RUNNING/GIVEN_UP` hand-over, `catch_unwind` around every job, the
+//! clock thread owned by the worker (it stops with it), no native unwind info.
+
+use std::collections::HashMap;
+use std::io;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::Arc;
+use std::time::Duration;
+
+use patina_ids::PluginId;
+use wasmtime::Engine;
+
+use crate::api::HostApi;
+use crate::gate::{Allowed, Gated, RightGate};
+use crate::guest::{dispatch, Call, CallError, Guest, Reply};
+use crate::limits::*;
+use crate::wasm::{self, Budget, Clock, LoadError, WasmGuest};
+
+/// What it takes to load a WebAssembly plugin.
+pub struct WasmPlugin {
+    pub bytes: Vec<u8>,
+    /// The interfaces its rights open (see [`Allowed::from_rights`]).
+    pub allowed: Allowed,
+    pub api: Arc<dyn HostApi>,
+    pub gate: Arc<dyn RightGate>,
+    pub budget: Budget,
+}
+
+type Reply_<T> = SyncSender<T>;
+type Make = Box<dyn FnOnce(&Engine) -> Result<Box<dyn Guest>, LoadError> + Send>;
+
+enum Job {
+    Load {
+        id: PluginId,
+        make: Make,
+        reply: Reply_<Result<(), LoadError>>,
+    },
+    Unload(PluginId),
+    Call {
+        id: PluginId,
+        call: Box<Call>,
+        reply: Reply_<Result<Reply, CallError>>,
+        /// `WAITING`, then `RUNNING` (the worker took it) or `GIVEN_UP` (the caller stopped
+        /// waiting first; the worker skips it).
+        state: Arc<AtomicU8>,
+    },
+    #[cfg(test)]
+    Panic,
+}
+
+const WAITING: u8 = 0;
+const RUNNING: u8 = 1;
+const GIVEN_UP: u8 = 2;
+
+/// A handle to the worker thread; cheap to clone. The thread ends when the last handle is dropped
+/// (after the call it runs, which its time limit ends).
+#[derive(Clone, Debug)]
+pub struct Runtime {
+    jobs: SyncSender<Job>,
+    ticks: u64,
+}
+
+impl Runtime {
+    /// Starts the worker thread (the engine and its clock are made there).
+    pub fn start() -> io::Result<Runtime> {
+        Self::spawn(QUEUE, CALL_TICKS)
+    }
+
+    /// A runtime with another queue length and wait for a running call (in ticks).
+    pub fn spawn(queue: usize, ticks: u64) -> io::Result<Runtime> {
+        let (jobs, rx) = mpsc::sync_channel(queue);
+        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("patina-plugins".into())
+            .stack_size(THREAD_STACK)
+            .spawn(move || {
+                let setup = wasm::engine()
+                    .map_err(|e| io::Error::other(e.to_string()))
+                    .and_then(|engine| Clock::start(&engine).map(|clock| (engine, clock)));
+                match setup {
+                    Ok((engine, clock)) => {
+                        let _ = ready_tx.send(Ok(()));
+                        worker(&rx, &engine);
+                        drop(clock);
+                    }
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e));
+                    }
+                }
+            })?;
+        ready_rx
+            .recv()
+            .map_err(|_| io::Error::other("the plugin worker did not start"))??;
+        Ok(Runtime { jobs, ticks })
+    }
+
+    fn send(&self, job: Job) -> Result<(), CallError> {
+        self.jobs.try_send(job).map_err(|e| match e {
+            TrySendError::Full(_) => CallError::Busy,
+            TrySendError::Disconnected(_) => CallError::Stopped,
+        })
+    }
+
+    fn wait<T>(rx: &Receiver<T>, timeout: Duration) -> Result<T, CallError> {
+        rx.recv_timeout(timeout).map_err(|e| match e {
+            mpsc::RecvTimeoutError::Timeout => CallError::Timeout,
+            // The job was dropped without an answer: it panicked in the worker.
+            mpsc::RecvTimeoutError::Disconnected => CallError::Crashed,
+        })
+    }
+
+    /// Loads a guest made by `make` on the worker (a Lua script, a test double). Replaces a
+    /// plugin of the same id.
+    pub fn load_guest(
+        &self,
+        id: &PluginId,
+        make: impl FnOnce(&Engine) -> Result<Box<dyn Guest>, LoadError> + Send + 'static,
+        timeout: Duration,
+    ) -> Result<(), LoadError> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        let job = Job::Load {
+            id: id.clone(),
+            make: Box::new(make),
+            reply,
+        };
+        self.send(job)
+            .map_err(|e| LoadError::Invalid(e.to_string()))?;
+        Self::wait(&rx, timeout).map_err(|e| LoadError::Invalid(e.to_string()))?
+    }
+
+    /// Loads a WebAssembly component; it fails when the component imports an interface its
+    /// rights do not open.
+    pub fn load_wasm(
+        &self,
+        id: &PluginId,
+        plugin: WasmPlugin,
+        timeout: Duration,
+    ) -> Result<(), LoadError> {
+        let WasmPlugin {
+            bytes,
+            allowed,
+            api,
+            gate,
+            budget,
+        } = plugin;
+        let gated = Arc::new(Gated::new(id.clone(), api, gate));
+        self.load_guest(
+            id,
+            move |engine| {
+                WasmGuest::load(engine, &bytes, &allowed, gated, budget)
+                    .map(|g| Box::new(g) as Box<dyn Guest>)
+            },
+            timeout,
+        )
+    }
+
+    /// Forgets the plugin; never waits and never fails (a full queue: the worker is busy and
+    /// the plugin is dropped with the runtime at the latest).
+    pub fn unload(&self, id: &PluginId) {
+        let _ = self.jobs.try_send(Job::Unload(id.clone()));
+    }
+
+    /// Waits at most `timeout` for the call to start and answer. A call that is still queued then
+    /// is given up and never runs (`Queued`). One that runs already is waited for until its own
+    /// time limit ends it.
+    pub fn call(&self, id: &PluginId, call: Call, timeout: Duration) -> Result<Reply, CallError> {
+        let (reply, rx) = mpsc::sync_channel(1);
+        let state = Arc::new(AtomicU8::new(WAITING));
+        self.send(Job::Call {
+            id: id.clone(),
+            call: Box::new(call),
+            reply,
+            state: state.clone(),
+        })?;
+        match Self::wait(&rx, timeout) {
+            Err(CallError::Timeout) => {}
+            answer => return answer?,
+        }
+        if state
+            .compare_exchange(WAITING, GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            return Err(CallError::Queued);
+        }
+        // Running: its deadline ends it within its limit (plus a little for the rest).
+        Self::wait(
+            &rx,
+            TICK * u32::try_from(self.ticks + 10).unwrap_or(u32::MAX),
+        )?
+    }
+
+    #[cfg(test)]
+    pub(crate) fn panic_job(&self) {
+        let _ = self.send(Job::Panic);
+    }
+}
+
+fn worker(rx: &Receiver<Job>, engine: &Engine) {
+    let mut guests: HashMap<PluginId, Box<dyn Guest>> = HashMap::new();
+    while let Ok(job) = rx.recv() {
+        // A panic inside a job (a bug of the host or a Lua binding) drops its reply sender, the
+        // caller sees `Crashed`; the worker and the other plugins go on.
+        let _ = catch_unwind(AssertUnwindSafe(|| match job {
+            Job::Load { id, make, reply } => {
+                let r = make(engine).map(|g| {
+                    guests.insert(id, g);
+                });
+                let _ = reply.send(r);
+            }
+            Job::Unload(id) => {
+                guests.remove(&id);
+            }
+            Job::Call {
+                id,
+                call,
+                reply,
+                state,
+            } => {
+                if state
+                    .compare_exchange(WAITING, RUNNING, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_err()
+                {
+                    return;
+                }
+                let r = match guests.get_mut(&id) {
+                    None => Err(CallError::NoPlugin),
+                    Some(g) => dispatch(g.as_mut(), &call),
+                };
+                let _ = reply.send(r);
+            }
+            #[cfg(test)]
+            Job::Panic => panic!("test: a job that panics"),
+        }));
+    }
+}
