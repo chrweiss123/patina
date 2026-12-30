@@ -128,7 +128,6 @@ mod patina {
     pub mod recorder;
     pub mod rights_app;
     pub mod rights_store;
-    pub mod tokens_iced;
     pub mod rights_titles;
     pub mod remote {
         pub mod devices {
@@ -213,8 +212,8 @@ mod patina {
     pub mod settings_pages;
     pub mod settings_plugins;
     pub mod settings_policy;
-    pub mod settings_rights;
     pub mod settings_profiles;
+    pub mod settings_rights;
     pub mod settings_rules;
     pub mod settings_search;
     pub mod settings_secrets;

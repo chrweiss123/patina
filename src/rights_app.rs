@@ -651,17 +651,10 @@ pub enum SecretRun {
     Refused,
 }
 
-/// The subject of a script that asks for secrets: the program that started the request (the
-/// script that ran `patina secret get`, else the process itself), by its file name.
-pub fn script_subject(requester: &crate::secret_access::peer::Requester) -> Subject {
-    let exe = requester
-        .parent
-        .as_ref()
-        .unwrap_or(&requester.process)
-        .exe
-        .as_deref()
-        .and_then(|path| path.rsplit('/').next())
-        .unwrap_or("");
+/// The subject of a script that asks for secrets, by the file name of its program `exe` (the
+/// script that ran `patina secret get`, else the process itself).
+pub fn script_subject(exe: Option<&str>) -> Subject {
+    let exe = exe.and_then(|path| path.rsplit('/').next()).unwrap_or("");
     let name: String = exe.chars().filter(|c| !c.is_control()).take(64).collect();
     Subject::Script {
         name: if name.is_empty() {

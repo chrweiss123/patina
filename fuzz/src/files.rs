@@ -312,13 +312,23 @@ pub fn rights_toml(data: &[u8]) {
     };
     let catalog = patina_rights::Catalog::builtin();
     let read = rights_store::parse(text, &catalog);
-    assert_eq!(rights_store::parse(text, &catalog), read, "not deterministic");
+    assert_eq!(
+        rights_store::parse(text, &catalog),
+        read,
+        "not deterministic"
+    );
     assert!(read.records.len() <= rights_store::MAX_GRANTS);
     if read.unusable {
-        assert!(read.records.is_empty(), "a file that cannot be used kept records");
+        assert!(
+            read.records.is_empty(),
+            "a file that cannot be used kept records"
+        );
     }
     for record in &read.records {
-        assert!(catalog.get(&record.key.right).is_some(), "unknown right kept");
+        assert!(
+            catalog.get(&record.key.right).is_some(),
+            "unknown right kept"
+        );
         assert_eq!(record.grant.scope, patina_rights::Scope::Always);
         assert_eq!(
             rights_store::parse_who(&rights_store::who_text(&record.key.who)),
@@ -333,14 +343,20 @@ pub fn rights_toml(data: &[u8]) {
         }
     }
     let again = rights_store::parse(&rights_store::serialize(&read.records), &catalog);
-    assert_eq!(again.records, read.records, "what is written does not read back");
+    assert_eq!(
+        again.records, read.records,
+        "what is written does not read back"
+    );
     assert!(again.dropped.is_empty() && !again.unusable);
     let mut engine = patina_rights::Engine::new();
     let skipped = engine.restore_grants(read.records.clone());
     assert!(skipped <= read.records.len());
     assert!(engine.persistent_grants().len() <= read.records.len());
     if let Some(notice) = read.dropped.notice() {
-        assert!(!notice.chars().any(crate::cleantext::is_hidden), "{notice:?}");
+        assert!(
+            !notice.chars().any(crate::cleantext::is_hidden),
+            "{notice:?}"
+        );
     }
 }
 
@@ -401,7 +417,10 @@ pub fn policy_toml(data: &[u8]) {
             let allowed = policy.allows(id, resource);
             assert_eq!(
                 allowed,
-                !matches!(policy.decide(id, resource), patina_rights::Decision::Deny(_))
+                !matches!(
+                    policy.decide(id, resource),
+                    patina_rights::Decision::Deny(_)
+                )
             );
             if allowed {
                 assert!(open.allows(id, resource), "{id}");
@@ -441,7 +460,11 @@ pub fn policy_toml(data: &[u8]) {
             assert!(!policy.right_allowed(right));
         }
     }
-    let hosts = [("a.example", 443), ("b.a.example", 443), ("a.example", 8443)];
+    let hosts = [
+        ("a.example", 443),
+        ("b.a.example", 443),
+        ("a.example", 8443),
+    ];
     for (host, port) in hosts {
         assert_eq!(
             policy.network_target_allowed(host, port),
@@ -465,7 +488,9 @@ pub fn policy_toml(data: &[u8]) {
         assert_eq!(url.as_str(), entry.url);
         assert!(repo::key_ok(&entry.key), "{:?}", entry.key);
         assert!(repo::one_line(&entry.name, repo::MAX_REPO_NAME));
-        assert!(!policy.repos[..at].iter().any(|other| other.url == entry.url));
+        assert!(!policy.repos[..at]
+            .iter()
+            .any(|other| other.url == entry.url));
         assert_eq!(
             policy
                 .check_repo(RepoOrigin::Policy, &entry.url, &entry.key)

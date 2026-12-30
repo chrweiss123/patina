@@ -194,7 +194,7 @@ pub fn evaluate_for(
             None => return Verdict::Answer(Answer::NotFound(index), level),
         }
     }
-    let subject = rights_app::script_subject(requester);
+    let subject = script_subject(requester);
     let runs: Vec<SecretRun> = names
         .iter()
         .zip(&own_levels)
@@ -224,6 +224,12 @@ pub fn evaluate_for(
     }
 }
 
+/// The subject of the script behind a request: the program that started it, else the process.
+fn script_subject(requester: &Requester) -> Subject {
+    let started_by = requester.parent.as_ref().unwrap_or(&requester.process);
+    rights_app::script_subject(started_by.exe.as_deref())
+}
+
 /// The reads of `names` (each with its level) go into the audit log of the rights engine: the
 /// names of the secrets, never their values.
 fn log_reads(subject: &Subject, names: &[SecretRef], levels: &[Approval]) {
@@ -235,7 +241,7 @@ fn log_reads(subject: &Subject, names: &[SecretRef], levels: &[Approval]) {
 /// The user approved the read of `names` on the card: the engine has the last word (a policy
 /// that changed meanwhile closes it). `false`: do not deliver.
 fn approved_reads(requester: &Requester, names: &[SecretRef], level: Approval) -> bool {
-    let subject = rights_app::script_subject(requester);
+    let subject = script_subject(requester);
     // Evaluate every name (so each is logged), then decide.
     names
         .iter()
