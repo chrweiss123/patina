@@ -265,9 +265,7 @@ impl App {
         } = self.settings.hosts;
         Task::perform(
             updater::blocking(move || {
-                settings_tunnels::ssh_hosts(
-                    picker::load(ssh_config, lists, false, false, Vec::new()).0,
-                )
+                settings_tunnels::ssh_hosts(picker::load(ssh_config, lists, false, false).0)
             }),
             |result| {
                 Message::Settings(settings_ui::Message::Tunnels(settings_tunnels::Msg::Hosts(

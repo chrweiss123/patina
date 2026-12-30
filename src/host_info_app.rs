@@ -465,11 +465,7 @@ mod tests {
             connect: hosts::Connect::Ssh,
         };
         let id = app.w.picker.as_ref().unwrap().load_id;
-        let found = (
-            vec![host("db1"), host("web-7"), host("mail1")],
-            Vec::new(),
-            Arc::default(),
-        );
+        let found = (vec![host("db1"), host("web-7"), host("mail1")], Vec::new());
         let _ = app.update(Message::Picker(picker::Msg::Loaded(id, Ok(found))));
         let row = |app: &App, name: &str| {
             let picker = app.w.picker.as_ref().unwrap();
@@ -582,11 +578,7 @@ mod tests {
             source: hosts::SourceId::History,
             connect: hosts::Connect::Ssh,
         };
-        let found = (
-            vec![host("web-01"), host("mail1")],
-            Vec::new(),
-            Arc::new(hosts::extra::Extras::new()),
-        );
+        let found = (vec![host("web-01"), host("mail1")], Vec::new());
         let _ = app.update(Message::Sidebar(sidebar::Msg::Hosts(
             cockpit_app::Msg::Loaded(id, Ok(found)),
         )));

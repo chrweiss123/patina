@@ -70,9 +70,8 @@ pub fn row_gap() -> f32 {
     dim::scaled(2.0)
 }
 
-/// What a background load found: the hosts, one line per source that failed, and the
-/// subtitles and badges of the hosts whose source gave some (see `hosts::extra`).
-pub type Found = (Vec<Host>, Vec<String>, Arc<hosts::extra::Extras>);
+/// What a background load found: the hosts and one line per source that failed.
+pub type Found = (Vec<Host>, Vec<String>);
 
 /// Messages of the picker's widgets.
 #[derive(Clone, Debug)]
@@ -81,8 +80,8 @@ pub enum Msg {
     Query(String),
     /// Text of the user field changed.
     User(String),
-    /// Result of the background load: load id, then hosts, per-source errors and the
-    /// extras of the hosts (or the error of the load itself).
+    /// Result of the background load: load id, then hosts and per-source errors (or the
+    /// error of the load itself).
     Loaded(u64, Result<Found, String>),
     /// Click on a row (index into the shown rows).
     Click(usize),
@@ -170,8 +169,6 @@ pub struct Picker {
     viewport: (f32, f32),
     /// The user's host notes, shown in the rows (not searched).
     notes: Arc<hosts::lists::Notes>,
-    /// The subtitles and badges of the loaded hosts (plugin API 3).
-    extras: Arc<hosts::extra::Extras>,
     /// Whether a connection type's program is installed (see `conntype::available`); tests
     /// set their own.
     available: fn(Connect) -> bool,
@@ -212,7 +209,6 @@ impl Picker {
             last_click: None,
             viewport: (0.0, 10.0 * row_height()),
             notes: Arc::default(),
-            extras: Arc::default(),
             available: crate::conntype::available,
             missing: None,
             docs: Arc::default(),
@@ -280,14 +276,6 @@ impl Picker {
         }
     }
 
-    /// The subtitle and badge shown in the row of `host` (none for the typed host).
-    fn extra_of(&self, index: usize, host: &Host) -> Option<&hosts::extra::Extra> {
-        if self.has_typed_row() && index == 0 {
-            return None;
-        }
-        self.extras.get(host)
-    }
-
     /// The shown rows.
     pub fn rows(&self) -> &[Host] {
         &self.rows
@@ -312,14 +300,12 @@ impl Picker {
             return;
         }
         match result {
-            Ok((hosts, errors, extras)) => {
+            Ok((hosts, errors)) => {
                 self.hosts = Some(hosts);
                 self.errors = errors;
-                self.extras = extras;
             }
             Err(error) => {
                 self.hosts = Some(Vec::new());
-                self.extras = Arc::default();
                 self.errors = vec![error];
             }
         }
@@ -577,13 +563,7 @@ fn typed_connection(query: &str) -> Option<(&str, Option<Connect>)> {
 
 /// Loads the hosts of the enabled built-in sources. Blocks (files, `tsh` with
 /// a timeout): only ever called on a background thread.
-pub fn load(
-    ssh_config: bool,
-    lists: bool,
-    history: bool,
-    teleport: bool,
-    extra: Vec<Box<dyn hosts::HostSource>>,
-) -> Found {
+pub fn load(ssh_config: bool, lists: bool, history: bool, teleport: bool) -> Found {
     let mut registry = hosts::Registry::with_builtin(|id| match id {
         hosts::SOURCE_SSH => ssh_config,
         hosts::SOURCE_LISTS => lists,
@@ -591,11 +571,8 @@ pub fn load(
         hosts::SOURCE_TELEPORT => teleport,
         _ => false,
     });
-    // The serial consoles (`serial.toml`), then the sources of plugins.
+    // The serial consoles (`serial.toml`).
     registry.register(Box::new(crate::serial::Source::new()));
-    for source in extra {
-        registry.register(source);
-    }
     let loaded = registry.load();
     (
         loaded.hosts,
@@ -604,7 +581,6 @@ pub fn load(
             .iter()
             .map(hosts::SourceError::notice)
             .collect(),
-        Arc::new(loaded.extras),
     )
 }
 
@@ -713,16 +689,6 @@ pub fn match_spans(name: &str, query: &str) -> Vec<(String, bool)> {
     spans
 }
 
-/// Colour family of a severity badge (`None` has no badge).
-pub fn severity_kind(severity: hosts::extra::Severity) -> PillKind {
-    match severity {
-        hosts::extra::Severity::None => PillKind::Neutral,
-        hosts::extra::Severity::Info => PillKind::Info,
-        hosts::extra::Severity::Warning => PillKind::Copper,
-        hosts::extra::Severity::Critical => PillKind::Live,
-    }
-}
-
 /// Colour family of a source tag.
 fn source_kind(source: &SourceId) -> PillKind {
     match source {
@@ -785,25 +751,11 @@ impl Picker {
                     .wrapping(text::Wrapping::None),
             );
         }
-        let extra = self.extra_of(index, host);
-        if let Some(subtitle) = extra.and_then(hosts::extra::Extra::subtitle_shown) {
-            line = line.push(
-                text(format!("· {subtitle}"))
-                    .size(dim::font_small())
-                    .color(t.text_weak)
-                    .wrapping(text::Wrapping::None),
-            );
-        }
         let source = match &host.source {
             SourceId::SshConfig => "ssh".to_owned(),
             other => other.label(),
         };
         line = line.push(iced::widget::space::horizontal());
-        if let Some((badge, severity)) =
-            extra.and_then(|extra| Some((extra.badge()?, extra.severity)))
-        {
-            line = line.push(overlay::tag(badge, severity_kind(severity)));
-        }
         // How the host is reached, when it is not ssh (a serial profile's source says it).
         if !matches!(host.connect, Connect::Ssh | Connect::Serial) {
             let kind = if host.connect.unencrypted() {
@@ -1051,7 +1003,7 @@ mod tests {
     fn loaded_picker(hosts: Vec<Host>) -> Picker {
         let mut picker = Picker::new();
         let id = picker.load_id;
-        picker.loaded(id, Ok((hosts, Vec::new(), Arc::default())));
+        picker.loaded(id, Ok((hosts, Vec::new())));
         picker
     }
 
@@ -1075,20 +1027,10 @@ mod tests {
         assert!(picker.loading());
         assert!(picker.rows().is_empty());
         // A result for another (older) load is ignored.
-        picker.loaded(
-            picker.load_id + 1000,
-            Ok((sample(), Vec::new(), Arc::default())),
-        );
+        picker.loaded(picker.load_id + 1000, Ok((sample(), Vec::new())));
         assert!(picker.loading());
         let id = picker.load_id;
-        picker.loaded(
-            id,
-            Ok((
-                sample(),
-                vec!["Teleport: not logged in".into()],
-                Arc::default(),
-            )),
-        );
+        picker.loaded(id, Ok((sample(), vec!["Teleport: not logged in".into()])));
         assert!(!picker.loading());
         assert_eq!(picker.errors, ["Teleport: not logged in"]);
         assert_eq!(
@@ -1114,47 +1056,12 @@ mod tests {
     }
 
     #[test]
-    fn rows_show_the_subtitle_and_badge_of_their_host() {
-        use hosts::extra::{Extra, Severity};
-        let _ = crate::view::measure_cell(14.0);
-        let alarm = host(
-            "alarm1",
-            None,
-            SourceId::Other {
-                id: "plugin:alarms".into(),
-                label: "Alarms".into(),
-            },
-        );
-        let mut extras = hosts::extra::Extras::new();
-        extras.insert(
-            alarm.clone(),
-            Extra::new(Some("3 open alarms"), Severity::Critical, Some("2 crit")).unwrap(),
-        );
-        let mut picker = Picker::new();
-        let id = picker.load_id;
-        picker.loaded(id, Ok((vec![alarm.clone()], Vec::new(), Arc::new(extras))));
-        crate::present_view::start_recording();
-        let _ = picker.row_view(0, &alarm);
-        let shown = crate::present_view::take_shown();
-        assert!(
-            shown.iter().any(|text| text == "· 3 open alarms"),
-            "{shown:?}"
-        );
-        assert!(shown.iter().any(|text| text == "2 crit"), "{shown:?}");
-        assert_eq!(severity_kind(Severity::Critical), PillKind::Live);
-        // A failed load forgets them.
-        let id = picker.load_id;
-        picker.loaded(id, Err("aborted".into()));
-        assert!(picker.extras.is_empty());
-    }
-
-    #[test]
     fn presentation_mode_masks_a_name_split_by_the_query_marks() {
         let _ = crate::view::measure_cell(14.0);
         let bastion = host("bastion", None, SourceId::SshConfig);
         let mut picker = Picker::new();
         let id = picker.load_id;
-        picker.loaded(id, Ok((vec![bastion.clone()], Vec::new(), Arc::default())));
+        picker.loaded(id, Ok((vec![bastion.clone()], Vec::new())));
         picker.set_query("o".into());
         let masker = crate::present::Masker::new(
             &crate::evidence::redact::Category::ALL,
@@ -1177,42 +1084,6 @@ mod tests {
             shown.iter().all(|text| !text.contains("basti")),
             "{shown:?}"
         );
-    }
-
-    #[test]
-    fn presentation_mode_masks_a_subtitle_before_it_is_cut() {
-        use hosts::extra::{Extra, Severity, MAX_SUBTITLE_CHARS};
-        let _ = crate::view::measure_cell(14.0);
-        let alarm = host(
-            "alarm1",
-            None,
-            SourceId::Other {
-                id: "plugin:alarms".into(),
-                label: "Alarms".into(),
-            },
-        );
-        let mut extras = hosts::extra::Extras::new();
-        let subtitle = format!("{} bastion", "x".repeat(MAX_SUBTITLE_CHARS - 5));
-        extras.insert(
-            alarm.clone(),
-            Extra::new(Some(&subtitle), Severity::None, None).unwrap(),
-        );
-        let mut picker = Picker::new();
-        let id = picker.load_id;
-        picker.loaded(id, Ok((vec![alarm.clone()], Vec::new(), Arc::new(extras))));
-        let masker = crate::present::Masker::new(
-            &crate::evidence::redact::Category::ALL,
-            &[],
-            vec!["bastion".into()],
-            vec![],
-        );
-        crate::present_view::set(Some(std::rc::Rc::new(masker)));
-        crate::present_view::start_recording();
-        let _ = picker.row_view(0, &alarm);
-        let shown = crate::present_view::take_shown();
-        crate::present_view::set(None);
-        assert!(shown.iter().any(|text| text.contains("xxx")), "{shown:?}");
-        assert!(shown.iter().all(|text| !text.contains("bas")), "{shown:?}");
     }
 
     #[test]

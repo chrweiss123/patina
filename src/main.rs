@@ -9681,9 +9681,7 @@ impl App {
             ..
         } = self.settings.hosts;
         let load = Task::perform(
-            updater::blocking(move || {
-                picker::load(ssh_config, lists, history, teleport, Default::default())
-            }),
+            updater::blocking(move || picker::load(ssh_config, lists, history, teleport)),
             move |result| Message::Picker(picker::Msg::Loaded(id, result)),
         );
         // A note edited by hand shows when the picker opens.
@@ -9782,9 +9780,9 @@ impl App {
             }
             picker::Msg::User(user) => picker.user = user,
             picker::Msg::Loaded(id, result) => {
-                let result = result.map(|(mut hosts, errors, extras)| {
+                let result = result.map(|(mut hosts, errors)| {
                     hosts.extend(devices);
-                    (hosts, errors, extras)
+                    (hosts, errors)
                 });
                 picker.loaded(id, result);
             }
@@ -13681,11 +13679,7 @@ mod tests {
         };
         let _ = app.update(Message::Picker(picker::Msg::Loaded(
             load_id,
-            Ok((
-                vec![host],
-                vec!["Teleport: offline".into()],
-                Default::default(),
-            )),
+            Ok((vec![host], vec!["Teleport: offline".into()])),
         )));
         let _ = app.update(Message::Picker(picker::Msg::Query(String::new())));
         let _ = app.update(Message::Picker(picker::Msg::User(
@@ -13719,7 +13713,7 @@ mod tests {
         // A late result for a closed picker is ignored.
         let _ = app.update(Message::Picker(picker::Msg::Loaded(
             load_id,
-            Ok((Vec::new(), Vec::new(), Default::default())),
+            Ok((Vec::new(), Vec::new())),
         )));
         assert!(app.w.picker.is_none());
         enter(&mut app);
