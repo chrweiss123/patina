@@ -9,6 +9,11 @@
 //! * The values live in the matcher's own locked, non-dumpable memory (as in the vault, see
 //!   `memory.rs`), the filter too; only the offsets and lengths are ordinary memory. No
 //!   automaton is built: it would copy the values into memory that is never wiped.
+//! * Case does not matter: the values and the text are folded (lower case, character by
+//!   character, only where the folded character is as long in UTF-8 as the original, so every
+//!   offset stays valid), because what Patina finds in a text is often normalised (the IOC
+//!   card lower-cases domains) and a secret that differs from it only in case is the same
+//!   secret to a reader. Folding is one linear pass; the folded copy of a text is wiped.
 //! * Values shorter than [`MIN_MASK_CHARS`] characters, values that are only blanks and values
 //!   that are no UTF-8 text are not looked for (they would mask ordinary text everywhere, or
 //!   can never stand in a text). A value with a line break is found only where a text is
@@ -27,6 +32,34 @@ use std::sync::Arc;
 
 use super::memory::LockedBytes;
 use super::{SecretValue, Vault};
+
+/// `c` in lower case if that is one character of the same length in UTF-8 (so folding a text
+/// never moves an offset), else `c` itself.
+fn fold_char(c: char) -> char {
+    if c.is_ascii() {
+        return c.to_ascii_lowercase();
+    }
+    let mut lower = c.to_lowercase();
+    match (lower.next(), lower.next()) {
+        (Some(one), None) if one.len_utf8() == c.len_utf8() => one,
+        _ => c,
+    }
+}
+
+/// `text` folded by [`fold_char`]: as many bytes, every character at the same place. The copy
+/// may hold a secret, so it is wiped when dropped.
+fn fold(text: &str) -> zeroize::Zeroizing<Vec<u8>> {
+    let mut out = zeroize::Zeroizing::new(Vec::with_capacity(text.len()));
+    if text.is_ascii() {
+        out.extend(text.bytes().map(|b| b.to_ascii_lowercase()));
+    } else {
+        let mut buffer = [0u8; 4];
+        for c in text.chars() {
+            out.extend_from_slice(fold_char(c).encode_utf8(&mut buffer).as_bytes());
+        }
+    }
+    out
+}
 
 /// Values shorter than this (characters) are not masked: too many false finds.
 pub const MIN_MASK_CHARS: usize = 4;
@@ -80,10 +113,11 @@ impl ValueMatcher {
         let mut index = Vec::with_capacity(values.len());
         let mut at = 0;
         for value in values {
-            let value = value.as_bytes();
-            bytes.as_mut_slice()[at..at + value.len()].copy_from_slice(value);
-            index.push((at, value.len()));
-            at += value.len();
+            // `maskable` values are UTF-8 text.
+            let folded = fold(value.as_str().unwrap_or_default());
+            bytes.as_mut_slice()[at..at + folded.len()].copy_from_slice(&folded);
+            index.push((at, folded.len()));
+            at += folded.len();
         }
         {
             let all = bytes.as_slice();
@@ -117,7 +151,8 @@ impl ValueMatcher {
     /// Where values stand in `text` (byte ranges on character boundaries, sorted, disjoint;
     /// overlapping and adjacent finds merged).
     pub fn finds(&self, text: &str) -> Vec<Range<usize>> {
-        let bytes = text.as_bytes();
+        let folded = fold(text);
+        let bytes: &[u8] = &folded;
         let mut out: Vec<Range<usize>> = Vec::new();
         if bytes.len() < PREFIX {
             return out;
@@ -165,6 +200,60 @@ impl ValueMatcher {
         }
         out.push_str(&text[at..]);
         Some(out)
+    }
+}
+
+impl ValueMatcher {
+    /// How many bytes at the start of `text` are the end of a value (the value began in text
+    /// that was cut off before), and how many at its end are the start of one (it goes on in
+    /// text that follows); both proper parts of a value, as long as they can be.
+    fn edges(&self, text: &str) -> (usize, usize) {
+        let folded = fold(text);
+        let t: &[u8] = &folded;
+        let (mut front, mut back) = (0, 0);
+        for &entry in &self.index {
+            let v = self.value(entry);
+            let plen = v.len();
+            back = back.max(overlap(plen, |i| v[i], t.len(), |i| t[i]));
+            front = front.max(overlap(
+                plen,
+                |i| v[plen - 1 - i],
+                t.len(),
+                |i| t[t.len() - 1 - i],
+            ));
+        }
+        (front, back)
+    }
+}
+
+/// The longest `k` below `plen` such that the last `k` bytes of the text are the first `k`
+/// bytes of the pattern (one pass with the failure function; `plen` is at least 2).
+fn overlap(plen: usize, p: impl Fn(usize) -> u8, tlen: usize, t: impl Fn(usize) -> u8) -> usize {
+    let mut fail = vec![0usize; plen];
+    let mut k = 0;
+    for i in 1..plen {
+        while k > 0 && p(i) != p(k) {
+            k = fail[k - 1];
+        }
+        if p(i) == p(k) {
+            k += 1;
+        }
+        fail[i] = k;
+    }
+    k = 0;
+    // Only the last `plen - 1` bytes can be part of a proper start.
+    for i in tlen.saturating_sub(plen - 1)..tlen {
+        while k > 0 && (k == plen || t(i) != p(k)) {
+            k = fail[k - 1];
+        }
+        if t(i) == p(k) {
+            k += 1;
+        }
+    }
+    if k == plen {
+        fail[plen - 1]
+    } else {
+        k
     }
 }
 
@@ -357,6 +446,64 @@ pub fn redact_in_place(text: &mut String) -> usize {
     }
     out.push_str(&text[at..]);
     // The old text held the values: wiped, not only freed.
+    let old = std::mem::replace(text, out);
+    drop(zeroize::Zeroizing::new(old));
+    finds.len()
+}
+
+/// [`redact_in_place`] for a piece of a longer text: `after_cut` says the piece goes on from
+/// text that was cut off, `before_cut` that it goes on in text that follows. A value cut by it
+/// would not be found whole in either piece, so the end of the piece that is a start of a value
+/// (and the start that is an end of one) is replaced too; how many places.
+pub fn redact_piece_in_place(text: &mut String, after_cut: bool, before_cut: bool) -> usize {
+    let mut finds = finds(text);
+    if after_cut || before_cut {
+        let (mut front, mut back) = (0, 0);
+        for matcher in matchers().iter().flatten() {
+            let (f, b) = matcher.edges(text);
+            front = front.max(f);
+            back = back.max(b);
+        }
+        if !after_cut {
+            front = 0;
+        }
+        if !before_cut {
+            back = 0;
+        }
+        while front < text.len() && !text.is_char_boundary(front) {
+            front += 1;
+        }
+        let mut from = text.len() - back;
+        while !text.is_char_boundary(from) {
+            from -= 1;
+        }
+        if front > 0 {
+            finds.push(0..front);
+        }
+        if back > 0 {
+            finds.push(from..text.len());
+        }
+        finds.sort_by_key(|range| (range.start, std::cmp::Reverse(range.end)));
+        let mut merged: Vec<Range<usize>> = Vec::with_capacity(finds.len());
+        for range in finds {
+            match merged.last_mut() {
+                Some(last) if last.end >= range.start => last.end = last.end.max(range.end),
+                _ => merged.push(range),
+            }
+        }
+        finds = merged;
+    }
+    if finds.is_empty() {
+        return 0;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for range in &finds {
+        out.push_str(&text[at..range.start]);
+        out.push_str(PLACEHOLDER);
+        at = range.end;
+    }
+    out.push_str(&text[at..]);
     let old = std::mem::replace(text, out);
     drop(zeroize::Zeroizing::new(old));
     finds.len()
@@ -612,6 +759,66 @@ pub mod tests {
             finds(&format!("manager-pass-{:04}", MAX_LEARNED + 4)).len(),
             1
         );
+        publish(None);
+    }
+
+    #[test]
+    fn case_does_not_matter_and_no_offset_moves() {
+        let m = matcher(&["Gx7pw.Corp-Intranet.com", "Ärger-Pass-1", "KELVIN-K-sign"]);
+        // What the IOC card makes of a domain, and the other way round.
+        assert_eq!(m.finds("a gx7pw.corp-intranet.com b"), vec![2..25]);
+        assert_eq!(m.finds("GX7PW.CORP-INTRANET.COM"), vec![0..23]);
+        // Non-ASCII simple folds (same length in UTF-8), offsets in bytes of the original.
+        assert_eq!(m.finds("x ärger-pass-1 y"), vec![2..15]);
+        assert_eq!(m.finds("x ÄRGER-PASS-1 y"), vec![2..15]);
+        // Text that holds characters that fold to another length is left as it is: the
+        // Kelvin sign (3 bytes) is not an ASCII k for the matcher, and nothing moves around it.
+        assert_eq!(
+            m.finds("\u{212a}elvin-k-sign Gx7pw.corp-intranet.com"),
+            vec![16..39]
+        );
+        // The same text with the other case redacts as a whole.
+        let mut text = "login GX7PW.corp-INTRANET.com now".to_owned();
+        publish_values(&["Gx7pw.Corp-Intranet.com"]);
+        assert_eq!(redact_in_place(&mut text), 1);
+        assert_eq!(text, "login [SECRET] now");
+        publish(None);
+        // Linear: a long text is one pass (and the copy of it is folded once per search).
+        let long = "Pass".repeat(250_000);
+        assert!(matcher(&["Passwor"]).finds(&long).is_empty());
+        assert_eq!(matcher(&["passpass"]).finds(&long).len(), 1);
+    }
+
+    #[test]
+    fn a_value_cut_in_two_pieces_is_hidden_in_both() {
+        publish_values(&["Pl4ntain-77", "ab"]);
+        let cut = |text: &str, after: bool, before: bool| {
+            let mut text = text.to_owned();
+            redact_piece_in_place(&mut text, after, before);
+            text
+        };
+        // Cut anywhere inside the value: neither piece shows a part of it.
+        let value = "Pl4ntain-77";
+        for at in 1..value.len() {
+            let first = cut(&format!("log {}", &value[..at]), false, true);
+            let second = cut(&format!("{} done", &value[at..]), true, false);
+            assert_eq!(first, "log [SECRET]", "{at}");
+            assert_eq!(second, "[SECRET] done", "{at}");
+        }
+        // The case does not matter here either.
+        assert_eq!(cut("x pL4NTA", false, true), "x [SECRET]");
+        // A piece that is not cut keeps what looks like a part (no collateral).
+        assert_eq!(cut("x Pl4nta", false, false), "x Pl4nta");
+        assert_eq!(cut("x Pl4nta", true, false), "x Pl4nta");
+        assert_eq!(cut("tain-77 y", false, true), "tain-77 y");
+        // A whole value in a cut piece is still found once.
+        assert_eq!(
+            cut("Pl4ntain-77 and Pl4n", true, true),
+            "[SECRET] and [SECRET]"
+        );
+        // Multi-byte text does not break the cut points.
+        assert_eq!(cut("äö Pl4nta", false, true), "äö [SECRET]");
+        assert_eq!(cut("tain-77 äö", true, false), "[SECRET] äö");
         publish(None);
     }
 }

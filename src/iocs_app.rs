@@ -759,9 +759,10 @@ mod tests {
     #[test]
     fn a_secret_that_reads_as_an_indicator_is_neither_sent_to_a_plugin_nor_copied_in_the_clear() {
         let mut app = app_with(Some(SIX));
-        // A password of the vault (or one a password manager gave) that looks like a domain.
-        crate::secrets::mask::tests::publish_values(&["gx7pw.corp-intranet.com"]);
-        open_with(&mut app, "gx7pw.corp-intranet.com 192.0.2.1");
+        // A password of the vault (or one a password manager gave) that looks like a domain, in
+        // mixed case: the card shows domains in lower case.
+        crate::secrets::mask::tests::publish_values(&["Gx7pw.Corp-Intranet.com"]);
+        open_with(&mut app, "Gx7pw.Corp-Intranet.com 192.0.2.1");
         for index in 0..2 {
             let _ = app.update(Message::Iocs(Msg::Toggle(index)));
         }
