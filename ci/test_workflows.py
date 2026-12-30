@@ -181,9 +181,19 @@ class Workflows(unittest.TestCase):
         docs = read("docs.yml")
         # The books include no file of examples/ at the moment; whatever they include must trigger.
         files = book_includes()
-        for path in sorted(files | {"docs/install.md", "README.md"}):
+        for path in sorted(files | {"docs/install.md", "README.md", "examples/plugins/alarm-list/src/lib.rs"}):
             self.assertTrue(push_runs(docs, path), f"docs.yml skips a push of {path}")
         self.assertFalse(push_runs(docs, "src/main.rs"))
+
+    def test_the_plugin_tools_of_api_7_are_used_the_way_the_tool_takes_them(self):
+        # `patina --plugin-tool` of API 7 has no --pub and no --password-file (a key is one
+        # file without a password); the minisign script of the 2.x examples is gone.
+        for name in sorted(os.listdir(WORKFLOWS)):
+            text = read(name)
+            for old in ("--password-file", "pack.sh", "minisign -G"):
+                self.assertNotIn(old, text, f"{name}: {old}")
+        for name in ("ci.yml", "release.yml"):
+            self.assertIn("ci/plugin-repo.sh", read(name))
 
     def test_the_gate_waits_for_every_check(self):
         text = read("ci.yml")

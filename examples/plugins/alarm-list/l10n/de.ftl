@@ -1,0 +1,14 @@
+view-alarms = Alarme
+pane-board = Alarmtafel
+bar-summary = Alarmzähler
+bar-pane-badge = Alarme des Hosts
+cmd-refresh = Alarme aktualisieren (Demodaten)
+cmd-board = Alarmtafel öffnen
+cmd-ack = Alarm quittieren
+settings-general = Alarmliste
+setting-lang = Sprache der Alarmtexte
+setting-lang-help = Die Sprache der Texte, die das Plugin selbst zeichnet (Kacheln, Spalten, Knöpfe).
+lang-en = English
+lang-de = Deutsch
+setting-hide-acked = Quittierte Alarme ausblenden
+setting-hide-acked-help = Ein quittierter Alarm verschwindet aus der Liste, statt seinen Status zu zeigen.

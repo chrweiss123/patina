@@ -105,24 +105,34 @@ jobs:
           RUSTFLAGS: -D warnings
           PATINA_TEST_KEYRING: required
         run: cargo nextest run --locked --profile ci --partition 'count:${{ matrix.part }}/3'
-      # The example plugins alarm-feed, alarm-hint and alarm-list, built from examples/plugins (a
-      # workspace of its own, small), for the end-to-end tests below; Patina's test binary is
-      # reused.
-      - name: Build the example plugins alarm-feed, alarm-hint and alarm-list
+      # The example plugins of examples/plugins (a workspace of its own, small): alarm-list in
+      # Rust (built for WebAssembly, made a component) and status-counter in JavaScript (jco,
+      # pinned in its package-lock.json, install scripts off), for the tests of the plugin host
+      # below. The Lua example needs no build: the tests of the host crate above ran it.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: matrix.part == 1
-        working-directory: examples/plugins
-        run: cargo build --release --locked --target wasm32-unknown-unknown -p alarm-feed -p alarm-hint -p alarm-list
-      - name: Run the end-to-end tests with the real example plugins
+        with:
+          node-version: '22.13.0'
+      - name: Build the example plugins alarm-list (Rust) and status-counter (JavaScript)
+        if: matrix.part == 1
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/components"
+          (cd examples/plugins && ./build.sh alarm-list "$RUNNER_TEMP/components/alarm-list.wasm")
+          (cd examples/plugins/status-counter \
+            && npm ci --ignore-scripts --no-audit --no-fund \
+            && ./build.sh "$RUNNER_TEMP/components/status-counter.wasm")
+      - name: Run the tests of the example plugins with the real plugin host
         if: matrix.part == 1
         env:
           RUSTFLAGS: -D warnings
-          PATINA_EXAMPLES_WASM: ${{ github.workspace }}/examples/plugins/target/wasm32-unknown-unknown/release
+          PATINA_EXAMPLES_WASM: ${{ runner.temp }}/components
         shell: bash
         run: |
           # Exactly these tests, one by one; a renamed test must not pass as "0 tests".
-          for test in plugin_examples_end_to_end plugin_example_alarm_list_end_to_end; do
-            cargo test --locked "plugin_app::tests::$test" -- \
-              --ignored --exact --test-threads=1 | tee "$RUNNER_TEMP/e2e.log"
+          for test in example_alarm_list example_status_counter; do
+            cargo test --locked -p patina-plugin-host --lib -- \
+              --ignored --exact "tests::examples::$test" | tee "$RUNNER_TEMP/e2e.log"
             grep -q "test result: ok. 1 passed" "$RUNNER_TEMP/e2e.log"
           done
 

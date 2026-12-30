@@ -1,0 +1,10 @@
+hover-ip = IP address
+hover-ip-body = What kind of address this is, and a button to copy it.
+hover-ip-copy = Copy
+cmd-copy-ip = Copy the IP address last looked at
+bar-inspected = Inspected IP addresses
+settings-general = IP marks
+setting-lang = Language of the cards
+setting-lang-help = The language of the texts that the plugin draws itself (the hover card).
+lang-en = English
+lang-de = Deutsch

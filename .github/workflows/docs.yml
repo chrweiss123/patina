@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Stage 2, the documentation: two mdBook books (a pinned release binary with a verified
-# checksum) in one site, the relative links of the README and of every page, and the tutorial
-# plugin. On a push that changes the documentation (or what it is built from), and called by
+# checksum) in one site and the relative links of the README and of every page. On a push that
+# changes the documentation (or what it is built from), and called by
 # ci.yml for pull requests to main, main, tags and the nightly run; the release job publishes
 # its artifact "docs".
 name: Docs
@@ -39,8 +39,7 @@ jobs:
     # The handbook (docs/, the user documentation) at its root and the plugin documentation
     # (docs/plugins) below plugins/, with the rustdoc of the plugin SDK in plugins/api/. Every
     # relative link and #fragment of the site is checked (ci/check_links.py), every page of
-    # docs/ must be in the handbook's SUMMARY.md and README.md (ci/check_book.py), and the
-    # tutorial plugin of the plugin book is tested and built against the SDK of this commit. The
+    # docs/ must be in the handbook's SUMMARY.md and README.md (ci/check_book.py). The
     # release job publishes the artifact at https://chrweiss123.github.io/patina/docs/. The job
     # id stays plugin-docs (the release job needs it).
     runs-on: ubuntu-latest
@@ -112,19 +111,6 @@ jobs:
           python3 -I -B ci/check_links.py "$RUNNER_TEMP/docs" --site-url /patina/docs/ \
             --no-fragments 'plugins/api/*' --no-fragments print.html \
             --no-fragments plugins/print.html
-      - name: Test and build the tutorial plugin (with the SDK of this commit)
-        env:
-          RUSTFLAGS: -D warnings
-        run: |
-          work="$RUNNER_TEMP/hello-plugin"
-          cp -R docs/plugins/tutorial/hello-plugin "$work"
-          sdk="$GITHUB_WORKSPACE/examples/plugins/sdk"
-          sed -i "s|^patina-plugin-sdk = .*|patina-plugin-sdk = { path = \"$sdk\" }|" "$work/Cargo.toml"
-          grep -q "path = \"$sdk\"" "$work/Cargo.toml"
-          cd "$work"
-          cargo test
-          cargo build --release --target wasm32-unknown-unknown
-          ls -la target/wasm32-unknown-unknown/release/hello_plugin.wasm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: docs

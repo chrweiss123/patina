@@ -1,0 +1,31 @@
+package patina:plugin@7.0.0;
+
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Nothing may stand before `package`: a comment there counts as the package's documentation, and
+// patina-plugin.wit has one already.
+//
+// The world of this plugin: the exports of `plugin` (wit/patina-plugin.wit) and only the
+// imports it uses. jco makes a component import every interface of the world it is built
+// against, used or not, and Patina refuses a component that imports an interface its rights do
+// not open; so a JavaScript plugin is built against a world of its own like this one. Such a
+// component runs on Patina's world `plugin`: it exports the same functions and imports less.
+
+world status-counter {
+    import store;
+    import toast;
+    import settings;
+    import docks;
+
+    use types.{error, event, ui-event, view-size, tree-change, mark, card, hover-ctx, value};
+
+    export init: func() -> result<_, error>;
+    export on-event: func(event: event) -> result<_, error>;
+    export on-command: func(id: string, args: list<tuple<string, string>>) -> result<_, error>;
+    export on-ui: func(view: string, event: ui-event) -> result<_, error>;
+    export view: func(id: string, size: view-size) -> result<tree-change, error>;
+    export pane: func(kind: string, pane: u64, size: view-size) -> result<tree-change, error>;
+    export marks: func(text: string) -> result<list<mark>, error>;
+    export hover: func(id: string, ctx: hover-ctx) -> result<card, error>;
+    export settings-changed: func(key: string, value: value) -> result<_, error>;
+}
