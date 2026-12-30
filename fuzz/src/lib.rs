@@ -49,6 +49,8 @@ mod patina {
     pub mod case;
     pub mod case_card;
     pub mod changelog;
+    pub mod check_profiles;
+    pub mod checks;
     pub mod cleantext;
     pub mod cliphistory;
     pub mod clock;
@@ -199,6 +201,7 @@ mod patina {
     pub mod session_state;
     pub mod settings_ai;
     pub mod settings_ai_levels;
+    pub mod settings_checks;
     pub mod settings_conn;
     pub mod settings_editor;
     pub mod settings_extras;
