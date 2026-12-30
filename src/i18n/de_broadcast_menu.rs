@@ -7,7 +7,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("All panes", "Alle Panes"),
     ("All", "Alle"),
     ("None", "Keine"),
-    ("Invert", "Umkehren"),
     ("Apply", "Übernehmen"),
     // Click mode
     // Across tabs and windows

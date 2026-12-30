@@ -203,7 +203,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // Rules suggested by plugins.
     ("Suggest rules", "Regeln vorschlagen"),
     ("Dismiss", "Verwerfen"),
-    ("Review…", "Prüfen …"),
     (
         "The rules file changed on disk, so the rule was not saved. Save it again.",
         "Die Regeldatei wurde auf der Festplatte geändert, darum wurde die Regel nicht gespeichert. Bitte speichere sie erneut.",
