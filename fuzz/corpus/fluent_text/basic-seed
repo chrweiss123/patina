@@ -1,0 +1,9 @@
+hello = Hello, { $name }!
+files = { $n ->
+    [one] One file
+   *[other] { $n } files
+}
+save = Save
+    .tooltip = Save the file
+-brand = Patina
+about = About { -brand }

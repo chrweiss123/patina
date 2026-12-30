@@ -1,0 +1,5 @@
+# comment
+a = { b }
+b = { a }
+c = { NUMBER($count) }
+d = { DATETIME($n) }

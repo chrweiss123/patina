@@ -450,3 +450,8 @@ fn relay_invite() {
 fn when_expr() {
     run("when_expr", patina_fuzz::when_expr);
 }
+
+#[test]
+fn fluent_text() {
+    run("fluent_text", patina_fuzz::fluent_text);
+}

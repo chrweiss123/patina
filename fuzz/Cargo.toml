@@ -69,6 +69,8 @@ chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["
 quick-xml = { version = "0.41.0", default-features = false }
 # The pure 3.0 crates, used as normal dependencies (their parsers have targets here).
 patina-when = { path = "../crates/patina-when" }
+patina-fluent = { path = "../crates/patina-fluent" }
+patina-ids = { path = "../crates/patina-ids" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
@@ -576,6 +578,13 @@ bench = false
 [[bin]]
 name = "when_expr"
 path = "fuzz_targets/when_expr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fluent_text"
+path = "fuzz_targets/fluent_text.rs"
 test = false
 doc = false
 bench = false
