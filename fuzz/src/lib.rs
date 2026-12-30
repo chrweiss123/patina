@@ -322,6 +322,10 @@ pub use plugin_files::{
     plugin_archive, plugin_fetch, plugin_index, plugin_manifest, plugin_output, plugin_settings,
     plugin_ui_tree,
 };
+/// Lua scripts of the plugin host (crates/patina-plugin-host/src/lua/fuzz.rs).
+pub fn lua_script_load(data: &[u8]) {
+    patina_plugin_host::lua::fuzz::script(data);
+}
 pub use plugin_forms::plugin_form;
 pub use plugin_layout::plugin_layout;
 pub use plugin_stores::plugin_store;

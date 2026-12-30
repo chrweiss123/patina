@@ -3,7 +3,7 @@
 //! file, a list of marks, a hover card. The result is checked again by `check` (the checks that
 //! do not depend on Lua: ids, sizes, cycles).
 
-use mlua::{Table, Value};
+use mlua::Value;
 
 use super::contrib::{card_button, choices};
 use super::convert::*;
@@ -518,6 +518,3 @@ pub(super) fn card(v: &Value) -> R<Card> {
         buttons,
     })
 }
-
-#[allow(dead_code)]
-fn _unused(_: &Table) {}

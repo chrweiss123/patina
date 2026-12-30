@@ -73,3 +73,84 @@ those of the WIT file: `denied`, `needs-approval` (the user has to answer first)
 `invalid`, `too-large`, `unavailable`, `failed`. A script may `pcall` and look at `e.code`.
 A script that raises such a table itself ends its call with that error (`CallError::Plugin`); any
 other error is a trap (`CallError::Trap`).
+
+## The API
+
+The names follow the WIT file (`wit/patina-plugin.wit`) in `snake_case`; a table has the fields of
+the WIT record of the same name. Only the interfaces a plugin has the right for exist in `patina`;
+any other one raises `{code = "denied"}` and names `plugin.toml`.
+
+| Table | Functions |
+|---|---|
+| `patina.log` | `log(level, text)`, `debug`, `info`, `warn`, `error` (text) |
+| `patina.net` | `fetch{target, method, path, headers, secret_headers, body}` → `{status, headers = {{name, value}, ...}, body}` |
+| `patina.store` | `get(key)` → string or nil, `set(key, value)`, `delete(key)`, `keys(prefix)`, `clear()` |
+| `patina.secrets` | `has(name)`, `names()` (never a value) |
+| `patina.panes` | `read_text(pane, lines)`, `selection(pane)`, `cwd(pane)`, `send_text(pane, text)` |
+| `patina.commands` | `run(id, {name = value})` |
+| `patina.events` | `subscribe{kinds...}`, `publish(name, data)` |
+| `patina.toast`, `patina.clipboard` | `show(level, text)`, `write(text)` |
+| `patina.settings` | `get(key)`, `set(key, value)` (value: boolean, integer, number or string) |
+| `patina.timer` | `start(id, interval_ms, repeat)`, `cancel(id)` |
+| `patina.docks` | `register{views, pane_types, bar_items, marks, hovers, menu, commands, bindings, settings}` (in `init` only), `refresh(id)` |
+| `patina.json` | `decode(text)` → value, or nil and a message; `encode(value)`; `null` (2 MiB, 64 levels) |
+
+Levels are `"debug"`, `"info"`, `"warn"`, `"error"`. Each call goes through the same gate as a
+WebAssembly import, with the same size limits; a refusal is the error table of the last section.
+
+### Exports
+
+The script defines global functions; a missing `init`, `on_event` and `settings_changed` do
+nothing, a missing other one answers `Unsupported`.
+
+| Function | Gets | Returns |
+|---|---|---|
+| `init()` | | nothing (it calls `patina.docks.register`) |
+| `on_event(event)` | `{kind, data, pane}` | nothing |
+| `on_command(id, args)` | args as `{name = value}` | nothing |
+| `on_ui(view, event)` | `{kind = "click"/"remove"/"change"/"toggle", id, item = {list_id, key}, value, open}` | a tree answer or nil |
+| `view(id, size)`, `pane(kind, pane, size)` | `size = {width, height}` | a tree answer |
+| `marks(text)` | one row of terminal text | `{{from, to, ...style}}` |
+| `hover(id, ctx)` | `{pane, text, data}` of the mark under the pointer | a card |
+| `settings_changed(key, value)` | | nothing |
+
+`from` and `to` of a mark are character positions as `string.find` gives them: first and last,
+counting from 1 (the host turns them into the half-open range of the WIT file).
+
+### Trees
+
+`ui.row{...}`, `ui.column{...}`, `ui.grid{...}`, `ui.scroll(child)`, `ui.section{...}`, `ui.spacer{}`,
+`ui.separator{}`, `ui.text("a", {bold = true})` (or spans: `ui.text{ui.span("a", {dim = true}), ...}`),
+`ui.badge(text, color)`, `ui.chip{label = ...}`, `ui.tile{label, value}`, `ui.icon(name)`,
+`ui.button(label)`, `ui.since{...}`, `ui.input{...}`, `ui.select{...}`, `ui.multi{...}`,
+`ui.segment{...}`, `ui.list{items = ..., key = ...}`. The array part of a table holds the children;
+the other fields are those of the WIT node. The host flattens the tree into the node list (parent
+first, 64 levels, at most the node cap of the validator) and validates it like any other answer.
+A view may also answer `ui.update{...}`, `ui.list_update{...}`, `ui.replace(node)` or
+`ui.unchanged()`.
+
+```lua
+function init()
+  patina.docks.register{views = {{id = "alarms", title = "Alarms", dock = "left"}}}
+end
+
+function view(id, size)
+  local rows = {}
+  for _, a in ipairs{"disk full", "link down"} do
+    rows[#rows + 1] = ui.row{ui.badge("warn", "yellow"), ui.text(a)}
+  end
+  return ui.column(rows)
+end
+```
+
+## More that a script should know
+
+- `tostring` and `string.format` give no addresses (`table: 0x...` is `table`); `%p` is refused.
+- `setmetatable` refuses `__gc`. A `__close` handler is allowed: it runs under the limits like any
+  other code, because the hook raises through the C API of Lua and not through `mlua`, whose
+  error path would run the handlers with the hook off.
+- `table.insert`, `remove`, `move`, `string.rep`, `find`, `match`, `gmatch` and `gsub` are written
+  by the host (so that every loop is counted); they behave as in Lua 5.4.
+- Numbers: Lua 5.4 integers (64-bit) and floats; settings of kind `integer` and `number` take
+  `{min, max, step}`.
+- No clock and no random numbers (`os.time` does not exist), as in the WebAssembly world.

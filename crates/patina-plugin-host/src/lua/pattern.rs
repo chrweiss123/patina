@@ -134,7 +134,7 @@ impl<'a, M: Meter> Matcher<'a, M> {
         }
         self.steps -= 1;
         self.spent += 1;
-        if self.spent % CLOCK_EVERY == 0 && self.meter.over() {
+        if self.spent.is_multiple_of(CLOCK_EVERY) && self.meter.over() {
             return Err(Stop::Time);
         }
         Ok(())

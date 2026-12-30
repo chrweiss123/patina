@@ -14,6 +14,8 @@
 #[macro_use]
 mod convert;
 mod contrib;
+#[cfg(fuzzing)]
+pub mod fuzz;
 mod hook;
 mod host;
 mod json;

@@ -1350,7 +1350,7 @@ fn closing_values_of_every_kind_cannot_outlive_the_limits() {
         "local mt = {__close = function() end} local x <close> = setmetatable({}, mt) mt.__close = function() pcall(function() while true do end end) while true do end end while true do end",
         "local x <close> = setmetatable({}, {__close = function() error('x') end}) while true do end",
     ] {
-        assert_eq!(eval_with(src, b.clone()).unwrap_err(), CallError::OutOfFuel, "{src}");
+        assert_eq!(eval_with(src, b).unwrap_err(), CallError::OutOfFuel, "{src}");
     }
 }
 
