@@ -1826,8 +1826,9 @@ store's. It does not hide that a vault exists, nor its rough size.
   with 512 MiB, 3 passes and 4 lanes (0.61 s measured on the reference laptop,
   an Intel i7-1365U); never below 256 MiB and 3 passes. The parameters are in
   the header: a vault with weaker ones than the current target is encrypted
-  again on unlock, and a header below the minimum or above 4 GiB, 16 passes or
-  16 lanes is refused before any key work (no unbounded allocation from a file).
+  again on unlock, and a header below the minimum is refused like a wrong password, one above
+  1 GiB, 6 passes or 8 lanes (twice what Patina writes) with its own message,
+  both before any key work (no gigabytes or minutes of work from a file).
   The Argon2 memory is reserved without aborting and wiped after use.
 - XChaCha20-Poly1305 (RustCrypto `chacha20poly1305`) with a fresh 192-bit
   random nonce from the kernel for every write; the whole header is the

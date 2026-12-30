@@ -264,7 +264,9 @@ into a pane shows it there, also in presentation mode.
 
 - The key (256 bits) comes from your password through Argon2id (RFC 9106) with 512 MiB of
   memory and 3 passes (about 0.6 seconds on a current laptop; never less than 256 MiB and 3
-  passes), with a random salt. With a security key, its `hmac-secret` answer is mixed in
+  passes), with a random salt. A vault file that asks for more than twice that (1 GiB, 6 passes,
+  8 lanes) is refused before any work: a damaged or hostile file cannot make Patina allocate
+  gigabytes or compute for minutes. With a security key, its `hmac-secret` answer is mixed in
   (HKDF-SHA-512): neither the password nor the key alone opens the vault.
 - The file is encrypted and authenticated with XChaCha20-Poly1305, with a new random nonce for
   every write; the header is authenticated too. A wrong password and a changed file give the

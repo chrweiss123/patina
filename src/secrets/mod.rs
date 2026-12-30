@@ -132,6 +132,8 @@ pub enum Error {
     Format,
     /// The file is larger than any vault.
     TooLarge,
+    /// The header asks for more key derivation work than Patina accepts.
+    KdfLimit,
     /// The vault opened, but its content is not well-formed.
     Damaged,
     PasswordTooShort,
@@ -169,6 +171,9 @@ impl fmt::Display for Error {
             ),
             Error::Format => tr("This is not a vault file this version of Patina can read."),
             Error::TooLarge => tr("The vault file is too large."),
+            Error::KdfLimit => tr(
+                "The vault file asks for more memory or time for its key derivation than Patina allows; it is damaged or was changed. Your password was not used.",
+            ),
             Error::Damaged => tr("The vault opened, but its content is damaged."),
             Error::PasswordTooShort => {
                 tr("The vault password needs at least 8 characters.")
@@ -216,6 +221,7 @@ impl From<OpenError> for Error {
         match err {
             OpenError::Format => Error::Format,
             OpenError::TooLarge => Error::TooLarge,
+            OpenError::Params => Error::KdfLimit,
             OpenError::Unlock => Error::Unlock,
         }
     }
