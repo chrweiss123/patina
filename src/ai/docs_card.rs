@@ -323,7 +323,7 @@ fn tick<'a>(on: bool, label: Element<'a, Msg>, message: Msg) -> Element<'a, Msg>
             .spacing(dim::space_s())
             .align_y(iced::Alignment::Center),
     )
-    .padding([dim::scaled(4.0), dim::space_s()])
+    .padding([dim::space_xs(), dim::space_s()])
     .width(Length::Fill)
     .on_press(message.clone())
     .style(overlay::row_style(false, dim::radius_button()));

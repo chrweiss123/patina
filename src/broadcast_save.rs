@@ -147,7 +147,7 @@ impl SaveCard {
             .on_input(on_input)
             .on_submit(Msg::Save)
             .size(dim::font_ui())
-            .padding(dim::scaled(10.0))
+            .padding(dim::space_m())
             .width(Length::Fill)
             .style(overlay::input_style(dim::radius_button()));
         overlay::labeled(label.to_owned(), input)

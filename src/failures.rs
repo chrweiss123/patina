@@ -316,7 +316,7 @@ fn row_view<'a>(failure: &Failure, pane: PaneState) -> Element<'a, Msg> {
         .spacing(dim::space_s())
         .into(),
         PaneState::Running => row![
-            overlay::tag(tr("Connected again"), PillKind::Verdigris),
+            overlay::tag(tr("Connected again"), PillKind::Success),
             go(ButtonKind::Secondary),
         ]
         .spacing(dim::space_s())

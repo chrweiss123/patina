@@ -193,7 +193,7 @@ pub fn color(shown: &Shown, settings: &MeterSettings) -> Color {
 pub fn level_color(level: Level) -> Color {
     let t = theme::tokens();
     match level {
-        Level::Normal => t.verdigris_text,
+        Level::Normal => theme::hue_text(theme::PillKind::Success),
         Level::Warn => t.copper_text,
         Level::Critical => t.live_text,
     }
@@ -440,7 +440,10 @@ mod tests {
         cpu.level = Some(75.0);
         assert_eq!(color(&cpu, &settings), t.copper_text);
         cpu.level = Some(5.0);
-        assert_eq!(color(&cpu, &settings), t.verdigris_text);
+        assert_eq!(
+            color(&cpu, &settings),
+            theme::hue_text(theme::PillKind::Success)
+        );
         let mut battery = Shown::new(Item::Battery, "8%");
         battery.level = Some(8.0);
         assert_eq!(
@@ -449,7 +452,10 @@ mod tests {
             "low battery is bad"
         );
         battery.level = Some(80.0);
-        assert_eq!(color(&battery, &settings), t.verdigris_text);
+        assert_eq!(
+            color(&battery, &settings),
+            theme::hue_text(theme::PillKind::Success)
+        );
         let mut vpn = Shown::new(Item::Vpn, "wg0");
         vpn.on = Some(true);
         assert_eq!(color(&vpn, &settings), t.verdigris_text);

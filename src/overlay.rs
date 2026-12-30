@@ -269,7 +269,7 @@ pub fn chip<'a, M: 'a>(label: impl IntoFragment<'a>, kind: PillKind) -> Element<
         .font(fonts::UI_MEDIUM)
         .wrapping(text::Wrapping::None);
     container(label)
-        .padding([dim::space_xs(), dim::scaled(10.0)])
+        .padding([dim::space_xs(), dim::space_m()])
         .style(theme::pill_style(kind))
         .into()
 }

@@ -412,7 +412,7 @@ fn editor_view(editor: &Editor) -> Element<'_, Message> {
         .spacing(dim::space_m()),
     );
     overlay::inset(content)
-        .padding([dim::scaled(10.0), dim::space_l()])
+        .padding([dim::space_m(), dim::space_l()])
         .width(Length::Fill)
         .into()
 }

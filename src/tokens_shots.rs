@@ -38,7 +38,44 @@ fn chrome_shots() {
         app.w.menu = Some(menu::State::at(Point::new(420.0, 260.0)));
         look(&mut app, "menu");
         app.w.menu = None;
+        // The overlays of the shared styles: palette, host list, confirmations, tab menu.
+        let id = app.focused().id;
+        let mut palette = crate::palette::State::new(
+            crate::palette_entries::build(&app.palette_snapshot()),
+            &app.palette_mru,
+            crate::palette::visible_rows(WINDOW),
+        );
+        palette.set_query("s".into());
+        app.w.palette = Some(palette);
+        look(&mut app, "palette");
+        app.w.palette = None;
+        app.w.host_dialog = Some(crate::hostdialog::State::new(vec!["list".into()]));
+        look(&mut app, "hostdialog");
+        app.w.host_dialog = None;
+        app.w.pending_paste = Some(crate::broadcast::PendingPaste {
+            source: id,
+            text: "a\nb".into(),
+            targets: vec![id, id + 1, id + 2],
+            snippet: None,
+            editor: false,
+        });
+        look(&mut app, "confirm");
+        app.w.pending_paste = None;
+        app.focused_mut().search = Some(crate::search::SearchState::new(0));
+        look(&mut app, "search");
+        app.focused_mut().search = None;
         let _ = app.update(Message::Title(titlebar::Event::OpenSettings));
         look(&mut app, "settings");
+        for category in [
+            crate::settings_ui::Category::Appearance,
+            crate::settings_ui::Category::Privacy,
+        ] {
+            let mut dialog = crate::settings_ui::State::with_hosts(
+                crate::settings_hosts::State::with_paths(None, None),
+            );
+            dialog.category = category;
+            app.settings_dialog = Some(dialog);
+            look(&mut app, &format!("settings-{category:?}").to_lowercase());
+        }
     }
 }

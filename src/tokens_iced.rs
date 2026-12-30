@@ -58,6 +58,10 @@ pub const fn mix(a: Rgba, b: Rgba, t: f32) -> Color {
 /// The colour family of a chip, badge or tile: the neutral one, the accent, and the status and
 /// severity colours of the mockups (success green, info blue, yellow, orange, red, purple).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(
+    dead_code,
+    reason = "the shell chips of the dock points use every tone"
+)]
 pub enum Tone {
     Neutral,
     Accent,
@@ -128,6 +132,167 @@ mod tests {
         assert_eq!(tokens().mode, Mode::Light);
         colors::set_scheme(colors::Scheme::PatinaDark);
         assert_eq!(tokens().mode, Mode::Dark);
+    }
+
+    /// Files that may hold colour literals, and why. Everything else in `src/` takes its colours
+    /// from `theme` (built from the tokens) or this module.
+    const RAW_COLOURS_ALLOWED: &[(&str, &str)] = &[
+        ("colors.rs", "the terminal palettes of the colour schemes"),
+        (
+            "schemes.rs",
+            "the colour schemes: terminal palettes and the chrome of the other built-in schemes",
+        ),
+        (
+            "themefile.rs",
+            "parses the colours of the user's theme files",
+        ),
+        ("tokens_iced.rs", "the converter and its tests"),
+        (
+            "titlebar.rs",
+            "the four colours of the logo mark, a picture",
+        ),
+        (
+            "remote/devices/qr.rs",
+            "a QR code is black on white to scan well",
+        ),
+        ("shell/shots.rs", "the clear colour of an offscreen picture"),
+        ("stress/draw.rs", "the clear colour of an offscreen picture"),
+    ];
+
+    /// The ways to write an iced colour (or a hex number that is one) in source.
+    fn raw_colours(code: &str) -> Vec<String> {
+        const CALLS: [&str; 8] = [
+            "Color::from_rgb",
+            "Color::from_linear",
+            "Color::BLACK",
+            "Color::WHITE",
+            "color!(",
+            "Rgba::hex(",
+            "Color { r:",
+            "hex(0x",
+        ];
+        let mut found = Vec::new();
+        for line in code.lines() {
+            // A trailing comment may name a colour; a "//" inside a string only cuts the check short.
+            let line = line.split("//").next().unwrap_or(line).trim();
+            for call in CALLS {
+                if line.contains(call) {
+                    found.push(line.to_owned());
+                }
+            }
+            // 0xRRGGBB (six digits, nothing after): a colour as a number.
+            for (at, _) in line.match_indices("0x") {
+                let digits: String = line[at + 2..]
+                    .chars()
+                    .take_while(char::is_ascii_alphanumeric)
+                    .collect();
+                if digits.len() == 6 && digits.chars().all(|c| c.is_ascii_hexdigit()) {
+                    found.push(line.to_owned());
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn the_chrome_has_no_raw_colours() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut folders = vec![root.clone()];
+        let mut files = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).expect("the sources") {
+                let path = entry.expect("an entry").path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|ext| ext != "rs") {
+                    continue;
+                }
+                let name = path
+                    .strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if name.ends_with("tests.rs")
+                    || name.contains("/tests/")
+                    || RAW_COLOURS_ALLOWED.iter().any(|(file, _)| *file == name)
+                {
+                    continue;
+                }
+                files += 1;
+                let source = std::fs::read_to_string(&path).expect("a source");
+                let code = source
+                    .split("#[cfg(test)]\nmod tests")
+                    .next()
+                    .unwrap_or(&source);
+                let found = raw_colours(code);
+                assert!(
+                    found.is_empty(),
+                    "{name}: {found:?} (name a token in patina-tokens, or add the file to RAW_COLOURS_ALLOWED with a reason)"
+                );
+            }
+        }
+        assert!(files > 100);
+        for (file, reason) in RAW_COLOURS_ALLOWED {
+            assert!(root.join(file).is_file(), "{file}");
+            assert!(!reason.is_empty());
+        }
+        assert!(!raw_colours("let c = Color::from_rgb(0.1, 0.2, 0.3);").is_empty());
+        assert!(!raw_colours("const X: u32 = 0x1a2b3c;").is_empty());
+        assert!(raw_colours("let n = 0x10FFFFu32; // 0xabcdef\nlet m = 0x7f000001;").is_empty());
+    }
+
+    #[test]
+    fn every_pill_is_readable_in_light_and_dark() {
+        use crate::theme::{self, PillKind};
+        let kinds = [
+            PillKind::Neutral,
+            PillKind::Verdigris,
+            PillKind::Copper,
+            PillKind::Live,
+            PillKind::Info,
+            PillKind::Success,
+            PillKind::Yellow,
+            PillKind::Orange,
+            PillKind::Purple,
+        ];
+        for scheme in [colors::Scheme::PatinaDark, colors::Scheme::PatinaLight] {
+            colors::set_scheme(scheme);
+            let t = theme::tokens();
+            for kind in kinds {
+                let (fill, text) = theme::pill_colors(kind);
+                for ground in [t.pane, t.card] {
+                    let on_fill = theme::over(fill, ground);
+                    let ratio = |a: Color, b: Color| {
+                        let (la, lb) = (luminance(a), luminance(b));
+                        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+                    };
+                    // Neutral pills carry the weaker text (as the labels beside them do).
+                    let need = if kind == PillKind::Neutral { 3.0 } else { 4.5 };
+                    assert!(
+                        ratio(text, on_fill) >= need,
+                        "{scheme:?} {kind:?} text on fill"
+                    );
+                    assert!(
+                        ratio(text, ground) >= need,
+                        "{scheme:?} {kind:?} text on ground"
+                    );
+                }
+            }
+        }
+        colors::set_scheme(colors::Scheme::PatinaDark);
+    }
+
+    fn luminance(c: Color) -> f32 {
+        let lin = |v: f32| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
     }
 
     #[test]

@@ -47,7 +47,7 @@ pub fn tool_check(report: Option<&Report>) -> Element<'_, Message> {
     ]
     .spacing(dim::space_xl())
     .align_y(Alignment::Center)
-    .padding([dim::scaled(10.0), 0.0]);
+    .padding([dim::space_m(), 0.0]);
     let mut rows: Vec<Element<'_, Message>> = vec![intro.into()];
     if let Some(report) = report {
         rows.extend(report.rows.iter().map(|line| tool_row(report, line)));
@@ -59,7 +59,7 @@ pub fn tool_check(report: Option<&Report>) -> Element<'_, Message> {
 /// (a coding agent: only information).
 fn status(line: &Row) -> Element<'static, Message> {
     let (label, kind) = match (&line.path, line.tool.need) {
-        (Some(_), _) => (tr("Found"), PillKind::Verdigris),
+        (Some(_), _) => (tr("Found"), PillKind::Success),
         (None, Need::Required) => (tr("Missing"), PillKind::Live),
         (None, Need::Optional) => (tr("Missing"), PillKind::Copper),
         (None, Need::Info) => (tr("Not found"), PillKind::Neutral),

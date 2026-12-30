@@ -32,10 +32,6 @@ pub const PANE_LIGHT: u32 = patina_tokens::Tokens::light().color.pane.rgb();
 pub const COPPER_DARK: u32 = patina_tokens::Tokens::dark().color.orange.rgb();
 pub const COPPER_LIGHT: u32 = patina_tokens::Tokens::light().color.orange.rgb();
 
-const fn hex(v: u32) -> Color {
-    Color::from_rgb8((v >> 16) as u8, (v >> 8) as u8, v as u8)
-}
-
 /// All design colors of one scheme. Fields with an alpha are meant to be drawn
 /// over a surface; use [`over`] to resolve them (e.g. for contrast checks).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -816,40 +812,48 @@ pub enum PillKind {
     Copper,
     Live,
     Info,
-    /// The plugin colours of API 4 that have no token of their own (`hue_text`).
+    /// The status and severity colours of the design tokens (green, yellow, orange, purple).
+    Success,
     Yellow,
     Orange,
     Purple,
 }
 
-/// The text colour of a hue without a token (plugin colours of API 4): fixed values for dark and
-/// light schemes, each readable (4.5:1) on the surfaces of its kind.
+impl PillKind {
+    /// The tone of the design tokens that has no field of its own in [`Tokens`].
+    fn token_tone(self) -> Option<crate::tokens_iced::Tone> {
+        use crate::tokens_iced::Tone;
+        match self {
+            PillKind::Success => Some(Tone::Success),
+            PillKind::Yellow => Some(Tone::Yellow),
+            PillKind::Orange => Some(Tone::Orange),
+            PillKind::Purple => Some(Tone::Purple),
+            _ => None,
+        }
+    }
+}
+
+/// The text colour of a hue that has no field in [`Tokens`] (the status and severity colours
+/// of `patina-tokens`, light or dark as the scheme is), readable on the surfaces of its kind.
 pub fn hue_text(kind: PillKind) -> Color {
-    let light = colors::scheme().light();
-    match (kind, light) {
-        (PillKind::Yellow, false) => hex(0xe2c25e),
-        (PillKind::Yellow, true) => hex(0x665100),
-        (PillKind::Orange, false) => hex(0xf2a05c),
-        (PillKind::Orange, true) => hex(0x8a3c00),
-        (PillKind::Purple, false) => hex(0xc3a3ef),
-        (PillKind::Purple, true) => hex(0x5f339c),
-        _ => pill_colors(kind).1,
+    match kind.token_tone() {
+        Some(tone) => crate::tokens_iced::tone_now(tone).1,
+        None => pill_colors(kind).1,
     }
 }
 
 /// Background and text color of a pill.
 pub fn pill_colors(kind: PillKind) -> (Color, Color) {
+    if let Some(tone) = kind.token_tone() {
+        return crate::tokens_iced::tone_now(tone);
+    }
     let t = tokens();
     match kind {
         PillKind::Neutral => (t.fill_faint, t.text_tertiary),
         PillKind::Verdigris => (t.verdigris_soft_strong, t.verdigris_text),
         PillKind::Copper => (t.copper_soft, t.copper_text_strong),
         PillKind::Live => (t.live_soft, t.live_text),
-        PillKind::Info => (t.info_soft, t.info_text),
-        PillKind::Yellow | PillKind::Orange | PillKind::Purple => {
-            let text = hue_text(kind);
-            (Color { a: 0.16, ..text }, text)
-        }
+        _ => (t.info_soft, t.info_text),
     }
 }
 
@@ -1123,6 +1127,10 @@ mod tests {
     fn contrast(a: Color, b: Color) -> f32 {
         let (x, y) = (luminance(a), luminance(b));
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    const fn hex(v: u32) -> Color {
+        Color::from_rgb8((v >> 16) as u8, (v >> 8) as u8, v as u8)
     }
 
     const fn hexa(v: u32, alpha: f32) -> Color {
