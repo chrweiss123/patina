@@ -1,0 +1,46 @@
+# UniFi Security Gateway (USG, USG-Pro): EdgeOS underneath, read over the same wrapper as
+# VyOS. Newer UniFi gateways (UDM, UXG, UCG) run UniFi OS, a Debian; they are checked by the
+# Debian profile.
+id = "unifi-gateway"
+vendor = "UniFi Security Gateway"
+probe = "/opt/vyatta/bin/vyatta-op-cmd-wrapper show version"
+detect = '^HW model:\s+UniFi-Gateway'
+version = '^Version:\s+v(?P<version>[0-9][0-9.]*)'
+min_version = "4.4"
+max_version = "4"
+
+[[check]]
+key = "interfaces"
+label = "Interfaces"
+command = "/opt/vyatta/bin/vyatta-op-cmd-wrapper show interfaces"
+rule = "count"
+pattern = '^(?P<name>\S+)\s.*\su/D(\s|$)'
+expect = '^Codes: S - State, L - Link'
+
+[[check]]
+key = "interface-errors"
+label = "Interface errors"
+command = "cat /proc/net/dev"
+rule = "each"
+pattern = '^\s*(?P<name>[^:\s]+):\s*[0-9]+\s+[0-9]+\s+(?P<value>[0-9]+)(\s+[0-9]+){7}\s+(?P<value2>[0-9]+)'
+detail = "{name}: {value} errors"
+warn = 100
+bad = 10000
+
+[[check]]
+key = "uptime"
+label = "Last reboot"
+command = "cat /proc/uptime"
+rule = "value"
+pattern = '^(?P<value>[0-9]+(\.[0-9]+)?) [0-9.]+$'
+scale = 86400
+lower = true
+detail = "{value} days ago"
+warn = 1
+
+[[check]]
+key = "version"
+label = "Version"
+command = "/opt/vyatta/bin/vyatta-op-cmd-wrapper show version"
+rule = "info"
+pattern = '^Version:\s+(?P<value>v[0-9]\S*)'

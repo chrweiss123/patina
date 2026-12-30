@@ -389,6 +389,8 @@ pub enum Change {
     HostsKeepEnded(bool),
     // Shared ssh connections
     HostsShare(bool),
+    /// A `[checks]` setting (see `settings_checks.rs`).
+    Checks(crate::settings_checks::ChecksChange),
     /// The keep time of an unused shared connection, in seconds.
     HostsShareKeep(u32),
     /// The host patterns that never share.
@@ -516,6 +518,7 @@ impl Change {
             Change::HostsKeepEnded(value) => settings.hosts.keep_ended_connections = value,
             // Shared ssh connections
             Change::HostsShare(value) => settings.hosts.share_connections = value,
+            Change::Checks(change) => change.apply(&mut settings.checks),
             Change::HostsShareKeep(value) => settings.hosts.share_keep_seconds = value,
             Change::HostsShareExcept(value) => settings.hosts.share_except = value,
             Change::BroadcastGroupsDefault(value) => settings.broadcast.groups_default = value,

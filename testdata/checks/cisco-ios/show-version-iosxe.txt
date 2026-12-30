@@ -1,0 +1,22 @@
+Cisco IOS XE Software, Version 17.09.04a
+Cisco IOS Software [Cupertino], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.9.4a, RELEASE SOFTWARE (fc3)
+Technical Support: http://www.cisco.com/techsupport
+Copyright (c) 1986-2023 by Cisco Systems, Inc.
+Compiled Fri 20-Oct-23 10:44 by mcpre
+
+ROM: IOS-XE ROMMON
+BOOTLDR: System Bootstrap, Version 17.9.1r, RELEASE SOFTWARE (P)
+
+sw-access-1 uptime is 12 weeks, 3 days, 4 hours, 45 minutes
+Uptime for this control processor is 12 weeks, 3 days, 4 hours, 47 minutes
+System returned to ROM by Reload Command
+System image file is "flash:packages.conf"
+
+cisco C9300-48P (X86) processor with 1331521K/6147K bytes of memory.
+Processor board ID FOC0000X0XX
+48 Gigabit Ethernet interfaces
+Base Ethernet MAC Address          : 00:00:5e:00:53:20
+Model Number                       : C9300-48P
+System Serial Number               : FOC0000X0XX
+
+Configuration register is 0x102

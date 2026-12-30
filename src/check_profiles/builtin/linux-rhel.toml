@@ -1,0 +1,57 @@
+# Red Hat Enterprise Linux, Fedora, CentOS Stream, Rocky Linux, AlmaLinux: start-of-day checks.
+id = "linux-rhel"
+vendor = "Red Hat / Fedora"
+probe = "cat /etc/os-release"
+detect = '^ID(_LIKE)?="?[a-z ]*\b(rhel|fedora|centos)\b'
+version = '^VERSION_ID="?(?P<version>[0-9][0-9.]*)'
+
+[[check]]
+key = "failed-units"
+label = "Failed units"
+command = "systemctl --failed --no-legend --plain --no-pager"
+rule = "count"
+pattern = '^(?P<name>\S+\.(service|socket|mount|timer|path|target|device|scope|slice|swap|automount))\s'
+bad = 1
+
+[[check]]
+key = "load"
+label = "Load per CPU"
+command = "cat /proc/loadavg /proc/cpuinfo"
+rule = "value"
+# The 15-minute average, divided by the number of processors.
+pattern = '^[0-9.]+ [0-9.]+ (?P<value>[0-9.]+) [0-9]+/[0-9]+ [0-9]+$'
+per = '^processor\s*:'
+detail = "{value} per CPU"
+warn = 1.0
+bad = 2.0
+
+[[check]]
+key = "filesystems"
+label = "File systems"
+command = "df -P -l -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs"
+rule = "each"
+pattern = '^\S+\s+[0-9]+\s+[0-9]+\s+[0-9]+\s+(?P<value>[0-9]+)%\s+(?P<name>/.*)$'
+detail = "{name}: {value} %"
+warn = 85
+bad = 95
+
+[[check]]
+key = "last-reboot"
+label = "Last reboot"
+command = "cat /proc/uptime"
+rule = "value"
+pattern = '^(?P<value>[0-9]+(\.[0-9]+)?) [0-9.]+$'
+scale = 86400
+lower = true
+detail = "{value} days ago"
+warn = 1
+
+[[check]]
+key = "updates"
+label = "Pending updates"
+# -C: from dnf's cache only; nothing is refreshed. Exit code 100 means updates are there.
+command = "dnf -C -q check-update"
+rule = "count"
+pattern = '^(?P<name>[A-Za-z0-9][A-Za-z0-9_+.-]*)\.(noarch|x86_64|aarch64|i686|ppc64le|s390x)\s+\S+\s+\S+'
+exit = "0, 100"
+warn = 1

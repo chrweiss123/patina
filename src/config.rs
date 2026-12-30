@@ -134,6 +134,8 @@ pub struct Settings {
     pub sharing: crate::remote::share::settings::ShareSettings,
     /// Patina Secrets: when the vault locks itself (see `secrets/`).
     pub secrets: crate::secrets::SecretSettings,
+    /// Connection checks of host panes (see `checks.rs`).
+    pub checks: crate::checks::Settings,
 }
 
 /// Plugins: the master switch. Which plugins are installed, enabled and allowed what lives
@@ -1589,6 +1591,7 @@ fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
                         | "menu"
                         | "sharing"
                         | "secrets"
+                        | "checks"
                 );
                 if skipping {
                     reader.dropped += 1;
@@ -2207,6 +2210,7 @@ impl Reader<'_> {
                 );
                 true
             }
+            ("checks", _) => self.checks_pair(key, &name, value),
             ("recording", "folder") => {
                 self.out.recording.folder = self.text(&name, &value, &base.recording.folder);
                 true
@@ -2380,6 +2384,66 @@ impl Reader<'_> {
                         "{name} = false is ignored: relay connections are always post-quantum"
                     );
                 }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// A key of `[checks]`; false if it is not known.
+    fn checks_pair(&mut self, key: &str, name: &str, value: Value) -> bool {
+        use crate::checks::{key_ok, INTERVAL_MINUTES, MAX_OFF, MAX_SCOPE_CHARS};
+        let all = self.base;
+        let base = &all.checks;
+        match key {
+            "hosts" | "lists" => {
+                let fallback = if key == "hosts" {
+                    base.hosts.clone()
+                } else {
+                    base.lists.clone()
+                };
+                let text = match &value {
+                    Value::Str(text)
+                        if text.chars().count() <= MAX_SCOPE_CHARS
+                            && !text.chars().any(crate::cleantext::is_hidden) =>
+                    {
+                        text.trim().to_owned()
+                    }
+                    _ => {
+                        self.invalid(name);
+                        fallback
+                    }
+                };
+                if key == "hosts" {
+                    self.out.checks.hosts = text;
+                } else {
+                    self.out.checks.lists = text;
+                }
+            }
+            "interval_minutes" => {
+                let (_, min, max) = INTERVAL_MINUTES;
+                let fallback = base.interval_minutes;
+                self.out.checks.interval_minutes = self.int_in(name, &value, (min, max), fallback);
+            }
+            "off" => {
+                let fallback = base.off.clone();
+                self.out.checks.off = match value {
+                    Value::Array(items) if items.iter().all(|item| key_ok(item.trim())) => {
+                        let mut off: Vec<String> = Vec::new();
+                        for item in items {
+                            let item = item.trim().to_owned();
+                            if !off.contains(&item) {
+                                off.push(item);
+                            }
+                        }
+                        self.cut_list(name, &mut off, MAX_OFF);
+                        off
+                    }
+                    _ => {
+                        self.invalid(name);
+                        fallback
+                    }
+                };
             }
             _ => return false,
         }
@@ -3328,6 +3392,12 @@ pub fn serialize(settings: &Settings) -> String {
         secrets.script_access.id()
     ));
     out.push_str(&format!("kdbx_files = {}\n\n", array(&secrets.kdbx_files)));
+    let checks = &settings.checks;
+    out.push_str("[checks]\n");
+    out.push_str(&format!("hosts = {}\n", quote(&checks.hosts)));
+    out.push_str(&format!("lists = {}\n", quote(&checks.lists)));
+    out.push_str(&format!("interval_minutes = {}\n", checks.interval_minutes));
+    out.push_str(&format!("off = {}\n\n", array(&checks.off)));
 
     let hidden: Vec<String> = settings
         .menu

@@ -21,6 +21,8 @@ mod de_blocks;
 mod de_broadcast;
 mod de_broadcast_menu;
 mod de_case;
+mod de_check_profiles;
+mod de_checks;
 mod de_clicklinks;
 mod de_clipboard;
 mod de_cockpit;
@@ -129,7 +131,8 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 118] = [
+const TABLES: [&[(&str, &str)]; 120] = [
+const TABLES: [&[(&str, &str)]; 120] = [
     de_layout::ENTRIES,
     de_forms::ENTRIES,
     de_store::ENTRIES,
@@ -248,6 +251,8 @@ const TABLES: [&[(&str, &str)]; 118] = [
     de_secret_access::ENTRIES,
     de_secret_providers::ENTRIES,
     de_secret_sources::ENTRIES,
+    de_checks::ENTRIES,
+    de_check_profiles::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

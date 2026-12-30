@@ -1,0 +1,2 @@
+Cisco IOS Software, C3750 Software (C3750-IPBASEK9-M), Version 12.1(22)EA14, RELEASE SOFTWARE (fc1)
+sw-legacy-1 uptime is 9 years, 2 weeks, 1 day, 3 hours, 1 minute

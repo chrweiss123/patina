@@ -537,6 +537,15 @@ pub const ENTRIES: &[Entry] = &[
     row(Hosts, Some("Shared ssh connections"), "Not for these hosts")
         .key("hosts.share_except")
         .locked_by(Locked::ConnectionSharing),
+    part(Hosts, "Connection checks").keywords(&["health", "monitoring", "updates", "load", "disk"]),
+    row(Hosts, Some("Connection checks"), "Check these hosts").key("checks.hosts"),
+    row(
+        Hosts,
+        Some("Connection checks"),
+        "Check these host lists and groups",
+    )
+    .key("checks.lists"),
+    row(Hosts, Some("Connection checks"), "Check every").key("checks.interval_minutes"),
     part(Hosts, "Live hosts").keywords(&["production", "prod"]),
     row(Hosts, Some("Live hosts"), "Live host pattern").key("broadcast.live_pattern"),
     row(Hosts, Some("Live hosts"), "Try a host name"),

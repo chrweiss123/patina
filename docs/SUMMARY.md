@@ -34,6 +34,8 @@
 - [Relay management](relay-management.md)
 - [Sharing over a relay](relay-sharing.md)
 - [Shared ssh connections](ssh-sharing.md)
+- [Connection checks](connection-checks.md)
+- [Check profiles](check-profiles.md)
 - [Password filler](password-filler.md)
 - [Secrets](secrets.md)
 - [tmux](tmux.md)
