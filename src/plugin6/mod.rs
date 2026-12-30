@@ -35,7 +35,8 @@ pub mod component;
 pub mod install;
 #[cfg(not(fuzzing))]
 pub mod registration;
-//STUBS
+#[cfg(not(fuzzing))]
+pub mod tool;
 
 /// The name of the package file's manifest.
 pub const MANIFEST: &str = "plugin.toml";

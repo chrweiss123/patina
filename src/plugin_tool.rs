@@ -27,7 +27,10 @@ pub const USAGE: &str = "Usage: patina --plugin-tool pack <plugin-dir> <module.w
   pack    pack manifest.toml of <plugin-dir> and the module into a plugin file (signed with --key)\n\
   sign    sign a plugin file (replaces its signature)\n\
   index   write index.json for <repo-dir>/files/*.patina-plugin, sign it, copy the public key\n\
-  verify  check a repository folder offline: signature, list and every plugin file\n";
+  verify  check a repository folder offline: signature, list and every plugin file\n\
+\n\
+These commands are for plugins of API 1 to 5 (manifest.toml). For API 6 (plugin.toml) see\n\
+`patina --plugin-tool help6`.\n";
 
 /// A public key file is at most this large.
 const MAX_KEY_FILE: u64 = 4096;
@@ -211,6 +214,10 @@ fn parse_args(args: Vec<OsString>) -> Result<Task, String> {
 
 /// `patina --plugin-tool <args>`: the exit code (0 ok, 1 a problem, 2 wrong arguments).
 pub fn run(args: Vec<OsString>) -> i32 {
+    // The invocations for plugin API 6 (a plugin.toml, a secret key of API 6, ...).
+    if let Some(code) = crate::plugin6::tool::run(&args) {
+        return code;
+    }
     let task = match parse_args(args) {
         Ok(task) => task,
         Err(error) => {
@@ -274,7 +281,7 @@ fn read_error(path: &Path, error: &dyn std::fmt::Display) -> String {
 }
 
 /// A regular file of at most `max` bytes.
-fn read(path: &Path, max: u64) -> Result<Vec<u8>, String> {
+pub(crate) fn read(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     let bytes =
         crate::config::read_capped_to(path, max).map_err(|error| read_error(path, &error))?;
     if bytes.len() as u64 > max {
@@ -283,14 +290,14 @@ fn read(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn read_text(path: &Path, max: u64) -> Result<String, String> {
+pub(crate) fn read_text(path: &Path, max: u64) -> Result<String, String> {
     String::from_utf8(read(path, max)?)
         .map_err(|_| read_error(path, &tr("the file is not valid UTF-8")))
 }
 
 /// Replaces `path` with `bytes`: a new file (mode 600) next to it, renamed over it; a link at
 /// `path` is replaced, never followed.
-fn write_out(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_out(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let name = path
         .file_name()
         .map_or_else(|| "out".into(), |name| name.to_string_lossy().into_owned());
