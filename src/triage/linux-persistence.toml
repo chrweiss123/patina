@@ -1,0 +1,15 @@
+# Built-in triage set (read-only). See docs/soc-timeline-triage.md.
+name = "Linux persistence check"
+description = "Places where something can start by itself: cron, timers, enabled units, login keys."
+timeout = 60
+commands = [
+  "crontab -l",
+  "ls -la /etc/cron.d /etc/cron.daily /etc/cron.hourly",
+  "cat /etc/crontab",
+  "systemctl list-timers --all --no-pager",
+  "systemctl list-unit-files --state=enabled --no-pager",
+  "ls -la /etc/systemd/system",
+  "ls -la /etc/profile.d",
+  "ls -la ~/.ssh",
+  "cat ~/.ssh/authorized_keys",
+]

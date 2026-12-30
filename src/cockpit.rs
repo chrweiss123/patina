@@ -254,7 +254,7 @@ fn not_checkable(host: &Host) -> Option<String> {
                 tr("mosh hosts are not checked: mosh talks UDP after its ssh login.").to_owned(),
             )
         }
-        Connect::Ssh | Connect::Telnet(_) => {}
+        Connect::Ssh | Connect::SshPort(_) | Connect::Telnet(_) => {}
     }
     (!hosts::validate_host(&host.name)).then(|| tr("Not a valid host name.").to_owned())
 }
@@ -273,9 +273,13 @@ pub fn target(host: &Host, ssh: Option<&Path>) -> Result<Target, String> {
             proxied: false,
         });
     }
+    let port = match host.connect {
+        Connect::SshPort(port) => Some(port),
+        _ => None,
+    };
     let plain = Target {
         host: host.name.clone(),
-        port: 22,
+        port: port.unwrap_or(22),
         proxied: false,
     };
     let Some(ssh) = ssh else {
@@ -284,6 +288,9 @@ pub fn target(host: &Host, ssh: Option<&Path>) -> Result<Target, String> {
     // Validated above and after `--`: no option, and no shell in between.
     let mut command = Command::new(ssh);
     command.arg("-G");
+    if let Some(port) = port {
+        command.args(["-p", &port.to_string()]);
+    }
     if let Some(user) = host
         .user
         .as_deref()
@@ -524,6 +531,9 @@ mod tests {
                 proxied: false
             }
         );
+        let mut ported = host("web1", None);
+        ported.connect = Connect::SshPort(2222);
+        assert_eq!(target(&ported, None).unwrap().port, 2222);
         let mut tsh = host("node1", None);
         tsh.connect = Connect::Tsh;
         assert!(target(&tsh, None).is_err());

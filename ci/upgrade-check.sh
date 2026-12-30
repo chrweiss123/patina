@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The user's side of the CI job "Upgrade from <old>" (run as root in a container, from the
-# checkout). FILES names the folder in testdata/upgrade/ with what the old Patina wrote.
+# checkout). FILES names the folder in testdata/upgrade/ with what the old Patina wrote
+# (config, data and, where it has one, state).
 #   before <old version>  puts the files of testdata/upgrade/$FILES/ into a new home folder
 #                         and checks that the installed Patina is <old>
 #   after <new version>   checks that the installed Patina is <new>, that it reads those files
@@ -27,6 +28,10 @@ case "$step" in
         mkdir -p "$home/.config" "$home/.local/share"
         cp -r "$files/config" "$home/.config/patina"
         cp -r "$files/data" "$home/.local/share/patina"
+        if [ -d "$files/state" ]; then
+            mkdir -p "$home/.local/state"
+            cp -r "$files/state" "$home/.local/state/patina"
+        fi
         chmod -R go-rwx "$home"
         test "$(patina --version)" = "patina $version"
         sums > upgrade-sums

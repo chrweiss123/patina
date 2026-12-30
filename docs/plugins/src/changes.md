@@ -1,6 +1,6 @@
 # API versions and changes
 
-The plugin API has a version (`api` in the manifest and in every request): 1, 2, 3, 4 or 5. Patina
+The plugin API has a version (`api` in the manifest and in every request): 1 to 6. Patina
 only raises it for changes a plugin could not ignore; additions that old plugins can safely ignore come
 without a new version. Patina runs plugins of every API version it knows.
 
@@ -12,7 +12,26 @@ without a new version. Patina runs plugins of every API version it knows.
 | 0.12.0 | 2 | 0.4 | settings fields (`[[setting]]`, `settings` in requests), secret settings fields (`"secret": "<key>"`), plugin repositories, `patina --plugin-tool` |
 | 2.0.0 | 3 | 0.6 | timers and the clock, a key-value store, larger network answers with gzip, notices, the header element, desktop notifications (`notify`), host extras, sidebars and forms (`panel`), save and open dialogs; for API 2 too: `pane.git`, the Git repository of the focused pane (`git` in `command`, `status` and `refresh` requests) |
 | 2.2.0 | 4 | 0.7 | context menu entries, host cards, pane badges, header bar entries (`status.bar`) and shortcuts; sidebar and form building blocks (tiles, coloured and dimmed buttons, cell styles, unfolding rows, multiple choice, segments, inline fields), settings sections and units, `open_settings`, `copy` (`clipboard`), host targets, publishing from sidebars and commands |
+| 2.6.0 | 6 | 0.9 | IOC lookups: the right `ioc.enrich` and the `enrich` call, for the values the user ticks in the IOC card |
 | 2.3.1 | 5 | 0.8 | the free layout of sidebars: rows, columns, grids, texts in spans, badges, chips, tiles, buttons, inputs and keyed, virtualised lists (`layout`), updates of only what changed (`update`), the events `remove`, `change`, `toggle` and `click` in list items |
+
+## Patina 2.6.0: API 6
+
+A plugin asks for it with `api = 6`. Plugins of API 1 to 5 run unchanged: an older manifest
+that asks for `ioc.enrich` is refused (unknown right), and nothing else changes for it. A
+repository entry of an API 6 plugin gets `min_patina` 2.6.0. Moving an API 5 plugin over needs
+nothing but `api = 6`.
+
+- **IOC lookups:** the right `ioc.enrich` (low-risk: off). In Patina's IOC card the user ticks
+  indicators of compromise and clicks "Look up with …"; only then, and only those values (at
+  most 50), go to the plugin in an `enrich` call. The plugin answers with a verdict, a short
+  text and a link per value. It may fetch from its approved servers first (`fetched` with
+  `"for":"enrich"`). [IOC lookups](extensions.md#api-6-ioc-lookups)
+- `ioc.enrich` counts as reading for **powerful** plugins, like `menu.selection`: with
+  `network` (which a lookup usually needs) the plugin is marked powerful.
+- **SDK 0.9:** `API` = 6; the module `enrich` (`Ioc`, `Verdict`, `Enrichment`),
+  `Request::iocs`, `Call::Enrich(&[Ioc])`, `Response::enrich`, `MAX_ENRICH_VALUES`,
+  `MAX_ENRICH_TEXT`.
 
 ## Patina 2.3.1: API 5
 

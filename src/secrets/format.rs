@@ -85,6 +85,9 @@ pub enum OpenError {
     Format,
     /// Larger than [`MAX_FILE`].
     TooLarge,
+    /// The header asks the key derivation for more memory, passes or lanes than Patina ever
+    /// writes ([`super::kdf::CEILING`]): a damaged or hostile file, refused before any work.
+    Params,
     /// Wrong password, wrong security key, or the file was changed: never told apart.
     Unlock,
 }
@@ -151,7 +154,32 @@ pub fn parse<'a>(file: &'a [u8], policy: &Policy) -> Result<Parsed<'a>, OpenErro
             OpenError::Format
         });
     }
-    parse_after_magic(file, policy).ok_or(OpenError::Unlock)
+    parse_after_magic(file, policy).ok_or_else(|| {
+        if asks_too_much(file) {
+            OpenError::Params
+        } else {
+            OpenError::Unlock
+        }
+    })
+}
+
+/// Whether the key derivation parameters in the header of `file` (after the magic line) are
+/// above the ceiling. Looked at only for a file that does not parse, to tell it from a wrong
+/// password.
+fn asks_too_much(file: &[u8]) -> bool {
+    let mut r = Reader {
+        bytes: file,
+        at: MAGIC.len(),
+    };
+    let params = (|| {
+        (r.u8()? == KDF_ARGON2ID).then_some(())?;
+        Some(KdfParams {
+            m_kib: r.u32()?,
+            t: r.u32()?,
+            p: r.u32()?,
+        })
+    })();
+    params.is_some_and(|params| !super::kdf::within_ceiling(params))
 }
 
 fn parse_after_magic<'a>(file: &'a [u8], policy: &Policy) -> Option<Parsed<'a>> {
@@ -635,6 +663,9 @@ mod tests {
                     let err = result.err().unwrap_or_else(|| panic!("byte {at} opened"));
                     if at < MAGIC.len() {
                         assert!(matches!(err, OpenError::Format | OpenError::Unlock), "{at}");
+                    } else if (MAGIC.len() + 1..MAGIC.len() + 13).contains(&at) {
+                        // A bit in the key derivation's numbers may lift them over the ceiling.
+                        assert!(matches!(err, OpenError::Unlock | OpenError::Params), "{at}");
                     } else {
                         assert_eq!(err, OpenError::Unlock, "byte {at} of {header_len}");
                     }
@@ -686,15 +717,55 @@ mod tests {
         )
         .unwrap();
         assert_eq!(parse(&file, &TEST_POLICY).err(), Some(OpenError::Unlock));
-        let mut huge = header(false);
-        huge.kdf.m_kib = u32::MAX;
+        // Above the ceiling (memory, passes or lanes, alone or together): said so, not "wrong
+        // password", and before any key work.
+        let ceiling = super::super::kdf::CEILING;
+        for (m_kib, t, p) in [
+            (u32::MAX, 3, 4),
+            (ceiling.m_kib + 1, 3, 4),
+            (ceiling.m_kib * 2, ceiling.t, ceiling.p),
+            (TEST_POLICY.target.m_kib, ceiling.t + 1, 4),
+            (TEST_POLICY.target.m_kib, 3, ceiling.p + 1),
+            (u32::MAX, u32::MAX, u32::MAX),
+        ] {
+            let mut huge = header(false);
+            huge.kdf = KdfParams { m_kib, t, p };
+            let file = seal(
+                &key(1),
+                &huge,
+                [9; NONCE_LEN],
+                encode_entries(&sample()).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                parse(&file, &TEST_POLICY).err(),
+                Some(OpenError::Params),
+                "{m_kib} {t} {p}"
+            );
+            // Cut off after the parameters: still the limit that is told.
+            assert_eq!(
+                parse(&file[..MAGIC.len() + 13], &TEST_POLICY).err(),
+                Some(OpenError::Params)
+            );
+        }
+        // At the ceiling is allowed (the work then is the key derivation's, with a right key).
+        let mut top = header(false);
+        top.kdf = super::super::kdf::CEILING;
         let file = seal(
             &key(1),
-            &huge,
+            &top,
             [9; NONCE_LEN],
             encode_entries(&sample()).unwrap(),
         )
         .unwrap();
-        assert_eq!(parse(&file, &TEST_POLICY).err(), Some(OpenError::Unlock));
+        assert_eq!(parse(&file, &TEST_POLICY).unwrap().header.kdf, top.kdf);
+        // Another kind of key derivation, or too little, is no limit that was exceeded.
+        let mut other = file.clone();
+        other[MAGIC.len()] = 2;
+        assert_eq!(parse(&other, &TEST_POLICY).err(), Some(OpenError::Unlock));
+        assert_eq!(
+            parse(&file[..MAGIC.len() + 5], &TEST_POLICY).err(),
+            Some(OpenError::Unlock)
+        );
     }
 }

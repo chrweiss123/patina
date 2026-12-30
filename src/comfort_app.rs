@@ -360,7 +360,7 @@ impl App {
 
     /// The scrollback of pane `id` as text, or `None` (with a notice) while a full-screen
     /// program has its screen.
-    fn scrollback_of(&mut self, id: PaneId) -> Option<(String, bool)> {
+    pub(crate) fn scrollback_of(&mut self, id: PaneId) -> Option<(String, bool)> {
         let pane = self.pane_by_id(id)?;
         if in_full_screen(pane) {
             self.add_notice(

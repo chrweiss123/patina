@@ -1,0 +1,43 @@
+# Cisco IOS and IOS XE (Catalyst, ISR, ASR 1000).
+id = "cisco-ios"
+vendor = "Cisco IOS / IOS XE"
+probe = "show version"
+detect = '^Cisco IOS( XE)? Software'
+version = '^Cisco IOS Software.*?, Version (?P<version>[0-9][^,\s]*)'
+min_version = "12.2"
+max_version = "17"
+
+[[check]]
+key = "interfaces"
+label = "Interfaces"
+command = "show ip interface brief"
+rule = "count"
+# Status up or down (not administratively down) and the line protocol down.
+pattern = '^(?P<name>\S+)\s+\S+\s+(YES|NO)\s+\S+\s+(up|down)\s+down\s*$'
+expect = '^Interface\s+IP-Address\s+OK\?'
+
+[[check]]
+key = "interface-errors"
+label = "Interface errors"
+command = "show interfaces"
+rule = "each"
+block = '^(?P<name>\S+) is (up|down|administratively down),'
+pattern = '(?P<value>[0-9]+) (input|output) errors'
+detail = "{name}: {value} errors"
+warn = 100
+bad = 10000
+
+[[check]]
+key = "uptime"
+label = "Uptime"
+command = "show version"
+rule = "info"
+pattern = '^\S+ uptime is (?P<value>.+)$'
+warn_match = '^([0-9]+ (hours?|minutes?),?\s*)+$'
+
+[[check]]
+key = "version"
+label = "Version"
+command = "show version"
+rule = "info"
+pattern = '^Cisco IOS Software.*?, Version (?P<value>[0-9][^,\s]*)'

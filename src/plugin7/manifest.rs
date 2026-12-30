@@ -1,0 +1,1179 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! `plugin.toml` of plugin API 7, read strictly.
+//!
+//! One TOML file, parsed by the `toml` crate into structs that refuse unknown keys. Every text is
+//! one line without control, bidi or invisible characters (a manifest cannot dress itself up in
+//! the UI), every list has a limit, and every error names the place and what to change. Nothing
+//! half-understood is installed: the first problem refuses the whole file.
+//!
+//! ```toml
+//! id = "alarm-list"                  # [a-z0-9-], at most 40 characters; the folder name
+//! name = "Alarm list"
+//! version = "1.2.0"                  # X.Y.Z
+//! api = 7
+//! authors = ["Jane Doe <jane@example.org>"]
+//! license = "MIT OR Apache-2.0"
+//! description = "Shows the open alarms of a monitoring server."
+//! component = "plugin.wasm"          # or: script = "main.lua" (and modules = ["util.lua"])
+//! icon = "icon.png"                  # optional
+//!
+//! [[rights]]                         # what the plugin asks for, each with a reason
+//! id = "net.fetch"
+//! why = "Reads the alarm list from the monitoring server."
+//!
+//! [net]                              # targets of net.fetch: name = "host" or "host:port", https only
+//! monitoring = "monitor.example.org"
+//!
+//! [docks]                            # what init registers; checked by `registration::check`
+//! sidebar = ["alarms"]
+//! command = ["refresh"]
+//!
+//! [[settings]]                       # one page of the settings window
+//! id = "general"
+//! title = "settings-general"         # ids of messages of l10n/en.ftl
+//! [[settings.items]]
+//! key = "interval"
+//! title = "setting-interval"
+//! kind = "integer"
+//! min = 10
+//! max = 3600
+//! default = 60
+//!
+//! [l10n]
+//! files = ["l10n/en.ftl", "l10n/de.ftl"]
+//! ```
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use serde::Deserialize;
+
+use crate::cleantext::is_hidden;
+use crate::plugin::net::{self, HostEntry};
+
+/// The API this module reads and writes: the one constant of the plugin interface
+/// (`patina_ids::PLUGIN_API`).
+pub const API: u32 = patina_ids::PLUGIN_API;
+pub const MAX_MANIFEST: usize = 64 << 10;
+pub const MAX_ID: usize = 40;
+pub const MAX_NAME: usize = 60;
+pub const MAX_DESCRIPTION: usize = 200;
+pub const MAX_AUTHOR: usize = 80;
+pub const MAX_AUTHORS: usize = 8;
+pub const MAX_LICENSE: usize = 80;
+pub const MAX_WHY: usize = 160;
+pub const MAX_RIGHTS: usize = 48;
+pub const MAX_DOCK_IDS: usize = 64;
+pub const MAX_DOCK_ID: usize = 64;
+pub const MAX_TARGETS: usize = net::MAX_HOSTS;
+pub const MAX_TARGET_NAME: usize = 32;
+pub const MAX_L10N: usize = 16;
+pub const MAX_MODULES: usize = 16;
+pub const MAX_SECTIONS: usize = 8;
+pub const MAX_ITEMS: usize = 32;
+pub const MAX_CHOICES: usize = 32;
+pub const MAX_MSG_ID: usize = 64;
+pub const MAX_TEXT_DEFAULT: usize = 1024;
+/// A key of a setting, as everywhere (`[a-z0-9._-]`).
+pub const MAX_KEY: usize = 64;
+
+/// A problem in plugin.toml: where, and what to change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManifestError {
+    /// `line 3, column 7`, `rights[2].id`, ... (empty: the file as a whole).
+    pub at: String,
+    pub message: String,
+}
+
+impl fmt::Display for ManifestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.at.is_empty() {
+            write!(f, "plugin.toml: {}", self.message)
+        } else {
+            write!(f, "plugin.toml, {}: {}", self.at, self.message)
+        }
+    }
+}
+
+impl std::error::Error for ManifestError {}
+
+fn fail<T>(at: impl Into<String>, message: impl Into<String>) -> Result<T, ManifestError> {
+    Err(ManifestError {
+        at: at.into(),
+        message: message.into(),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// The result
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Manifest {
+    pub id: String,
+    pub name: String,
+    /// Plain `X.Y.Z`.
+    pub version: String,
+    pub authors: Vec<String>,
+    pub license: String,
+    pub description: String,
+    pub entry: Entry,
+    /// More Lua files the script may `require` (flat names), only with `script`.
+    pub modules: Vec<String>,
+    pub icon: Option<String>,
+    /// In the order of the file, each right once.
+    pub rights: Vec<RightAsk>,
+    pub docks: Docks,
+    /// The targets of `net.fetch`, by name.
+    pub net: Vec<NetTarget>,
+    pub settings: Vec<SettingsSection>,
+    /// `l10n/<lang>.ftl`, sorted.
+    pub l10n: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Entry {
+    /// A WebAssembly component (file name).
+    Component(String),
+    /// A Lua script (file name).
+    Script(String),
+}
+
+impl Entry {
+    pub fn file(&self) -> &str {
+        match self {
+            Entry::Component(f) | Entry::Script(f) => f,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RightAsk {
+    pub id: String,
+    pub why: String,
+}
+
+/// The dock points the plugin registers in `init`, by their ids without the plugin's prefix.
+/// The settings sections are in [`Manifest::settings`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Docks {
+    pub sidebar: Vec<String>,
+    pub pane: Vec<String>,
+    pub pane_header: Vec<String>,
+    pub pane_footer: Vec<String>,
+    pub mark: Vec<String>,
+    pub hover: Vec<String>,
+    pub menu: Vec<String>,
+    pub command: Vec<String>,
+    pub topbar: Vec<String>,
+    pub statusbar: Vec<String>,
+}
+
+impl Docks {
+    /// The right each non-empty list needs, with the list.
+    pub fn used(&self) -> Vec<(&'static str, &[String])> {
+        [
+            ("dock.sidebar", &self.sidebar),
+            ("dock.pane", &self.pane),
+            ("dock.pane.header", &self.pane_header),
+            ("dock.pane.footer", &self.pane_footer),
+            ("dock.mark", &self.mark),
+            ("dock.hover", &self.hover),
+            ("dock.menu", &self.menu),
+            ("dock.command", &self.command),
+            ("dock.topbar", &self.topbar),
+            ("dock.statusbar", &self.statusbar),
+        ]
+        .into_iter()
+        .filter(|(_, ids)| !ids.is_empty())
+        .map(|(right, ids)| (right, ids.as_slice()))
+        .collect()
+    }
+}
+
+/// A target of `net.fetch`: https to this host and port only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NetTarget {
+    pub name: String,
+    pub host: HostEntry,
+}
+
+impl NetTarget {
+    /// `name=host[:port]`: how a consent record writes it.
+    pub fn id(&self) -> String {
+        format!("{}={}", self.name, self.host.id())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SettingsSection {
+    pub id: String,
+    /// The id of a message of l10n/en.ftl.
+    pub title: String,
+    pub items: Vec<SettingItem>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SettingItem {
+    pub key: String,
+    pub title: String,
+    pub help: Option<String>,
+    pub kind: SettingKind,
+    pub default: SettingValue,
+    /// A `when` expression (empty: always).
+    pub applies: String,
+    pub restart: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SettingKind {
+    Flag,
+    Integer {
+        min: i64,
+        max: i64,
+        step: i64,
+    },
+    Number {
+        min: f64,
+        max: f64,
+        step: f64,
+    },
+    Text {
+        secret: bool,
+        multiline: bool,
+    },
+    /// `(value, label)`: the label is a message id.
+    Choice(Vec<(String, String)>),
+    /// The name of a colour token.
+    Color,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SettingValue {
+    Flag(bool),
+    Integer(i64),
+    Number(f64),
+    Text(String),
+}
+
+impl Manifest {
+    pub fn asks(&self, right: &str) -> bool {
+        self.rights.iter().any(|r| r.id == right)
+    }
+
+    /// Every file of the package besides plugin.toml and the hash list and signature, sorted.
+    pub fn files(&self) -> Vec<String> {
+        let mut files: BTreeSet<String> = BTreeSet::new();
+        files.insert(self.entry.file().to_owned());
+        files.extend(self.modules.iter().cloned());
+        files.extend(self.icon.iter().cloned());
+        files.extend(self.l10n.iter().cloned());
+        files.into_iter().collect()
+    }
+
+    /// The facts of the manifest, one per line (golden files, `patina --plugin-tool verify`).
+    pub fn summary(&self) -> String {
+        let mut out = format!(
+            "{} {} (api {API})\nname: {}\nauthors: {}\nlicense: {}\n",
+            self.id,
+            self.version,
+            self.name,
+            self.authors.join("; "),
+            self.license
+        );
+        match &self.entry {
+            Entry::Component(f) => out += &format!("component: {f}\n"),
+            Entry::Script(f) => out += &format!("script: {f}\n"),
+        }
+        if !self.modules.is_empty() {
+            out += &format!("modules: {}\n", self.modules.join(", "));
+        }
+        if let Some(icon) = &self.icon {
+            out += &format!("icon: {icon}\n");
+        }
+        for r in &self.rights {
+            out += &format!("right: {}\n", r.id);
+        }
+        for (right, ids) in self.docks.used() {
+            out += &format!("{right}: {}\n", ids.join(", "));
+        }
+        for t in &self.net {
+            out += &format!("net: {}\n", t.id());
+        }
+        for s in &self.settings {
+            let keys: Vec<&str> = s.items.iter().map(|i| i.key.as_str()).collect();
+            out += &format!("settings {}: {}\n", s.id, keys.join(", "));
+        }
+        if !self.l10n.is_empty() {
+            out += &format!("l10n: {}\n", self.l10n.join(", "));
+        }
+        out
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The rights a plugin may ask for
+// ---------------------------------------------------------------------------
+
+/// The rights of plugin API 7 (docs/plugins-7-wit.md); `events.<kind>` is any kind.
+pub const RIGHTS: &[&str] = &[
+    "log",
+    "net.fetch",
+    "store",
+    "secrets.use",
+    "secrets.list",
+    "pane.read",
+    "pane.selection",
+    "pane.cwd",
+    "pane.send",
+    "commands.run",
+    "events.publish",
+    "ui.toast",
+    "clipboard.write",
+    "settings",
+    "timer",
+    "dock.sidebar",
+    "dock.pane",
+    "dock.pane.header",
+    "dock.pane.footer",
+    "dock.mark",
+    "dock.hover",
+    "dock.menu",
+    "dock.command",
+    "dock.topbar",
+    "dock.statusbar",
+    "dock.settings",
+    "dock.refresh",
+];
+
+/// Whether `id` is a right a plugin may ask for.
+pub fn right_known(id: &str) -> bool {
+    if RIGHTS.contains(&id) {
+        return true;
+    }
+    id.strip_prefix("events.").is_some_and(|kind| {
+        !kind.is_empty()
+            && kind.len() <= 40
+            && kind
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    })
+}
+
+/// The known right closest to `id`, if it is close enough to be a typo.
+fn closest_right(id: &str) -> Option<&'static str> {
+    RIGHTS
+        .iter()
+        .map(|known| (edit_distance(id, known), *known))
+        .filter(|(d, known)| *d <= 2.max(known.len() / 5))
+        .min()
+        .map(|(_, known)| known)
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cur = row[j + 1];
+            row[j + 1] = (prev + usize::from(ca != cb)).min(row[j] + 1).min(cur + 1);
+            prev = cur;
+        }
+    }
+    row[b.len()]
+}
+
+// ---------------------------------------------------------------------------
+// Raw (serde) shapes
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct Head {
+    api: Option<toml::Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Raw {
+    id: String,
+    name: String,
+    version: String,
+    #[allow(dead_code, reason = "checked in the first pass")]
+    api: u32,
+    authors: Vec<String>,
+    license: String,
+    description: String,
+    component: Option<String>,
+    script: Option<String>,
+    #[serde(default)]
+    modules: Vec<String>,
+    icon: Option<String>,
+    #[serde(default)]
+    rights: Vec<RawRight>,
+    #[serde(default)]
+    docks: RawDocks,
+    #[serde(default)]
+    net: BTreeMap<String, String>,
+    #[serde(default)]
+    settings: Vec<RawSection>,
+    l10n: Option<RawL10n>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRight {
+    id: String,
+    why: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawDocks {
+    #[serde(default)]
+    sidebar: Vec<String>,
+    #[serde(default)]
+    pane: Vec<String>,
+    #[serde(default)]
+    pane_header: Vec<String>,
+    #[serde(default)]
+    pane_footer: Vec<String>,
+    #[serde(default)]
+    mark: Vec<String>,
+    #[serde(default)]
+    hover: Vec<String>,
+    #[serde(default)]
+    menu: Vec<String>,
+    #[serde(default)]
+    command: Vec<String>,
+    #[serde(default)]
+    topbar: Vec<String>,
+    #[serde(default)]
+    statusbar: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawL10n {
+    files: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSection {
+    id: String,
+    title: String,
+    #[serde(default)]
+    items: Vec<RawItem>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawItem {
+    key: String,
+    title: String,
+    help: Option<String>,
+    kind: String,
+    min: Option<toml::Value>,
+    max: Option<toml::Value>,
+    step: Option<toml::Value>,
+    secret: Option<bool>,
+    multiline: Option<bool>,
+    choices: Option<Vec<RawChoice>>,
+    default: Option<toml::Value>,
+    #[serde(default)]
+    applies: String,
+    #[serde(default)]
+    restart: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawChoice {
+    value: String,
+    label: String,
+}
+
+// ---------------------------------------------------------------------------
+// Checks
+// ---------------------------------------------------------------------------
+
+/// One line of text: not empty, nothing hidden or bidi, no white space at the ends.
+fn line(at: &str, text: &str, max: usize) -> Result<(), ManifestError> {
+    if text.is_empty() {
+        return fail(at, "must not be empty");
+    }
+    if text.trim() != text {
+        return fail(at, "must not start or end with white space");
+    }
+    if text.chars().count() > max {
+        return fail(at, format!("is longer than {max} characters"));
+    }
+    if let Some(c) = text
+        .chars()
+        .find(|c| is_hidden(*c) || (c.is_whitespace() && *c != ' '))
+    {
+        return fail(
+            at,
+            format!(
+                "holds a control or invisible character (U+{:04X}); write plain text on one line",
+                u32::from(c)
+            ),
+        );
+    }
+    Ok(())
+}
+
+pub fn valid_plugin_id(id: &str) -> bool {
+    crate::plugin::valid_name(id) && id.len() <= MAX_ID
+}
+
+/// The id of a Fluent message: ASCII letters, digits, `-` and `_`, starting with a letter.
+pub fn valid_msg_id(id: &str) -> bool {
+    let b = id.as_bytes();
+    !b.is_empty()
+        && b.len() <= MAX_MSG_ID
+        && b[0].is_ascii_alphabetic()
+        && b.iter()
+            .all(|c| c.is_ascii_alphanumeric() || *c == b'-' || *c == b'_')
+}
+
+fn msg(at: &str, id: &str) -> Result<(), ManifestError> {
+    if valid_msg_id(id) {
+        Ok(())
+    } else {
+        fail(
+            at,
+            format!("{id:?} is no message id (letters, digits, - and _, starting with a letter; it names a message of l10n/en.ftl)"),
+        )
+    }
+}
+
+/// A flat file name `name.ext` of lower-case letters, digits, `-`, `_` and `.`.
+pub fn valid_file(name: &str, ext: &str) -> bool {
+    name.strip_suffix(ext)
+        .and_then(|s| s.strip_suffix('.'))
+        .is_some_and(|s| {
+            !s.is_empty()
+                && s.len() <= 40
+                && s.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+        })
+}
+
+fn file_name(at: &str, name: &str, ext: &str) -> Result<(), ManifestError> {
+    if valid_file(name, ext) {
+        Ok(())
+    } else {
+        fail(
+            at,
+            format!("{name:?} must be a plain file name like \"plugin.{ext}\" (lower-case letters, digits, - and _, no folder) ending in .{ext}"),
+        )
+    }
+}
+
+/// `l10n/<lang>.ftl` with a language like `en`, `de`, `pt-br`.
+pub fn valid_l10n(path: &str) -> bool {
+    path.strip_prefix("l10n/")
+        .and_then(|p| p.strip_suffix(".ftl"))
+        .is_some_and(|l| {
+            let mut parts = l.split('-');
+            let first = parts.next().unwrap_or("");
+            let rest_ok = parts.all(|p| {
+                (2..=8).contains(&p.len())
+                    && p.bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            });
+            (2..=3).contains(&first.len())
+                && first.bytes().all(|b| b.is_ascii_lowercase())
+                && rest_ok
+        })
+}
+
+fn l10n_path(at: &str, path: &str) -> Result<(), ManifestError> {
+    if valid_l10n(path) {
+        Ok(())
+    } else {
+        fail(
+            at,
+            format!("{path:?} must look like \"l10n/en.ftl\" or \"l10n/pt-br.ftl\""),
+        )
+    }
+}
+
+fn dock_ids(at: &str, ids: &[String]) -> Result<(), ManifestError> {
+    if ids.len() > MAX_DOCK_IDS {
+        return fail(at, format!("lists more than {MAX_DOCK_IDS} ids"));
+    }
+    let mut seen = BTreeSet::new();
+    for (i, id) in ids.iter().enumerate() {
+        let here = format!("{at}[{i}]");
+        if id.len() > MAX_DOCK_ID || !patina_ids::valid_id(id) {
+            return fail(
+                here,
+                format!("{id:?} is no valid id (a-z, 0-9, . _ - only, at most {MAX_DOCK_ID} characters, no empty part)"),
+            );
+        }
+        if !seen.insert(id) {
+            return fail(here, format!("{id:?} is listed twice"));
+        }
+    }
+    Ok(())
+}
+
+fn position(text: &str, offset: usize) -> String {
+    let offset = offset.min(text.len());
+    let before = &text[..offset];
+    let line = before.matches('\n').count() + 1;
+    let column = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+    format!("line {line}, column {column}")
+}
+
+fn toml_error(text: &str, e: &toml::de::Error) -> ManifestError {
+    ManifestError {
+        at: e
+            .span()
+            .map(|s| position(text, s.start))
+            .unwrap_or_default(),
+        // The first line only: the rest is a drawing of the source.
+        message: e
+            .message()
+            .lines()
+            .next()
+            .unwrap_or("not valid TOML")
+            .to_owned(),
+    }
+}
+
+/// Reads plugin.toml.
+pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
+    if text.len() > MAX_MANIFEST {
+        return fail("", format!("is larger than {} KiB", MAX_MANIFEST >> 10));
+    }
+    // The API first: a manifest of another API is told so, not told about its unknown keys.
+    let head: Head = toml::from_str(text).map_err(|e| toml_error(text, &e))?;
+    match head.api {
+        Some(toml::Value::Integer(n)) if n == i64::from(API) => {}
+        // Patina 2.x ran APIs 1 to 6; a package of any of them never runs here.
+        Some(toml::Value::Integer(n)) if n < i64::from(API) => {
+            return fail(
+                "api",
+                format!("api = {n}: this plugin was built for Patina 2.x; Patina 3 runs plugins of API {API} only, see the plugin documentation for how to port it"),
+            )
+        }
+        Some(toml::Value::Integer(n)) => {
+            return fail("api", format!("api = {n} needs a newer Patina than this one (this one runs API {API})"))
+        }
+        Some(_) => return fail("api", format!("must be the number {API}")),
+        None => return fail("", format!("api = {API} is missing")),
+    }
+    let raw: Raw = toml::from_str(text).map_err(|e| toml_error(text, &e))?;
+    build(raw)
+}
+
+fn build(raw: Raw) -> Result<Manifest, ManifestError> {
+    if !valid_plugin_id(&raw.id) {
+        return fail(
+            "id",
+            format!("{:?} is no plugin id (lower-case letters, digits and -, at most {MAX_ID} characters, not starting with -)", raw.id),
+        );
+    }
+    line("name", &raw.name, MAX_NAME)?;
+    if crate::updater::parse_version(&raw.version).is_none() || raw.version.len() > 20 {
+        return fail(
+            "version",
+            format!("{:?} is not a version of the form X.Y.Z", raw.version),
+        );
+    }
+    if raw.authors.is_empty() || raw.authors.len() > MAX_AUTHORS {
+        return fail("authors", format!("needs 1 to {MAX_AUTHORS} authors"));
+    }
+    for (i, a) in raw.authors.iter().enumerate() {
+        line(&format!("authors[{i}]"), a, MAX_AUTHOR)?;
+    }
+    line("license", &raw.license, MAX_LICENSE)?;
+    line("description", &raw.description, MAX_DESCRIPTION)?;
+
+    let entry = match (&raw.component, &raw.script) {
+        (Some(c), None) => {
+            file_name("component", c, "wasm")?;
+            Entry::Component(c.clone())
+        }
+        (None, Some(s)) => {
+            file_name("script", s, "lua")?;
+            Entry::Script(s.clone())
+        }
+        (None, None) => {
+            return fail(
+                "",
+                "names no code: set component = \"plugin.wasm\" or script = \"main.lua\"",
+            )
+        }
+        (Some(_), Some(_)) => {
+            return fail(
+                "script",
+                "component and script are both set; a plugin is one or the other",
+            )
+        }
+    };
+    if raw.modules.len() > MAX_MODULES {
+        return fail("modules", format!("lists more than {MAX_MODULES} files"));
+    }
+    if !raw.modules.is_empty() && matches!(entry, Entry::Component(_)) {
+        return fail(
+            "modules",
+            "belongs to a script (Lua files); a component has none",
+        );
+    }
+    let mut files: BTreeSet<&str> = BTreeSet::new();
+    files.insert(entry.file());
+    for (i, m) in raw.modules.iter().enumerate() {
+        let at = format!("modules[{i}]");
+        file_name(&at, m, "lua")?;
+        if !files.insert(m) {
+            return fail(
+                at,
+                format!("{m:?} is listed twice (or is the script itself)"),
+            );
+        }
+    }
+    if let Some(icon) = &raw.icon {
+        file_name("icon", icon, "png")?;
+        if !files.insert(icon) {
+            return fail("icon", "has the name of another file");
+        }
+    }
+
+    // Rights.
+    if raw.rights.len() > MAX_RIGHTS {
+        return fail("rights", format!("asks for more than {MAX_RIGHTS} rights"));
+    }
+    let mut rights: Vec<RightAsk> = Vec::new();
+    for (i, r) in raw.rights.iter().enumerate() {
+        let at = format!("rights[{i}].id");
+        if !right_known(&r.id) {
+            let hint = closest_right(&r.id)
+                .map_or_else(String::new, |k| format!(" (did you mean {k:?}?)"));
+            return fail(at, format!("{:?} is not a right of API 7{hint}", r.id));
+        }
+        if rights.iter().any(|known| known.id == r.id) {
+            return fail(at, format!("{:?} is asked for twice", r.id));
+        }
+        line(&format!("rights[{i}].why"), &r.why, MAX_WHY)?;
+        rights.push(RightAsk {
+            id: r.id.clone(),
+            why: r.why.clone(),
+        });
+    }
+
+    // Dock points.
+    let d = raw.docks;
+    for (at, ids) in [
+        ("docks.sidebar", &d.sidebar),
+        ("docks.pane", &d.pane),
+        ("docks.pane_header", &d.pane_header),
+        ("docks.pane_footer", &d.pane_footer),
+        ("docks.mark", &d.mark),
+        ("docks.hover", &d.hover),
+        ("docks.menu", &d.menu),
+        ("docks.command", &d.command),
+        ("docks.topbar", &d.topbar),
+        ("docks.statusbar", &d.statusbar),
+    ] {
+        dock_ids(at, ids)?;
+    }
+    let docks = Docks {
+        sidebar: d.sidebar,
+        pane: d.pane,
+        pane_header: d.pane_header,
+        pane_footer: d.pane_footer,
+        mark: d.mark,
+        hover: d.hover,
+        menu: d.menu,
+        command: d.command,
+        topbar: d.topbar,
+        statusbar: d.statusbar,
+    };
+
+    // Network targets.
+    if raw.net.len() > MAX_TARGETS {
+        return fail("net", format!("has more than {MAX_TARGETS} targets"));
+    }
+    let mut targets = Vec::new();
+    let mut hosts = BTreeSet::new();
+    for (name, host) in &raw.net {
+        let at = format!("net.{name}");
+        let name_ok = !name.is_empty()
+            && name.len() <= MAX_TARGET_NAME
+            && name.as_bytes()[0] != b'-'
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        if !name_ok {
+            return fail("net", format!("the target name {name:?} must be lower-case letters, digits and - (at most {MAX_TARGET_NAME})"));
+        }
+        let Some(entry) = net::parse_host_entry(host) else {
+            return fail(
+                at,
+                format!("{host:?} is not a host name with an optional port (host or host:port; lower-case DNS name, no scheme, no IP address, no wildcard, no path; requests are https only)"),
+            );
+        };
+        if !hosts.insert(entry.clone()) {
+            return fail(
+                at,
+                format!("{host:?} is the target of another name as well"),
+            );
+        }
+        targets.push(NetTarget {
+            name: name.clone(),
+            host: entry,
+        });
+    }
+
+    // l10n.
+    let mut l10n: Vec<String> = Vec::new();
+    if let Some(l) = &raw.l10n {
+        if l.files.len() > MAX_L10N {
+            return fail("l10n.files", format!("lists more than {MAX_L10N} files"));
+        }
+        for (i, f) in l.files.iter().enumerate() {
+            let at = format!("l10n.files[{i}]");
+            l10n_path(&at, f)?;
+            if l10n.contains(f) {
+                return fail(at, format!("{f:?} is listed twice"));
+            }
+            l10n.push(f.clone());
+        }
+        l10n.sort();
+    }
+
+    let settings = sections(raw.settings)?;
+
+    let m = Manifest {
+        id: raw.id,
+        name: raw.name,
+        version: raw.version,
+        authors: raw.authors,
+        license: raw.license,
+        description: raw.description,
+        entry,
+        modules: raw.modules,
+        icon: raw.icon,
+        rights,
+        docks,
+        net: targets,
+        settings,
+        l10n,
+    };
+    consistent(&m)?;
+    Ok(m)
+}
+
+/// Rights and what the manifest declares belong together: nothing is asked that is not used and
+/// nothing is used that is not asked.
+fn consistent(m: &Manifest) -> Result<(), ManifestError> {
+    let right_at = |id: &str| {
+        m.rights
+            .iter()
+            .position(|r| r.id == id)
+            .map_or_else(|| "rights".to_owned(), |i| format!("rights[{i}]"))
+    };
+    for (right, ids) in m.docks.used() {
+        if !m.asks(right) {
+            return fail(
+                "docks",
+                format!("registers {} but plugin.toml does not ask for the right {right:?}; add it to [[rights]]", ids.join(", ")),
+            );
+        }
+    }
+    let used: BTreeSet<&str> = m.docks.used().into_iter().map(|(r, _)| r).collect();
+    let settings_used = !m.settings.is_empty();
+    for r in &m.rights {
+        let dock_use = match r.id.as_str() {
+            "dock.settings" => Some(settings_used),
+            "dock.refresh" => None,
+            id if id.starts_with("dock.") => Some(used.contains(id)),
+            _ => None,
+        };
+        if dock_use == Some(false) {
+            return fail(
+                right_at(&r.id),
+                format!("asks for {:?} but plugin.toml declares nothing for it; remove the right (or declare the ids in [docks] / [[settings]])", r.id),
+            );
+        }
+    }
+    if settings_used && !m.asks("dock.settings") {
+        return fail(
+            "settings",
+            "defines settings pages but plugin.toml does not ask for the right \"dock.settings\"; add it to [[rights]]",
+        );
+    }
+    if !m.net.is_empty() && !m.asks("net.fetch") {
+        return fail("net", "names targets but plugin.toml does not ask for the right \"net.fetch\"; add it to [[rights]]");
+    }
+    if m.net.is_empty() && m.asks("net.fetch") {
+        return fail(
+            right_at("net.fetch"),
+            "asks for \"net.fetch\" but there is no [net] target; add one (name = \"host\") or remove the right",
+        );
+    }
+    if m.asks("settings") && !settings_used {
+        return fail(
+            right_at("settings"),
+            "asks for \"settings\" but defines no [[settings]] page; add one or remove the right",
+        );
+    }
+    let has_ids = !used.is_empty() || settings_used;
+    if has_ids && !m.l10n.iter().any(|f| f == "l10n/en.ftl") {
+        return fail(
+            "l10n",
+            "titles are ids of messages, so l10n/en.ftl is needed: add [l10n] files = [\"l10n/en.ftl\"] (and the file)",
+        );
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+
+fn sections(raw: Vec<RawSection>) -> Result<Vec<SettingsSection>, ManifestError> {
+    if raw.len() > MAX_SECTIONS {
+        return fail("settings", format!("has more than {MAX_SECTIONS} pages"));
+    }
+    let mut out: Vec<SettingsSection> = Vec::new();
+    let mut keys: BTreeSet<String> = BTreeSet::new();
+    for (s, sec) in raw.into_iter().enumerate() {
+        let at = format!("settings[{s}]");
+        if sec.id.len() > MAX_DOCK_ID || !patina_ids::valid_id(&sec.id) {
+            return fail(format!("{at}.id"), format!("{:?} is no valid id", sec.id));
+        }
+        if out.iter().any(|k| k.id == sec.id) {
+            return fail(format!("{at}.id"), format!("{:?} is used twice", sec.id));
+        }
+        msg(&format!("{at}.title"), &sec.title)?;
+        if sec.items.is_empty() || sec.items.len() > MAX_ITEMS {
+            return fail(
+                format!("{at}.items"),
+                format!("needs 1 to {MAX_ITEMS} items"),
+            );
+        }
+        let mut items = Vec::new();
+        for (i, it) in sec.items.into_iter().enumerate() {
+            let at = format!("{at}.items[{i}]");
+            if it.key.len() > MAX_KEY || !patina_ids::valid_id(&it.key) {
+                return fail(
+                    format!("{at}.key"),
+                    format!("{:?} is no valid key (a-z, 0-9, . _ -)", it.key),
+                );
+            }
+            if !keys.insert(it.key.clone()) {
+                return fail(format!("{at}.key"), format!("{:?} is used twice", it.key));
+            }
+            items.push(item(&at, it)?);
+        }
+        out.push(SettingsSection {
+            id: sec.id,
+            title: sec.title,
+            items,
+        });
+    }
+    Ok(out)
+}
+
+fn int(at: &str, v: &Option<toml::Value>, key: &str) -> Result<Option<i64>, ManifestError> {
+    match v {
+        None => Ok(None),
+        Some(toml::Value::Integer(n)) => Ok(Some(*n)),
+        Some(_) => fail(format!("{at}.{key}"), "must be a whole number"),
+    }
+}
+
+fn float(at: &str, v: &Option<toml::Value>, key: &str) -> Result<Option<f64>, ManifestError> {
+    match v {
+        None => Ok(None),
+        Some(toml::Value::Float(n)) if n.is_finite() => Ok(Some(*n)),
+        #[allow(clippy::cast_precision_loss, reason = "settings bounds are small")]
+        Some(toml::Value::Integer(n)) => Ok(Some(*n as f64)),
+        Some(_) => fail(format!("{at}.{key}"), "must be a number"),
+    }
+}
+
+fn item(at: &str, it: RawItem) -> Result<SettingItem, ManifestError> {
+    msg(&format!("{at}.title"), &it.title)?;
+    if let Some(h) = &it.help {
+        msg(&format!("{at}.help"), h)?;
+    }
+    if it.applies.len() > 256 || it.applies.chars().any(is_hidden) {
+        return fail(
+            format!("{at}.applies"),
+            "must be a short one-line expression",
+        );
+    }
+    // Which extra keys belong to which kind.
+    let allowed: &[&str] = match it.kind.as_str() {
+        "flag" | "color" => &[],
+        "integer" | "number" => &["min", "max", "step"],
+        "text" => &["secret", "multiline"],
+        "choice" => &["choices"],
+        other => {
+            return fail(
+                format!("{at}.kind"),
+                format!("{other:?} is not a kind (flag, integer, number, text, choice or color)"),
+            )
+        }
+    };
+    for (key, given) in [
+        ("min", it.min.is_some()),
+        ("max", it.max.is_some()),
+        ("step", it.step.is_some()),
+        ("secret", it.secret.is_some()),
+        ("multiline", it.multiline.is_some()),
+        ("choices", it.choices.is_some()),
+    ] {
+        if given && !allowed.contains(&key) {
+            return fail(
+                format!("{at}.{key}"),
+                format!("does not belong to the kind {:?}", it.kind),
+            );
+        }
+    }
+    let here = |k: &str| format!("{at}.{k}");
+    let (kind, default) = match it.kind.as_str() {
+        "flag" => match &it.default {
+            Some(toml::Value::Boolean(b)) => (SettingKind::Flag, SettingValue::Flag(*b)),
+            _ => return fail(here("default"), "a flag needs default = true or false"),
+        },
+        "integer" => {
+            let (min, max, step) = (
+                int(at, &it.min, "min")?.unwrap_or(i64::MIN / 2),
+                int(at, &it.max, "max")?.unwrap_or(i64::MAX / 2),
+                int(at, &it.step, "step")?.unwrap_or(1),
+            );
+            if min > max || step < 1 {
+                return fail(
+                    here("min"),
+                    "min must not be above max, and step at least 1",
+                );
+            }
+            match &it.default {
+                Some(toml::Value::Integer(n)) if (min..=max).contains(n) => {
+                    (SettingKind::Integer { min, max, step }, SettingValue::Integer(*n))
+                }
+                _ => return fail(here("default"), format!("an integer setting needs a whole number between {min} and {max} as default")),
+            }
+        }
+        "number" => {
+            let (min, max, step) = (
+                float(at, &it.min, "min")?.unwrap_or(-1e15),
+                float(at, &it.max, "max")?.unwrap_or(1e15),
+                float(at, &it.step, "step")?.unwrap_or(1.0),
+            );
+            if min > max || step <= 0.0 {
+                return fail(here("min"), "min must not be above max, and step above 0");
+            }
+            match float(at, &it.default, "default")? {
+                Some(n) if (min..=max).contains(&n) => (
+                    SettingKind::Number { min, max, step },
+                    SettingValue::Number(n),
+                ),
+                _ => {
+                    return fail(
+                        here("default"),
+                        format!(
+                            "a number setting needs a number between {min} and {max} as default"
+                        ),
+                    )
+                }
+            }
+        }
+        "text" => {
+            let secret = it.secret.unwrap_or(false);
+            match &it.default {
+                Some(toml::Value::String(s))
+                    if s.len() <= MAX_TEXT_DEFAULT
+                        && (!secret || s.is_empty())
+                        && !s.chars().any(|c| c.is_control() && c != '\n') =>
+                {
+                    (
+                        SettingKind::Text {
+                            secret,
+                            multiline: it.multiline.unwrap_or(false),
+                        },
+                        SettingValue::Text(s.clone()),
+                    )
+                }
+                _ => {
+                    return fail(
+                        here("default"),
+                        "a text setting needs a short text as default (empty for a secret one)",
+                    )
+                }
+            }
+        }
+        "choice" => {
+            let Some(raw) = &it.choices else {
+                return fail(
+                    here("choices"),
+                    "a choice needs choices = [{ value = \"a\", label = \"msg-id\" }, ...]",
+                );
+            };
+            if raw.is_empty() || raw.len() > MAX_CHOICES {
+                return fail(here("choices"), format!("needs 1 to {MAX_CHOICES} choices"));
+            }
+            let mut list: Vec<(String, String)> = Vec::new();
+            for (c, ch) in raw.iter().enumerate() {
+                let cat = format!("{at}.choices[{c}]");
+                if ch.value.is_empty() || ch.value.len() > 64 || ch.value.chars().any(is_hidden) {
+                    return fail(format!("{cat}.value"), "must be a short one-line text");
+                }
+                msg(&format!("{cat}.label"), &ch.label)?;
+                if list.iter().any(|(v, _)| *v == ch.value) {
+                    return fail(
+                        format!("{cat}.value"),
+                        format!("{:?} is used twice", ch.value),
+                    );
+                }
+                list.push((ch.value.clone(), ch.label.clone()));
+            }
+            match &it.default {
+                Some(toml::Value::String(s)) if list.iter().any(|(v, _)| v == s) => {
+                    (SettingKind::Choice(list), SettingValue::Text(s.clone()))
+                }
+                _ => {
+                    return fail(
+                        here("default"),
+                        "the default must be the value of one of the choices",
+                    )
+                }
+            }
+        }
+        _ => {
+            // color: the name of a design token.
+            match &it.default {
+                Some(toml::Value::String(s)) if valid_msg_id(s) => {
+                    (SettingKind::Color, SettingValue::Text(s.clone()))
+                }
+                _ => {
+                    return fail(
+                        here("default"),
+                        "a colour setting needs the name of a colour token as default (\"accent\")",
+                    )
+                }
+            }
+        }
+    };
+    Ok(SettingItem {
+        key: it.key,
+        title: it.title,
+        help: it.help,
+        kind,
+        default,
+        applies: it.applies,
+        restart: it.restart,
+    })
+}
+
+#[cfg(test)]
+mod tests;

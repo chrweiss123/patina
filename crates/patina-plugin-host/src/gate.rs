@@ -135,7 +135,7 @@ impl Iface {
         })
     }
 
-    /// The interface of an import name such as `patina:plugin/net@6.0.0`.
+    /// The interface of an import name such as `patina:plugin/net@7.0.0`.
     pub fn of_import(name: &str) -> Option<Iface> {
         let rest = name.strip_prefix("patina:plugin/")?;
         let rest = rest.split('@').next()?;

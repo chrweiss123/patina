@@ -354,6 +354,8 @@ pub enum Change {
     HighlightUserHost(bool),
     /// Log highlighting in panes whose profile has no value of its own.
     LogHighlight(bool),
+    /// IOC marks in the output.
+    MarkIocs(bool),
     /// Git info in the header row of local panes.
     GitInfo(bool),
     /// The file browser follows the focused pane's folder.
@@ -399,6 +401,8 @@ pub enum Change {
     HostsKeepEnded(bool),
     // Shared ssh connections
     HostsShare(bool),
+    /// A `[checks]` setting (see `settings_checks.rs`).
+    Checks(crate::settings_checks::ChecksChange),
     /// The keep time of an unused shared connection, in seconds.
     HostsShareKeep(u32),
     /// The host patterns that never share.
@@ -479,6 +483,7 @@ impl Change {
             Change::KittyKeyboard(value) => settings.terminal.kitty_keyboard = value,
             Change::HighlightUserHost(value) => settings.terminal.highlight_user_host = value,
             Change::LogHighlight(value) => settings.terminal.log_highlight = value,
+            Change::MarkIocs(value) => settings.terminal.mark_iocs = value,
             Change::GitInfo(value) => settings.terminal.git_info = value,
             Change::FilesFollow(value) => settings.terminal.files_follow = value,
             Change::CsvFormulaGuard(value) => settings.terminal.csv_formula_guard = value,
@@ -526,6 +531,7 @@ impl Change {
             Change::HostsKeepEnded(value) => settings.hosts.keep_ended_connections = value,
             // Shared ssh connections
             Change::HostsShare(value) => settings.hosts.share_connections = value,
+            Change::Checks(change) => change.apply(&mut settings.checks),
             Change::HostsShareKeep(value) => settings.hosts.share_keep_seconds = value,
             Change::HostsShareExcept(value) => settings.hosts.share_except = value,
             Change::BroadcastGroupsDefault(value) => settings.broadcast.groups_default = value,

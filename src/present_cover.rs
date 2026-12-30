@@ -492,7 +492,156 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             app.w.outdiff = Some(State::new(source("left"), source("right")));
             single(true)
         }
+        Modal::Decoder => {
+            use crate::decoder::Decoder;
+            use crate::decoder_card::{Msg, State};
+            use crate::plugin::file::encode_base64;
+            let (input, decoder) = match variant {
+                // The sample in base64, decoded.
+                0 => (encode_base64(SAMPLE.as_bytes()), Some(Decoder::Base64)),
+                // The sample in a JWT's payload.
+                1 => (
+                    format!(
+                        "{}.{}.c2ln",
+                        encode_base64(br#"{"alg":"HS256"}"#).trim_end_matches('='),
+                        encode_base64(format!("{{\"sub\":\"{SAMPLE}\"}}").as_bytes())
+                            .trim_end_matches('=')
+                            .replace('+', "-")
+                            .replace('/', "_")
+                    ),
+                    Some(Decoder::Jwt),
+                ),
+                // The sample itself, not decoded yet.
+                2 => (SAMPLE.to_owned(), None),
+                _ => return None,
+            };
+            let mut state = State::new(&input);
+            if let Some(decoder) = decoder {
+                state.apply(&Msg::Decode(decoder));
+                assert_eq!(state.error, None, "{variant}");
+            }
+            app.w.decoder = Some(state);
+            Some(true)
+        }
+        Modal::Iocs => {
+            use crate::iocs_card::{Enricher, Msg, State};
+            use crate::plugin::enrich::{Enrichment, Verdict};
+            if variant > 2 {
+                return None;
+            }
+            // Scanning, then the sample's values (defanged in variant 2) with a plugin's text.
+            let mut state = State::scanning(SAMPLE.to_owned(), 1, format!("~/{SAMPLE}.txt"));
+            if variant > 0 {
+                state.apply(&Msg::Scanned(
+                    1,
+                    std::sync::Arc::new(crate::iocs::find(SAMPLE)),
+                ));
+                state.apply(&Msg::Defang(variant == 2));
+                state.apply(&Msg::TickAll(true));
+                state.enrichers = vec![Enricher {
+                    name: "intel".into(),
+                    title: SAMPLE.to_owned(),
+                }];
+                state.enriched.insert(
+                    "10.20.30.40".into(),
+                    (
+                        SAMPLE.to_owned(),
+                        Enrichment {
+                            value: "10.20.30.40".into(),
+                            verdict: Verdict::Suspicious,
+                            text: Some(SAMPLE.to_owned()),
+                            link: Some("https://intel.example.com/x".into()),
+                        },
+                    ),
+                );
+                state.note = Some((SAMPLE.to_owned(), false));
+            }
+            app.w.iocs = Some(state);
+            Some(true)
+        }
         Modal::Case => open_case(app, variant),
+        Modal::Timeline => {
+            use crate::timeline::{Event, Kind, Source};
+            if variant > 0 {
+                return None;
+            }
+            let _ = app.open_timeline();
+            let card = app.w.timeline.as_mut().expect("open");
+            let event = Event {
+                at: 1_798_192_800_000,
+                kind: Kind::Command,
+                label: SAMPLE.into(),
+                pane: SAMPLE.into(),
+                host: "db-prod-7.example.net".into(),
+                user: "alice".into(),
+                text: format!("ssh {SAMPLE}"),
+                exit: Some(1),
+                millis: Some(10),
+                source: Source::Block { pane, block: 1 },
+                logged: true,
+            };
+            card.set_events(std::sync::Arc::new(vec![event]), std::sync::Arc::default());
+            card.in_case = vec![true];
+            card.cursor = Some(0);
+            card.notice = Some((SAMPLE.into(), true));
+            Some(true)
+        }
+        Modal::Triage => {
+            use crate::triage::{self, Loaded, Problem, Refused};
+            use crate::triage_card::{Run, Stage, State, Status, Target};
+            let text = format!(
+                "name = \"{SAMPLE}\"\ndescription = \"{SAMPLE}\"\ncommands = [\"ls /home/alice\", \"ss -tn dst 10.20.30.40\"]"
+            );
+            let set = triage::parse("sample", &text, false, &[]).expect("set");
+            let loaded = Loaded {
+                sets: vec![set.clone()],
+                refused: vec![Refused {
+                    file: format!("{SAMPLE}.toml"),
+                    problems: vec![Problem::NoName],
+                }],
+            };
+            let target = Target {
+                pane,
+                label: SAMPLE.into(),
+                host: "db-prod-7.example.net".into(),
+                live: true,
+                recording: false,
+            };
+            let mut card = State::new(loaded, vec![target.clone()], 0);
+            card.case = Some(SAMPLE.into());
+            match variant {
+                0 => {}
+                1 => {
+                    card.stage = Stage::Approve;
+                    card.notice = Some(SAMPLE.into());
+                }
+                2 => {
+                    card.stage = Stage::Running;
+                    card.run = Some(Run {
+                        id: 1,
+                        set,
+                        target,
+                        steps: vec![
+                            Status::Done {
+                                exit: Some(0),
+                                millis: Some(5),
+                                bytes: 10,
+                                cut: false,
+                            },
+                            Status::Running,
+                        ],
+                        current: Some(1),
+                        block: Some(1),
+                        waits: 1,
+                        to_case: 2,
+                        ended: Some(SAMPLE.into()),
+                    });
+                }
+                _ => return None,
+            }
+            app.w.triage = Some(card);
+            Some(true)
+        }
         Modal::DropCard => {
             use crate::dnd_app::{Card, Item, Outcome, Stage};
             let stage = match variant {

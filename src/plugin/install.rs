@@ -262,7 +262,16 @@ pub fn read_keys(data_dir: &Path) -> io::Result<KeyStore> {
     )
 }
 
-fn write_keys(data_dir: &Path, keys: &KeyStore) -> io::Result<()> {
+/// [`read_keys`] with the rule for a key (see `trust::parse_with`).
+pub fn read_keys_with(data_dir: &Path, key_ok: fn(&str) -> bool) -> io::Result<KeyStore> {
+    Ok(
+        crate::config::read_bounded(&keys_path(data_dir), trust::MAX_KEYS_FILE)?
+            .map(|text| trust::parse_with(&text, key_ok))
+            .unwrap_or_default(),
+    )
+}
+
+pub(crate) fn write_keys(data_dir: &Path, keys: &KeyStore) -> io::Result<()> {
     let path = keys_path(data_dir);
     crate::formats::backup_before_rewrite(
         &path,
@@ -330,14 +339,14 @@ pub fn inspect_bytes(bytes: &[u8], source: &Path, data_dir: &Path) -> Result<Rev
     })
 }
 
-fn sync_dir(dir: &Path) {
+pub(crate) fn sync_dir(dir: &Path) {
     if let Ok(dir) = fs::File::open(dir) {
         let _ = dir.sync_all();
     }
 }
 
 /// Removes a leftover entry: a link or file is unlinked, a folder removed with its content.
-fn remove_entry(path: &Path) -> io::Result<()> {
+pub(crate) fn remove_entry(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
         Ok(_) => fs::remove_file(path),
@@ -472,7 +481,7 @@ pub fn commit_with(
 
 /// Puts the folder `tmp` in place of `plugins/<name>`; an old version is moved away first and
 /// removed afterwards (back in place if the second rename fails).
-fn swap(plugins: &Path, name: &str, tmp: &Path) -> io::Result<()> {
+pub(crate) fn swap(plugins: &Path, name: &str, tmp: &Path) -> io::Result<()> {
     let target = plugins.join(name);
     let old = plugins.join(format!(".old-{name}-{}", std::process::id()));
     let had_old = match fs::symlink_metadata(&target) {
@@ -632,7 +641,7 @@ pub fn list(data_dir: &Path) -> (Vec<Installed>, Vec<String>) {
 }
 
 /// The names of the plugin folders in `plugins` (readable or not), without staging folders.
-fn folder_names(plugins: &Path) -> Vec<String> {
+pub(crate) fn folder_names(plugins: &Path) -> Vec<String> {
     fs::read_dir(plugins)
         .map(|entries| {
             entries
@@ -648,7 +657,7 @@ fn folder_names(plugins: &Path) -> Vec<String> {
 /// `.old-<plugin>-<pid>`) still runs: an install or removal of this or another Patina process on
 /// the same plugins folder (`--new-instance`) may still be going on, so the folder is left alone.
 /// A pid taken over by another program only keeps the folder until that program ends.
-fn staging_owner_alive(name: &str) -> bool {
+pub(crate) fn staging_owner_alive(name: &str) -> bool {
     let Some(pid) = name
         .rsplit_once('-')
         .and_then(|(_, pid)| pid.parse::<libc::pid_t>().ok())

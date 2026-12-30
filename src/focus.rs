@@ -299,12 +299,20 @@ pub enum Scope {
     SecretCard,
     /// The comparison of two outputs.
     OutDiff,
+    /// The decoder card (SOC tools).
+    Decoder,
+    /// The IOC card (SOC tools).
+    Iocs,
     /// The card "Documentation from command blocks".
     Docs,
     /// The card of watch mode.
     Watch,
     /// The card "Case file".
     Case,
+    /// The card "Timeline".
+    Timeline,
+    /// The card "Triage sets".
+    Triage,
 }
 
 /// What a control sends when it is activated or adjusted.

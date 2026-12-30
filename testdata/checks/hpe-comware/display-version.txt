@@ -1,0 +1,12 @@
+HPE Comware Platform Software
+Comware Software, Version 7.1.070, Release 6728P22
+Copyright (c) 2010-2024 Hewlett Packard Enterprise Development LP
+HPE FF 5710 48SFP+ 6QS 2SL Switch uptime is 0 weeks, 12 days, 4 hours, 45 minutes
+Last reboot reason : User reboot
+
+Boot image: flash:/5710-cmw710-boot-r6728p22.bin
+Boot image version: 7.1.070, Release 6728P22
+  Compiled Mar 01 2024 11:00:00
+System image: flash:/5710-cmw710-system-r6728p22.bin
+System image version: 7.1.070, Release 6728P22
+  Compiled Mar 01 2024 11:00:00

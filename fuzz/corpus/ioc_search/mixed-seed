@@ -1,0 +1,6 @@
+Accepted password for ops from 192.0.2.17 port 52214 ssh2
+GET https://cdn.example.com/a/b.js?x=1 HTTP/1.1 from [2001:db8::7]:443 and fe80::1%eth0
+mail from <alerts@example.org> to ops.day+soc@mail.example.net
+md5 d41d8cd98f00b204e9800998ecf8427e sha1 da39a3ee5e6b4b0d3255bfef95601890afd80709
+sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+not a domain: main.rs setup.py version 1.2.3 time 12:30:45 mac 00:1a:2b:3c:4d:5e

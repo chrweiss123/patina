@@ -441,6 +441,8 @@ pub struct TerminalView<'a> {
     pub ligatures: bool,
     /// Log highlighting (`None`: off for this pane; see `loghl/`).
     pub loghl: Option<&'a crate::loghl::Highlighter>,
+    /// IOC marks (`None`: off; see `ioc_marks.rs`).
+    pub ioc_marks: Option<&'a crate::ioc_marks::Marker>,
     /// Presentation mode is on: what it finds is drawn masked (see `present.rs`).
     pub present: Option<&'a crate::present::Masker>,
     /// A timestamp under the pointer shows in UTC and local time ("terminal.time_hover").
@@ -942,6 +944,9 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 prompt.tints(&term, self.live_pattern, self.live)
             });
             let lit = self.loghl.map_or_else(Vec::new, |lit| lit.rows(&*term));
+            let ioc_marks = self
+                .ioc_marks
+                .map_or_else(Vec::new, |marker| marker.rows(&*term));
             let masked = self
                 .present
                 .map_or_else(Vec::new, |masker| masker.rows(&term));
@@ -957,6 +962,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 &plan,
                 &tints,
                 &lit,
+                &ioc_marks,
                 self.palette,
                 self.images,
                 self.dim,
@@ -2067,6 +2073,7 @@ fn paint(
     plan: &blocks::Plan,
     tints: &[userhost::Tint],
     lit: &[Vec<crate::loghl::Span>],
+    ioc_marks: &[Vec<crate::ioc_marks::Mark>],
     palette: &colors::Palette,
     images: &graphics::Shared,
     dim: f32,
@@ -2118,6 +2125,10 @@ fn paint(
         palette.background,
     );
     let lit_colors = (!lit.is_empty()).then(|| crate::loghl::Colors::new(palette, default_bg));
+    // IOC marks: a dotted line in the scheme's yellow, readable on the background; they never
+    // change the text's colours (see `ioc_marks.rs`).
+    let mark_color = (!ioc_marks.is_empty())
+        .then(|| colors::readable_on(to_iced(palette.ansi[3]), default_bg, 3.0));
 
     let mut marks = highlight.visible(-offset, term.screen_lines() as i32 - 1 - offset);
     let mut painter = RowPainter::new(metrics, default_bg, ligatures);
@@ -2236,6 +2247,13 @@ fn paint(
         if flags.intersects(Flags::ALL_UNDERLINES) || ioc {
             painter.line(frame, col, metrics.height - LINE_THICKNESS - 1.0, fg);
         } else {
+            let marked = !flags.contains(Flags::HIDDEN)
+                && ioc_marks
+                    .get(row as usize)
+                    .is_some_and(|marks| crate::ioc_marks::marked(marks, col));
+            if let Some(color) = mark_color.filter(|_| marked) {
+                painter.dotted(frame, col, metrics.height - LINE_THICKNESS - 1.0, color);
+            }
             link_runs.cell(row, col, cell);
         }
         if flags.contains(Flags::STRIKEOUT) {
@@ -2560,6 +2578,19 @@ impl RowPainter {
             Size::new(self.metrics.width, LINE_THICKNESS),
             to_iced(color),
         );
+    }
+
+    /// A dotted line under the cell `col` (two dots a cell), `dy` below the row's top.
+    fn dotted(&self, frame: &mut Frame, col: usize, dy: f32, color: Rgb) {
+        let dot = (self.metrics.width / 4.0).max(1.0);
+        for at in [0.125, 0.625] {
+            let x = col as f32 * self.metrics.width + at * self.metrics.width;
+            frame.fill_rectangle(
+                Point::new(x, self.y() + dy),
+                Size::new(dot, LINE_THICKNESS),
+                to_iced(color),
+            );
+        }
     }
 
     fn finish_row(&mut self, frame: &mut Frame) {
@@ -2910,6 +2941,7 @@ mod tests {
             selected_block: None,
             ligatures: false,
             loghl: None,
+            ioc_marks: None,
             present: None,
             time_hover: true,
             // A plugin watching host names (API 4) goes with the Ctrl+click extra here.
@@ -2987,6 +3019,7 @@ mod tests {
             selected_block: None,
             ligatures: false,
             loghl: Some(lit),
+            ioc_marks: None,
             present: None,
             time_hover: true,
             host_watch: false,
@@ -3267,6 +3300,7 @@ mod tests {
             selected_block: None,
             ligatures,
             loghl: None,
+            ioc_marks: None,
             present: None,
             time_hover: true,
             host_watch: false,
@@ -3363,6 +3397,7 @@ mod tests {
             selected_block: None,
             ligatures: false,
             loghl: None,
+            ioc_marks: None,
             present: None,
             time_hover: true,
             host_watch: false,
@@ -3461,6 +3496,7 @@ mod tests {
             selected_block: None,
             ligatures: false,
             loghl: None,
+            ioc_marks: None,
             present: None,
             time_hover: true,
             host_watch: false,
@@ -3942,6 +3978,7 @@ mod tests {
             selected_block: None,
             ligatures: false,
             loghl: None,
+            ioc_marks: None,
             present,
             time_hover,
             host_watch: false,
@@ -4714,6 +4751,7 @@ mod tests {
             selected_block: None,
             ligatures: false,
             loghl: None,
+            ioc_marks: None,
             present: None,
             time_hover: false,
             host_watch: true,

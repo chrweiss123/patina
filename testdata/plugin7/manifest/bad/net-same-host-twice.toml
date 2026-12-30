@@ -1,0 +1,17 @@
+# expect: another name as well
+id = "demo"
+name = "Demo"
+version = "1.0.0"
+api = 7
+authors = ["Jane Doe <jane@example.org>"]
+license = "MIT OR Apache-2.0"
+description = "A demo plugin."
+component = "plugin.wasm"
+
+[[rights]]
+id = "net.fetch"
+why = "Because."
+
+[net]
+a = "example.org"
+b = "example.org:443"

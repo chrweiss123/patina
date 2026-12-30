@@ -112,7 +112,7 @@ impl State {
     }
 
     /// The folder of the control sockets (created if needed).
-    fn dir(&self) -> Result<PathBuf, Reason> {
+    pub(crate) fn dir(&self) -> Result<PathBuf, Reason> {
         let Some(env) = &self.env else {
             return Err(Reason::NoRuntimeDir);
         };

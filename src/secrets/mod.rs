@@ -132,6 +132,8 @@ pub enum Error {
     Format,
     /// The file is larger than any vault.
     TooLarge,
+    /// The header asks for more key derivation work than Patina accepts.
+    KdfLimit,
     /// The vault opened, but its content is not well-formed.
     Damaged,
     PasswordTooShort,
@@ -169,6 +171,9 @@ impl fmt::Display for Error {
             ),
             Error::Format => tr("This is not a vault file this version of Patina can read."),
             Error::TooLarge => tr("The vault file is too large."),
+            Error::KdfLimit => tr(
+                "The vault file asks for more memory or time for its key derivation than Patina allows; it is damaged or was changed. Your password was not used.",
+            ),
             Error::Damaged => tr("The vault opened, but its content is damaged."),
             Error::PasswordTooShort => {
                 tr("The vault password needs at least 8 characters.")
@@ -216,6 +221,7 @@ impl From<OpenError> for Error {
         match err {
             OpenError::Format => Error::Format,
             OpenError::TooLarge => Error::TooLarge,
+            OpenError::Params => Error::KdfLimit,
             OpenError::Unlock => Error::Unlock,
         }
     }
@@ -763,6 +769,8 @@ pub struct Secrets {
     unlocking: bool,
     /// The vault may have changed since the masking got its values ([`Secrets::sync_mask`]).
     mask_stale: bool,
+    /// The masking's generation the app last saw ([`Secrets::mask_changed`]).
+    mask_seen: u64,
     /// Counts the locks (shared with background reads: a value read for a script is dropped
     /// when the vault locked meanwhile, see [`Secrets::lock_count`]).
     locks: Arc<AtomicU64>,
@@ -778,6 +786,7 @@ impl Secrets {
             screen: None,
             unlocking: false,
             mask_stale: false,
+            mask_seen: 0,
             locks: Arc::new(AtomicU64::new(0)),
         }
     }
@@ -873,6 +882,13 @@ impl Secrets {
         if std::mem::take(&mut self.mask_stale) {
             mask::publish(self.vault.as_ref());
         }
+    }
+
+    /// Whether the masking got other values since the last call (the vault's, or ones read from
+    /// a password manager): what was kept before may hold one.
+    pub fn mask_changed(&mut self) -> bool {
+        let generation = mask::generation();
+        std::mem::replace(&mut self.mask_seen, generation) != generation
     }
 
     /// Counts as use: the idle time starts again.

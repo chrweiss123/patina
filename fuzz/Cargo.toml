@@ -56,6 +56,8 @@ libloading = "0.8.9"
 # The end-to-end protocol of remote access and live sharing (link/), a library of the
 # workspace: used as a normal dependency, not compiled from source paths.
 patina-link = { path = "../link" }
+# plugin.toml of plugin API 7 (plugin7/manifest.rs): a real TOML parser with spans for the errors.
+toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse", "display"] }
 # The layout tree of 3.0 (crates/patina-layout), a pure data crate.
 patina-layout = { path = "../crates/patina-layout" }
 # The 3.0 crates, as normal dependencies.
@@ -310,6 +312,20 @@ bench = false
 [[bin]]
 name = "lua_script_load"
 path = "fuzz_targets/lua_script_load.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plugin7_manifest"
+path = "fuzz_targets/plugin7_manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plugin7_archive"
+path = "fuzz_targets/plugin7_archive.rs"
 test = false
 doc = false
 bench = false
@@ -595,6 +611,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "decoder"
+path = "fuzz_targets/decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "vault"
 path = "fuzz_targets/vault.rs"
 test = false
@@ -660,6 +683,13 @@ bench = false
 [[bin]]
 name = "core_args"
 path = "fuzz_targets/core_args.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ioc_search"
+path = "fuzz_targets/ioc_search.rs"
 test = false
 doc = false
 bench = false

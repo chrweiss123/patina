@@ -1,0 +1,4 @@
+HP Comware Platform Software
+Comware Software, Version 5.20.105, Release 1309P03
+Copyright (c) 2010-2014 Hewlett-Packard Development Company, L.P.
+HP A5120-24G EI Switch with 2 Interface Slots uptime is 0 weeks, 0 days, 1 hour, 3 minutes

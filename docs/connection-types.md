@@ -15,6 +15,7 @@ program at all; see [Serial consoles](serial-console.md).
 | `telnet://sw01`, `telnet://admin@sw01:2001` | `telnet [-l admin] -- sw01 23` (or port 2001) |
 | `telnet://[fe80::1]:2323` | an IPv6 address with a port needs the brackets |
 | `ssh://web01` | the usual ssh connection |
+| `ssh://root@web01:2222`, `ssh://[::1]:2222` | `ssh -p 2222 [-l root] -- web01`; a port is 1 to 65535 (22 is the default) |
 
 Your serial consoles appear in the picker as hosts of their own (source "Serial").
 
