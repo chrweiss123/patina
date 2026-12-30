@@ -51,6 +51,7 @@ pub const TITLES: &[(&str, &str)] = &[
     ("inventory.provide", "Provide hosts to the inventory"),
     ("snippets.read", "Read the snippets"),
     ("rules.suggest", "Suggest rules"),
+    ("ioc.enrich", "Look up indicators of compromise you choose"),
     ("rules.auto", "Run rule commands without asking"),
     ("rules.plugin", "Run rules that came from a plugin"),
     ("fs.read", "Read a file"),
