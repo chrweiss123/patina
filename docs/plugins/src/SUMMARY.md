@@ -44,6 +44,12 @@
 - [Migration from API 4 to API 5](migration-v5.md)
 - [Layout: free sidebars](layout.md)
 
+# API 6 (Patina 3.0)
+
+- [plugin.toml](api6-manifest.md)
+- [The package and its signature](api6-package.md)
+- [Repositories and installing](api6-repository.md)
+
 # Shipping
 
 - [Testing locally](testing.md)

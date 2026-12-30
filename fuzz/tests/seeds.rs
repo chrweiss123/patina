@@ -277,6 +277,16 @@ fn text_tools() {
 }
 
 #[test]
+fn plugin6_manifest() {
+    run("plugin6_manifest", patina_fuzz::plugin6_manifest);
+}
+
+#[test]
+fn plugin6_archive() {
+    run("plugin6_archive", patina_fuzz::plugin6_archive);
+}
+
+#[test]
 fn plugin_archive() {
     run("plugin_archive", patina_fuzz::plugin_archive);
 }
