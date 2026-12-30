@@ -177,7 +177,7 @@ pub(crate) fn round(h: &mut Harness, index: usize) -> Result<(), String> {
         .app
         .output_save(target)
         .ok_or("nothing to save of the oldest block")?;
-    let saved = crate::blocks_app::write_output(&folder, &name, &text)?;
+    let saved = crate::modules::blocks::app::write_output(&folder, &name, &text)?;
     let written = std::fs::read_to_string(&saved).map_err(|err| err.to_string())?;
     if written.trim_end() != text {
         return Err("the saved output differs".into());

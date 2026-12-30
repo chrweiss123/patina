@@ -64,8 +64,6 @@ pub enum Action {
     RenamePane,
     OpenSettings,
     OpenHostList,
-    ToggleBroadcast,
-    ToggleBroadcastInput,
     /// Switch the input editor of the focused pane on or off (see `editor/`).
     ToggleEditor,
     ConnectToHost,
@@ -115,8 +113,6 @@ pub enum Action {
     ToggleRunbooks,
     /// The long commands running in all panes of all windows (see `jobs.rs`).
     JobOverview,
-    /// Switch presentation mode on or off (see `present_app.rs`).
-    TogglePresentation,
     /// Choose a workspace to switch to (the command palette, showing only workspaces).
     SwitchWorkspace,
     /// Show or hide the host cockpit in the sidebar (see `cockpit_app.rs`).
@@ -161,8 +157,6 @@ impl Action {
         Action::RenamePane,
         Action::OpenSettings,
         Action::OpenHostList,
-        Action::ToggleBroadcast,
-        Action::ToggleBroadcastInput,
         Action::ToggleEditor,
         Action::ConnectToHost,
         Action::PrevPrompt,
@@ -188,7 +182,6 @@ impl Action {
         Action::PauseAutomatic,
         Action::ToggleRunbooks,
         Action::JobOverview,
-        Action::TogglePresentation,
         Action::SwitchWorkspace,
         Action::ToggleHostCockpit,
         Action::ToggleFiles,

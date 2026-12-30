@@ -8,11 +8,11 @@
 use std::time::{Duration, Instant};
 
 use super::{settings, Harness, Spec};
-use crate::broadcast::{self, RingId};
-use crate::broadcast_app::CardMsg;
-use crate::broadcast_menu::Choice;
-use crate::broadcast_saved::Selection;
 use crate::keymap::Action;
+use crate::modules::broadcast::app::CardMsg;
+use crate::modules::broadcast::menu::Choice;
+use crate::modules::broadcast::ring::{self as broadcast, RingId};
+use crate::modules::broadcast::saved::Selection;
 use crate::session::PaneId;
 use crate::{compare_app, compare_card, config, Message};
 

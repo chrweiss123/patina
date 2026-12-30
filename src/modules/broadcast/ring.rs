@@ -16,7 +16,6 @@ use iced::{Element, Length, Padding};
 
 use crate::focus::{self, Scope, Spec};
 use crate::fonts;
-use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::overlay;
 use crate::overlay::{CardKind, Place};
@@ -170,10 +169,10 @@ pub fn needs_confirmation(text: &str, targets: usize) -> bool {
 pub fn question(pending: &PendingPaste) -> String {
     let lines = pasted_lines(&pending.effective_text());
     let template = match (pending.editor, lines == 1) {
-        (true, true) => tr("Send 1 line to {panes} panes?"),
-        (true, false) => tr("Send {lines} lines to {panes} panes?"),
-        (false, true) => tr("Paste 1 line into {panes} panes?"),
-        (false, false) => tr("Paste {lines} lines into {panes} panes?"),
+        (true, true) => crate::modules::mtt("broadcast", "send-1-line-to-panes-panes"),
+        (true, false) => crate::modules::mtt("broadcast", "send-lines-lines-to-panes-panes"),
+        (false, true) => crate::modules::mtt("broadcast", "paste-1-line-into-panes-panes"),
+        (false, false) => crate::modules::mtt("broadcast", "paste-lines-lines-into-panes-panes"),
     };
     crate::i18n::fill(
         template,
@@ -200,9 +199,9 @@ pub fn input_line_bytes(line: &str) -> Vec<u8> {
 /// A click toggles the pane's exclusion.
 pub fn badge<'a>(pane: PaneId, excluded: bool) -> Element<'a, Msg> {
     let label = if excluded {
-        tr("Broadcast off")
+        crate::modules::mt("broadcast", "broadcast-off")
     } else {
-        tr("Broadcast")
+        crate::modules::mt("broadcast", "broadcast")
     };
     let kind = if excluded {
         PillKind::Neutral
@@ -227,10 +226,11 @@ pub fn receiving_text(receiving: usize, members: usize) -> String {
     if receiving >= members {
         crate::layouts::panes_text(receiving)
     } else if members == 1 {
-        fill(tr("{n} of 1 pane"), &[("n", &receiving.to_string())])
+        crate::modules::mta("broadcast", "n-of-1-pane", &[("n", &receiving.to_string())])
     } else {
-        fill(
-            tr("{n} of {total} panes"),
+        crate::modules::mta(
+            "broadcast",
+            "n-of-total-panes",
             &[
                 ("n", &receiving.to_string()),
                 ("total", &members.to_string()),
@@ -251,7 +251,7 @@ pub fn input_bar(
 ) -> Element<'_, Msg> {
     let t = theme::tokens();
     let shown = receiving_text(panes, members);
-    let placeholder = fill(tr("Send to {panes}"), &[("panes", &shown)]);
+    let placeholder = crate::modules::mta("broadcast", "send-to-panes", &[("panes", &shown)]);
     let field = text_input(&placeholder, &line.value)
         .id(line.id.clone())
         .on_input(Msg::Input)
@@ -264,10 +264,14 @@ pub fn input_bar(
     // Live hosts among the targets (also in hidden tabs and other windows) are named here.
     let live = (live > 0).then(|| {
         Element::from(
-            text(fill(tr("{count} live"), &[("count", &live.to_string())]))
-                .size(theme::dim::font_small())
-                .font(fonts::UI_SEMIBOLD)
-                .color(t.live_text),
+            text(crate::modules::mta(
+                "broadcast",
+                "count-live",
+                &[("count", &live.to_string())],
+            ))
+            .size(theme::dim::font_small())
+            .font(fonts::UI_SEMIBOLD)
+            .color(t.live_text),
         )
     });
     let content = row![
@@ -281,8 +285,9 @@ pub fn input_bar(
     .extend(status.map(|status| {
         match status {
             BarStatus::Collecting { done, total } => Element::from(
-                text(fill(
-                    tr("Comparing… {done}/{total}"),
+                text(crate::modules::mta(
+                    "broadcast",
+                    "comparing-done-total",
                     &[("done", &done.to_string()), ("total", &total.to_string())],
                 ))
                 .size(theme::dim::font_small())
@@ -290,18 +295,22 @@ pub fn input_bar(
             ),
             BarStatus::Groups(groups) => {
                 let label = if groups == 0 {
-                    tr("Show last result").to_owned()
+                    crate::modules::mt("broadcast", "show-last-result").to_owned()
                 } else if groups == 1 {
-                    tr("Same output").to_owned()
+                    crate::modules::mt("broadcast", "same-output").to_owned()
                 } else {
-                    fill(tr("{count} groups"), &[("count", &groups.to_string())])
+                    crate::modules::mta(
+                        "broadcast",
+                        "count-groups",
+                        &[("count", &groups.to_string())],
+                    )
                 };
                 overlay::compact_action(label, ButtonKind::Soft, Some(Msg::ShowResult))
             }
         }
     }))
     .push(overlay::action(
-        tr("Send"),
+        crate::modules::mt("broadcast", "send"),
         ButtonKind::Copper,
         Some(Msg::Submit),
     ))
@@ -341,12 +350,20 @@ pub fn confirm_dialog(pending: &PendingPaste, anim: f32, shown: Option<usize>) -
         row![
             iced::widget::space::horizontal(),
             focus::control(
-                overlay::action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::CancelPaste)),
+                overlay::action(
+                    crate::modules::mt("broadcast", "cancel"),
+                    ButtonKind::Secondary,
+                    Some(Msg::CancelPaste)
+                ),
                 Spec::press(Some(Msg::CancelPaste)),
                 radius
             ),
             focus::control(
-                overlay::action(tr("Paste"), ButtonKind::Copper, Some(Msg::ConfirmPaste)),
+                overlay::action(
+                    crate::modules::mt("broadcast", "paste"),
+                    ButtonKind::Copper,
+                    Some(Msg::ConfirmPaste)
+                ),
                 Spec::press(Some(Msg::ConfirmPaste)),
                 radius
             ),

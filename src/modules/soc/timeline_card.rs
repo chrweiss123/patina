@@ -19,12 +19,12 @@ use iced::{Element, Length, Task};
 
 use crate::focus::{self, Effect, Scope, Spec};
 use crate::fonts;
-use crate::i18n::{count_text, fill, tr};
+use crate::i18n::tr;
 use crate::modules::case::card::{button, switch};
 use crate::modules::case::evidence::redact::Category;
+use crate::modules::soc::timeline::{self, Event, Filter, Format, Kind, PaneLog};
 use crate::overlay::{self, CardKind, Place};
 use crate::theme::{self, dim, ButtonKind, PillKind};
-use crate::timeline::{self, Event, Filter, Format, Kind, PaneLog};
 
 /// Rows shown at most (the newest of the filtered ones; the export has them all).
 pub const MAX_ROWS: usize = 400;
@@ -350,15 +350,21 @@ fn event_row<'a>(state: &State, index: usize, at_cursor: bool) -> Element<'a, Ms
     .align_y(iced::Alignment::Center);
     if let Some(code) = event.exit.filter(|code| *code != 0) {
         what = what.push(small(
-            fill(tr("exit code {code}"), &[("code", &code.to_string())]),
+            crate::modules::mta("soc", "exit-code-code", &[("code", &code.to_string())]),
             t.copper_text,
         ));
     }
     if event.logged {
-        what = what.push(overlay::tag(tr("logged"), PillKind::Neutral));
+        what = what.push(overlay::tag(
+            crate::modules::mt("soc", "logged"),
+            PillKind::Neutral,
+        ));
     }
     if state.in_case.get(index).copied() == Some(true) {
-        what = what.push(overlay::tag(tr("in case"), PillKind::Verdigris));
+        what = what.push(overlay::tag(
+            crate::modules::mt("soc", "in-case"),
+            PillKind::Verdigris,
+        ));
     }
     let body = column![
         what,
@@ -386,41 +392,56 @@ fn event_row<'a>(state: &State, index: usize, at_cursor: bool) -> Element<'a, Ms
 fn panel<'a>(state: &'a State, width: f32, height: f32, anim: f32) -> Element<'a, Msg> {
     let content = focus::scoped(Scope::Timeline, state.focus.shown(), || {
         let t = theme::tokens();
-        let mut counts = vec![count_text(state.events.len(), "1 event", "{count} events")];
+        let mut counts = vec![crate::modules::mtn(
+            "soc",
+            "count-events",
+            state.events.len(),
+        )];
         if state.shown.len() != state.events.len() {
-            counts.push(count_text(state.shown.len(), "1 shown", "{count} shown"));
+            counts.push(crate::modules::mtn("soc", "count-shown", state.shown.len()));
         }
         if !state.ticked.is_empty() {
-            counts.push(count_text(state.ticked.len(), "1 ticked", "{count} ticked"));
+            counts.push(crate::modules::mtn(
+                "soc",
+                "count-ticked",
+                state.ticked.len(),
+            ));
         }
         let header = row![
-            overlay::title_sized(tr("Timeline"), dim::font_title()),
+            overlay::title_sized(crate::modules::mt("soc", "timeline"), dim::font_title()),
             overlay::hint(counts.join(" · ")),
             iced::widget::space::horizontal(),
-            button(tr("Read again"), ButtonKind::Ghost, Some(Msg::Refresh)),
+            button(
+                crate::modules::mt("soc", "read-again"),
+                ButtonKind::Ghost,
+                Some(Msg::Refresh)
+            ),
         ]
         .spacing(dim::space_l())
         .align_y(iced::Alignment::Center);
-        let filter = text_input(tr("Filter by text…"), &state.filter.text)
-            .id(filter_field())
-            .on_input(Msg::Text)
-            .size(dim::font_ui())
-            .padding(dim::scaled(8.0))
-            .width(Length::Fill)
-            .style(overlay::input_style(dim::radius_button()));
+        let filter = text_input(
+            crate::modules::mt("soc", "filter-by-text"),
+            &state.filter.text,
+        )
+        .id(filter_field())
+        .on_input(Msg::Text)
+        .size(dim::font_ui())
+        .padding(dim::scaled(8.0))
+        .width(Length::Fill)
+        .style(overlay::input_style(dim::radius_button()));
         let filter = focus::control(filter, Spec::text(filter_field()), dim::radius_button());
         let all =
             |value: &Option<String>, all: &str| value.clone().unwrap_or_else(|| all.to_owned());
         let choices = row![
-            small(tr("Pane").to_owned(), t.text_weak),
+            small(crate::modules::mt("soc", "pane").to_owned(), t.text_weak),
             chooser(
-                all(&state.filter.pane, tr("all panes")),
+                all(&state.filter.pane, crate::modules::mt("soc", "all-panes")),
                 Msg::Pane(false),
                 Msg::Pane(true)
             ),
-            small(tr("Host").to_owned(), t.text_weak),
+            small(crate::modules::mt("soc", "host").to_owned(), t.text_weak),
             chooser(
-                all(&state.filter.host, tr("all hosts")),
+                all(&state.filter.host, crate::modules::mt("soc", "all-hosts")),
                 Msg::Host(false),
                 Msg::Host(true)
             ),
@@ -438,21 +459,22 @@ fn panel<'a>(state: &'a State, width: f32, height: f32, anim: f32) -> Element<'a
             ));
         }
         let list: Element<'a, Msg> = if state.loading {
-            overlay::hint(tr("Reading the evidence logs…"))
+            overlay::hint(crate::modules::mt("soc", "reading-the-evidence-logs"))
         } else if state.events.is_empty() {
-            overlay::hint(tr(
-                "No commands yet: blocks appear with the shell integration or a user@host prompt, logs while an evidence log runs.",
+            overlay::hint(crate::modules::mt(
+                "soc",
+                "no-commands-yet-blocks-appear-with-the",
             ))
         } else if state.shown.is_empty() {
-            overlay::hint(tr("Nothing matches the filter."))
+            overlay::hint(crate::modules::mt("soc", "nothing-matches-the-filter"))
         } else {
             let visible = state.visible();
             let mut rows = column![].spacing(dim::space_xxs());
             if visible.len() < state.shown.len() {
-                rows = rows.push(overlay::hint(count_text(
+                rows = rows.push(overlay::hint(crate::modules::mtn(
+                    "soc",
+                    "count-older-rows-are-not-listed-the-export",
                     state.shown.len() - visible.len(),
-                    "1 older row is not listed (the export has it).",
-                    "{count} older rows are not listed (the export has them).",
                 )));
             }
             for (at, index) in visible.iter().enumerate() {
@@ -474,27 +496,30 @@ fn panel<'a>(state: &'a State, width: f32, height: f32, anim: f32) -> Element<'a
         let some_ticked = !state.ticked.is_empty();
         let ticks = row![
             button(
-                tr("Tick all shown"),
+                crate::modules::mt("soc", "tick-all-shown"),
                 ButtonKind::Ghost,
                 (!state.shown.is_empty()).then_some(Msg::TickShown(true))
             ),
             button(
-                tr("Untick all"),
+                crate::modules::mt("soc", "untick-all"),
                 ButtonKind::Ghost,
                 some_ticked.then_some(Msg::TickShown(false))
             ),
             iced::widget::space::horizontal(),
             button(
-                tr("Add to case"),
+                crate::modules::mt("soc", "add-to-case"),
                 ButtonKind::Secondary,
                 (!state.chosen().is_empty()).then_some(Msg::AddToCase)
             ),
         ]
         .spacing(dim::space_m())
         .align_y(iced::Alignment::Center);
-        let mut formats = row![small(tr("Export as").to_owned(), t.text_weak)]
-            .spacing(dim::space_s())
-            .align_y(iced::Alignment::Center);
+        let mut formats = row![small(
+            crate::modules::mt("soc", "export-as").to_owned(),
+            t.text_weak
+        )]
+        .spacing(dim::space_s())
+        .align_y(iced::Alignment::Center);
         for format in Format::ALL {
             let kind = if format == state.format {
                 ButtonKind::Primary
@@ -503,7 +528,7 @@ fn panel<'a>(state: &'a State, width: f32, height: f32, anim: f32) -> Element<'a
             };
             formats = formats.push(button(format.label(), kind, Some(Msg::Format(format))));
         }
-        let path = text_input(tr("File (absolute or ~/…)"), &state.path)
+        let path = text_input(crate::modules::mt("soc", "file-absolute-or"), &state.path)
             .id(path_field())
             .on_input(Msg::Path)
             .on_submit(Msg::Export)
@@ -516,16 +541,19 @@ fn panel<'a>(state: &'a State, width: f32, height: f32, anim: f32) -> Element<'a
             formats,
             path,
             button(
-                tr("Export"),
+                crate::modules::mt("soc", "export"),
                 ButtonKind::Secondary,
                 (!state.shown.is_empty()).then_some(Msg::Export)
             )
         ]
         .spacing(dim::space_m())
         .align_y(iced::Alignment::Center);
-        let mut redact = row![small(tr("Redact in the export:").to_owned(), t.text_weak)]
-            .spacing(dim::space_m())
-            .align_y(iced::Alignment::Center);
+        let mut redact = row![small(
+            crate::modules::mt("soc", "redact-in-the-export").to_owned(),
+            t.text_weak
+        )]
+        .spacing(dim::space_m())
+        .align_y(iced::Alignment::Center);
         for category in Category::ALL {
             redact = redact.push(switch(
                 state.redact.contains(&category),
@@ -540,12 +568,16 @@ fn panel<'a>(state: &'a State, width: f32, height: f32, anim: f32) -> Element<'a
             content = content.push(overlay::hint_colored(notice.clone(), color));
         }
         let footer = row![
-            overlay::key_hint("↑↓", tr("row")),
-            overlay::key_hint("Space", tr("tick")),
-            overlay::key_hint("Enter", tr("go to the block")),
-            overlay::key_hint("Esc", tr("close")),
+            overlay::key_hint("↑↓", crate::modules::mt("soc", "row")),
+            overlay::key_hint("Space", crate::modules::mt("soc", "tick")),
+            overlay::key_hint("Enter", crate::modules::mt("soc", "go-to-the-block")),
+            overlay::key_hint("Esc", crate::modules::mt("soc", "close")),
             iced::widget::space::horizontal(),
-            button(tr("Close"), ButtonKind::Primary, Some(Msg::Close)),
+            button(
+                crate::modules::mt("soc", "close-2"),
+                ButtonKind::Primary,
+                Some(Msg::Close)
+            ),
         ]
         .spacing(dim::space_m())
         .align_y(iced::Alignment::Center);

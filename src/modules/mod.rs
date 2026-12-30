@@ -24,24 +24,30 @@ use iced::Task;
 mod agents;
 mod ai;
 mod app;
-mod blocks;
-mod broadcast;
+pub(crate) mod blocks;
+pub(crate) mod broadcast;
 pub(crate) mod case;
 pub(crate) mod checks;
 pub(crate) mod clipboard;
 mod files;
 pub(crate) mod filler;
 pub(crate) mod page;
-mod presentation;
+pub(crate) mod presentation;
 pub(crate) mod preview;
 pub(crate) mod relay;
 pub(crate) mod secrets;
-mod soc;
+pub(crate) mod soc;
 pub mod store;
 mod switch;
+mod text;
 pub(crate) mod tunnels;
 
 pub use app::ModulesApp;
+#[allow(
+    unused_imports,
+    reason = "each module that has moved reads its own texts through these"
+)]
+pub(crate) use text::{mt, mt_in, mta, mtf, mtn, mtt};
 
 /// An entry modules brought to the open context menu.
 #[derive(Clone, Debug)]
@@ -185,5 +191,7 @@ pub(crate) fn binding(id: &str, chord: &str) -> Option<Binding> {
     ))
 }
 
+#[cfg(test)]
+pub(crate) mod probe;
 #[cfg(test)]
 mod tests;

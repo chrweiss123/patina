@@ -15,7 +15,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Add bookmarks to case", "Lesezeichen zum Fall hinzufügen"),
     ("Check case file", "Fallakte prüfen"),
     ("Export case…", "Fall exportieren …"),
-    ("Command block: add to case", "Befehlsblock: zum Fall hinzufügen"),
     ("Add to case", "Zum Fall hinzufügen"),
     ("Back to the case", "Zurück zum Fall"),
     ("Close case", "Fall schließen"),

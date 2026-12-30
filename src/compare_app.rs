@@ -15,11 +15,11 @@ use std::time::{Duration, Instant};
 
 use iced::{Element, Task};
 
-use crate::broadcast::{BarStatus, Origin, RingId};
-use crate::broadcast_app::Card;
 use crate::compare::{self, End, Options, Outcome, Special};
 use crate::compare_card::{self, Focus, Shown};
 use crate::i18n::{fill, tr};
+use crate::modules::broadcast::app::Card;
+use crate::modules::broadcast::ring::{BarStatus, Origin, RingId};
 use crate::session::PaneId;
 use crate::theme::PillKind;
 use crate::{capture, clock, ticker, updater};
@@ -231,8 +231,9 @@ pub(crate) fn card_view<'a>(
 ) -> Option<Element<'a, Message>> {
     let shown = compare.shown()?;
     Some(
-        compare_card::view(state, shown, compare.marks, anim)
-            .map(|msg| Message::BroadcastCard(crate::broadcast_app::CardMsg::Result(msg))),
+        compare_card::view(state, shown, compare.marks, anim).map(|msg| {
+            Message::BroadcastCard(crate::modules::broadcast::app::CardMsg::Result(msg))
+        }),
     )
 }
 
@@ -683,8 +684,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::broadcast;
-    use crate::broadcast_app::tab_pane_ids;
+    use crate::modules::broadcast::app::tab_pane_ids;
+    use crate::modules::broadcast::ring as broadcast;
     use crate::pages::Axis;
     use crate::windows::WinKey;
 
@@ -1100,7 +1101,7 @@ mod tests {
         ] {
             let _ = app.show_result(None);
             let _ = app.update(Message::BroadcastCard(
-                crate::broadcast_app::CardMsg::Result(message),
+                crate::modules::broadcast::app::CardMsg::Result(message),
             ));
         }
         // Keys too: Escape closes, nothing reaches a shell.
@@ -1159,7 +1160,7 @@ mod tests {
         let before = lines(&app, &ids);
         let _ = app.show_result(None);
         let _ = app.update(Message::BroadcastCard(
-            crate::broadcast_app::CardMsg::Result(compare_card::Msg::SelectOutliers),
+            crate::modules::broadcast::app::CardMsg::Result(compare_card::Msg::SelectOutliers),
         ));
         assert!(app.w.broadcast_card.is_none(), "the result card closes");
         let pick = app.w.broadcast_pick.as_ref().expect("the selection card");
@@ -1174,7 +1175,9 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(lines(&app, &ids), before, "no pane got anything");
         // Apply: the broadcast is the outliers; the next command reaches only them.
-        let _ = app.update(Message::BroadcastPick(crate::broadcast_pick::Msg::Apply));
+        let _ = app.update(Message::BroadcastPick(
+            crate::modules::broadcast::pick::Msg::Apply,
+        ));
         assert!(app.w.broadcast_pick.is_none());
         assert_eq!(app.ring_scope(ring), [(ids[1], false), (ids[2], false)]);
         submit(&mut app, "echo out-$((6*7))");

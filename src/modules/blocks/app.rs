@@ -11,11 +11,10 @@ use alacritty_terminal::term::{Term, TermMode};
 use iced::widget::stack;
 use iced::{Element, Point, Task};
 
-use crate::block_header::{self, Op};
+use super::header::{self as block_header, Op};
 use crate::blocks::{self, BlockId, Estimate, HeaderInfo};
-use crate::broadcast::Origin;
 use crate::clock::ClockZone;
-use crate::i18n::{self, tr};
+use crate::modules::broadcast::ring::Origin;
 use crate::palette_entries::Command;
 use crate::session::PaneId;
 use crate::view::{CellMetrics, ViewEvent};
@@ -78,6 +77,24 @@ impl App {
     pub(crate) fn block_hovered(&mut self, pane: PaneId, block: Option<BlockId>) {
         if let Some(pane) = self.any_pane_mut(pane) {
             pane.blocks.hover = block;
+        }
+    }
+
+    /// The module went off: no block is hovered or selected any more (the header and the bar of
+    /// the selected one go), and a menu that was opened on a block closes. The blocks themselves
+    /// stay.
+    pub(crate) fn blocks_let_go(&mut self) {
+        for win in self.windows_mut() {
+            for tab in &mut win.tabs {
+                for (_, pane) in tab.panes.iter_mut() {
+                    pane.blocks.hover = None;
+                    pane.clear_block_selection();
+                }
+            }
+            if win.menu.as_ref().is_some_and(|menu| menu.block.is_some()) {
+                win.menu = None;
+                win.menu_highlight = None;
+            }
         }
     }
 
@@ -176,12 +193,13 @@ impl App {
     pub(crate) fn block_saved(&mut self, result: Result<PathBuf, String>, cut: bool) {
         if cut && result.is_ok() {
             self.add_notice(
-                tr("The output is larger than 10 MB; only the first 10 MB were saved.").to_owned(),
+                crate::modules::mt("blocks", "the-output-is-larger-than-10-mb-only-the").to_owned(),
             );
         }
         let notice = match result {
-            Ok(path) => i18n::fill(
-                tr("Output saved: {path}"),
+            Ok(path) => crate::modules::mta(
+                "blocks",
+                "output-saved-path",
                 &[(
                     "path",
                     &crate::printable(&recorder::display_path(
@@ -190,8 +208,9 @@ impl App {
                     )),
                 )],
             ),
-            Err(reason) => i18n::fill(
-                tr("The output could not be saved: {reason}"),
+            Err(reason) => crate::modules::mta(
+                "blocks",
+                "the-output-could-not-be-saved-reason",
                 &[("reason", &crate::reason_text(&reason))],
             ),
         };
@@ -213,7 +232,7 @@ impl App {
         let command = match pane.rerun_command(target.block) {
             Ok(command) => command,
             Err(why) => {
-                self.add_notice(tr(why).to_owned());
+                self.add_notice(why.to_owned());
                 return Task::none();
             }
         };
@@ -312,27 +331,27 @@ impl Pane {
     /// grid).
     pub(crate) fn rerun_command(&self, id: BlockId) -> Result<String, &'static str> {
         let Some(marked) = self.session.marked_prompt_waits() else {
-            return Err("Close the full-screen program first.");
+            return Err(crate::modules::mt("blocks", "rerun-close-fullscreen"));
         };
         if !marked && self.prompt.unmarked_prompt().is_none() {
-            return Err("Run again works when the shell waits for a command.");
+            return Err(crate::modules::mt("blocks", "rerun-needs-prompt"));
         }
         if self.line.uncertain() || !self.line.line().is_empty() {
-            return Err("Clear the command line first.");
+            return Err(crate::modules::mt("blocks", "rerun-clear-line"));
         }
         let typed = self.session.block_typed(id).unwrap_or_default();
         if typed.text.contains('\n') {
-            return Err("Only a single-line command can be run again.");
+            return Err(crate::modules::mt("blocks", "rerun-single-line"));
         }
         // A tab the program wrote stays in the grid as one; typed into a shell it would
         // complete instead.
         let command = snippets::clean_text(&typed.text).replace('\t', " ");
         if command.trim().is_empty() {
-            return Err("Only a single-line command can be run again.");
+            return Err(crate::modules::mt("blocks", "rerun-single-line"));
         }
         // A right prompt was cut off by a guess: what is left may not be the command.
         if !typed.certain {
-            return Err("Where this command ends could not be told for sure; copy it instead.");
+            return Err(crate::modules::mt("blocks", "rerun-end-unsure"));
         }
         Ok(command)
     }
@@ -697,7 +716,10 @@ mod tests {
         );
         // Now the command line has text: refused, and the menu leaves the entry out.
         let _ = app.rerun_block(target(ids[0]));
-        assert_eq!(app.notices, [tr("Clear the command line first.")]);
+        assert_eq!(
+            app.notices,
+            [crate::modules::mt("blocks", "clear-the-command-line-first")]
+        );
         assert_eq!(app.focused().line.line(), "b");
         let _ = app.update(Message::View(
             pane,
@@ -715,13 +737,22 @@ mod tests {
         let _ = app.rerun_block(target(ids[1]));
         assert_eq!(
             app.notices,
-            [tr("Run again works when the shell waits for a command.")]
+            [crate::modules::mt(
+                "blocks",
+                "run-again-works-when-the-shell-waits-for-a"
+            )]
         );
         // Over a full-screen program.
         app.notices.clear();
         feed(&mut app, pane, "\x1b[?1049h");
         let _ = app.rerun_block(target(ids[1]));
-        assert_eq!(app.notices, [tr("Close the full-screen program first.")]);
+        assert_eq!(
+            app.notices,
+            [crate::modules::mt(
+                "blocks",
+                "close-the-full-screen-program-first"
+            )]
+        );
         assert_eq!(app.focused().line.line(), "");
     }
 
@@ -740,12 +771,15 @@ mod tests {
             .id;
         assert_eq!(
             app.focused().rerun_command(id),
-            Err("Only a single-line command can be run again.")
+            Err(crate::modules::mt("blocks", "rerun-single-line"))
         );
         let _ = app.rerun_block(menu::BlockRef { pane, block: id });
         assert_eq!(
             app.notices,
-            [tr("Only a single-line command can be run again.")]
+            [crate::modules::mt(
+                "blocks",
+                "only-a-single-line-command-can-be-run-again"
+            )]
         );
         assert_eq!(app.focused().line.line(), "");
     }
@@ -791,13 +825,15 @@ mod tests {
         assert_eq!(
             app.notices,
             [
-                i18n::fill(
-                    tr("Output saved: {path}"),
+                crate::modules::mta(
+                    "blocks",
+                    "output-saved-path",
                     &[("path", &first.display().to_string())]
                 ),
-                i18n::fill(
-                    tr("The output could not be saved: {reason}"),
-                    &[("reason", tr("permission denied"))]
+                crate::modules::mta(
+                    "blocks",
+                    "the-output-could-not-be-saved-reason",
+                    &[("reason", crate::modules::mt("blocks", "permission-denied"))]
                 ),
             ]
         );
@@ -812,8 +848,9 @@ mod tests {
         assert!(app.output_save(target).is_none());
         assert_eq!(
             app.notices,
-            [tr(
-                "No folder for recordings could be found (no home folder)."
+            [crate::modules::mt(
+                "blocks",
+                "no-folder-for-recordings-could-be-found-no"
             )]
         );
     }
@@ -821,13 +858,14 @@ mod tests {
     #[test]
     fn the_10_mb_remark_only_follows_a_saved_file() {
         let (mut app, _pane, _ids) = app_with_failures();
-        let cut = tr("The output is larger than 10 MB; only the first 10 MB were saved.");
+        let cut = crate::modules::mt("blocks", "the-output-is-larger-than-10-mb-only-the");
         // The write failed: only why, never "were saved".
         app.block_saved(Err("the disk is full".to_owned()), true);
         assert_eq!(
             app.notices,
-            [i18n::fill(
-                tr("The output could not be saved: {reason}"),
+            [crate::modules::mta(
+                "blocks",
+                "the-output-could-not-be-saved-reason",
                 &[("reason", &crate::reason_text("the disk is full"))]
             )]
         );
@@ -839,8 +877,9 @@ mod tests {
             app.notices,
             [
                 cut.to_owned(),
-                i18n::fill(
-                    tr("Output saved: {path}"),
+                crate::modules::mta(
+                    "blocks",
+                    "output-saved-path",
                     &[("path", &path.display().to_string())]
                 ),
             ]
@@ -905,13 +944,14 @@ mod tests {
         );
         assert_eq!(
             app.focused().rerun_command(id),
-            Err("Where this command ends could not be told for sure; copy it instead.")
+            Err(crate::modules::mt("blocks", "rerun-end-unsure"))
         );
         let _ = app.rerun_block(menu::BlockRef { pane, block: id });
         assert_eq!(
             app.notices,
-            [tr(
-                "Where this command ends could not be told for sure; copy it instead."
+            [crate::modules::mt(
+                "blocks",
+                "where-this-command-ends-could-not-be-told"
             )]
         );
         assert_eq!(app.focused().line.line(), "");

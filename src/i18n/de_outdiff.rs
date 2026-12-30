@@ -21,14 +21,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Nur wenn eine andere Ausgabe markiert ist",
     ),
     (
-        "Command block: mark for comparison",
-        "Befehlsblock: zum Vergleich markieren",
-    ),
-    (
-        "Command block: compare with marked output",
-        "Befehlsblock: mit markierter Ausgabe vergleichen",
-    ),
-    (
         "Output marked for comparison. Choose “Compare with marked output” on another command block.",
         "Ausgabe zum Vergleich markiert. Wähle „Mit markierter Ausgabe vergleichen“ an einem anderen Befehlsblock.",
     ),

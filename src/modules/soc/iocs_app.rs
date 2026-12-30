@@ -18,15 +18,15 @@ use std::sync::Arc;
 use iced::keyboard::{Key, Modifiers};
 use iced::Task;
 
-use crate::i18n::{fill, tr};
-use crate::iocs_card::{self, Enricher, Msg};
+use super::iocs;
 use crate::menu::BlockRef;
+use crate::modules::soc::iocs_card::{self, Enricher, Msg};
 use crate::plugin::actlog::Outcome;
 use crate::plugin::api::Call;
 use crate::plugin::{enrich, Right};
 use crate::plugin_app::Kind;
 use crate::session::PaneId;
-use crate::{cleantext, focus, iocs, updater, App, Message};
+use crate::{cleantext, focus, updater, App, Message};
 
 /// The number of the last scan (a result of an older one is dropped).
 static SCANS: AtomicU64 = AtomicU64::new(0);
@@ -43,14 +43,25 @@ const _: () = assert!(iocs::MAX_VALUE <= enrich::MAX_VALUE);
 impl App {
     /// "Find IOCs" for `pane`: its selection, or its scrollback without one.
     pub(crate) fn open_iocs(&mut self, pane: PaneId) -> Task<Message> {
+        if !self.modules.is_enabled(super::ID) {
+            return Task::none();
+        }
         let selection = self
             .pane_by_id(pane)
             .and_then(|pane| pane.session.copy_text(false))
             .filter(|text| !text.trim().is_empty());
         let (text, cut, source) = match selection {
-            Some(text) => (text, false, tr("Selection").to_owned()),
+            Some(text) => (
+                text,
+                false,
+                crate::modules::mt("soc", "selection").to_owned(),
+            ),
             None => match self.scrollback_of(pane) {
-                Some((text, cut)) => (text, cut, tr("Scrollback").to_owned()),
+                Some((text, cut)) => (
+                    text,
+                    cut,
+                    crate::modules::mt("soc", "scrollback").to_owned(),
+                ),
                 None => return Task::none(),
             },
         };
@@ -59,6 +70,9 @@ impl App {
 
     /// "Find IOCs in output" for a command block.
     pub(crate) fn open_block_iocs(&mut self, target: BlockRef) -> Task<Message> {
+        if !self.modules.is_enabled(super::ID) {
+            return Task::none();
+        }
         let Some(pane) = self.pane_by_id(target.pane) else {
             return Task::none();
         };
@@ -67,7 +81,7 @@ impl App {
         };
         let command = pane.session.block_command(target.block).unwrap_or_default();
         let source = if command.trim().is_empty() {
-            tr("Command output").to_owned()
+            crate::modules::mt("soc", "command-output").to_owned()
         } else {
             cleantext::one_line_max(&command, SOURCE_CHARS)
         };
@@ -155,8 +169,9 @@ impl App {
                 }
                 let text = state.export_masked(mask);
                 state.note = Some((
-                    fill(
-                        tr("Copied {values}."),
+                    crate::modules::mta(
+                        "soc",
+                        "copied-values",
                         &[("values", &iocs_card::values_text(count))],
                     ),
                     false,
@@ -174,7 +189,10 @@ impl App {
             Msg::Saved(result) => {
                 state.saving = false;
                 state.note = Some(match result {
-                    Ok(name) => (fill(tr("Saved as {file}."), &[("file", &name)]), false),
+                    Ok(name) => (
+                        crate::modules::mta("soc", "saved-as-file", &[("file", &name)]),
+                        false,
+                    ),
                     Err(error) => (error, true),
                 });
                 Task::none()
@@ -265,7 +283,8 @@ impl App {
         {
             if let Some(state) = self.w.iocs.as_mut() {
                 state.note = Some((
-                    tr("A ticked value is a secret; it is not sent to a plugin.").to_owned(),
+                    crate::modules::mt("soc", "a-ticked-value-is-a-secret-it-is-not-sent")
+                        .to_owned(),
                     true,
                 ));
             }
@@ -360,8 +379,9 @@ impl App {
         };
         let answered: Vec<_> = list.into_iter().filter(|item| known(&item.value)).collect();
         state.note = Some((
-            fill(
-                tr("{plugin} answered for {values}."),
+            crate::modules::mta(
+                "soc",
+                "plugin-answered-for-values",
                 &[
                     ("plugin", &title),
                     ("values", &iocs_card::values_text(answered.len())),
@@ -398,13 +418,14 @@ mod tests {
 
     use iced::keyboard::key::Named;
 
-    use crate::iocs_card::Msg;
     use crate::modal::Modal;
+    use crate::modules::soc::iocs;
+    use crate::modules::soc::iocs_card::Msg;
     use crate::plugin::actlog::Outcome;
     use crate::plugin::{fixtures, CallError, Caller, Right};
     use crate::plugin_app::Plugins;
     use crate::view::ViewEvent;
-    use crate::{iocs, menu, palette_entries, App, Message};
+    use crate::{menu, palette_entries, App, Message};
 
     const SIX: &str = "api = 6\nname = \"intel\"\ntitle = \"Intel\"\nversion = \"1\"\nauthor = \"a\"\ndescription = \"d\"\nrights = [\"ioc.enrich\"]\n";
 

@@ -185,10 +185,6 @@ pub enum Command {
     TmuxNewWindow,
     /// Detach from the tmux of the visible tab (the session keeps running on the host).
     TmuxDetach,
-    /// The card "Timeline" (see `timeline_app.rs`).
-    Timeline,
-    /// The card "Triage sets" (see `triage_app.rs`).
-    Triage,
     /// A new tab with the profile of this name (the same as a choice in the menu at "+").
     NewTabWithProfile(String),
     /// Insert the snippet of this name into the focused pane (asks for placeholder values first;
@@ -235,19 +231,10 @@ pub enum Command {
     /// The focused pane's selection marked for "Compare outputs" (`true`), or compared with
     /// the marked output (`false`); see `outdiff_app.rs`.
     SelectionCompare(bool),
-    /// The decoder card with the focused pane's selection (see `decoder_app.rs`).
-    DecodeSelection,
-    /// The IOC card with the focused pane's selection, or its scrollback (see `iocs_app.rs`).
-    FindIocs,
-    /// Something to do with the focused pane's selected block, else its newest finished one
-    /// (the same as in the block's menu).
-    Block(crate::menu::BlockOp),
     /// The focused pane goes back to the window's text size ("Zoom panes with Ctrl+mouse wheel").
     ResetPaneZoom,
     /// A choice of the broadcast menu (start a broadcast for the tab or the group, stop it).
-    Broadcast(crate::broadcast_menu::Choice),
-    /// Exclude the focused pane from the broadcast or include it again (as its context menu).
-    ToggleBroadcastPane,
+    Broadcast(crate::modules::broadcast::menu::Choice),
     /// Start a broadcast over the open panes of the saved selection of this name.
     BroadcastSelection(String),
     /// Forget the input history of the focused pane's host (see `editor/history.rs`).
@@ -724,6 +711,10 @@ fn kind_of(id: &str) -> Kind {
     if Action::from_id(id).is_some() {
         return Kind::Action;
     }
+    // The menu and the input line of the broadcast are shortcuts, listed with the actions.
+    if matches!(id, "broadcast.menu" | "broadcast.input.toggle") {
+        return Kind::Action;
+    }
     match id.split('.').next().unwrap_or_default() {
         "broadcast" => Kind::Broadcast,
         "case" => Kind::Recording,
@@ -884,12 +875,19 @@ fn module_command(
                 tr_in(i18n::other_language(), english).to_owned(),
             )
         });
-    let Some((title, alt_title)) = flipped.or_else(|| {
-        Some((
-            keymap.module_title(id.as_str(), i18n::language())?,
-            keymap.module_title(id.as_str(), i18n::other_language())?,
-        ))
-    }) else {
+    // A title that follows the state (the broadcast's "Exclude / Include this pane").
+    let now = |lang| {
+        crate::modules::broadcast::palette_title(
+            id.as_str(),
+            snapshot.broadcast.focused_excluded,
+            lang,
+        )
+        .map(str::to_owned)
+        .or_else(|| keymap.module_title(id.as_str(), lang))
+    };
+    let Some((title, alt_title)) =
+        flipped.or_else(|| Some((now(i18n::language())?, now(i18n::other_language())?)))
+    else {
         return;
     };
     out.push(PaletteEntry {
@@ -970,7 +968,7 @@ fn broadcast_extras(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             "Broadcast history: {command}",
             Some(("command", &plain(&entry.command))),
             Some(entry.detail.clone()),
-            Command::Broadcast(crate::broadcast_menu::Choice::Recall(entry.seq)),
+            Command::Broadcast(crate::modules::broadcast::menu::Choice::Recall(entry.seq)),
         ));
     }
 }
@@ -1620,7 +1618,7 @@ mod tests {
 
     #[test]
     fn the_visible_tab_offers_its_menu_entries() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let mut state = snapshot(&keymap);
         let has = |entries: &[PaletteEntry], id: &str| entries.iter().any(|entry| entry.id == id);
         let entries = build(&state);
@@ -1705,7 +1703,7 @@ mod tests {
 
     #[test]
     fn the_selection_can_be_compared() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let mut state = snapshot(&keymap);
         state.has_selection = false;
         let ids = |state: &Snapshot<'_>| -> Vec<String> {
@@ -1725,7 +1723,7 @@ mod tests {
 
     #[test]
     fn block_entries_follow_the_focused_panes_block() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let mut state = snapshot(&keymap);
         let block_ids = |state: &Snapshot<'_>| -> Vec<String> {
             build(state)
@@ -1767,19 +1765,25 @@ mod tests {
             .find(|entry| entry.id == "cmd:blocks.run-again")
             .expect("offered while the shell waits");
         assert_eq!(run.command, Command::Run("blocks.run-again".to_owned()));
-        assert_eq!(run.title, tr("Command block: run again"));
+        assert_eq!(
+            run.title,
+            crate::modules::mt("blocks", "cmd-blocks-run-again")
+        );
         // Every title has a translation (searched in the other language).
-        for english in [
-            "Command block: copy output",
-            "Command block: copy command",
-            "Command block: copy as Markdown",
-            "Command block: save output to a file",
-            "Command block: select output",
-            "Command block: run again",
-            "Command block: create rule",
-            "Command block: ask AI",
+        for id in [
+            "cmd-blocks-copy-output",
+            "cmd-blocks-copy-command",
+            "cmd-blocks-copy-markdown",
+            "cmd-blocks-save-output",
+            "cmd-blocks-select-output",
+            "cmd-blocks-run-again",
+            "cmd-blocks-create-rule",
+            "cmd-blocks-ask-ai",
         ] {
-            assert_ne!(tr_in(i18n::Lang::De, english), english);
+            assert_ne!(
+                crate::modules::mt_in(i18n::Lang::De, "blocks", id),
+                crate::modules::mt_in(i18n::Lang::En, "blocks", id)
+            );
         }
     }
 
@@ -1789,7 +1793,7 @@ mod tests {
 
     #[test]
     fn every_action_is_offered_when_it_applies() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let entries = build(&snapshot(&keymap));
         for action in Action::ALL {
             let offered = entries
@@ -1817,7 +1821,7 @@ mod tests {
 
     #[test]
     fn actions_that_cannot_do_anything_now_are_hidden() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let mut state = snapshot(&keymap);
         state.can_jump_prompts = false;
         state.can_jump_failed = false;
@@ -1855,7 +1859,6 @@ mod tests {
             Action::Search,
             Action::ConnectToHost,
             Action::OpenSettings,
-            Action::ToggleBroadcast,
         ] {
             assert!(has(shown), "{shown:?}");
         }
@@ -1869,7 +1872,7 @@ mod tests {
 
     #[test]
     fn shortcuts_follow_the_current_keymap() {
-        let mut keymap = Keymap::default();
+        let mut keymap = crate::modules::probe::keymap();
         let entries = build(&snapshot(&keymap));
         let shortcut = |entries: &[PaletteEntry], action: Action| {
             entries
@@ -1901,7 +1904,7 @@ mod tests {
 
     #[test]
     fn kinds_come_in_a_fixed_order() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let entries = build(&snapshot(&keymap));
         let kinds: Vec<Kind> = entries.iter().map(|entry| entry.kind).collect();
         let mut sorted = kinds.clone();
@@ -1918,7 +1921,7 @@ mod tests {
 
     #[test]
     fn settings_pages_open_their_page() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let entries = build(&snapshot(&keymap));
         for category in Category::ALL {
             let entry = entries
@@ -1934,7 +1937,7 @@ mod tests {
 
     #[test]
     fn tabs_show_title_and_group_or_host() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let entries = build(&snapshot(&keymap));
         let tabs: Vec<&PaletteEntry> = entries
             .iter()
@@ -1954,7 +1957,7 @@ mod tests {
 
     #[test]
     fn the_input_history_of_the_host_can_be_deleted_while_it_has_commands() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let find = |entries: &[PaletteEntry]| {
             entries
                 .iter()
@@ -1974,7 +1977,7 @@ mod tests {
 
     #[test]
     fn a_shared_connection_can_be_disconnected_from_its_pane() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let find = |entries: &[PaletteEntry]| {
             entries
                 .iter()
@@ -1999,7 +2002,7 @@ mod tests {
 
     #[test]
     fn host_lists_open_the_dialog_with_the_list() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let entries = build(&snapshot(&keymap));
         let lists: Vec<&PaletteEntry> = entries
             .iter()
@@ -2045,7 +2048,7 @@ mod tests {
         assert!(plain(&long).ends_with('…'));
         assert_eq!(plain(""), "");
         // Odd tab titles never reach the list as they are.
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let state = Snapshot {
             tabs: vec![TabInfo {
                 id: 1,
@@ -2066,7 +2069,7 @@ mod tests {
 
     #[test]
     fn broadcast_is_offered_as_start_or_stop_depending_on_the_tab() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let offered = |on: bool, grouped: bool| {
             build(&Snapshot {
                 broadcast: BroadcastState {
@@ -2158,14 +2161,13 @@ mod tests {
         assert_eq!(entry.hint.as_deref(), Some("19:49 · 6 hosts"));
         assert_eq!(
             entry.command,
-            Command::Broadcast(crate::broadcast_menu::Choice::Recall(7))
+            Command::Broadcast(crate::modules::broadcast::menu::Choice::Recall(7))
         );
     }
 
     #[test]
     fn recording_is_offered_as_start_or_stop_depending_on_the_pane() {
-        let mut keymap = Keymap::default();
-        let _ = crate::modules::ModulesApp::open(None).apply(&mut keymap);
+        let keymap = crate::modules::probe::keymap();
         let find = |recording: Option<bool>| {
             let entries = build(&Snapshot {
                 recording,
@@ -2231,7 +2233,7 @@ mod tests {
 
     #[test]
     fn snippets_for_other_panes_are_hidden_behind_one_row() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let mut state = Snapshot {
             snippets: vec![
                 scoped("Fits", &[], 1),
@@ -2284,7 +2286,7 @@ mod tests {
 
     #[test]
     fn with_broadcast_the_hint_names_the_panes_that_do_not_fit() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let state = Snapshot {
             snippets: vec![
                 scoped("Two", &["db-01", "#4"], 3),
@@ -2321,7 +2323,7 @@ mod tests {
 
     #[test]
     fn every_snippet_gets_an_entry_with_its_hint_and_runs_by_name() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let entries = build(&snapshot(&keymap));
         let found: Vec<_> = entries
             .iter()
@@ -2396,7 +2398,7 @@ mod tests {
 
     #[test]
     fn workspaces_are_switched_left_and_saved_from_the_palette() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let rows = |snapshot: &Snapshot<'_>| -> Vec<PaletteEntry> {
             build(snapshot)
                 .into_iter()
@@ -2441,7 +2443,7 @@ mod tests {
 
     #[test]
     fn layouts_are_opened_and_saved_from_the_palette() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let entries = build(&snapshot(&keymap));
         let found: Vec<_> = entries
             .iter()
@@ -2516,7 +2518,7 @@ mod tests {
 
     #[test]
     fn every_scheme_gets_a_color_scheme_entry_that_names_its_setting() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let entries = build(&snapshot(&keymap));
         let found: Vec<_> = entries
             .iter()
@@ -2565,7 +2567,7 @@ mod tests {
 
     #[test]
     fn scheme_entries_are_found_in_both_languages() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let en = build(&snapshot(&keymap));
         i18n::set_language(i18n::Lang::De);
         let de = build(&snapshot(&keymap));
@@ -2589,7 +2591,7 @@ mod tests {
 
     #[test]
     fn counts_are_capped() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let state = Snapshot {
             tabs: (0..500)
                 .map(|id| TabInfo {
@@ -2643,7 +2645,7 @@ mod tests {
 
     #[test]
     fn ids_are_unique_and_stable() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let first = build(&snapshot(&keymap));
         let again = build(&snapshot(&keymap));
         assert_eq!(ids(&first), ids(&again));
@@ -2655,7 +2657,7 @@ mod tests {
 
     #[test]
     fn german_titles_are_searchable_in_english_and_the_other_way_round() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let entries = build(&snapshot(&keymap));
         let copy = entries
             .iter()
@@ -2676,7 +2678,7 @@ mod tests {
 
     #[test]
     fn every_profile_gets_a_new_tab_entry() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let entries = build(&snapshot(&keymap));
         let profile_entries: Vec<_> = entries
             .iter()
@@ -2744,7 +2746,7 @@ mod tests {
             }
         }
         let _reset = Reset;
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         set_language(Lang::De);
         // The built-in profile's label is translated by the app that builds the snapshot.
         let german = Snapshot {
@@ -2805,7 +2807,7 @@ mod tests {
     #[test]
     fn every_context_menu_entry_stays_reachable_when_hidden() {
         use crate::menu::{Elsewhere, ENTRIES};
-        let keymap = Keymap::with_builtin_modules();
+        let keymap = crate::modules::probe::keymap();
         let snapshot = everything_on(&keymap);
         assert!(snapshot.comfort.scrollback && snapshot.comfort.viewer.is_some());
         let ids: Vec<String> = build(&snapshot).into_iter().map(|entry| entry.id).collect();
@@ -2841,7 +2843,7 @@ mod tests {
 
     #[test]
     fn the_block_and_broadcast_gaps_of_the_menu_are_in_the_palette() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let find = |snapshot: &Snapshot<'_>, id: &str| {
             build(snapshot).into_iter().find(|entry| entry.id == id)
         };
@@ -2868,7 +2870,6 @@ mod tests {
         let include = find(&state, "cmd:broadcast.pane.toggle").expect("excluded");
         assert_eq!(include.title, "Include this pane in broadcast");
         for text in [
-            "Command block: copy command and output",
             "Exclude this pane from broadcast",
             "Include this pane in broadcast",
         ] {
@@ -2878,7 +2879,7 @@ mod tests {
 
     #[test]
     fn tmux_entries_follow_the_focused_pane_and_tab() {
-        let keymap = Keymap::default();
+        let keymap = crate::modules::probe::keymap();
         let ids = |snapshot: &Snapshot<'_>| -> Vec<String> {
             build(snapshot)
                 .into_iter()

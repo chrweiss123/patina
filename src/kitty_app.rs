@@ -25,9 +25,9 @@ use iced::keyboard::key::{NativeCode, Physical};
 use iced::keyboard::{Key, Location};
 use iced::{keyboard, Task};
 
-use crate::broadcast::Origin;
 use crate::keys;
 use crate::kitty_keys::{self, Encoded, Kind, Stroke};
+use crate::modules::broadcast::ring::Origin;
 use crate::session::PaneId;
 use crate::{App, Message};
 

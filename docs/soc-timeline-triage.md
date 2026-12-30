@@ -106,3 +106,11 @@ Every command must pass an allow rule, not a list of bad commands:
 A set with one command that does not pass is refused as a whole, with a notice that names the
 file, the command and the reason. The check runs again right before each command goes. It is
 a safety net, not a sandbox: read the commands on the card.
+
+## As a module
+
+The timeline and the triage sets belong to the module `soc` ([Modules](modules.md), [SOC
+tools](soc-tools.md)). Switched off, `soc.timeline` and `soc.triage` are gone from the palette and no
+card opens. A set that runs when the module goes off is stopped like with Stop: Ctrl+C goes to its pane,
+the evidence log notes how many commands ran, and nothing more is sent. Your
+sets on disk are not touched.

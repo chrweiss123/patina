@@ -5,8 +5,8 @@
 //! marks and output are fed in; nothing reaches a network or a real host.
 
 use super::*;
+use crate::modules::soc::triage::Loaded;
 use crate::session::Shell;
-use crate::triage::Loaded;
 use iced::keyboard::key::Named;
 
 fn app() -> App {

@@ -14,13 +14,15 @@ use iced::keyboard::{Key, Modifiers};
 use iced::Task;
 
 use crate::focus::{self, Scope};
-use crate::i18n::{self, count_text, fill, tr};
+use crate::i18n::{self, tr};
 use crate::modules::case::evidence::redact;
 use crate::modules::case::evidence::store;
 use crate::modules::case::evidence_app;
 use crate::modules::case::file::{self as case, Draft};
-use crate::timeline::{self, BlockFacts, Event as Row, Meta, PaneBlocks, PaneLog, Source};
-use crate::timeline_card::{self, Msg};
+use crate::modules::soc::timeline::{
+    self, BlockFacts, Event as Row, Meta, PaneBlocks, PaneLog, Source,
+};
+use crate::modules::soc::timeline_card::{self, Msg};
 use crate::{blocks, clock, recorder, updater};
 use crate::{App, Message};
 
@@ -118,6 +120,9 @@ impl App {
     /// Opens the card (palette): the blocks are collected now, the running logs read in the
     /// background.
     pub(crate) fn open_timeline(&mut self) -> Task<Message> {
+        if !self.modules.is_enabled(super::ID) {
+            return Task::none();
+        }
         self.close_for_card();
         self.w.input_line_focused = false;
         focus::clear(Scope::Timeline);
@@ -219,8 +224,9 @@ impl App {
             Event::Exported(result) => {
                 let notice = match result {
                     Ok(path) => (
-                        fill(
-                            tr("Saved as {path}."),
+                        crate::modules::mta(
+                            "soc",
+                            "saved-as-path",
                             &[(
                                 "path",
                                 &recorder::display_path(&path, self.recording_env.home.as_deref()),
@@ -284,14 +290,16 @@ impl App {
         };
         let Source::Block { pane, block } = event.source else {
             self.timeline_notice(
-                tr("This row is only in the evidence log; the card \"Evidence logs\" shows it.")
-                    .to_owned(),
+                crate::modules::mt("soc", "this-row-is-only-in-the-evidence-log-the").to_owned(),
                 false,
             );
             return Task::none();
         };
         let Some(revealed) = self.reveal_pane(pane) else {
-            self.timeline_notice(tr("The pane of this row is closed.").to_owned(), true);
+            self.timeline_notice(
+                crate::modules::mt("soc", "the-pane-of-this-row-is-closed").to_owned(),
+                true,
+            );
             return Task::none();
         };
         // The card closes: the block is to be seen.
@@ -307,7 +315,9 @@ impl App {
         let task = self.finish_reveal(revealed);
         self.w.timeline = None;
         if !found {
-            self.show_toast(tr("The block has left the scrollback.").to_owned());
+            self.show_toast(
+                crate::modules::mt("soc", "the-block-has-left-the-scrollback").to_owned(),
+            );
         }
         task
     }
@@ -317,7 +327,7 @@ impl App {
     fn timeline_add_to_case(&mut self) -> Task<Message> {
         if self.case.is_none() {
             self.timeline_notice(
-                tr("Open or create a case first (palette: \"Open case…\").").to_owned(),
+                crate::modules::mt("soc", "open-or-create-a-case-first-palette-open").to_owned(),
                 true,
             );
             return Task::none();
@@ -333,17 +343,16 @@ impl App {
         let events = Arc::clone(&card.events);
         let logs = Arc::clone(&card.logs);
         if chosen.is_empty() {
-            self.timeline_notice(tr("The case has these rows already.").to_owned(), false);
+            self.timeline_notice(
+                crate::modules::mt("soc", "the-case-has-these-rows-already").to_owned(),
+                false,
+            );
             return Task::none();
         }
         let drafts = self.timeline_drafts(&events, &logs, &chosen);
         let count = drafts.len();
         self.timeline_notice(
-            count_text(
-                count,
-                "1 row goes into the case file.",
-                "{count} rows go into the case file.",
-            ),
+            crate::modules::mtn("soc", "count-rows-go-into-the-case-file", count),
             false,
         );
         if let Some(card) = self.w.timeline.as_mut() {
@@ -434,11 +443,12 @@ impl App {
                     .map(|()| path.clone())
                     .map_err(|err| {
                         if err.kind() == std::io::ErrorKind::AlreadyExists {
-                            tr("A file of this name exists already; choose another name.")
+                            crate::modules::mt("soc", "a-file-of-this-name-exists-already-choose")
                                 .to_owned()
                         } else {
-                            fill(
-                                tr("The file could not be written: {error}"),
+                            crate::modules::mta(
+                                "soc",
+                                "the-file-could-not-be-written-error",
                                 &[("error", &err.to_string())],
                             )
                         }

@@ -804,7 +804,7 @@ impl App {
         if tab.group.take().is_some() {
             self.add_notice(tr("The tab left its host group.").to_owned());
         }
-        crate::broadcast_app::leave_rings(&mut tab, self.metrics);
+        crate::modules::broadcast::app::leave_rings(&mut tab, self.metrics);
         tab.input_line = None;
         self.prune_input_lines();
         tab.finished = None;

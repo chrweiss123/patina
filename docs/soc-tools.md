@@ -107,3 +107,15 @@ masked text would find nothing), so click it only when the plugin may see them. 
 a secret of the vault or of a password manager (a password that reads as a domain) is never
 sent: the lookup says so and sends nothing while it is ticked. See
 [Plugins](plugins.md) for granting rights.
+
+## As a module
+
+The tools of this page and the [timeline and triage](soc-timeline-triage.md) are the module `soc`
+([Modules](modules.md)): the commands `soc.decode`, `soc.iocs.find`, `soc.iocs.block`, `soc.iocs.copy`,
+`soc.iocs.copy-defanged`, `soc.timeline` and `soc.triage`, the entries in the context menu and the
+palette, the marks on indicators in the terminal and the settings section are the module's.
+
+Switched off, all of that is gone, and no card of the module opens: the context menu has no "Decode
+selection", "Find IOCs" or "Copy IOC", the terminal marks nothing, and the open cards close. Your
+settings, your own triage sets and the entries the case file already holds stay; switching the module on
+again brings everything back.

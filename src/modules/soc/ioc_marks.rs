@@ -40,7 +40,7 @@ use alacritty_terminal::grid::{Dimensions, Grid};
 use alacritty_terminal::term::cell::Cell;
 use alacritty_terminal::term::Term;
 
-use crate::iocs::{self, Kind};
+use crate::modules::soc::iocs::{self, Kind};
 
 /// Most rows whose marks are kept; the cache starts afresh when it is full.
 pub const MAX_CACHED_ROWS: usize = 8192;

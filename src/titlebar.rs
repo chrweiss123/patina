@@ -38,16 +38,41 @@ const WINDOW_BUTTONS: f32 = 3.0;
 /// narrow form: three header buttons, the divider with its margins and the
 /// three window buttons, with the gaps between all seven elements.
 fn controls_width() -> f32 {
-    HEADER_BUTTONS * dim::header_button()
+    // Without the broadcast button (its module is off): one button and one gap less.
+    let missing = if broadcast_button_on() { 0.0 } else { 1.0 };
+    (HEADER_BUTTONS - missing) * dim::header_button()
         + (dim::border_width() + 2.0 * dim::bar_divider_margin())
         + WINDOW_BUTTONS * dim::window_button()
-        + 6.0 * dim::bar_gap()
+        + (6.0 - missing) * dim::bar_gap()
+}
+
+thread_local! {
+    static PRESENTATION_BUTTON: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    static BROADCAST_BUTTON: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Tells the header whether the `broadcast` module is on (its button, its pill and their room).
+pub fn set_broadcast_button(on: bool) {
+    BROADCAST_BUTTON.with(|b| b.set(on));
+}
+
+fn broadcast_button_on() -> bool {
+    BROADCAST_BUTTON.with(std::cell::Cell::get)
+}
+
+/// Tells the header whether the `presentation` module is on (its button, and the room for it).
+/// The window is drawn on one thread; a module that is off has no button.
+pub fn set_presentation_button(on: bool) {
+    PRESENTATION_BUTTON.with(|b| b.set(on));
 }
 
 /// The width the presentation mode button takes (with its gap) in a window `window_width`
 /// wide: 0 where it would take the room of the one tab the smallest window keeps (there the
 /// search button's place shows it while the mode is on, see `view`).
 pub fn presentation_space(window_width: f32) -> f32 {
+    if !PRESENTATION_BUTTON.with(std::cell::Cell::get) {
+        return 0.0;
+    }
     let width = dim::header_button() + dim::bar_gap();
     if window_width - chrome_width() - dim::tab_min_width() >= width {
         width
@@ -60,7 +85,11 @@ pub fn presentation_space(window_width: f32) -> f32 {
 /// always leaves this room, so the button can grow without pushing the tabs
 /// into the window buttons.
 fn broadcast_extra() -> f32 {
-    dim::broadcast_wide() - dim::header_button()
+    if broadcast_button_on() {
+        dim::broadcast_wide() - dim::header_button()
+    } else {
+        0.0
+    }
 }
 
 /// Space in the header bar besides the tab strip: padding, logo, the controls
@@ -182,16 +211,22 @@ pub fn profile_menu_origin(strip: &StripLayout) -> iced::Point {
     iced::Point::new(x, dim::header_height() - dim::space_xs())
 }
 
-/// Where the broadcast menu opens (window coordinates): below the left edge of the broadcast
-/// button in a window `window_width` wide (`wide`: the button shows the broadcast's pill), as
-/// `view` lays out the controls at the right.
-pub fn broadcast_anchor(window_width: f32, wide: bool) -> iced::Point {
-    let right = window_width
+/// The right edge of the slot before the settings button, where the broadcast button ends (or the
+/// presentation button, while the broadcast module is off).
+fn broadcast_right(window_width: f32) -> f32 {
+    window_width
         - dim::bar_pad_right()
         - WINDOW_BUTTONS * dim::window_button()
         - (dim::border_width() + 2.0 * dim::bar_divider_margin())
         - dim::header_button()
-        - 5.0 * dim::bar_gap();
+        - 5.0 * dim::bar_gap()
+}
+
+/// Where the broadcast menu opens (window coordinates): below the left edge of the broadcast
+/// button in a window `window_width` wide (`wide`: the button shows the broadcast's pill), as
+/// `view` lays out the controls at the right.
+pub fn broadcast_anchor(window_width: f32, wide: bool) -> iced::Point {
+    let right = broadcast_right(window_width);
     let width = if wide {
         dim::broadcast_wide()
     } else {
@@ -206,6 +241,13 @@ pub fn broadcast_anchor(window_width: f32, wide: bool) -> iced::Point {
 /// Where the presentation mode menu opens (window coordinates): below the left edge of its
 /// button, which stands left of the broadcast button (`wide`: that shows the broadcast's pill).
 pub fn presentation_anchor(window_width: f32, wide: bool) -> iced::Point {
+    if !broadcast_button_on() {
+        let anchor = broadcast_anchor(window_width, false);
+        return iced::Point::new(
+            (broadcast_right(window_width) - dim::header_button()).max(0.0),
+            anchor.y,
+        );
+    }
     let broadcast = broadcast_anchor(window_width, wide);
     iced::Point::new(
         (broadcast.x - dim::bar_gap() - dim::header_button()).max(0.0),
@@ -811,13 +853,13 @@ fn presentation_button(on: bool, keymap: &Keymap) -> Element<'static, Event> {
         (
             ButtonKind::Primary,
             t.on_verdigris,
-            "Presentation mode is on: addresses, names and secrets are masked on the screen and in copies. Right click: what is masked",
+            crate::modules::mt("presentation", "toggle-help-on"),
         )
     } else {
         (
             ButtonKind::Ghost,
             t.text_tertiary,
-            "Presentation mode (right click: what is masked)",
+            crate::modules::mt("presentation", "toggle-help-off"),
         )
     };
     let button = icon_button(
@@ -827,7 +869,7 @@ fn presentation_button(on: bool, keymap: &Keymap) -> Element<'static, Event> {
         dim::radius_button_large(),
         color,
         Event::TogglePresentation,
-        tip::for_action(help, keymap, Action::TogglePresentation),
+        tip::for_command(help, keymap, "presentation.toggle"),
     );
     mouse_area(button)
         .on_right_press(Event::PresentationMenu)
@@ -839,10 +881,11 @@ fn presentation_button(on: bool, keymap: &Keymap) -> Element<'static, Event> {
 fn broadcast_label(info: BroadcastInfo) -> String {
     let n = info.targets.to_string();
     if info.targets >= info.total {
-        fill(tr("Broadcast · {n}"), &[("n", &n)])
+        crate::modules::mta("broadcast", "pill-all", &[("n", &n)])
     } else {
-        fill(
-            tr("Broadcast · {n} of {total}"),
+        crate::modules::mta(
+            "broadcast",
+            "pill-some",
             &[("n", &n), ("total", &info.total.to_string())],
         )
     }
@@ -862,7 +905,11 @@ fn broadcast_button(info: Option<BroadcastInfo>, keymap: &Keymap) -> Element<'st
             radius,
             t.text_tertiary,
             Event::ToggleBroadcast,
-            tip::for_action("Broadcast menu", keymap, Action::ToggleBroadcast),
+            tip::for_command(
+                crate::modules::mt("broadcast", "cmd-broadcast-menu"),
+                keymap,
+                "broadcast.menu",
+            ),
         );
     };
     let label = broadcast_label(info);
@@ -1502,7 +1549,7 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         search,
         meter,
         presentation,
-        broadcast_button(bar.broadcast, bar.keymap),
+        broadcast_button_on().then(|| broadcast_button(bar.broadcast, bar.keymap)),
         settings,
         divider,
         window_button(Glyph::Minimize, Event::Minimize, tr("Minimise")),
@@ -2049,9 +2096,10 @@ mod tests {
         let label = |targets, total| broadcast_label(BroadcastInfo { targets, total });
         assert_eq!(label(5, 5), "Broadcast · 5");
         assert_eq!(label(3, 4), "Broadcast · 3 of 4");
-        for key in ["Broadcast · {n}", "Broadcast · {n} of {total}"] {
-            assert!(crate::i18n::tests::has_german(key), "{key}");
-        }
+        // The German pill is the module's own text.
+        crate::i18n::set_language(crate::i18n::Lang::De);
+        assert_eq!(label(3, 4), "Broadcast · 3 von 4");
+        crate::i18n::set_language(crate::i18n::Lang::En);
     }
 
     #[test]

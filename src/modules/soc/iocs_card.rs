@@ -25,8 +25,8 @@ use iced::widget::{button, column, container, responsive, row, scrollable, Id};
 use iced::{Element, Length, Padding, Task};
 
 use crate::focus::{self, Effect, Scope, Spec};
-use crate::i18n::{count_text, fill, tr};
-use crate::iocs::{self, Format, Found, Ioc, Kind};
+use crate::i18n::tr;
+use crate::modules::soc::iocs::{self, Format, Found, Ioc, Kind};
 use crate::overlay::{self, CardKind, Place};
 use crate::plugin::enrich::{Enrichment, Verdict};
 use crate::plugin::CallError;
@@ -321,7 +321,7 @@ fn value_row<'a>(state: &'a State, index: usize, ioc: &'a Ioc) -> Element<'a, Ms
             .size(dim::font_small())
             .color(t.text_weak),
         control(
-            tr("Copy").to_owned(),
+            crate::modules::mt("soc", "copy").to_owned(),
             ButtonKind::Ghost,
             Some(Msg::CopyValue(index))
         ),
@@ -354,7 +354,7 @@ fn value_row<'a>(state: &'a State, index: usize, ioc: &'a Ioc) -> Element<'a, Ms
         // The host it leads to, so the user sees where before the click.
         let host = crate::urlhost::host_of(link).unwrap_or_default();
         said = said.push(control(
-            fill(tr("Open {host}"), &[("host", &host)]),
+            crate::modules::mta("soc", "open-host", &[("host", &host)]),
             ButtonKind::Ghost,
             Some(Msg::OpenLink(ioc.value.clone())),
         ));
@@ -381,8 +381,9 @@ fn chips<'a>(state: &'a State, found: &'a Found) -> Element<'a, Msg> {
         }
     };
     chips.push(overlay::pill_button(
-        fill(
-            tr("All ({count})"),
+        crate::modules::mta(
+            "soc",
+            "all-count",
             &[("count", &found.iocs.len().to_string())],
         ),
         kind_of(state.filter.is_none()),
@@ -417,18 +418,18 @@ fn lookups<'a>(state: &'a State) -> Option<Element<'a, Msg>> {
         .iter()
         .map(|enricher| {
             control(
-                fill(tr("Look up with {plugin}"), &[("plugin", &enricher.title)]),
+                crate::modules::mta("soc", "look-up-with-plugin", &[("plugin", &enricher.title)]),
                 ButtonKind::Secondary,
                 ready.then(|| Msg::Enrich(enricher.name.clone())),
             )
         })
         .collect();
     let hint = if state.asking.is_some() {
-        tr("Asking the plugin…").to_owned()
+        crate::modules::mt("soc", "asking-the-plugin").to_owned()
     } else if ticked > crate::plugin::enrich::MAX_VALUES {
-        tr("Tick at most 50 values for a lookup.").to_owned()
+        crate::modules::mt("soc", "tick-at-most-50-values-for-a-lookup").to_owned()
     } else {
-        tr("Only the ticked values go to the plugin.").to_owned()
+        crate::modules::mt("soc", "only-the-ticked-values-go-to-the-plugin").to_owned()
     };
     buttons.push(overlay::hint(hint));
     Some(
@@ -458,11 +459,11 @@ fn export_row<'a>(state: &'a State) -> Element<'a, Msg> {
         })
         .collect();
     parts.push(control(
-        tr("Copy").to_owned(),
+        crate::modules::mt("soc", "copy").to_owned(),
         ButtonKind::Secondary,
         Some(Msg::Copy),
     ));
-    let field = text_input(tr("File (~/iocs.csv)"), &state.path)
+    let field = text_input(crate::modules::mt("soc", "file-iocs-csv"), &state.path)
         .id(path_id())
         .on_input(Msg::Path)
         .on_submit(Msg::Save)
@@ -472,7 +473,7 @@ fn export_row<'a>(state: &'a State) -> Element<'a, Msg> {
         .style(overlay::input_style(dim::radius_button()));
     let field = focus::control(field, Spec::text(path_id()), dim::radius_button());
     let save = control(
-        tr("Save").to_owned(),
+        crate::modules::mt("soc", "save").to_owned(),
         ButtonKind::Secondary,
         (!state.saving && !state.path.trim().is_empty()).then_some(Msg::Save),
     );
@@ -492,8 +493,11 @@ fn panel<'a>(state: &'a State, width: f32, list_height: f32, anim: f32) -> Eleme
     let content = focus::scoped(Scope::Iocs, state.focus.shown(), || {
         let t = theme::tokens();
         let head = row![
-            overlay::title_sized(tr("Indicators of compromise"), dim::font_title()),
-            overlay::pill(tr("Local only"), PillKind::Verdigris),
+            overlay::title_sized(
+                crate::modules::mt("soc", "indicators-of-compromise"),
+                dim::font_title()
+            ),
+            overlay::pill(crate::modules::mt("soc", "local-only"), PillKind::Verdigris),
             iced::widget::space::horizontal(),
             text(state.source.clone())
                 .size(dim::font_small())
@@ -504,12 +508,13 @@ fn panel<'a>(state: &'a State, width: f32, list_height: f32, anim: f32) -> Eleme
         .align_y(iced::Alignment::Center);
         let mut body = column![head].spacing(dim::space_m());
         let Some(found) = &state.found else {
-            body = body.push(overlay::hint(tr("Looking for IOCs…")));
+            body = body.push(overlay::hint(crate::modules::mt("soc", "looking-for-iocs")));
             return column![body, footer(state)].spacing(dim::scaled(18.0));
         };
         if found.iocs.is_empty() {
-            body = body.push(overlay::hint(tr(
-                "No IP addresses, domains, URLs, e-mail addresses or hashes found.",
+            body = body.push(overlay::hint(crate::modules::mt(
+                "soc",
+                "no-ip-addresses-domains-urls-e-mail",
             )));
             return column![body, footer(state)].spacing(dim::scaled(18.0));
         }
@@ -517,19 +522,24 @@ fn panel<'a>(state: &'a State, width: f32, list_height: f32, anim: f32) -> Eleme
         let shown = state.shown();
         let all_ticked = !shown.is_empty() && shown.iter().all(|i| state.ticked.contains(i));
         let tools = row![
-            overlay::switch(state.defanged, tr("Defanged"), Msg::Defang),
+            overlay::switch(
+                state.defanged,
+                crate::modules::mt("soc", "defanged"),
+                Msg::Defang
+            ),
             iced::widget::space::horizontal(),
-            text(fill(
-                tr("{ticked} ticked"),
+            text(crate::modules::mta(
+                "soc",
+                "ticked-ticked",
                 &[("ticked", &state.ticked.len().to_string())]
             ))
             .size(dim::font_small())
             .color(t.text_weak),
             control(
                 if all_ticked {
-                    tr("Untick all").to_owned()
+                    crate::modules::mt("soc", "untick-all").to_owned()
                 } else {
-                    tr("Tick all shown").to_owned()
+                    crate::modules::mt("soc", "tick-all-shown").to_owned()
                 },
                 ButtonKind::Ghost,
                 Some(Msg::TickAll(!all_ticked)),
@@ -560,8 +570,9 @@ fn panel<'a>(state: &'a State, width: f32, list_height: f32, anim: f32) -> Eleme
                 .max_height(list_height),
         );
         if shown.len() > MAX_DRAWN {
-            body = body.push(overlay::hint(fill(
-                tr("The first {drawn} of {count} values are shown; copies and saves cover all of them."),
+            body = body.push(overlay::hint(crate::modules::mta(
+                "soc",
+                "the-first-drawn-of-count-values-are-shown",
                 &[
                     ("drawn", &MAX_DRAWN.to_string()),
                     ("count", &shown.len().to_string()),
@@ -570,7 +581,7 @@ fn panel<'a>(state: &'a State, width: f32, list_height: f32, anim: f32) -> Eleme
         }
         if found.cut {
             body = body.push(overlay::hint_colored(
-                tr("The text was too long or held too many values; only a part was searched."),
+                crate::modules::mt("soc", "the-text-was-too-long-or-held-too-many"),
                 t.copper_text,
             ));
         }
@@ -588,7 +599,7 @@ fn panel<'a>(state: &'a State, width: f32, list_height: f32, anim: f32) -> Eleme
 
 fn footer<'a>(state: &'a State) -> Element<'a, Msg> {
     let t = theme::tokens();
-    let mut buttons = row![overlay::key_hint("Esc", tr("close"))]
+    let mut buttons = row![overlay::key_hint("Esc", crate::modules::mt("soc", "close"))]
         .spacing(dim::space_m())
         .align_y(iced::Alignment::Center);
     if let Some((note, error)) = &state.note {
@@ -601,7 +612,7 @@ fn footer<'a>(state: &'a State) -> Element<'a, Msg> {
     buttons
         .push(iced::widget::space::horizontal())
         .push(control(
-            tr("Close").to_owned(),
+            crate::modules::mt("soc", "close-2").to_owned(),
             ButtonKind::Primary,
             Some(Msg::Close),
         ))
@@ -610,7 +621,7 @@ fn footer<'a>(state: &'a State) -> Element<'a, Msg> {
 
 /// "3 values" for a count.
 pub fn values_text(count: usize) -> String {
-    count_text(count, "1 value", "{count} values")
+    crate::modules::mtn("soc", "count-values", count)
 }
 
 /// The modal card over the whole window.

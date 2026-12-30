@@ -424,7 +424,7 @@ impl Change {
             }
             Change::RecordingRedactPatterns(value) => settings.recording.redact_patterns = value,
             Change::PresentationMask(category, on) => {
-                settings.presentation.mask = crate::present_settings::ticked(
+                settings.presentation.mask = crate::modules::presentation::settings::ticked(
                     std::mem::take(&mut settings.presentation.mask),
                     category,
                     on,
@@ -1719,7 +1719,7 @@ impl State {
             Category::Privacy => {
                 let mut sections = vec![settings_pages::section(
                     Some(tr("Presentation mode")),
-                    crate::present_settings::settings_rows(settings, keymap),
+                    crate::modules::presentation::settings::settings_rows(settings, keymap),
                 )];
                 // Without an AI provider the levels have nothing to apply to.
                 if self.ready(terms::Feature::AiProvider) {

@@ -7,8 +7,9 @@ use iced::widget::{column, row};
 use iced::Element;
 
 use crate::config::Settings;
-use crate::i18n::{fill, tr};
+use crate::i18n::tr;
 use crate::modules::case::evidence::redact::Category;
+use crate::modules::{mt, mta};
 use crate::settings_pages::{muted, row_label, switch};
 use crate::settings_ui::{Change, Message as SettingsMessage};
 use crate::theme::dim;
@@ -33,14 +34,11 @@ pub(crate) fn settings_rows<'a>(
     settings: &'a Settings,
     keymap: &'a crate::keymap::Keymap,
 ) -> Vec<Element<'a, SettingsMessage>> {
-    let shortcut = keymap.shortcut_label(crate::keymap::Action::TogglePresentation);
+    let shortcut = keymap.label_of("presentation.toggle");
     let about = if shortcut.is_empty() {
-        tr("Masks addresses, names and secrets on the screen and in copies, for screen sharing. Switch it with the eye button in the header bar.").to_owned()
+        mt(super::ID, "settings-about").to_owned()
     } else {
-        fill(
-            tr("Masks addresses, names and secrets on the screen and in copies, for screen sharing. Switch it with the eye button in the header bar or {key}."),
-            &[("key", &shortcut)],
-        )
+        mta(super::ID, "settings-about-key", &[("key", &shortcut)])
     };
     let mut list = column![row_label(tr("Mask")), muted(about)].spacing(dim::space_s());
     for category in Category::ALL {
@@ -54,9 +52,7 @@ pub(crate) fn settings_rows<'a>(
             .align_y(iced::Alignment::Center),
         );
     }
-    list = list.push(muted(
-        tr("Own patterns are those of the evidence log (above). Programs in the panes still see the real text.").to_owned(),
-    ));
+    list = list.push(muted(mt(super::ID, "settings-own-patterns").to_owned()));
     vec![iced::widget::container(list)
         .padding([dim::space_l(), 0.0])
         .into()]

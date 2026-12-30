@@ -5,7 +5,7 @@
 
 use iced::Task;
 
-use crate::broadcast::RingId;
+use crate::modules::broadcast::ring::RingId;
 use crate::session::PaneId;
 use crate::{hostcopy, App, Message, Pane};
 
@@ -107,9 +107,10 @@ impl App {
 mod tests {
 
     use super::*;
-    use crate::broadcast_app::tab_pane_ids;
+    use crate::modules::broadcast::app::tab_pane_ids;
+    use crate::modules::broadcast::menu as broadcast_menu;
     use crate::session::GridSize;
-    use crate::{broadcast_menu, connection, group, hosts, palette_entries, tabmenu, Tab};
+    use crate::{connection, group, hosts, palette_entries, tabmenu, Tab};
 
     use crate::test_env::app;
 

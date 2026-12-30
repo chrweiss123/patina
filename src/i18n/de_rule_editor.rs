@@ -158,7 +158,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("on {hosts}", "auf {hosts}"),
     // A rule from a command block
     ("Create rule from this block", "Regel aus diesem Block erstellen"),
-    ("Command block: create rule", "Befehlsblock: Regel erstellen"),
     ("Output of “{command}”", "Ausgabe von „{command}“"),
     ("When “{command}” fails", "Wenn „{command}“ fehlschlägt"),
     ("This command block is no longer available.", "Dieser Befehlsblock ist nicht mehr verfügbar."),
