@@ -24,15 +24,21 @@ Patina is a private project. This roadmap shows direction, not dates.
 
 - Change mode, BMC access (IPMI SOL), optional session handover
 
-## 2.8
-
-- File preview in a pane (Markdown, images, JSON/YAML/CSV, logs; local and over the file tree via ssh, read only): the first built-in pane type of the modular core
-
 ## Later
 
 - Ticket systems, containers, script automation, accessibility, a theme editor, a canvas, session replay, log queries
 
 ## 3.0
+
+The rebuild ("Neubau"): a modular shell around the parts that stay. No backward compatibility: plugin API, interfaces, file formats and user data start fresh (the old folders are renamed at the first start, never deleted). The design is in [architecture-3.md](docs/architecture-3.md).
+
+- Modular core: a layout tree with docks and stacked tabs, one command registry (menus, palette, shortcuts, plugins and Lua call the same commands), an event bus, a settings schema that generates the pages, design tokens, one rights engine, Fluent translations, a host inventory
+- Plugin API 6: WebAssembly components (WIT) and Lua in the same sandbox with the same rights; dock points for sidebar views, pane types (also with an embedded terminal), pane headers and footers, marks and hover cards in the terminal text, context menu, commands and shortcuts, the head and status bar, settings pages, data channels
+- Patina's own features as modules that can be switched off (assistant and agent, file tree, case file, secrets, connection checks, SOC tools, relay, broadcast, coding agents, tunnels and VPN, command blocks, password filler, presentation mode, clipboard history)
+- File preview as a built-in pane type (Markdown, images, JSON/YAML/CSV, logs; local and over ssh, read only)
+- Customise mode: drag items into the head bar, pane header, pane footer and status bar; modules page
+
+## 4.0
 
 Deliberately five big features, above the [release scope guideline](#release-scope-guideline):
 
@@ -48,7 +54,7 @@ Ed448, hybrid relay certificates, HQC, the crypto crates from 1.0 on. Plugin tab
 
 ## Release scope guideline
 
-From 3.0 on, each major release aims at:
+From 4.0 on, each major release aims at:
 
 - 3–4 big features
 - 5–10 add-ons (medium size)
