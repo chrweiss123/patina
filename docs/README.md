@@ -119,6 +119,7 @@ for writing plugins.
 - [Protocol of remote access](protocol.md): the end-to-end protocol of remote access and live sharing, for review
 - [Building](building.md): from source, tests
 - [Architecture of 3.0](architecture-3.md): crates, interfaces and dock points of the rebuild
+- [The layout tree](layout-tree.md): windows, pages, splits, stacks, docks and what is saved
 
 ## Help
 

@@ -297,6 +297,11 @@ fn plugin_ui_tree() {
 }
 
 #[test]
+fn layout_json() {
+    run("layout_json", patina_fuzz::layout_json);
+}
+
+#[test]
 fn plugin_layout() {
     run("plugin_layout", patina_fuzz::plugin_layout);
 }

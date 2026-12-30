@@ -1,0 +1,1 @@
+{"format": 1, "id": 1, "title": "logs", "root": {"type": "split", "axis": "vertical", "parts": [{"weight": 1, "node": {"type": "leaf", "id": 1, "kind": "terminal"}}, {"weight": 1, "node": {"type": "leaf", "id": 2, "kind": "terminal"}}]}, "focus": 2}

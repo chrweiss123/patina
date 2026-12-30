@@ -273,6 +273,7 @@ mod input;
 mod ioc_lists;
 mod kdbx_files;
 mod keyboard;
+mod layout_json;
 mod library_files;
 mod link;
 mod plugin_files;
@@ -316,6 +317,7 @@ pub use input::{chord, host_list, instance_request, link_guard, prompt, text_too
 pub use ioc_lists::ioc_list;
 pub use kdbx_files::kdbx;
 pub use keyboard::kitty_keys;
+pub use layout_json::layout_json;
 pub use library_files::{host_info, library_conflict, library_manifest};
 pub use link::{link_handshake, link_pairing, link_protocol};
 pub use plugin_files::{

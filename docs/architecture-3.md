@@ -128,34 +128,42 @@ pub struct Args(/* name -> text | number */);
 A window holds tab pages; a page holds a tree; two docks hold stacked views.
 
 ```rust
-pub struct Window { pub pages: Vec<Page>, pub active: usize, pub left: Dock, pub right: Dock }
-pub struct Page { pub id: TabId, pub title: Option<String>, pub root: Node, pub focus: PaneId }
+pub struct Window { pub pages: Vec<Page>, pub active: usize, pub left: Dock, pub right: Dock,
+                    pub next_pane: u64, pub next_tab: u64 }          // counters: ids are never reused
+pub struct Page { pub id: TabId, pub title: Option<String>, pub root: Node, pub focus: PaneId, pub zoom: Option<PaneId> }
 pub enum Node {
     Leaf(Leaf),
-    Split { axis: Axis, parts: Vec<Part> },        // >= 2 parts; weights are relative
+    Split { axis: Axis, parts: Vec<Part> },        // >= 2 parts; weights are relative, kept normalized (sum 1, none below MIN_SHARE)
     Stack { items: Vec<Node>, active: usize },     // tabs inside a pane area ("a plugin pane as a tab")
 }
 pub struct Part { pub weight: f32, pub node: Node }
 pub struct Leaf { pub id: PaneId, pub kind: PaneKind, pub state: serde_json::Value } // state is owned by the kind
-pub enum Axis { Horizontal, Vertical }
+pub enum Axis { Horizontal, Vertical }             // as in 2.x: Vertical = parts side by side, Horizontal = on top of each other
 pub struct Dock { pub visible: bool, pub width: f32, pub views: Vec<ViewId>, pub active: usize }
 pub enum Dir { Left, Right, Up, Down }
 pub enum Edge { Left, Right, Top, Bottom, Into }   // where a pane or view is dropped
 
 impl Window {
+    pub fn new(leaf: Leaf) -> Window;  pub fn new_leaf(&mut self, kind: PaneKind) -> Leaf;   // fresh pane id
     pub fn split(&mut self, pane: PaneId, axis: Axis, new: Leaf, after: bool) -> Result<(), LayoutError>;
-    pub fn close(&mut self, pane: PaneId) -> Result<Option<Leaf>, LayoutError>; // collapses single-child splits
-    pub fn move_pane(&mut self, pane: PaneId, target: PaneId, edge: Edge) -> Result<(), LayoutError>;
-    pub fn resize(&mut self, path: &[usize], index: usize, delta: f32);  // weights stay > min_weight
+    pub fn close(&mut self, pane: PaneId) -> Result<Option<Leaf>, LayoutError>; // collapses; the last pane of a page closes the page
+    pub fn move_pane(&mut self, pane: PaneId, target: PaneId, edge: Edge) -> Result<(), LayoutError>; // one page; Into = stack
+    pub fn swap(&mut self, a: PaneId, b: PaneId) -> Result<(), LayoutError>;
+    pub fn resize(&mut self, path: &[usize], index: usize, delta: f32) -> Result<(), LayoutError>;  // active page; shares stay >= min
+    pub fn equalize(&mut self, page: TabId) -> Result<(), LayoutError>;
+    pub fn set_focus(&mut self, pane: PaneId) -> Result<(), LayoutError>;   pub fn toggle_zoom(&mut self, pane: PaneId) -> Result<bool, LayoutError>;
     pub fn focus_dir(&self, from: PaneId, dir: Dir, geometry: &Geometry) -> Option<PaneId>;
-    pub fn dock_view(&mut self, view: ViewId, dock: DockId, at: usize);  // undock = remove from both
+    pub fn dock_view(&mut self, view: ViewId, dock: DockId, at: usize) -> Result<(), LayoutError>;  // undock_view removes from both
     pub fn view_to_pane(&mut self, view: &ViewId, kind: PaneKind, page: TabId, edge: Edge) -> Result<PaneId, LayoutError>;
     pub fn panes(&self) -> impl Iterator<Item = &Leaf>;
-    pub fn geometry(&self, page: TabId, area: Size) -> Geometry;        // rectangle per pane, for hit tests
-    pub fn validate(&self) -> Result<(), LayoutError>;                  // ids unique, weights positive, active in range
+    pub fn geometry(&self, page: TabId, area: Size) -> Geometry;        // panes, dividers and stacks as rectangles, tiling the area
+    pub fn validate(&self) -> Result<(), LayoutError>;                  // ids unique, weights positive, indexes in range, limits
+    // pages: add_page, close_page, move_page, set_active, activate_pane; docks: dock_activate, set_dock_visible, set_dock_width
 }
-impl Window { pub fn to_json(&self) -> String; pub fn from_json(s: &str) -> Result<Window, LayoutError>; }
+impl Window { pub fn to_json(&self) -> String; pub fn from_json(s: &str) -> Result<Window, LayoutError>; }  // Page has the same pair
 ```
+
+A failed operation changes nothing. Limits: 4096 nodes, 32 levels, 256 pages, 64 KiB state per pane. See [The layout tree](layout-tree.md).
 
 Sessions and saved layouts are `Window` values (or a `Page` for a layout of one tab), written as
 JSON with `{"format": 1}`. Split panes work as before: terminals in any mix with other kinds. The
