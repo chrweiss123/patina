@@ -34,11 +34,12 @@ fn run_calls(
     calls
         .into_iter()
         .map(|(plugin, call, why)| {
-            let result = runtime.call(&plugin, call, CALL_WAIT);
+            let (result, took) = runtime.call_timed(&plugin, call, CALL_WAIT);
             Answer {
                 plugin,
                 why,
                 result,
+                took,
             }
         })
         .collect()
@@ -197,7 +198,8 @@ impl App {
     fn plugin_answered_calls(&mut self, answers: Vec<Answer>) -> Task<Message> {
         let mut tasks = Vec::new();
         for answer in answers {
-            self.plugins.note_result(&answer.plugin, &answer.result);
+            self.plugins
+                .note_result(&answer.plugin, &answer.result, answer.took);
             if let Why::Tree(key) = &answer.why {
                 // Even a failed call leaves an entry: it is not asked for again at once.
                 self.plugins.trees.entry(key.clone()).or_default();

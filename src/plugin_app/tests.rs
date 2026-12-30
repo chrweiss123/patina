@@ -613,3 +613,31 @@ fn text_a_plugin_sends_always_waits_for_the_user_with_the_whole_text() {
     assert!(app.plugin_send(&plugin, pane, "a\u{1b}[31m").is_err());
     assert!(app.w.pending_run.is_none());
 }
+
+#[test]
+fn a_plugin_that_holds_the_worker_for_half_the_time_is_stopped() {
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let bytes = package(&manifest("hog", DEMO_RIGHTS, DEMO_DOCKS), DEMO);
+    install(&mut app, &data, &bytes, DEMO_RIGHTS).expect("installed");
+    start(&mut app, "hog").expect("runs");
+    let id = PluginId("hog".to_owned());
+    let ok: Result<Reply, CallError> = Ok(Reply::Done);
+    // Calls that end well inside the limit of one call, but one after the other.
+    for _ in 0..3 {
+        app.plugins.note_result(&id, &ok, Duration::from_secs(4));
+        assert!(app.plugins.find("hog").expect("listed").running());
+    }
+    app.plugins.note_result(&id, &ok, Duration::from_secs(4));
+    assert!(
+        matches!(&app.plugins.find("hog").expect("listed").state, State::Failed(why) if why.contains("worker")),
+        "{:?}",
+        app.plugins.find("hog").map(|p| &p.state)
+    );
+    // Quick calls never add up to that.
+    let mut used = super::Used::default();
+    let now = std::time::Instant::now();
+    for _ in 0..1000 {
+        assert!(!used.add(now, Duration::from_millis(5)));
+    }
+}
