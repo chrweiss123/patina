@@ -5,9 +5,7 @@
 
 use iced::widget::column;
 use iced::Element;
-use patina_modules::Kind;
 
-use super::ModulesApp;
 use crate::i18n::{fill, language, tr, Lang};
 use crate::settings_pages::{confirm_row, muted, page, section, setting, switch_with};
 use crate::settings_ui::Message;
@@ -58,39 +56,10 @@ pub struct State {
 }
 
 impl State {
-    /// Reads the rows from the modules (after any change).
-    pub fn refresh(&mut self, modules: &ModulesApp) {
-        let both = |f: &dyn Fn(Lang) -> String| [f(Lang::En), f(Lang::De)];
-        let title_of = |id: &patina_ids::ModuleId| {
-            both(&|lang| match modules.registry().manifest(id) {
-                Some(m) => modules.text(lang, id, &m.title),
-                None => id.as_str().to_owned(),
-            })
-        };
-        self.rows = modules
-            .registry()
-            .modules()
-            .map(|m| Row {
-                id: m.id.as_str().to_owned(),
-                title: both(&|lang| modules.text(lang, &m.id, &m.title)),
-                summary: both(&|lang| modules.text(lang, &m.id, &m.summary)),
-                adds: both(&|lang| {
-                    modules.text(lang, &m.id, &patina_ids::MsgRef::new("module-adds"))
-                }),
-                on: modules.registry().is_enabled(&m.id),
-                plugin: m.kind == Kind::Plugin,
-                needs: m
-                    .needs
-                    .iter()
-                    .map(|n| (title_of(n), modules.registry().is_enabled(n)))
-                    .collect(),
-                dependants: modules
-                    .dependants(m.id.as_str())
-                    .iter()
-                    .map(&title_of)
-                    .collect(),
-            })
-            .collect();
+    /// Takes the rows built by [`super::ModulesApp::rows`] (after any change) and drops a question
+    /// whose module is no longer on.
+    pub fn set_rows(&mut self, rows: Vec<Row>) {
+        self.rows = rows;
         if self
             .asking
             .as_ref()

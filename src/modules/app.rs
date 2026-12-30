@@ -17,7 +17,7 @@ use patina_ids::{ModuleId, MsgRef};
 use patina_modules::{Kind, ModuleError, Registry, Switched};
 use patina_rights::{Decision, Request, Subject};
 
-use super::{store, BUILTINS};
+use super::{page, store, BUILTINS};
 use crate::commands_facts::ModuleSet;
 use crate::i18n::{fill, tr, Lang};
 use crate::keymap::Keymap;
@@ -265,6 +265,42 @@ impl ModulesApp {
             },
             None => true,
         }
+    }
+
+    /// The rows of the Modules page, in registry order.
+    pub fn rows(&self) -> Vec<page::Row> {
+        let modules = self;
+        let both = |f: &dyn Fn(Lang) -> String| [f(Lang::En), f(Lang::De)];
+        let title_of = |id: &patina_ids::ModuleId| {
+            both(&|lang| match modules.registry().manifest(id) {
+                Some(m) => modules.text(lang, id, &m.title),
+                None => id.as_str().to_owned(),
+            })
+        };
+        modules
+            .registry()
+            .modules()
+            .map(|m| page::Row {
+                id: m.id.as_str().to_owned(),
+                title: both(&|lang| modules.text(lang, &m.id, &m.title)),
+                summary: both(&|lang| modules.text(lang, &m.id, &m.summary)),
+                adds: both(&|lang| {
+                    modules.text(lang, &m.id, &patina_ids::MsgRef::new("module-adds"))
+                }),
+                on: modules.registry().is_enabled(&m.id),
+                plugin: m.kind == Kind::Plugin,
+                needs: m
+                    .needs
+                    .iter()
+                    .map(|n| (title_of(n), modules.registry().is_enabled(n)))
+                    .collect(),
+                dependants: modules
+                    .dependants(m.id.as_str())
+                    .iter()
+                    .map(&title_of)
+                    .collect(),
+            })
+            .collect()
     }
 
     /// The modules that are on and that need `id`: what switching it off turns off.

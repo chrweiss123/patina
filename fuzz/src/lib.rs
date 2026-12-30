@@ -52,7 +52,6 @@ mod patina {
     pub mod check_profiles;
     pub mod checks;
     pub mod cleantext;
-    pub mod cliphistory;
     pub mod clock;
     pub mod colors;
     pub mod commands_facts;
@@ -134,6 +133,15 @@ mod patina {
     pub mod present;
     pub mod present_settings;
     pub mod present_view;
+    pub mod modules {
+        pub mod clipboard {
+            #[path = "history.rs"]
+            pub mod history;
+        }
+        #[path = "page.rs"]
+        pub mod page;
+        pub mod store;
+    }
     pub mod profile_menu;
     pub mod profiles;
     pub mod progress;
@@ -338,8 +346,8 @@ pub use editor_input::editor_input;
 pub use evidence_files::{evidence_log, redact};
 pub use export::export_file;
 pub use files::{
-    config_toml, hosts_toml, inventory_json, layouts_toml, policy_toml, rights_toml, run_marker,
-    session_json, snippets_toml, theme_file,
+    config_toml, hosts_toml, inventory_json, layouts_toml, modules_toml, policy_toml, rights_toml,
+    run_marker, session_json, snippets_toml, theme_file,
 };
 pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};

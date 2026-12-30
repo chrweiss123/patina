@@ -41,7 +41,7 @@ impl App {
         let settings = self.settings.clone();
         if let Some(dialog) = &mut self.settings_dialog {
             dialog.set_active(&active, &texts, &settings, &set);
-            dialog.modules.refresh(&self.modules);
+            dialog.modules.set_rows(self.modules.rows());
         }
     }
 

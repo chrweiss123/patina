@@ -1,0 +1,9 @@
+version = 1
+[modules]
+"clipboard" = false
+"clipboard" = true
+"No Such" = true
+"ai" = "yes"
+"x" = 3
+[other]
+a = 1

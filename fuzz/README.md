@@ -6,7 +6,7 @@ stable (`tests/seeds.rs`, job "Fuzz targets over their seeds" in
 `.github/workflows/checks.yml`). The full CI (`.github/workflows/ci.yml`, four shard jobs)
 fuzzes each about two minutes, the nightly run (`nightly.yml`) fifteen minutes.
 
-Targets (84):
+Targets (85):
 
 - `terminal`: Program output through the PTY tap, the keyboard-mode stack guard and the OSC 133 scanner into the terminal (OSC 52 off, kitty keyboard modes on; the only bytes added are the pops right after a push past the limit), with images (kitty graphics, Sixel) placed on the grid, then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
 - `blocks`: Command blocks from OSC 133 marks and from guesses without marks, on a small terminal that scrolls, is resized and cleared (steps as bytes `0xF0..=0xFB`, see `src/blocks_marks.rs`): the blocks stay ordered and consistent, what is drawn, the header and the jumps stay in the viewport and on the right blocks, the texts keep their caps, and the scanner finds the same marks however the stream is cut
@@ -64,6 +64,7 @@ Targets (84):
 - `redact`: The redaction of exports (first byte: the categories, then own patterns up to a NUL, then text lines): without a category nothing changes, and with tokens and passwords or IP addresses ticked a password, a token and an address added to a line never survive
 - `text_tools`: Any text as a line of terminal output and as pasted text: host names found in it are valid for ssh, ordered, in bounds and never inside a URL; cleaning up a paste is done after one round; a Markdown fence is longer than every backtick run inside
 - `export_file`: `.patina-export` files (Settings → Export & Import): only the allowed member names, sizes and counts, a description that matches the content, written back to the same content
+- `modules_toml`: `modules.toml` (the modules switched on or off): reading never fails, only valid module ids with a yes/no are kept and at most 512, a file that cannot be used keeps nothing, and what is written reads back unchanged with nothing dropped
 - `rights_toml`: `rights.toml` (the answers kept "Always"): reading never fails, a record is kept only with a right of the catalogue, a valid subject and a clean resource, a file that cannot be used keeps nothing, what is written reads back unchanged, and the engine takes no more than it was given
 - `policy`: The system policy `/etc/patina/policy.toml` (also its plugin repository and tunnel tables): parsing is deterministic, problems are short plain lines, a broken file gives the strictest settings, and the strictest settings never allow what a parsed policy does not
 - `tmux_control`: The tmux control-mode stream from a host (first byte: how the stream is cut): the same events however it is cut, lines, reply blocks and names within their caps, tmux's output escaping reads back; every layout string that parses gives a grid with exactly its panes, also when it is applied onto the grid of another layout (or nothing changes); command lines built from the input are one line of fixed words, numbers and hex digits; the lines of the input inside a reply block never end it early (only the `%end`/`%error` with its `%begin`'s time, number and flags does)

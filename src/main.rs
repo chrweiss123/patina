@@ -4915,7 +4915,7 @@ impl App {
             let mut dialog = settings_ui::State::new();
             let (active, texts, set) = self.settings_active();
             dialog.set_active(&active, &texts, &self.settings, &set);
-            dialog.modules.refresh(&self.modules);
+            dialog.modules.set_rows(self.modules.rows());
             dialog.settings_reloaded(&self.settings);
             dialog.selections.open(&self.selections.list);
             dialog.editor.file_left = self.editor_history.file_left();

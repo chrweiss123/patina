@@ -357,7 +357,7 @@ fn the_modules_page_asks_before_it_switches_off_what_others_need() {
         .unwrap();
     let _ = modules.switch("plugin.depends", true).unwrap();
     let mut page = State::default();
-    page.refresh(&modules);
+    page.set_rows(modules.rows());
     // Nothing depends on a module that has no dependants: it goes without asking.
     assert_eq!(
         page.update(Msg::Switch("ai".into(), false)),
@@ -385,7 +385,7 @@ fn the_modules_page_asks_before_it_switches_off_what_others_need() {
     // The question ends when its module is gone from the list of the modules that are on.
     let _ = page.update(Msg::Switch("clipboard".into(), false));
     let _ = modules.switch("clipboard", false).unwrap();
-    page.refresh(&modules);
+    page.set_rows(modules.rows());
     assert_eq!(page.asking, None);
 }
 
@@ -395,7 +395,7 @@ fn the_modules_page_lists_every_module_and_builds_in_both_languages() {
     let mut app = app();
     app.open_settings();
     let mut dialog = settings_ui::State::new();
-    dialog.modules.refresh(&app.modules);
+    dialog.modules.set_rows(app.modules.rows());
     dialog.category = Category::Modules;
     assert_eq!(dialog.modules.rows.len(), BUILTINS.len());
     for lang in [Lang::En, Lang::De] {
