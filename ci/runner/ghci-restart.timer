@@ -1,0 +1,9 @@
+[Unit]
+Description=Nightly restart of the CI runner containers (no process of a job survives)
+
+[Timer]
+OnCalendar=*-*-* 04:10:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

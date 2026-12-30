@@ -1,0 +1,13 @@
+[Unit]
+Description=Egress rules of the CI runner network
+After=docker.service network-online.target
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/srv/ghci/firewall.sh
+
+[Install]
+WantedBy=multi-user.target

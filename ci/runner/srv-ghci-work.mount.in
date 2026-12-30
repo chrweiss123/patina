@@ -1,0 +1,11 @@
+[Unit]
+Description=Work file system of CI runner @N@ (30 GiB, a file)
+
+[Mount]
+What=/srv/ghci/work@N@.img
+Where=/srv/ghci/work@N@
+Type=ext4
+Options=loop,nosuid,nodev,noatime
+
+[Install]
+WantedBy=multi-user.target
