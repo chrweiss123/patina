@@ -151,7 +151,7 @@ editor, hosts, snippets, themes, the Modules page) and cannot be switched off.
 | `broadcast` | `broadcast.*` (`menu`, `input.toggle`, `start.tab`, `start.group`, `stop`, `pick`, `click`, `result`, `copy-hosts`, `pane.toggle`) | Broadcast | none of its own | moved |
 | `agents` | `agents.*` (none yet) | Coding agents | `ai.agent.*` | switchable |
 | `tunnels` | `tunnels.*`, `vpn.*` | Tunnels, VPN | `tunnel.*`, `vpn.*` | switchable |
-| `blocks` | `blocks.*` | Command blocks | none of its own | switchable |
+| `blocks` | `blocks.*` (`copy-output`, `copy-command`, `copy-block`, `copy-markdown`, `copy-evidence`, `add-to-case`, `save-output`, `select-output`, `open-table`, `mark-compare`, `compare-marked`, `run-again`, `create-rule`, `ask-ai`) | Command blocks | `ai.chat` (for `ask-ai`) | moved |
 | `filler` | `filler.*` (password filler) | none | `secrets.read` | switchable |
 | `presentation` | `presentation.*` (`toggle`) | Presentation mode | none of its own | moved |
 | `clipboard` | `clipboard.*` | Clipboard history | `clipboard.history` | moved |
@@ -169,6 +169,13 @@ dropped from memory and their panes show the placeholder of an unknown pane type
 `save.rs`, `saved.rs`, `history.rs`, `filter.rs`), its ten commands are in its `module.rs`, and its texts are
 its own Fluent files. `App::set_ring` is the only way into a broadcast and refuses while the module is off;
 switching it off ends every running broadcast.
+
+`blocks` has moved: its code (the header of a block, the state a pane keeps about its blocks, copy, save,
+rerun) is `src/modules/blocks/`, its fourteen commands are in its `module.rs`, and its texts are its own Fluent files.
+Switched off, the header of a block, the block menu, the entries for a block in the context menu, the
+palette entries and the settings section are gone, and nothing acts on a block. The detection of the
+blocks (`blocks.rs`) is the core's: done notices, the jump between prompts, the evidence log and the SOC
+tools read the blocks whether the module is on or not, so they keep working. `soc.iocs.block` is the SOC module's.
 
 `presentation` has moved too: the command with its shortcut (`presentation.toggle`), the header button
 with its menu and the settings rows live in `src/modules/presentation/`. The masking engine (`present.rs`,

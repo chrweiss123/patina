@@ -24,7 +24,7 @@ use iced::Task;
 mod agents;
 mod ai;
 mod app;
-mod blocks;
+pub(crate) mod blocks;
 pub(crate) mod broadcast;
 mod case;
 mod checks;

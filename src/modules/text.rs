@@ -48,12 +48,13 @@ pub(crate) fn mt_in(lang: Lang, module: &'static str, id: &'static str) -> &'sta
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     // Leaked once per message and language: the set of ids is fixed in the source.
-    *cache
+    let text: &'static str = cache
         .entry((lang == Lang::De, module, id))
         .or_insert_with(|| {
             let text = catalog().tr(&tag(lang), &ModuleId(module.to_owned()), id, &Args::new());
             Box::leak(text.into_boxed_str())
-        })
+        });
+    text
 }
 
 /// A message that has `{ $name }` places, as the old `{name}` template: each place reads `{name}`,
@@ -66,7 +67,7 @@ pub(crate) fn mtt(module: &'static str, id: &'static str) -> &'static str {
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    *cache
+    let text: &'static str = cache
         .entry((lang == Lang::De, module, id))
         .or_insert_with(|| {
             let names = BUILTINS
@@ -86,7 +87,8 @@ pub(crate) fn mtt(module: &'static str, id: &'static str) -> &'static str {
             });
             let text = catalog().tr(&tag(lang), &ModuleId(module.to_owned()), id, &args);
             Box::leak(text.into_boxed_str())
-        })
+        });
+    text
 }
 
 /// A message with arguments: `text` values and numbers (a number picks the plural form).

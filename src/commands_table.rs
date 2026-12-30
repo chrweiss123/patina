@@ -736,111 +736,12 @@ pub static ROWS: &[Row] = &[
     .owner("relay")
     .right("remote.relay.connect"),
     row(
-        "blocks.copy-output",
-        "Command block: copy output",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.copy-command",
-        "Command block: copy command",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.copy-block",
-        "Command block: copy command and output",
-        None,
-        Some("pane.block && setting.copy_whole_block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.copy-markdown",
-        "Command block: copy as Markdown",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.copy-evidence",
-        "Command block: copy as evidence",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.add-to-case",
-        "Command block: add to case",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.save-output",
-        "Command block: save output to a file",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.select-output",
-        "Command block: select output",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.open-table",
-        "Command block: open as table",
-        None,
-        Some("pane.block_table"),
-    )
-    .owner("blocks"),
-    row(
         "soc.iocs.block",
         "Command block: find IOCs in output",
         None,
         Some("pane.block"),
     )
     .owner("soc"),
-    row(
-        "blocks.mark-compare",
-        "Command block: mark for comparison",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.compare-marked",
-        "Command block: compare with marked output",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.run-again",
-        "Command block: run again",
-        None,
-        Some("pane.block_rerun"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.create-rule",
-        "Command block: create rule",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.ask-ai",
-        "Command block: ask AI",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks")
-    .right("ai.chat"),
 ];
 
 /// The row of a command id.
@@ -919,21 +820,7 @@ pub fn fixed(id: &str) -> Option<Fixed> {
         "relay.share.pane" => Fixed::Remote(crate::remote::share::command::Msg::Open(None)),
         "relay.panel" => Fixed::Remote(crate::remote::share::command::Msg::ShowPanel),
         "relay.stop" => Fixed::Remote(crate::remote::share::command::Msg::EmergencyStop),
-        "blocks.copy-output" => Fixed::Block(BlockOp::CopyOutput),
-        "blocks.copy-command" => Fixed::Block(BlockOp::CopyCommand),
-        "blocks.copy-block" => Fixed::Block(BlockOp::CopyBlock),
-        "blocks.copy-markdown" => Fixed::Block(BlockOp::CopyMarkdown),
-        "blocks.copy-evidence" => Fixed::Block(BlockOp::CopyEvidence),
-        "blocks.add-to-case" => Fixed::Block(BlockOp::AddToCase),
-        "blocks.save-output" => Fixed::Block(BlockOp::SaveOutput),
-        "blocks.select-output" => Fixed::Block(BlockOp::SelectOutput),
-        "blocks.open-table" => Fixed::Block(BlockOp::OpenTable),
         "soc.iocs.block" => Fixed::Block(BlockOp::FindIocs),
-        "blocks.mark-compare" => Fixed::Block(BlockOp::MarkCompare),
-        "blocks.compare-marked" => Fixed::Block(BlockOp::CompareMarked),
-        "blocks.run-again" => Fixed::Block(BlockOp::RunAgain),
-        "blocks.create-rule" => Fixed::Block(BlockOp::CreateRule),
-        "blocks.ask-ai" => Fixed::Block(BlockOp::AskAi),
         _ => return None,
     })
 }

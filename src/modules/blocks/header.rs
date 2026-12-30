@@ -11,7 +11,6 @@ use iced::{mouse, Alignment, Element, Length, Padding};
 
 use crate::blocks::{format_duration, HeaderInfo, State};
 use crate::clock::ClockZone;
-use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::menu::BlockOp;
 use crate::theme::{self, dim, ButtonKind, PillKind, Surface};
@@ -35,13 +34,13 @@ pub fn summary(info: &HeaderInfo, zone: ClockZone) -> String {
     let time = info.started_wall.map(|at| zone.fmt_hms_at(at));
     if info.state == State::Running {
         return match time {
-            Some(time) => fill(tr("running since {time}"), &[("time", &time)]),
-            None => tr("Running").to_owned(),
+            Some(time) => crate::modules::mta("blocks", "running-since-time", &[("time", &time)]),
+            None => crate::modules::mt("blocks", "running").to_owned(),
         };
     }
     let exit = info
         .exit
-        .map(|code| fill(tr("exit {code}"), &[("code", &code.to_string())]));
+        .map(|code| crate::modules::mta("blocks", "exit-code", &[("code", &code.to_string())]));
     [time, info.duration.map(format_duration), exit]
         .into_iter()
         .flatten()
@@ -67,7 +66,11 @@ fn icon_button<'a>(glyph: Glyph, help: &'static str, op: Op) -> Element<'a, Op> 
             ButtonKind::Ghost,
             dim::radius_small(),
         ));
-    tip::tip(content, tr(help), tip::Position::Bottom)
+    tip::tip(
+        content,
+        crate::modules::mt("blocks", help),
+        tip::Position::Bottom,
+    )
 }
 
 /// The card of the header: summary, an "estimated" pill for a guessed block, the buttons.
@@ -84,23 +87,26 @@ pub fn card<'a>(info: &HeaderInfo, zone: ClockZone) -> Element<'a, Op> {
         .color(color)
         .into()];
     if info.estimated {
-        items.push(overlay::pill(tr("estimated"), PillKind::Neutral));
+        items.push(overlay::pill(
+            crate::modules::mt("blocks", "estimated"),
+            PillKind::Neutral,
+        ));
     }
     if info.state == State::Finished && info.has_output {
         items.push(icon_button(
             Glyph::Copy,
-            "Copy output",
+            "header-copy-output",
             Op::Block(BlockOp::CopyOutput),
         ));
     }
     items.push(icon_button(
         Glyph::Prompt,
-        "Copy command",
+        "header-copy-command",
         Op::Block(BlockOp::CopyCommand),
     ));
     // A running block has nothing more to offer yet (its output is not finished).
     if info.state == State::Finished {
-        items.push(icon_button(Glyph::List, "More…", Op::More));
+        items.push(icon_button(Glyph::List, "header-more", Op::More));
     }
     let card = container(
         row(items)

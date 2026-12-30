@@ -6,9 +6,7 @@ mod agents_app;
 mod ai;
 mod allsearch;
 mod anim;
-mod block_header;
 mod blocks;
-mod blocks_app;
 mod bookmarks;
 mod boxdraw;
 mod capture;
@@ -752,8 +750,8 @@ struct Pane {
     /// end is the next prompt (see `done_notice.rs`). Such a pane's prompt is followed in a
     /// hidden tab too.
     done_watch: Option<done_notice::Watch>,
-    /// Its command blocks' state in the app (guessed blocks, see `blocks_app.rs`).
-    blocks: blocks_app::PaneBlocks,
+    /// Its command blocks' state in the app (guessed blocks, see `modules/blocks/app.rs`).
+    blocks: modules::blocks::app::PaneBlocks,
     /// Window position of the drawing area's top-left corner, set when it is drawn (`None`:
     /// not drawn yet). The keyboard opens the context menu at the text cursor from it.
     origin: std::cell::Cell<Option<iced::Point>>,
@@ -1621,11 +1619,11 @@ enum Message {
         pane: PaneId,
         info: blocks::FinishedBlock,
     },
-    /// A button or click in the header of a command block (see `block_header.rs`).
+    /// A button or click in the header of a command block (see `modules/blocks/header.rs`).
     BlockHeader {
         pane: PaneId,
         block: blocks::BlockId,
-        op: block_header::Op,
+        op: modules::blocks::header::Op,
     },
     /// "Save output to a file" wrote the file (its path), or why not; whether the text was cut
     /// to the first 10 MB.
@@ -4474,6 +4472,12 @@ impl App {
 
     /// Copies the command or the output of a command block, or selects its output.
     fn block_action(&mut self, op: menu::BlockOp, target: menu::BlockRef) -> Task<Message> {
+        // The entries of other modules on a block (the IOC card, the documentation) stay theirs.
+        if !matches!(op, menu::BlockOp::Docs | menu::BlockOp::FindIocs)
+            && !self.modules.is_enabled(modules::blocks::ID)
+        {
+            return Task::none();
+        }
         let copy_on_select = self.copy_on_select();
         let strip = self.strip_prompts();
         let Some(pane) = self.pane_by_id(target.pane) else {
@@ -4613,8 +4617,11 @@ impl App {
             pane: pane.id,
             block,
         });
-        let scrollback =
-            blocks_app::scrollback_entries(pane, self.view_env.viewer_name().is_some(), None);
+        let scrollback = modules::blocks::app::scrollback_entries(
+            pane,
+            self.view_env.viewer_name().is_some(),
+            None,
+        );
         let mut state = Self::pane_menu(
             pane,
             iced::Point::ORIGIN,
@@ -6118,6 +6125,12 @@ impl App {
                 self.zoom_pane(id, steps);
                 return Task::none();
             }
+            // Without the module there is no header and no block menu: nothing to hover or click.
+            ViewEvent::BlockHover(_) | ViewEvent::BlockMenu { .. }
+                if !self.modules.is_enabled(modules::blocks::ID) =>
+            {
+                return Task::none();
+            }
             ViewEvent::BlockHover(block) => {
                 self.block_hovered(id, block);
                 return Task::none();
@@ -6245,7 +6258,7 @@ impl App {
             ViewEvent::ContextMenu { position, block } => {
                 let block = block.map(|block| menu::BlockRef { pane: id, block });
                 let click = Some((position, pane.metrics(metrics).height));
-                let scrollback = blocks_app::scrollback_entries(pane, viewer, click);
+                let scrollback = modules::blocks::app::scrollback_entries(pane, viewer, click);
                 let mut state = Self::pane_menu(pane, position, block, copy_extras, scrollback);
                 let link = linkmenu::at_click(pane, position, pane.metrics(metrics));
                 // The fields, not `App::ioc_marker`: the pane is borrowed from the window.
@@ -6593,7 +6606,11 @@ impl App {
                 .height(Length::Fill),
         )
         .map(move |event| Message::View(id, event));
-        let canvas = blocks_app::with_header(canvas, pane, metrics, self.settings.meter.clock);
+        let canvas = if self.modules.is_enabled(modules::blocks::ID) {
+            modules::blocks::app::with_header(canvas, pane, metrics, self.settings.meter.clock)
+        } else {
+            canvas
+        };
         let canvas = self.ai_indicator(id, canvas);
         let canvas = self.share_bar(id, canvas);
         // The header row (pills, name) only exists with a name, a live mark, a
@@ -9660,7 +9677,7 @@ impl App {
         pane.prompt_due = false;
         pane.done_watch = None;
         pane.clear_block_selection();
-        pane.blocks = blocks_app::PaneBlocks::default();
+        pane.blocks = modules::blocks::app::PaneBlocks::default();
         pane.bookmarks.get_mut().clear();
         pane.title.clear();
         pane.connection = None;
@@ -11318,7 +11335,7 @@ impl Pane {
             prompt: userhost::Tracker::default(),
             prompt_due: false,
             done_watch: None,
-            blocks: blocks_app::PaneBlocks::default(),
+            blocks: modules::blocks::app::PaneBlocks::default(),
             origin: std::cell::Cell::new(None),
             bell_at: None,
             progress: None,
@@ -11433,7 +11450,7 @@ impl Pane {
         self.prompt_due = false;
         let before = self.prompt.prompt_count();
         let changed = self.prompt.refresh(&term, self.session.blocks());
-        blocks_app::prompt_looked_at(
+        modules::blocks::app::prompt_looked_at(
             &mut self.blocks,
             &self.prompt,
             self.session.blocks(),

@@ -583,7 +583,10 @@ mod tests {
             ("hostcopy_app.rs", include_str!("hostcopy_app.rs")),
             ("evidence_app.rs", include_str!("evidence_app.rs")),
             ("compare_app.rs", include_str!("compare_app.rs")),
-            ("blocks_app.rs", include_str!("blocks_app.rs")),
+            (
+                "modules/blocks/app.rs",
+                include_str!("modules/blocks/app.rs"),
+            ),
             ("comfort_app.rs", include_str!("comfort_app.rs")),
             ("editor_app.rs", include_str!("editor_app.rs")),
             ("terminal_settings.rs", include_str!("terminal_settings.rs")),

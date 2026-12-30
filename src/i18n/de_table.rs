@@ -8,10 +8,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Only when the output is CSV or JSON",
         "Nur wenn die Ausgabe CSV oder JSON ist",
     ),
-    (
-        "Command block: open as table",
-        "Befehlsblock: als Tabelle öffnen",
-    ),
     ("Table view", "Tabellenansicht"),
     ("Table", "Tabelle"),
     ("Tree", "Baum"),

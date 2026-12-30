@@ -1764,19 +1764,25 @@ mod tests {
             .find(|entry| entry.id == "cmd:blocks.run-again")
             .expect("offered while the shell waits");
         assert_eq!(run.command, Command::Run("blocks.run-again".to_owned()));
-        assert_eq!(run.title, tr("Command block: run again"));
+        assert_eq!(
+            run.title,
+            crate::modules::mt("blocks", "cmd-blocks-run-again")
+        );
         // Every title has a translation (searched in the other language).
-        for english in [
-            "Command block: copy output",
-            "Command block: copy command",
-            "Command block: copy as Markdown",
-            "Command block: save output to a file",
-            "Command block: select output",
-            "Command block: run again",
-            "Command block: create rule",
-            "Command block: ask AI",
+        for id in [
+            "cmd-blocks-copy-output",
+            "cmd-blocks-copy-command",
+            "cmd-blocks-copy-markdown",
+            "cmd-blocks-save-output",
+            "cmd-blocks-select-output",
+            "cmd-blocks-run-again",
+            "cmd-blocks-create-rule",
+            "cmd-blocks-ask-ai",
         ] {
-            assert_ne!(tr_in(i18n::Lang::De, english), english);
+            assert_ne!(
+                crate::modules::mt_in(i18n::Lang::De, "blocks", id),
+                crate::modules::mt_in(i18n::Lang::En, "blocks", id)
+            );
         }
     }
 
@@ -2863,7 +2869,6 @@ mod tests {
         let include = find(&state, "cmd:broadcast.pane.toggle").expect("excluded");
         assert_eq!(include.title, "Include this pane in broadcast");
         for text in [
-            "Command block: copy command and output",
             "Exclude this pane from broadcast",
             "Include this pane in broadcast",
         ] {
