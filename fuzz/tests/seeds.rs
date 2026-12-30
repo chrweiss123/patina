@@ -277,6 +277,11 @@ fn text_tools() {
 }
 
 #[test]
+fn lua_script_load() {
+    run("lua_script_load", patina_fuzz::lua_script_load);
+}
+
+#[test]
 fn plugin_archive() {
     run("plugin_archive", patina_fuzz::plugin_archive);
 }

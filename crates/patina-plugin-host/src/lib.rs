@@ -5,13 +5,15 @@ pub mod check;
 pub mod gate;
 pub mod guest;
 pub mod limits;
+pub mod lua;
 pub mod runtime;
 pub mod wasm;
 pub mod wit;
 
 pub use gate::{Allowed, Gate, Gated, Iface, Permit, RightGate};
 pub use guest::{dispatch, Call, CallError, CallResult, Guest, Reply};
-pub use runtime::{Runtime, WasmPlugin};
+pub use lua::LuaGuest;
+pub use runtime::{LuaPlugin, Runtime, WasmPlugin};
 pub use wasm::{Budget, LoadError, WasmGuest};
 
 #[cfg(test)]

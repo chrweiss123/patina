@@ -1,0 +1,7 @@
+function on_command()
+  local t = {}
+  for i = 1, 1e9 do t[i] = ("x"):rep(1e6) end
+end
+function view() while true do pcall(function() while true do end end) end end
+function marks() return (("a"):rep(1e6)):find(".-.-.-b") end
+function init() local x <close> = setmetatable({}, {__close = function() while true do end end}) error("x") end
