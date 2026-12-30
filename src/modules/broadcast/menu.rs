@@ -15,7 +15,6 @@ use iced::keyboard::{Key, Modifiers};
 use iced::widget::{button, column, container, mouse_area, row};
 use iced::{Element, Length, Point, Size};
 
-use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::layouts;
 use crate::modules::broadcast::ring::RingId;
@@ -154,24 +153,24 @@ impl Row {
 pub fn rows(context: &Context) -> Vec<Row> {
     let Some(members) = &context.members else {
         let mut rows = vec![Row::choice(
-            tr("To all panes in this tab"),
+            crate::modules::mt("broadcast", "to-all-panes-in-this-tab"),
             layouts::panes_text(context.tab_panes),
             Choice::AllInTab,
         )];
         if let Some(count) = context.group_panes {
             rows.push(Row::choice(
-                tr("To all panes of the group"),
+                crate::modules::mt("broadcast", "to-all-panes-of-the-group"),
                 layouts::panes_text(count),
                 Choice::AllInGroup,
             ));
         }
         rows.push(Row::choice(
-            tr("Choose panes…"),
+            crate::modules::mt("broadcast", "choose-panes"),
             String::new(),
             Choice::Pick,
         ));
         rows.push(Row::choice(
-            tr("Click panes in the window…"),
+            crate::modules::mt("broadcast", "click-panes-in-the-window"),
             String::new(),
             Choice::Click,
         ));
@@ -183,8 +182,9 @@ pub fn rows(context: &Context) -> Vec<Row> {
         .iter()
         .filter(|member| !member.excluded && member.running)
         .count();
-    let mut rows = vec![Row::heading(fill(
-        tr("Broadcast to {panes}"),
+    let mut rows = vec![Row::heading(crate::modules::mta(
+        "broadcast",
+        "broadcast-to-panes",
         &[(
             "panes",
             &crate::modules::broadcast::ring::receiving_text(receiving, members.len()),
@@ -198,35 +198,35 @@ pub fn rows(context: &Context) -> Vec<Row> {
         choice: Some(Choice::Toggle(member.pane)),
     }));
     rows.push(Row::choice(
-        tr("Add more panes…"),
+        crate::modules::mt("broadcast", "add-more-panes"),
         String::new(),
         Choice::Pick,
     ));
     rows.push(Row::choice(
-        tr("Click panes…"),
+        crate::modules::mt("broadcast", "click-panes"),
         String::new(),
         Choice::Click,
     ));
     rows.push(Row::choice(
-        tr("Save selection…"),
+        crate::modules::mt("broadcast", "save-selection"),
         String::new(),
         Choice::Save,
     ));
     rows.push(Row::choice(
-        tr("Copy host names"),
+        crate::modules::mt("broadcast", "copy-host-names"),
         String::new(),
         Choice::CopyHosts,
     ));
     if context.result {
         rows.push(Row::choice(
-            tr("Show last result"),
+            crate::modules::mt("broadcast", "show-last-result"),
             String::new(),
             Choice::ShowResult,
         ));
     }
     recent_rows(&context.recent, &mut rows);
     rows.push(Row::choice(
-        tr("Stop broadcast"),
+        crate::modules::mt("broadcast", "stop-broadcast"),
         String::new(),
         Choice::Stop,
     ));
@@ -239,7 +239,9 @@ fn saved_rows(saved: &[Saved], rows: &mut Vec<Row>) {
     if saved.is_empty() {
         return;
     }
-    rows.push(Row::heading(tr("Saved selections").to_owned()));
+    rows.push(Row::heading(
+        crate::modules::mt("broadcast", "saved-selections").to_owned(),
+    ));
     rows.extend(
         saved
             .iter()
@@ -254,13 +256,14 @@ fn saved_rows(saved: &[Saved], rows: &mut Vec<Row>) {
             }),
     );
     if saved.len() > MAX_SAVED_ROWS {
-        rows.push(Row::heading(fill(
-            tr("{count} more in the palette"),
+        rows.push(Row::heading(crate::modules::mta(
+            "broadcast",
+            "count-more-in-the-palette",
             &[("count", &(saved.len() - MAX_SAVED_ROWS).to_string())],
         )));
     }
     rows.push(Row::choice(
-        tr("Manage selections…"),
+        crate::modules::mt("broadcast", "manage-selections"),
         String::new(),
         Choice::Manage,
     ));
@@ -270,7 +273,9 @@ fn recent_rows(recent: &[Recent], rows: &mut Vec<Row>) {
     if recent.is_empty() {
         return;
     }
-    rows.push(Row::heading(tr("Recent commands").to_owned()));
+    rows.push(Row::heading(
+        crate::modules::mt("broadcast", "recent-commands").to_owned(),
+    ));
     rows.extend(recent.iter().take(MAX_RECENT_ROWS).map(|recent| Row {
         label: recent.label.clone(),
         detail: recent.detail.clone(),

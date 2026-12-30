@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::{count_text, fill, tr};
+use crate::i18n::{fill, tr};
 use crate::modules::broadcast::filter::{self as broadcast_filter, Facts};
 use crate::session::PaneId;
 
@@ -118,8 +118,8 @@ impl Selection {
     pub fn summary(&self) -> String {
         format!(
             "{} · {}",
-            count_text(self.hosts.len(), "1 host", "{count} hosts"),
-            count_text(self.patterns.len(), "1 pattern", "{count} patterns")
+            crate::modules::mtn("broadcast", "count-hosts", self.hosts.len()),
+            crate::modules::mtn("broadcast", "count-patterns", self.patterns.len())
         )
     }
 }
@@ -134,8 +134,9 @@ pub fn same_name(a: &str, b: &str) -> bool {
 pub fn parse(text: &str) -> Result<(Vec<Selection>, usize), String> {
     let file: FileIn = serde_json::from_str(text).map_err(|err| err.to_string())?;
     if file.version != VERSION {
-        return Err(fill(
-            tr("unknown version {version}"),
+        return Err(crate::modules::mta(
+            "broadcast",
+            "unknown-version-version",
             &[("version", &file.version.to_string())],
         ));
     }
@@ -173,13 +174,14 @@ pub fn serialize(selections: &[Selection]) -> String {
 /// space) and the patterns (the same). The error is a text for the user.
 pub fn from_texts(name: &str, hosts: &str, patterns: &str) -> Result<Selection, String> {
     let Some(name) = crate::cleantext::name(name, MAX_NAME_CHARS) else {
-        return Err(tr("A selection needs a name.").to_owned());
+        return Err(crate::modules::mt("broadcast", "a-selection-needs-a-name").to_owned());
     };
     let mut cleaned: Vec<String> = Vec::new();
     for item in broadcast_filter::split_items(hosts) {
         let Some(host) = clean_host(item) else {
-            return Err(fill(
-                tr("Invalid host name: {host}"),
+            return Err(crate::modules::mta(
+                "broadcast",
+                "invalid-host-name-host",
                 &[("host", &crate::hosts::printable(item))],
             ));
         };
@@ -188,17 +190,20 @@ pub fn from_texts(name: &str, hosts: &str, patterns: &str) -> Result<Selection, 
         }
     }
     if cleaned.len() > MAX_HOSTS {
-        return Err(fill(
-            tr("A selection can hold at most {count} hosts."),
+        return Err(crate::modules::mta(
+            "broadcast",
+            "a-selection-can-hold-at-most-count-hosts",
             &[("count", &MAX_HOSTS.to_string())],
         ));
     }
     let (patterns, rejected) = broadcast_filter::parse_patterns(patterns);
     if rejected > 0 {
-        return Err(tr("Check the patterns: at most 32, without control characters.").to_owned());
+        return Err(
+            crate::modules::mt("broadcast", "check-the-patterns-at-most-32-without").to_owned(),
+        );
     }
     if cleaned.is_empty() && patterns.is_empty() {
-        return Err(tr("Add a host or a pattern.").to_owned());
+        return Err(crate::modules::mt("broadcast", "add-a-host-or-a-pattern").to_owned());
     }
     Ok(Selection {
         name,
@@ -275,14 +280,18 @@ fn read(path: &Path) -> (Option<Vec<Selection>>, Vec<String>) {
                 "{} {}",
                 fill(
                     if dropped == 1 {
-                        tr("1 saved broadcast selection could not be read.")
+                        crate::modules::mt(
+                            "broadcast",
+                            "t-1-saved-broadcast-selection-could-not-be",
+                        )
                     } else {
                         tr("{count} saved broadcast selections could not be read.")
                     },
                     &[("count", &dropped.to_string())],
                 ),
-                fill(
-                    tr("Before the selections are saved again, the file is copied to {path}."),
+                crate::modules::mta(
+                    "broadcast",
+                    "before-the-selections-are-saved-again-the",
                     &[(
                         "path",
                         &crate::config::backup_path(path).display().to_string()
@@ -295,15 +304,17 @@ fn read(path: &Path) -> (Option<Vec<Selection>>, Vec<String>) {
 }
 
 fn unreadable(reason: &str) -> String {
-    fill(
-        tr("Could not read the broadcast selections: {reason}"),
+    crate::modules::mta(
+        "broadcast",
+        "could-not-read-the-broadcast-selections",
         &[("reason", reason)],
     )
 }
 
 fn unsaved(reason: &str) -> String {
-    fill(
-        tr("Could not save the broadcast selections: {reason}"),
+    crate::modules::mta(
+        "broadcast",
+        "could-not-save-the-broadcast-selections",
         &[("reason", reason)],
     )
 }
@@ -348,11 +359,10 @@ fn write_protected(
         // A migration (none yet: the file is still format 1) keeps the old file the same way.
         Ok(Saved::BackedUp(backup) | Saved::Migrated(backup)) => Ok(Some(backup)),
         Err(SaveError::Io(err)) => Err(unsaved(&err.to_string())),
-        Err(SaveError::MigrationBackupsFull) => {
-            Err(unsaved(crate::formats::backups_full_reason()))
-        }
-        Err(SaveError::BackupInUse(backup)) => Err(unsaved(&fill(
-            tr("the file has entries Patina could not read, and {path} already holds an earlier backup; correct the file or move the backup away"),
+        Err(SaveError::MigrationBackupsFull) => Err(unsaved(crate::formats::backups_full_reason())),
+        Err(SaveError::BackupInUse(backup)) => Err(unsaved(&crate::modules::mta(
+            "broadcast",
+            "the-file-has-entries-patina-could-not-read",
             &[("path", &backup.display().to_string())],
         ))),
     }
@@ -365,8 +375,9 @@ fn writable_text(path: &Path, selections: &[Selection]) -> Result<String, String
         Ok(None) => {}
         Ok(Some(text)) => {
             if let Err(reason) = parse(&text) {
-                return Err(unsaved(&fill(
-                    tr("the file cannot be read ({reason}); correct or remove it first"),
+                return Err(unsaved(&crate::modules::mta(
+                    "broadcast",
+                    "the-file-cannot-be-read-reason-correct-or",
                     &[("reason", &reason)],
                 )));
             }
@@ -439,8 +450,9 @@ impl Store {
                 )));
             }
             if let Some(backup) = write_protected(&path, &list, &mut self.backups)? {
-                self.notices.push(fill(
-                    tr("The broadcast selections file had entries Patina could not read; the previous version was saved as {path}."),
+                self.notices.push(crate::modules::mta(
+                    "broadcast",
+                    "the-broadcast-selections-file-had-entries",
                     &[("path", &backup.display().to_string())],
                 ));
             }
@@ -465,8 +477,9 @@ impl Store {
             Some(known) => *known = selection,
             None => {
                 if list.len() >= MAX_SELECTIONS {
-                    return Err(unsaved(&fill(
-                        tr("at most {count} selections"),
+                    return Err(unsaved(&crate::modules::mta(
+                        "broadcast",
+                        "at-most-count-selections",
                         &[("count", &MAX_SELECTIONS.to_string())],
                     )));
                 }

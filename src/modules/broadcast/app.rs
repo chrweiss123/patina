@@ -223,7 +223,9 @@ impl App {
         if !self.input_held(targets) {
             return false;
         }
-        self.show_toast(tr("A question about these panes is open in another window.").to_owned());
+        self.show_toast(
+            crate::modules::mt("broadcast", "a-question-about-these-panes-is-open-in").to_owned(),
+        );
         true
     }
 
@@ -697,9 +699,13 @@ impl App {
                     .iter()
                     .any(|(pane, facts)| facts.live && found.panes.contains(pane));
                 let detail = match found.panes.len() {
-                    0 => tr("No open pane").to_owned(),
-                    1 => tr("1 open pane").to_owned(),
-                    count => fill(tr("{count} open panes"), &[("count", &count.to_string())]),
+                    0 => crate::modules::mt("broadcast", "no-open-pane").to_owned(),
+                    1 => crate::modules::mt("broadcast", "t-1-open-pane").to_owned(),
+                    count => crate::modules::mta(
+                        "broadcast",
+                        "count-open-panes",
+                        &[("count", &count.to_string())],
+                    ),
                 };
                 broadcast_menu::Saved {
                     label,
@@ -719,8 +725,9 @@ impl App {
         let found = broadcast_saved::resolve(&selection, &self.all_facts());
         let shown = crate::hosts::printable(&selection.name);
         if found.panes.is_empty() {
-            self.show_toast(fill(
-                tr("No open pane matches “{name}”."),
+            self.show_toast(crate::modules::mta(
+                "broadcast",
+                "no-open-pane-matches-name",
                 &[("name", &shown)],
             ));
             return;
@@ -834,7 +841,11 @@ impl App {
                 match result {
                     Ok(()) => {
                         self.w.broadcast_card = None;
-                        self.show_toast(fill(tr("Saved “{name}”."), &[("name", &name)]));
+                        self.show_toast(crate::modules::mta(
+                            "broadcast",
+                            "saved-name",
+                            &[("name", &name)],
+                        ));
                     }
                     Err(err) => {
                         if let Some(Card::Save(card)) = &mut self.w.broadcast_card {
@@ -995,7 +1006,9 @@ impl App {
     pub(crate) fn recall_into_input_line(&mut self, command: String) -> Task<Message> {
         if self.w.pending_run.is_some() || self.w.pending_close.is_some() {
             // The question decides first; the command stays in the history.
-            self.show_toast(tr("Answer the open question first.").to_owned());
+            self.show_toast(
+                crate::modules::mt("broadcast", "answer-the-open-question-first").to_owned(),
+            );
             return Task::none();
         }
         if self.tab().input_line.is_none() {
@@ -1029,15 +1042,16 @@ impl App {
         // The dropdown window has no number (as in the search in all panes): hidden, it is
         // not among the windows "Window N" counts.
         if self.win(window).is_some_and(|win| win.dropdown) {
-            return fill(tr("Dropdown · {tab}"), &[("tab", &title)]);
+            return crate::modules::mta("broadcast", "dropdown-tab", &[("tab", &title)]);
         }
         let number = self
             .shown_keys()
             .iter()
             .position(|key| *key == window)
             .map_or(1, |index| index + 1);
-        fill(
-            tr("Window {n} · {tab}"),
+        crate::modules::mta(
+            "broadcast",
+            "window-n-tab",
             &[("n", &number.to_string()), ("tab", &title)],
         )
     }
