@@ -26,9 +26,8 @@ use crate::tunnels::file as tunnel_file;
 use crate::tunnels::status::{self, Phase, Reason};
 use crate::tunnels::{argv, probe, Kind, Tunnel};
 use crate::{
-    config, connection, failures, focus, netwatch, palette_entries, picker, policy,
-    settings_tunnels, settings_ui, tabmenu, titlebar, updater, App, Message, Pane, Session,
-    TermEvent,
+    config, connection, failures, focus, netwatch, palette_entries, policy, settings_tunnels,
+    settings_ui, tabmenu, titlebar, updater, App, Message, Pane, Session, TermEvent,
 };
 
 /// How long the ssh of a tunnel must keep running after its login before it counts as active
@@ -263,18 +262,10 @@ impl App {
         let config::Hosts {
             ssh_config, lists, ..
         } = self.settings.hosts;
-        Task::perform(
-            updater::blocking(move || {
-                settings_tunnels::ssh_hosts(
-                    picker::load(ssh_config, lists, false, false, Vec::new()).0,
-                )
-            }),
-            |result| {
-                Message::Settings(settings_ui::Message::Tunnels(settings_tunnels::Msg::Hosts(
-                    result.unwrap_or_default(),
-                )))
-            },
-        )
+        let hosts = settings_tunnels::ssh_hosts(self.inventory.rows(ssh_config, lists).0);
+        Task::done(Message::Settings(settings_ui::Message::Tunnels(
+            settings_tunnels::Msg::Hosts(hosts),
+        )))
     }
 }
 
@@ -2150,13 +2141,13 @@ esac
     fn the_palette_starts_and_stops_tunnels_and_the_menu_opens_their_list() {
         let dir = TempDir::new();
         let mut app = app_with(&dir, vec![tunnel("db", Kind::Remote, "web1", 8080)]);
-        assert_eq!(palette_ids(&app), ["tunnels", "tunnel:start:db"]);
-        let _ = app.run_command(Command::TunnelStart("db".into()));
+        assert_eq!(palette_ids(&app), ["cmd:tunnels.list", "tunnel:start:db"]);
+        let _ = app.run_palette_command(Command::TunnelStart("db".into()));
         assert_eq!(phase(&app, "db"), Some(Phase::Starting));
-        assert_eq!(palette_ids(&app), ["tunnels", "tunnel:stop:db"]);
-        let _ = app.run_command(Command::TunnelStop("db".into()));
+        assert_eq!(palette_ids(&app), ["cmd:tunnels.list", "tunnel:stop:db"]);
+        let _ = app.run_palette_command(Command::TunnelStop("db".into()));
         assert_eq!(phase(&app, "db"), Some(Phase::Stopping));
-        let _ = app.run_command(Command::Tunnels);
+        let _ = app.run_palette_command(Command::Tunnels);
         assert!(app.w.tunnel_list.as_ref().unwrap().host.is_none());
         let _ = app.update(Message::Tunnel(Msg::Close));
         assert!(app.w.tunnel_list.is_none());

@@ -583,7 +583,7 @@ fn key_binding(
         press.modifiers,
     );
     let text = press.text.as_deref();
-    let action = keymap.action_for(&key, press.modifiers, text);
+    let action = keymap.action_for_chord(&key, press.modifiers, text);
     match keys::outcome(&key, press.modifiers, text, ctx, action) {
         Outcome::App => None,
         // The clipboard is read by the app, so that only a real paste is cleaned (the field's
@@ -772,7 +772,7 @@ impl App {
         };
         let list = &self.settings.snippets.list;
         let lists = if list.iter().any(|snippet| !snippet.scope.is_everywhere()) {
-            crate::hosts::lists::saved()
+            crate::inventory_lists::saved()
         } else {
             Vec::new()
         };

@@ -9,7 +9,6 @@
 //! `App::open_link`, never through a shell. While presentation mode is on, the texts and
 //! links of every entry are hidden: a note may hold anything.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use iced::widget::{button, column, container, rich_text, row};
@@ -37,29 +36,13 @@ pub enum Msg {
     Open(String, String),
 }
 
-/// The entries of the file at `path` that Patina can use, with how many it dropped (none
-/// without a path or a file; an unreadable file is logged).
-pub fn read(path: Option<&Path>) -> (Vec<Entry>, usize) {
-    let Some(path) = path else {
-        return (Vec::new(), 0);
-    };
-    match host_info::load(path) {
-        Ok(Some(parsed)) => (parsed.entries, parsed.dropped),
-        Ok(None) => (Vec::new(), 0),
-        Err(err) => {
-            log::warn!("{} could not be read: {err}", host_info::FILE);
-            (Vec::new(), 1)
-        }
-    }
-}
-
 /// The notice when `dropped` entries or lines of the file were left out (none for none).
 pub fn dropped_notice(dropped: usize) -> Option<String> {
     (dropped > 0).then(|| {
         count_text(
             dropped,
-            "host-info.toml: 1 entry or line could not be read and was left out.",
-            "host-info.toml: {count} entries or lines could not be read and were left out.",
+            "inventory.json: 1 host info entry could not be used and was left out.",
+            "inventory.json: {count} host info entries could not be used and were left out.",
         )
     })
 }
@@ -71,10 +54,10 @@ pub fn host_target(host: &str) -> Target {
     target
 }
 
-/// The saved host lists when an entry of `entries` names one (else none: no file read).
-pub fn lists_for(entries: &[Entry]) -> Vec<HostList> {
+/// The host lists (groups) when an entry of `entries` names one (else none).
+pub fn lists_for(entries: &[Entry], lists: &[HostList]) -> Vec<HostList> {
     if host_info::needs_lists(entries) {
-        crate::hosts::lists::saved()
+        lists.to_vec()
     } else {
         Vec::new()
     }
@@ -99,7 +82,11 @@ pub fn level_tag<'a>(level: Level) -> Element<'a, Message> {
 impl App {
     /// The entries that fit `target`.
     pub(crate) fn host_info_for(&self, target: &Target) -> Vec<Entry> {
-        matching(&self.host_info, target, &lists_for(&self.host_info))
+        matching(
+            &self.host_info,
+            target,
+            &lists_for(&self.host_info, &self.inventory.host_lists()),
+        )
     }
 
     /// The entries of a pane: its host, the ssh/tsh in it, the host its prompt shows, its
@@ -123,10 +110,11 @@ impl App {
         }
     }
 
-    /// Reads the file again (a change on disk, a team library) and shows what it holds now.
+    /// Shows the host info the inventory holds now (after a change of the file on disk, a team
+    /// library or the settings).
     pub(crate) fn host_info_reload(&mut self) {
-        let _ = self.info_file.take_change();
-        let (entries, dropped) = read(self.info_file.path.as_deref());
+        let _ = self.inventory.refresh();
+        let (entries, dropped) = self.inventory.info();
         if let Some(notice) = dropped_notice(dropped) {
             self.add_notice(notice);
         }
@@ -142,11 +130,32 @@ impl App {
         self.cockpit_info_refresh();
     }
 
-    /// The config poll: reads the file again when it changed on disk.
-    pub(crate) fn reload_host_info(&mut self) {
-        if self.info_file.take_change().is_some() {
+    /// The config poll and the focus: reads again what changed on disk (the inventory file, the
+    /// ssh configuration and its includes).
+    pub(crate) fn reload_inventory(&mut self) {
+        if self.inventory.refresh() {
+            for notice in self.inventory.take_notices() {
+                self.add_notice(notice);
+            }
             self.host_info_reload();
+            // A host may have got or lost the tag `live`.
+            self.reevaluate_live();
         }
+    }
+
+    /// The settings page changed the inventory (`rescan`: or asked to read the ssh configuration
+    /// again): read it now, as the poll would.
+    pub(crate) fn inventory_changed(&mut self, rescan: bool) {
+        if rescan {
+            self.inventory.rescan_ssh();
+        } else if !self.inventory.refresh() {
+            return;
+        }
+        for notice in self.inventory.take_notices() {
+            self.add_notice(notice);
+        }
+        self.host_info_reload();
+        self.reevaluate_live();
     }
 
     /// The pane `pane` for the context menu's "Open documentation", when its entries have a
@@ -614,32 +623,52 @@ mod tests {
         assert!(app.w.cockpit.rows[0].info.is_empty());
     }
 
+    /// The text of an inventory file holding the info entries of [`FILE_TEXT`] (the one that the
+    /// list names) and a warning for `web-*`.
+    fn inventory_text(extra: &str) -> String {
+        format!(
+            r#"{{"version": 1, "info": [
+              {{"name": "Web servers", "hosts": ["web-*"], "level": "warning",
+                "text": "Maintenance on **Tuesdays**.",
+                "links": ["Wiki https://wiki.example.org/web"]}},
+              {{"name": "Database", "hosts": ["db1"], "text": "Backups at 3:00"}}{extra}]}}"#
+        )
+    }
+
     #[test]
     fn a_hand_edit_of_the_file_shows_at_the_next_poll() {
         let dir = crate::test_dir::TempDir::sub("host-info-poll");
         let mut app = crate::test_env::app_with_config(&dir);
         assert!(app.host_info.is_empty());
-        let path = app.info_file.path.clone().expect("beside the config file");
+        let path = app
+            .inventory
+            .path()
+            .expect("beside the config file")
+            .to_owned();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, FILE_TEXT).unwrap();
+        std::fs::write(&path, inventory_text("")).unwrap();
         let _ = app.update(Message::ConfigPoll);
         assert_eq!(names(&app.host_info), ["Web servers", "Database"]);
         // An open card loses an entry that is gone from the file, with its links.
         let id = host_pane(&mut app, "web-01");
         app.pane_mut(id).unwrap().info = app.host_info_card(Some("web-01"));
         assert_eq!(names(&app.focused().info), ["Web servers"]);
-        let without_web =
-            FILE_TEXT.replace("[[info]]\nname = \"Web servers\"", "[[x]]\nname = \"x\"");
-        std::fs::write(&path, &without_web).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"version": 1, "info": [{"name": "Database", "hosts": ["db1"], "text": "x"}]}"#,
+        )
+        .unwrap();
         let _ = app.update(Message::ConfigPoll);
         assert!(app.focused().info.is_empty(), "{:?}", app.focused().info);
-        // An entry Patina cannot read is left out, with a notice.
-        let bad = format!("{FILE_TEXT}\n[[info]]\nname = \"no hosts\"\ntext = \"x\"\n\n");
+        // An entry Patina cannot use is left out, with a notice.
+        let bad = inventory_text(
+            r#", {"name": "bad", "hosts": ["x"], "links": ["javascript:alert(1)"]}"#,
+        );
         std::fs::write(&path, bad).unwrap();
         let _ = app.update(Message::ConfigPoll);
         assert_eq!(app.host_info.len(), 2);
         assert!(
-            app.notices.iter().any(|n| n.contains("host-info.toml")),
+            app.notices.iter().any(|n| n.contains("inventory.json")),
             "{:?}",
             app.notices
         );
@@ -647,7 +676,7 @@ mod tests {
         app = crate::test_env::app_with_config(&dir);
         assert_eq!(app.host_info.len(), 2);
         assert!(
-            app.notices.iter().any(|n| n.contains("host-info.toml")),
+            app.notices.iter().any(|n| n.contains("inventory.json")),
             "{:?}",
             app.notices
         );
@@ -655,5 +684,32 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let _ = app.update(Message::ConfigPoll);
         assert!(app.host_info.is_empty());
+    }
+
+    #[test]
+    fn the_inventory_is_read_again_when_the_window_gets_the_focus_and_live_follows_the_tag() {
+        let dir = crate::test_dir::TempDir::sub("inventory-focus");
+        let mut app = crate::test_env::app_with_config(&dir);
+        assert!(!app.inventory.knows("db9"));
+        let path = app
+            .inventory
+            .path()
+            .expect("beside the config file")
+            .to_owned();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"version": 1, "hosts": [{"name": "db9", "tags": ["live"]}]}"#,
+        )
+        .unwrap();
+        let _ = app.update(Message::WindowFocus(false));
+        assert!(
+            !app.inventory.knows("db9"),
+            "no watcher thread: nothing changes while away"
+        );
+        let _ = app.update(Message::WindowFocus(true));
+        assert!(app.inventory.knows("db9") && app.is_live_host("db9"));
+        // Without a change the file is not read again.
+        assert!(!app.inventory.refresh());
     }
 }

@@ -139,7 +139,7 @@ mod tests {
     fn palette_offers(app: &App) -> bool {
         palette_entries::build(&app.palette_snapshot())
             .iter()
-            .any(|entry| entry.id == "block:open_table")
+            .any(|entry| entry.id == "cmd:blocks.open-table")
     }
 
     #[test]

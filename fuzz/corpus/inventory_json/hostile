@@ -1,0 +1,1 @@
+{"version": 1, "hosts": [{"name": "a;b"}, {"name": "-oProxyCommand=x"}, {"name": "ok", "port": 0, "tags": ["has space", "a,b"]}, {"name": "ok"}]}

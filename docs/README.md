@@ -67,6 +67,7 @@ for writing plugins.
 - [Coding agents](coding-agents.md): claude, codex, aider and others in panes: which wait for you, resuming after a restart
 - [Rules](rules.md)
 - [Command palette](command-palette.md)
+- [Commands](commands.md)
 - [Snippets](snippets.md)
 - [Team library](team-library.md): snippets, runbooks, host lists, rules and plugin data shared through a git repository, fetched and published on click
 - [Profiles](profiles.md)

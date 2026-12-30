@@ -101,4 +101,30 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The connection could not be made.",
         "Die Verbindung konnte nicht aufgebaut werden.",
     ),
+    ("File preview", "Dateivorschau"),
+    (
+        "Most a preview reads of a file",
+        "Höchstens so viel liest die Vorschau von einer Datei",
+    ),
+    (
+        "The first part of a file the preview pane shows, in MiB (a log: the last part). Never more than 8 MiB, 100000 lines.",
+        "Der erste Teil einer Datei, den die Vorschau zeigt, in MiB (bei einem Log: der letzte Teil). Nie mehr als 8 MiB und 100000 Zeilen.",
+    ),
+    (
+        "A preview of a log follows its end",
+        "Die Vorschau eines Logs folgt dem Ende",
+    ),
+    ("Preview wraps long lines", "Die Vorschau bricht lange Zeilen um"),
+    ("Read the previewed file again", "Die angezeigte Datei neu lesen"),
+    ("Search in the preview", "In der Vorschau suchen"),
+    ("Copy from the preview", "Aus der Vorschau kopieren"),
+    (
+        "Preview: show the text or the formatted view",
+        "Vorschau: Text oder formatierte Ansicht zeigen",
+    ),
+    ("Preview: wrap long lines", "Vorschau: lange Zeilen umbrechen"),
+    (
+        "Preview: follow the end of the file",
+        "Vorschau: dem Ende der Datei folgen",
+    ),
 ];

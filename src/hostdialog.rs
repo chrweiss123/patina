@@ -338,7 +338,7 @@ impl Form {
                 .cloned()
                 .map(ListHost::from)
                 .collect(),
-            // A list it replaces keeps its mark (see `lists::add_list_keeping_mark`).
+            // A list it replaces keeps its mark (see `crate::inventory_lists::add_list_keeping_mark`).
             device_only: false,
         });
         let name = list_name.or_else(|| self.group.clone()).unwrap_or_else(|| {

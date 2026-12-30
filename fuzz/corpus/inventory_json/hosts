@@ -1,0 +1,1 @@
+{"version": 1, "hosts": [{"name": "nas", "hostname": "nas.example.org", "user": "root", "port": 2222, "tags": ["backup", "live"], "groups": ["home"]}, {"name": "web01"}]}

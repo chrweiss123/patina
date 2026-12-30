@@ -107,7 +107,8 @@ impl PreviewPane {
 impl App {
     /// The settings of the module (`preview.*`).
     fn preview_settings(&self) -> view::Settings {
-        view::Settings::default()
+        let p = &self.settings.preview;
+        crate::preview::module::settings_of(i64::from(p.max_size_mib), p.follow, p.wrap)
     }
 
     /// Whether the module is on: off, a preview leaf stays a placeholder with its data.
@@ -627,7 +628,7 @@ mod tests {
         let _ = app.preview_selection(id);
         assert_eq!(app.tab().panes.len(), panes);
         // A palette entry asks for the path in a new pane.
-        let _ = app.run_command(crate::palette_entries::Command::PreviewOpen);
+        let _ = app.run_user_command("preview.open");
         assert_eq!(app.tab().panes.len(), panes + 1);
         assert!(app.previews[&app.focused().id].state.is_editing_path());
     }
@@ -779,9 +780,9 @@ mod tests {
         assert!(app.previews.contains_key(&id));
         load_now(&mut app, id);
         let wrap = app.previews[&id].state.wraps();
-        let _ = app.preview_command("wrap", None);
+        let _ = app.run_user_command("preview.wrap");
         assert_ne!(app.previews[&id].state.wraps(), wrap);
-        let _ = app.preview_command("find", None);
+        let _ = app.run_user_command("preview.find");
         assert!(app.previews[&id].state.is_searching());
         let _ = app.preview_command("no-such-command", None);
         // `open` with no path asks for one: the path field is open.
@@ -792,6 +793,34 @@ mod tests {
         let panes = app.tab().panes.len();
         let _ = app.preview_command("open", Some("a\0b"));
         assert_eq!(app.tab().panes.len(), panes);
+    }
+
+    #[test]
+    fn the_registry_runs_the_commands_where_they_apply_and_passes_the_path() {
+        use patina_commands::{ArgValue, Args, Caller};
+        let dir = TempDir::sub("preview-registry");
+        let path = write(&dir, "a.txt", "x");
+        let mut app = app();
+        // In a terminal the pane commands do not apply: nothing happens.
+        let _ = app.run_user_command("preview.wrap");
+        assert!(app.previews.is_empty());
+        // `preview.open` takes the path as its argument.
+        let mut args = Args::new();
+        args.push("path", ArgValue::Text(path.clone())).unwrap();
+        let rights = app.command_rights();
+        let id = patina_ids::CommandId("preview.open".to_owned());
+        app.run_command_with(&id, &args, &Caller::User, &rights)
+            .unwrap();
+        assert_eq!(app.previews[&app.focused().id].state.path, path);
+        // And the commands are listed for the focused preview pane only.
+        let ctx = app.command_context(false);
+        let shown = |app: &App, ctx: &patina_when::Context| {
+            app.keymap
+                .visible(ctx)
+                .iter()
+                .any(|c| c.id.as_str() == "preview.wrap")
+        };
+        assert!(shown(&app, &ctx));
     }
 
     #[test]

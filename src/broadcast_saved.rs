@@ -498,6 +498,7 @@ mod tests {
             name: name.into(),
             hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
             live: false,
+            labels: Vec::new(),
         }
     }
 

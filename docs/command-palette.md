@@ -1,7 +1,7 @@
 # Command palette
 
-Ctrl+Shift+P opens one search over everything Patina can do: all actions
-(with their current shortcuts, also rebound ones), broadcast, evidence log,
+Ctrl+Shift+P opens one search over everything Patina can do: all [commands](commands.md)
+that apply to the focused pane (with their current shortcuts, also rebound ones), broadcast, evidence log,
 profiles, [snippets](snippets.md), plugin commands, layouts, workspaces, SSH
 tunnels, VPN profiles, tmux, open and recently closed tabs, bookmarks, the
 settings pages, colour schemes and saved host lists. Type to filter: a fuzzy
@@ -10,7 +10,8 @@ highlighted. Without a query the entries you ran last come first.
 
 - Up / Down (wrapping), PageUp / PageDown, Home / End move, Enter or a click
   runs the entry, Esc closes. The palette closes first, then the entry runs.
-- Actions that cannot do anything right now are not listed (prompt jumps
+- Commands that cannot do anything right now (their `when` is false) or whose module is off
+  are not listed (prompt jumps
   without command marks, Copy without a selection, tab and pane moves with only
   one tab or pane). The word editing keys are not listed: they are key presses
   for the shell, not commands.

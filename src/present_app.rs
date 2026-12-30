@@ -179,7 +179,7 @@ impl App {
             // An open palette's titles were cut unmasked, and a cut name or address is no
             // longer recognised by the view's masking.
             self.w.palette = None;
-            self.present.listed = listed_names(&crate::hosts::lists::saved());
+            self.present.listed = listed_names(&crate::inventory_lists::saved());
             // The aliases and users of `~/.ssh/config` (read here, never with `ssh -G`).
             let (hosts, users) = &mut self.present.listed;
             let config =

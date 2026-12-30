@@ -545,7 +545,7 @@ mod tests {
             pane_zoom: true,
             confirm_close_running: true,
         };
-        settings.menu.hidden = vec!["copy".into(), "block.run_again".into(), "future.id".into()];
+        settings.menu.hidden = vec!["copy".into(), "blocks.run-again".into(), "future.id".into()];
         crate::settings_pages::with_all_open(|| drop(view(&state, &settings, &keymap)));
     }
 

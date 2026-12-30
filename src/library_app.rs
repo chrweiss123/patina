@@ -221,7 +221,7 @@ impl State {
             git: Git::system(),
             libraries,
             bad,
-            hosts_file: lists::default_path(),
+            hosts_file: crate::inventory_lists::default_path(),
             data_dir: crate::plugin::data_dir(),
             ..State::default()
         }
@@ -289,11 +289,10 @@ impl Local {
         data_dir: Option<PathBuf>,
     ) -> Local {
         let info = hosts_file
-            .as_deref()
-            .map(|path| path.with_file_name(host_info::FILE))
+            .clone()
             .and_then(|path| read_info(&path).map(|entries| (path, entries)));
         let hosts = hosts_file.and_then(|path| {
-            let file = lists::load_file(&path).ok()?;
+            let file = crate::inventory_lists::load_file(&path).ok()?;
             Some((path, file))
         });
         Local {
@@ -603,6 +602,18 @@ impl Local {
                     .insert((plugin, free.clone()), Some(value.clone()));
                 Ok(free)
             }
+            (Kind::HostList, _) => {
+                // A list is a group of the inventory: its name has no spaces.
+                let name = item.name().unwrap_or_default();
+                let free = (1..)
+                    .map(|n| match n {
+                        1 => format!("{name}-copy"),
+                        n => format!("{name}-copy-{n}"),
+                    })
+                    .find(|candidate| !self.taken(kind, path, candidate))
+                    .expect("a number is free");
+                self.put(kind, path, None, item.renamed(&free))
+            }
             _ => {
                 let name = item.name().unwrap_or_default();
                 let base = format!("{name} {}", tr("copy"));
@@ -647,11 +658,7 @@ impl Local {
 /// The entries of the host info file at `path` (none without a file); `None` when Patina
 /// cannot read every entry of it (it is never written over then).
 fn read_info(path: &Path) -> Option<Vec<host_info::Entry>> {
-    match host_info::load(path) {
-        Ok(None) => Some(Vec::new()),
-        Ok(Some(parsed)) if parsed.dropped == 0 && parsed.newer.is_none() => Some(parsed.entries),
-        _ => None,
-    }
+    crate::inventory_lists::load_info(path)
 }
 
 /// A runbook file name Patina writes: a file name of the layout ending in `.md`.
@@ -751,7 +758,7 @@ fn write_files(local: &Local) -> Written {
         ..Written::default()
     };
     if let (true, Some((path, file))) = (local.hosts_changed, &local.hosts) {
-        match lists::save(path, file) {
+        match crate::inventory_lists::save(path, file) {
             Ok(Some(notice)) => written.notices.push(notice),
             Ok(None) => {}
             Err(error) => {
@@ -762,11 +769,8 @@ fn write_files(local: &Local) -> Written {
         written.hosts = Some(file.lists.clone());
     }
     if let (true, Some((path, entries))) = (local.info_changed, &local.info) {
-        match host_info::save(path, entries) {
-            Ok(Some(backup)) => written.notices.push(fill(
-                tr("host-info.toml had comments Patina could not keep; the previous version was saved as {path}."),
-                &[("path", &backup.display().to_string())],
-            )),
+        match crate::inventory_lists::save_info(path, entries) {
+            Ok(Some(notice)) => written.notices.push(notice),
             Ok(None) => {}
             Err(_) => written.failed += 1,
         }
@@ -998,7 +1002,7 @@ fn apply(
     // written over, its lists come again with the next fetch.
     let mut stale = false;
     if let (true, Some((path, file))) = (local.hosts_changed, &hosts) {
-        if lists::load_file(path).ok().as_ref() != Some(file) {
+        if crate::inventory_lists::load_file(path).ok().as_ref() != Some(file) {
             local.hosts_changed = false;
             keep_old(&mut items, &library.items, Kind::HostList);
             stale = true;

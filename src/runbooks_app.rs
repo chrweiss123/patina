@@ -876,7 +876,7 @@ mod tests {
             xdg_documents_dir: Some(dir.join("docs")),
         };
         let id = app.focused().id;
-        let _ = app.run_command(Command::ToggleRecording);
+        let _ = app.run_palette_command(Command::Action(crate::keymap::Action::ToggleEvidenceLog));
         assert!(app.focused().session.is_recording(), "{:?}", app.notices);
         let path = app.focused().recording.as_ref().unwrap().path.clone();
         let _ = app.run_action(crate::keymap::Action::ToggleRunbooks);
@@ -885,7 +885,7 @@ mod tests {
         card(&mut app, runbook_card::Msg::Input(0, "secret-value".into()));
         card(&mut app, runbook_card::Msg::Run);
         assert!(wait_for(&app, id, "ev-42"));
-        let _ = app.run_command(Command::ToggleRecording);
+        let _ = app.run_palette_command(Command::Action(crate::keymap::Action::ToggleEvidenceLog));
         let text = std::fs::read_to_string(&path).unwrap();
         let note = text
             .lines()

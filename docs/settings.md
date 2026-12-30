@@ -93,7 +93,7 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Advanced › Export & Import | Export, Import | see [Export and import](export-import.md) |
 
 Rows the system policy holds are read only and say so. The live host pattern and the command
-list apply after a short pause in typing. Host lists and notes (`hosts.toml`) and the history
+list apply after a short pause in typing. The hosts, host lists and notes (`inventory.json`) and the history
 (`host-history.json`) are files of their own: Save, Delete and Clear write them at once. Every
 file Patina keeps is listed in [Files and formats](formats.md).
 

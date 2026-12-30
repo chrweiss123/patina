@@ -9,6 +9,8 @@ use crate::graphics::Limits;
 
 /// The most of a file that is read (the start; a log: the end).
 pub const MAX_BYTES: usize = 8 << 20;
+/// The setting `preview.max_size_mib` as (default, least, most).
+pub const MIB_RANGE: (u32, u32, u32) = (8, 1, 8);
 /// The smallest limit a setting may ask for.
 pub const MIN_BYTES: usize = 64 << 10;
 /// Hex dump: the first bytes of a binary file.

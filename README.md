@@ -166,7 +166,8 @@ A short tour: [First steps](docs/getting-started.md). More in
   windows, a dropdown window, saved layouts and the session restored at start
   – [Windows](docs/windows.md), [Saved layouts](docs/layouts.md),
   [Session](docs/session.md)
-- **Hosts:** quick picker, host lists pasted from anywhere, host notes –
+- **Hosts:** one inventory (`~/.ssh/config` with its includes, typed-in hosts, plugins) with
+  tags and groups, quick picker, host lists pasted from anywhere, host notes –
   [Hosts](docs/hosts.md); host info (2.1) with Markdown notes, levels and
   documentation links per host, pattern or group – [Host info](docs/host-info.md)
 - **Broadcast:** to chosen panes across tabs and windows, saved selections,
@@ -244,7 +245,8 @@ A short tour: [First steps](docs/getting-started.md). More in
   [Rules](docs/rules.md)
 - **Everyday tools:** command palette, snippets with placeholders, profiles,
   bookmarks and search in all panes –
-  [Command palette](docs/command-palette.md), [Snippets](docs/snippets.md),
+  [Command palette](docs/command-palette.md), [Commands](docs/commands.md),
+  [Snippets](docs/snippets.md),
   [Profiles](docs/profiles.md),
   [Bookmarks](docs/recording.md#bookmarks-and-the-scrollback)
 - **Looks:** seven colour schemes and your own, transparency, bundled fonts,

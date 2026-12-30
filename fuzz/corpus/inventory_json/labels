@@ -1,0 +1,1 @@
+{"version": 1, "labels": {"web01": {"tags": ["prod"], "groups": ["front"]}}, "groups": {"front": {"user": "deploy", "own_user": false, "device_only": true}}, "meta": {"web01": {"note": "primary", "connect": "mosh"}}}

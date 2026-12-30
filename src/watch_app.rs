@@ -878,20 +878,20 @@ mod tests {
             crate::palette_entries::build(&app.palette_snapshot())
                 .into_iter()
                 .map(|entry| entry.id)
-                .filter(|id| id.starts_with("watch:"))
+                .filter(|id| id.starts_with("cmd:watch."))
                 .collect()
         };
-        assert_eq!(ids(&app), ["watch:start"]);
+        assert_eq!(ids(&app), ["cmd:watch.open"]);
         prompt(&mut app, pane);
         let _ = app.watch_menu(pane);
         assert!(app.w.watch_card.is_some(), "the menu opens the form");
         card(&mut app, CardMsg::Command("date".into()));
         card(&mut app, CardMsg::Start);
         assert_eq!(app.watch_menu_entry(pane), Some((pane, true)));
-        assert_eq!(ids(&app), ["watch:show", "watch:stop"]);
+        assert_eq!(ids(&app), ["cmd:watch.open", "cmd:watch.stop"]);
         let _ = app.watch_menu(pane);
         assert_eq!(app.watches[&pane].stopped, Some(Stop::User));
-        assert_eq!(ids(&app), ["watch:start"]);
+        assert_eq!(ids(&app), ["cmd:watch.open"]);
         // Opened again, the form takes over the stopped watch's command.
         let _ = app.watch_menu(pane);
         assert_eq!(setup(&app).command, "date");

@@ -58,6 +58,7 @@
 - [Coding agents](coding-agents.md)
 - [Rules](rules.md)
 - [Command palette](command-palette.md)
+- [Commands](commands.md)
 - [Snippets](snippets.md)
 - [Runbooks](runbooks.md)
 - [Team library](team-library.md)

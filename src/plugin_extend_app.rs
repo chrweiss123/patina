@@ -517,49 +517,47 @@ impl App {
         )
     }
 
-    /// The commands with a default shortcut of the plugins that may have shortcuts (`shortcut`)
-    /// and commands (`palette`), for the keymap.
+    /// The commands of the plugins that may have commands (`palette`), for the registry; the
+    /// manifest's shortcut is the default chord of a command of a plugin that may have shortcuts
+    /// (`shortcut`).
     fn plugin_key_commands(&self) -> Vec<PluginCommand> {
         let lang = crate::i18n::language();
         self.plugins
             .list
             .iter()
-            .filter(|plugin| {
-                plugin.installed.manifest.api >= 4
-                    && plugin.may(Right::Shortcut)
-                    && plugin.may(Right::Palette)
-            })
+            .filter(|plugin| plugin.installed.manifest.api >= 4 && plugin.may(Right::Palette))
             .flat_map(|plugin| {
+                let shortcuts = plugin.may(Right::Shortcut);
                 plugin
                     .installed
                     .manifest
                     .commands
                     .iter()
-                    .filter_map(move |command| {
-                        let default = keymap::Chord::parse(command.shortcut.as_deref()?).ok()?;
-                        Some(PluginCommand {
-                            id: keymap::plugin_id(plugin.name(), &command.id),
-                            label: fill(
-                                tr("{plugin}: {entry}"),
-                                &[
-                                    ("plugin", plugin.title()),
-                                    ("entry", command.title_in(lang)),
-                                ],
-                            ),
-                            default,
-                        })
+                    .map(move |command| PluginCommand {
+                        plugin: plugin.name().to_owned(),
+                        command: command.id.clone(),
+                        title: fill(
+                            tr("{plugin}: {entry}"),
+                            &[
+                                ("plugin", plugin.title()),
+                                ("entry", command.title_in(lang)),
+                            ],
+                        ),
+                        default: command
+                            .shortcut
+                            .as_deref()
+                            .filter(|_| shortcuts)
+                            .and_then(|text| keymap::Chord::parse(text).ok()),
                     })
             })
             .collect()
     }
 
-    /// Hands the keymap the plugin commands with shortcuts (after plugins loaded or their
-    /// rights changed, and after the keymap was built anew).
+    /// Hands the registry the commands of the plugins (after plugins loaded or their rights
+    /// changed, and after the keymap was built anew).
     pub(crate) fn sync_plugin_keys(&mut self) {
         let commands = self.plugin_key_commands();
-        if self.keymap.plugin_commands() != commands.as_slice() {
-            self.keymap.set_plugin_commands(commands);
-        }
+        self.keymap.sync_plugin_commands(commands);
     }
 
     /// A key that is the shortcut of a plugin command: the command runs as from the palette.
@@ -569,9 +567,10 @@ impl App {
         modifiers: iced::keyboard::Modifiers,
         text: Option<&str>,
     ) -> Option<Task<Message>> {
-        let id = self.keymap.plugin_for(key, modifiers, text)?.to_owned();
-        let (plugin, command) = id.strip_prefix(keymap::PLUGIN_PREFIX)?.split_once('.')?;
-        Some(self.run_plugin_command(plugin, command))
+        let (id, args) = self.key_command(key, modifiers, text)?;
+        id.as_str()
+            .starts_with(keymap::PLUGIN_PREFIX)
+            .then(|| self.run_key_command(&id, &args))
     }
 }
 
@@ -1144,7 +1143,11 @@ title = "Alarms"
         assert_eq!(app.keymap.plugin_commands().len(), 1);
         revoke(&mut app, Right::Shortcut);
         app.sync_plugin_keys();
-        assert!(app.keymap.plugin_commands().is_empty());
+        assert!(app
+            .keymap
+            .plugin_commands()
+            .iter()
+            .all(|command| command.default.is_none()));
         assert!(app.plugin_shortcut_key(&key, mods, None).is_none());
     }
 
