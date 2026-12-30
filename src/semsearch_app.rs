@@ -28,17 +28,18 @@ use crate::ai::chat_app::{Event, Route};
 use crate::ai::client::{AiError, Answer};
 use crate::ai::gate;
 use crate::ai::provider::Provider;
-use crate::case_card::{self, Mode};
 use crate::comfort_app::Viewed;
 use crate::files_app::Reply;
 use crate::i18n::{count_text, fill, tr};
 use crate::icons::Glyph;
+use crate::modules::case::app as case_app;
+use crate::modules::case::card::{self as case_card, Mode};
 use crate::search_index::{self, Entry, Index, Kind};
 use crate::semsearch::{self, Cmd, Folders, Hit, Piece, Plan, Target};
 use crate::settings_search::may_embed;
 use crate::sidebar::{self, Content};
 use crate::theme::{self, dim, ButtonKind};
-use crate::{case_app, overlay, recorder, App, Message, Win};
+use crate::{overlay, recorder, App, Message, Win};
 
 /// Id of the question field.
 pub const QUERY_FIELD: &str = "semsearch-query";
@@ -195,7 +196,9 @@ impl App {
         let evidence =
             recorder::resolve_folder(&self.settings.recording.folder, &self.recording_env).0;
         Folders {
-            cases: evidence.as_deref().map(crate::case::store::folder),
+            cases: evidence
+                .as_deref()
+                .map(crate::modules::case::file::store::folder),
             evidence,
         }
     }

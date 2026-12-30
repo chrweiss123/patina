@@ -190,10 +190,6 @@ pub enum Command {
     TmuxNewWindow,
     /// Detach from the tmux of the visible tab (the session keeps running on the host).
     TmuxDetach,
-    /// The card "Evidence logs" (list, search, export).
-    EvidenceLogs,
-    /// Something to do with case files (see `case_app.rs`).
-    Case(crate::case_card::Cmd),
     /// The card "Timeline" (see `timeline_app.rs`).
     Timeline,
     /// The card "Triage sets" (see `triage_app.rs`).
@@ -876,10 +872,21 @@ fn module_command(
     if keymap.registry().resolve(id, ctx).is_err() {
         return;
     }
-    let (Some(title), Some(alt_title)) = (
-        keymap.module_title(id.as_str(), i18n::language()),
-        keymap.module_title(id.as_str(), i18n::other_language()),
-    ) else {
+    // A title that flips with the state (the evidence log) is an English text of the tables.
+    let flipped = title_now(id.as_str(), snapshot)
+        .filter(|(_, value)| value.is_none())
+        .map(|(english, _)| {
+            (
+                tr(english).to_owned(),
+                tr_in(i18n::other_language(), english).to_owned(),
+            )
+        });
+    let Some((title, alt_title)) = flipped.or_else(|| {
+        Some((
+            keymap.module_title(id.as_str(), i18n::language())?,
+            keymap.module_title(id.as_str(), i18n::other_language())?,
+        ))
+    }) else {
         return;
     };
     out.push(PaletteEntry {
@@ -2151,7 +2158,8 @@ mod tests {
 
     #[test]
     fn recording_is_offered_as_start_or_stop_depending_on_the_pane() {
-        let keymap = Keymap::default();
+        let mut keymap = Keymap::default();
+        let _ = crate::modules::ModulesApp::open(None).apply(&mut keymap);
         let find = |recording: Option<bool>| {
             let entries = build(&Snapshot {
                 recording,
@@ -2159,7 +2167,7 @@ mod tests {
             });
             entries
                 .into_iter()
-                .filter(|entry| entry.command == Command::Action(Action::ToggleEvidenceLog))
+                .filter(|entry| entry.command == Command::Run("case.evidence.toggle".to_owned()))
                 .collect::<Vec<_>>()
         };
         let start = find(Some(false));
@@ -2182,7 +2190,7 @@ mod tests {
         // A pane that cannot be recorded (no process, or the policy is against it) offers nothing.
         assert!(find(None).is_empty());
         // It shows the shortcut; the action itself is not listed a second time.
-        let shortcut = keymap.shortcut_label(Action::ToggleEvidenceLog);
+        let shortcut = keymap.label_of("case.evidence.toggle");
         assert!(
             shortcut.contains("Alt") && shortcut.ends_with('L'),
             "{shortcut}"
@@ -2191,7 +2199,7 @@ mod tests {
         let all = build(&snapshot(&keymap));
         assert_eq!(
             all.iter()
-                .filter(|entry| entry.command == Command::Action(Action::ToggleEvidenceLog))
+                .filter(|entry| entry.command == Command::Run("case.evidence.toggle".to_owned()))
                 .count(),
             1
         );
@@ -2791,7 +2799,8 @@ mod tests {
     #[test]
     fn every_context_menu_entry_stays_reachable_when_hidden() {
         use crate::menu::{Elsewhere, ENTRIES};
-        let keymap = Keymap::default();
+        let mut keymap = Keymap::default();
+        let _ = crate::modules::ModulesApp::open(None).apply(&mut keymap);
         let snapshot = everything_on(&keymap);
         assert!(snapshot.comfort.scrollback && snapshot.comfort.viewer.is_some());
         let ids: Vec<String> = build(&snapshot).into_iter().map(|entry| entry.id).collect();

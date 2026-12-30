@@ -678,7 +678,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::evidence::format::{Header, NOTE_SECRET};
+    use crate::modules::case::evidence::format::{Header, NOTE_SECRET};
 
     /// 2026-12-25T10:00:01.123Z
     const AT: Millis = 1_798_192_801_123;

@@ -18,7 +18,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::{next_entry, read, Broken, Case, Draft, Problem, MAX_ENTRIES, MAX_FILE, MAX_LINE};
-use crate::evidence::format::Millis;
+use crate::modules::case::evidence::format::Millis;
 use crate::recorder;
 
 /// The name of the folder in the recording folder.
@@ -122,7 +122,7 @@ fn checked(text: &str, large: bool) -> Case {
 
 /// Reads and checks a case file (no link followed, a regular file only), under a shared lock.
 pub fn load(path: &Path) -> io::Result<Case> {
-    let mut file = crate::evidence::store::open_log(path)?;
+    let mut file = crate::modules::case::evidence::store::open_log(path)?;
     lock(&file, false)?;
     let (text, large) = read_text(&mut file)?;
     Ok(checked(&text, large))
@@ -199,7 +199,7 @@ pub struct Summary {
 
 /// The first line of a case file, if it is a valid `open` entry.
 fn summarize(path: &Path) -> Option<Summary> {
-    let file = crate::evidence::store::open_log(path).ok()?;
+    let file = crate::modules::case::evidence::store::open_log(path).ok()?;
     let mut head = Vec::new();
     file.take(MAX_LINE as u64 + 1).read_to_end(&mut head).ok()?;
     let end = head.iter().position(|b| *b == b'\n')?;
@@ -217,7 +217,7 @@ fn summarize(path: &Path) -> Option<Summary> {
 /// The case files in `folder`, newest first (at most [`MAX_LISTED`]); files whose first line
 /// is no case are left out. A missing folder has none; the folder is not created or changed.
 pub fn list(folder: &Path) -> io::Result<Vec<Summary>> {
-    if !crate::evidence::store::check_folder(folder)? {
+    if !crate::modules::case::evidence::store::check_folder(folder)? {
         return Ok(Vec::new());
     }
     let mut cases = Vec::new();

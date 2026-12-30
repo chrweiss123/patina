@@ -585,7 +585,7 @@ impl Framer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::evidence::format::NOTE_SECRET;
+    use crate::modules::case::evidence::format::NOTE_SECRET;
 
     const T0: Millis = 1_798_192_800_000;
 

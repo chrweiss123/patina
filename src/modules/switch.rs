@@ -119,6 +119,10 @@ impl App {
                 registry
                     .get(&patina_ids::CommandId(entry.id.to_owned()))
                     .is_some_and(|command| !registry.is_owner_enabled(&command.owner))
+                    || BUILTINS.iter().any(|b| {
+                        !self.modules.is_enabled(b.id)
+                            && super::menu_entries_of(b.id).contains(&entry.id)
+                    })
             })
             .map(|entry| entry.id)
             .collect();

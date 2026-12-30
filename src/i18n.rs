@@ -20,7 +20,6 @@ mod de_alpha2_fixes;
 mod de_blocks;
 mod de_broadcast;
 mod de_broadcast_menu;
-mod de_case;
 mod de_clicklinks;
 mod de_clipboard;
 mod de_cockpit;
@@ -39,7 +38,6 @@ mod de_dnd;
 mod de_docs;
 mod de_dropdown;
 mod de_editor;
-mod de_evidence;
 mod de_extras;
 mod de_files;
 mod de_fixes;
@@ -179,8 +177,8 @@ const TABLES: [&[(&str, &str)]; 128] = [
     de_cockpit::ENTRIES,
     de_files::ENTRIES,
     de_recording::ENTRIES,
-    de_evidence::ENTRIES,
-    de_case::ENTRIES,
+    crate::modules::case::de_evidence::ENTRIES,
+    crate::modules::case::de_case::ENTRIES,
     de_profiles::ENTRIES,
     de_links::ENTRIES,
     de_clicklinks::ENTRIES,

@@ -1818,7 +1818,7 @@ touch "$D/stop"
             xdg_documents_dir: Some(dir.join("docs")),
         };
         let id = app.focused().id;
-        let _ = app.run_palette_command(Command::Action(crate::keymap::Action::ToggleEvidenceLog));
+        let _ = app.run_palette_command(Command::Run("case.evidence.toggle".to_owned()));
         let path = app
             .pane_by_id(id)
             .and_then(|pane| pane.recording.as_ref())
@@ -1828,7 +1828,7 @@ touch "$D/stop"
         pump_until(&mut app, "the output", |app| {
             screen_has(app, id, "evidence-ok")
         });
-        let _ = app.run_palette_command(Command::Action(crate::keymap::Action::ToggleEvidenceLog));
+        let _ = app.run_palette_command(Command::Run("case.evidence.toggle".to_owned()));
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("evidence-ok"), "{text}");
     }

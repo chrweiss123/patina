@@ -1313,7 +1313,8 @@ pub(crate) mod tests {
         wait("output shown", || {
             app.focused().session.visible_text().contains("10.20.30.40")
         });
-        app.settings.presentation.mask = crate::evidence::redact::Category::ALL.to_vec();
+        app.settings.presentation.mask =
+            crate::modules::case::evidence::redact::Category::ALL.to_vec();
         let _ = app.present_toggle();
         assert!(app.present_masker().is_some());
         let _ = app.update(Message::Share(Msg::Tick));

@@ -12,10 +12,12 @@
 use std::collections::BTreeMap;
 
 use crate::copyfmt;
-use crate::evidence::export::{redacted_line, shown_value, Format as EvidenceFormat};
-use crate::evidence::format::{self, Millis};
-use crate::evidence::redact::{self, Category, Redactor};
 use crate::i18n::{self, count_text, fill, tr};
+use crate::modules::case::evidence::export::{
+    redacted_line, shown_value, Format as EvidenceFormat,
+};
+use crate::modules::case::evidence::format::{self, Millis};
+use crate::modules::case::evidence::redact::{self, Category, Redactor};
 
 use super::{Case, Entry, Kind};
 

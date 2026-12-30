@@ -11,14 +11,15 @@ use std::sync::Arc;
 use iced::keyboard::{Key, Modifiers};
 use iced::Task;
 
-use crate::case::export::{self, Format};
-use crate::case::{self, store, Case, Draft, Kind};
-use crate::case_card::{self, Cmd, Listing, Mode, Msg, Open};
-use crate::evidence::format::Millis;
-use crate::evidence::redact::{self, Category};
 use crate::focus::{self, Scope};
 use crate::i18n::{count_text, fill, tr};
-use crate::{clock, evidence_app, menu, printable, reason_text, recorder, updater};
+use crate::modules::case::card::{self as case_card, Cmd, Listing, Mode, Msg, Open};
+use crate::modules::case::evidence::format::Millis;
+use crate::modules::case::evidence::redact::{self, Category};
+use crate::modules::case::evidence_app;
+use crate::modules::case::file::export::{self, Format};
+use crate::modules::case::file::{self as case, store, Case, Draft, Kind};
+use crate::{clock, menu, printable, reason_text, recorder, updater};
 use crate::{App, Message};
 
 /// The card and the answers of the work in the background.
@@ -68,6 +69,22 @@ impl App {
         })
     }
 
+    /// Whether the module is on (see `modules.toml`); off, nothing of it starts or answers.
+    pub(crate) fn case_on(&self) -> bool {
+        self.modules.is_enabled(super::ID)
+    }
+
+    /// The module was switched off: the recordings end (their logs are finished and kept), the
+    /// cards close and the open case is let go. Case files and logs on disk stay as they are.
+    pub(crate) fn case_stop_all(&mut self) {
+        self.stop_all_recordings();
+        self.for_each_window(|app| {
+            let _ = app.close_case_card();
+            let _ = app.close_evidence_logs();
+        });
+        self.case = None;
+    }
+
     /// The folder of the case files (`None`: no home folder).
     fn case_folder(&self) -> Option<PathBuf> {
         recorder::resolve_folder(&self.settings.recording.folder, &self.recording_env)
@@ -77,6 +94,9 @@ impl App {
 
     /// Opens the card (shortcut, palette): the open case, else the list of case files.
     pub(crate) fn open_case_card(&mut self, mode: Option<Mode>) -> Task<Message> {
+        if !self.case_on() {
+            return Task::none();
+        }
         self.close_for_card();
         self.w.input_line_focused = false;
         focus::clear(Scope::Case);
@@ -162,7 +182,7 @@ impl App {
         )
     }
 
-    fn close_case_card(&mut self) -> Task<Message> {
+    pub(super) fn close_case_card(&mut self) -> Task<Message> {
         self.w.case_card = None;
         focus::clear(Scope::Case);
         self.refocus_open_field().unwrap_or_else(Task::none)
@@ -178,6 +198,9 @@ impl App {
 
     /// Keys while the card is open.
     pub(crate) fn case_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
+        if !self.case_on() {
+            return Task::none();
+        }
         let Some(card) = self.w.case_card.as_mut() else {
             return Task::none();
         };
@@ -259,6 +282,9 @@ impl App {
 
     /// "Add to case" of a command block.
     pub(crate) fn add_block_to_case(&mut self, target: menu::BlockRef) -> Task<Message> {
+        if !self.case_on() {
+            return Task::none();
+        }
         let Some(pane) = self.pane_by_id(target.pane) else {
             return Task::none();
         };
@@ -300,6 +326,9 @@ impl App {
 
     /// Adds `drafts` to the open case, one after the other.
     pub(crate) fn case_append(&mut self, drafts: Vec<Draft>) -> Task<Message> {
+        if !self.case_on() {
+            return Task::none();
+        }
         let Some(open) = &self.case else {
             return self.case_missing();
         };
@@ -352,6 +381,9 @@ impl App {
 
     /// A message of the card or an answer of its work.
     pub(crate) fn case_event(&mut self, event: Event) -> Task<Message> {
+        if !self.case_on() {
+            return Task::none();
+        }
         match event {
             Event::Ui(msg) => return self.case_ui(msg),
             Event::Listed(result) => {

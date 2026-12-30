@@ -736,7 +736,8 @@ mod tests {
     #[test]
     fn presentation_mode_masks_values_before_they_are_defanged() {
         let mut app = app_with(None);
-        app.settings.presentation.mask = crate::evidence::redact::Category::ALL.to_vec();
+        app.settings.presentation.mask =
+            crate::modules::case::evidence::redact::Category::ALL.to_vec();
         open_with(
             &mut app,
             "db-prod-7.example.net 10.20.30.40 bob@example.org",

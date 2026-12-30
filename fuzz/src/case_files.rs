@@ -4,9 +4,9 @@
 
 use std::collections::BTreeSet;
 
-use crate::case::export::{self, Format};
-use crate::case::{self, Draft, Kind};
-use crate::evidence::redact::{self, Category};
+use crate::modules::case::file::export::{self, Format};
+use crate::modules::case::file::{self as case as case, Draft, Kind};
+use crate::modules::case::evidence::redact::{self, Category};
 
 /// 2026-12-25T10:00:00Z: when the appended entry is made.
 const T0: u64 = 1_798_192_800_000;

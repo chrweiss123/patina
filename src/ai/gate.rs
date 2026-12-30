@@ -250,7 +250,7 @@ pub fn check_and_prepare(context: &Context<'_>, request: Request) -> Result<Appr
     let mut redacted = 0;
     if let Some(options) = &rules.redact {
         // One redactor for the whole request: the same value keeps its number in every message.
-        let mut redactor = crate::evidence::redact::Redactor::new(options.clone());
+        let mut redactor = crate::modules::case::evidence::redact::Redactor::new(options.clone());
         for message in &mut request.messages {
             message.content = redactor.text(&message.content);
         }
@@ -543,7 +543,7 @@ mod tests {
             "only = [\"ai.chat=127.0.0.1:11434\"]",
         ));
         let every_category = crate::ai::levels::Settings {
-            categories: crate::evidence::redact::Category::ALL.to_vec(),
+            categories: crate::modules::case::evidence::redact::Category::ALL.to_vec(),
             ..crate::ai::levels::Settings::default()
         };
         let context = Context {

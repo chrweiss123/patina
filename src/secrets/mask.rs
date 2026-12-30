@@ -630,7 +630,7 @@ pub mod tests {
 
     #[test]
     fn redaction_presentation_mode_and_the_clipboard_check_see_vault_values() {
-        use crate::evidence::redact::{Options, Redactor};
+        use crate::modules::case::evidence::redact::{Options, Redactor};
         publish_values(&["Gr4pe-Fruit", "abc"]);
         // Redaction with nothing ticked still replaces the vault's values (not short ones).
         let mut redactor = Redactor::new(Options::default());

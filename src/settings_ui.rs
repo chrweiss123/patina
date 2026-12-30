@@ -328,11 +328,11 @@ pub enum Change {
     /// Host patterns that start the evidence log by themselves (empty: never).
     RecordingAutoHosts(String),
     /// A redaction category ticked by default (export, "Copy block as evidence") or not.
-    RecordingRedact(crate::evidence::redact::Category, bool),
+    RecordingRedact(crate::modules::case::evidence::redact::Category, bool),
     /// The own redaction patterns.
     RecordingRedactPatterns(Vec<String>),
     /// A category presentation mode masks, or not.
-    PresentationMask(crate::evidence::redact::Category, bool),
+    PresentationMask(crate::modules::case::evidence::redact::Category, bool),
     HostsSshConfig(bool),
     HostsLists(bool),
     HostsHistory(bool),
@@ -408,7 +408,7 @@ impl Change {
                 if on {
                     ticked.push(category);
                 }
-                settings.recording.redact = crate::evidence::redact::Category::ALL
+                settings.recording.redact = crate::modules::case::evidence::redact::Category::ALL
                     .into_iter()
                     .filter(|known| ticked.contains(known))
                     .collect();

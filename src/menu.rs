@@ -482,7 +482,7 @@ pub const ENTRIES: &[EntryDef] = &[
         "case.evidence.toggle",
         "Start or stop the evidence log",
         Place::Pane,
-        Elsewhere::Shortcut(Action::ToggleEvidenceLog),
+        Elsewhere::Palette("cmd:case.evidence.toggle"),
         Some("Only while a program runs and evidence logs are allowed"),
     ),
     def(
@@ -2106,12 +2106,11 @@ mod tests {
             if entry.id.starts_with("blocks.") {
                 assert_eq!(entry.place, Place::Block, "{}", entry.id);
             }
-            // Every entry is a command of the registry.
+            // Every entry is a command of the registry (with the modules that are on).
+            let mut keymap = Keymap::default();
+            let _ = crate::modules::ModulesApp::open(None).apply(&mut keymap);
             assert!(
-                Keymap::default()
-                    .ids()
-                    .iter()
-                    .any(|id| id.as_str() == entry.id),
+                keymap.ids().iter().any(|id| id.as_str() == entry.id),
                 "{} is no command",
                 entry.id
             );
@@ -2188,7 +2187,7 @@ mod tests {
         );
         assert_eq!(
             find("case.evidence.toggle").elsewhere,
-            Elsewhere::Shortcut(Action::ToggleEvidenceLog)
+            Elsewhere::Palette("cmd:case.evidence.toggle")
         );
         assert!(is_hideable("case.evidence.toggle"));
         assert!(!is_hideable("settings.open"));

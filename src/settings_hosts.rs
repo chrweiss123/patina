@@ -560,7 +560,7 @@ impl State {
             settings = Change::RecordingRedactPatterns(
                 patterns
                     .into_iter()
-                    .take(crate::evidence::redact::MAX_REDACT_PATTERNS)
+                    .take(crate::modules::case::evidence::redact::MAX_REDACT_PATTERNS)
                     .collect(),
             )
             .applied_to(&settings);
@@ -1321,7 +1321,7 @@ pub(crate) fn recording_advanced_rows<'a>(
 
 /// What exports and "Copy block as evidence" redact by default, and the own patterns.
 fn redaction_rows<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
-    use crate::evidence::redact::{Category, MAX_REDACT_PATTERNS};
+    use crate::modules::case::evidence::redact::{Category, MAX_REDACT_PATTERNS};
     let mut list = column![
         row_label(tr("Redact by default")),
         muted(tr("Ticked in the export and used by “Copy block as evidence”.").to_owned()),
@@ -2213,7 +2213,7 @@ mod tests {
             .text()
             .starts_with("ticket-[0-9]+\ncustomer"));
         // Every category has its German label.
-        for category in crate::evidence::redact::Category::ALL {
+        for category in crate::modules::case::evidence::redact::Category::ALL {
             assert!(
                 crate::i18n::tests::has_german(category.label()),
                 "{category:?}"

@@ -19,7 +19,7 @@ const CS: Modifiers = Modifiers::CTRL.union(Modifiers::SHIFT);
 
 /// The shortcuts of Patina 2.x that core keeps: the 2.x action id, the 3.0 command id and the default chord
 /// (the chords did not change with the ids).
-const TABLE_2X: [(&str, &str, Option<&str>); 64] = [
+const TABLE_2X: [(&str, &str, Option<&str>); 62] = [
     ("new_tab", "tab.new", Some("ctrl+shift+t")),
     ("new_window", "window.new", Some("ctrl+shift+m")),
     ("next_tab", "tab.next", Some("ctrl+pagedown")),
@@ -108,13 +108,7 @@ const TABLE_2X: [(&str, &str, Option<&str>); 64] = [
     ("toggle_bookmark", "bookmark.toggle", Some("ctrl+shift+k")),
     ("prev_bookmark", "bookmark.prev", Some("alt+pageup")),
     ("next_bookmark", "bookmark.next", Some("alt+pagedown")),
-    (
-        "toggle_evidence_log",
-        "case.evidence.toggle",
-        Some("ctrl+shift+alt+l"),
-    ),
     ("pause_automatic", "rules.pause", Some("ctrl+shift+z")),
-    ("open_case", "case.open", Some("ctrl+shift+alt+c")),
     (
         "toggle_runbooks",
         "runbooks.toggle",
@@ -306,8 +300,6 @@ fn old_shortcuts_still_match() {
         );
         let with_alt = match letter {
             "t" => Some(Action::ReopenClosed),
-            "l" => Some(Action::ToggleEvidenceLog),
-            "c" => Some(Action::OpenCase),
             "b" => Some(Action::ToggleRunbooks),
             "j" => Some(Action::JobOverview),
             "w" => Some(Action::SwitchWorkspace),

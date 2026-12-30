@@ -364,7 +364,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
-    use crate::evidence::format::{Header, Log, Record};
+    use crate::modules::case::evidence::format::{Header, Log, Record};
     use crate::test_dir::TempDir;
 
     /// 2026-12-25T10:00:01.123Z

@@ -15,14 +15,14 @@ use iced::keyboard::{Key, Modifiers};
 use iced::widget::{column, container, responsive, row, scrollable, Id};
 use iced::{Element, Length, Task};
 
-use crate::case::export::{self, Format};
-use crate::case::store::Summary;
-use crate::case::{Case, Entry, HeadMatch, Kind};
-use crate::evidence::format;
-use crate::evidence::redact::Category;
 use crate::focus::{self, Effect, Scope, Spec};
 use crate::fonts;
 use crate::i18n::{count_text, fill, tr};
+use crate::modules::case::evidence::format;
+use crate::modules::case::evidence::redact::Category;
+use crate::modules::case::file::export::{self, Format};
+use crate::modules::case::file::store::Summary;
+use crate::modules::case::file::{Case, Entry, HeadMatch, Kind};
 use crate::overlay::{self, CardKind, Place};
 use crate::theme::{self, dim, ButtonKind, PillKind};
 
@@ -127,7 +127,7 @@ pub struct State {
     /// A head hash noted earlier, as typed or pasted.
     pub noted: String,
     /// The noted head waiting for the file to be read again.
-    pub comparing: Option<crate::case::Noted>,
+    pub comparing: Option<crate::modules::case::file::Noted>,
     /// The result of the last comparison.
     pub compared: Option<String>,
     pub scroll_id: Id,
@@ -454,8 +454,8 @@ fn list_view<'a>(state: &'a State, open: Option<&'a Open>, height: f32) -> Eleme
 
 fn new_view(state: &State) -> Element<'_, Msg> {
     let t = theme::tokens();
-    let can_create = crate::case::clean_id(&state.id).is_some()
-        && crate::case::clean_title(&state.title).is_some();
+    let can_create = crate::modules::case::file::clean_id(&state.id).is_some()
+        && crate::modules::case::file::clean_title(&state.title).is_some();
     let create = can_create.then_some(Msg::Create);
     let mut content = column![
         overlay::title_sized(tr("New case"), dim::font_title()),
@@ -663,12 +663,12 @@ pub fn view<'a>(state: &'a State, open: Option<&'a Open>, anim: f32) -> Element<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::case::tests::sample;
+    use crate::modules::case::file::tests::sample;
 
     #[test]
     fn rows_name_the_place_and_what_happened() {
         crate::i18n::set_language(crate::i18n::Lang::En);
-        let case = crate::case::read(&sample());
+        let case = crate::modules::case::file::read(&sample());
         assert_eq!(case_title(&case), "Case INC-42: Disk full on web1");
         assert_eq!(entry_summary(&case.entries[0]), "Disk full on web1");
         assert_eq!(
@@ -679,7 +679,10 @@ mod tests {
             entry_summary(&case.entries[3]),
             "web1.example.org · Löschen von /var/log/old geprüft"
         );
-        assert_eq!(utc_text(crate::case::tests::T0), "2026-12-25 10:00:00 UTC");
+        assert_eq!(
+            utc_text(crate::modules::case::file::tests::T0),
+            "2026-12-25 10:00:00 UTC"
+        );
     }
 
     #[test]

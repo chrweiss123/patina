@@ -1515,7 +1515,7 @@ fn the_filler_does_not_type_an_entry_renamed_since_the_offer() {
 /// wherever a value can stand; after the vault lock it is forgotten again.
 #[test]
 fn values_of_every_password_manager_are_masked_wherever_a_value_can_show() {
-    use crate::evidence::redact::{Options, Redactor};
+    use crate::modules::case::evidence::redact::{Options, Redactor};
     let (mut app, _dir, _) = app_with(&[], true);
     app.settings.secrets.script_access = crate::secrets::Approval::Confirm;
     let mut read = Vec::new();
@@ -1560,7 +1560,7 @@ fn values_of_every_password_manager_are_masked_wherever_a_value_can_show() {
     // The next message of the app takes the masking up (every message does).
     let _ = app.update(Message::SecretsTick);
     // Only host and user names (Patina knows these from the listings), no patterns.
-    use crate::evidence::redact::Category;
+    use crate::modules::case::evidence::redact::Category;
     app.settings.presentation.mask = vec![Category::Host, Category::User];
     let _ = app.present_toggle();
     app.present_view_begin();

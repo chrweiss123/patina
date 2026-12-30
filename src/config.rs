@@ -29,9 +29,9 @@ use iced::Subscription;
 
 use crate::theme::dim::{UI_SCALE_DEFAULT, UI_SCALE_MAX, UI_SCALE_MIN};
 
-use crate::evidence::redact::{Category, MAX_REDACT_PATTERNS};
 use crate::i18n::{fill, tr};
 use crate::layouts::Layouts;
+use crate::modules::case::evidence::redact::{Category, MAX_REDACT_PATTERNS};
 use crate::profiles::{self, Profile, Profiles};
 use crate::schemes::{self, Scheme};
 use crate::snippets::Snippets;

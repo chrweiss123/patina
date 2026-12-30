@@ -391,7 +391,7 @@ fn texts_in_german() {
 
 #[test]
 fn presentation_mode_masks_the_card() {
-    use crate::evidence::redact::Category;
+    use crate::modules::case::evidence::redact::Category;
     let mut checks = PaneChecks::default();
     checks.card = true;
     checks.view = View::Done(

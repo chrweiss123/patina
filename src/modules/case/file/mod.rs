@@ -31,7 +31,7 @@ pub mod store;
 
 use serde::Deserialize;
 
-use crate::evidence::format::{self, Millis};
+use crate::modules::case::evidence::format::{self, Millis};
 
 /// The value of `v` in every entry (also the domain of the canonical form).
 pub const VERSION: &str = "patina-case-1";

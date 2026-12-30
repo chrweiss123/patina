@@ -1,4 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 module-title = Case file
-module-summary = The evidence log, the case file and the timeline for an investigation.
-module-adds = Commands to record evidence and to open, fill and check a case, menu entries and the evidence settings.
+module-summary = The evidence log, the case file and its timeline for an investigation.
+module-adds = Commands to record evidence and to open, fill, check and export a case file, and the evidence settings.
+cmd-case-evidence-toggle = Start or stop the evidence log
+cmd-case-evidence-logs = Evidence logs…
+cmd-case-open = Case file…
+cmd-case-new = New case…
+cmd-case-list = Open case…
+cmd-case-add-pane = Add pane to case
+cmd-case-add-note = Add note to case
+cmd-case-add-bookmarks = Add bookmarks to case
+cmd-case-check = Check case file
+cmd-case-export = Export case…

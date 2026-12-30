@@ -10,7 +10,7 @@ use iced::{Pixels, Rectangle, Size as IcedSize};
 use serde_json::json;
 
 use super::*;
-use crate::evidence::redact::Category;
+use crate::modules::case::evidence::redact::Category;
 use crate::plugin::layout::{Size, Span, Text};
 use crate::present::Masker;
 

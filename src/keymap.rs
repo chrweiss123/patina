@@ -109,12 +109,8 @@ pub enum Action {
     PrevBookmark,
     /// Scroll to the next bookmark of the focused pane.
     NextBookmark,
-    /// Start or stop the evidence log of the focused pane (see `evidence_app.rs`).
-    ToggleEvidenceLog,
     /// Pause or resume the rules that run commands without asking (only while automatic is on).
     PauseAutomatic,
-    /// Open the card "Case file" (incident mode, see `case_app.rs`).
-    OpenCase,
     /// Show or hide the runbooks in the sidebar (see `runbooks_app.rs`).
     ToggleRunbooks,
     /// The long commands running in all panes of all windows (see `jobs.rs`).
@@ -192,9 +188,7 @@ impl Action {
         Action::ToggleBookmark,
         Action::PrevBookmark,
         Action::NextBookmark,
-        Action::ToggleEvidenceLog,
         Action::PauseAutomatic,
-        Action::OpenCase,
         Action::ToggleRunbooks,
         Action::JobOverview,
         Action::TogglePresentation,

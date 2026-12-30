@@ -24,14 +24,14 @@ use iced::widget::{
 };
 use iced::{Element, Length, Task};
 
-use crate::case_card::{button, switch};
-use crate::evidence::export::{self, Format, Marked, Rendered};
-use crate::evidence::format::{self, LogKind, Millis, Part};
-use crate::evidence::redact::Category;
-use crate::evidence::store::{self, Found, Summary};
 use crate::focus::{self, Effect, Scope, Spec};
 use crate::fonts;
 use crate::i18n::{count_text, fill, tr};
+use crate::modules::case::card::{button, switch};
+use crate::modules::case::evidence::export::{self, Format, Marked, Rendered};
+use crate::modules::case::evidence::format::{self, LogKind, Millis, Part};
+use crate::modules::case::evidence::redact::Category;
+use crate::modules::case::evidence::store::{self, Found, Summary};
 use crate::overlay::{self, CardKind, Place};
 use crate::theme::{self, dim, ButtonKind, PillKind};
 
@@ -1129,7 +1129,7 @@ pub fn view(state: &State, anim: f32, now: Millis) -> Element<'_, Msg> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::evidence::format::Header;
+    use crate::modules::case::evidence::format::Header;
 
     fn summary(name: &str, started: Millis, ended: Option<Millis>) -> Summary {
         Summary {

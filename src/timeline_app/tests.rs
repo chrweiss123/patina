@@ -4,7 +4,7 @@
 //! are fed directly, nothing reaches a network.
 
 use super::*;
-use crate::case::store;
+use crate::modules::case::file::store;
 use crate::session::Shell;
 use crate::timeline::Kind;
 
@@ -158,7 +158,7 @@ fn ticked_rows_go_into_the_case_file_once_and_are_marked() {
         .is_some_and(|(text, problem)| *problem && text.contains("Open or create a case")));
     let folder = store::folder(dir.path());
     let (path, case) = store::create(&folder, "INC-7", "ops-day", 1_798_192_800_000).expect("case");
-    let _ = app.case_event(crate::case_app::Event::Created(Ok((
+    let _ = app.case_event(crate::modules::case::app::Event::Created(Ok((
         path.clone(),
         Arc::new(case),
     ))));
@@ -177,7 +177,7 @@ fn ticked_rows_go_into_the_case_file_once_and_are_marked() {
     assert!(card(&app).ticked.is_empty());
     // What the background work does, then its answer.
     let case = store::append(&path, &drafts[0], 1_798_192_900_000).expect("added");
-    let _ = app.update(Message::Case(crate::case_app::Event::Appended {
+    let _ = app.update(Message::Case(crate::modules::case::app::Event::Appended {
         path,
         added: 1,
         case: Some(Arc::new(case)),

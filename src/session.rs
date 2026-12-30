@@ -872,7 +872,7 @@ impl Session {
     pub fn start_recording(
         &mut self,
         out: Box<dyn recorder::Output>,
-        header: crate::evidence::format::Header,
+        header: crate::modules::case::evidence::format::Header,
     ) -> io::Result<()> {
         if self.io.is_none() || self.recording.is_some() {
             return Err(io::Error::other("cannot record"));
@@ -888,7 +888,7 @@ impl Session {
     }
 
     /// Tells a running recording who and where the pane is now (renamed, connected).
-    pub fn recording_context(&self, context: crate::evidence::Context) {
+    pub fn recording_context(&self, context: crate::modules::case::evidence::Context) {
         if self.recording.is_some() {
             self.recorder_slot.context(context);
         }

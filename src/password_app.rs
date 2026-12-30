@@ -1207,8 +1207,8 @@ mod tests {
         let handle = app.w.locate(first).unwrap().1;
         app.set_focus(handle);
         let _ = app.start_ring(&ids, false);
-        let _ = app.run_palette_command(crate::palette_entries::Command::Action(
-            crate::keymap::Action::ToggleEvidenceLog,
+        let _ = app.run_palette_command(crate::palette_entries::Command::Run(
+            "case.evidence.toggle".to_owned(),
         ));
         assert!(app.focused().session.is_recording(), "{:?}", app.notices);
         let log = app.focused().recording.as_ref().unwrap().path.clone();
@@ -1225,8 +1225,8 @@ mod tests {
         hand_over(&mut app, &store, &offered[0], true);
         assert_eq!(phase(&app), Some(Phase::Inserted(true)));
         wait_for_line(&app, |line| line == hex(SECRET));
-        let _ = app.run_palette_command(crate::palette_entries::Command::Action(
-            crate::keymap::Action::ToggleEvidenceLog,
+        let _ = app.run_palette_command(crate::palette_entries::Command::Run(
+            "case.evidence.toggle".to_owned(),
         ));
         std::thread::sleep(Duration::from_millis(200));
         let other = app.any_pane(second).unwrap();
@@ -1261,7 +1261,7 @@ mod tests {
         crate::session_state::save(&session, &app.snapshot()).unwrap();
         assert!(!std::fs::read_to_string(&session).unwrap().contains(SECRET));
         // The case file takes the pane's context and screen text only.
-        let context = crate::evidence_app::pane_context(app.focused());
+        let context = crate::modules::case::evidence_app::pane_context(app.focused());
         assert!(!format!("{context:?}").contains(SECRET));
     }
 

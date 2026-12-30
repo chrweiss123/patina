@@ -25,9 +25,9 @@ use std::rc::Rc;
 
 use iced::{Element, Point, Task};
 
-use crate::evidence::redact::Category;
 use crate::hosts::lists::{HostList, ListUser};
 use crate::i18n::{count_text, tr};
+use crate::modules::case::evidence::redact::Category;
 use crate::present::Masker;
 use crate::present_menu;
 use crate::settings_ui::{Change, Message as SettingsMessage};
@@ -311,7 +311,7 @@ impl App {
         // The hosts and users of the evidence logs listed.
         for win in self.windows() {
             let card = win.evidence_logs.as_ref().map(|card| &card.listing);
-            if let Some(crate::evidence_list::Listing::Ready(logs)) = card {
+            if let Some(crate::modules::case::evidence_list::Listing::Ready(logs)) = card {
                 for header in logs.iter().map(|log| &log.header) {
                     hosts.extend(header.host.clone());
                     users.extend(header.user.clone());
@@ -435,25 +435,26 @@ mod tests {
 
     #[test]
     fn hosts_of_evidence_logs_and_case_entries_are_known() {
-        use crate::case::{store, Draft, Kind};
+        use crate::modules::case::file::{store, Draft, Kind};
         let mut app = crate::test_env::app();
         let _ = app.open_evidence_logs();
         let card = app.w.evidence_logs.as_mut().expect("open");
-        card.listing = crate::evidence_list::Listing::Ready(std::sync::Arc::new(vec![
-            crate::evidence::store::Summary {
-                path: "/logs/jumpbox-20261223.log".into(),
-                kind: crate::evidence::format::LogKind::Evidence,
-                header: crate::evidence::format::Header {
-                    host: Some("jumpbox".into()),
-                    user: Some("carol".into()),
-                    ..Default::default()
+        card.listing =
+            crate::modules::case::evidence_list::Listing::Ready(std::sync::Arc::new(vec![
+                crate::modules::case::evidence::store::Summary {
+                    path: "/logs/jumpbox-20261223.log".into(),
+                    kind: crate::modules::case::evidence::format::LogKind::Evidence,
+                    header: crate::modules::case::evidence::format::Header {
+                        host: Some("jumpbox".into()),
+                        user: Some("carol".into()),
+                        ..Default::default()
+                    },
+                    ended: None,
+                    size: 1,
+                    modified: 0,
+                    running: false,
                 },
-                ended: None,
-                size: 1,
-                modified: 0,
-                running: false,
-            },
-        ]));
+            ]));
         let dir = crate::test_dir::TempDir::new();
         let folder = store::folder(dir.path());
         let (path, _) = store::create(&folder, "INC-1", "t", 1).expect("created");
@@ -465,7 +466,7 @@ mod tests {
             ..Draft::default()
         };
         let case = store::append(&path, &draft, 2).expect("added");
-        app.case = Some(crate::case_card::Open {
+        app.case = Some(crate::modules::case::card::Open {
             path,
             case: std::sync::Arc::new(case),
         });
@@ -658,7 +659,10 @@ mod tests {
             ("main.rs", include_str!("main.rs")),
             ("extras_app.rs", include_str!("extras_app.rs")),
             ("hostcopy_app.rs", include_str!("hostcopy_app.rs")),
-            ("evidence_app.rs", include_str!("evidence_app.rs")),
+            (
+                "evidence_app.rs",
+                include_str!("modules/case/evidence_app.rs"),
+            ),
             ("compare_app.rs", include_str!("compare_app.rs")),
             ("blocks_app.rs", include_str!("blocks_app.rs")),
             ("comfort_app.rs", include_str!("comfort_app.rs")),
@@ -667,7 +671,7 @@ mod tests {
             ("present_app.rs", include_str!("present_app.rs")),
             ("loghl_app.rs", include_str!("loghl_app.rs")),
             ("table_app.rs", include_str!("table_app.rs")),
-            ("case_app.rs", include_str!("case_app.rs")),
+            ("case_app.rs", include_str!("modules/case/app.rs")),
             ("watch_app.rs", include_str!("watch_app.rs")),
             ("runbooks_app.rs", include_str!("runbooks_app.rs")),
             ("ai/chat_app.rs", include_str!("ai/chat_app.rs")),

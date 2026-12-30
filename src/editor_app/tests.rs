@@ -1262,7 +1262,7 @@ fn copy_and_cut_in_presentation_mode_put_the_masked_text_into_the_clipboard() {
     let mut app = app();
     let pane = ready(&mut app);
     type_into(&mut app, pane, "ssh admin@10.20.30.40");
-    app.settings.presentation.mask = crate::evidence::redact::Category::ALL.to_vec();
+    app.settings.presentation.mask = crate::modules::case::evidence::redact::Category::ALL.to_vec();
     let _ = app.present_toggle();
     let select_all = |app: &mut App| {
         let _ = app.update(Message::Editor(

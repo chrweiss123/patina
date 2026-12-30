@@ -96,7 +96,7 @@ impl Row {
 
 /// How many rows are typed `Action`s (the rows of `Action::ALL`). A module that has moved to
 /// `src/modules/<name>/` takes its rows and its `Action` variants with it.
-pub const ACTIONS: usize = 64;
+pub const ACTIONS: usize = 62;
 
 /// All commands, the 2.x shortcuts first.
 pub static ROWS: &[Row] = &[
@@ -369,15 +369,6 @@ pub static ROWS: &[Row] = &[
     .when("!pane.alt_screen && pane.bookmarks")
     .repeats(),
     row(
-        "case.evidence.toggle",
-        "Start or stop the evidence log",
-        Some("ctrl+shift+alt+l"),
-        Some("pane.recordable"),
-    )
-    .owner("case")
-    .when("pane.recordable")
-    .right("evidence.record"),
-    row(
         "rules.pause",
         "Pause or resume automatic rules",
         Some("ctrl+shift+z"),
@@ -385,13 +376,6 @@ pub static ROWS: &[Row] = &[
     )
     .when("automatic")
     .right("rules.auto"),
-    row(
-        "case.open",
-        "Case file…",
-        Some("ctrl+shift+alt+c"),
-        Some(""),
-    )
-    .owner("case"),
     row(
         "runbooks.toggle",
         "Show or hide runbooks",
@@ -564,20 +548,6 @@ pub static ROWS: &[Row] = &[
         Some("tmux.attached"),
     )
     .right("tmux.connect"),
-    row("case.evidence.logs", "Evidence logs…", None, Some("")).owner("case"),
-    row("case.new", "New case…", None, Some("")).owner("case"),
-    row("case.list", "Open case…", None, Some("")).owner("case"),
-    row("case.add.pane", "Add pane to case", None, Some("")).owner("case"),
-    row("case.add.note", "Add note to case", None, Some("")).owner("case"),
-    row(
-        "case.add.bookmarks",
-        "Add bookmarks to case",
-        None,
-        Some(""),
-    )
-    .owner("case"),
-    row("case.check", "Check case file", None, Some("")).owner("case"),
-    row("case.export", "Export case…", None, Some("")).owner("case"),
     row("soc.timeline", "Timeline of all panes…", None, Some("")).owner("soc"),
     row("soc.triage", "Run a triage set…", None, Some("")).owner("soc"),
     row("soc.decode", "Decode selection", None, Some("selection"))
@@ -924,7 +894,6 @@ pub fn row_of(id: &str) -> Option<&'static Row> {
 /// context menu runs itself).
 pub fn fixed(id: &str) -> Option<Fixed> {
     use crate::broadcast_menu::Choice as Broadcast;
-    use crate::case_card::Cmd as Case;
     use crate::menu::BlockOp;
     use crate::tabmenu::Choice as TabChoice;
     Some(match id {
@@ -946,14 +915,6 @@ pub fn fixed(id: &str) -> Option<Fixed> {
         "tmux.reconnect" => Fixed::TmuxReconnect,
         "tmux.window.new" => Fixed::TmuxNewWindow,
         "tmux.detach" => Fixed::TmuxDetach,
-        "case.evidence.logs" => Fixed::EvidenceLogs,
-        "case.new" => Fixed::Case(Case::New),
-        "case.list" => Fixed::Case(Case::Open),
-        "case.add.pane" => Fixed::Case(Case::AddPane),
-        "case.add.note" => Fixed::Case(Case::AddNote),
-        "case.add.bookmarks" => Fixed::Case(Case::AddBookmarks),
-        "case.check" => Fixed::Case(Case::Check),
-        "case.export" => Fixed::Case(Case::Export),
         "soc.timeline" => Fixed::Timeline,
         "soc.triage" => Fixed::Triage,
         "soc.decode" => Fixed::DecodeSelection,

@@ -18,12 +18,14 @@ use iced::keyboard::{Key, Modifiers};
 use iced::Task;
 
 use crate::comfort_app::Viewed;
-use crate::evidence::export::{self, BlockEvidence, ExportOptions, Format, Meta, Rendered};
-use crate::evidence::redact::{self, Category};
-use crate::evidence::{self, format, format::Header, store};
-use crate::evidence_list::{self, ExportView, Listing, Msg};
 use crate::focus::{self, Scope};
 use crate::i18n::{self, fill, tr};
+use crate::modules::case::evidence::export::{
+    self, BlockEvidence, ExportOptions, Format, Meta, Rendered,
+};
+use crate::modules::case::evidence::redact::{self, Category};
+use crate::modules::case::evidence::{self as evidence, format, format::Header, store};
+use crate::modules::case::evidence_list::{self, ExportView, Listing, Msg};
 use crate::session::PaneId;
 use crate::{blocks, clock, guard, menu, recorder, snippet_scope, updater};
 use crate::{printable, reason_text, App, Message, Pane, RecordingInfo};
@@ -315,6 +317,9 @@ impl App {
     /// Starts the evidence log of pane `id` in a new file (never overwriting one).
     /// Problems become notices; the pane is never affected by them.
     pub(crate) fn start_recording(&mut self, id: PaneId) -> Task<Message> {
+        if !self.case_on() {
+            return Task::none();
+        }
         let Some(pane) = self
             .pane_by_id(id)
             .filter(|pane| Self::can_record(pane) && !pane.session.is_recording())
@@ -445,6 +450,9 @@ impl App {
     /// auto_hosts`: once per session, never after the user stopped it, never against the
     /// policy. A notice says why it started.
     pub(crate) fn auto_record_if_due(&mut self, id: PaneId) -> Task<Message> {
+        if !self.case_on() {
+            return Task::none();
+        }
         let pattern = self.settings.recording.auto_hosts.trim().to_owned();
         if pattern.is_empty() || !crate::rights_app::would_allow("evidence.record", None) {
             return Task::none();
@@ -485,7 +493,7 @@ impl App {
     /// The automatic start for every pane of every window (the housekeeping tick; a host
     /// pane is also looked at when it connects).
     pub(crate) fn auto_record_panes(&mut self) {
-        if self.settings.recording.auto_hosts.trim().is_empty() {
+        if !self.case_on() || self.settings.recording.auto_hosts.trim().is_empty() {
             return;
         }
         self.for_each_window(|app| {
@@ -507,7 +515,7 @@ impl App {
 
     /// Whether the automatic start needs the housekeeping tick.
     pub(crate) fn auto_record_wanted(&self) -> bool {
-        !self.settings.recording.auto_hosts.trim().is_empty()
+        self.case_on() && !self.settings.recording.auto_hosts.trim().is_empty()
     }
 
     /// Deletes old recordings (`recording.keep_days`, 0: never) in the background: at start,
@@ -515,6 +523,10 @@ impl App {
     /// new value has settled (see `recorder::SweepPlan`); checked when the settings are applied,
     /// on the housekeeping tick (which runs while `keep_days` is set) and when a recording starts. Running recordings are never deleted.
     pub(crate) fn sweep_recordings_if_due(&mut self, now: Instant) {
+        // Off, the module leaves the folder alone: its logs stay as they are.
+        if !self.case_on() {
+            return;
+        }
         let days = self.settings.recording.keep_days;
         let editing = self.settings_dialog.is_some();
         if !self.recording_sweep.due(days, now, editing) || days == 0 {
@@ -600,6 +612,9 @@ impl App {
     /// Opens the card "Evidence logs" (palette, settings): the folder is listed in the
     /// background. The folder is not created or changed for it.
     pub(crate) fn open_evidence_logs(&mut self) -> Task<Message> {
+        if !self.case_on() {
+            return Task::none();
+        }
         self.close_for_card();
         self.w.input_line_focused = false;
         focus::clear(Scope::EvidenceLogs);
@@ -642,7 +657,7 @@ impl App {
         ])
     }
 
-    fn close_evidence_logs(&mut self) -> Task<Message> {
+    pub(super) fn close_evidence_logs(&mut self) -> Task<Message> {
         self.w.evidence_logs = None;
         focus::clear(Scope::EvidenceLogs);
         self.refocus_open_field().unwrap_or_else(Task::none)
@@ -650,6 +665,9 @@ impl App {
 
     /// Keys while the card is open.
     pub(crate) fn evidence_logs_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
+        if !self.case_on() {
+            return Task::none();
+        }
         let Some(card) = self.w.evidence_logs.as_mut() else {
             return Task::none();
         };
@@ -669,6 +687,9 @@ impl App {
 
     /// A message of the card or an answer of its work.
     pub(crate) fn evidence_event(&mut self, event: Event) -> Task<Message> {
+        if !self.case_on() {
+            return Task::none();
+        }
         match event {
             Event::Ui(msg) => return self.evidence_ui(msg),
             Event::Listed(result) => {
@@ -1106,6 +1127,9 @@ impl App {
     /// code and the host and user of its own prompt (see [`block_context`]), redacted as the
     /// settings say (in the background).
     pub(crate) fn copy_block_evidence(&mut self, target: menu::BlockRef) -> Task<Message> {
+        if !self.case_on() {
+            return Task::none();
+        }
         let Some(pane) = self.pane_by_id(target.pane) else {
             return Task::none();
         };
@@ -1158,8 +1182,8 @@ mod tests {
     use std::sync::Arc;
 
     use super::{AutoRecord, Event, Msg};
-    use crate::evidence::export;
-    use crate::evidence::redact::Category;
+    use crate::modules::case::evidence::export;
+    use crate::modules::case::evidence::redact::Category;
     use crate::palette_entries::{self, Command};
     use crate::policy::{self, Policy};
     use crate::session::PaneId;
@@ -1226,9 +1250,7 @@ mod tests {
     fn start_entries(app: &App) -> Vec<String> {
         palette_entries::build(&app.palette_snapshot())
             .into_iter()
-            .filter(|entry| {
-                entry.command == Command::Action(crate::keymap::Action::ToggleEvidenceLog)
-            })
+            .filter(|entry| entry.command == Command::Run("case.evidence.toggle".to_owned()))
             .map(|entry| entry.title)
             .collect()
     }
@@ -1284,7 +1306,7 @@ mod tests {
         let dir = crate::test_dir::TempDir::sub("evidence-secret");
         let mut app = app_in(&dir);
         let id = app.focused().id;
-        let _ = app.run_palette_command(Command::Action(crate::keymap::Action::ToggleEvidenceLog));
+        let _ = app.run_palette_command(Command::Run("case.evidence.toggle".to_owned()));
         let path = log_path(&app, id);
         // A program that echoes what is typed (the worst case), and one that does not.
         type_text(
@@ -1305,12 +1327,12 @@ mod tests {
         type_text(&mut app, "hunter2-silent");
         enter(&mut app);
         assert!(wait_for_line(&app, |line| line == "after-silent"));
-        let _ = app.run_palette_command(Command::Action(crate::keymap::Action::ToggleEvidenceLog));
+        let _ = app.run_palette_command(Command::Run("case.evidence.toggle".to_owned()));
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("hunter2"), "{text}");
         assert!(text.contains("Password:"), "{text}");
         assert!(
-            text.contains(crate::evidence::format::NOTE_SECRET),
+            text.contains(crate::modules::case::evidence::format::NOTE_SECRET),
             "{text}"
         );
         assert!(text.contains(" | after-prompt"), "{text}");
@@ -1382,7 +1404,7 @@ mod tests {
 
     /// An evidence log as Patina writes it.
     fn log_text(pane: &str, host: &str, started: u64, output: &[&str]) -> String {
-        use crate::evidence::format::{self, Header, Record};
+        use crate::modules::case::evidence::format::{self, Header, Record};
         let mut text = format::header_text(&Header {
             started: Some(started),
             pane: Some(pane.into()),
@@ -1421,7 +1443,7 @@ mod tests {
         let _ = app.update(Message::Evidence(Event::Ui(msg)));
     }
 
-    fn export_view(app: &App) -> &crate::evidence_list::ExportView {
+    fn export_view(app: &App) -> &crate::modules::case::evidence_list::ExportView {
         app.w
             .evidence_logs
             .as_ref()
@@ -1462,7 +1484,7 @@ mod tests {
 
     /// A log on db-live-1 (named after it) with a token in a command and a password in the output.
     fn secret_log_in(folder: &Path) -> PathBuf {
-        use crate::evidence::format::{self, Header, Record};
+        use crate::modules::case::evidence::format::{self, Header, Record};
         let at = 1_798_192_801_123;
         let mut text = format::header_text(&Header {
             started: Some(at),
@@ -1507,7 +1529,7 @@ mod tests {
 
     #[test]
     fn the_export_view_shows_only_what_is_exported() {
-        use crate::evidence::store;
+        use crate::modules::case::evidence::store;
 
         let dir = crate::test_dir::TempDir::sub("evidence-shown");
         let mut app = app_in(&dir);
@@ -1516,7 +1538,7 @@ mod tests {
         let path = secret_log_in(&folder);
         app.settings.recording.folder = folder.to_string_lossy().into_owned();
         app.settings.recording.redact = vec![Category::Secret, Category::Host];
-        let _ = app.run_palette_command(Command::EvidenceLogs);
+        let _ = app.run_palette_command(Command::Run("case.evidence.logs".to_owned()));
         ui(&mut app, Msg::Export(path.clone()));
         let log = store::read_log(&path)
             .map(Arc::new)
@@ -1592,7 +1614,7 @@ mod tests {
 
     #[test]
     fn the_original_is_shown_only_while_its_control_is_held() {
-        use crate::evidence::store;
+        use crate::modules::case::evidence::store;
         use iced::keyboard;
 
         let dir = crate::test_dir::TempDir::sub("evidence-reveal");
@@ -1603,7 +1625,7 @@ mod tests {
         app.settings.recording.folder = folder.to_string_lossy().into_owned();
         app.settings.recording.redact = vec![Category::Secret];
         let settings = app.settings.clone();
-        let _ = app.run_palette_command(Command::EvidenceLogs);
+        let _ = app.run_palette_command(Command::Run("case.evidence.logs".to_owned()));
         ui(&mut app, Msg::Export(path.clone()));
         let log = store::read_log(&path)
             .map(Arc::new)
@@ -1617,7 +1639,7 @@ mod tests {
             let options = export::ExportOptions {
                 format: export::Format::Markdown,
                 line_times: false,
-                redact: crate::evidence::redact::Options::default(),
+                redact: crate::modules::case::evidence::redact::Options::default(),
             };
             Arc::new(export::render(
                 log.as_ref().unwrap(),
@@ -1707,7 +1729,7 @@ mod tests {
         let options = export::ExportOptions {
             format: export::Format::Markdown,
             line_times: false,
-            redact: crate::evidence::redact::Options::default(),
+            redact: crate::modules::case::evidence::redact::Options::default(),
         };
         let rendered =
             export::block_evidence(&block, &options, &export::Meta::now(crate::i18n::Lang::En));
@@ -1718,8 +1740,8 @@ mod tests {
     fn the_card_lists_searches_and_exports_the_logs() {
         use std::sync::Arc;
 
-        use crate::evidence::{export, store};
-        use crate::evidence_list::Listing;
+        use crate::modules::case::evidence::{export, store};
+        use crate::modules::case::evidence_list::Listing;
 
         let dir = crate::test_dir::TempDir::sub("evidence-card");
         let mut app = app_in(&dir);
@@ -1744,7 +1766,7 @@ mod tests {
         app.settings.recording.folder = folder.to_string_lossy().into_owned();
         app.settings.recording.redact = vec![Category::Secret];
 
-        let _ = app.run_palette_command(Command::EvidenceLogs);
+        let _ = app.run_palette_command(Command::Run("case.evidence.logs".to_owned()));
         let card = app.w.evidence_logs.as_ref().expect("the card opens");
         assert_eq!(card.listing, Listing::Loading);
         assert!(card.folder.ends_with("logs"), "{}", card.folder);
@@ -1926,7 +1948,7 @@ mod tests {
 
     #[test]
     fn a_redacted_export_is_saved_under_a_name_that_does_not_give_away_the_host() {
-        use crate::evidence::format;
+        use crate::modules::case::evidence::format;
         let log = format::parse(&log_text(
             "root@db-finance-1.corp.example",
             "db-finance-1.corp.example",
@@ -1984,7 +2006,7 @@ mod tests {
     fn answers_of_the_background_work_become_notices() {
         use std::sync::Arc;
 
-        use crate::evidence::export;
+        use crate::modules::case::evidence::export;
 
         let dir = crate::test_dir::TempDir::sub("evidence-answers");
         let mut app = app_in(&dir);
@@ -2045,5 +2067,106 @@ mod tests {
             .iter()
             .any(|notice| notice.starts_with("The output is larger than 10 MB")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// Whether the settings window has the page "Evidence log" of the module.
+    fn settings_has_case_section(app: &mut App) -> bool {
+        app.open_settings();
+        let found = app
+            .settings_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.schema.sections.iter().any(|s| s.id == "case"));
+        app.settings_dialog = None;
+        found
+    }
+
+    fn case_palette_ids(app: &App) -> Vec<String> {
+        palette_entries::build(&app.palette_snapshot())
+            .into_iter()
+            .map(|entry| entry.id)
+            .filter(|id| id.starts_with("cmd:case."))
+            .collect()
+    }
+
+    #[test]
+    fn switching_the_case_module_off_ends_the_logs_and_takes_its_commands_away() {
+        let dir = crate::test_dir::TempDir::sub("case-module-off");
+        let mut app = app_in(&dir);
+        app.settings.recording.auto_hosts = "web*".to_owned();
+        let id = app.focused().id;
+        shortcut(&mut app);
+        assert!(app.focused().session.is_recording(), "{:?}", app.notices);
+        let path = log_path(&app, id);
+        let _ = app.open_case_card(None);
+        assert!(app.w.case_card.is_some());
+        let on = case_palette_ids(&app);
+        for command in ["open", "evidence.logs", "new", "list", "check", "export"] {
+            assert!(
+                on.contains(&format!("cmd:case.{command}")),
+                "{command}: {on:?}"
+            );
+        }
+        assert!(on.contains(&"cmd:case.evidence.toggle".to_owned()));
+        assert!(settings_has_case_section(&mut app));
+        assert!(app.auto_record_wanted());
+
+        let _ = app.switch_module("case", false);
+        // The log is finished and kept, the card is closed.
+        assert!(!app.focused().session.is_recording());
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("# Ended: "));
+        assert!(app.w.case_card.is_none() && app.case.is_none());
+        // Nothing of it is offered or answers: palette, shortcut, direct calls, the timer.
+        assert!(case_palette_ids(&app).is_empty());
+        shortcut(&mut app);
+        assert!(!app.focused().session.is_recording());
+        let _ = app.start_recording(id);
+        assert!(!app.focused().session.is_recording());
+        let _ = app.run_user_command("case.open");
+        let _ = app.open_case_card(None);
+        let _ = app.open_evidence_logs();
+        assert!(app.w.case_card.is_none() && app.w.evidence_logs.is_none());
+        assert!(!app.auto_record_wanted());
+        assert!(!settings_has_case_section(&mut app));
+        // Its settings and the data stay.
+        assert_eq!(app.settings.recording.auto_hosts, "web*");
+        assert!(path.exists());
+        // The module's texts are in both languages.
+        assert_eq!(
+            app.keymap.module_title("case.open", crate::i18n::Lang::De),
+            None,
+            "a command that is off has no title in the keymap"
+        );
+
+        let _ = app.switch_module("case", true);
+        assert!(case_palette_ids(&app).contains(&"cmd:case.open".to_owned()));
+        assert!(settings_has_case_section(&mut app));
+        shortcut(&mut app);
+        assert!(app.focused().session.is_recording(), "{:?}", app.notices);
+        assert_eq!(
+            app.keymap.module_title("case.open", crate::i18n::Lang::De),
+            Some("Fallakte …".to_owned())
+        );
+        let _ = app.stop_recording(id);
+    }
+
+    #[test]
+    fn a_module_that_starts_off_hides_the_context_menu_entries_it_owns() {
+        let mut app = crate::test_env::app();
+        // As after a start with `"case" = false` in modules.toml: no hook ran, no command exists.
+        let _ = app.modules.switch("case", false);
+        app.modules_changed();
+        let pane = app.focused().id;
+        let _ = app.update(Message::View(
+            pane,
+            crate::view::ViewEvent::ContextMenu {
+                position: iced::Point::new(10.0, 20.0),
+                block: None,
+            },
+        ));
+        let state = app.w.menu.take().expect("the menu opens");
+        for id in crate::modules::menu_entries_of("case") {
+            assert!(state.hidden.hides(id), "{id}");
+        }
     }
 }

@@ -20,9 +20,6 @@ mod broadcast_pick;
 mod broadcast_save;
 mod broadcast_saved;
 mod capture;
-mod case;
-mod case_app;
-mod case_card;
 mod changelog;
 mod cleantext;
 mod clock;
@@ -57,9 +54,6 @@ mod dropdown;
 mod editor;
 mod editor_app;
 mod envpath;
-mod evidence;
-mod evidence_app;
-mod evidence_list;
 mod extras;
 mod extras_app;
 mod failures;
@@ -740,7 +734,7 @@ struct Pane {
     /// (the recording itself lives in the session).
     recording: Option<RecordingInfo>,
     /// Whether its evidence log was started automatically in this session (see `evidence_app.rs`).
-    auto_record: evidence_app::AutoRecord,
+    auto_record: modules::case::evidence_app::AutoRecord,
     /// The temporary file a scrollback viewer shows (deleted with the pane).
     view_file: Option<scrollback_io::TempFile>,
     /// Lines marked in the scrollback (see `bookmarks.rs`). A `RefCell` because the canvas,
@@ -1032,7 +1026,7 @@ struct Win {
     /// The open list of SSH tunnels, otherwise `None`.
     tunnel_list: Option<tunnel_list::State>,
     /// The open card "Evidence logs", otherwise `None`.
-    evidence_logs: Option<evidence_list::State>,
+    evidence_logs: Option<modules::case::evidence_list::State>,
     /// The open table view of a command block's output, otherwise `None`.
     table: Option<table_card::State>,
     /// The open secret card ("Secret details…"), otherwise `None`.
@@ -1046,7 +1040,7 @@ struct Win {
     /// The open card of watch mode (its form or its runs), otherwise `None`.
     watch_card: Option<watch_card::State>,
     /// The open card "Case file", otherwise `None`.
-    case_card: Option<case_card::State>,
+    case_card: Option<modules::case::card::State>,
     /// The open card "Timeline", otherwise `None`.
     timeline: Option<timeline_card::State>,
     /// The open card "Triage sets" (with a set's run), otherwise `None`.
@@ -1287,7 +1281,7 @@ struct App {
     /// The host connections that failed (memory only, see `failures.rs`).
     failures: failures::Failures,
     /// The case entries are added to (one for all windows, see `case_app.rs`).
-    case: Option<case_card::Open>,
+    case: Option<modules::case::card::Open>,
     /// The user's host notes from `hosts.toml`, shown beside the hosts (see `notes_app.rs`).
     host_notes: Arc<hosts::lists::Notes>,
     /// Host info: notes and documentation links (see `host_info_app.rs`).
@@ -1451,7 +1445,7 @@ enum Message {
     /// The "REC" pill of a pane was clicked: stop recording its output.
     RecordingStop(PaneId),
     /// The card "Evidence logs" and its work in the background (see `evidence_app.rs`).
-    Evidence(evidence_app::Event),
+    Evidence(modules::case::evidence_app::Event),
     /// The table view of a command block's output (see `table_app.rs`).
     Table(table_card::Msg),
     /// The comparison of two outputs (see `outdiff_app.rs`).
@@ -1463,7 +1457,7 @@ enum Message {
     /// The card "Documentation from command blocks" (see `ai/docs_app.rs`).
     Docs(ai::docs_card::Msg),
     /// The card "Case file" and its work in the background (see `case_app.rs`).
-    Case(case_app::Event),
+    Case(modules::case::app::Event),
     Timeline(timeline_app::Event),
     Triage(triage_app::Event),
     /// The `user@host` pill of a pane was clicked: copy its host name.
@@ -4577,8 +4571,6 @@ impl App {
             | Action::ToggleBookmark
             | Action::PrevBookmark
             | Action::NextBookmark => return self.run_comfort_action(action),
-            Action::ToggleEvidenceLog => return self.toggle_evidence_log_key(),
-            Action::OpenCase => return self.open_case_card(None),
             Action::SwitchWorkspace => return self.open_workspace_picker(),
             Action::PauseAutomatic => return self.toggle_automatic_pause(),
             Action::ToggleRunbooks => return self.toggle_sidebar(sidebar::Panel::Runbooks),
@@ -6080,10 +6072,11 @@ impl App {
         };
         if apply {
             pane.name = panename::sanitize_name(&rename.value);
-            pane.session.recording_context(evidence::Context {
-                pane: pane.name.clone(),
-                ..evidence::Context::default()
-            });
+            pane.session
+                .recording_context(modules::case::evidence::Context {
+                    pane: pane.name.clone(),
+                    ..modules::case::evidence::Context::default()
+                });
         }
         pane.strip_changed(had_strip, maximised, metrics);
     }
@@ -7074,8 +7067,12 @@ impl App {
         }
         if let Some(card) = &win.evidence_logs {
             layers.push(
-                evidence_list::view(card, appear(anim::Key::EvidenceLogs), clock::now_millis())
-                    .map(|msg| Message::Evidence(evidence_app::Event::Ui(msg))),
+                modules::case::evidence_list::view(
+                    card,
+                    appear(anim::Key::EvidenceLogs),
+                    clock::now_millis(),
+                )
+                .map(|msg| Message::Evidence(modules::case::evidence_app::Event::Ui(msg))),
             );
         }
         if let Some(card) = &win.table {
@@ -7099,8 +7096,8 @@ impl App {
         layers.extend(self.docs_layer(win, appear(anim::Key::Docs)));
         if let Some(card) = &win.case_card {
             layers.push(
-                case_card::view(card, self.case.as_ref(), appear(anim::Key::Case))
-                    .map(|msg| Message::Case(case_app::Event::Ui(msg))),
+                modules::case::card::view(card, self.case.as_ref(), appear(anim::Key::Case))
+                    .map(|msg| Message::Case(modules::case::app::Event::Ui(msg))),
             );
         }
         if let Some(card) = &win.timeline {
@@ -9629,7 +9626,7 @@ impl App {
             return Task::none();
         };
         pane.session = session;
-        pane.auto_record = evidence_app::AutoRecord::Idle;
+        pane.auto_record = modules::case::evidence_app::AutoRecord::Idle;
         pane.status = connection::Status::Running;
         pane.shared = shared;
         pane.net_warning = None;
@@ -10368,8 +10365,6 @@ impl App {
                 }
                 None => Task::none(),
             },
-            Command::EvidenceLogs => self.open_evidence_logs(),
-            Command::Case(cmd) => self.case_command(cmd),
             Command::Timeline => self.open_timeline(),
             Command::Triage => self.open_triage(),
             Command::Broadcast(choice) => self.broadcast_choice(choice),
@@ -11288,7 +11283,7 @@ impl Pane {
             connection: None,
             foreground: None,
             recording: None,
-            auto_record: evidence_app::AutoRecord::Idle,
+            auto_record: modules::case::evidence_app::AutoRecord::Idle,
             view_file: None,
             bookmarks: Default::default(),
             profile: None,
@@ -20233,21 +20228,19 @@ mod tests {
                 .into_iter()
                 .filter(|entry| {
                     entry.command
-                        == palette_entries::Command::Action(
-                            crate::keymap::Action::ToggleEvidenceLog,
-                        )
+                        == palette_entries::Command::Run("case.evidence.toggle".to_owned())
                 })
                 .map(|entry| entry.title)
                 .collect::<Vec<_>>()
         };
         assert_eq!(find(&app), ["Start evidence log"]);
-        let _ = app.run_palette_command(palette_entries::Command::Action(
-            crate::keymap::Action::ToggleEvidenceLog,
+        let _ = app.run_palette_command(palette_entries::Command::Run(
+            "case.evidence.toggle".to_owned(),
         ));
         assert!(app.focused().session.is_recording());
         assert_eq!(find(&app), ["Stop evidence log"]);
-        let _ = app.run_palette_command(palette_entries::Command::Action(
-            crate::keymap::Action::ToggleEvidenceLog,
+        let _ = app.run_palette_command(palette_entries::Command::Run(
+            "case.evidence.toggle".to_owned(),
         ));
         assert!(!app.focused().session.is_recording());
         assert_eq!(find(&app), ["Start evidence log"]);
@@ -20257,8 +20250,7 @@ mod tests {
         let entry = entries
             .iter()
             .find(|entry| {
-                entry.command
-                    == palette_entries::Command::Action(crate::keymap::Action::ToggleEvidenceLog)
+                entry.command == palette_entries::Command::Run("case.evidence.toggle".to_owned())
             })
             .unwrap();
         assert_eq!(entry.title, "Nachweis-Protokoll starten");
@@ -20495,8 +20487,10 @@ mod tests {
                 path: path.clone(),
                 started_notice: String::new(),
             });
-            pane.session
-                .start_recording(Box::new(FullDisk), evidence::format::Header::default())
+            pane.session.start_recording(
+                Box::new(FullDisk),
+                modules::case::evidence::format::Header::default(),
+            )
         });
         assert!(matches!(started, Some(Ok(()))));
         type_text(&mut app, "echo still-works-$((6*7))");

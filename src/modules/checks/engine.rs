@@ -868,7 +868,7 @@ fn shown_unsupported(unsupported: &profiles::Unsupported, private: &[String]) ->
     let (title, body) = (scrub(&title, private), scrub(&body, private));
     // Whatever else of the device's text came along (its own name, addresses, users, e-mail
     // addresses, tokens) is masked as presentation mode masks it.
-    use crate::evidence::redact::Category;
+    use crate::modules::case::evidence::redact::Category;
     let categories: Vec<Category> = Category::ALL
         .into_iter()
         .filter(|category| *category != Category::Custom)

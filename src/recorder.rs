@@ -29,10 +29,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::blocks::Typed;
-use crate::evidence::format::{self, Header, Millis, Record};
-use crate::evidence::framer::Framer;
-use crate::evidence::Context;
 use crate::logging;
+use crate::modules::case::evidence::format::{self, Header, Millis, Record};
+use crate::modules::case::evidence::framer::Framer;
+use crate::modules::case::evidence::Context;
 use crate::osc133::Mark;
 
 /// The line written once per switch to a full-screen program.
@@ -940,7 +940,7 @@ pub fn sweep(
 /// is read.
 fn starts_like_a_log(path: &Path) -> bool {
     use std::io::Read;
-    let Ok(file) = crate::evidence::store::open_log(path) else {
+    let Ok(file) = crate::modules::case::evidence::store::open_log(path) else {
         return false;
     };
     let mut head = Vec::with_capacity(64);

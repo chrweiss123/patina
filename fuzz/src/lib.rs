@@ -46,8 +46,6 @@ mod patina {
     pub mod broadcast_menu;
     pub mod broadcast_saved;
     pub mod capture;
-    pub mod case;
-    pub mod case_card;
     pub mod changelog;
     pub mod cleantext;
     pub mod clock;
@@ -65,7 +63,6 @@ mod patina {
     pub mod divider;
     pub mod editor;
     pub mod envpath;
-    pub mod evidence;
     pub mod extras;
     pub mod focus;
     pub mod fonts;
@@ -132,6 +129,14 @@ mod patina {
     pub mod present_settings;
     pub mod present_view;
     pub mod modules {
+        pub mod case {
+            pub mod card;
+            pub mod de_case;
+            pub mod de_evidence;
+            pub mod evidence;
+            pub mod evidence_list;
+            pub mod file;
+        }
         pub mod checks {
             pub mod de_check_profiles;
             pub mod de_checks;

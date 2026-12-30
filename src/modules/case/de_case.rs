@@ -115,7 +115,7 @@ mod tests {
     /// Every kind label and chain problem shown through `tr()` has its German text.
     #[test]
     fn kinds_and_problems_are_translated() {
-        use crate::case::{Kind, Problem};
+        use crate::modules::case::file::{Kind, Problem};
         for kind in Kind::ALL {
             assert!(crate::i18n::tests::has_german(kind.label()), "{kind:?}");
         }
