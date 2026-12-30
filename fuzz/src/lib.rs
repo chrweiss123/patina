@@ -176,6 +176,13 @@ mod patina {
             id.to_owned()
         }
         pub mod broadcast {
+            pub fn palette_title(
+                _id: &str,
+                _excluded: Option<bool>,
+                _lang: crate::i18n::Lang,
+            ) -> Option<&'static str> {
+                None
+            }
             pub mod filter;
             pub mod history;
             pub mod menu;
