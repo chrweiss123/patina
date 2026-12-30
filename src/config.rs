@@ -4554,7 +4554,7 @@ mod tests {
         assert_eq!(Settings::default().preview.max_size_mib, 8);
         let again = parse(&serialize(&report.settings)).settings;
         assert_eq!(again.preview, report.settings.preview);
-        assert!(parse("[preview]\nbogus = 1\n").notices.len() >= 1);
+        assert!(!parse("[preview]\nbogus = 1\n").notices.is_empty());
     }
 
     use super::*;

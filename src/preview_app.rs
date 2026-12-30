@@ -809,7 +809,8 @@ mod tests {
         args.push("path", ArgValue::Text(path.clone())).unwrap();
         let rights = app.command_rights();
         let id = patina_ids::CommandId("preview.open".to_owned());
-        app.run_command_with(&id, &args, &Caller::User, &rights)
+        let _ = app
+            .run_command_with(&id, &args, &Caller::User, &rights)
             .unwrap();
         assert_eq!(app.previews[&app.focused().id].state.path, path);
         // And the commands are listed for the focused preview pane only.
