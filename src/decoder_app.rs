@@ -110,7 +110,7 @@ mod tests {
     fn palette_offers(app: &App) -> bool {
         palette_entries::build(&app.palette_snapshot())
             .iter()
-            .any(|entry| entry.id == "selection:decode")
+            .any(|entry| entry.id == "cmd:soc.decode")
     }
 
     #[test]
