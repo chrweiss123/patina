@@ -785,6 +785,24 @@ mod tests {
         assert_ne!(before, after, "the text left no pixels");
     }
 
+    /// One tree is kept between frames, as the window does: a tab with a single pane, then a
+    /// tab with a split, then back. The page widgets differ in type from tab to tab and the
+    /// diff must replace the tree instead of handing a split the state of another widget.
+    #[test]
+    fn switching_between_tabs_of_different_pages_draws() {
+        let shell = crate::test_env::shell();
+        let (mut app, _events) = App::with_events(Some(shell), settings());
+        let mut painter = draw::Painter::new(WINDOW);
+        let _ = painter.raster(&app);
+        let _ = app.run_action(crate::keymap::Action::NewTab);
+        let _ = app.run_action(crate::keymap::Action::SplitBeside);
+        let _ = app.run_action(crate::keymap::Action::SplitBelow);
+        for tab in [0, 1, 0, 1] {
+            app.select_tab(tab);
+            assert!(!painter.raster(&app).is_empty());
+        }
+    }
+
     /// With ligatures on, `=>` and `==` of the bundled font are drawn as one symbol; text
     /// without such pairs looks the same either way. (A pair with a line break opportunity
     /// inside, such as `->` or `!=`, is shaped as two words by the text engine and stays two
