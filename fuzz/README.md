@@ -6,7 +6,7 @@ stable (`tests/seeds.rs`, job "Fuzz targets over their seeds" in
 `.github/workflows/checks.yml`). The full CI (`.github/workflows/ci.yml`, four shard jobs)
 fuzzes each about two minutes, the nightly run (`nightly.yml`) fifteen minutes.
 
-Targets (70):
+Targets (82):
 
 - `terminal`: Program output through the PTY tap, the keyboard-mode stack guard and the OSC 133 scanner into the terminal (OSC 52 off, kitty keyboard modes on; the only bytes added are the pops right after a push past the limit), with images (kitty graphics, Sixel) placed on the grid, then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
 - `blocks`: Command blocks from OSC 133 marks and from guesses without marks, on a small terminal that scrolls, is resized and cleared (steps as bytes `0xF0..=0xFB`, see `src/blocks_marks.rs`): the blocks stay ordered and consistent, what is drawn, the header and the jumps stay in the viewport and on the right blocks, the texts keep their caps, and the scanner finds the same marks however the stream is cut
@@ -31,6 +31,9 @@ Targets (70):
 - `kitty_graphics`: kitty graphics commands (one APC body per line, split in two pieces): control keys, chunks, base64, zlib, PNG and raw pixels within small limits, carried out on a small terminal; replies have the fixed form
 - `kitty_keys`: Keys in the kitty keyboard protocol (key, position, modifiers, event type, flags, typed text): without flags every key keeps its classic bytes; every sequence is well formed and reads back to its modifiers and event type; the text never carries a control character
 - `sixel`: Sixel image data: colours, repeats, raster size, bands; the image stays inside the limits and the work is bounded
+- `lua_script_load`: A Lua script as `main.lua` of a plugin (API 7) that holds every right: it loads or is refused (text only, no bytecode), and its calls (`init`, a command, a view, marks) end by their answer or by a limit within seconds, without a panic or a hang
+- `plugin7_manifest`: `plugin.toml` of plugin API 7 (strict parser): accepted input keeps every limit, rights and dock lists agree
+- `plugin7_archive`: `.patina-plugin` packages of API 7 (hash list, hybrid signature) and the signed repository list `index.json`: only the named members, within their limits, written and read again the same
 - `plugin_archive`: `.patina-plugin` files (the ustar subset) and the manifest inside: only the allowed member names, sizes within the limits, signature files all or none
 - `plugin_manifest`: `manifest.toml` of a plugin: accepted manifests have a safe name, unique command ids, one-line texts without hidden characters and known rights
 - `plugin_output`: The JSON answers of plugins for every kind of call: hosts are valid ssh targets, snippets never press Enter and keep the snippet limits, few actions, text to send has no control characters, a status call never sends
@@ -75,6 +78,9 @@ Targets (70):
 - `shell_messages`: The messages of the kept shells of a paired device (`remote/paths/shell_proto.rs`): never panics, the decoder is canonical and reads back what it wrote, a listed name or host has no control or invisible character and is at most 48 bytes
 - `relays_toml`: `relays.toml` (relays and paths of remote access) and the typed listen addresses of the direct path: read, write and read back unchanged with nothing dropped; every relay kept is usable (an IPv6 host a real address, the pinned fingerprint 16 groups of four hex digits), names and devices once each, routes only to registered relays, and no listen or direct address is unspecified (not even as `::ffff:0.0.0.0`) or without a port
 - `relay_invite`: Invitation lines of `patina-relay` (`patina-relay://host[:port][/path]?mode=…&fp=…&code=…`) and every line as an entry `name=<line>` of the policy's `preset_relays`: an IPv6 host only in brackets, a fingerprint of the right length, a valid mode and code, one form of the line reads back the same, an accepted line is a relay `relays.toml` keeps, and preset relays are usable and allowed by the policy
+- `plugin_layout`: The layout tree of plugin API 5 (an answer with a `layout`, then after a NUL byte an answer with an `update` applied to it): what is accepted keeps the limits the view relies on, ids are valid and unique, shown texts carry no hidden characters, values name options; a refused update leaves the tree as it was
+- `decoder`: The decoders of "Decode selection" (first byte: one decoder, or with bit 7 a chain of up to eight picked by the next bytes): every result stays within the output limit, the byte decoders never grow their input, ROT13 undoes itself, the hex dump keeps its size, the input encoded as base64 (both alphabets), hex, percent escapes, gzip, zlib and deflate decodes to exactly itself, a chain never has more steps than allowed and a step back shows the step before
+- `ioc_search`: The IOC search (also of defanged text) and the IOC marks of terminal rows: every value is of its kind (IPv4 four decimal parts up to 255, IPv6 addresses parse, domains pass the domain rule, hashes are hex of their length), unique, counted and within the limits; refanging never makes a text longer and a value reads back from its defanged form; the exports have one line or JSON object per value; the marks of a row are ordered, without overlaps and inside the row
 
 The code is in `src/`: one function per target. Patina is a binary crate, so `src/lib.rs`
 compiles its modules from `../src` into this crate (see the comment there). Besides "no

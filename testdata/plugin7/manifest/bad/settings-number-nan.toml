@@ -1,0 +1,27 @@
+# expect: must be a number
+id = "demo"
+name = "Demo"
+version = "1.0.0"
+api = 7
+authors = ["Jane Doe <jane@example.org>"]
+license = "MIT OR Apache-2.0"
+description = "A demo plugin."
+component = "plugin.wasm"
+
+[[rights]]
+id = "dock.settings"
+why = "Because."
+
+[l10n]
+files = ["l10n/en.ftl"]
+
+[[settings]]
+id = "g"
+title = "t"
+
+[[settings.items]]
+key = "a"
+title = "t"
+kind = "number"
+max = nan
+default = 1.0

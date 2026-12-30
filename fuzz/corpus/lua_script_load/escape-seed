@@ -1,0 +1,10 @@
+local g = _G
+for _, n in ipairs{"io", "os", "debug", "package", "dofile", "loadfile", "collectgarbage", "coroutine", "print"} do
+  assert(rawget(g, n) == nil and g[n] == nil, n)
+end
+local ok, e = pcall(load, string.dump(function() end))
+setmetatable(string, {__index = function() return nil end})
+getmetatable("").__index = nil
+rawset(_G, "x", 1)
+function init() return load("return " .. ("("):rep(1000))() end
+function on_command() return require("main") end

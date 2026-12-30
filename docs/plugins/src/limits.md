@@ -155,6 +155,15 @@ Details: [Network](network.md) and [Network in API 3](network-v3.md).
 
 More in [Layout](layout.md#limits).
 
+## IOC lookups (API 6)
+
+| What | Limit |
+|---|---|
+| values of an `enrich` call | 1 to 50 (only those the user ticked) |
+| a value | 2,048 bytes |
+| items of the answer | at most as many as values sent |
+| text of an item | one line, shown cut to 120 characters |
+
 ## Files (API 3)
 
 | What | Limit |

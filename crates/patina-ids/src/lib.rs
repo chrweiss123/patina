@@ -7,6 +7,11 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+/// The plugin API of this Patina: the one number `plugin.toml` (`api = 7`), the WIT package
+/// (`patina:plugin@7.0.0`), the package format and the repository list name. Plugins of Patina
+/// 2.x had APIs 1 to 6 and never pass for this one.
+pub const PLUGIN_API: u32 = 7;
+
 /// A numeric id: stable for the life of a session, never reused.
 macro_rules! numeric_id {
     ($($(#[$m:meta])* $name:ident($t:ty);)*) => {$(

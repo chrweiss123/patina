@@ -495,9 +495,9 @@ A module that is switched off disappears from menus, palette, bars, settings and
 background work stops, and its stored data stays. The built-in features of 2.x become modules
 (see the plan below); plugins are modules of `kind: Plugin` and appear on the same page.
 
-## Plugin API 6 (patina-plugin-host)
+## Plugin API 7 (patina-plugin-host)
 
-- The interface is a **WIT** package `patina:plugin@6.0.0` (`wit/`): a world `plugin` exports
+- The interface is a **WIT** package `patina:plugin@7.0.0` (`wit/`): a world `plugin` exports
   `init`, `on-event`, `on-command`, `view(id, size) -> tree`, `pane(id, size) -> tree`, `marks(text) -> list<mark>`,
   `hover(id, ctx) -> card`, `settings-changed`; it imports `host` (log, fetch, store, secrets, panes, commands,
   events, toast, clipboard ...), each import behind a right. A recursive `tree` is a flat list of
@@ -508,8 +508,8 @@ background work stops, and its stored data stays. The built-in features of 2.x b
   bytecode, no `require` outside the plugin's own files; instruction and memory limits as for WASM; a
   separate thread and queue per script.
 - Each call has fuel, a memory limit and a wall-clock limit (as in 2.x); a trap ends the call, never the app.
-- A plugin package has `plugin.toml` (api = 6, rights asked, dock points used), the component or
-  `.lua` files, `l10n/*.ftl`. `pack`, `sign`, `index` and `verify` of `--plugin-tool` work on API 6.
+- A plugin package has `plugin.toml` (api = 7, rights asked, dock points used), the component or
+  `.lua` files, `l10n/*.ftl`. `pack`, `sign`, `index` and `verify` of `--plugin-tool` work on API 7.
 - Repositories, signatures, trust and the updater of plugins stay as in 2.x.
 
 ## Built-in features as modules
@@ -537,7 +537,7 @@ out of a bar to remove. Stored as `BarLayout`; "Reset" restores the defaults of 
 | F | crates: ids, tokens, fluent, commands+events, rights, settings, inventory, layout, docks+modules | this page |
 | S | app shell: layout tree and docks in the GUI, tab/pane model, sessions | `patina-layout` |
 | W | wiring: commands/keymap/palette/menus, settings window from the schema, rights/policy, i18n, tokens, inventory | F crates |
-| P | plugin API 6: WIT, host, Lua, dock points in the GUI, SDK, examples, docs | F crates, S |
+| P | plugin API 7: WIT, host, Lua, dock points in the GUI, SDK, examples, docs | F crates, S |
 | M | the built-in modules | W, S |
 | C | customise mode, modules page | docks, M |
 | Q | security reviews | P (first), all (second) |

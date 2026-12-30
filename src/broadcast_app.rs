@@ -238,7 +238,7 @@ impl App {
                 // A tunnel console or a plugin view never takes part in a broadcast.
                 if !wanted.contains(&pane.id)
                     || pane.ring == ring
-                    || (ring.is_some() && (pane.is_tunnel() || pane.is_plugin_view()))
+                    || (ring.is_some() && (pane.is_tunnel() || pane.is_content_only()))
                 {
                     continue;
                 }

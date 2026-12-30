@@ -107,7 +107,11 @@ data of the encryption, so changing any byte of it, or of the ciphertext, makes 
 open; Patina then says the same as for a wrong password. Argon2id needs at least 256 MiB and 3
 passes; Patina writes 512 MiB, 3 passes, 4 lanes. A vault written with weaker parameters than
 the current ones is encrypted again with them when it is unlocked (a later version can raise
-them); one with parameters below the minimum or above 4 GiB, 16 passes or 16 lanes is refused.
+them); one with parameters below the minimum is refused like a wrong password. One above 1 GiB,
+6 passes or 8 lanes (twice what Patina writes, about four times its work) is refused before any
+key work, with its own message that says the file asks for more memory or time than Patina allows:
+a damaged or hostile file must not make Patina allocate gigabytes or compute for minutes. A
+version that writes stronger parameters raises this limit first.
 
 The plaintext is the number of entries (`u32`), then per entry, sorted by name: name (`u8`
 length), value (`u32` length), user name (flag `u8`, then `u16` length), note (`u32` length),

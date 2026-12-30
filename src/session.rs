@@ -1020,6 +1020,24 @@ impl Session {
         }
     }
 
+    /// Scrolls so that block `id`'s prompt is on the first row (the timeline's jump); false
+    /// when the block is gone (it left the scrollback) or a full-screen program has the screen.
+    pub fn scroll_to_block(&self, id: BlockId) -> bool {
+        let mut term = self.term.lock();
+        if term.mode().contains(TermMode::ALT_SCREEN) {
+            return false;
+        }
+        let mut blocks = blocks::lock(&self.blocks);
+        blocks.sync(&term);
+        let Some(line) = blocks.get(id).map(|block| block.prompt_line) else {
+            return false;
+        };
+        let offset = (-blocks.grid_line(line)).clamp(0, term.history_size() as i64);
+        let current = term.grid().display_offset() as i64;
+        term.scroll_display(Scroll::Delta((offset - current) as i32));
+        true
+    }
+
     /// What the header of a block shows (see `Blocks::header_info`). The outer `None`: the
     /// PTY thread holds the terminal right now (drawing never waits for it).
     pub fn block_header(&self, id: BlockId) -> Option<Option<blocks::HeaderInfo>> {

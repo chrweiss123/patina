@@ -174,3 +174,123 @@ fn a_hostile_page_in_the_session_is_not_used() {
         assert_eq!(app.tab().panes.len(), 1, "{case}");
     }
 }
+
+fn weights(app: &App) -> Vec<f32> {
+    match app.tab().panes.layout() {
+        patina_layout::Node::Split { parts, .. } => parts.iter().map(|p| p.weight).collect(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_dividers_of_the_shell_change_the_weights_and_build_the_view() {
+    use crate::shell::ShellMsg;
+    let mut app = app_with_panes(3);
+    let before = weights(&app);
+    let _ = app.update(Message::Shell(ShellMsg::Resize {
+        path: vec![],
+        index: 0,
+        delta: 0.1,
+    }));
+    let after = weights(&app);
+    assert!(after[0] > before[0] && after[1] < before[1], "{after:?}");
+    let _ = app.view();
+    // A double click gives every part the same share; a path that is no split does nothing.
+    let _ = app.update(Message::Shell(ShellMsg::Equalize { path: vec![] }));
+    let equal = weights(&app);
+    assert!(
+        equal.iter().all(|w| (w - equal[0]).abs() < 1e-5),
+        "{equal:?}"
+    );
+    let _ = app.update(Message::Shell(ShellMsg::Equalize { path: vec![9] }));
+    assert_eq!(weights(&app), equal);
+    // Messages of widgets this build does not use yet change nothing.
+    let _ = app.update(Message::Shell(ShellMsg::DragCancel));
+    assert_eq!(weights(&app), equal);
+    valid(&app);
+}
+
+#[test]
+fn a_zoomed_pane_and_a_split_tab_both_draw() {
+    let mut app = app_with_panes(3);
+    let _ = app.view();
+    app.toggle_maximise();
+    let _ = app.view();
+}
+
+/// A session whose first tab holds a terminal and a pane of a kind this build does not draw.
+fn session_with_a_foreign_pane(dir: &TempDir) -> std::path::PathBuf {
+    let file = dir.0.join("session.json");
+    let app = app_with_panes(2);
+    let mut value = serde_json::to_value(app.snapshot()).unwrap();
+    let leaves = &mut value["tabs"][0]["page"]["root"]["parts"];
+    leaves[1]["node"]["kind"] = "plugin.demo.board".into();
+    leaves[1]["node"]["state"] = serde_json::json!({"rows": 3, "title": "Board"});
+    std::fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
+    file
+}
+
+#[test]
+fn a_pane_of_an_unknown_kind_is_a_placeholder_and_is_saved_as_it_was() {
+    let dir = TempDir::sub("pages-foreign");
+    let file = session_with_a_foreign_pane(&dir);
+    let (mut app, _task) = App::with_state(Some(crate::test_env::shell()), Some(file), true);
+    assert_eq!(app.tab().panes.len(), 2);
+    let foreign: Vec<_> = app
+        .tab()
+        .panes
+        .iter()
+        .filter(|(_, pane)| pane.foreign.is_some())
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(foreign.len(), 1);
+    // It draws, in both languages, and is no terminal: nothing is typed into it.
+    let _ = app.view();
+    crate::i18n::set_language(crate::i18n::Lang::De);
+    let _ = app.view();
+    crate::i18n::set_language(crate::i18n::Lang::En);
+    assert!(app.tab().panes.get(foreign[0]).unwrap().is_content_only());
+    // Saved again with the kind and the state it had.
+    let snapshot = app.snapshot();
+    let json = serde_json::to_value(&snapshot).unwrap();
+    let node = &json["tabs"][0]["page"]["root"]["parts"][1]["node"];
+    assert_eq!(node["kind"], "plugin.demo.board");
+    assert_eq!(node["state"]["title"], "Board");
+    // It can take the focus, be zoomed and be closed like any pane.
+    let _ = app.update(Message::FocusPane(foreign[0]));
+    assert_eq!(app.focused().id, foreign[0]);
+    app.toggle_maximise();
+    let _ = app.view();
+    app.toggle_maximise();
+    let handle = app.locate(foreign[0]).unwrap().1;
+    let _ = app.close_pane(handle);
+    assert_eq!(app.tab().panes.len(), 1);
+    valid(&app);
+}
+
+#[test]
+fn a_tab_of_only_unknown_panes_still_opens() {
+    let dir = TempDir::sub("pages-foreign-only");
+    let file = dir.0.join("session.json");
+    let app = app_with_panes(1);
+    let mut value = serde_json::to_value(app.snapshot()).unwrap();
+    value["tabs"][0]["page"]["root"]["kind"] = "plugin.gone.board".into();
+    std::fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
+    let (app, _task) = App::with_state(Some(crate::test_env::shell()), Some(file), true);
+    assert_eq!(app.tab().panes.len(), 1);
+    assert!(app.focused().foreign.is_some());
+    let _ = app.view();
+}
+
+#[test]
+fn a_kind_that_is_no_id_refuses_the_file() {
+    let dir = TempDir::sub("pages-bad-kind");
+    let file = dir.0.join("session.json");
+    let app = app_with_panes(2);
+    for kind in ["", "Bad Kind", "a..b", "../etc"] {
+        let mut value = serde_json::to_value(app.snapshot()).unwrap();
+        value["tabs"][0]["page"]["root"]["parts"][1]["node"]["kind"] = kind.into();
+        std::fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
+        assert!(session_state::load(&file).is_none(), "{kind:?}");
+    }
+}

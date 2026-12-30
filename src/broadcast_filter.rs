@@ -78,7 +78,7 @@ fn normalise(text: &str) -> String {
 }
 
 /// The label a pattern `tag:x` or `group:y` names (in the form [`Facts::labels`] has it).
-fn label_of(pattern: &str) -> Option<String> {
+pub(crate) fn label_of(pattern: &str) -> Option<String> {
     let (kind, name) = pattern.split_once(':')?;
     (matches!(kind, "tag" | "group") && !name.is_empty()).then(|| format!("{kind}:{name}"))
 }

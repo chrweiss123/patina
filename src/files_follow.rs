@@ -28,7 +28,6 @@ use std::time::Duration;
 use iced::{Subscription, Task};
 
 use crate::connection::Launch;
-use crate::hosts::Connect;
 use crate::osc7::{self, Reported};
 use crate::session::PaneId;
 use crate::sidebar::Panel;
@@ -75,7 +74,7 @@ pub fn target(
     if let Some(launch) = view.launch {
         // A host pane: only what its own host reports.
         let cwd = &view.reported?.cwd;
-        if launch.connect != Connect::Ssh || !osc7::same_host(&cwd.host, &launch.host) {
+        if !launch.connect.is_ssh() || !osc7::same_host(&cwd.host, &launch.host) {
             return None;
         }
         return Some(Target {
@@ -222,6 +221,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hosts::Connect;
     use crate::osc7::Cwd;
 
     fn launch(host: &str, connect: Connect) -> Launch {

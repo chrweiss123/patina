@@ -4,7 +4,6 @@
 
 use std::time::Duration;
 
-use iced::widget::pane_grid;
 use iced::Size;
 
 use super::{settings, Harness, Spec};
@@ -48,14 +47,13 @@ pub(crate) fn round(h: &mut Harness, index: usize) -> Result<(), String> {
             h.resize(*id, size);
         }
         h.resize_window(size);
-        let split = h.app.tab().panes.grid_layout().splits().next().copied();
-        if let Some(split) = split {
-            let ratio = 0.05 + (step % 10) as f32 * 0.1;
-            let _ = h.app.update(Message::GridResized(pane_grid::ResizeEvent {
-                split,
-                ratio,
-            }));
-        }
+        // The first divider of the first split goes to and fro.
+        let delta = if step % 2 == 0 { 0.2 } else { -0.2 };
+        let _ = h.app.update(Message::Shell(crate::shell::ShellMsg::Resize {
+            path: Vec::new(),
+            index: 0,
+            delta,
+        }));
         step += 1;
         if !done {
             done = h.wait_for(pane, &marker, Duration::from_millis(1))?;

@@ -74,6 +74,28 @@ pub fn validate_host(host: &str) -> bool {
     })
 }
 
+/// Splits `:port` off the end of `[user@]host[:port]` or `[user@][v6][:port]`. A port needs its
+/// colon after the only colon of a name or after the closing bracket; a bare IPv6 address has
+/// none (`::1:2222` is an address). `None` for a bad port (not 1 to 65535 in plain digits) or
+/// text after the bracket. The returned text is the input without the port.
+pub fn split_port(text: &str) -> Option<(&str, Option<u16>)> {
+    let start = text.rfind('@').map_or(0, |at| at + 1);
+    let host = &text[start..];
+    let colon = match host.rfind(']') {
+        Some(close) if host[close + 1..].is_empty() => None,
+        Some(close) => Some(close + 1),
+        None if host.matches(':').count() == 1 => host.find(':'),
+        None => None,
+    };
+    let Some(colon) = colon else {
+        return Some((text, None));
+    };
+    let port = host[colon..]
+        .strip_prefix(':')
+        .and_then(super::parse_port)?;
+    Some((&text[..start + colon], Some(port)))
+}
+
 fn validate_ipv6(text: &str) -> bool {
     let (address, zone) = match text.split_once('%') {
         Some((address, zone)) => (address, Some(zone)),
@@ -186,7 +208,7 @@ fn passwd_field(field: fn(&libc::passwd) -> *mut libc::c_char) -> Option<std::ff
 }
 
 /// Program and arguments that connect to `host`:
-/// - `Connect::Ssh`: `ssh [-l user] -- host`
+/// - `Connect::Ssh`: `ssh [-l user] -- host`; `Connect::SshPort(port)`: `ssh -p port [-l user] -- host`
 /// - `Connect::Tsh`: `tsh ssh [-l user] -- host` (`-l` is `tsh ssh`'s short form
 ///   of `--login`; `--` ends the options there as well)
 /// - `Connect::Mosh`: `mosh -- [user@]host` (mosh has no `-l`; it hands `user@host` to ssh,
@@ -236,6 +258,7 @@ pub fn command(host: &Host, user_override: Option<&str>) -> Result<(String, Vec<
 
     let (program, mut args) = match host.connect {
         Connect::Ssh => ("ssh", Vec::new()),
+        Connect::SshPort(port) => ("ssh", vec!["-p".to_owned(), port.to_string()]),
         Connect::Tsh => ("tsh", vec!["ssh".to_owned()]),
         Connect::Telnet(_) => ("telnet", Vec::new()),
         Connect::Mosh => {
@@ -422,6 +445,76 @@ mod tests {
             command(&h, Some("root")).unwrap().1,
             ["ssh", "-l", "root", "--", "node1"]
         );
+    }
+
+    #[test]
+    fn ssh_with_a_port_gets_dash_p_before_the_user_and_the_host() {
+        let h = host(
+            "web01",
+            Some("root"),
+            SourceId::History,
+            Connect::SshPort(2222),
+        );
+        assert_eq!(
+            command(&h, None).unwrap(),
+            (
+                "ssh".to_owned(),
+                ["-p", "2222", "-l", "root", "--", "web01"]
+                    .map(str::to_owned)
+                    .to_vec()
+            )
+        );
+        let h = host("[::1]", None, SourceId::History, Connect::SshPort(2222));
+        assert_eq!(command(&h, None).unwrap().1, ["-p", "2222", "--", "::1"]);
+        let h = host(
+            "-oProxyCommand=x",
+            None,
+            SourceId::History,
+            Connect::SshPort(2222),
+        );
+        assert!(command(&h, None).is_err());
+    }
+
+    #[test]
+    fn a_port_is_split_off_the_end_only() {
+        for (text, want) in [
+            ("web01", ("web01", None)),
+            ("web01:2222", ("web01", Some(2222))),
+            ("root@web01:22", ("root@web01", Some(22))),
+            ("[::1]", ("[::1]", None)),
+            ("[::1]:2222", ("[::1]", Some(2222))),
+            (
+                "root@[fe80::1%eth0]:65535",
+                ("root@[fe80::1%eth0]", Some(65535)),
+            ),
+            // A bare IPv6 address has no port: all of it is the address.
+            ("::1:2222", ("::1:2222", None)),
+            ("fe80::1", ("fe80::1", None)),
+            // The colon of a password-like user part is not a port.
+            ("a:b@web01:2222", ("a:b@web01", Some(2222))),
+        ] {
+            assert_eq!(split_port(text), Some(want), "{text}");
+        }
+        for text in [
+            "web01:",
+            "web01:0",
+            "web01:65536",
+            "web01:-1",
+            "web01:+1",
+            "web01: 1",
+            "web01:22x",
+            "web01:123456",
+            "[::1]:",
+            "[::1]:x",
+            "[::1]2222",
+            "[::1]x:2222",
+        ] {
+            assert_eq!(split_port(text), None, "{text}");
+        }
+        // Never part of the name: the name that is left passes the check on its own.
+        let (name, port) = split_port("web01:2222").unwrap();
+        assert!(validate_host(name) && port == Some(2222));
+        assert!(!validate_host("web01:2222"));
     }
 
     #[test]

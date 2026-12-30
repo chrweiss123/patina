@@ -18,8 +18,8 @@ use std::time::Duration;
 
 use crate::config::{MAX_SHARE_KEEP_SECONDS, MIN_SHARE_KEEP_SECONDS};
 use crate::connection::Launch;
+use crate::hosts;
 use crate::hosts::ssh_config::{Root, Sharing};
-use crate::hosts::{self, Connect};
 use crate::i18n::{fill, tr};
 
 /// Longest socket folder: folder + `/` + 40 (`%C`, a SHA-1 in hex) + 17 (ssh's temporary
@@ -84,7 +84,7 @@ pub fn decide(
     dir: impl FnOnce() -> Result<PathBuf, Reason>,
     sharing: impl FnOnce() -> Sharing,
 ) -> Decision {
-    let refused = if launch.connect != Connect::Ssh {
+    let refused = if !launch.connect.is_ssh() {
         Some(Reason::Tsh)
     } else if !inputs.allowed {
         Some(Reason::Policy)
@@ -160,7 +160,7 @@ pub fn control_command(
     dir: &Path,
     launch: &Launch,
 ) -> Result<(String, Vec<String>), String> {
-    if launch.connect != Connect::Ssh {
+    if !launch.connect.is_ssh() {
         return Err(tr("Only ssh connections can be shared.").to_owned());
     }
     let (program, args) = launch.command()?;
@@ -284,6 +284,7 @@ pub fn homes() -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use crate::hosts::Connect;
     use std::cell::Cell;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;

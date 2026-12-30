@@ -12,7 +12,7 @@ workspace of its own (not part of Patina's build):
 
 | Folder            | What it is |
 |-------------------|------------|
-| `sdk/`            | `patina-plugin-sdk` 0.8: the request and answer types (API 1 to 5: settings fields, the pane's Git repository, timers, the store, notices, header element, sidebars, forms, files; API 4: menu entries, host cards, pane badges, header bar entries, the building blocks; API 5: the layout builder of free sidebars and their updates) and the `patina_plugin!` macro |
+| `sdk/`            | `patina-plugin-sdk` 0.9: the request and answer types (API 1 to 6: settings fields, the pane's Git repository, timers, the store, notices, header element, sidebars, forms, files; API 4: menu entries, host cards, pane badges, header bar entries, the building blocks; API 5: the layout builder of free sidebars and their updates; API 6: IOC lookups) and the `patina_plugin!` macro |
 | `hosts-list/`     | a host source: three hosts for quick connect with subtitles and a badge, and a suggested rule for them (API 3; rights `hosts`, `rule.suggest`) |
 | `send-selection/` | a palette command that types the selection into the next pane, or the active one as its settings field says; a notice when nothing is selected (API 3; rights `palette`, `screen.read`, `pane.send`; a *powerful* plugin) |
 | `alarm-feed/`     | fetches the open alarms from a server on its own timer with an API token and publishes them in a channel; remembers the alarms it has seen in its store and announces new ones with a notice and a desktop notification; settings fields for the path, the severity, the hosts and the interval (API 3; rights `network`, `channel.publish`, `notify`) |

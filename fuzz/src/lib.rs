@@ -49,6 +49,8 @@ mod patina {
     pub mod case;
     pub mod case_card;
     pub mod changelog;
+    pub mod check_profiles;
+    pub mod checks;
     pub mod cleantext;
     pub mod cliphistory;
     pub mod clock;
@@ -60,6 +62,7 @@ mod patina {
     pub mod copyfmt;
     pub mod cpu_time;
     pub mod crashlog;
+    pub mod decoder;
     pub mod divider;
     pub mod editor;
     pub mod envpath;
@@ -86,6 +89,8 @@ mod patina {
     pub mod inventory_import;
     pub mod inventory_lists;
     pub mod inventory_store;
+    pub mod ioc_marks;
+    pub mod iocs;
     pub mod kbd_guard;
     pub mod keymap;
     pub mod keys;
@@ -118,6 +123,7 @@ mod patina {
     pub mod persist_sock;
     pub mod picker;
     pub mod plugin;
+    pub mod plugin7;
     pub mod plugin_card;
     pub mod plugin_display;
     pub mod plugin_net;
@@ -201,6 +207,7 @@ mod patina {
     pub mod session_state;
     pub mod settings_ai;
     pub mod settings_ai_levels;
+    pub mod settings_checks;
     pub mod settings_conn;
     pub mod settings_editor;
     pub mod settings_extras;
@@ -286,6 +293,7 @@ mod keyboard;
 mod layout_json;
 mod library_files;
 mod link;
+mod plugin7_files;
 mod plugin_files;
 mod plugin_forms;
 mod plugin_layout;
@@ -301,6 +309,7 @@ mod settings_crates;
 mod sftp_replies;
 mod share;
 mod shell_messages;
+mod soc_tools;
 mod stream;
 mod table_view;
 mod team;
@@ -334,10 +343,15 @@ pub use keyboard::kitty_keys;
 pub use layout_json::layout_json;
 pub use library_files::{host_info, library_conflict, library_manifest};
 pub use link::{link_handshake, link_pairing, link_protocol};
+pub use plugin7_files::{plugin7_archive, plugin7_manifest};
 pub use plugin_files::{
     plugin_archive, plugin_fetch, plugin_index, plugin_manifest, plugin_output, plugin_settings,
     plugin_ui_tree,
 };
+/// Lua scripts of the plugin host (crates/patina-plugin-host/src/lua/fuzz.rs).
+pub fn lua_script_load(data: &[u8]) {
+    patina_plugin_host::lua::fuzz::script(data);
+}
 pub use plugin_forms::plugin_form;
 pub use plugin_layout::plugin_layout;
 pub use plugin_stores::plugin_store;
@@ -352,6 +366,7 @@ pub use settings_crates::{settings_file, ssh_config};
 pub use sftp_replies::sftp_replies;
 pub use share::share_messages;
 pub use shell_messages::shell_messages;
+pub use soc_tools::{decoder, ioc_search};
 pub use stream::terminal;
 pub use table_view::table_parser;
 pub use team::{team_entry, team_wire};

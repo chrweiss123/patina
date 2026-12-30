@@ -574,7 +574,7 @@ pub fn group_name(hosts: &[Host]) -> String {
 /// host (and user) name that no source knows (with that user). `None` otherwise.
 ///
 /// Another connection type is typed in front: `mosh://[user@]host`, `telnet://[user@]host`
-/// with an optional `:port` (`telnet://[::1]:2323` for IPv6), `ssh://[user@]host`. Such a row
+/// with an optional `:port` (`telnet://[::1]:2323` for IPv6), `ssh://[user@]host[:port]`. Such a row
 /// is offered even for a known host (the type is what was asked for).
 pub fn typed_host(query: &str, known: &[Host]) -> Option<Host> {
     let query = query.trim();
@@ -604,27 +604,28 @@ pub fn typed_host(query: &str, known: &[Host]) -> Option<Host> {
 }
 
 /// The typed text without its `scheme://` and the connection the scheme stands for (`None`:
-/// no scheme). A telnet port is cut off the end (`host:port`, `[v6]:port`). `None` for an
-/// unknown scheme or an invalid port.
+/// no scheme). A port is cut off the end of an ssh or telnet address (`host:port`,
+/// `[v6]:port`; port 22 is plain ssh). `None` for an unknown scheme or an invalid port.
 fn typed_connection(query: &str) -> Option<(&str, Option<Connect>)> {
     let Some((scheme, rest)) = query.split_once("://") else {
         return Some((query, None));
     };
     match scheme.to_ascii_lowercase().as_str() {
-        "ssh" => Some((rest, Some(Connect::Ssh))),
+        "ssh" => {
+            let (rest, port) = hosts::split_port(rest)?;
+            let connect = match port {
+                Some(port) if port != hosts::SSH_PORT => Connect::SshPort(port),
+                _ => Connect::Ssh,
+            };
+            Some((rest, Some(connect)))
+        }
         "mosh" => Some((rest, Some(Connect::Mosh))),
         "telnet" => {
-            // A port follows the last `:` after a `]`, or the only `:` of a name.
-            let split = match rest.rfind(']') {
-                Some(close) => rest[close..].find(':').map(|at| close + at),
-                None if rest.matches(':').count() == 1 => rest.find(':'),
-                None => None,
-            };
-            let Some(at) = split else {
-                return Some((rest, Some(Connect::Telnet(hosts::TELNET_PORT))));
-            };
-            let port = Connect::from_id(&format!("telnet:{}", &rest[at + 1..]))?;
-            Some((&rest[..at], Some(port)))
+            let (rest, port) = hosts::split_port(rest)?;
+            Some((
+                rest,
+                Some(Connect::Telnet(port.unwrap_or(hosts::TELNET_PORT))),
+            ))
         }
         _ => None,
     }
@@ -666,12 +667,12 @@ pub struct Seen {
 
 /// The connection a pane's foreground command line stands for, if any.
 pub fn seen_connection(argv: &[String]) -> Option<Seen> {
-    let (host, user) = hosts::ssh_destination(argv)?;
+    let (host, user, port) = hosts::ssh_endpoint(argv)?;
     let program = std::path::Path::new(argv.first()?).file_name()?.to_str()?;
-    let connect = if program == "tsh" {
-        Connect::Tsh
-    } else {
-        Connect::Ssh
+    let connect = match (program, port) {
+        ("tsh", _) => Connect::Tsh,
+        (_, Some(port)) if port != hosts::SSH_PORT => Connect::SshPort(port),
+        _ => Connect::Ssh,
     };
     Some(Seen {
         host,
@@ -1581,6 +1582,16 @@ mod tests {
             ("telnet://[::1]:2323", "[::1]", None, Connect::Telnet(2323)),
             ("telnet://fe80::1", "fe80::1", None, Connect::Telnet(23)),
             ("ssh://web01", "web01", None, Connect::Ssh),
+            ("ssh://web01:22", "web01", None, Connect::Ssh),
+            (
+                "ssh://root@web01:2222",
+                "web01",
+                Some("root"),
+                Connect::SshPort(2222),
+            ),
+            ("ssh://[::1]:2222", "[::1]", None, Connect::SshPort(2222)),
+            ("ssh://[::1]", "[::1]", None, Connect::Ssh),
+            ("ssh://::1", "::1", None, Connect::Ssh),
         ] {
             picker.set_query(query.into());
             assert!(picker.has_typed_row(), "{query}");
@@ -1600,6 +1611,15 @@ mod tests {
             "mosh://-oProxyCommand=x",
             "mosh://a b",
             "telnet://[::1]:x",
+            "ssh://web01:0",
+            "ssh://web01:65536",
+            "ssh://web01:",
+            "ssh://web01:-1",
+            "ssh://web01:22x",
+            "ssh://[::1]:x",
+            "ssh://[::1]2222",
+            "ssh://-oProxyCommand=x:22",
+            "ssh://a:b:c@web01",
         ] {
             assert!(typed_host(bad, &[]).is_none(), "{bad:?}");
         }
@@ -1757,6 +1777,18 @@ mod tests {
                 connect: Connect::Tsh
             })
         );
+        for (line, connect) in [
+            ("ssh -p 2222 web01", Connect::SshPort(2222)),
+            ("ssh ssh://web01:2222", Connect::SshPort(2222)),
+            ("ssh -p 22 web01", Connect::Ssh),
+        ] {
+            assert_eq!(
+                seen_connection(&argv(line)).map(|seen| (seen.host, seen.connect)),
+                Some(("web01".to_owned(), connect)),
+                "{line}"
+            );
+        }
+        assert_eq!(seen_connection(&argv("ssh -p 99999 web01")), None);
         assert_eq!(seen_connection(&argv("bash")), None);
         assert_eq!(seen_connection(&argv("ssh -- -oProxyCommand=x")), None);
         assert_eq!(seen_connection(&[]), None);

@@ -287,6 +287,13 @@ pub const ENTRIES: &[Entry] = &[
     row(
         Terminal,
         Some("Log highlighting"),
+        "Mark IOCs in the output",
+    )
+    .key("terminal.mark_iocs")
+    .keywords(&["ioc", "indicator", "soc", "defang", "markieren"]),
+    row(
+        Terminal,
+        Some("Log highlighting"),
         "Timestamps in UTC and local time",
     )
     .key("terminal.time_hover")
@@ -545,6 +552,15 @@ pub const ENTRIES: &[Entry] = &[
         "gruppen",
         "ssh config",
     ]),
+    part(Hosts, "Connection checks").keywords(&["health", "monitoring", "updates", "load", "disk"]),
+    row(Hosts, Some("Connection checks"), "Check these hosts").key("checks.hosts"),
+    row(
+        Hosts,
+        Some("Connection checks"),
+        "Check these host lists and groups",
+    )
+    .key("checks.lists"),
+    row(Hosts, Some("Connection checks"), "Check every").key("checks.interval_minutes"),
     part(Hosts, "Live hosts").keywords(&["production", "prod"]),
     row(Hosts, Some("Live hosts"), "Live host pattern").key("broadcast.live_pattern"),
     row(Hosts, Some("Live hosts"), "Try a host name"),

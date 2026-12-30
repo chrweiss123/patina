@@ -1166,6 +1166,18 @@ mod tests {
         panic!("no echo of {text:?}");
     }
 
+    /// Enter in the pane, then waits until the terminal echoed it (the cursor moved), so that
+    /// output fed afterwards lands after the echo and not in the middle of the marks.
+    fn press_enter(app: &mut App, pane: PaneId) {
+        let before = app.any_pane(pane).expect("pane").session.cursor_on_screen();
+        app.deliver(&[pane], b"\r", Origin::Typed(pane));
+        let end = Instant::now() + Duration::from_secs(60);
+        while app.any_pane(pane).expect("pane").session.cursor_on_screen() == before {
+            assert!(Instant::now() < end, "no echo of Enter");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn watch(app: &App, pane: PaneId) -> Option<Watch> {
         app.any_pane(pane).expect("pane").done_watch
     }
@@ -1340,7 +1352,7 @@ mod tests {
         assert!(watch(&app, pane).is_some());
         app.new_tab();
         // ... until Enter at that prompt, while the shell has the terminal.
-        app.deliver(&[pane], b"\r", Origin::Typed(pane));
+        press_enter(&mut app, pane);
         assert_eq!(watch(&app, pane), None);
         // The next ssh session's prompt brings no notice of a long-gone command.
         feed(&mut app, pane, "\r\nme@host-2:~$ ");
@@ -1358,7 +1370,7 @@ mod tests {
         let count = app.focused().prompt.prompt_count();
         app.pane_mut(pane).expect("pane").done_watch = watch_since(count, 60);
         feed(&mut app, pane, "\r\nPassword: ");
-        app.deliver(&[pane], b"\r", Origin::Typed(pane));
+        press_enter(&mut app, pane);
         assert!(watch(&app, pane).is_some());
         // The shell integration reports the end of a command: the watch goes with it.
         finish(&mut app, pane, Some(0), 1);

@@ -54,6 +54,7 @@ answer `{}`.
 | `timer` | API 3: a tick of one of its timers | `fetch`, `publish`, a `header` action, `{}` |
 | `panel` | API 3: a sidebar is opened or used (right `panel`) | `panel` (a tree), sidebar `actions`, `fetch` |
 | `file` | API 3: the outcome of a save or open dialog | like the answer to a command |
+| `enrich` | API 6: the user asks about the values ticked in the IOC card (right `ioc.enrich`) | `enrich`, `fetch` ([IOC lookups](extensions.md#api-6-ioc-lookups)) |
 
 ## The answer
 

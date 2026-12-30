@@ -4,7 +4,7 @@ name = "patina-plugin-host"
 version = "2.4.0"
 edition = "2021"
 rust-version = "1.90"
-description = "Plugin API 6: the WIT interface, the WebAssembly host, the rights gate and the tree validator"
+description = "Plugin API 7: the WIT interface, the WebAssembly host, the rights gate and the tree validator"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/chrweiss123/patina"
 publish = false
@@ -14,6 +14,15 @@ patina-ids = { path = "../patina-ids" }
 # The same Wasmtime as the 2.x sandbox (src/plugin_rt.rs), now with the component model for the
 # WIT interface (wit/patina-plugin.wit). Still no WASI, no async, no cache, no threads.
 wasmtime = { version = "36.0.25", default-features = false, features = ["cranelift", "runtime", "std", "component-model"] }
+
+# The Lua guest (src/lua/): Lua 5.4 built from source (vendored), locked down in src/lua/sandbox.rs.
+# No `send`, no `async`, no `serde` and no `macros` features: a Lua state lives for one call, inside
+# the worker thread. See docs/plugins-7-lua.md for the choice of the engine.
+# `patina.json` for scripts (data of events, answers of fetch).
+serde_json = "1.0.157"
+# Linear-time substring search for `string.find(s, p, 1, true)`.
+memchr = "2"
+mlua = { version = "0.12.3", default-features = false, features = ["lua54", "vendored"] }
 
 [dev-dependencies]
 # Test guests are written as WAT; the component is built with wit-component.

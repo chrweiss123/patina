@@ -31,7 +31,6 @@ use std::time::{Duration, Instant};
 use iced::futures::channel::mpsc as futures_mpsc;
 
 use crate::connection::Launch;
-use crate::hosts::Connect;
 use crate::i18n::tr;
 use crate::tmux_cm::{self, Command as TmuxCommand, Event, PaneLine};
 use crate::tmux_layout;
@@ -92,7 +91,7 @@ const MESSAGE_CHARS: usize = 200;
 /// options for a shared ssh connection (see `tmux_app::sharing_options`), put first; never
 /// ControlMaster options of the link's own.
 pub fn argv(launch: &Launch, sharing: &[String]) -> Result<(String, Vec<String>), String> {
-    if launch.connect != Connect::Ssh {
+    if !launch.connect.is_ssh() {
         return Err(tr("The tmux integration works with ssh hosts only.").to_string());
     }
     let (program, rest) = launch.command()?;
@@ -915,6 +914,7 @@ impl PanePort {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hosts::Connect;
     use crate::test_dir::TempDir;
     use iced::futures::StreamExt;
     use std::os::unix::fs::PermissionsExt;

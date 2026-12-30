@@ -82,8 +82,9 @@ title_de = "Auswahl an das nächste Pane senden"
 
 ## Which API?
 
-Use `api = 5` for a plugin whose sidebars use the free layout of Patina 2.3.1
-([Layout](layout.md)), `api = 4` for a plugin that needs what Patina 2.2 adds ([API versions](changes.md)), `api =
+Use `api = 6` for a plugin that looks up indicators of compromise (the right `ioc.enrich`,
+Patina 2.6.0, [IOC lookups](extensions.md#api-6-ioc-lookups)), `api = 5` for a plugin whose
+sidebars use the free layout of Patina 2.3.1 ([Layout](layout.md)), `api = 4` for a plugin that needs what Patina 2.2 adds ([API versions](changes.md)), `api =
 3` for new plugins that need Patina 2.0 anyway, and `api = 2` for a plugin that should also run
 on older versions. An `api = 3` manifest with anything of API 4 (`[[menu]]`, `shortcut` in a
 `[[command]]`, one of the rights `menu.pane`, `menu.selection`, `menu.host`, `hover.host`,

@@ -22,6 +22,12 @@ test-group = 'keyring'
 filter = 'test(/^remote::(paths|shells_app)::/)'
 slow-timeout = { period = "30s", terminate-after = 4 }
 
+[[profile.default.overrides]]
+# The two IOC scan tests run about 6 s of work in a debug build on an idle machine; a runner
+# shared with other jobs needs ten times that.
+filter = 'test(/^iocs::tests::(scans_are_bounded|hostile_terminal_output_is_searched_in_linear_time)$/)'
+slow-timeout = { period = "30s", terminate-after = 6 }
+
 [profile.ci]
 # Every failure of a run, not only the first.
 fail-fast = false

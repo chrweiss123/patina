@@ -31,9 +31,9 @@ pub mod ssh_resolve;
 pub mod teleport;
 
 // Shortcuts for the UI.
-pub use detect::{is_remote_command, ssh_destination};
+pub use detect::{is_remote_command, ssh_endpoint};
 pub use fuzzy::search;
-pub use launch::{command, validate_host, validate_user};
+pub use launch::{command, split_port, validate_host, validate_user};
 pub use paste::{parse_list, ParsedList};
 
 use serde::{Deserialize, Serialize};
@@ -53,7 +53,7 @@ pub const SOURCE_TELEPORT: &str = "teleport";
 /// How a connection to a host is started.
 ///
 /// In files (history, session, layouts) a connection is its [`id`](Self::id): `ssh`, `tsh`,
-/// `mosh`, `telnet` (port 23) or `telnet:<port>`, `serial`. An older Patina does not know the
+/// `ssh:<port>` (a port other than 22), `mosh`, `telnet` (port 23) or `telnet:<port>`, `serial`. An older Patina does not know the
 /// newer ids: it drops such an entry (see `docs/connection-types.md`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(into = "String", try_from = "String")]
@@ -61,6 +61,8 @@ pub enum Connect {
     /// `ssh [-l user] -- host`
     #[default]
     Ssh,
+    /// `ssh -p port [-l user] -- host` (a port other than 22, from `ssh://host:port`).
+    SshPort(u16),
     /// `tsh ssh [-l user] -- host`
     Tsh,
     /// `mosh -- [user@]host` (only when `mosh` is installed here; see `launch::available`).
@@ -74,6 +76,16 @@ pub enum Connect {
 
 /// The port of a telnet connection without one.
 pub const TELNET_PORT: u16 = 23;
+/// The port of an ssh connection without one.
+pub const SSH_PORT: u16 = 22;
+
+/// A port from 1 to 65535 in plain digits (no sign, no blanks, at most five digits).
+pub fn parse_port(text: &str) -> Option<u16> {
+    if text.is_empty() || text.len() > 5 || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok().filter(|port| *port > 0)
+}
 
 impl Connect {
     /// The id in the files (layouts, history, session, plugin hosts). Not a program name: the
@@ -81,6 +93,7 @@ impl Connect {
     pub fn id(self) -> String {
         match self {
             Connect::Ssh => "ssh".to_owned(),
+            Connect::SshPort(port) => format!("ssh:{port}"),
             Connect::Tsh => "tsh".to_owned(),
             Connect::Mosh => "mosh".to_owned(),
             Connect::Telnet(TELNET_PORT) => "telnet".to_owned(),
@@ -98,24 +111,26 @@ impl Connect {
             "mosh" => Some(Connect::Mosh),
             "telnet" => Some(Connect::Telnet(TELNET_PORT)),
             "serial" => Some(Connect::Serial),
-            _ => {
-                let port = id.strip_prefix("telnet:")?;
-                if port.is_empty() || port.len() > 5 || !port.bytes().all(|b| b.is_ascii_digit()) {
-                    return None;
-                }
-                port.parse()
-                    .ok()
-                    .filter(|port| *port > 0)
-                    .map(Connect::Telnet)
-            }
+            _ => match id.split_once(':')? {
+                ("telnet", port) => parse_port(port).map(Connect::Telnet),
+                ("ssh", port) => parse_port(port)
+                    .filter(|port| *port != SSH_PORT)
+                    .map(Connect::SshPort),
+                _ => None,
+            },
         }
+    }
+
+    /// Whether this is an ssh connection (with or without a port of its own).
+    pub fn is_ssh(self) -> bool {
+        matches!(self, Connect::Ssh | Connect::SshPort(_))
     }
 
     /// The short name the interface shows beside a host (`ssh`, `tsh`, `mosh`, `telnet`,
     /// `serial`): the same in every language.
     pub fn kind(self) -> &'static str {
         match self {
-            Connect::Ssh => "ssh",
+            Connect::Ssh | Connect::SshPort(_) => "ssh",
             Connect::Tsh => "tsh",
             Connect::Mosh => "mosh",
             Connect::Telnet(_) => "telnet",
@@ -508,6 +523,8 @@ mod tests {
             Connect::Telnet(23),
             Connect::Telnet(2001),
             Connect::Telnet(65535),
+            Connect::SshPort(2222),
+            Connect::SshPort(65535),
             Connect::Serial,
         ] {
             assert_eq!(
@@ -520,6 +537,8 @@ mod tests {
         }
         assert_eq!(Connect::Telnet(23).id(), "telnet");
         assert_eq!(Connect::Telnet(2001).id(), "telnet:2001");
+        assert_eq!(Connect::SshPort(2222).id(), "ssh:2222");
+        assert!(Connect::SshPort(2222).is_ssh() && !Connect::Tsh.is_ssh());
         for bad in [
             "",
             "SSH",
@@ -533,6 +552,14 @@ mod tests {
             "telnet:023456",
             "telnet:2x",
             "serial:a",
+            "ssh:",
+            "ssh:22",
+            "ssh:0",
+            "ssh:65536",
+            "ssh:+2222",
+            "ssh:2x",
+            "ssh: 2222",
+            "tsh:2222",
         ] {
             assert_eq!(Connect::from_id(bad), None, "{bad:?}");
         }
