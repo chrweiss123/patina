@@ -125,7 +125,10 @@ pub enum Error {
     PasswordTooShort,
     #[cfg_attr(
         not(test),
-        allow(dead_code, reason = "for the socket and the command line")
+        allow(
+            dead_code,
+            reason = "part of the vault's API; only its tests use it so far"
+        )
     )]
     Name(NameError),
     /// Another secret has this name in another case.
@@ -449,7 +452,10 @@ impl Vault {
     /// The names, sorted.
     #[cfg_attr(
         not(test),
-        allow(dead_code, reason = "for the socket and the command line")
+        allow(
+            dead_code,
+            reason = "part of the vault's API; only its tests use it so far"
+        )
     )]
     pub fn names(&self) -> impl Iterator<Item = &SecretName> {
         self.entries.keys()
@@ -466,7 +472,10 @@ impl Vault {
 
     #[cfg_attr(
         not(test),
-        allow(dead_code, reason = "for the socket and the command line")
+        allow(
+            dead_code,
+            reason = "part of the vault's API; only its tests use it so far"
+        )
     )]
     pub fn len(&self) -> usize {
         self.entries.len()
@@ -482,10 +491,6 @@ impl Vault {
     }
 
     /// The security key's credential (for [`Fido2::touch`]).
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "for the socket and the command line")
-    )]
     pub fn credential(&self) -> Option<Credential> {
         self.header
             .fido
@@ -497,7 +502,10 @@ impl Vault {
     /// touch" approval level. [`FidoError::NotSetUp`] without a security key.
     #[cfg_attr(
         not(test),
-        allow(dead_code, reason = "for the socket and the command line")
+        allow(
+            dead_code,
+            reason = "part of the vault's API; only its tests use it so far"
+        )
     )]
     pub fn touch(&self, fido: &dyn Fido2) -> Result<(), Error> {
         let credential = self.credential().ok_or(FidoError::NotSetUp)?;
@@ -507,7 +515,10 @@ impl Vault {
     /// The Argon2 parameters of the file.
     #[cfg_attr(
         not(test),
-        allow(dead_code, reason = "for the socket and the command line")
+        allow(
+            dead_code,
+            reason = "part of the vault's API; only its tests use it so far"
+        )
     )]
     pub fn kdf_params(&self) -> KdfParams {
         self.header.kdf

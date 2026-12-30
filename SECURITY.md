@@ -1912,6 +1912,14 @@ environment) or that is approved by mistake.
   process id, program and parent program) in `secrets-access.log` in the state
   folder (600, three files of 256 KiB, never through a link); busy refusals
   at most once a second.
+- Entries of password managers (`keyring:…`, `kdbx:…`, `bw:…`) are found only
+  among the names the Secrets page listed for a source that is unlocked; a
+  script can neither list nor unlock a source. Such an entry has no level of its
+  own and needs at least "confirm" whatever `script_access` says (the broker
+  enforces it). Its value is read on a thread after the approval, from the
+  password manager, into locked memory. Every source locks when the vault locks
+  (KeePass keys forgotten, `bw lock`; an unlock that ends after the lock is
+  undone).
 
 **Accepted limits.**
 
@@ -1923,7 +1931,13 @@ environment) or that is approved by mistake.
   the programs it starts.
 - Programs of the user learn whether a secret name exists while the vault is
   unlocked (a missing name is answered at once), and can show approval cards
-  (at most four at a time) and unlock prompts.
+  (at most four at a time) and unlock prompts. The same holds for entry names
+  of unlocked password managers ("locked" or "not found" is answered at once).
+- Entry names are looked up in the list as last read (when the vault opens,
+  when the source is unlocked, on Refresh): an entry renamed or added since
+  then is found after the next listing. The system keyring is usually unlocked
+  at login; its items were readable by every program of the user before, so
+  Patina adds the card in front, not a new way in.
 
 ## Other protections
 

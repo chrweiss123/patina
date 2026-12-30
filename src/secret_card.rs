@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The secret card ("Show secret…" in the palette): one secret of the unlocked vault in a
+//! The secret card ("Secret details…" in the palette): one secret of the unlocked vault in a
 //! small card over the window: its name, user, where it is used, the level for scripts and its
 //! value as dots. "Show" reveals the value for a few seconds (never while presentation mode is
 //! on), "Copy" puts it on the clipboard once (never into the clipboard history), Escape or a
@@ -126,7 +126,7 @@ fn panel(state: &State, anim: f32) -> Element<'_, Msg> {
     let presenting = crate::present_view::active();
     let content = focus::scoped(Scope::SecretCard, state.focus.shown(), || {
         let head = row![
-            overlay::pill(tr("Secret"), PillKind::Verdigris),
+            overlay::pill(tr("Secret details"), PillKind::Verdigris),
             text(state.name.clone()).size(dim::font_title()),
         ]
         .spacing(dim::space_m())

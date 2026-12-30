@@ -160,7 +160,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Der Tresor enthält diesen Eintrag nicht mehr.",
     ),
     // The secret card and the palette (secret_card.rs, secrets_app.rs)
-    ("Show secret…", "Geheimnis anzeigen …"),
+    ("Secret details…", "Secret-Details …"),
+    ("Secret details", "Secret-Details"),
     ("Secret", "Geheimnis"),
     ("Where used", "Wo verwendet"),
     (

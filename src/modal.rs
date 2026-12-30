@@ -41,7 +41,7 @@ pub(crate) enum Modal {
     EvidenceLogs,
     /// The table view of a command block's output.
     Table,
-    /// The secret card ("Show secret…").
+    /// The secret card ("Secret details…").
     SecretCard,
     /// The comparison of two outputs.
     OutDiff,

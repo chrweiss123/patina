@@ -45,19 +45,11 @@ impl Approval {
     ];
 
     /// The stricter of the two.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "for the socket and the command line")
-    )]
     pub fn stricter(self, other: Approval) -> Approval {
         self.max(other)
     }
 
     /// The id in config files and on the command line.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "for the socket and the command line")
-    )]
     pub fn id(self) -> &'static str {
         match self {
             Approval::Free => "free",
@@ -68,10 +60,6 @@ impl Approval {
     }
 
     /// [`Approval::id`] read back (case and surrounding blanks ignored, `_` for `-`).
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "for the socket and the command line")
-    )]
     pub fn from_id(text: &str) -> Option<Approval> {
         let text = text.trim().to_ascii_lowercase().replace('_', "-");
         Approval::ALL.into_iter().find(|level| level.id() == text)
@@ -125,7 +113,10 @@ impl Entry {
     /// When the entry was made (Unix seconds).
     #[cfg_attr(
         not(test),
-        allow(dead_code, reason = "for the socket and the command line")
+        allow(
+            dead_code,
+            reason = "part of the vault's API; only its tests use it so far"
+        )
     )]
     pub fn created(&self) -> i64 {
         self.created
@@ -134,7 +125,10 @@ impl Entry {
     /// When it was last changed (Unix seconds).
     #[cfg_attr(
         not(test),
-        allow(dead_code, reason = "for the socket and the command line")
+        allow(
+            dead_code,
+            reason = "part of the vault's API; only its tests use it so far"
+        )
     )]
     pub fn changed(&self) -> i64 {
         self.changed

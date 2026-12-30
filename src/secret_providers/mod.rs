@@ -19,13 +19,6 @@
 //!
 //! Patina's own vault is `crate::secrets`; this module only reads what other programs keep.
 
-// The CLI, approvals and the settings page use these providers (later parts of 2.4); until
-// then the binary uses none of it.
-#![allow(
-    dead_code,
-    reason = "the providers are wired in by the CLI and settings of 2.4"
-)]
-
 pub mod bitwarden;
 pub mod kdbx;
 // Needs the keyring (D-Bus), which the fuzz crate does not build.

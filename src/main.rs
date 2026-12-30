@@ -986,7 +986,7 @@ struct Win {
     evidence_logs: Option<evidence_list::State>,
     /// The open table view of a command block's output, otherwise `None`.
     table: Option<table_card::State>,
-    /// The open secret card ("Show secret…"), otherwise `None`.
+    /// The open secret card ("Secret details…"), otherwise `None`.
     secret_card: Option<secret_card::State>,
     /// The open comparison of two outputs ("Compare outputs"), otherwise `None`.
     outdiff: Option<outdiff_card::State>,

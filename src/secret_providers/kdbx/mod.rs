@@ -158,10 +158,6 @@ impl KdbxProvider {
         }
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
     /// Unlocks the file with a password and/or a key file (at least one). Runs the key
     /// derivation (up to about a minute for the largest parameters allowed) and checks the
     /// header's HMAC: a wrong password or key file is [`ProviderError::WrongKey`] and nothing

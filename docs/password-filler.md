@@ -60,6 +60,8 @@ It asks for the password. Saving from within Patina is not offered yet.
 
 While Patina's own [vault](secrets.md#the-password-filler) is unlocked, its entries whose
 "where used" names the host (and user) come first in the list, labelled "Vault: name".
+Then come entries of KeePass files and Bitwarden unlocked on the Secrets page whose URL names
+the host (and whose user is the prompt's), labelled with their source ("work: web01").
 
 ## A locked keyring
 

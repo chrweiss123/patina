@@ -384,11 +384,8 @@ impl App {
                     Some(ProviderState::Locked) => Status::Locked,
                     Some(ProviderState::Unlocked) => Status::Unlocked,
                 };
-                let title = match source.kind {
-                    SourceKind::Keyring => tr("System keyring (Secret Service)").to_owned(),
-                    SourceKind::Bitwarden => tr("Bitwarden (bw)").to_owned(),
-                    SourceKind::Kdbx => source.label.clone(),
-                };
+                // The provider's name: translated, or the file name (no I/O).
+                let title = source.provider.label();
                 let detail = source.file.as_ref().map(|file| match &file.key_file {
                     Some(key) => fill(
                         tr("{path} · key file {key}"),

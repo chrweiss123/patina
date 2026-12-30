@@ -92,7 +92,10 @@ pub enum FidoError {
     /// The vault has no security key set up.
     #[cfg_attr(
         not(test),
-        allow(dead_code, reason = "for the socket and the command line")
+        allow(
+            dead_code,
+            reason = "part of the vault's API; only its tests use it so far"
+        )
     )]
     NotSetUp,
 }
@@ -136,10 +139,6 @@ pub trait Fido2: Send + Sync {
         salt: &[u8; HMAC_LEN],
     ) -> Result<LockedBytes, FidoError>;
     /// A fresh touch, checked against the credential.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "for the socket and the command line")
-    )]
     fn touch(&self, credential: &Credential) -> Result<(), FidoError>;
 }
 

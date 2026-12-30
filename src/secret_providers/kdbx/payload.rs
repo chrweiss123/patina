@@ -340,13 +340,6 @@ pub(crate) mod tests {
         out
     }
 
-    /// The hash and HMAC that follow a header (the writer's side, for tests).
-    pub(crate) fn header_tail(header: &[u8], keys: &Keys) -> Vec<u8> {
-        let mut out = digest::digest(&digest::SHA256, header).as_ref().to_vec();
-        out.extend_from_slice(hmac::sign(&keys.block_key(u64::MAX), header).as_ref());
-        out
-    }
-
     fn keys() -> Keys {
         Keys::new(&[1; 32], &[2; 32])
     }

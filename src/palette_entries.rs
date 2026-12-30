@@ -75,7 +75,7 @@ pub enum Kind {
     Clipboard,
     /// A coding agent running in a pane (see `agents_app.rs`).
     Agent,
-    /// A secret of the unlocked vault; only listed by "Show secret…" (see `secrets_app.rs`).
+    /// A secret of the unlocked vault; only listed by "Secret details…" (see `secrets_app.rs`).
     Secret,
 }
 
@@ -150,7 +150,7 @@ pub enum Command {
     PickClip(u64),
     /// Forget every entry of the clipboard history.
     ClearClips,
-    /// "Show secret…" and the secret card (see `secrets_app.rs`).
+    /// "Secret details…" and the secret card (see `secrets_app.rs`).
     Secrets(crate::secrets_app::Cmd),
     /// The settings dialog on one page.
     SettingsPage(Category),
@@ -680,7 +680,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
         ("ai:agent", "AI agent", Command::AiAgent),
         (
             "secrets:show",
-            "Show secret…",
+            "Secret details…",
             Command::Secrets(crate::secrets_app::Cmd::List),
         ),
         (

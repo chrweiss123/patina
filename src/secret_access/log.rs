@@ -237,13 +237,11 @@ impl AccessLog {
     }
 
     /// Newest last.
-    #[cfg_attr(not(test), allow(dead_code, reason = "read by the Secrets page"))]
     pub fn entries(&self) -> impl DoubleEndedIterator<Item = &Record> {
         self.entries.iter()
     }
 
     /// Removes the entries and the files.
-    #[cfg_attr(not(test), allow(dead_code, reason = "read by the Secrets page"))]
     pub fn clear(&mut self) {
         self.entries.clear();
         if let Some(file) = &mut self.file {
@@ -272,7 +270,6 @@ pub fn record(record: Record) {
 }
 
 /// The newest records, newest first, at most `max` (for the Secrets page).
-#[cfg_attr(not(test), allow(dead_code, reason = "read by the Secrets page"))]
 pub fn recent(max: usize) -> Vec<Record> {
     shared()
         .lock()
@@ -285,7 +282,6 @@ pub fn recent(max: usize) -> Vec<Record> {
 }
 
 /// Empties the log of this Patina (for the Secrets page).
-#[cfg_attr(not(test), allow(dead_code, reason = "read by the Secrets page"))]
 pub fn clear() {
     shared().lock().unwrap_or_else(|e| e.into_inner()).clear();
 }

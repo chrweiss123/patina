@@ -14,7 +14,7 @@
 //! * When the vault locks itself (idle, screen lock) the page and the card forget what they
 //!   showed, and a notice says so.
 //! * Presentation mode learns the users and hosts of the vault's entries as names to mask.
-//! * "Show secret…" in the palette lists the vault's names (a locked vault opens the page
+//! * "Secret details…" in the palette lists the vault's names (a locked vault opens the page
 //!   instead) and opens the secret card (`secret_card.rs`) for the one chosen.
 
 use std::sync::{Arc, Mutex};
@@ -75,7 +75,7 @@ pub(crate) enum Msg {
 /// What the palette asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Cmd {
-    /// "Show secret…": the list of the vault's names.
+    /// "Secret details…": the list of the vault's names.
     List,
     /// The card of this secret.
     Show(String),
@@ -465,7 +465,7 @@ impl App {
         self.secret_sources_sync()
     }
 
-    /// "Show secret…" and its list.
+    /// "Secret details…" and its list.
     pub(crate) fn secrets_command(&mut self, command: Cmd) -> Task<Message> {
         use crate::palette_entries::{Command, Kind, PaletteEntry};
         let Some(vault) = self.secrets.vault() else {
