@@ -1506,7 +1506,7 @@ impl App {
         let pane = self.focused();
         let id = pane.id;
         // The console of an SSH tunnel is never handed to plugins (as rules leave it out).
-        let context = (reads && !pane.is_tunnel() && !pane.is_plugin_view()).then(|| Context {
+        let context = (reads && !pane.is_tunnel() && !pane.is_content_only()).then(|| Context {
             screen: pane.session.screen_text(api::MAX_SCREEN),
             selection: pane.session.copy_text(false),
             live: pane.live,
@@ -2123,7 +2123,7 @@ impl App {
         }?;
         // Plugins never type into a tunnel console or a plugin view.
         self.pane_by_id(target)
-            .filter(|pane| !pane.is_tunnel() && !pane.is_plugin_view())
+            .filter(|pane| !pane.is_tunnel() && !pane.is_content_only())
             .map(|pane| pane.id)
     }
 

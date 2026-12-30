@@ -13,11 +13,12 @@
 //! - [`drop_overlay`]: the five drop zones while a pane or view is dragged.
 //!
 //! Colours, spacing and radii come from `patina-tokens` only ([`style`]).
-// Not wired into the app model yet (another stage migrates `App` onto these widgets); the
-// tests and the offscreen shots use all of it.
+// The app draws the tree of a tab with `tree::node_view` (see `pages_app.rs`); docks, pane
+// frames and the drop overlay are wired in by the modules that need them. Until then the tests
+// and the offscreen shots use them.
 #![allow(
     dead_code,
-    reason = "the app model is migrated onto these widgets in a later stage"
+    reason = "docks, pane frames and drop zones are wired in by later stages"
 )]
 
 pub mod bar;

@@ -118,11 +118,13 @@ mod outdiff_app;
 mod outdiff_card;
 mod overlay;
 mod pages;
+mod pages_app;
 #[cfg(test)]
 mod pages_app_tests;
 mod palette;
 mod palette_entries;
 mod palette_match;
+mod pane_kinds;
 mod panedrag;
 mod panegap;
 mod panelayout;
@@ -307,15 +309,14 @@ use iced::futures::StreamExt;
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::canvas::{Cache, Canvas};
-use iced::widget::pane_grid::{self, PaneGrid};
 use iced::widget::{column, container, keyed, stack, Space};
-use iced::{Border, Color, Element, Length, Padding, Size, Subscription, Task, Theme};
+use iced::{Element, Length, Padding, Size, Subscription, Task, Theme};
 use pages::{Axis, Dir as Direction};
 use theme::PaneKind;
 
 use broadcast::Origin;
 use config::DEFAULT_FONT_SIZE;
-use divider::{min_pane_size, pane_padding_x, pane_padding_y, pane_spacing, split_grab_margin};
+use divider::{min_pane_size, pane_padding_x, pane_padding_y};
 use i18n::tr;
 use keymap::{Action, Keymap};
 use modal::Modal;
@@ -760,6 +761,8 @@ struct Pane {
     /// The plugin view it shows instead of a terminal (see `plugin_view_app.rs`): its session
     /// is idle and never runs.
     plugin_view: Option<Box<plugin_panel_app::Open>>,
+    /// The kind and state of a pane this build does not draw (see `pane_kinds.rs`).
+    foreign: Option<pane_kinds::Foreign>,
 }
 
 /// What the app remembers of a recording: where it goes and the hint shown at its start.
@@ -1329,7 +1332,10 @@ enum Message {
     /// Text from the clipboard (or the primary selection) to paste.
     Paste(Option<String>),
     /// A divider was dragged with the mouse.
-    GridResized(pane_grid::ResizeEvent),
+    /// What the shell widgets tell about the tree of the shown tab (see `pages_app`).
+    Shell(shell::ShellMsg),
+    /// A click in a pane that is no terminal: it takes the focus.
+    FocusPane(PaneId),
     /// Message from the context menu.
     Menu(menu::Message),
     /// Event from the title bar.
@@ -2221,8 +2227,13 @@ impl App {
             let mut made: HashMap<PaneId, Pane> = HashMap::new();
             for (origin, leaf) in saved.page.root.leaves().into_iter().enumerate() {
                 self.persist.next = self.persist.held_at(index, origin);
-                let snap = session_state::PaneSnap::of_leaf(leaf);
-                let Some(pane) = self.spawn_from_snap(size, snap, home.clone()) else {
+                let pane = if leaf.kind.as_str() == pages::TERMINAL {
+                    let snap = session_state::PaneSnap::of_leaf(leaf);
+                    self.spawn_from_snap(size, snap, home.clone())
+                } else {
+                    self.foreign_pane(size, leaf.kind.clone(), leaf.state.clone())
+                };
+                let Some(pane) = pane else {
                     continue;
                 };
                 self.count_unplaced(&pane);
@@ -2347,10 +2358,9 @@ impl App {
     /// What the session keeps of `tab`.
     fn tab_snap(tab: &Tab) -> session_state::TabSnap {
         use session_state::{GroupSnap, PaneSnap, TabSnap};
-        let leaf = |handle| {
-            tab.panes
-                .get(handle)
-                .map_or_else(PaneSnap::default, Self::pane_snap)
+        let leaf = |handle| match tab.panes.get(handle) {
+            Some(pane) => pane.saved_leaf(|| Self::pane_snap(pane)),
+            None => PaneSnap::default().leaf(handle),
         };
         // Tunnel consoles are never kept (a tab never holds only those).
         let console = |handle| tab.panes.get(handle).is_some_and(Pane::is_tunnel);
@@ -2541,7 +2551,7 @@ impl App {
         let terminal = [handle, tab.focus()].into_iter().find_map(|h| {
             tab.panes
                 .get(h)
-                .filter(|pane| !pane.is_plugin_view())
+                .filter(|pane| !pane.is_content_only())
                 .map(|pane| pane.id)
         });
         if terminal.is_some() {
@@ -4186,7 +4196,7 @@ impl App {
                     || self.focused().search.is_some()
                     || self.focused().rename.is_some()
                     || self.w.tab_rename.is_some()
-                    || self.focused().is_plugin_view()
+                    || self.focused().is_content_only()
                 {
                     return Task::none();
                 }
@@ -4200,11 +4210,8 @@ impl App {
             }
             Message::Paste(None) => {}
             // tmux arranges a tmux tab: its dividers stay.
-            Message::GridResized(event) => {
-                if self.tab().tmux.is_none() {
-                    self.tab_mut().panes.on_resize(event.split, event.ratio);
-                }
-            }
+            Message::Shell(message) => return self.shell_message(message),
+            Message::FocusPane(id) => self.plugin_view_focus(id),
             Message::Title(event) => return self.update_title(event),
             Message::TabMenu(message) => return self.tab_menu_message(message),
             Message::CloseConfirm(answer) => return self.close_confirm_message(answer),
@@ -5852,7 +5859,7 @@ impl App {
     /// Opens the search bar in the focused pane (or puts the focus back into the input field).
     fn open_search(&mut self) -> Task<Message> {
         // A plugin view has no terminal to search in.
-        if self.focused().is_plugin_view() {
+        if self.focused().is_content_only() {
             return Task::none();
         }
         self.w.input_line_focused = false;
@@ -5923,7 +5930,7 @@ impl App {
     /// Opens the inline rename input in the focused pane (or puts the focus back into it).
     fn open_rename(&mut self) -> Task<Message> {
         // A plugin view has no name row (its header shows the view's title).
-        if self.focused().is_plugin_view() {
+        if self.focused().is_content_only() {
             return Task::none();
         }
         self.w.input_line_focused = false;
@@ -6223,7 +6230,7 @@ impl App {
                 .panes
                 .iter()
                 .filter(|(_, pane)| {
-                    pane.status == connection::Status::Disconnected && !pane.is_plugin_view()
+                    pane.status == connection::Status::Disconnected && !pane.is_content_only()
                 })
                 .count()
                 > 1;
@@ -6245,36 +6252,34 @@ impl App {
             dragged_name,
             show_user_host,
         };
-        let grid = PaneGrid::new(tab.panes.grid(), |_handle, id, maximized| {
-            match tab.panes.get(*id) {
-                Some(pane) => self.pane_content(win, tab, &ctx, *id, pane, maximized),
-                None => {
-                    pane_grid::Content::new(Space::new().width(Length::Fill).height(Length::Fill))
+        // The tree of the page drawn by the shell widgets; a zoomed pane fills the area alone.
+        let leaf_ctx = ctx;
+        let views = shell::tree::Views {
+            t: *tokens_iced::tokens(),
+            sink: std::rc::Rc::new(Message::Shell),
+            leaf: std::rc::Rc::new(move |leaf| {
+                let zoomed = tab.panes.maximized().is_some();
+                match tab.panes.get(leaf.id.0) {
+                    Some(pane) => self.pane_content(win, tab, &leaf_ctx, leaf.id.0, pane, zoomed),
+                    None => Space::new().width(Length::Fill).height(Length::Fill).into(),
                 }
-            }
-        })
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .spacing(pane_spacing())
-        .min_size(min_pane_size())
-        .on_resize(split_grab_margin(), Message::GridResized)
-        .style(|_theme| pane_grid::Style {
-            hovered_region: pane_grid::Highlight {
-                background: iced::Background::Color(Color::TRANSPARENT),
-                border: Border::default(),
-            },
-            hovered_split: pane_grid::Line {
-                color: theme::tokens().verdigris,
-                width: pane_spacing(),
-            },
-            picked_split: pane_grid::Line {
-                color: theme::tokens().verdigris_hover,
-                width: pane_spacing(),
-            },
-        });
+            }),
+            tab: std::rc::Rc::new(|node| shell::stack::TabSpec::new(self.stack_title(tab, node))),
+            min_size: min_pane_size(),
+        };
+        let grid: Element<'_, Message> = match tab.panes.maximized().and_then(|id| {
+            tab.panes
+                .layout()
+                .leaves()
+                .into_iter()
+                .find(|l| l.id.0 == id)
+        }) {
+            Some(zoomed) => (views.leaf)(zoomed),
+            None => shell::tree::node_view(&views, tab.panes.layout(), &[]),
+        };
         // The key (tab ID) gives each tab its own widget state; this way the drawing
         // area reports its size again after a switch and the shell is adapted.
-        let grid = keyed::Column::with_children([(tab.id, Element::from(grid))])
+        let grid = keyed::Column::with_children([(tab.id, grid)])
             .width(Length::Fill)
             .height(Length::Fill);
         // The panes float on the window colour with a gap to the window edge (design 1);
@@ -6292,10 +6297,7 @@ impl App {
         // from a canvas behind the grid with a hole for each pane.
         let grid: Element<'_, Message> = if theme::surface::see_through() {
             let gaps = panegap::Gaps {
-                layout: tab.panes.grid_layout().clone(),
-                maximized: tab.panes.maximized().is_some(),
-                spacing: pane_spacing(),
-                min_size: min_pane_size(),
+                page: tab.panes.page().clone(),
                 padding: [gap, 0.0, gap, gap],
             };
             let gaps = Canvas::new(gaps).width(Length::Fill).height(Length::Fill);
@@ -6434,12 +6436,17 @@ impl App {
         handle: PaneId,
         pane: &'a Pane,
         maximized: bool,
-    ) -> pane_grid::Content<'a, Message> {
+    ) -> Element<'a, Message> {
         let focused = handle == tab.focus();
+        // A pane of a kind this build does not draw: a placeholder.
+        if let Some(foreign) = pane.foreign.as_ref() {
+            let content = self.foreign_content(ctx, pane, foreign, focused);
+            return self.with_drop_overlay(ctx, pane, content);
+        }
         // A plugin view: no terminal, nothing of a terminal's around it.
         if let Some(open) = pane.plugin_view.as_deref() {
             let content = self.plugin_view_content(tab, ctx, pane, open, focused);
-            return pane_grid::Content::new(self.with_drop_overlay(ctx, pane, content));
+            return self.with_drop_overlay(ctx, pane, content);
         }
         let metrics = pane.metrics(self.metrics);
         // A profile with its own scheme paints its pane's text area (and the pane's surface) in it.
@@ -6706,7 +6713,7 @@ impl App {
             }
             None => content,
         };
-        pane_grid::Content::new(content)
+        content
     }
 
     /// `content` with the drop zones over it while a pane is moved by its name.
@@ -8283,10 +8290,8 @@ impl App {
                 })
                 .collect();
             started += panes.len();
-            if let Some(config) = group::grid_configuration(panes) {
-                built.extend(pages::Panes::from_configuration(config, &|pane: &Pane| {
-                    pane.id
-                }));
+            if let Some(config) = group::grid_shape(panes) {
+                built.extend(pages::Panes::from_shape(config, &|pane: &Pane| pane.id));
             }
         }
         // Nothing starts until the tabs are pushed below.
@@ -11154,6 +11159,7 @@ impl Pane {
             git: git_app::PaneGit::default(),
             agent: agents::PaneAgent::default(),
             plugin_view: None,
+            foreign: None,
         }
     }
 
@@ -11165,7 +11171,7 @@ impl Pane {
 
     /// Whether the pane runs a local shell: neither a host pane nor a tunnel's console.
     fn is_local_shell(&self) -> bool {
-        self.launch.is_none() && !self.is_tunnel() && !self.is_plugin_view()
+        self.launch.is_none() && !self.is_tunnel() && !self.is_content_only()
     }
 
     /// The cell size the pane is drawn in: its own (zoomed with Ctrl+mouse wheel), else the
@@ -17434,11 +17440,9 @@ mod tests {
             name: "g".to_owned(),
         };
         let add_tab = |app: &mut App, panes: Vec<Pane>, group: Option<group::GroupTag>| {
-            let state = pages::Panes::from_configuration(
-                group::grid_configuration(panes).unwrap(),
-                &|pane: &Pane| pane.id,
-            )
-            .unwrap();
+            let state =
+                pages::Panes::from_shape(group::grid_shape(panes).unwrap(), &|pane: &Pane| pane.id)
+                    .unwrap();
             let mut tab = Tab::new(app.next_tab_id, state);
             app.next_tab_id += 1;
             tab.group = group;
@@ -17619,11 +17623,11 @@ mod tests {
         };
         let pane = app.spawn_disconnected(size, launch, None).unwrap();
         let id = pane.id;
-        let state = pages::Panes::from_configuration(
-            group::grid_configuration(vec![pane]).unwrap(),
-            &|pane: &Pane| pane.id,
-        )
-        .unwrap();
+        let state =
+            pages::Panes::from_shape(group::grid_shape(vec![pane]).unwrap(), &|pane: &Pane| {
+                pane.id
+            })
+            .unwrap();
         let mut tab = Tab::new(app.next_tab_id, state);
         app.next_tab_id += 1;
         tab.group = Some(group::GroupTag {

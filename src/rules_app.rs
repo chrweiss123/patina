@@ -260,7 +260,7 @@ impl App {
                 // Rules leave tunnel consoles alone.
                 let Some((tab, p)) = self
                     .tab_and_pane(*pane)
-                    .filter(|(_, p)| !p.is_tunnel() && !p.is_plugin_view())
+                    .filter(|(_, p)| !p.is_tunnel() && !p.is_content_only())
                 else {
                     return Task::none();
                 };
