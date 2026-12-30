@@ -210,6 +210,7 @@ fn a_session_with_plugin_views_is_read_leniently() {
     let view = Some(ViewSnap {
         plugin: "alarm-list".into(),
         panel: "alarms".into(),
+        terminal: false,
     });
     let shown = panes_of(&snapshot);
     assert_eq!(shown.len(), 3);

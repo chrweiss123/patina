@@ -124,6 +124,10 @@ impl App {
                 Some((_, handle)) => self.close_pane(handle),
                 None => Task::none(),
             },
+            Msg::PaneSplit(id, delta) => {
+                self.plugin_pane_split(id, delta);
+                Task::none()
+            }
             Msg::Page(msg) => self.plugin_page_message(msg),
             Msg::Card {
                 plugin,

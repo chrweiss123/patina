@@ -586,3 +586,91 @@ fn a_package_from_a_repository_opens_the_review_and_installs_nothing() {
     let _ = app.plugin_page_message(Page::Downloaded(Err("no".into())));
     assert_eq!(page(&app).repo_note, Some(("no".to_owned(), true)));
 }
+
+const TERM_PANE: &str = r#"
+function init()
+  patina.docks.register{pane_types = {{kind = "t", title = "t", embeds_terminal = true}}, commands = {{id = "peek", title = "t"}}}
+end
+function pane(kind, id, size) return ui.column{ ui.text("alarms of " .. id) } end
+function on_command(id, args)
+  local ok, err = pcall(patina.panes.read_text, tonumber(args.pane), 5)
+  if not ok then error("refused") end
+end
+"#;
+
+#[test]
+fn a_pane_type_with_a_terminal_is_a_shell_pane_under_the_view() {
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let docks = "pane = [\"t\"]\ncommand = [\"peek\"]";
+    let bytes = package(
+        &manifest("term", &["dock.pane", "dock.command"], docks),
+        TERM_PANE,
+    );
+    install(&mut app, &data, &bytes, &["dock.pane", "dock.command"]).expect("installed");
+    start(&mut app, "term").expect("runs");
+    let before = app.all_panes().count();
+    let _ = app.open_plugin_pane("term", "t", false);
+    assert_eq!(app.all_panes().count(), before + 1);
+    let pane = app.focused();
+    let open = pane.plugin_view.as_deref().expect("a plugin pane");
+    assert!(open.terminal);
+    // A terminal like any other: broadcasts, rules and plugins with a right reach it.
+    assert!(!pane.is_content_only() && !pane.is_plugin_view());
+    let id = pane.id;
+    assert_eq!(app.plugin_pane_keys().len(), 1);
+    // The saved leaf keeps the view with its terminal flag and comes back as the same kind.
+    let snap = App::pane_snap(app.focused());
+    let view = snap.plugin_view.clone().expect("kept");
+    assert!(view.terminal && view.panel == "t");
+    let size = crate::grid_size_of(&app.focused().session);
+    let back = app.spawn_from_snap(size, snap, None).expect("a pane");
+    let open = back.plugin_view.as_deref().expect("the view is back");
+    assert_eq!(
+        (open.plugin.as_str(), open.kind.as_str(), open.terminal),
+        ("term", "t", true)
+    );
+    assert!(!back.is_content_only());
+    // The divider stays between 10 % and 90 %, and ignores what is not a number.
+    app.plugin_pane_split(id, 5.0);
+    assert_eq!(
+        app.any_pane(id)
+            .unwrap()
+            .plugin_view
+            .as_deref()
+            .unwrap()
+            .tree_share,
+        900
+    );
+    app.plugin_pane_split(id, -5.0);
+    assert_eq!(
+        app.any_pane(id)
+            .unwrap()
+            .plugin_view
+            .as_deref()
+            .unwrap()
+            .tree_share,
+        100
+    );
+    app.plugin_pane_split(id, f32::NAN);
+    assert_eq!(
+        app.any_pane(id)
+            .unwrap()
+            .plugin_view
+            .as_deref()
+            .unwrap()
+            .tree_share,
+        100
+    );
+    // The plugin holds no `pane.read`: its own pane's text is refused.
+    let err = call(
+        &app,
+        "term",
+        Call::Command {
+            id: "peek".into(),
+            args: vec![("pane".into(), id.to_string())],
+        },
+    )
+    .expect_err("refused");
+    assert!(matches!(err, CallError::Plugin(_)), "{err:?}");
+}

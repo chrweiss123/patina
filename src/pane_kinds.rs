@@ -31,7 +31,7 @@ impl Pane {
     /// Whether the pane shows no terminal: a plugin view or a pane of an unknown kind. Nothing
     /// types into it, no broadcast, rule or plugin reads it.
     pub(crate) fn is_content_only(&self) -> bool {
-        self.plugin_view.is_some() || self.foreign.is_some()
+        self.is_plugin_view() || self.foreign.is_some()
     }
 
     /// The leaf the pane is saved as.

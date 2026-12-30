@@ -2284,8 +2284,10 @@ impl App {
         if let Some(pane) = self.attach_next(size, &leaf) {
             return Some(pane);
         }
-        // A plugin pane comes back and reads its tree again (see `plugin_app/panes.rs`).
-        if let Some(view) = leaf.plugin_view.as_ref().filter(|view| view.is_valid()) {
+        // A plugin pane comes back and reads its tree again (see `plugin_app/panes.rs`); one with
+        // a terminal of its own comes back as the shell below (the view is put on it at the end).
+        let view = leaf.plugin_view.clone().filter(|view| view.is_valid());
+        if let Some(view) = view.as_ref().filter(|view| !view.terminal) {
             return self.plugin_view_restored(size, view, leaf.name.clone());
         }
         let mut pane = match leaf.valid_launch() {
@@ -2320,6 +2322,13 @@ impl App {
             }
         };
         pane.broadcast_excluded = leaf.excluded;
+        if let Some(view) = view.filter(|_| pane.launch.is_none()) {
+            pane.plugin_view = Some(Box::new(plugin_app::PaneOpen::new(
+                &view.plugin,
+                &view.panel,
+                true,
+            )));
+        }
         Some(pane)
     }
 
@@ -2424,6 +2433,7 @@ impl App {
                 .map(|open| session_state::ViewSnap {
                     plugin: open.plugin.clone(),
                     panel: open.kind.clone(),
+                    terminal: open.terminal,
                 }),
         }
     }
@@ -6489,7 +6499,7 @@ impl App {
             return self.with_drop_overlay(ctx, pane, content);
         }
         // A plugin view: no terminal, nothing of a terminal's around it.
-        if let Some(open) = pane.plugin_view.as_deref() {
+        if let Some(open) = pane.plugin_view.as_deref().filter(|open| !open.terminal) {
             let content = self.plugin_view_content(tab, ctx, pane, open, focused);
             return self.with_drop_overlay(ctx, pane, content);
         }
@@ -6711,6 +6721,8 @@ impl App {
         let canvas = self.with_agent_bar(canvas, pane, bar_width);
         // The items plugins put in the head and the foot of a pane.
         let canvas = self.with_plugin_pane_bars(canvas);
+        // A plugin pane with a terminal: the plugin's tree above it.
+        let canvas = self.with_plugin_tree(canvas, pane);
         // The rounded pane: its padding keeps text away from the corners and the
         // canvas out of the dividers' grab zones (see divider.rs). The border
         // and glow show the state: focused (verdigris), broadcasting (copper),

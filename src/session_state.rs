@@ -258,6 +258,9 @@ pub struct LaunchSnap {
 pub struct ViewSnap {
     pub plugin: String,
     pub panel: String,
+    /// The pane type has a terminal of its own (it comes back as a shell under the view).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub terminal: bool,
 }
 
 impl ViewSnap {

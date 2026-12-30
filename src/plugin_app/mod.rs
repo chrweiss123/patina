@@ -148,6 +148,8 @@ pub(crate) enum Msg {
     InputDue { key: TreeKey, seq: u64 },
     /// The close button of a plugin's pane.
     ClosePane(u64),
+    /// The divider between the tree and the terminal of a pane moved by this fraction.
+    PaneSplit(u64, f32),
     /// A button of a hover card: the command of the plugin; `text` is the marked text.
     Card {
         plugin: String,

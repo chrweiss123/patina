@@ -1,7 +1,7 @@
 # Pane types
 
 A pane type is a whole pane or tab that the plugin draws, in place of a terminal. With
-`embeds-terminal` it holds a terminal as well: the tree is drawn around or beside a live shell.
+`embeds-terminal` it holds a terminal as well: the tree is drawn above a live shell.
 Right: `dock.pane`. `[docks]` key: `pane`.
 
 ```toml
@@ -39,7 +39,13 @@ button) and is part of the saved layout.
   splitting and dragging.
 - `on-ui(view, event)` for what the user does in it, as in a [sidebar view](dock-sidebar.md).
 
-`embeds-terminal` is accepted, but this version of Patina does not show a terminal inside a
-plugin pane yet: the pane shows the plugin's view only. A plugin reads or types into the
-terminals of other panes through `pane.read`, `pane.selection` and `pane.send`, as for every
-pane.
+## A pane with a terminal
+
+With `embeds-terminal` the pane is a normal shell pane with the plugin's tree above it (mockup
+"plugin pane with terminal"). The user drags the divider between the two; Patina keeps both at
+least a few lines high. The terminal is any other terminal: it runs the user's shell (or an
+`ssh` the user types), takes the keys when it has the focus, is part of broadcasts and rules,
+and comes back as a shell after a restart. The plugin gets no input or output of it: it reads
+or types into it only through `pane.read`, `pane.selection` and `pane.send`, which the user
+grants as for every other pane. The same rights are how a plugin reads or types into the
+terminals of other panes.

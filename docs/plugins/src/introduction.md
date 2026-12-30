@@ -1,7 +1,7 @@
 # Patina plugins
 
 A plugin adds to Patina what only your team knows: your alarms, your hosts, your tickets, your
-commands. It can put views in the sidebars, whole panes and tabs, fields and buttons above and below a terminal, marks on terminal text, entries in menus
+commands. It can put views in the sidebars, whole panes and tabs (with a terminal below if it wants), fields and buttons above and below a terminal, marks on terminal text, entries in menus
 and the command palette, items in the top bar and the status bar, and a page in the settings.
 
 A plugin is one of two things:
