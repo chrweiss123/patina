@@ -70,7 +70,7 @@ impl App {
         let now = crate::clock::now_secs();
         let path =
             iocs_card::default_path(now, crate::clock::local_offset(now), iocs::Format::Plain);
-        let mut state = iocs_card::State::scanning(source, scan, path);
+        let state = iocs_card::State::scanning(source, scan, path);
         self.w.iocs = Some(state);
         Task::perform(
             updater::blocking(move || {

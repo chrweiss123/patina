@@ -98,7 +98,6 @@ mod iocs_app;
 mod iocs_card;
 mod jobs;
 mod kbd_guard;
-mod keyed_state;
 mod keyhelp;
 mod keymap;
 mod keyring;
@@ -240,6 +239,8 @@ mod sftp;
 mod shell;
 mod shell_modes;
 mod shellint;
+#[cfg(test)]
+mod shots;
 mod sidebar;
 mod snippet_card;
 mod snippet_scope;
@@ -906,8 +907,6 @@ struct Win {
     menu: Option<menu::State>,
     /// The plugins' entries of the open context menu (`menu::Message::Plugin` indexes them).
     menu_plugins: Vec<plugin_app::view::MenuEntry>,
-    /// The host name under the pointer and its pane, while a plugin may want it (API 4).
-    hover_host: Option<(PaneId, String)>,
     /// The menu of profiles at the "+" button while it is open.
     profile_menu: Option<profile_menu::State>,
     /// The broadcast menu at the broadcast button while it is open.

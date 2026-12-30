@@ -668,7 +668,7 @@ fn a_confluence_upload_needs_an_approved_site_and_a_yes_and_sends_storage_format
     );
     let basic = format!(
         "Basic {}",
-        crate::plugin::file::encode_base64(format!("ops@example.org:{SECRET}").as_bytes())
+        crate::base64::encode(format!("ops@example.org:{SECRET}").as_bytes())
     );
     assert_eq!(page.header("authorization"), Some(basic.as_str()));
     let body: serde_json::Value = serde_json::from_str(&page.body).unwrap();

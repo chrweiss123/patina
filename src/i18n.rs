@@ -82,7 +82,6 @@ mod de_panels;
 mod de_panes;
 mod de_password;
 mod de_picker;
-mod de_plugin_display;
 mod de_plugin_extend;
 mod de_plugin_files;
 mod de_plugin_net;
@@ -138,7 +137,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 127] = [
+const TABLES: [&[(&str, &str)]; 126] = [
     de_layout::ENTRIES,
     de_forms::ENTRIES,
     de_store::ENTRIES,
@@ -247,7 +246,6 @@ const TABLES: [&[(&str, &str)]; 127] = [
     de_link_share::ENTRIES,
     de_remote_shells::ENTRIES,
     de_library::ENTRIES,
-    de_plugin_display::ENTRIES,
     de_plugin_extend::ENTRIES,
     de_layout_view::ENTRIES,
     de_plugin_v5_display::ENTRIES,

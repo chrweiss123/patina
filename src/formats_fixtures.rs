@@ -22,7 +22,7 @@ const VERSIONS: [&str; 18] = [
 /// versions whose writer wrote it differently from the version before: the fixtures. A
 /// version between two fixtures wrote the bytes of the older one. Patina 0.2.0 to 0.3.0
 /// wrote no data files.
-const COVERAGE: [(&str, Option<Kind>, &str, &[&str]); 28] = [
+const COVERAGE: [(&str, Option<Kind>, &str, &[&str]); 21] = [
     (
         "config.toml",
         Some(Kind::Config),
@@ -72,18 +72,6 @@ const COVERAGE: [(&str, Option<Kind>, &str, &[&str]); 28] = [
         &["0.7.0", "0.8.0", "1.0.0"],
     ),
     (
-        "plugin-grants.toml",
-        Some(Kind::Grants),
-        "0.8.0",
-        &["0.8.0", "0.9.0", "0.12.0"],
-    ),
-    (
-        "plugin-keys.toml",
-        Some(Kind::PluginKeys),
-        "0.8.0",
-        &["0.8.0", "1.0.0"],
-    ),
-    (
         "broadcast-history.json",
         Some(Kind::BroadcastHistory),
         "0.9.0",
@@ -113,30 +101,6 @@ const COVERAGE: [(&str, Option<Kind>, &str, &[&str]); 28] = [
         Some(Kind::Tunnels),
         "0.12.0",
         &["0.12.0", "1.0.0"],
-    ),
-    (
-        "plugin-origin.toml",
-        Some(Kind::Origin),
-        "0.12.0",
-        &["0.12.0", "1.0.0"],
-    ),
-    (
-        "plugin-repos.toml",
-        Some(Kind::PluginRepos),
-        "0.12.0",
-        &["0.12.0", "1.0.0"],
-    ),
-    (
-        "plugin-settings-demo.toml",
-        Some(Kind::PluginSettings),
-        "0.12.0",
-        &["0.12.0", "1.0.0"],
-    ),
-    (
-        "repo-state.toml",
-        Some(Kind::RepoState),
-        "0.12.0",
-        &["0.12.0"],
     ),
     (
         "input-history.json",
@@ -192,11 +156,18 @@ fn every_version_since_0_2_0_is_covered() {
     }
     // Every versioned kind but the export archive (see transfer/bundle.rs) has old files here,
     // and so will the workspaces, VPN profiles and relays once a released version has written them (new
-    // in 2.0).
+    // in 2.0). The plugin files of 2.x are not read by 3.0: the plugin keys and repositories
+    // start new.
     for kind in Kind::ALL {
         if !matches!(
             kind,
-            Kind::Export | Kind::Workspaces | Kind::Vpn | Kind::Relays | Kind::HostInfo
+            Kind::Export
+                | Kind::Workspaces
+                | Kind::Vpn
+                | Kind::Relays
+                | Kind::HostInfo
+                | Kind::PluginKeys
+                | Kind::PluginRepos
         ) {
             assert!(
                 COVERAGE
@@ -459,90 +430,6 @@ fn old_policy_files_give_the_strictest_policy_and_colour_schemes_read_cleanly() 
 }
 
 #[test]
-fn old_plugin_files_read_cleanly_and_are_backed_up_once() {
-    use crate::plugin::{fixtures, install, manifest, repo, trust, Right};
-    let manifest =
-        manifest::parse(&fixtures::manifest("demo", &["palette", "status"], &[])).unwrap();
-    for (version, rights, enabled, installed) in [
-        (
-            "0.8.0",
-            &[Right::Palette, Right::Status][..],
-            true,
-            1_754_000_000,
-        ),
-        (
-            "0.9.0",
-            &[Right::Palette, Right::Status][..],
-            true,
-            1_760_000_000,
-        ),
-        ("0.12.0", &[Right::Status][..], false, 1_766_000_000),
-    ] {
-        let grants = install::parse_grants(&fixture(version, "plugin-grants.toml"), &manifest);
-        assert_eq!(grants.rights, rights.iter().copied().collect(), "{version}");
-        assert_eq!(grants.enabled, enabled, "{version}");
-        assert_eq!(grants.installed, installed, "{version}");
-        let again = install::serialize_grants(&grants);
-        assert_eq!(
-            install::parse_grants(&again, &manifest),
-            grants,
-            "{version}"
-        );
-    }
-    let keys = trust::parse(&fixture("0.8.0", "plugin-keys.toml"));
-    assert_eq!(keys.get("demo"), Some(fixtures::KEY_A));
-    assert_eq!(keys.get("feed"), Some(fixtures::KEY_B));
-    assert_eq!(trust::parse(&trust::serialize(&keys)), keys);
-    assert_eq!(
-        install::Origin::parse(&fixture("0.12.0", "plugin-origin.toml")),
-        install::Origin::Repo {
-            id: "team-tools".into()
-        }
-    );
-    let repos = repo::parse_repo_file(&fixture("0.12.0", "plugin-repos.toml"));
-    assert!(repos.check_daily);
-    assert!(!repos.official_enabled);
-    assert_eq!(repos.repos.len(), 2);
-    assert_eq!(
-        repo::parse_repo_file(&repo::serialize_repo_file(&repos)),
-        repos
-    );
-
-    // Every plugin file but the repository cache gets its migration backup once.
-    for (kind, version, name) in [
-        (Kind::Grants, "0.8.0", "plugin-grants.toml"),
-        (Kind::Grants, "0.12.0", "plugin-grants.toml"),
-        (Kind::PluginKeys, "0.8.0", "plugin-keys.toml"),
-        (Kind::Origin, "0.12.0", "plugin-origin.toml"),
-        (Kind::PluginRepos, "0.12.0", "plugin-repos.toml"),
-        (Kind::PluginSettings, "0.12.0", "plugin-settings-demo.toml"),
-        (Kind::RepoState, "0.12.0", "repo-state.toml"),
-    ] {
-        let old = fixture(version, name);
-        assert_eq!(toml_version(kind, &old), Some(0), "{version}/{name}");
-        let temp = TempDir::new();
-        let path = temp.0.join(name);
-        fs::write(&path, &old).unwrap();
-        backup_before_rewrite(&path, kind, 64 * 1024).unwrap();
-        backup_before_rewrite(&path, kind, 64 * 1024).unwrap();
-        let backup = migration_backup_path(&path, 0, 1);
-        if kind == Kind::RepoState {
-            assert!(!backup.exists(), "{version}/{name}");
-        } else {
-            assert_eq!(
-                fs::read_to_string(&backup).unwrap(),
-                old,
-                "{version}/{name}"
-            );
-        }
-        assert!(
-            !migration_backup_path(&path, 0, 2).exists(),
-            "{version}/{name}"
-        );
-    }
-}
-
-#[test]
 fn old_state_files_read_cleanly() {
     // The sessions of 2.x keep their tabs as a tree of splits: 3.0 keeps pages and reads
     // none of them (the start is one fresh tab).
@@ -635,9 +522,8 @@ fn old_logs_read_cleanly() {
 /// The newest old file of each kind whose 1.0 format is pinned, and its name in
 /// testdata/formats/1.0.0/ (what this version writes for it). `config.toml` is left out: new
 /// settings are added to it in minor versions (configuration.md lists every key, see
-/// `config::tests::configuration_md_documents_every_key`). Plugin settings are pinned from
-/// fixed values (see `plugin_settings_written`): reading them needs the plugin's manifest.
-const PINNED: [(Kind, &str, &str); 9] = [
+/// `config::tests::configuration_md_documents_every_key`).
+const PINNED: [(Kind, &str, &str); 6] = [
     (Kind::Hosts, "0.9.0", "hosts.toml"),
     (Kind::Snippets, "0.8.0", "snippets.toml"),
     (Kind::Layouts, "0.8.0", "layouts.toml"),
@@ -648,44 +534,14 @@ const PINNED: [(Kind, &str, &str); 9] = [
         "0.9.0",
         "broadcast-selections.json",
     ),
-    (Kind::PluginKeys, "0.8.0", "plugin-keys.toml"),
-    (Kind::PluginRepos, "0.12.0", "plugin-repos.toml"),
-    (Kind::Origin, "0.12.0", "plugin-origin.toml"),
 ];
-
-/// What this version writes for the values of the 0.12.0 fixture `plugin-settings-demo.toml`
-/// and a text that needs quoting: every kind of value a plugin setting has.
-fn plugin_settings_written() -> String {
-    use crate::plugin::settings::{self, Value};
-    let values = settings::Values(
-        [
-            (
-                "channels",
-                Value::List(vec!["alerts".into(), "deploys".into()]),
-            ),
-            ("greeting", Value::Text("say \"hi\" \\ there".into())),
-            ("interval", Value::Number(300)),
-            ("notify", Value::Switch(true)),
-            ("region", Value::Choice("eu-west".into())),
-            ("server", Value::Text("https://status.example.org".into())),
-        ]
-        .into_iter()
-        .map(|(key, value)| (key.to_owned(), value))
-        .collect(),
-    );
-    settings::serialize_values("demo", &values)
-}
 
 /// What this version writes for `old` (a file of `kind`).
 fn written(kind: Kind, old: &str) -> String {
-    use crate::plugin::{install, repo, trust};
     match kind {
         Kind::BroadcastSelections => {
             crate::broadcast_saved::serialize(&crate::broadcast_saved::parse(old).unwrap().0)
         }
-        Kind::PluginKeys => trust::serialize(&trust::parse(old)),
-        Kind::PluginRepos => repo::serialize_repo_file(&repo::parse_repo_file(old)),
-        Kind::Origin => install::Origin::parse(old).serialize(),
         _ => {
             let temp = TempDir::new();
             let path = temp.0.join(spec(kind).file);
@@ -709,11 +565,6 @@ fn the_files_this_version_writes_are_pinned() {
         assert_eq!(written(kind, &text), text, "{name}");
         pinned.push((kind, name, text));
     }
-    pinned.push((
-        Kind::PluginSettings,
-        "plugin-settings-demo.toml",
-        plugin_settings_written(),
-    ));
     for (kind, name, text) in pinned {
         assert_eq!(version_of(kind, &text), Some(1), "{name}");
         assert_eq!(needs_migration(kind, &text), None, "{name}");
@@ -736,7 +587,7 @@ fn the_files_this_version_writes_are_pinned() {
 
 /// `<group> <id>` for every id a stable file holds: shortcut actions and context menu entries
 /// (`[keys]`, `[menu] hidden`), colour schemes, the choices of the config file, meter items,
-/// redaction categories, plugin rights, tunnel kinds, export areas, tab colours and the kinds of
+/// redaction categories, tunnel kinds, export areas, tab colours and the kinds of
 /// rules.
 fn ids() -> Vec<String> {
     fn add(ids: &mut Vec<String>, group: &str, list: Vec<String>) {
@@ -821,11 +672,6 @@ fn ids() -> Vec<String> {
             &crate::evidence::redact::Category::ALL,
             crate::evidence::redact::Category::id,
         ),
-    );
-    add(
-        ids_,
-        "right",
-        names(&crate::plugin::Right::ALL, crate::plugin::Right::id),
     );
     add(
         ids_,

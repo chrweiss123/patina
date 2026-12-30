@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The HTTPS client of the plugin network right: makes the requests `plugin::net::plan` checked,
-//! on a plugin's behalf (`plugin::exchange`). Besides the updater, the only part of Patina that
+//! The HTTPS client of the plugin network right: makes the requests the plugin API checked
+//! (`plugin_app::api`), on a plugin's behalf. Besides the updater, the only part of Patina that
 //! talks to the network.
 //!
 //! HTTPS only, certificates checked against the system's trusted certificates (the CA bundle of
 //! the distribution; Mozilla's roots when there is none), no redirects followed (a 3xx goes back
-//! to the plugin), no cookies, short timeouts and a cap on the response. API 3 plugins get their
-//! own limit and timeouts (`net::Transfer`) and gzip: Patina asks for it and undoes it, and the
+//! to the plugin), no cookies, short timeouts and a cap on the response. Every request has its own
+//! limit and timeouts (`net::Transfer`) and gzip: Patina asks for it and undoes it, and the
 //! limit holds for the compressed transfer and for what it unpacks to (no zip bomb gets through).
 //! A proxy from the environment is used as for the updater. Tests talk only to `test_https.rs` with a CA
 //! made in the test and never use a proxy.
@@ -18,7 +18,7 @@ use ureq::config::ConfigBuilder;
 use ureq::tls::{Certificate, PemItem, RootCerts};
 use ureq::typestate::RequestScope;
 
-use crate::plugin::net::{self, FetchError, Fetched, Fetcher, Method, Plan, Transfer};
+use crate::plugin::net::{self, FetchError, Fetched, Fetcher, Method, Plan};
 use crate::updater::{tls_config, Timeouts};
 
 /// Where distributions keep the bundle of trusted CA certificates (PEM): Debian and Ubuntu,
@@ -42,7 +42,6 @@ const DEFAULT_TIMEOUTS: Timeouts = Timeouts {
 /// The client (one for all plugins; it keeps connections for a short while).
 pub struct Net {
     agent: ureq::Agent,
-    total: Duration,
 }
 
 impl Net {
@@ -85,10 +84,7 @@ impl Net {
             .user_agent(format!("patina/{} plugin", env!("CARGO_PKG_VERSION")))
             .build()
             .new_agent();
-        Net {
-            agent,
-            total: timeouts.total,
-        }
+        Net { agent }
     }
 }
 
@@ -159,9 +155,7 @@ impl Fetcher for Net {
     ) -> Result<Fetched, FetchError> {
         let url = plan.url();
         let transfer = plan.transfer;
-        // API 1 and 2 keep the client's own timeouts; API 3 brings its own.
-        let v3 = transfer != Transfer::V2;
-        let total = Some(limit.min(if v3 { transfer.total } else { self.total }));
+        let total = Some(limit.min(transfer.total));
         let gzip = transfer.gzip.then_some(("accept-encoding", "gzip"));
         let headers = plan
             .headers
@@ -169,7 +163,7 @@ impl Fetcher for Net {
             .map(|(name, value)| (name.as_str(), value.as_str()))
             .chain(gzip)
             .chain(auth.iter().map(|(name, value)| (*name, *value)));
-        let connect = v3.then_some(transfer.connect);
+        let connect = transfer.connect;
         let result = match plan.method {
             Method::Get | Method::Delete => {
                 let mut request = if plan.method == Method::Delete {
@@ -229,22 +223,19 @@ impl Fetcher for Net {
     }
 }
 
-/// The timeouts of one request: `total` for all of it; with `connect` (API 3) also that for the
-/// connection, and waiting for the answer and each read may take as long as the whole request.
+/// The timeouts of one request: `total` for all of it and `connect` for the name lookup and the
+/// connection; waiting for the answer and each read may take as long as the whole request.
 fn timed<B>(
     config: ConfigBuilder<RequestScope<B>>,
     total: Option<Duration>,
-    connect: Option<Duration>,
+    connect: Duration,
 ) -> ConfigBuilder<RequestScope<B>> {
-    let config = config.timeout_global(total);
-    match connect {
-        Some(connect) => config
-            .timeout_resolve(Some(connect))
-            .timeout_connect(Some(connect))
-            .timeout_recv_response(total)
-            .timeout_per_read(total),
-        None => config,
-    }
+    config
+        .timeout_global(total)
+        .timeout_resolve(Some(connect))
+        .timeout_connect(Some(connect))
+        .timeout_recv_response(total)
+        .timeout_per_read(total)
 }
 
 /// A body of `encoding` unpacked: gzip, every member (at most `max` bytes in all), or as it came
@@ -272,17 +263,9 @@ fn decoded(encoding: &[u8], body: Vec<u8>, max: usize) -> Result<Vec<u8>, FetchE
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicBool;
-    use std::sync::{Arc, Mutex};
-
     use super::*;
-    use crate::i18n::Lang;
-    use crate::plugin::api::{self, Call, FetchFor};
-    use crate::plugin::exchange::{self, Job};
-    use crate::plugin::limits::RateLimit;
-    use crate::plugin::net::{parse_host_entry, HostEntry, RawRequest};
-    use crate::plugin::{CallError, Caller};
-    use crate::test_https::{Leaf, Server};
+    use crate::plugin::net::{parse_host_entry, HostEntry, Transfer};
+    use crate::test_https::{Leaf, Server, SMALL_BODY};
 
     const SHORT: Timeouts = Timeouts {
         connect: Duration::from_secs(3),
@@ -297,28 +280,63 @@ mod tests {
         total: Duration::from_secs(20),
     };
 
+    /// A small answer, no gzip, the roomy timeouts.
+    const SMALL: Transfer = Transfer {
+        max_body: SMALL_BODY,
+        gzip: false,
+        connect: ROOMY.connect,
+        total: ROOMY.total,
+    };
+
+    /// The limit and gzip of a plugin request, with `connect` and `total` seconds.
+    fn wide(max_body: usize, connect: u64, total: u64) -> Transfer {
+        Transfer {
+            max_body,
+            gzip: true,
+            connect: Duration::from_secs(connect),
+            total: Duration::from_secs(total),
+        }
+    }
+
     fn host(server: &Server) -> HostEntry {
         parse_host_entry(&format!("localhost:{}", server.port())).unwrap()
     }
 
-    fn plan_for(server: &Server, path: &str) -> Plan {
-        let approved = [host(server)];
-        let request = RawRequest {
+    fn plan_at(host: HostEntry, path: &str, transfer: Transfer) -> Plan {
+        Plan {
             id: "a".into(),
-            url: format!("https://localhost:{}{path}", server.port()),
-            headers: vec![("Accept".into(), "application/json".into())],
-            ..RawRequest::default()
-        };
-        net::plan(&approved, &request, &[]).unwrap()
+            method: Method::Get,
+            host,
+            path: path.into(),
+            headers: vec![("accept".into(), "application/json".into())],
+            body: None,
+            transfer,
+        }
+    }
+
+    fn plan_for(server: &Server, path: &str) -> Plan {
+        plan_at(host(server), path, SMALL)
     }
 
     fn fetch(server: &Server, path: &str) -> Result<Fetched, FetchError> {
         Net::for_tests(server.ca(), ROOMY).fetch(&plan_for(server, path), &[], ROOMY.total)
     }
 
-    /// `fetch` with the client's short timeouts (for `/slow`).
+    /// `path` with the short timeouts of the client and of the request (for `/slow`).
     fn fetch_short(server: &Server, path: &str) -> Result<Fetched, FetchError> {
-        Net::for_tests(server.ca(), SHORT).fetch(&plan_for(server, path), &[], SHORT.total)
+        let transfer = Transfer {
+            connect: SHORT.connect,
+            total: SHORT.total,
+            ..SMALL
+        };
+        let plan = plan_at(host(server), path, transfer);
+        Net::for_tests(server.ca(), SHORT).fetch(&plan, &[], SHORT.total)
+    }
+
+    /// `path` with the transfer `transfer`.
+    fn fetch_with(server: &Server, path: &str, transfer: Transfer) -> Result<Fetched, FetchError> {
+        let plan = plan_at(host(server), path, transfer);
+        Net::for_tests(server.ca(), SHORT).fetch(&plan, &[], transfer.total)
     }
 
     #[test]
@@ -411,13 +429,11 @@ mod tests {
         let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = closed.local_addr().unwrap().port();
         drop(closed);
-        let approved = [parse_host_entry(&format!("localhost:{port}")).unwrap()];
-        let request = RawRequest {
-            id: "a".into(),
-            url: format!("https://localhost:{port}/"),
-            ..RawRequest::default()
-        };
-        let plan = net::plan(&approved, &request, &[]).unwrap();
+        let plan = plan_at(
+            parse_host_entry(&format!("localhost:{port}")).unwrap(),
+            "/",
+            SMALL,
+        );
         let net = Net::for_tests(server.ca(), ROOMY);
         assert_eq!(
             net.fetch(&plan, &[], ROOMY.total),
@@ -425,154 +441,22 @@ mod tests {
         );
     }
 
-    /// A plugin that asks for `/binary` and `/ok` (with `token`: `/echo-auth` with its token),
-    /// then reports what it got.
-    struct Plugin {
-        url: String,
-        token: bool,
-        requests: Mutex<Vec<serde_json::Value>>,
-    }
-
-    impl Caller for Plugin {
-        fn call(
-            &self,
-            _plugin: &str,
-            input: Vec<u8>,
-            _timeout: Duration,
-        ) -> Result<Vec<u8>, CallError> {
-            let request: serde_json::Value = serde_json::from_slice(&input).unwrap();
-            let first = request["call"] == "refresh";
-            self.requests.lock().unwrap().push(request);
-            let answer = if first && self.token {
-                serde_json::json!({"fetch": [
-                    {"id": "auth", "url": format!("{}/echo-auth", self.url), "secret": true}
-                ]})
-            } else if first {
-                serde_json::json!({"fetch": [
-                    {"id": "binary", "url": format!("{}/binary", self.url)},
-                    {"id": "ok", "url": format!("{}/ok", self.url)}
-                ]})
-            } else {
-                serde_json::json!({"actions": [{"status": {"text": "done"}}]})
-            };
-            Ok(answer.to_string().into_bytes())
-        }
-    }
-
-    fn job(server: &Server) -> Job {
-        Job {
-            plugin: "alarm-feed".into(),
-            api: 2,
-            lang: Lang::En,
-            origin: FetchFor::Refresh,
-            command: None,
-            request: api::request_json(&Call::Refresh, 2, Lang::En),
-            timeout: Duration::from_secs(5),
-            hosts: vec![host(server)],
-            budget: net::EXCHANGE_BUDGET,
-            cancel: Arc::new(AtomicBool::new(false)),
-            limiter: Arc::new(Mutex::new(RateLimit::network())),
-            secrets: Vec::new(),
-            settings: None,
-            transfer: net::Transfer::V2,
-        }
-    }
-
     #[test]
-    fn an_exchange_reaches_the_local_server_and_back() {
-        let server = Server::start(Leaf::Trusted);
-        let plugin = Plugin {
-            url: format!("https://localhost:{}", server.port()),
-            token: false,
-            requests: Mutex::new(Vec::new()),
-        };
-        let net = Net::for_tests(server.ca(), ROOMY);
-        let answer = exchange::run(job(&server), &plugin, Some(&net), None).unwrap();
-        assert!(String::from_utf8(answer).unwrap().contains("done"));
-        let requests = plugin.requests.lock().unwrap();
-        assert_eq!(
-            requests[1]["responses"],
-            serde_json::json!([
-                {"id": "binary", "error": "not-text"},
-                {"id": "ok", "status": 200, "type": "application/json", "body": "{\"ok\":true}"}
-            ])
-        );
-        assert_eq!(server.seen().len(), 2);
-    }
-
-    #[test]
-    fn the_token_reaches_the_server_and_never_the_plugin() {
-        use crate::plugin::exchange::Secret;
-        use crate::plugin::secret::{MemoryStore, SecretStore, Token};
-        let server = Server::start(Leaf::Trusted);
-        let plugin = Plugin {
-            url: format!("https://localhost:{}", server.port()),
-            token: true,
-            requests: Mutex::new(Vec::new()),
-        };
-        let store = MemoryStore::default();
-        store
-            .set(
-                "alarm-feed",
-                "unsigned",
-                "x",
-                &Token::new("tok3n-XYZ").unwrap(),
-            )
-            .unwrap();
-        let mut job = job(&server);
-        job.secrets = vec![(
-            crate::plugin::net::SecretRef::Main,
-            Secret {
-                header: "Authorization".into(),
-                prefix: "Bearer ".into(),
-                hosts: vec![host(&server)],
-                key: "unsigned".into(),
-                slot: "alarm-feed".into(),
-            },
-        )];
-        let net = Net::for_tests(server.ca(), ROOMY);
-        let ran = exchange::execute(job, &plugin, Some(&net), Some(&store), None);
-        assert!(ran.result.is_ok() && ran.notes.is_empty());
-        let seen = server.seen();
-        let auth = seen[0]
-            .headers
-            .iter()
-            .find(|(name, _)| name == "authorization")
-            .map(|(_, value)| value.as_str());
-        assert_eq!(auth, Some("Bearer tok3n-XYZ"));
-        let requests = plugin.requests.lock().unwrap();
-        assert_eq!(
-            requests[1]["responses"][0]["body"],
-            format!("Bearer {}", net::SCRUBBED)
-        );
-        assert!(!serde_json::to_string(&*requests).unwrap().contains("tok3n"));
-    }
-
-    /// `path` with the transfer of API 3 (`transfer`) in place of API 2's.
-    fn fetch_v3(server: &Server, path: &str, transfer: Transfer) -> Result<Fetched, FetchError> {
-        let mut plan = plan_for(server, path);
-        plan.transfer = transfer;
-        Net::for_tests(server.ca(), SHORT).fetch(&plan, &[], transfer.total)
-    }
-
-    #[test]
-    fn api_3_reads_16_mib_unpacks_gzip_and_stops_bombs() {
-        let _large = crate::plugin::fixtures::LARGE_MEMORY
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+    fn a_request_reads_16_mib_unpacks_gzip_and_stops_bombs() {
         use crate::test_https::HUGE;
+        const LIMIT: usize = patina_plugin_host::limits::MAX_RESPONSE_BODY;
         let server = Server::start(Leaf::Trusted);
-        let v3 = Transfer::v3(net::DEFAULT_RESPONSE_MIB, None, None);
-        let huge = fetch_v3(&server, "/huge", v3).unwrap();
+        let wide16 = wide(LIMIT, 10, 60);
+        let huge = fetch_with(&server, "/huge", wide16).unwrap();
         assert_eq!(huge.body.len(), HUGE);
         assert_eq!(
-            fetch_v3(&server, "/huge-plus", v3),
+            fetch_with(&server, "/huge-plus", wide16),
             Err(FetchError::TooLarge)
         );
-        // The manifest's 17 MiB or more: one byte more fits.
-        let more = Transfer::v3(17, None, None);
+        // A limit of 17 MiB: one byte more fits.
+        let more = wide(17 << 20, 10, 60);
         assert_eq!(
-            fetch_v3(&server, "/huge-plus", more).unwrap().body.len(),
+            fetch_with(&server, "/huge-plus", more).unwrap().body.len(),
             HUGE + 1
         );
         let seen = server.seen();
@@ -580,23 +464,23 @@ mod tests {
             .headers
             .iter()
             .any(|header| *header == ("accept-encoding".to_owned(), "gzip".to_owned()))));
-        let unpacked = fetch_v3(&server, "/gzip", v3).unwrap();
+        let unpacked = fetch_with(&server, "/gzip", wide16).unwrap();
         assert_eq!(unpacked.body, br#"{"ok":"unpacked"}"#);
         // A few KiB that unpack to more than the limit: stopped there.
         assert_eq!(
-            fetch_v3(&server, "/gzip-bomb", v3),
+            fetch_with(&server, "/gzip-bomb", wide16),
             Err(FetchError::TooLarge)
         );
-        let small = Transfer {
-            max_body: 1 << 10,
-            ..v3
-        };
+        let small = wide(1 << 10, 10, 60);
         assert_eq!(
-            fetch_v3(&server, "/gzip-bomb", small),
+            fetch_with(&server, "/gzip-bomb", small),
             Err(FetchError::TooLarge)
         );
-        assert_eq!(fetch_v3(&server, "/brotli", v3), Err(FetchError::Failed));
-        // API 2 as before: no gzip asked for or undone, 64 KiB at most.
+        assert_eq!(
+            fetch_with(&server, "/brotli", wide16),
+            Err(FetchError::Failed)
+        );
+        // Without gzip asked for, nothing is undone and the small limit holds.
         let before = server.seen().len();
         let raw = fetch(&server, "/gzip").unwrap();
         assert!(raw.body.starts_with(&[0x1f, 0x8b]), "left as it came");
@@ -627,74 +511,21 @@ mod tests {
     }
 
     #[test]
-    fn api_3_requests_take_their_own_timeouts() {
+    fn a_request_takes_its_own_timeouts() {
         let server = Server::start(Leaf::Trusted);
         // `/slow` answers after 1.5 s: later than a 1 s request may take, and later than the
         // test client's own read timeout (0.7 s), which a 3 s request replaces.
-        let short = Transfer::v3(16, Some(1), Some(1));
-        assert_eq!(fetch_v3(&server, "/slow", short), Err(FetchError::Timeout));
-        let long = Transfer::v3(16, Some(1), Some(3));
-        assert_eq!(fetch_v3(&server, "/slow", long).unwrap().body, b"late");
-        // API 2 keeps the client's timeouts.
-        assert_eq!(fetch_short(&server, "/slow"), Err(FetchError::Timeout));
-    }
-
-    /// Asks for `/huge` and keeps the `fetched` request it gets.
-    struct Huge {
-        url: String,
-        fetched: Mutex<Option<Vec<u8>>>,
-    }
-
-    impl Caller for Huge {
-        fn call(
-            &self,
-            _plugin: &str,
-            input: Vec<u8>,
-            _timeout: Duration,
-        ) -> Result<Vec<u8>, CallError> {
-            let request: serde_json::Value = serde_json::from_slice(&input).unwrap();
-            if request["call"] == "fetched" {
-                *self.fetched.lock().unwrap() = Some(input);
-                return Ok(br#"{"actions":[]}"#.to_vec());
-            }
-            let answer = serde_json::json!({"fetch": [
-                {"id": "all", "url": format!("{}/huge", self.url), "timeout": 120}
-            ]});
-            Ok(answer.to_string().into_bytes())
-        }
-    }
-
-    #[test]
-    fn a_16_mib_answer_reaches_an_api_3_plugin() {
-        let _large = crate::plugin::fixtures::LARGE_MEMORY
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        use crate::plugin_rt::Runtime;
-        use crate::test_https::HUGE;
-        let server = Server::start(Leaf::Trusted);
-        let plugin = Huge {
-            url: format!("https://localhost:{}", server.port()),
-            fetched: Mutex::new(None),
-        };
-        let mut job = job(&server);
-        job.api = 3;
-        job.request = api::request_json(&Call::Refresh, 3, Lang::En);
-        job.transfer = Transfer::v3(net::DEFAULT_RESPONSE_MIB, None, None);
-        job.budget = net::exchange_budget(3);
-        let net = Net::for_tests(server.ca(), ROOMY);
-        exchange::run(job, &plugin, Some(&net), None).unwrap();
-        let fetched = plugin.fetched.lock().unwrap().take().unwrap();
-        let json: serde_json::Value = serde_json::from_slice(&fetched).unwrap();
-        let body = json["responses"][0]["body"].as_str().unwrap();
-        assert_eq!(body.len(), HUGE, "{}", json["responses"][0]);
-        // The same request into the sandbox: a module that reads it whole and parses it.
-        let runtime = Runtime::start().unwrap();
-        let module = crate::plugin::fixtures::growing_wasm(4);
-        runtime.load("p", module, Duration::from_secs(60)).unwrap();
         assert_eq!(
-            runtime.call("p", fetched, Duration::from_secs(60)).unwrap(),
-            b"}"
+            fetch_with(&server, "/slow", wide(SMALL_BODY, 1, 1)),
+            Err(FetchError::Timeout)
         );
+        assert_eq!(
+            fetch_with(&server, "/slow", wide(SMALL_BODY, 1, 3))
+                .unwrap()
+                .body,
+            b"late"
+        );
+        assert_eq!(fetch_short(&server, "/slow"), Err(FetchError::Timeout));
     }
 
     #[test]

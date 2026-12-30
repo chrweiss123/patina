@@ -2,8 +2,8 @@
 //! The upgrades from 1.0 and 2.1: testdata/upgrade/1.0.1/ and testdata/upgrade/2.1.0/ hold a
 //! config folder and a data folder as Patina 1.0.1 and 2.1.0 wrote them (their writers produced
 //! every file; see testdata/upgrade/README.md). This version reads all of it without a notice,
-//! changes nothing on reading, keeps every value when it saves, needs no migration, and the
-//! plugins, their data and the keyring entries work as before.
+//! changes nothing on reading, keeps every value when it saves and needs no migration. The
+//! plugins of 2.x are not read by 3.0 (plugin API 7 starts new).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -86,9 +86,7 @@ fn the_lists_of_1_0_1_load_cleanly_and_are_written_back_unchanged() {
 }
 
 /// The lists 1.0 already had, in the folder of `version`: no notice, saved again byte for byte.
-fn lists_load_cleanly_and_are_written_back_unchanged(
-    version: &str,
-) -> crate::plugin::repo::RepoFile {
+fn lists_load_cleanly_and_are_written_back_unchanged(version: &str) {
     let temp = TempDir::new();
     let (config_dir, _) = copied(&temp, version);
     for kind in [
@@ -142,107 +140,6 @@ fn lists_load_cleanly_and_are_written_back_unchanged(
     assert!(notices.is_empty(), "{notices:?}");
     assert_eq!(store.list.len(), 3);
     assert_eq!(crate::broadcast_saved::serialize(&store.list), old);
-
-    let old = fs::read_to_string(config_dir.join("plugin-repos.toml")).unwrap();
-    let repos = crate::plugin::repo::parse_repo_file(&old);
-    assert_eq!(repos.repos.len(), 2);
-    assert_eq!(crate::plugin::repo::serialize_repo_file(&repos), old);
-    repos
-}
-
-/// The plugins of 1.0.1: `alarm-feed` (API 2, unsigned, with network, a token, a secret settings
-/// field and settings values) and `demo` (API 1, signed).
-#[test]
-fn the_plugins_of_1_0_1_are_listed_granted_and_loaded_as_before() {
-    use crate::plugin::{install, settings, Right};
-    let temp = TempDir::new();
-    let (config_dir, data) = copied(&temp, "1.0.1");
-    let (installed, problems) = install::list(&data);
-    assert!(problems.is_empty(), "{problems:?}");
-    let names: Vec<&str> = installed.iter().map(|plugin| plugin.name()).collect();
-    assert_eq!(names, ["alarm-feed", "demo"]);
-
-    let feed = &installed[0];
-    assert_eq!(feed.manifest.api, 2);
-    assert!(feed.grants.enabled);
-    assert_eq!(
-        feed.grants.rights,
-        [Right::Network, Right::ChannelPublish]
-            .into_iter()
-            .collect()
-    );
-    assert_eq!(
-        feed.grants.hosts,
-        ["alarms.example.com".to_owned()].into_iter().collect()
-    );
-    assert_eq!(feed.grants.installed, 1_766_500_000);
-    assert_eq!(feed.key, None);
-    let demo = &installed[1];
-    assert_eq!(demo.manifest.api, 1);
-    assert!(demo.grants.enabled && demo.grants.rights.is_empty());
-    assert!(demo.key.is_some());
-    // The choices are written back as they were.
-    for plugin in &installed {
-        let path = plugin.dir.join("grants.toml");
-        let old = fs::read_to_string(&path).unwrap();
-        assert_eq!(needs_migration(Kind::Grants, &old), None);
-        install::save_grants(plugin).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), old, "{}", plugin.name());
-    }
-
-    // The settings values: read without a problem, written back unchanged.
-    let path = settings::values_path(config_dir.parent().unwrap(), "alarm-feed");
-    let old = fs::read_to_string(&path).unwrap();
-    let loaded = settings::load(&path, &feed.manifest.settings);
-    assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
-    assert_eq!(
-        loaded.values.0.get("severity"),
-        Some(&settings::Value::Choice("major".into()))
-    );
-    assert_eq!(
-        settings::serialize_values("alarm-feed", &loaded.values),
-        old
-    );
-
-    // Both modules pass the checks before loading (the signed one with the remembered key), and
-    // the API 2 module runs in this version's runtime.
-    let keys = install::read_keys(&data).unwrap();
-    let wasm = install::load_wasm(feed, &keys).unwrap();
-    install::load_wasm(demo, &keys).unwrap();
-    let runtime = crate::plugin_rt::Runtime::start().unwrap();
-    let timeout = std::time::Duration::from_secs(30);
-    runtime
-        .load_with("alarm-feed", wasm, timeout, feed.manifest.api, None)
-        .unwrap();
-    let answer =
-        crate::plugin::Caller::call(&runtime, "alarm-feed", b"{}".to_vec(), timeout).unwrap();
-    assert_eq!(answer, b"{}");
-}
-
-/// The keyring items of 1.0.1 (the token of a plugin and of its secret settings field) are found
-/// under the same names: no keyring migration.
-#[test]
-fn the_keyring_items_of_1_0_1_are_found_under_the_same_names() {
-    use crate::plugin::secret::{self, MemoryStore, SecretStore, Token};
-    let temp = TempDir::new();
-    let (_, data) = copied(&temp, "1.0.1");
-    let (installed, _) = crate::plugin::install::list(&data);
-    let feed = &installed[0];
-    // Where 1.0.1 put them: slot `<plugin>` and `<plugin>/<field>`, key `unsigned`.
-    let store = MemoryStore::default();
-    for (slot, token) in [("alarm-feed", "t-main"), ("alarm-feed/api-key", "t-field")] {
-        store
-            .set(slot, "unsigned", "label", &Token::new(token).unwrap())
-            .unwrap();
-    }
-    let key = secret::key_attr(feed.key.as_deref());
-    let found: Vec<String> = feed
-        .manifest
-        .token_slots()
-        .iter()
-        .map(|slot| store.get(slot, &key).unwrap().unwrap().expose().to_owned())
-        .collect();
-    assert_eq!(found, ["t-main", "t-field"]);
 }
 
 /// The notices of the check without the one about the layouts file: the panes of 2.x layouts
@@ -306,13 +203,7 @@ fn the_settings_of_2_1_load_cleanly_and_keep_every_value() {
 /// The lists of 2.1 and the files 2.0 and 2.1 added: no notice, saved again byte for byte.
 #[test]
 fn the_lists_of_2_1_load_cleanly_and_are_written_back_unchanged() {
-    let repos = lists_load_cleanly_and_are_written_back_unchanged("2.1.0");
-    // The trusted repository and signing key of 2.1.
-    let team = &repos.repos[0];
-    assert!(repos.trusted.has_repo(team.url.as_str(), &team.key));
-    assert!(repos
-        .trusted
-        .has_key(&crate::plugin::test_sign::TestKey::new(7).key_line()));
+    lists_load_cleanly_and_are_written_back_unchanged("2.1.0");
 
     let temp = TempDir::new();
     let (config_dir, _) = copied(&temp, "2.1.0");
@@ -368,127 +259,6 @@ fn the_lists_of_2_1_load_cleanly_and_are_written_back_unchanged() {
     // The connection types of 2.0 in hosts.toml.
     let hosts = crate::hosts::lists::load_file(&config_dir.join("hosts.toml")).unwrap();
     assert_eq!(hosts.connections.len(), 4);
-}
-
-/// The plugins of 2.1, all API 3: `alarm-feed` signed from the trusted repository "team-tools"
-/// (network, a channel, notifications), `alarm-hint` reading its channel, `alarm-list` with a
-/// panel, settings and stored data, `github` switched off. Their grants, origins, keys, settings
-/// and stored data are read without a problem and written back unchanged, and they load.
-#[test]
-fn the_plugins_of_2_1_are_listed_granted_and_loaded_as_before() {
-    use crate::plugin::install::{self, Origin};
-    use crate::plugin::{settings, store, Right};
-    let temp = TempDir::new();
-    let (config_dir, data) = copied(&temp, "2.1.0");
-    let before = files(&data);
-    let (installed, problems) = install::list(&data);
-    assert!(problems.is_empty(), "{problems:?}");
-    let names: Vec<&str> = installed.iter().map(|plugin| plugin.name()).collect();
-    assert_eq!(names, ["alarm-feed", "alarm-hint", "alarm-list", "github"]);
-    assert!(installed.iter().all(|plugin| plugin.manifest.api == 3));
-    let rights = |plugin: &install::Installed| -> Vec<Right> {
-        plugin.grants.rights.iter().copied().collect()
-    };
-    let [feed, hint, list, github] = &installed[..] else {
-        unreachable!()
-    };
-    assert_eq!(
-        rights(feed),
-        [Right::Network, Right::ChannelPublish, Right::Notify]
-    );
-    assert_eq!(
-        feed.grants.hosts,
-        ["alarms.example.com".to_owned()].into_iter().collect()
-    );
-    assert_eq!(
-        feed.origin,
-        Origin::Repo {
-            id: "team-tools".into()
-        }
-    );
-    assert!(feed.key.is_some() && feed.grants.enabled);
-    assert_eq!(
-        rights(hint),
-        [Right::Status, Right::Hosts, Right::ChannelRead]
-    );
-    assert_eq!(
-        hint.grants.reads,
-        ["alarm-feed.alarms".to_owned()].into_iter().collect()
-    );
-    assert_eq!(
-        rights(list),
-        [Right::Palette, Right::Status, Right::Network, Right::Panel]
-    );
-    assert_eq!(
-        rights(github),
-        [Right::Palette, Right::Status, Right::PaneGit]
-    );
-    assert!(!github.grants.enabled);
-    assert!([hint, list, github]
-        .iter()
-        .all(|plugin| plugin.key.is_none() && plugin.origin == Origin::File));
-
-    // The settings values: read without a problem, written back unchanged.
-    for plugin in [feed, hint, list] {
-        let path = settings::values_path(config_dir.parent().unwrap(), plugin.name());
-        let old = fs::read_to_string(&path).unwrap();
-        assert_eq!(needs_migration(Kind::PluginSettings, &old), None);
-        let loaded = settings::load(&path, &plugin.manifest.settings);
-        assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
-        assert_eq!(
-            settings::serialize_values(plugin.name(), &loaded.values),
-            old
-        );
-    }
-    let path = settings::values_path(config_dir.parent().unwrap(), "alarm-list");
-    assert_eq!(
-        settings::load(&path, &list.manifest.settings)
-            .values
-            .0
-            .get("user"),
-        Some(&settings::Value::Text("ops".into()))
-    );
-
-    // The stored data, read as a running plugin reads it; nothing is set aside or rewritten.
-    let kv = store::open(&data, "alarm-list", store::MAX_TOTAL);
-    assert_eq!(
-        kv.get(b"shared/filters").unwrap().as_deref(),
-        Some("disk, -nfs")
-    );
-    assert_eq!(
-        kv.keys(b"").unwrap(),
-        ["filters", "list/cache", "seen", "shared/filters"]
-    );
-    drop(kv);
-    assert_eq!(store::check(&data, "alarm-list"), None);
-    assert_eq!(files(&data), before);
-
-    // The choices and origins are written back as they were.
-    for plugin in &installed {
-        let path = plugin.dir.join("grants.toml");
-        let old = fs::read_to_string(&path).unwrap();
-        assert_eq!(needs_migration(Kind::Grants, &old), None);
-        install::save_grants(plugin).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), old, "{}", plugin.name());
-        let origin = fs::read_to_string(plugin.dir.join("origin.toml")).unwrap();
-        assert_eq!(plugin.origin.serialize(), origin, "{}", plugin.name());
-    }
-    assert_eq!(files(&data), before);
-
-    // Every module passes the checks before loading (the signed one with the remembered key),
-    // and runs in this version's runtime.
-    let keys = install::read_keys(&data).unwrap();
-    let runtime = crate::plugin_rt::Runtime::start().unwrap();
-    let timeout = std::time::Duration::from_secs(30);
-    for plugin in &installed {
-        let wasm = install::load_wasm(plugin, &keys).unwrap();
-        runtime
-            .load_with(plugin.name(), wasm, timeout, plugin.manifest.api, None)
-            .unwrap();
-    }
-    let answer =
-        crate::plugin::Caller::call(&runtime, "alarm-list", b"{}".to_vec(), timeout).unwrap();
-    assert_eq!(answer, b"{}");
 }
 
 /// The team library of 2.1 (what was synced, with a snippet and a plugin store entry): read

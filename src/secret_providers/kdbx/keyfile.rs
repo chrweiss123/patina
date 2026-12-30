@@ -277,7 +277,7 @@ mod tests {
         // 1.0 XML (base64).
         let file = format!(
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<KeyFile><Meta><Version>1.00</Version></Meta><Key><Data>{}</Data></Key></KeyFile>",
-            crate::plugin::file::encode_base64(&KEY)
+            crate::base64::encode(&KEY)
         );
         assert_eq!(*key_of(file.as_bytes()).unwrap(), KEY);
         // 32 raw bytes, 64 hex digits.

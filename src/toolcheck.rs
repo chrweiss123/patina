@@ -132,12 +132,6 @@ pub const TOOLS: &[Tool] = &[
         Need::Optional,
         ["less", "less", "less"],
     ),
-    packaged(
-        "minisign",
-        "Signing plugins (patina --plugin-tool)",
-        Need::Optional,
-        ["minisign", "minisign", "minisign"],
-    ),
     agent("claude"),
     agent("codex"),
     agent("aider"),
@@ -431,7 +425,6 @@ mod tests {
             ("gdbus", include_str!("portal.rs")),
             ("gsettings", include_str!("colors.rs")),
             ("less", include_str!("scrollback_io.rs")),
-            ("minisign", include_str!("plugin_tool.rs")),
         ] {
             assert!(module.contains(&format!("\"{program}\"")), "{program}");
             assert!(

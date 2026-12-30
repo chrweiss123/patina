@@ -23,7 +23,7 @@ use patina_plugin_host::wit::patina::plugin::types::{
 use patina_plugin_host::Permit;
 
 use crate::plugin::manifest::{Manifest, SettingKind, SettingValue};
-use crate::plugin::net::{self, FetchError, Fetcher, HostEntry, Method, Plan, SecretRef, Transfer};
+use crate::plugin::net::{self, FetchError, Fetcher, HostEntry, Method, Plan, Transfer};
 use crate::plugin::secret::{self, SecretStore, TokenState};
 use crate::plugin::store::{Store, StoreError};
 use crate::plugin::values::Values;
@@ -289,7 +289,6 @@ fn fetch_error(e: FetchError) -> Error {
     let code = match e {
         FetchError::Refused => ErrorCode::Denied,
         FetchError::TooLarge => ErrorCode::TooLarge,
-        FetchError::SecretMissing => ErrorCode::NotFound,
         _ => ErrorCode::Unavailable,
     };
     error(code, format!("the request failed: {}", e.id()))
@@ -391,7 +390,6 @@ impl PluginApi {
             path: path.to_owned(),
             headers,
             body,
-            secret: SecretRef::None,
             transfer: Transfer {
                 max_body: patina_plugin_host::limits::MAX_RESPONSE_BODY,
                 gzip: true,
@@ -421,7 +419,7 @@ impl HostApi for PluginApi {
     }
 
     fn fetch(&self, _: &Permit, request: NetRequest) -> Result<Response, Error> {
-        let mut plan = self.plan(&request)?;
+        let plan = self.plan(&request)?;
         if !lock(&self.fetches).allow(Instant::now()) {
             return Err(error(
                 ErrorCode::Unavailable,
@@ -451,7 +449,6 @@ impl HostApi for PluginApi {
             auth.push((header, format!("{}{}", s.prefix, token.expose())));
             tokens.push(token.expose().to_owned());
         }
-        plan.secret = SecretRef::None;
         let refs: Vec<(&str, &str)> = auth.iter().map(|(h, v)| (h.as_str(), v.as_str())).collect();
         let fetched = self
             .net

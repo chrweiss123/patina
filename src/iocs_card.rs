@@ -10,7 +10,7 @@
 //! The keys: Escape closes the card (also from the path field); Tab moves through the controls,
 //! Enter and Space press the focused one. Nothing here reaches a shell.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::present_view::{text, text_input};
@@ -127,7 +127,8 @@ impl State {
         }
     }
 
-    /// The ticked values only (what a lookup sends).
+    /// The ticked values only.
+    #[cfg(test)]
     pub fn ticked_iocs(&self) -> Vec<&Ioc> {
         let Some(found) = &self.found else {
             return Vec::new();

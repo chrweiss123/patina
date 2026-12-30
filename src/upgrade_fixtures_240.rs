@@ -3,7 +3,7 @@
 //! data folder and a state folder as Patina 2.4.0's own writers wrote them (see
 //! testdata/upgrade/README.md): the settings with a changed `[secrets]` section, a Secrets
 //! vault with four entries (the default Argon2 cost of 2.4), the access log of script requests,
-//! and the plugin, session and sidebar files of 2.3.x. This version reads all of it unchanged
+//! and the plugin store and session files of 2.3.x. This version reads all of it unchanged
 //! and writes nothing back on reading.
 
 use std::fs;
@@ -134,27 +134,13 @@ fn the_access_log_of_2_4_is_read_and_left_alone() {
     assert_eq!(files(&state), before);
 }
 
-/// The plugin, its settings values and stored keys, the session and the sidebar width of 2.3.x
-/// are still what 2.4.0 wrote: read without a problem and written back byte for byte.
+/// The stored keys of a plugin and the session of 2.3.x are still what 2.4.0 wrote: the store is
+/// read without a problem, the session is not read and stays as it is.
 #[test]
-fn the_plugin_session_and_widths_files_of_2_4_are_read_as_before() {
-    use crate::plugin::{install, settings, store};
+fn the_plugin_store_and_session_files_of_2_4_are_read_as_before() {
+    use crate::plugin::store;
     let temp = TempDir::new();
-    let (config_dir, data, state) = copied(&temp, VERSION);
-    let (installed, problems) = install::list(&data);
-    assert!(problems.is_empty(), "{problems:?}");
-    let [list] = &installed[..] else {
-        panic!("{installed:?}")
-    };
-    assert_eq!(list.name(), "alarm-list");
-    let path = settings::values_path(config_dir.parent().unwrap(), "alarm-list");
-    let old = fs::read_to_string(&path).unwrap();
-    let loaded = settings::load(&path, &list.manifest.settings);
-    assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
-    assert_eq!(
-        settings::serialize_values("alarm-list", &loaded.values),
-        old
-    );
+    let (_, data, state) = copied(&temp, VERSION);
     assert_eq!(store::check(&data, "alarm-list"), None);
 
     let file = state.join("session.json");
@@ -163,9 +149,6 @@ fn the_plugin_session_and_widths_files_of_2_4_are_read_as_before() {
     // loading it changes nothing on disk.
     assert!(crate::session_state::load(&file).is_none());
     assert_eq!(fs::read(&file).unwrap(), old);
-
-    let widths = crate::plugin_sidebar_width::Store::open(Some(state.join("sidebar-widths.json")));
-    assert_eq!(widths.get("alarm-list", "alarms"), Some(380.0));
 }
 
 /// `patina --check-config` finds nothing in the 2.4.x folders and changes no file.

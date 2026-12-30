@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The upgrade from 2.3.0 to 2.3.1: testdata/upgrade/2.3.0/ holds a config folder, a data
 //! folder and a state folder as Patina 2.3.0's own writers wrote them (see
-//! testdata/upgrade/README.md): the settings with every key 2.2 and 2.3 added, the API 4
-//! alarm-list with its grants, settings values and stored keys, and a session of two windows
+//! testdata/upgrade/README.md): the settings with every key 2.2 and 2.3 added, the stored keys
+//! of a plugin, and a session of two windows
 //! with split panes, a host pane and a pinned tab. 3.0 reads the settings and the plugin data
-//! unchanged, but not the session (it keeps pages, not trees); no `sidebar-widths.json` is
-//! needed, and a session with plugin views is read leniently.
+//! unchanged, but not the session (it keeps pages, not trees); a session with plugin views is
+//! read leniently.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -102,85 +102,6 @@ fn the_settings_of_2_3_load_cleanly_and_keep_every_value() {
     );
 }
 
-/// alarm-list of 2.3.0 (API 4, installed from a file): grants, origin, settings values and
-/// stored keys (`cache`, `filters`, `seen`) are read without a problem and written back
-/// unchanged, and its module loads. Its sidebar gets the default widths (API 4 has no keys).
-#[test]
-fn the_alarm_list_of_2_3_is_listed_granted_and_loaded_as_before() {
-    use crate::plugin::install::{self, Origin};
-    use crate::plugin::{settings, store, Right};
-    let temp = TempDir::new();
-    let (config_dir, data, _) = copied(&temp, "2.3.0");
-    let before = files(&data);
-    let (installed, problems) = install::list(&data);
-    assert!(problems.is_empty(), "{problems:?}");
-    let [list] = &installed[..] else {
-        panic!("{installed:?}")
-    };
-    assert_eq!((list.name(), list.manifest.api), ("alarm-list", 4));
-    assert!(list.grants.enabled && list.key.is_none() && list.origin == Origin::File);
-    assert_eq!(
-        list.grants.rights.iter().copied().collect::<Vec<_>>(),
-        [
-            Right::Palette,
-            Right::Status,
-            Right::Network,
-            Right::Panel,
-            Right::MenuHost,
-            Right::HoverHost,
-            Right::StatusBar,
-        ]
-    );
-    assert_eq!(
-        list.grants.hosts,
-        ["alarms.example.com".to_owned()].into_iter().collect()
-    );
-    let width = list.manifest.panel_width("alarms");
-    assert_eq!(width, crate::plugin::manifest::PanelWidth::default());
-
-    // Settings values: read without a problem, written back unchanged.
-    let path = settings::values_path(config_dir.parent().unwrap(), "alarm-list");
-    let old = fs::read_to_string(&path).unwrap();
-    assert_eq!(needs_migration(Kind::PluginSettings, &old), None);
-    let loaded = settings::load(&path, &list.manifest.settings);
-    assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
-    assert_eq!(
-        settings::serialize_values("alarm-list", &loaded.values),
-        old
-    );
-
-    // The stored keys, read as the running plugin reads them; nothing set aside or rewritten.
-    let kv = store::open(&data, "alarm-list", store::MAX_TOTAL);
-    assert_eq!(kv.keys(b"").unwrap(), ["cache", "filters", "seen"]);
-    assert_eq!(kv.get(b"seen").unwrap().as_deref(), Some("[\"a-1\"]"));
-    let filters: serde_json::Value =
-        serde_json::from_str(&kv.get(b"filters").unwrap().unwrap()).unwrap();
-    assert_eq!(filters["min_severity"], "major");
-    drop(kv);
-    assert_eq!(store::check(&data, "alarm-list"), None);
-    assert_eq!(files(&data), before);
-
-    // Grants and origin written back as they were; the module loads and answers.
-    let path = list.dir.join("grants.toml");
-    let old = fs::read_to_string(&path).unwrap();
-    assert_eq!(needs_migration(Kind::Grants, &old), None);
-    install::save_grants(list).unwrap();
-    assert_eq!(fs::read_to_string(&path).unwrap(), old);
-    let origin = fs::read_to_string(list.dir.join("origin.toml")).unwrap();
-    assert_eq!(list.origin.serialize(), origin);
-    assert_eq!(files(&data), before);
-    let keys = install::read_keys(&data).unwrap();
-    let wasm = install::load_wasm(list, &keys).unwrap();
-    let runtime = crate::plugin_rt::Runtime::start().unwrap();
-    let timeout = std::time::Duration::from_secs(30);
-    runtime
-        .load_with("alarm-list", wasm, timeout, 4, None)
-        .unwrap();
-    let answer =
-        crate::plugin::Caller::call(&runtime, "alarm-list", b"{}".to_vec(), timeout).unwrap();
-    assert_eq!(answer, b"{}");
-}
-
 /// The panes of a layout, depth first: (working directory, host, profile, plugin view).
 type Seen = (Option<String>, bool, Option<String>, Option<ViewSnap>);
 
@@ -218,8 +139,7 @@ fn panes_of(snapshot: &session_state::Snapshot) -> Vec<Vec<Seen>> {
 }
 
 /// The session of 2.3.0 keeps its tabs as a tree of splits: 3.0 keeps layout pages and does
-/// not read it (the start is one fresh tab; the file is left as it is). No
-/// `sidebar-widths.json`: every plugin sidebar starts at its preferred width.
+/// not read it (the start is one fresh tab; the file is left as it is).
 #[test]
 fn the_session_of_2_3_is_not_read_and_stays_as_it_is() {
     let temp = TempDir::new();
@@ -256,13 +176,6 @@ fn the_session_of_2_3_is_not_read_and_stays_as_it_is() {
     );
     assert_eq!(snapshot.tabs[1].options.name.as_deref(), Some("logs"));
     assert!(snapshot.tabs[1].options.pinned);
-
-    // No widths file: nothing chosen, the preferred width of the manifest.
-    let widths = crate::plugin_sidebar_width::Store::open(Some(state.join("sidebar-widths.json")));
-    assert_eq!(widths.get("alarm-list", "alarms"), None);
-    let size = crate::plugin::manifest::PanelWidth::default();
-    assert_eq!(widths.width("alarm-list", "alarms", size, 1440.0), 340.0);
-    assert!(!state.join("sidebar-widths.json").exists());
 }
 
 /// A session with plugin views, read by this version: views with names a manifest allows

@@ -43,7 +43,6 @@ Usage: patina --plugin-tool keygen <prefix>
                repository folder offline
 ";
 
-const SECRET_MAGIC: &str = "patina-7 secret-key";
 /// A package or key path is at most this long in the output.
 const FILES: &str = "files";
 

@@ -450,22 +450,6 @@ impl App {
     }
 }
 
-/// The checks' badge in front of the plugins' badges in the header row.
-pub(crate) fn with_badge<'a>(
-    checks: Option<Element<'a, Message>>,
-    plugins: Option<Element<'a, Message>>,
-) -> Option<Element<'a, Message>> {
-    match (checks, plugins) {
-        (Some(checks), Some(plugins)) => Some(
-            row![checks, plugins]
-                .spacing(dim::space_xs())
-                .align_y(iced::Alignment::Center)
-                .into(),
-        ),
-        (checks, plugins) => checks.or(plugins),
-    }
-}
-
 /// The built-in profiles alone (for the settings before the first load; quick to load).
 fn built_in() -> &'static Profiles {
     static BUILT_IN: std::sync::OnceLock<Profiles> = std::sync::OnceLock::new();

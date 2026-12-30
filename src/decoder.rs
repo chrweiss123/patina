@@ -883,7 +883,7 @@ mod tests {
     use super::*;
     use std::io::Write;
 
-    use crate::plugin::file::encode_base64;
+    use crate::base64::encode as encode_base64;
 
     fn text(decoder: Decoder, input: &str) -> Result<String, Error> {
         decode(decoder, input.as_bytes()).map(|out| String::from_utf8(out.bytes).unwrap())
