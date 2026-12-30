@@ -1601,4 +1601,14 @@ mod tests {
         let _ = app.switch_module("filler", true);
         assert!(app.modules.is_enabled("filler"));
     }
+    #[test]
+    fn a_start_with_secrets_off_has_the_filler_off_too() {
+        let dir = crate::test_dir::TempDir::new();
+        let path = dir.path().join("modules.toml");
+        std::fs::write(&path, "version = 1\n\n[modules]\n\"secrets\" = false\n").unwrap();
+        let modules = crate::modules::ModulesApp::open(Some(path));
+        assert!(!modules.is_enabled("secrets"));
+        assert!(!modules.is_enabled("filler"));
+        assert!(modules.is_enabled("case") && modules.is_enabled("checks"));
+    }
 }
