@@ -337,8 +337,7 @@ pub use evidence_files::{evidence_log, redact};
 pub use export::export_file;
 pub use files::{
     config_toml, hosts_toml, inventory_json, layouts_toml, policy_toml, rights_toml, run_marker,
-    session_json,
-    snippets_toml, theme_file,
+    session_json, snippets_toml, theme_file,
 };
 pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
