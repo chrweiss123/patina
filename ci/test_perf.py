@@ -153,6 +153,32 @@ class RenderCheck(unittest.TestCase):
         self.assertIn("renderer: software (tiny-skia): the last start drew nothing", logs)
         self.assertEqual(sum(1 for case in perf.RENDER_CASES if case.get("kill")), 1)
 
+    def test_the_folders_and_settings_of_a_run_are_those_of_3_0(self):
+        # Without the marker of the first start (src/first_start.rs) Patina 3.0 renames the
+        # config and state folders aside, and its plain settings are read from settings.toml
+        # only: the render check saw none of what it set up (CI run 52774811742).
+        source = os.path.join(os.path.dirname(__file__), "..", "src", "first_start.rs")
+        with open(source, encoding="utf-8") as f:
+            self.assertIn(f'pub const MARKER: &str = "{perf.FIRST_START_MARKER}";', f.read())
+        work = perf.private_dir(prefix="patina-test-")
+        try:
+            with mock.patch.object(perf, "version_of", return_value="3.0.0"):
+                dirs, _ = perf.setup(work, "unused", 500, "\n[appearance]\nsoftware_rendering = true\n")
+            config = os.path.join(dirs["config"], "patina")
+            marker = os.path.join(config, perf.FIRST_START_MARKER)
+            self.assertEqual(os.stat(marker).st_mode & 0o777, 0o600)
+            # 3.0 reads the plain values from settings.toml, older releases from config.toml.
+            for name in ("config.toml", "settings.toml"):
+                with open(os.path.join(config, name), encoding="utf-8") as f:
+                    text = f.read()
+                for line in ("restore_session = false", "interval_ms = 500", "software_rendering = true"):
+                    self.assertIn(line, text, name)
+            self.assertTrue(os.path.isfile(os.path.join(dirs["state"], "patina", "last-seen-version")))
+        finally:
+            perf.shutil.rmtree(work, ignore_errors=True)
+            if "dirs" in locals():
+                perf.shutil.rmtree(dirs["run"], ignore_errors=True)
+
     def run_render(self, failing):
         def render_case(_sway, _binary, case):
             return ["no window"] if case["name"] == failing else []
