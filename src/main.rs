@@ -264,6 +264,9 @@ mod tmux_cm;
 mod tmux_layout;
 mod tmux_link;
 mod toast;
+mod tokens_iced;
+#[cfg(test)]
+mod tokens_shots;
 mod toolcheck;
 mod transfer;
 mod transfer_app;

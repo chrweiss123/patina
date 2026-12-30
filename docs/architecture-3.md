@@ -92,8 +92,8 @@ pub struct ColorTokens { // every field is also reachable by name, see `Tokens::
     pub yellow: Rgba, pub orange: Rgba, pub red: Rgba, pub purple: Rgba,   // severity colours of the mockups
     // each colour also has a `*_bg` (translucent fill) and `*_text` (on that fill) variant
 }
-pub struct Space { pub xs: f32, pub s: f32, pub m: f32, pub l: f32, pub xl: f32 }
-pub struct Radius { pub s: f32, pub m: f32, pub l: f32, pub pill: f32 }
+pub struct Space { pub xxs: f32, pub xs: f32, pub s: f32, pub m: f32, pub l: f32, pub xl: f32, pub xxl: f32 }
+pub struct Radius { pub s: f32, pub m: f32, pub l: f32, pub xl: f32, pub pill: f32 }
 pub struct Font { pub ui_size: f32, pub small: f32, pub mono_size: f32, pub line_height: f32 }
 impl Tokens {
     pub fn dark() -> Self; pub fn light() -> Self;
@@ -105,7 +105,7 @@ impl Tokens {
 The GUI turns `Tokens` into iced values in one place (`src/tokens_iced.rs`). The existing
 colour schemes of the terminal stay as they are (they colour the terminal text, not the chrome).
 Plugins can only name a token (`"red"`, `"red_bg"`), never give RGB.
-Besides the fields above `ColorTokens` has `pane`, `pane_header`, `selected`, `border_strong` and the `*_bg`/`*_text`
+Besides the fields above `ColorTokens` has `pane`, `pane_header`, `selected`, `border_strong`, `scrim` and `shadow` (the GUI sets their alpha) and the `*_bg`/`*_text`
 pairs for `accent`, `success`, `info`, `yellow`, `orange`, `red`, `purple`; all tokens are opaque. The dark set is read
 off the mockups, the light set keeps the roles; tests hold the contrast (text 4.5, muted text 3, text on a fill 4.5).
 
