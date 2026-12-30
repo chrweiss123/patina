@@ -510,8 +510,10 @@ fn the_texts_are_there_in_german() {
         assert!(i18n::tests::has_german(key), "{key}");
     }
     for def in [
-        "Tunnels pill",
-        "Search button",
+        "Tunnels",
+        "Search",
+        "Automatic rules",
+        "Host note",
         "CPU / RAM / network",
         "Pane size",
         "Broadcast targets",
@@ -563,4 +565,107 @@ fn the_status_bar_and_the_footer_show_what_was_put_in() {
     // Its module off: nothing is left to draw.
     let _ = app.switch_module("secrets", false);
     assert!(app.status_bar(&app.w).is_none());
+}
+
+// ---- offscreen pictures (`PATINA_SCREENS_DIR=<dir> cargo test --bin patina customize::tests::shots -- --ignored`) ----
+
+fn picture(state: &State, size: iced::Size, scale: f32) -> Vec<u8> {
+    use iced::advanced::layout::Limits;
+    use iced::advanced::renderer::{Headless, Style};
+    use iced::advanced::widget::Tree;
+    use iced::advanced::Renderer as _;
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let mut fs = iced::advanced::graphics::text::font_system()
+            .write()
+            .unwrap();
+        for bytes in crate::fonts::FONT_FILES {
+            fs.load_font(std::borrow::Cow::Borrowed(bytes));
+        }
+    });
+    let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        crate::fonts::UI_FONT,
+        iced::Pixels(14.0),
+        Some("tiny-skia"),
+    ))
+    .expect("a renderer without a GPU");
+    let mut element = view(Data {
+        state,
+        t: crate::tokens_iced::tokens(),
+    });
+    let mut tree = Tree::new(&element);
+    let node =
+        element
+            .as_widget_mut()
+            .layout(&mut tree, &renderer, &Limits::new(iced::Size::ZERO, size));
+    let bounds = iced::Rectangle::with_size(size);
+    renderer.reset(bounds);
+    let theme = iced::Theme::Dark;
+    element.as_widget().draw(
+        &tree,
+        &mut renderer,
+        &theme,
+        &Style {
+            text_color: theme.palette().text,
+        },
+        iced::advanced::layout::Layout::new(&node),
+        iced::mouse::Cursor::Unavailable,
+        &bounds,
+    );
+    renderer.screenshot(
+        iced::Size::new((size.width * scale) as u32, (size.height * scale) as u32),
+        scale,
+        iced::Color::BLACK,
+    )
+}
+
+#[test]
+#[ignore = "writes pictures to PATINA_SCREENS_DIR, to look at"]
+fn shots() {
+    let Some(dir) = std::env::var_os("PATINA_SCREENS_DIR") else {
+        eprintln!("PATINA_SCREENS_DIR is not set: no pictures");
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |pixels: Vec<u8>, w: u32, h: u32, name: &str| {
+        assert_eq!(pixels.len(), (w * h * 4) as usize);
+        let path = dir.join(format!("{name}.png"));
+        let file = std::fs::File::create(&path).unwrap();
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().unwrap();
+        writer.write_image_data(&pixels).unwrap();
+        writer.finish().unwrap();
+        eprintln!("wrote {}", path.display());
+    };
+    for (lang, name) in [(Lang::De, "customize-de"), (Lang::En, "customize-en")] {
+        let mut app = app();
+        i18n::set_language(lang);
+        let _ = app.run_user_command("ui.customize");
+        // A pick in the list, and a drag over the pane header with its drop place.
+        let note = r("core", "pane-size");
+        {
+            let state = app.w.customize.as_mut().unwrap();
+            state.sel = Some(Sel::Listed(note.clone()));
+        }
+        let state = app.w.customize.as_ref().unwrap();
+        let size = iced::Size::new(1440.0, 900.0);
+        write(picture(state, size, 2.0), 2880, 1800, name);
+        // While dragging: the chip follows the pointer, the bar shows where it lands.
+        let mut app = crate::test_env::app();
+        i18n::set_language(lang);
+        let _ = app.run_user_command("ui.customize");
+        let state = app.w.customize.as_mut().unwrap();
+        state.drag = Some((r("core", "host-note"), Point::new(820.0, 300.0)));
+        state.hover = Some((Bar::PaneHeader, 1));
+        let state = app.w.customize.as_ref().unwrap();
+        write(
+            picture(state, size, 2.0),
+            2880,
+            1800,
+            &format!("{name}-drag"),
+        );
+    }
 }

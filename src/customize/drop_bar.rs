@@ -39,15 +39,25 @@ pub fn drop_bar<'a, M: 'a>(
     }
 }
 
-/// The place under the pointer at `x` among the chips of a row whose children have these
-/// middles (the last child is the filler, the one at `marker` the drop chip).
-pub fn index_at(middles: &[f32], marker: Option<usize>, x: f32) -> usize {
-    let chips = middles.len().saturating_sub(1);
-    middles[..chips]
+/// Where a chip of the row is: its middle and its top and bottom.
+#[derive(Clone, Copy, Debug)]
+pub struct Spot {
+    pub mid_x: f32,
+    pub top: f32,
+    pub bottom: f32,
+}
+
+/// The place under the pointer at `(x, y)` among the chips of a row (which may wrap onto several
+/// lines) whose children are `spots` (the last child is the filler, the one at `marker` the drop
+/// chip): the number of chips before the pointer, those on lines above it and those left of it
+/// on its own line.
+pub fn index_at(spots: &[Spot], marker: Option<usize>, x: f32, y: f32) -> usize {
+    let chips = spots.len().saturating_sub(1);
+    spots[..chips]
         .iter()
         .enumerate()
         .filter(|(i, _)| Some(*i) != marker)
-        .filter(|(_, m)| **m < x)
+        .filter(|(_, s)| s.bottom <= y || (s.top <= y && s.mid_x < x))
         .count()
 }
 
@@ -124,8 +134,18 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for DropBar<'_, M> {
             .position_over(layout.bounds())
             .filter(|_| self.active);
         let now = over.map(|p| {
-            let middles: Vec<f32> = layout.children().map(|c| c.bounds().center_x()).collect();
-            index_at(&middles, self.marker, p.x)
+            let spots: Vec<Spot> = layout
+                .children()
+                .map(|c| {
+                    let b = c.bounds();
+                    Spot {
+                        mid_x: b.center_x(),
+                        top: b.y,
+                        bottom: b.y + b.height,
+                    }
+                })
+                .collect();
+            index_at(&spots, self.marker, p.x, p.y)
         });
         if now != *last {
             *last = now;
@@ -182,18 +202,43 @@ impl<'a, M: 'a> From<DropBar<'a, M>> for Element<'a, M> {
 mod tests {
     use super::*;
 
+    fn line(mids: &[f32], top: f32) -> Vec<Spot> {
+        mids.iter()
+            .map(|m| Spot {
+                mid_x: *m,
+                top,
+                bottom: top + 30.0,
+            })
+            .collect()
+    }
+
     #[test]
-    fn the_index_counts_the_chips_left_of_the_pointer() {
-        // three chips and the filler
-        let middles = [20.0, 70.0, 120.0, 500.0];
-        assert_eq!(index_at(&middles, None, 5.0), 0);
-        assert_eq!(index_at(&middles, None, 60.0), 1);
-        assert_eq!(index_at(&middles, None, 100.0), 2);
-        assert_eq!(index_at(&middles, None, 400.0), 3);
+    fn the_index_counts_the_chips_before_the_pointer() {
+        // three chips and the filler on one line
+        let spots = line(&[20.0, 70.0, 120.0, 500.0], 0.0);
+        assert_eq!(index_at(&spots, None, 5.0, 10.0), 0);
+        assert_eq!(index_at(&spots, None, 60.0, 10.0), 1);
+        assert_eq!(index_at(&spots, None, 100.0, 10.0), 2);
+        assert_eq!(index_at(&spots, None, 400.0, 10.0), 3);
         // the drop chip at 1 does not count
-        assert_eq!(index_at(&middles, Some(1), 400.0), 2);
-        assert_eq!(index_at(&middles, None, 0.0), 0);
-        assert_eq!(index_at(&[], None, 10.0), 0);
-        assert_eq!(index_at(&[300.0], None, 10.0), 0, "only the filler");
+        assert_eq!(index_at(&spots, Some(1), 400.0, 10.0), 2);
+        assert_eq!(index_at(&[], None, 10.0, 10.0), 0);
+        assert_eq!(
+            index_at(&line(&[300.0], 0.0), None, 10.0, 10.0),
+            0,
+            "only the filler"
+        );
+    }
+
+    #[test]
+    fn on_a_wrapped_row_the_lines_above_count_whole() {
+        let mut spots = line(&[20.0, 70.0], 0.0);
+        spots.extend(line(&[20.0, 70.0], 36.0));
+        spots.extend(line(&[500.0], 36.0));
+        // on the second line, left of its first chip: both of the first line
+        assert_eq!(index_at(&spots, None, 5.0, 45.0), 2);
+        assert_eq!(index_at(&spots, None, 90.0, 45.0), 4);
+        // on the first line, far right: the first line only
+        assert_eq!(index_at(&spots, None, 400.0, 10.0), 2);
     }
 }

@@ -17,7 +17,7 @@ use crate::fonts::{UI_FONT, UI_MEDIUM, UI_SEMIBOLD};
 use crate::i18n::{fill, tr};
 use crate::present_view::text;
 use crate::shell::drag::drag_source;
-use crate::shell::style::{color, muted, outline_button};
+use crate::shell::style::{color, outline_button};
 
 /// What the picture shows.
 pub struct Data<'a> {
@@ -36,8 +36,13 @@ pub fn bar_name(bar: Bar) -> &'static str {
     }
 }
 
+/// A text in the muted colour that wraps (the shell's `muted` does not).
 fn label<'a>(t: &Tokens, s: impl text::IntoFragment<'a>) -> Element<'a, Msg> {
-    muted(t, s)
+    text(s)
+        .size(t.font.small)
+        .font(UI_FONT)
+        .color(color(t.color.text_muted))
+        .into()
 }
 
 /// Three rows of two dots: the handle of an item.
@@ -159,21 +164,25 @@ fn bar_box<'a>(d: &Data<'a>, bar: Bar, fixed: Option<&'a str>) -> Element<'a, Ms
     }
     let marker_index = marker_at.map(|at| at.min(list.len()));
     // The filler takes the free room; it says so when the bar is empty.
-    let filler: Element<'a, Msg> = if list.is_empty() && marker_at.is_none() {
-        container(label(t, tr("Nothing here: drag an item in")))
-            .width(Length::Fill)
-            .align_y(Alignment::Center)
-            .into()
+    let filler: Element<'a, Msg> = container(label(t, tr("Nothing here: drag an item in")))
+        .width(Length::Fill)
+        .align_y(Alignment::Center)
+        .into();
+    // A last child that takes no room ends the row; with items it is a hair of space so that
+    // the chips wrap onto lines, with none the hint fills it.
+    chips.push(if list.is_empty() && marker_at.is_none() {
+        filler
     } else {
-        Space::new().width(Length::Fill).into()
-    };
-    chips.push(filler);
+        Space::new().width(1.0).into()
+    });
     let hover = Rc::new(Msg::Hover);
     let inner = drop_bar(
         row(chips)
             .spacing(t.space.s)
             .align_y(Alignment::Center)
-            .width(Length::Fill),
+            .width(Length::Fill)
+            .wrap()
+            .vertical_spacing(t.space.s),
         bar,
         d.state.drag.is_some(),
         marker_index,
@@ -439,14 +448,14 @@ fn right<'a>(d: &Data<'a>) -> Element<'a, Msg> {
         t,
         column![
             heading(t, tr("Modules")),
-            label(
-                t,
-                tr("A module that is off adds nothing: its items leave the bars and the list.")
-            ),
-            scrollable(page).height(Length::Fill)
+            scrollable(container(page).padding(Padding {
+                right: t.space.l,
+                ..Padding::ZERO
+            }))
+            .height(Length::Fill)
         ]
         .spacing(t.space.m),
-        Length::Fixed(380.0),
+        Length::Fixed(420.0),
     )
 }
 

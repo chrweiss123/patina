@@ -13267,8 +13267,8 @@ mod tests {
                     ai: false,
                     ai_levels: false,
                 },
-                // The clipboard module's entry.
-                module_entries: 1,
+                // The clipboard module's entry and the core's customise entry.
+                module_entries: 2,
                 ..menu::State::at(position)
             })
         );
@@ -19602,13 +19602,13 @@ mod tests {
         let id = app.focused().id;
         let _ = app.update(Message::View(
             id,
-            ViewEvent::Resized(Size::new(800.0, 700.0)),
+            ViewEvent::Resized(Size::new(800.0, 760.0)),
         ));
-        app.w.window_height = 760.0;
+        app.w.window_height = 820.0;
         app.focused()
             .origin
             .set(Some(iced::Point::new(100.0, 50.0)));
-        blocks::tests::feed_session(&app.focused().session, &"line\r\n".repeat(40));
+        blocks::tests::feed_session(&app.focused().session, &"line\r\n".repeat(80));
         let (row, _) = app
             .focused()
             .session

@@ -243,3 +243,176 @@ pub fn save(path: &Path, stored: &Stored) -> std::io::Result<()> {
     let text = serialize(stored);
     config::write_atomic(path, |file| file.write_all(text.as_bytes()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_dir::TempDir;
+
+    fn r(owner: &str, item: &str) -> ItemRef {
+        ItemRef {
+            owner: ModuleId(owner.to_owned()),
+            item: item.to_owned(),
+        }
+    }
+
+    fn sample() -> Stored {
+        let mut s = Stored::default();
+        s.layout.top = vec![r("tunnels", "pill"), r("core", "search")];
+        s.layout.pane_header = vec![r("core", "git")];
+        s.layout.status = vec![r("plugin.alarm", "count")];
+        s.layout.removed = vec![r("broadcast", "button")];
+        s.docks.insert("plugin.alarm.panel".into(), Side::Left);
+        s.docks.insert("plugin.other.panel".into(), Side::Right);
+        s
+    }
+
+    #[test]
+    fn what_is_written_is_read_back() {
+        let read = parse(&serialize(&sample()));
+        assert_eq!(
+            read,
+            Read {
+                stored: sample(),
+                dropped: 0,
+                unusable: false
+            }
+        );
+        assert_eq!(
+            parse(&serialize(&Stored::default())).stored,
+            Stored::default()
+        );
+    }
+
+    #[test]
+    fn a_bad_entry_is_dropped_and_the_rest_stays() {
+        let read = parse(
+            "version = 1\ntop = [\"Bad Id:x\", \"core:search\", \"core:search\", \"nocolon\", \"a:b:c\"]\n\
+             status = [\"core:search\"]\nextra = [\"a:b\"]\n[docks]\n\"x.y\" = \"left\"\n\"x.z\" = \"up\"\n\"Bad\" = \"left\"\n\"x.w\" = 3\n",
+        );
+        assert_eq!(read.stored.layout.top, [r("core", "search")]);
+        assert!(
+            read.stored.layout.status.is_empty(),
+            "an item stands once over all bars"
+        );
+        assert_eq!(read.stored.docks.len(), 1);
+        // 4 bad top entries (the repeat counts), the repeat in status, the key, 3 bad docks
+        assert_eq!(read.dropped, 4 + 1 + 1 + 3);
+        assert!(!read.unusable);
+    }
+
+    #[test]
+    fn placed_beats_removed_and_a_repeat_in_removed_is_one() {
+        let read = parse("top = [\"core:search\"]\nremoved = [\"core:search\", \"core:meter\", \"core:meter\"]\n");
+        assert_eq!(read.stored.layout.removed, [r("core", "meter")]);
+        assert!(read.stored.layout.validate().is_ok());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_understood_is_unusable() {
+        for text in [
+            "garbage without equals\n",
+            "version = 2\ntop = []\n",
+            "version = \"1\"\n",
+            "version = 1\nversion = 1\n",
+            "top = [\"core:search\"]\ntop = []\n",
+            "top = [\"core:search\"\n",
+            "top = [\"a:b\",]x\n",
+            "top = core\n",
+            "[docks\n\"a\" = \"left\"\n",
+            "removed = [\"a:b\"]\nstatus = \"x\"\n",
+        ] {
+            let read = parse(text);
+            assert!(read.unusable, "{text:?}");
+            assert!(read.stored == Stored::default(), "{text:?}");
+        }
+        // Comments, blank lines, a byte order mark and a comment after a value are fine.
+        let read = parse("\u{feff}# c\n\nversion = 1 # v\ntop = [\"core:search\"] # t\n");
+        assert_eq!(read.stored.layout.top, [r("core", "search")]);
+        assert!(!read.unusable && read.dropped == 0);
+    }
+
+    #[test]
+    fn too_many_entries_make_the_file_unusable() {
+        let list = |n: usize| {
+            (0..n)
+                .map(|i| format!("\"m:i{i}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        assert!(!parse(&format!("top = [{}]\n", list(patina_docks::MAX_PER_BAR))).unusable);
+        assert!(
+            parse(&format!(
+                "top = [{}]\n",
+                list(patina_docks::MAX_PER_BAR + 1)
+            ))
+            .unusable
+        );
+        assert!(
+            !parse(&format!(
+                "removed = [{}]\n",
+                list(patina_docks::MAX_REMOVED)
+            ))
+            .unusable
+        );
+        assert!(
+            parse(&format!(
+                "removed = [{}]\n",
+                list(patina_docks::MAX_REMOVED + 1)
+            ))
+            .unusable
+        );
+        let mut docks = String::from("[docks]\n");
+        for n in 0..=MAX_DOCKS {
+            docks.push_str(&format!("\"v{n}\" = \"left\"\n"));
+        }
+        assert!(parse(&docks).unusable);
+    }
+
+    #[test]
+    fn hostile_text_never_panics() {
+        let long = format!("top = [\"{}:x\"]\n", "a".repeat(100_000));
+        let read = parse(&long);
+        assert!(read.stored.layout.top.is_empty());
+        assert_eq!(read.dropped, 1);
+        for text in [
+            "\0\0\0",
+            "top = [\"a\u{202e}b:c\"]\n",
+            "top = [\"plugin.:x\", \"plugin..x:y\", \":\", \"::\"]\n",
+            "top = [\"a\nb:c\"]\n",
+            "= true\n",
+            "[[top]]\nx = 1\n",
+            "[docks]\n[docks]\n\"a\" = \"left\"\n",
+        ] {
+            let _ = parse(text);
+        }
+    }
+
+    #[test]
+    fn the_file_is_written_atomically_read_back_and_set_aside_when_broken() {
+        let dir = TempDir::new();
+        let path = dir.path().join(FILE);
+        assert_eq!(load(&path), Read::default(), "no file: the defaults");
+        save(&path, &sample()).unwrap();
+        assert_eq!(load(&path).stored, sample());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "only the owner reads it");
+        }
+        std::fs::write(&path, "version = 7\n").unwrap();
+        let read = load(&path);
+        assert!(read.unusable && read.stored == Stored::default());
+        assert!(!path.exists());
+        let broken = dir.path().join("bars.toml.broken");
+        assert_eq!(std::fs::read_to_string(&broken).unwrap(), "version = 7\n");
+        save(&path, &sample()).unwrap();
+        assert_eq!(std::fs::read_to_string(&broken).unwrap(), "version = 7\n");
+        // Too large and not UTF-8 are broken as well.
+        std::fs::write(&path, vec![b'#'; usize::try_from(MAX_FILE).unwrap() + 1]).unwrap();
+        assert!(load(&path).unusable);
+        std::fs::write(&path, [0xff, 0xfe]).unwrap();
+        assert!(load(&path).unusable);
+    }
+}

@@ -38,10 +38,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Left", "Links"),
     ("Right", "Rechts"),
     (
-        "A module that is off adds nothing: its items leave the bars and the list.",
-        "Ein abgeschaltetes Modul fügt nichts hinzu: seine Elemente verschwinden aus Leisten und Liste.",
-    ),
-    (
         "bars.toml could not be read; it was kept as bars.toml.broken. Patina starts with the default bars.",
         "bars.toml konnte nicht gelesen werden; sie wurde als bars.toml.broken aufgehoben. Patina startet mit den Standard-Leisten.",
     ),
@@ -74,19 +70,15 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Zustand der Secret-Quellen",
     ),
     ("{plugin}: {view}", "{plugin}: {view}"),
-    // the built-in bar items
-    ("Tunnels pill", "Tunnel-Anzeige"),
-    ("Automatic rules pill", "Anzeige der automatischen Regeln"),
-    ("Search button", "Such-Knopf"),
+    // the built-in bar items (Tunnels, Search, Presentation mode and Broadcast are in other tables)
+    ("Automatic rules", "Automatik-Regeln"),
     ("CPU / RAM / network", "CPU / RAM / Netz"),
-    ("Presentation mode button", "Knopf Präsentationsmodus"),
-    ("Broadcast button", "Broadcast-Knopf"),
     ("User and host", "Benutzer und Host"),
-    ("Git branch and state", "Git-Zweig und Zustand"),
-    ("Badges of the host", "Abzeichen des Hosts"),
-    ("Note of the host", "Notiz zum Host"),
+    ("Git", "Git"),
+    ("Host badges", "Host-Abzeichen"),
+    ("Host note", "Host-Notiz"),
     ("Pane size", "Pane-Größe"),
     ("Broadcast targets", "Broadcast-Ziele"),
     ("Tunnels running", "Laufende Tunnel"),
-    ("Secrets locked or open", "Secrets gesperrt oder offen"),
+    ("Secrets state", "Secrets-Zustand"),
 ];
