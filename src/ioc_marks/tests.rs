@@ -6,7 +6,8 @@ use super::*;
 use crate::search::tests::{feed, term_with_history};
 use crate::test_env::app;
 use crate::view::ViewEvent;
-use crate::{menu, Message};
+use crate::{menu, App, Message};
+use iced::Point;
 
 fn chars(text: &str) -> Vec<char> {
     text.chars().collect()

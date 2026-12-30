@@ -82,6 +82,7 @@ mod patina {
     pub mod i18n;
     pub mod icons;
     pub mod instance;
+    pub mod ioc_marks;
     pub mod iocs;
     pub mod kbd_guard;
     pub mod keymap;

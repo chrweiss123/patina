@@ -87,6 +87,7 @@ mod i18n;
 mod icons;
 mod instance;
 mod ioc_marks;
+mod ioc_marks_app;
 mod iocs;
 mod iocs_app;
 mod iocs_card;
@@ -952,7 +953,7 @@ struct Win {
     /// The link under the right click while the context menu is open (see `linkmenu.rs`).
     link_menu: Option<linkmenu::Target>,
     /// The marked IOC under the right click while the context menu is open (`ioc_marks.rs`).
-    ioc_mark_menu: Option<ioc_marks::Target>,
+    ioc_mark_menu: Option<ioc_marks_app::Target>,
     /// A snippet for other panes waiting for the answer to "insert anyway?".
     snippet_scope_confirm: Option<snippet_scope::Pending>,
     /// The open palette lists the snippets for other panes too (dimmed); off at every opening.
@@ -1149,7 +1150,7 @@ struct App {
     /// Log highlighting: the IOC lists and the cache of row spans (see `loghl_app.rs`).
     loghl: loghl_app::State,
     /// IOC marks in the output: the cache of row marks (see `ioc_marks.rs`).
-    ioc_marks: ioc_marks::State,
+    ioc_marks: ioc_marks_app::State,
     /// The notices that came from the config file (the ones of its last read are in `notices` too):
     /// a reload replaces only these, so notices of other sources (themes, snippets, backups, save errors) stay.
     config_notices: Vec<String>,
@@ -6165,7 +6166,7 @@ impl App {
                 let link = linkmenu::at_click(pane, position, pane.metrics(metrics));
                 // The fields, not `App::ioc_marker`: the pane is borrowed from the window.
                 let mark = self.settings.terminal.mark_iocs.then(|| {
-                    ioc_marks::at_click(
+                    ioc_marks_app::at_click(
                         &self.ioc_marks.marker,
                         pane,
                         position,
