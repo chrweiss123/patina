@@ -3604,6 +3604,7 @@ name = "patina-when"
 version = "2.4.0"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]

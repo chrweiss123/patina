@@ -445,3 +445,8 @@ fn relays_toml() {
 fn relay_invite() {
     run("relay_invite", patina_fuzz::relay_invite);
 }
+
+#[test]
+fn when_expr() {
+    run("when_expr", patina_fuzz::when_expr);
+}
