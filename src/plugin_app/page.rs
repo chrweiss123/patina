@@ -11,7 +11,7 @@ use super::{Msg as PluginMsg, State};
 use crate::i18n::{fill, tr};
 use crate::plugin::archive::MAX_ARCHIVE;
 use crate::plugin::install::{self, Review};
-use crate::settings_plugins::{self, Request, Row, RowState};
+use crate::settings_plugins::{self, Listing, RepoLocks, RepoRow, Request, Row, RowState};
 use crate::settings_ui;
 use crate::{App, Message};
 
@@ -26,6 +26,15 @@ pub(crate) enum Msg {
     Installed(Result<String, String>),
     /// A change of the folder was done (the text to show).
     Changed(Result<String, String>),
+    /// The repositories were read or one was removed (with a warning, if any).
+    Repos(Result<(Vec<RepoRow>, Option<String>), String>),
+    /// A repository was added.
+    RepoAdded(Result<Vec<RepoRow>, String>),
+    /// The list of a repository was fetched and verified.
+    RepoListed(Result<Listing, String>),
+    /// A package of a repository was downloaded, checked against its entry and read for the
+    /// review (and the name of the repository).
+    Downloaded(Result<(Box<Review>, String), String>),
 }
 
 fn page(msg: Msg) -> Message {
@@ -102,6 +111,64 @@ impl App {
             Msg::Inspected(Ok(review)) => {
                 if let Some(dialog) = &mut self.settings_dialog {
                     dialog.plugins.set_review(*review);
+                    dialog.plugins.set_source(None);
+                }
+                Task::none()
+            }
+            Msg::Repos(result) => {
+                if let Some(dialog) = &mut self.settings_dialog {
+                    let page = &mut dialog.plugins;
+                    page.end_repo();
+                    match result {
+                        Ok((rows, warning)) => {
+                            page.set_repos(rows);
+                            page.repo_note = warning.map(|text| (text, true));
+                        }
+                        Err(why) => page.repo_say(why, true),
+                    }
+                }
+                Task::none()
+            }
+            Msg::RepoAdded(result) => {
+                if let Some(dialog) = &mut self.settings_dialog {
+                    let page = &mut dialog.plugins;
+                    page.end_repo();
+                    match result {
+                        Ok(rows) => {
+                            page.set_repos(rows);
+                            page.repo_added();
+                        }
+                        Err(why) => page.repo_say(why, true),
+                    }
+                }
+                Task::none()
+            }
+            Msg::RepoListed(result) => {
+                if let Some(dialog) = &mut self.settings_dialog {
+                    let page = &mut dialog.plugins;
+                    page.end_repo();
+                    match result {
+                        Ok(listing) => {
+                            page.repo_note = None;
+                            page.set_listing(listing);
+                        }
+                        Err(why) => page.repo_say(why, true),
+                    }
+                }
+                Task::none()
+            }
+            Msg::Downloaded(result) => {
+                if let Some(dialog) = &mut self.settings_dialog {
+                    let page = &mut dialog.plugins;
+                    page.end_repo();
+                    match result {
+                        Ok((review, name)) => {
+                            page.repo_note = None;
+                            page.set_review(*review);
+                            page.set_source(Some(name));
+                        }
+                        Err(why) => page.repo_say(why, true),
+                    }
                 }
                 Task::none()
             }
@@ -138,8 +205,117 @@ impl App {
         }
     }
 
+    /// Runs `work` for a repository request in the background (one at a time); `done` makes the
+    /// answer a message. The policy is looked at again inside `work`.
+    fn plugin_repo_job<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(std::path::PathBuf, &'static crate::policy::Policy) -> Result<T, String>
+            + Send
+            + 'static,
+        done: fn(Result<T, String>) -> Msg,
+    ) -> Task<Message> {
+        let Some(path) = self.plugins.repos_file.clone() else {
+            self.plugin_repo_say(
+                tr("The repositories cannot be kept: there is no config folder.").to_owned(),
+            );
+            return Task::none();
+        };
+        let Some(dialog) = &mut self.settings_dialog else {
+            return Task::none();
+        };
+        if !dialog.plugins.begin_repo() {
+            return Task::none();
+        }
+        let policy = crate::policy::current();
+        Task::perform(
+            crate::updater::blocking(move || work(path, policy)),
+            move |result| page(done(result.unwrap_or_else(Err))),
+        )
+    }
+
+    fn plugin_repo_say(&mut self, text: String) {
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.plugins.repo_say(text, true);
+        }
+    }
+
+    /// The repositories are read when the Plugins page is first shown (nothing is fetched).
+    pub(crate) fn plugin_repos_load(&mut self) -> Task<Message> {
+        if !self.plugin_page_shown() {
+            return Task::none();
+        }
+        let Some(dialog) = &mut self.settings_dialog else {
+            return Task::none();
+        };
+        if dialog.plugins.repos_loaded || !dialog.plugins.begin_repo() {
+            return Task::none();
+        }
+        let path = self.plugins.repos_file.clone();
+        let policy = crate::policy::current();
+        Task::perform(
+            crate::updater::blocking(move || super::repos::load(path.as_deref(), policy)),
+            |result| page(Msg::Repos(result)),
+        )
+    }
+
+    /// A request about the repositories (see `settings_plugins::Request`).
+    fn plugin_repo_request(&mut self, request: Request) -> Task<Message> {
+        match request {
+            Request::RepoAdd { name, url, key } => self.plugin_repo_job(
+                move |path, policy| super::repos::add(&path, policy, &name, &url, &key, now()),
+                Msg::RepoAdded,
+            ),
+            Request::RepoRemove(id) => self.plugin_repo_job(
+                move |path, policy| {
+                    super::repos::remove(&path, policy, &id).map(|rows| (rows, None))
+                },
+                Msg::Repos,
+            ),
+            Request::RepoFetch(id) => {
+                let net = self.plugins.net();
+                self.plugin_repo_job(
+                    move |path, policy| super::repos::fetch_list(&*net, &path, policy, &id),
+                    Msg::RepoListed,
+                )
+            }
+            Request::RepoGet { repo, plugin } => {
+                let Some(dir) = self.plugins.data_dir.clone() else {
+                    self.plugin_repo_say(
+                        tr("Plugins cannot be installed: there is no data folder.").to_owned(),
+                    );
+                    return Task::none();
+                };
+                let found = self.settings_dialog.as_ref().and_then(|d| {
+                    let entry = d.plugins.entry(&repo, &plugin)?.clone();
+                    Some((entry, d.plugins.repo(&repo)?.name.clone()))
+                });
+                let Some((entry, name)) = found else {
+                    return Task::none();
+                };
+                let net = self.plugins.net();
+                self.plugin_repo_job(
+                    move |path, policy| {
+                        super::repos::review(&*net, &path, policy, &repo, &entry, &dir)
+                            .map(|review| (Box::new(review), name))
+                    },
+                    Msg::Downloaded,
+                )
+            }
+            _ => Task::none(),
+        }
+    }
+
     /// What the page asked for.
     pub(crate) fn plugin_request(&mut self, request: Request) -> Task<Message> {
+        if matches!(
+            request,
+            Request::RepoAdd { .. }
+                | Request::RepoRemove(_)
+                | Request::RepoFetch(_)
+                | Request::RepoGet { .. }
+        ) {
+            return self.plugin_repo_request(request);
+        }
         let Some(dir) = self.plugins.data_dir.clone() else {
             return Task::none();
         };
@@ -228,6 +404,10 @@ impl App {
                 self.open_link(settings_plugins::DOCS_URL);
                 Task::none()
             }
+            Request::RepoAdd { .. }
+            | Request::RepoRemove(_)
+            | Request::RepoFetch(_)
+            | Request::RepoGet { .. } => Task::none(),
         }
     }
 
@@ -380,7 +560,7 @@ impl App {
     }
 
     /// Whether the settings dialog is open on the Plugins page.
-    fn plugin_page_shown(&self) -> bool {
+    pub(crate) fn plugin_page_shown(&self) -> bool {
         self.settings_dialog
             .as_ref()
             .is_some_and(|dialog| dialog.category == settings_ui::Category::Plugins)
@@ -399,9 +579,15 @@ impl App {
         } else {
             (Vec::new(), Vec::new())
         };
+        let policy = crate::policy::current();
+        let locks = RepoLocks {
+            repos: policy.locked(crate::policy::Locked::Repos),
+            user: policy.locked(crate::policy::Locked::UserRepos),
+        };
         if let Some(dialog) = &mut self.settings_dialog {
             dialog.plugins.rows = rows;
             dialog.plugins.problems = problems;
+            dialog.plugins.locks = locks;
             if rebuild {
                 // The pages of the modules and those of the plugins, in one schema.
                 let (mut active, mut all_texts, set) = (

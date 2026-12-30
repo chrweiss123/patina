@@ -42,6 +42,7 @@ mod app;
 mod convert;
 pub(crate) mod page;
 mod panes;
+pub(crate) mod repos;
 mod send;
 pub(crate) mod view;
 pub use panes::PaneOpen;
@@ -234,6 +235,8 @@ impl Deps {
 /// The state of all plugins of the app.
 pub struct Plugins {
     pub data_dir: Option<PathBuf>,
+    /// `plugin-repos.toml` (`None`: no config folder; the repositories cannot be changed).
+    pub repos_file: Option<PathBuf>,
     /// The safe mode (`--no-plugins`): nothing is loaded.
     pub safe_mode: bool,
     /// The switch "Plugins" in the settings is off.
@@ -295,6 +298,7 @@ impl Plugins {
         }));
         Plugins {
             data_dir,
+            repos_file: repos::path(),
             safe_mode,
             off: false,
             list: Vec::new(),
@@ -322,6 +326,11 @@ impl Plugins {
             direct: Vec::new(),
             sends: BTreeMap::new(),
         }
+    }
+
+    /// The network client of the plugins (the repositories use it too).
+    pub fn net(&self) -> Arc<dyn Fetcher> {
+        self.deps.net.clone()
     }
 
     pub fn find(&self, id: &str) -> Option<&Plugin> {

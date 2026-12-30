@@ -5054,7 +5054,8 @@ impl App {
             self.ai_page_refresh();
             Task::none()
         };
-        Task::batch([task, reveal, scroll, hosts, keys])
+        let repos = self.plugin_repos_load();
+        Task::batch([task, reveal, scroll, hosts, keys, repos])
     }
 
     /// Closes the settings dialog; text edits that wait to be applied are applied first.

@@ -537,3 +537,52 @@ fn marks_and_hover_cards_of_a_plugin_reach_the_terminal_text() {
     app.plugins.stop("marks");
     assert!(app.plugins.marks().is_none());
 }
+
+#[test]
+fn a_package_from_a_repository_opens_the_review_and_installs_nothing() {
+    use super::page::Msg as Page;
+    use crate::settings_plugins::{RepoRow, Request};
+
+    let data = TempDir::new();
+    let mut app = app(&data);
+    app.settings_dialog = Some(crate::settings_ui::State::new());
+    let rows = vec![RepoRow {
+        id: "corp".into(),
+        name: "Corp".into(),
+        url: "https://corp.example/".into(),
+        key: "a".repeat(64),
+        policy: true,
+        blocked: None,
+        enabled: true,
+    }];
+    let _ = app.plugin_page_message(Page::Repos(Ok((rows, None))));
+    fn page(app: &App) -> &crate::settings_plugins::State {
+        &app.settings_dialog.as_ref().expect("the dialog").plugins
+    }
+    assert!(page(&app).repos_loaded);
+
+    // Without a config folder (tests have none) nothing is changed or fetched; the page says so.
+    assert!(app.plugins.repos_file.is_none());
+    let _ = app.plugin_request(Request::RepoFetch("corp".into()));
+    let _ = app.plugin_request(Request::RepoRemove("mine".into()));
+    assert!(page(&app)
+        .repo_note
+        .as_ref()
+        .is_some_and(|(_, error)| *error));
+    assert!(page(&app).review().is_none());
+
+    // A package that was downloaded and checked goes to the review, with its repository.
+    let bytes = package(&manifest("demo", DEMO_RIGHTS, DEMO_DOCKS), DEMO);
+    let review = install::inspect(&bytes, data.path()).expect("a review");
+    let _ = app.plugin_page_message(Page::Downloaded(Ok((Box::new(review), "Corp".into()))));
+    assert_eq!(
+        page(&app).review().map(|r| r.package.manifest.id.as_str()),
+        Some("demo")
+    );
+    // Nothing is installed until the user presses Install.
+    assert!(!install::plugins_dir(data.path()).exists());
+    assert!(!install::consent_path(data.path(), "demo").exists());
+    // A failed download only says why.
+    let _ = app.plugin_page_message(Page::Downloaded(Err("no".into())));
+    assert_eq!(page(&app).repo_note, Some(("no".to_owned(), true)));
+}

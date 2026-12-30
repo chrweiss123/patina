@@ -60,10 +60,6 @@ pub struct Server {
     port: u16,
     ca: Vec<u8>,
     seen: Arc<Mutex<Vec<Seen>>>,
-    #[allow(
-        dead_code,
-        reason = "the repository client is not wired into the app yet"
-    )]
     files: Files,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -163,10 +159,6 @@ impl Server {
         self.seen.lock().unwrap().clone()
     }
 
-    #[allow(
-        dead_code,
-        reason = "the repository client is not wired into the app yet"
-    )]
     /// Serves `body` with `status` at `path` from now on (for a 3xx, `body` is the `Location`).
     pub fn set_file(&self, path: &str, status: u16, body: Vec<u8>) {
         self.files

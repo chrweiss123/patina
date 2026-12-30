@@ -381,6 +381,7 @@ pub const ENTRIES: &[Entry] = &[
     whole(Plugins),
     row(Plugins, None, "Documentation").keywords(&["docs", "help", "hilfe"]),
     part(Plugins, "Install from file"),
+    part(Plugins, "Repositories"),
     part(Plugins, "Installed plugins"),
     // AI assistant
     whole(Ai).keywords(&["ki", "llm", "ollama", "openai", "chat"]),

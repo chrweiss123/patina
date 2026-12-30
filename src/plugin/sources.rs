@@ -12,11 +12,6 @@
 //! There is no repository built in: the user adds one, or the system policy sets it
 //! (`[[plugin_repo]]`). Plain Rust without I/O (compiled in the fuzz crate too).
 
-#![allow(
-    dead_code,
-    reason = "the repository client is not wired into the app yet"
-)]
-
 use std::collections::BTreeSet;
 
 use super::install::{Consent, Review};
@@ -28,6 +23,8 @@ use crate::config::{parse_line, quote, Line, Value};
 use crate::policy::Policy;
 
 pub const MAX_USER_REPOS: usize = 16;
+/// The most repositories whose last accepted list is remembered (user and policy repositories).
+pub const MAX_SEEN: usize = 64;
 pub const MAX_URL: usize = 200;
 /// The reserved start of the ids of repositories set by the system policy.
 pub const POLICY_PREFIX: &str = "policy-";
@@ -42,6 +39,10 @@ pub fn key_ok(key: &str) -> bool {
     sign::fingerprint_ok(key)
 }
 
+#[allow(
+    dead_code,
+    reason = "trusted sources (install without the review) are not wired into the app"
+)]
 /// The end of a fingerprint for compact places: `…` and its first 12 characters.
 pub fn short_key(key: &str) -> String {
     let start: String = key.chars().take(12).collect();
@@ -111,6 +112,16 @@ impl RepoUrl {
     /// server or a folder above the repository.
     pub fn join(&self, rel: &str) -> Option<String> {
         valid_rel_path(rel).then(|| format!("{}{rel}", self.url))
+    }
+}
+
+impl RepoUrl {
+    /// The path of a file of the repository on its server (starting with `/`), as the request
+    /// needs it; `None` for a `rel` that [`valid_rel_path`] refuses.
+    pub fn path_for(&self, rel: &str) -> Option<String> {
+        let full = self.join(rel)?;
+        full.strip_prefix(&format!("https://{}", self.host.id()))
+            .map(str::to_owned)
     }
 }
 
@@ -232,14 +243,62 @@ impl TrustList {
     }
 }
 
-/// `plugin-repos.toml`: the user's repositories and trusted sources (the policy's repositories
-/// are never stored here).
+/// The newest list accepted from a repository: a later list must not be older.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeenList {
+    pub url: String,
+    /// The key pinned when it was accepted (another key starts again).
+    pub key: String,
+    /// `generated` of the list, Unix seconds.
+    pub generated: u64,
+}
+
+/// `plugin-repos.toml`: the user's repositories, the newest list accepted from every repository
+/// and trusted sources (the policy's repositories are never stored as repositories here).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RepoFile {
     pub check_daily: bool,
     /// User repositories only.
     pub repos: Vec<RepoDef>,
+    pub seen: Vec<SeenList>,
     pub trusted: TrustList,
+}
+
+impl RepoFile {
+    /// `generated` of the newest list accepted from the repository at `url` with the pinned
+    /// `key`.
+    pub fn last_generated(&self, url: &str, key: &str) -> Option<u64> {
+        self.seen
+            .iter()
+            .find(|seen| seen.url == url && seen.key == key)
+            .map(|seen| seen.generated)
+    }
+
+    /// Remembers an accepted list (never lowers what is remembered). False if it cannot be
+    /// remembered (the table is full, or the number cannot be written as a TOML integer): the
+    /// list is then not used.
+    pub fn note_generated(&mut self, url: &str, key: &str, generated: u64) -> bool {
+        if generated > i64::MAX as u64 || !key_ok(key) {
+            return false;
+        }
+        if let Some(seen) = self
+            .seen
+            .iter_mut()
+            .find(|seen| seen.url == url && seen.key == key)
+        {
+            seen.generated = seen.generated.max(generated);
+            return true;
+        }
+        if self.seen.len() >= MAX_SEEN {
+            return false;
+        }
+        self.seen.push(SeenList {
+            url: url.to_owned(),
+            key: key.to_owned(),
+            generated,
+        });
+        true
+    }
 }
 
 /// An id the user's repositories may have.
@@ -257,6 +316,7 @@ struct Draft {
     label: String,
     enabled: Option<bool>,
     added: u64,
+    generated: u64,
 }
 
 impl Draft {
@@ -269,6 +329,7 @@ impl Draft {
             ("label", Value::Str(text)) => self.label = text,
             ("enabled", Value::Bool(on)) => self.enabled = Some(on),
             ("added", Value::Int(secs)) => self.added = u64::try_from(secs).unwrap_or(0),
+            ("generated", Value::Int(secs)) => self.generated = u64::try_from(secs).unwrap_or(0),
             _ => {}
         }
     }
@@ -300,6 +361,7 @@ impl Draft {
 enum Table {
     Top,
     Repo,
+    Seen,
     TrustedRepo,
     TrustedKey,
     Other,
@@ -313,6 +375,14 @@ pub fn parse_repo_file(text: &str) -> RepoFile {
             Table::Repo => {
                 if let Some(done) = draft.repo(file) {
                     file.repos.push(done);
+                }
+            }
+            Table::Seen => {
+                if let (Some(url), Some(key)) = (
+                    draft.url.and_then(|url| RepoUrl::parse(&url).ok()),
+                    draft.key,
+                ) {
+                    file.note_generated(url.as_str(), &key, draft.generated);
                 }
             }
             Table::TrustedRepo => {
@@ -344,6 +414,7 @@ pub fn parse_repo_file(text: &str) -> RepoFile {
                 finish(&mut file, table, std::mem::take(&mut draft));
                 table = match name.as_str() {
                     "repo" => Table::Repo,
+                    "seen" => Table::Seen,
                     "trusted_repo" => Table::TrustedRepo,
                     "trusted_key" => Table::TrustedKey,
                     _ => Table::Other,
@@ -381,6 +452,14 @@ pub fn serialize_repo_file(file: &RepoFile) -> String {
             repo.enabled,
             // Kept readable as a TOML integer.
             repo.added.min(i64::MAX as u64)
+        );
+    }
+    for seen in &file.seen {
+        out += &format!(
+            "\n[[seen]]\nurl = {}\nkey = {}\ngenerated = {}\n",
+            quote(&seen.url),
+            quote(&seen.key),
+            seen.generated.min(i64::MAX as u64)
         );
     }
     file.trusted.serialize(&mut out);
@@ -485,6 +564,10 @@ pub fn effective_repos(file: &RepoFile, policy: &Policy) -> Vec<RepoView> {
     out
 }
 
+#[allow(
+    dead_code,
+    reason = "trusted sources (install without the review) are not wired into the app"
+)]
 /// Where a package came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Origin {
@@ -494,6 +577,10 @@ pub enum Origin {
     Repo { id: String },
 }
 
+#[allow(
+    dead_code,
+    reason = "trusted sources (install without the review) are not wired into the app"
+)]
 /// The trusted source a plugin came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Via {
@@ -503,6 +590,10 @@ pub enum Via {
     Key { key: String },
 }
 
+#[allow(
+    dead_code,
+    reason = "trusted sources (install without the review) are not wired into the app"
+)]
 impl Via {
     /// How the log writes it: `repo.<id>` or `key.<fingerprint>`.
     pub fn log_id(&self) -> String {
@@ -521,16 +612,28 @@ impl Via {
     }
 }
 
+#[allow(
+    dead_code,
+    reason = "trusted sources (install without the review) are not wired into the app"
+)]
 /// Whether the repository at `url` with the pinned `key` is trusted now (marked and allowed).
 pub fn repo_trusted(list: &TrustList, policy: &Policy, url: &str, key: &str) -> bool {
     policy.repo_trust_allowed(url) && list.has_repo(url, key)
 }
 
+#[allow(
+    dead_code,
+    reason = "trusted sources (install without the review) are not wired into the app"
+)]
 /// Whether the signing key `key` is trusted now (marked and allowed).
 pub fn key_trusted(list: &TrustList, policy: &Policy, key: &str) -> bool {
     policy.key_trust_allowed(key) && list.has_key(key)
 }
 
+#[allow(
+    dead_code,
+    reason = "trusted sources (install without the review) are not wired into the app"
+)]
 /// The trusted source of a reviewed package from `origin`, if it may skip the review: from a
 /// trusted repository the policy allows, or signed with a trusted key. Never for a danger (a
 /// changed key, an unsigned file where a signed one was) or an unsigned file.
@@ -563,6 +666,10 @@ pub fn via(
     })
 }
 
+#[allow(
+    dead_code,
+    reason = "trusted sources (install without the review) are not wired into the app"
+)]
 /// What a trusted source grants without a review: every right and target the manifest asks for
 /// and the policy allows, except what the user took back for the installed version (asked at
 /// that time, not granted). `allowed`: the policy's answer for a right (and a target for

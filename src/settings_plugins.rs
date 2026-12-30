@@ -18,17 +18,23 @@ use iced::{Alignment, Element, Length};
 use crate::config::Settings;
 use crate::i18n::{fill, tr};
 use crate::plugin::install::{Need, Review};
+use crate::plugin::repo::{self, IndexEntry, Offer};
+use crate::plugin::sources::{self, RepoUrl};
 use crate::plugin::trust::Trust;
 use crate::present_view::text;
 use crate::settings_pages::{
-    button_of, confirm_row, error_hint, field_button, muted, note_hint, path_row, section, setting,
-    switch, switch_with, tick,
+    button_of, confirm_row, error_hint, field, field_button, locked_value, muted, note_hint,
+    path_row, section, setting, switch, switch_with, tick,
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::{dim, ButtonKind};
 
 /// The id of the path field.
 pub const PATH_FIELD: &str = "plugins-path";
+/// The ids of the fields of a new repository.
+pub const REPO_NAME_FIELD: &str = "plugins-repo-name";
+pub const REPO_URL_FIELD: &str = "plugins-repo-url";
+pub const REPO_KEY_FIELD: &str = "plugins-repo-key";
 /// The file name ending of plugin files (a dropped file must have it).
 pub const EXTENSION: &str = "patina-plugin";
 /// The plugin documentation.
@@ -55,6 +61,22 @@ pub enum Request {
         targets: BTreeSet<String>,
     },
     Remove(String),
+    /// Add a repository (`url` as `RepoUrl` writes it, `key` a fingerprint; the application
+    /// checks both again, and the system policy).
+    RepoAdd {
+        name: String,
+        url: String,
+        key: String,
+    },
+    /// Remove a repository of the user's (by id).
+    RepoRemove(String),
+    /// Fetch the list of a repository (by id).
+    RepoFetch(String),
+    /// Download a plugin a list offers (repository id, plugin id) for the install review.
+    RepoGet {
+        repo: String,
+        plugin: String,
+    },
     OpenDocs,
 }
 
@@ -75,7 +97,57 @@ pub enum Msg {
     Remove(String),
     RemoveConfirm,
     RemoveCancel,
+    RepoName(String),
+    RepoUrl(String),
+    RepoKey(String),
+    RepoAdd,
+    RepoRemove(String),
+    RepoRemoveConfirm,
+    RepoRemoveCancel,
+    RepoFetch(String),
+    RepoGet(String, String),
     OpenDocs,
+}
+
+/// A repository as the page shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepoRow {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    /// The pinned fingerprint.
+    pub key: String,
+    /// Set by the system policy: cannot be removed or changed.
+    pub policy: bool,
+    /// Why the system policy does not allow it now.
+    pub blocked: Option<String>,
+    pub enabled: bool,
+}
+
+impl RepoRow {
+    /// Whether its list may be fetched (and its plugins downloaded).
+    fn usable(&self) -> bool {
+        self.blocked.is_none() && self.enabled
+    }
+}
+
+/// What the system policy holds of the repositories.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RepoLocks {
+    /// No repository may be used.
+    pub repos: bool,
+    /// The user may add none of their own.
+    pub user: bool,
+}
+
+/// A list fetched from a repository: verified, newest accepted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listing {
+    /// The repository's id.
+    pub repo: String,
+    /// The name the list gives itself.
+    pub name: String,
+    pub entries: Vec<IndexEntry>,
 }
 
 /// Where an installed plugin stands, as the page shows it.
@@ -131,6 +203,22 @@ pub struct State {
     removing: Option<String>,
     /// The last thing that went wrong or worked (text, is an error).
     pub note: Option<(String, bool)>,
+    /// The repositories (the policy's and the user's); `repos_loaded` once they were read.
+    pub repos: Vec<RepoRow>,
+    pub repos_loaded: bool,
+    pub locks: RepoLocks,
+    /// The last thing that went wrong or worked with the repositories.
+    pub repo_note: Option<(String, bool)>,
+    /// The lists fetched in this window (nothing is fetched before the user asks).
+    lists: Vec<Listing>,
+    repo_name: String,
+    repo_url: String,
+    repo_key: String,
+    repo_removing: Option<String>,
+    /// A repository request is under way: no second one starts.
+    busy: bool,
+    /// The repository the package under review came from (its name).
+    from: Option<String>,
 }
 
 impl State {
@@ -146,6 +234,7 @@ impl State {
             (_, Some(c)) => (c.granted.clone(), c.targets.clone()),
         };
         self.note = None;
+        self.repo_note = None;
         self.review = Some(Reviewing {
             review,
             granted,
@@ -156,6 +245,117 @@ impl State {
 
     pub fn show_list(&mut self) {
         self.review = None;
+        self.from = None;
+    }
+
+    /// The repositories as they stand now.
+    pub fn set_repos(&mut self, repos: Vec<RepoRow>) {
+        self.repos = repos;
+        self.repos_loaded = true;
+        self.lists
+            .retain(|l| self.repos.iter().any(|r| r.id == l.repo));
+    }
+
+    /// A list that was fetched and verified replaces the earlier one of its repository.
+    pub fn set_listing(&mut self, listing: Listing) {
+        self.lists.retain(|l| l.repo != listing.repo);
+        self.lists.push(listing);
+    }
+
+    /// The package under review came from this repository.
+    pub fn set_source(&mut self, name: Option<String>) {
+        self.from = name;
+    }
+
+    /// A repository request begins (false: one is under way).
+    pub fn begin_repo(&mut self) -> bool {
+        !std::mem::replace(&mut self.busy, true)
+    }
+
+    /// The repository request is over.
+    pub fn end_repo(&mut self) {
+        self.busy = false;
+    }
+
+    /// A repository was added: the fields are empty again.
+    pub fn repo_added(&mut self) {
+        self.repo_name.clear();
+        self.repo_url.clear();
+        self.repo_key.clear();
+        self.repo_note = None;
+    }
+
+    pub fn repo_say(&mut self, text: String, error: bool) {
+        self.repo_note = Some((text, error));
+    }
+
+    pub fn repo(&self, id: &str) -> Option<&RepoRow> {
+        self.repos.iter().find(|r| r.id == id)
+    }
+
+    /// The entry a fetched list has for `plugin`.
+    pub fn entry(&self, repo: &str, plugin: &str) -> Option<&IndexEntry> {
+        self.lists
+            .iter()
+            .find(|l| l.repo == repo)?
+            .entries
+            .iter()
+            .find(|e| e.id == plugin)
+    }
+
+    /// The version of an installed plugin.
+    pub fn installed_version(&self, plugin: &str) -> Option<&str> {
+        self.rows
+            .iter()
+            .find(|r| r.name == plugin)
+            .map(|r| r.version.as_str())
+    }
+
+    /// What the fetched list of `repo` can do for `plugin` now.
+    pub fn offer(&self, repo: &str, plugin: &str) -> Option<Offer> {
+        let entry = self.entry(repo, plugin)?;
+        Some(repo::offer(entry, self.installed_version(plugin)))
+    }
+
+    /// A fetched list that offers a newer version of an installed plugin: the repository and
+    /// the version.
+    fn update_for(&self, plugin: &str) -> Option<(&str, &str)> {
+        self.lists.iter().find_map(|l| {
+            let usable = self.repo(&l.repo).is_some_and(RepoRow::usable);
+            let entry = l.entries.iter().find(|e| e.id == plugin)?;
+            let newer = matches!(
+                repo::offer(entry, self.installed_version(plugin)),
+                Offer::Update { .. } | Offer::Replace { .. }
+            );
+            (usable && newer).then_some((l.repo.as_str(), entry.version.as_str()))
+        })
+    }
+
+    /// The new repository from the three fields, or what is wrong with them.
+    fn new_repo(&self) -> Result<(String, String, String), String> {
+        let url = RepoUrl::parse(self.repo_url.trim()).map_err(repo_url_text)?;
+        let key: String = self
+            .repo_key
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_ascii_lowercase();
+        if !sources::key_ok(&key) {
+            return Err(tr("The fingerprint is 64 hexadecimal digits (0-9, a-f).").to_owned());
+        }
+        let name = match self.repo_name.trim() {
+            "" => url.host().id(),
+            name => name.to_owned(),
+        };
+        if !repo::one_line(&name, repo::MAX_REPO_NAME) {
+            return Err(tr("The name is one line of at most 60 characters.").to_owned());
+        }
+        Ok((name, url.as_str().to_owned(), key))
+    }
+
+    /// Whether the three fields may be sent.
+    fn can_add(&self) -> bool {
+        !self.locks.user && !self.repo_url.trim().is_empty() && !self.repo_key.trim().is_empty()
     }
 
     /// The package under review.
@@ -170,6 +370,59 @@ impl State {
 
     pub fn update(&mut self, msg: Msg) -> Option<Request> {
         match msg {
+            Msg::RepoName(text) => {
+                self.repo_name = text;
+                None
+            }
+            Msg::RepoUrl(text) => {
+                self.repo_url = text;
+                None
+            }
+            Msg::RepoKey(text) => {
+                self.repo_key = text;
+                None
+            }
+            Msg::RepoAdd => {
+                if !self.can_add() {
+                    return None;
+                }
+                match self.new_repo() {
+                    Ok((name, url, key)) => Some(Request::RepoAdd { name, url, key }),
+                    Err(why) => {
+                        self.repo_note = Some((why, true));
+                        None
+                    }
+                }
+            }
+            Msg::RepoRemove(id) => {
+                // Only the user's own can be removed.
+                if self.repo(&id).is_some_and(|r| !r.policy) {
+                    self.repo_removing = Some(id);
+                }
+                None
+            }
+            Msg::RepoRemoveCancel => {
+                self.repo_removing = None;
+                None
+            }
+            Msg::RepoRemoveConfirm => {
+                let id = self.repo_removing.take()?;
+                self.repo(&id)
+                    .is_some_and(|r| !r.policy)
+                    .then_some(Request::RepoRemove(id))
+            }
+            Msg::RepoFetch(id) => {
+                let usable = !self.locks.repos && self.repo(&id).is_some_and(RepoRow::usable);
+                (usable && !self.busy).then_some(Request::RepoFetch(id))
+            }
+            Msg::RepoGet(repo, plugin) => {
+                let usable = !self.locks.repos && self.repo(&repo).is_some_and(RepoRow::usable);
+                let wanted = matches!(
+                    self.offer(&repo, &plugin),
+                    Some(Offer::Install | Offer::Update { .. } | Offer::Replace { .. })
+                );
+                (usable && wanted && !self.busy).then_some(Request::RepoGet { repo, plugin })
+            }
             Msg::Path(path) => {
                 self.path = path;
                 None
@@ -292,6 +545,14 @@ fn msg(msg: Msg) -> Message {
     Message::Plugins(msg)
 }
 
+/// What is wrong with a repository address, as the page says it.
+fn repo_url_text(error: repo::RepoError) -> String {
+    match error {
+        repo::RepoError::HttpsOnly => tr("Repositories are reached with https:// only.").to_owned(),
+        _ => tr("The address is not valid (https://, a name, no query).").to_owned(),
+    }
+}
+
 /// The short form of a key fingerprint.
 fn short(key: &str) -> String {
     key.chars().take(16).collect()
@@ -318,7 +579,11 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
     }
     sections.push(install_section(state));
     if let Some(r) = &state.review {
-        sections.push(review_section(r));
+        sections.push(review_section(r, state.from.as_deref()));
+    }
+    sections.push(repos_section(state));
+    if !state.lists.is_empty() {
+        sections.push(available_section(state));
     }
     sections.push(list_section(state));
     column(sections)
@@ -354,7 +619,7 @@ fn install_section<'a>(state: &'a State) -> Element<'a, Message> {
     section(Some(tr("Install from file")), rows)
 }
 
-fn review_section<'a>(r: &'a Reviewing) -> Element<'a, Message> {
+fn review_section<'a>(r: &'a Reviewing, from: Option<&str>) -> Element<'a, Message> {
     let m = &r.review.package.manifest;
     let title = fill(
         tr("{name} {version} by {author}"),
@@ -368,6 +633,12 @@ fn review_section<'a>(r: &'a Reviewing) -> Element<'a, Message> {
         text(title).size(dim::font_ui()).into(),
         muted(crate::plugin::shown(&m.description, 400)),
     ];
+    if let Some(name) = from {
+        rows.push(muted(fill(
+            tr("From the repository “{name}”."),
+            &[("name", &crate::plugin::shown(name, 60))],
+        )));
+    }
     rows.push(match &r.review.trust {
         Trust::Unsigned { .. } => {
             error_hint(tr("Not signed. Nobody vouches for who made it.").to_owned())
@@ -436,6 +707,224 @@ fn review_section<'a>(r: &'a Reviewing) -> Element<'a, Message> {
     section(Some(tr("Review")), rows)
 }
 
+fn repos_section<'a>(state: &'a State) -> Element<'a, Message> {
+    let mut rows: Vec<Element<'a, Message>> = Vec::new();
+    if state.locks.repos {
+        rows.push(locked_value(
+            tr("Plugin repositories are held off by the system policy.").to_owned(),
+        ));
+    }
+    if !state.repos_loaded {
+        rows.push(muted(tr("Reading the repositories…").to_owned()));
+    } else if state.repos.is_empty() {
+        rows.push(muted(
+            tr("No repository yet. Add one with its address and the fingerprint of its key.")
+                .to_owned(),
+        ));
+    }
+    for repo in &state.repos {
+        rows.push(repo_row(state, repo));
+    }
+    if state.locks.user {
+        if !state.locks.repos {
+            rows.push(locked_value(
+                tr("Adding repositories is held off by the system policy.").to_owned(),
+            ));
+        }
+    } else {
+        rows.push(add_repo_form(state));
+    }
+    if let Some((note, is_error)) = &state.repo_note {
+        rows.push(if *is_error {
+            error_hint(note.clone())
+        } else {
+            note_hint(note.clone())
+        });
+    }
+    section(Some(tr("Repositories")), rows)
+}
+
+fn add_repo_form<'a>(state: &'a State) -> Element<'a, Message> {
+    let name = field(
+        REPO_NAME_FIELD,
+        tr("Name (optional)"),
+        &state.repo_name,
+        |value| msg(Msg::RepoName(value)),
+        Length::Fill,
+    );
+    let url = field(
+        REPO_URL_FIELD,
+        tr("Address, starting with https://"),
+        &state.repo_url,
+        |value| msg(Msg::RepoUrl(value)),
+        Length::Fill,
+    );
+    let add = field_button(
+        tr("Add"),
+        ButtonKind::Primary,
+        state.can_add().then(|| msg(Msg::RepoAdd)),
+    );
+    let key = path_row(
+        REPO_KEY_FIELD,
+        tr("Fingerprint of its key, as the owner published it"),
+        &state.repo_key,
+        |value| msg(Msg::RepoKey(value)),
+        state.can_add().then(|| msg(Msg::RepoAdd)),
+        add,
+    );
+    column![
+        muted(
+            tr("The fingerprint is pinned: every list must be signed with that key. Compare it with the one the owner published elsewhere.")
+                .to_owned()
+        ),
+        name,
+        url,
+        key,
+    ]
+    .spacing(dim::space_s())
+    .width(Length::Fill)
+    .into()
+}
+
+fn repo_row<'a>(state: &'a State, r: &'a RepoRow) -> Element<'a, Message> {
+    let origin = if r.policy {
+        tr("Set by the system policy.").to_owned()
+    } else {
+        tr("Added by you.").to_owned()
+    };
+    let mut hint = format!(
+        "{} · {} · {origin}",
+        crate::plugin::shown(&r.url, 200),
+        short(&r.key)
+    );
+    if let Some(why) = &r.blocked {
+        hint = format!("{hint} · {why}");
+    } else if !r.enabled {
+        hint = format!("{hint} · {}", tr("Switched off in plugin-repos.toml."));
+    }
+    let fetch = {
+        let can = r.usable() && !state.locks.repos && !state.busy;
+        button_of(
+            tr("Fetch"),
+            ButtonKind::Secondary,
+            can.then(|| msg(Msg::RepoFetch(r.id.clone()))),
+        )
+    };
+    let mut controls = row![fetch]
+        .spacing(dim::space_m())
+        .align_y(Alignment::Center);
+    if !r.policy {
+        controls = controls.push(button_of(
+            tr("Remove"),
+            ButtonKind::Danger,
+            Some(msg(Msg::RepoRemove(r.id.clone()))),
+        ));
+    }
+    let mut body = column![setting(
+        crate::plugin::shown(&r.name, 60),
+        Some(hint),
+        controls.into()
+    )]
+    .width(Length::Fill);
+    if state.repo_removing.as_deref() == Some(r.id.as_str()) {
+        body = body.push(confirm_row(
+            &fill(
+                tr("Remove the repository “{name}”?"),
+                &[("name", &crate::plugin::shown(&r.name, 60))],
+            ),
+            msg(Msg::RepoRemoveCancel),
+            tr("Remove"),
+            msg(Msg::RepoRemoveConfirm),
+        ));
+    }
+    body.spacing(dim::space_s()).into()
+}
+
+fn available_section<'a>(state: &'a State) -> Element<'a, Message> {
+    let mut rows: Vec<Element<'a, Message>> = Vec::new();
+    for list in &state.lists {
+        let Some(repo) = state.repo(&list.repo) else {
+            continue;
+        };
+        rows.push(
+            text(fill(
+                tr("{list} (from “{repo}”)"),
+                &[
+                    ("list", &crate::plugin::shown(&list.name, 60)),
+                    ("repo", &crate::plugin::shown(&repo.name, 60)),
+                ],
+            ))
+            .size(dim::font_ui())
+            .into(),
+        );
+        if list.entries.is_empty() {
+            rows.push(muted(tr("The list offers no plugins.").to_owned()));
+        }
+        for entry in &list.entries {
+            rows.push(available_row(state, &list.repo, repo.usable(), entry));
+        }
+    }
+    section(Some(tr("Available plugins")), rows)
+}
+
+fn available_row<'a>(
+    state: &'a State,
+    repo: &str,
+    usable: bool,
+    entry: &'a IndexEntry,
+) -> Element<'a, Message> {
+    let title = fill(
+        tr("{title} {version}"),
+        &[
+            ("title", &crate::plugin::shown(&entry.name, 60)),
+            ("version", &entry.version),
+        ],
+    );
+    let offer = repo::offer(entry, state.installed_version(&entry.id));
+    let (status, label) = match &offer {
+        Offer::Install => (None, Some(tr("Install"))),
+        Offer::Update { from } => (
+            Some(fill(
+                tr("Newer than the installed {version}."),
+                &[("version", from)],
+            )),
+            Some(tr("Update")),
+        ),
+        Offer::Replace { from } => (
+            Some(fill(
+                tr("Replaces the installed version {version}."),
+                &[("version", from)],
+            )),
+            Some(tr("Update")),
+        ),
+        Offer::Installed => (Some(tr("Installed.").to_owned()), None),
+        Offer::Older { installed } => (
+            Some(fill(
+                tr("Older than the installed {version}."),
+                &[("version", installed)],
+            )),
+            None,
+        ),
+    };
+    let mut hint = crate::plugin::shown(&entry.authors.join(", "), 80);
+    if let Some(status) = status {
+        hint = format!("{hint} · {status}");
+    }
+    hint = format!("{hint} · {}", crate::plugin::shown(&entry.description, 200));
+    let control: Element<'a, Message> = match label {
+        Some(label) => {
+            let can = usable && !state.locks.repos && !state.busy;
+            button_of(
+                label,
+                ButtonKind::Primary,
+                can.then(|| msg(Msg::RepoGet(repo.to_owned(), entry.id.clone()))),
+            )
+        }
+        None => row![].into(),
+    };
+    setting(title, Some(hint), control)
+}
+
 fn list_section<'a>(state: &'a State) -> Element<'a, Message> {
     let mut rows: Vec<Element<'a, Message>> = Vec::new();
     if state.rows.is_empty() {
@@ -474,6 +963,14 @@ fn plugin_row<'a>(state: &'a State, p: &'a Row) -> Element<'a, Message> {
         switch_with(p.enabled, move |on| msg(Msg::Enabled(id.clone(), on)))
     };
     let shown = state.open.as_deref() == Some(p.name.as_str());
+    let update = state.update_for(&p.name).map(|(repo, version)| {
+        let can = !state.locks.repos && !state.busy;
+        button_of(
+            &fill(tr("Update to {version}"), &[("version", version)]),
+            ButtonKind::Primary,
+            can.then(|| msg(Msg::RepoGet(repo.to_owned(), p.name.clone()))),
+        )
+    });
     let controls = row![
         button_of(
             if shown {
@@ -491,6 +988,7 @@ fn plugin_row<'a>(state: &'a State, p: &'a Row) -> Element<'a, Message> {
         ),
         toggle,
     ]
+    .push(update)
     .spacing(dim::space_m())
     .align_y(Alignment::Center);
     let mut body = column![setting(title, Some(hint), controls.into())].width(Length::Fill);
@@ -620,6 +1118,255 @@ pub(crate) mod tests {
             state.update(Msg::RemoveConfirm),
             Some(Request::Remove("alarms".into()))
         );
+    }
+
+    fn repo_row(id: &str, policy: bool) -> RepoRow {
+        RepoRow {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            url: format!("https://{id}.example/"),
+            key: "a".repeat(64),
+            policy,
+            blocked: None,
+            enabled: true,
+        }
+    }
+
+    fn entry(id: &str, version: &str) -> IndexEntry {
+        IndexEntry {
+            id: id.to_owned(),
+            version: version.to_owned(),
+            name: id.to_owned(),
+            description: "A plugin.".to_owned(),
+            authors: vec!["Jane".to_owned()],
+            license: "MIT".to_owned(),
+            rights: Vec::new(),
+            net: Vec::new(),
+            file: format!("files/{id}-{version}.patina-plugin"),
+            size: 10,
+            sha256: "b".repeat(64),
+            key: "c".repeat(64),
+        }
+    }
+
+    /// Two repositories (the policy's and one of the user's), the list of the first offers
+    /// `alarms` 1.1.0 (installed: 1.0.0), `fresh` 1.0.0 and `old` 0.9.0 (installed: 1.0.0).
+    fn with_repos() -> State {
+        let mut state = with_rows();
+        let mut old = row("old");
+        old.version = "1.0.0".into();
+        state.rows[0].version = "1.0.0".into();
+        state.rows.push(old);
+        state.set_repos(vec![repo_row("corp", true), repo_row("mine", false)]);
+        state.set_listing(Listing {
+            repo: "corp".into(),
+            name: "Corp plugins".into(),
+            entries: vec![
+                entry("alarms", "1.1.0"),
+                entry("fresh", "1.0.0"),
+                entry("old", "0.9.0"),
+            ],
+        });
+        state
+    }
+
+    fn fill_form(state: &mut State, name: &str, url: &str, key: &str) {
+        state.update(Msg::RepoName(name.into()));
+        state.update(Msg::RepoUrl(url.into()));
+        state.update(Msg::RepoKey(key.into()));
+    }
+
+    #[test]
+    fn a_new_repository_needs_https_and_a_fingerprint() {
+        let mut state = State::default();
+        fill_form(&mut state, "", "", "");
+        assert_eq!(state.update(Msg::RepoAdd), None, "nothing typed");
+        for (url, key) in [
+            ("http://x.example/", "a".repeat(64)),
+            ("x.example", "a".repeat(64)),
+            ("https://127.0.0.1/", "a".repeat(64)),
+            ("https://x.example/?a=1", "a".repeat(64)),
+            ("https://x.example/", "a".repeat(63)),
+            ("https://x.example/", "g".repeat(64)),
+        ] {
+            fill_form(&mut state, "X", url, &key);
+            assert_eq!(state.update(Msg::RepoAdd), None, "{url} {key}");
+            assert!(state.repo_note.as_ref().is_some_and(|(_, error)| *error));
+            state.repo_note = None;
+        }
+        // The fingerprint may be typed in groups and in capitals; the name defaults to the host.
+        let spaced = "ABCD EF01 ".repeat(8);
+        fill_form(&mut state, "", " https://X.example/plugins ", &spaced);
+        assert_eq!(
+            state.update(Msg::RepoAdd),
+            Some(Request::RepoAdd {
+                name: "x.example".into(),
+                url: "https://x.example/plugins/".into(),
+                key: "abcdef01".repeat(8),
+            })
+        );
+        state.repo_added();
+        assert_eq!(
+            state.update(Msg::RepoAdd),
+            None,
+            "the fields are empty again"
+        );
+    }
+
+    #[test]
+    fn what_the_policy_holds_cannot_be_asked_for() {
+        let mut state = with_repos();
+        fill_form(&mut state, "X", "https://x.example/", &"a".repeat(64));
+        state.locks = RepoLocks {
+            repos: false,
+            user: true,
+        };
+        assert_eq!(
+            state.update(Msg::RepoAdd),
+            None,
+            "no repositories of one's own"
+        );
+        assert!(matches!(
+            state.update(Msg::RepoFetch("corp".into())),
+            Some(Request::RepoFetch(_))
+        ));
+        state.locks = RepoLocks {
+            repos: true,
+            user: true,
+        };
+        assert_eq!(state.update(Msg::RepoAdd), None);
+        assert_eq!(state.update(Msg::RepoFetch("corp".into())), None);
+        assert_eq!(
+            state.update(Msg::RepoGet("corp".into(), "fresh".into())),
+            None
+        );
+        // A repository the policy blocks, or that is switched off, is not fetched either.
+        state.locks = RepoLocks::default();
+        state.repos[0].blocked = Some("no".into());
+        state.repos[1].enabled = false;
+        for id in ["corp", "mine", "unknown"] {
+            assert_eq!(state.update(Msg::RepoFetch(id.into())), None, "{id}");
+        }
+        assert_eq!(
+            state.update(Msg::RepoGet("corp".into(), "fresh".into())),
+            None
+        );
+    }
+
+    #[test]
+    fn the_policys_repositories_cannot_be_removed() {
+        let mut state = with_repos();
+        assert_eq!(state.update(Msg::RepoRemove("corp".into())), None);
+        assert_eq!(state.update(Msg::RepoRemoveConfirm), None);
+        assert_eq!(state.update(Msg::RepoRemove("mine".into())), None);
+        assert_eq!(state.update(Msg::RepoRemoveCancel), None);
+        assert_eq!(state.update(Msg::RepoRemoveConfirm), None, "cancelled");
+        state.update(Msg::RepoRemove("mine".into()));
+        assert_eq!(
+            state.update(Msg::RepoRemoveConfirm),
+            Some(Request::RepoRemove("mine".into()))
+        );
+        // The lists of a repository that is gone go with it.
+        state.set_repos(vec![repo_row("mine", false)]);
+        assert!(state.entry("corp", "fresh").is_none());
+    }
+
+    #[test]
+    fn a_plugin_is_offered_by_what_is_installed() {
+        let mut state = with_repos();
+        let get = |state: &mut State, plugin: &str| {
+            let request = state.update(Msg::RepoGet("corp".into(), plugin.into()));
+            state.end_repo();
+            request
+        };
+        assert_eq!(
+            get(&mut state, "fresh"),
+            Some(Request::RepoGet {
+                repo: "corp".into(),
+                plugin: "fresh".into()
+            })
+        );
+        assert!(get(&mut state, "alarms").is_some(), "a newer version");
+        assert_eq!(get(&mut state, "old"), None, "older than the installed one");
+        state.rows[0].version = "1.1.0".into();
+        assert_eq!(get(&mut state, "alarms"), None, "already installed");
+        assert_eq!(get(&mut state, "unknown"), None, "not in the list");
+        assert_eq!(
+            state.update(Msg::RepoGet("mine".into(), "fresh".into())),
+            None
+        );
+        // An installed plugin shows the update the lists offer.
+        state.rows[0].version = "1.0.0".into();
+        assert_eq!(state.update_for("alarms"), Some(("corp", "1.1.0")));
+        assert_eq!(state.update_for("old"), None);
+        assert_eq!(state.update_for("fresh"), None);
+    }
+
+    #[test]
+    fn one_repository_request_at_a_time() {
+        let mut state = with_repos();
+        assert!(state.begin_repo());
+        assert!(!state.begin_repo());
+        assert_eq!(state.update(Msg::RepoFetch("corp".into())), None);
+        assert_eq!(
+            state.update(Msg::RepoGet("corp".into(), "fresh".into())),
+            None
+        );
+        state.end_repo();
+        assert!(state.update(Msg::RepoFetch("corp".into())).is_some());
+    }
+
+    #[test]
+    fn a_new_list_replaces_the_old_one_of_its_repository() {
+        let mut state = with_repos();
+        state.set_listing(Listing {
+            repo: "corp".into(),
+            name: "Corp plugins".into(),
+            entries: vec![entry("fresh", "2.0.0")],
+        });
+        assert_eq!(
+            state.entry("corp", "fresh").map(|e| e.version.as_str()),
+            Some("2.0.0")
+        );
+        assert!(state.entry("corp", "alarms").is_none());
+    }
+
+    /// What the page builds, as the tests of the settings see it.
+    fn built(state: &State) -> Vec<crate::settings_pages::Recorded> {
+        let ctx = crate::settings_pages::BuildCtx {
+            record: Some(Vec::new()),
+            ..Default::default()
+        };
+        let (_, ctx) =
+            crate::settings_pages::with_build(ctx, || drop(view(state, &Settings::default())));
+        ctx.record.unwrap_or_default()
+    }
+
+    #[test]
+    fn the_page_shows_the_repositories_and_what_they_offer() {
+        use crate::settings_pages::RecordKind::{Locked, Row, Section};
+        let mut state = with_repos();
+        let seen = built(&state);
+        let has = |kind, label: &str| seen.iter().any(|r| r.kind == kind && r.label == label);
+        assert!(has(Section, "Repositories") || has(Section, "Repositorys"));
+        assert!(has(Section, "Available plugins") || has(Section, "Verfügbare Plugins"));
+        for label in ["corp", "mine", "fresh 1.0.0", "alarms 1.1.0", "old 0.9.0"] {
+            assert!(has(Row, label), "{label}: {seen:?}");
+        }
+        assert!(!seen.iter().any(|r| r.kind == Locked), "nothing is held");
+        // No list fetched: no section of available plugins.
+        state.lists.clear();
+        assert!(!built(&state)
+            .iter()
+            .any(|r| r.label.starts_with("Available")));
+        // Held by the policy: the page says so.
+        state.locks = RepoLocks {
+            repos: true,
+            user: true,
+        };
+        assert!(built(&state).iter().any(|r| r.kind == Locked));
+        // The page that is not loaded yet builds too.
+        assert!(!built(&State::default()).is_empty());
     }
 
     #[test]

@@ -90,4 +90,221 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Address", "Adresse"),
     ("Switch off", "Ausschalten"),
     ("Loading…", "Wird geladen …"),
+    // Repositories
+    (
+        "The fingerprint is 64 hexadecimal digits (0-9, a-f).",
+        "Der Fingerabdruck besteht aus 64 Hexadezimalziffern (0-9, a-f).",
+    ),
+    (
+        "The name is one line of at most 60 characters.",
+        "Der Name ist eine Zeile mit höchstens 60 Zeichen.",
+    ),
+    (
+        "Repositories are reached with https:// only.",
+        "Repositorys werden nur über https:// erreicht.",
+    ),
+    (
+        "The address is not valid (https://, a name, no query).",
+        "Die Adresse ist ungültig (https://, ein Name, keine Abfrage).",
+    ),
+    (
+        "From the repository “{name}”.",
+        "Aus dem Repository „{name}“.",
+    ),
+    (
+        "Plugin repositories are held off by the system policy.",
+        "Plugin-Repositorys sind von der Systemrichtlinie ausgeschaltet.",
+    ),
+    (
+        "Reading the repositories…",
+        "Repositorys werden gelesen …",
+    ),
+    (
+        "No repository yet. Add one with its address and the fingerprint of its key.",
+        "Noch kein Repository. Füge eines mit seiner Adresse und dem Fingerabdruck seines Schlüssels hinzu.",
+    ),
+    (
+        "Adding repositories is held off by the system policy.",
+        "Das Hinzufügen von Repositorys ist von der Systemrichtlinie ausgeschaltet.",
+    ),
+    (
+        "Repositories",
+        "Repositorys",
+    ),
+    (
+        "Name (optional)",
+        "Name (optional)",
+    ),
+    (
+        "Address, starting with https://",
+        "Adresse, beginnend mit https://",
+    ),
+    (
+        "Fingerprint of its key, as the owner published it",
+        "Fingerabdruck seines Schlüssels, wie ihn der Betreiber veröffentlicht hat",
+    ),
+    (
+        "The fingerprint is pinned: every list must be signed with that key. Compare it with the one the owner published elsewhere.",
+        "Der Fingerabdruck wird festgehalten: Jede Liste muss mit diesem Schlüssel signiert sein. Vergleiche ihn mit dem, den der Betreiber an anderer Stelle veröffentlicht hat.",
+    ),
+    (
+        "Added by you.",
+        "Von dir hinzugefügt.",
+    ),
+    (
+        "Switched off in plugin-repos.toml.",
+        "In plugin-repos.toml ausgeschaltet.",
+    ),
+    (
+        "Remove the repository “{name}”?",
+        "Repository „{name}“ entfernen?",
+    ),
+    (
+        "{list} (from “{repo}”)",
+        "{list} (aus „{repo}“)",
+    ),
+    (
+        "The list offers no plugins.",
+        "Die Liste bietet keine Plugins an.",
+    ),
+    (
+        "Available plugins",
+        "Verfügbare Plugins",
+    ),
+    (
+        "Newer than the installed {version}.",
+        "Neuer als die installierte Version {version}.",
+    ),
+    (
+        "Update",
+        "Aktualisieren",
+    ),
+    (
+        "Installed.",
+        "Installiert.",
+    ),
+    (
+        "Older than the installed {version}.",
+        "Älter als die installierte Version {version}.",
+    ),
+    (
+        "Update to {version}",
+        "Auf {version} aktualisieren",
+    ),
+    (
+        "The installed version is newer than the one the list offers.",
+        "Die installierte Version ist neuer als die der Liste.",
+    ),
+    (
+        "The repositories cannot be kept: there is no config folder.",
+        "Die Repositorys lassen sich nicht speichern: Es gibt keinen Konfigurationsordner.",
+    ),
+    (
+        "The repositories could not be read: {reason}",
+        "Die Repositorys konnten nicht gelesen werden: {reason}",
+    ),
+    (
+        "The repositories could not be saved: {reason}",
+        "Die Repositorys konnten nicht gespeichert werden: {reason}",
+    ),
+    (
+        "This repository is already in the list.",
+        "Dieses Repository ist schon in der Liste.",
+    ),
+    (
+        "There are too many repositories.",
+        "Es gibt zu viele Repositorys.",
+    ),
+    (
+        "This repository is set by the system policy and cannot be removed.",
+        "Dieses Repository kommt von der Systemrichtlinie und lässt sich nicht entfernen.",
+    ),
+    (
+        "There is no such repository.",
+        "Dieses Repository gibt es nicht.",
+    ),
+    (
+        "This repository is switched off in plugin-repos.toml.",
+        "Dieses Repository ist in plugin-repos.toml ausgeschaltet.",
+    ),
+    (
+        "The request was refused.",
+        "Die Anfrage wurde abgelehnt.",
+    ),
+    (
+        "The repository did not answer in time.",
+        "Das Repository hat nicht rechtzeitig geantwortet.",
+    ),
+    (
+        "The certificate of the repository was not accepted.",
+        "Das Zertifikat des Repositorys wurde nicht akzeptiert.",
+    ),
+    (
+        "The repository could not be reached.",
+        "Das Repository ist nicht erreichbar.",
+    ),
+    (
+        "The answer is larger than allowed.",
+        "Die Antwort ist größer als erlaubt.",
+    ),
+    (
+        "The request failed.",
+        "Die Anfrage ist fehlgeschlagen.",
+    ),
+    (
+        "The list is too large.",
+        "Die Liste ist zu groß.",
+    ),
+    (
+        "The list is not valid.",
+        "Die Liste ist ungültig.",
+    ),
+    (
+        "The list has format {format}; Patina 3 reads format 7 (a repository of plugins for Patina 2 is not usable).",
+        "Die Liste hat das Format {format}; Patina 3 liest Format 7 (ein Repository mit Plugins für Patina 2 ist nicht verwendbar).",
+    ),
+    (
+        "The key of the repository is not the pinned one. Remove the repository and add it again only if you trust the change.",
+        "Der Schlüssel des Repositorys ist nicht der festgehaltene. Entferne das Repository und füge es nur dann erneut hinzu, wenn du der Änderung traust.",
+    ),
+    (
+        "The signature of the list is wrong.",
+        "Die Signatur der Liste ist falsch.",
+    ),
+    (
+        "The list is older than the last one accepted from this repository.",
+        "Die Liste ist älter als die letzte, die von diesem Repository angenommen wurde.",
+    ),
+    (
+        "The package is not signed; a repository lists signed packages only.",
+        "Das Paket ist nicht signiert; ein Repository führt nur signierte Pakete.",
+    ),
+    (
+        "The package is not valid: {reason}",
+        "Das Paket ist ungültig: {reason}",
+    ),
+    (
+        "The package has another size than the list says.",
+        "Das Paket hat eine andere Größe, als die Liste angibt.",
+    ),
+    (
+        "The package has another checksum than the list says.",
+        "Das Paket hat eine andere Prüfsumme, als die Liste angibt.",
+    ),
+    (
+        "The package is signed with another key than the list says.",
+        "Das Paket ist mit einem anderen Schlüssel signiert, als die Liste angibt.",
+    ),
+    (
+        "The package says something else than the list.",
+        "Das Paket sagt etwas anderes als die Liste.",
+    ),
+    (
+        "The server answered with the status {status}.",
+        "Der Server hat mit dem Status {status} geantwortet.",
+    ),
+    (
+        "The list cannot be remembered, so it is not used.",
+        "Die Liste lässt sich nicht merken und wird deshalb nicht verwendet.",
+    ),
 ];
