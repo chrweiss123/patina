@@ -1,8 +1,13 @@
 # Settings
 
 Open with the gear in the title bar, the context menu entry "Settings" or
-Ctrl+Comma. Changes apply immediately and are written to the
-[configuration file](configuration.md).
+Ctrl+Comma. Changes apply immediately and are written to `settings.toml` (the plain
+values) and the [configuration file](configuration.md) (the rest).
+
+The pages General, Appearance, Terminal and Advanced and the search are generated from one
+schema of all settings: each option has a title, a help text, its default, its bounds and
+the condition under which it shows. Another module or plugin that adds options gets its own
+section the same way; its values are kept as `plugin.<id>.<key>`.
 
 ## The settings window
 

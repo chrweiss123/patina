@@ -406,7 +406,7 @@ fn old_config_files_read_cleanly_and_save_without_a_backup() {
             let saved = config::save(&path, &report.settings, &mut config::Backups::default());
             assert_eq!(saved.unwrap(), config::Saved::Written, "{version}");
             assert!(!config::backup_path(&path).exists(), "{version}");
-            let again = config::parse(&fs::read_to_string(&path).unwrap());
+            let again = config::load_from(&path);
             assert_eq!(again.settings, report.settings, "{version}");
         }
     }

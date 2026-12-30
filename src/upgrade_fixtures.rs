@@ -47,7 +47,9 @@ fn settings_load_cleanly_and_keep_every_value(version: &str) -> config::Settings
     let (config_dir, _) = copied(&temp, version);
     let path = config_dir.join("config.toml");
     let old = fs::read_to_string(&path).unwrap();
-    let report = config::load_from(&path);
+    // 3.0 reads no plain values of a 2.x config file (they live in settings.toml now); the
+    // text reader still takes them in, as the import of an exported file does.
+    let report = config::parse(&old);
     assert!(report.notices.is_empty(), "{:?}", report.notices);
     assert_eq!(needs_migration(Kind::Config, &old), None);
 
@@ -71,7 +73,10 @@ fn settings_load_cleanly_and_keep_every_value(version: &str) -> config::Settings
     assert!(again.notices.is_empty(), "{:?}", again.notices);
     assert_eq!(again.settings, report.settings);
     config::save(&path, &again.settings, &mut config::Backups::default()).unwrap();
-    assert_eq!(fs::read_to_string(&path).unwrap(), written);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        crate::settings_app::file::without_plain(&written)
+    );
     report.settings
 }
 
