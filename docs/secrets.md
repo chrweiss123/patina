@@ -288,3 +288,12 @@ plugin. The IOC card never sends such a value to a lookup plugin.
   use. Values never appear in logs or error messages.
 - The file has mode 600 in a folder with mode 700, is written atomically and never through a
   link.
+
+## Switching it off
+
+Secrets is a module (Settings → Modules, "Secrets"). Switching it off locks the vault at once: the key
+and the values are wiped from memory, the password managers are locked, the socket for scripts is
+closed (a request that still arrives is refused), open secret cards and what was typed on the page
+are dropped, and an unlock that was on its way ends without opening anything. The vault file is not
+touched; switching the module on again leaves the vault locked until you unlock it. The password
+filler needs this module and goes off with it. See [Modules](modules.md).
