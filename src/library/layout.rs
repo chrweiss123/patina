@@ -293,7 +293,8 @@ pub fn check_url(url: &str) -> Result<(), Refusal> {
     {
         let authority = rest.split('/').next().unwrap_or_default();
         let host = authority.rsplit('@').next().unwrap_or_default();
-        if host.is_empty() || host.starts_with('-') {
+        // A port is 1 to 65535 in plain digits (git reads it, not Patina).
+        if host.is_empty() || host.starts_with('-') || crate::hosts::split_port(host).is_none() {
             return Err(Refusal::Url);
         }
         match authority.rsplit_once('@') {
@@ -422,6 +423,15 @@ mod tests {
             "/srv/git/library.git",
         ] {
             assert_eq!(check_url(url), Ok(()), "{url}");
+        }
+        for url in [
+            "ssh://git@git.example.com:0/x.git",
+            "ssh://git.example.com:65536/x.git",
+            "ssh://git.example.com:ab/x.git",
+            "ssh://git.example.com:/x.git",
+            "https://git.example.com:99999/x.git",
+        ] {
+            assert_eq!(check_url(url), Err(Refusal::Url), "{url}");
         }
         assert_eq!(
             check_url("https://bob:secret@git.example.com/x.git"),

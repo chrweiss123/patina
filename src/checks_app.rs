@@ -278,7 +278,7 @@ impl App {
                 let launch = pane
                     .launch
                     .clone()
-                    .filter(|launch| launch.connect == crate::hosts::Connect::Ssh)
+                    .filter(|launch| launch.connect.is_ssh())
                     .filter(|_| pane.status.is_running() && !settings.is_off())
                     .filter(|launch| {
                         checks::opted_in(&settings, &launch.host, group.as_deref(), &lists)

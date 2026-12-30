@@ -10,6 +10,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use super::*;
+use crate::hosts::Connect;
 use crate::test_dir::TempDir;
 
 const HEX: &str = "0123456789abcdef0123456789abcdef01234567";
