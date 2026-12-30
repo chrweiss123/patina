@@ -201,6 +201,7 @@ mod serial_port;
 mod session;
 mod session_state;
 mod settings_ai;
+mod settings_app;
 mod settings_ai_levels;
 mod settings_conn;
 mod settings_editor;

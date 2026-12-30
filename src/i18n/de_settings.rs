@@ -136,4 +136,22 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // A changed option
     ("Reset", "Zurücksetzen"),
     ("Back to the default value", "Zurück zum Standardwert"),
+    // The generated settings window (settings_app/table.rs)
+    ("A text field under the terminal for the command line: mouse, selection, several lines (Shift+Enter), suggestions. Active only while the shell waits at a recognised prompt, never in full-screen programs or at password prompts.",
+     "Ein Textfeld unter dem Terminal für die Befehlszeile: Maus, Auswahl, mehrere Zeilen (Umschalt+Eingabe), Vorschläge. Nur aktiv, solange die Shell an einem erkannten Prompt wartet, nie in Vollbild-Programmen oder bei Passwortabfragen."),
+    ("Access for scripts", "Zugriff für Skripte"),
+    ("Also shows the notices as notifications of the desktop.", "Zeigt die Hinweise auch als Benachrichtigungen des Desktops."),
+    ("Check connections automatically", "Verbindungen automatisch prüfen"),
+    ("Coding agents", "Coding-Agents"),
+    ("Colours IP addresses, hashes, URLs, timestamps and error words in the terminal, and entries of your IOC lists in a strong style. A click on a coloured text copies it. A profile can switch it on or off for its own panes (log_highlight).",
+     "Färbt IP-Adressen, Hashes, URLs, Zeitstempel und Fehlerwörter im Terminal, Einträge Ihrer IOC-Listen besonders kräftig. Ein Klick auf gefärbten Text kopiert ihn. Ein Profil kann es für seine Panes ein- oder ausschalten (log_highlight)."),
+    ("Command blocks", "Befehlsblöcke"),
+    ("Connection checks", "Verbindungs-Checks"),
+    ("File browser", "Dateibaum"),
+    ("Font size", "Schriftgröße"),
+    ("Hidden menu entries", "Ausgeblendete Menüeinträge"),
+    ("IOC lists", "IOC-Listen"),
+    ("KeePass files", "KeePass-Dateien"),
+    ("Lock the vault after", "Tresor sperren nach"),
+    ("SOC tools", "SOC-Werkzeuge"),
 ];
