@@ -337,7 +337,6 @@ mod tests {
     use crate::plugin::fixtures::{KEY_A, KEY_B};
     use crate::plugin::install::Grants;
     use crate::plugin::repo::{RepoDef, RepoOrigin, RepoUrl};
-    use crate::policy::TrustPolicy;
 
     const TEAM: &str = "https://plugins.example.com/team/";
 
@@ -422,22 +421,11 @@ mod tests {
             format!("key.{KEY_B}")
         );
         // The policy forbids trust, or limits it to other sources.
-        let off = Policy {
-            trust: TrustPolicy {
-                sources: false,
-                ..TrustPolicy::unrestricted()
-            },
-            ..Policy::unrestricted()
-        };
+        let off = Policy::denying(&["plugin.trust.*"]);
         assert_eq!(via(&list, &off, &views, &repo, &known), None);
-        let limited = Policy {
-            trust: TrustPolicy {
-                repos: Some(vec!["https://other.example/".into()]),
-                keys: Some(vec![KEY_A.into()]),
-                ..TrustPolicy::unrestricted()
-            },
-            ..Policy::unrestricted()
-        };
+        let limited = Policy::rules(&format!(
+            "only = [\"plugin.trust.repo=https://other.example/\", \"plugin.trust.key={KEY_A}\"]"
+        ));
         assert_eq!(via(&list, &limited, &views, &repo, &known), None);
     }
 
@@ -482,10 +470,7 @@ mod tests {
         assert_eq!(rights, [Right::RuleEvents].into(), "status stays revoked");
         assert_eq!(hosts, ["b.example".to_owned()].into());
         // The policy denies a right: never granted.
-        let denied = Policy {
-            denied_rights: [Right::RuleEvents, Right::Network].into(),
-            ..Policy::unrestricted()
-        };
+        let denied = Policy::denying_plugin_rights(&[Right::RuleEvents, Right::Network]);
         let (rights, hosts, _) = grants(&new, None, &denied);
         assert_eq!(rights, [Right::Status].into());
         assert!(hosts.is_empty());

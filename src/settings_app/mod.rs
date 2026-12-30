@@ -11,6 +11,8 @@ pub mod page;
 mod rights;
 mod schema;
 pub mod search;
+#[cfg(test)]
+mod shots;
 mod table;
 pub mod terms;
 mod titles;

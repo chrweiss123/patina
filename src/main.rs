@@ -190,6 +190,11 @@ mod remote;
 mod render_mode;
 mod reopen;
 mod repo_client;
+mod rights_app;
+mod rights_card;
+mod rights_gate;
+mod rights_store;
+mod rights_titles;
 mod rule_form;
 mod rulelog;
 mod rules;
@@ -233,6 +238,7 @@ mod settings_pages;
 mod settings_plugins;
 mod settings_policy;
 mod settings_profiles;
+mod settings_rights;
 mod settings_rules;
 mod settings_search;
 mod settings_secrets;
@@ -522,6 +528,7 @@ fn main() -> iced::Result {
     };
     // The system policy is read once, before anything it limits starts.
     policy::init();
+    rights_app::init();
     // The settings decide whether a running Patina takes this start, and the interface scale.
     let early = config::config_path().map(|path| config::load_from(&path).settings);
     // A second start hands its request to the running Patina before it writes anything (log,
@@ -1470,6 +1477,8 @@ enum Message {
     SecretsTick,
     /// A script's request for secrets and its approval card (see `secret_access/`).
     SecretAccess(secret_access::app::Msg),
+    /// The question card of the rights engine (see `rights_card.rs`).
+    Rights(rights_card::Msg),
     /// Patina Secrets in the app: a background step finished, the reveal timer (see
     /// `secrets_app.rs`).
     Secrets(secrets_app::Msg),
@@ -1699,7 +1708,7 @@ impl App {
         }
         app.config_notices = config_notices;
         log::info!("{}", policy::log_line());
-        for notice in policy::notices() {
+        for notice in policy::notices().into_iter().chain(rights_app::notices()) {
             app.add_notice(notice);
         }
         #[cfg(debug_assertions)]
@@ -4022,6 +4031,7 @@ impl App {
                     self.show_held_notice();
                     // The click that focused the window cannot approve a script's request.
                     self.secret_access.window_focused();
+                    rights_app::window_focused();
                 }
                 self.set_window_focus(focused);
                 // Switching to another app leaves everything as it is, without a fade; a tab
@@ -4056,6 +4066,7 @@ impl App {
             Message::TearTimeout => return self.tear_timeout(),
             Message::Instance(request) => return self.instance_request(request),
             Message::SecretAccess(msg) => return self.secret_access_message(msg),
+            Message::Rights(msg) => return self.rights_message(msg),
             Message::Monitor(screen) => return self.monitor_known(screen),
             Message::ScaleFactor(scale) => {
                 if scale.is_finite() && scale > 0.0 {
@@ -6973,6 +6984,7 @@ impl App {
         layers.extend(
             self.secret_access_card(appear(anim::Key::SecretAccess), win.confirm_focus.shown()),
         );
+        layers.extend(self.rights_card(appear(anim::Key::RightsPrompt), win.confirm_focus.shown()));
         if let Some(pending) = &win.snippet_scope_confirm {
             layers.push(
                 Element::from(snippet_scope::dialog(
@@ -7400,6 +7412,7 @@ impl App {
         subscriptions.push(self.share_subscription());
         subscriptions.push(self.remote_devices_subscription());
         subscriptions.push(self.secret_access_subscription());
+        subscriptions.push(self.rights_subscription());
         subscriptions.push(self.remote_paths_subscription());
         subscriptions.push(self.remote_shells_subscription());
         if self.windows().any(|win| win.toast.is_some()) {

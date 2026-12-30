@@ -74,7 +74,7 @@ pub fn note(key: &str, v: &View<'_>) -> Option<String> {
                         .to_owned(),
                 )
             } else {
-                policy.updater_notice_only().then(|| {
+                (!policy.allows("updates.install", None)).then(|| {
                     tr("Set by the system policy: Patina shows new versions, your administrator installs them.").to_owned()
                 })
             }

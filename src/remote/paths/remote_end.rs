@@ -83,7 +83,7 @@ impl RemoteEnd {
         connector: Arc<dyn Connector>,
         store: Arc<dyn AccessStore>,
     ) -> Result<RemoteEnd, NotStarted> {
-        if !rules.enabled {
+        if !rules.enabled() {
             return Err(NotStarted::Policy);
         }
         let mut endpoint =
@@ -297,7 +297,10 @@ pub fn supervise(dir: PathBuf, socket: PathBuf, stop: Arc<AtomicBool>) -> Option
 type Rules = (RemoteRules, crate::remote::devices::policy::DeviceRules);
 
 fn rules_of(policy: &crate::policy::Policy) -> Rules {
-    (policy.remote.clone(), policy.remote_devices.clone())
+    (
+        RemoteRules::of(policy),
+        crate::remote::devices::policy::DeviceRules::of(policy),
+    )
 }
 
 /// The remote end of the session service: the kept shells, nobody to confirm.
@@ -311,7 +314,7 @@ fn start_closed(
     let registry = Registry::open(
         crate::remote::devices::book::default_path(),
         crate::remote::devices::keys::session_vault(),
-        policy.remote_devices.clone(),
+        crate::remote::devices::policy::DeviceRules::of(policy),
         closed_log_folder(settings.as_ref(), &recording_env()),
         &mut notices,
     );
@@ -322,7 +325,7 @@ fn start_closed(
     registry.unlock(false).map_err(|_| NotStarted::NoIdentity)?;
     RemoteEnd::start(
         paths,
-        &policy.remote,
+        &RemoteRules::of(policy),
         registry,
         Box::new(super::shells::ShellService::new(socket.to_owned())),
         false,
@@ -394,10 +397,10 @@ mod tests {
         let open = crate::policy::Policy::unrestricted();
         assert_eq!(rules_of(&open), rules_of(&open.clone()));
         let mut keyed = open.clone();
-        keyed.remote_devices.require_security_key = true;
+        keyed.require_security_key = true;
         assert_ne!(rules_of(&open), rules_of(&keyed));
-        let mut forbidden = open.clone();
-        forbidden.remote.forbidden.push("relay.example".into());
+        let forbidden =
+            crate::policy::Policy::rules("never = [\"remote.relay.connect=relay.example\"]");
         assert_ne!(rules_of(&open), rules_of(&forbidden));
         assert_ne!(
             rules_of(&open),
@@ -443,8 +446,7 @@ mod tests {
             start(&direct, &RemoteRules::strictest()),
             Some(NotStarted::Policy)
         );
-        let mut no_direct = RemoteRules::unrestricted();
-        no_direct.direct_path = false;
+        let no_direct = RemoteRules::of(&crate::policy::Policy::denying(&["remote.direct"]));
         assert_eq!(start(&direct, &no_direct), Some(NotStarted::NoPath));
         // Without a device identity (the keyring is locked) nothing starts either.
         let none = RemoteEnd::start(

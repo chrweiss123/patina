@@ -111,6 +111,10 @@ patina-ids = { path = "crates/patina-ids" }
 patina-settings = { path = "crates/patina-settings" }
 patina-when = { path = "crates/patina-when" }
 patina-docks = { path = "crates/patina-docks" }
+# The one rights engine (src/rights_app.rs, src/policy.rs).
+patina-rights = { path = "crates/patina-rights" }
+# The rights gate of the plugin host (src/rights_gate.rs puts the rights engine behind it).
+patina-plugin-host = { path = "crates/patina-plugin-host" }
 patina-layout = { path = "crates/patina-layout" }
 patina-tokens = { path = "crates/patina-tokens" }
 # Argon2id (RFC 9106) of Patina's own vault (secrets/kdf.rs) and Argon2d/Argon2id of KeePass
@@ -129,7 +133,6 @@ quick-xml = { version = "0.41.0", default-features = false }
 toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse", "display"] }
 # The WebAssembly component host: plugin7 checks a
 # package's component against its rights without running it (plugin7/component.rs).
-patina-plugin-host = { path = "crates/patina-plugin-host" }
 
 [dev-dependencies]
 # Plugin modules for the tests of plugin_rt.rs, written in the WebAssembly text format.

@@ -1145,7 +1145,12 @@ impl Environment {
 
     /// The config file as the footer of the dialog shows it.
     pub fn config_location(&self) -> String {
-        crate::settings_ui::config_location(self.config_path.as_deref(), self.home.as_deref())
+        // The plain values are in settings.toml beside the config file.
+        let own = self
+            .config_path
+            .as_deref()
+            .map(crate::settings_app::file::path_beside);
+        crate::settings_ui::config_location(own.as_deref(), self.home.as_deref())
     }
 }
 

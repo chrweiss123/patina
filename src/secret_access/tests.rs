@@ -1446,3 +1446,258 @@ fn the_card_texts_are_translated() {
         assert!(crate::i18n::tests::has_german(label), "{label}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// The rights engine
+// ---------------------------------------------------------------------------
+
+fn script(exe: &str) -> Requester {
+    Requester {
+        process: Process {
+            pid: 7,
+            exe: Some(exe.into()),
+            cmdline: String::new(),
+        },
+        cwd: None,
+        parent: None,
+    }
+}
+
+#[test]
+fn the_policy_closes_secrets_whatever_their_level_says() {
+    let source = FakeSource::new(
+        &[
+            ("dev-db", Approval::Free, b"1"),
+            ("prod-db", Approval::Free, b"2"),
+            ("ask-db", Approval::Confirm, b"3"),
+        ],
+        false,
+    );
+    let check = |text: &str, list: &[&str]| {
+        crate::policy::set_policy_for_test(crate::policy::Policy::rules(text));
+        evaluate_for(
+            &script("/usr/bin/backup.sh"),
+            Approval::Free,
+            Some(&source),
+            &names(list),
+        )
+    };
+    // No rule: the levels decide, as in 2.x.
+    assert!(matches!(
+        check("", &["dev-db"]),
+        Verdict::Answer(Answer::Values(_), _)
+    ));
+    assert!(matches!(
+        check("", &["ask-db"]),
+        Verdict::Ask(Approval::Confirm)
+    ));
+    // `deny`: no secret at all, not even one that asks.
+    for list in [&["dev-db"][..], &["ask-db"][..]] {
+        assert!(matches!(
+            check("deny = [\"secrets.read\"]", list),
+            Verdict::Answer(Answer::Denied(Denied::Blocked), Approval::Blocked)
+        ));
+    }
+    // `never`: the names of the list are closed, the others as before; one closed name closes
+    // a request that names several.
+    let never = "never = [\"secrets.read=prod-db\"]";
+    assert!(matches!(
+        check(never, &["dev-db"]),
+        Verdict::Answer(Answer::Values(_), _)
+    ));
+    for list in [&["prod-db"][..], &["dev-db", "prod-db"][..]] {
+        assert!(matches!(
+            check(never, list),
+            Verdict::Answer(Answer::Denied(Denied::Blocked), _)
+        ));
+    }
+    // `only`: just the names of the list may be read.
+    let only = "only = [\"secrets.read=dev-db\"]";
+    assert!(matches!(
+        check(only, &["dev-db"]),
+        Verdict::Answer(Answer::Values(_), _)
+    ));
+    assert!(matches!(
+        check(only, &["prod-db"]),
+        Verdict::Answer(Answer::Denied(Denied::Blocked), _)
+    ));
+    // A ceiling that asks never lets a free secret go out alone.
+    for level in ["ask", "ask_each"] {
+        assert!(
+            matches!(
+                check(
+                    &format!("ceiling = [\"secrets.read={level}\"]"),
+                    &["dev-db"]
+                ),
+                Verdict::Ask(Approval::Confirm)
+            ),
+            "{level}"
+        );
+    }
+}
+
+#[test]
+fn the_engine_never_loosens_a_level_and_an_approval_is_used_once() {
+    use crate::rights_app::{secret_run, SecretRun};
+    use patina_rights::{Grant, Level, Right, Scope, Subject, Who};
+    crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+    let subject = Subject::Script {
+        name: "backup.sh".into(),
+    };
+    // The 2.x levels: free goes, confirm asks, blocked does not.
+    assert_eq!(
+        secret_run(&subject, "db", Approval::Free, false, false),
+        SecretRun::Free
+    );
+    assert_eq!(
+        secret_run(&subject, "db", Approval::Confirm, false, false),
+        SecretRun::Card
+    );
+    assert_eq!(
+        secret_run(&subject, "db", Approval::ConfirmTouch, false, false),
+        SecretRun::Card
+    );
+    assert_eq!(
+        secret_run(&subject, "db", Approval::Blocked, true, true),
+        SecretRun::Refused
+    );
+    // A stored grant for the script (a hand-made rights.toml) does not free a secret that asks.
+    crate::rights_app::with(|engine| {
+        engine
+            .grant_with(
+                Who::Subject(subject.clone()),
+                &Right("secrets.read".into()),
+                Some("db".into()),
+                Grant {
+                    level: Level::Allow,
+                    scope: Scope::Always,
+                    until: None,
+                },
+            )
+            .unwrap();
+    });
+    assert_eq!(
+        secret_run(&subject, "db", Approval::Confirm, false, false),
+        SecretRun::Card
+    );
+    // The approval on the card frees one read. A second read asks again.
+    crate::rights_app::with(|engine| {
+        engine.revoke(
+            &Who::Subject(subject.clone()),
+            &Right("secrets.read".into()),
+            Some("db"),
+        );
+    });
+    assert_eq!(
+        secret_run(&subject, "db", Approval::Confirm, true, true),
+        SecretRun::Free
+    );
+    assert_eq!(
+        secret_run(&subject, "db", Approval::Confirm, false, true),
+        SecretRun::Card
+    );
+    // The policy that refuses leaves no approval behind.
+    crate::policy::set_policy_for_test(crate::policy::Policy::rules("deny = [\"secrets.read\"]"));
+    assert_eq!(
+        secret_run(&subject, "db", Approval::Confirm, true, true),
+        SecretRun::Refused
+    );
+    crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+    assert_eq!(
+        secret_run(&subject, "db", Approval::Confirm, false, false),
+        SecretRun::Card
+    );
+}
+
+#[test]
+fn an_approved_request_is_delivered_only_if_the_engine_still_allows_it() {
+    let source = FakeSource::new(&[("db", Approval::Confirm, b"v")], false);
+    let mut broker = Broker::default();
+    let now = Instant::now();
+    crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+    let (request, rx) = incoming(&["db"]);
+    broker.arrive(request, now, Approval::Confirm, Some(&source));
+    // The policy closes the secret while the card asks: the approval delivers nothing.
+    crate::policy::set_policy_for_test(crate::policy::Policy::rules("deny = [\"secrets.read\"]"));
+    let id = broker.front().unwrap().id;
+    broker.allow(
+        id,
+        now + Duration::from_secs(5),
+        Approval::Confirm,
+        Some(&source),
+    );
+    assert!(matches!(
+        rx.try_recv().unwrap().answer,
+        Answer::Denied(Denied::Blocked)
+    ));
+    // Without the rule it is delivered.
+    crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+    let (request, rx) = incoming(&["db"]);
+    broker.arrive(request, now, Approval::Confirm, Some(&source));
+    let id = broker.front().unwrap().id;
+    broker.allow(
+        id,
+        now + Duration::from_secs(5),
+        Approval::Confirm,
+        Some(&source),
+    );
+    assert_eq!(values(rx.try_recv().unwrap()), vec![b"v".to_vec()]);
+}
+
+#[test]
+fn the_audit_log_names_the_secret_and_never_its_value() {
+    crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+    let value = b"hunter2-very-secret-value";
+    let source = FakeSource::new(
+        &[
+            ("db-pass", Approval::Free, value),
+            ("ask-pass", Approval::Confirm, value),
+        ],
+        false,
+    );
+    let requester = script("/home/u/bin/nightly.sh");
+    // Free (answered at once), approved on the card, and refused by the policy.
+    assert!(matches!(
+        evaluate_for(
+            &requester,
+            Approval::Free,
+            Some(&source),
+            &names(&["db-pass"])
+        ),
+        Verdict::Answer(Answer::Values(_), _)
+    ));
+    let mut broker = Broker::default();
+    let now = Instant::now();
+    let (mut request, _rx) = incoming(&["ask-pass"]);
+    request.requester = requester.clone();
+    broker.arrive(request, now, Approval::Confirm, Some(&source));
+    let id = broker.front().unwrap().id;
+    broker.allow(
+        id,
+        now + Duration::from_secs(5),
+        Approval::Confirm,
+        Some(&source),
+    );
+    crate::policy::set_policy_for_test(crate::policy::Policy::rules("deny = [\"secrets.read\"]"));
+    evaluate_for(
+        &requester,
+        Approval::Free,
+        Some(&source),
+        &names(&["db-pass"]),
+    );
+    let lines: Vec<String> = crate::rights_app::audit()
+        .iter()
+        .map(crate::settings_rights::audit_line)
+        .collect();
+    let log = lines.join("\n");
+    assert!(
+        log.contains("nightly.sh") && log.contains("db-pass"),
+        "{log}"
+    );
+    assert!(lines.len() >= 3, "{log}");
+    assert!(
+        !log.contains("hunter2") && !log.contains("very-secret-value"),
+        "{log}"
+    );
+    assert!(!format!("{:?}", crate::rights_app::audit()).contains("hunter2"));
+}

@@ -99,6 +99,17 @@ reads files only in the folder you chose.
 - Viewers of a [shared pane](sharing.md) only watch until you allow typing, and see it after
   presentation masking. The emergency stop ends every remote connection and share at once.
 
+## Rights (3.0)
+
+- One service decides every right of the app: the system policy first, then your answers, then
+  the defaults. The strictest rule wins, and nothing a script, a plugin, the AI agent or a
+  remote party could not do before becomes possible. See [Rights of 3.0](rights.md).
+- When a right asks, a card asks you. Its Allow buttons wake a moment after it appears, it
+  is one card per question, and nothing is answered for you.
+- Your answers are in `rights.toml`, read strictly and written atomically. **Settings →
+  Rights** shows and revokes them. The decision log keeps names, never values.
+- An unreadable system policy, or one in the format of 2.x, gives the strictest policy.
+
 ## Presentation mode and policy
 
 - [Presentation mode](presentation-mode.md) masks addresses, names and secrets on screen. It

@@ -4,9 +4,6 @@
 
 pub const ENTRIES: &[(&str, &str)] = &[
     // System policy
-    ("Trusted plugin sources", "Vertrauenswürdige Plugin-Quellen"),
-    ("no repositories", "keine Repositorys"),
-    ("no signing keys", "keine Signierschlüssel"),
     // Installing
     (
         "Plugin “{plugin}” is being installed from the trusted source “{source}”.",

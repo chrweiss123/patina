@@ -154,7 +154,7 @@ pub fn enabled() -> bool {
 
 /// [`enabled`] for a build (`debug`), the value of `PATINA_NO_UPDATE` and a policy.
 fn enabled_with(debug: bool, no_update: Option<&str>, policy: &crate::policy::Policy) -> bool {
-    !debug && no_update != Some("1") && policy.update_checks_allowed()
+    !debug && no_update != Some("1") && policy.allows("updates.check", None)
 }
 
 /// Checks for a newer version at startup and every 24 hours after that (by the wall clock too,
@@ -220,7 +220,7 @@ pub fn check() -> Result<Option<Available>, String> {
 /// `available` as the system policy lets Patina offer it: when the administrator installs
 /// updates, it is a hint without a package.
 fn managed_by(available: Available, policy: &crate::policy::Policy) -> Available {
-    if policy.updater_notice_only() {
+    if !policy.allows("updates.install", None) {
         Available {
             kind: InstallKind::Managed,
             asset: None,
@@ -867,7 +867,7 @@ fn download_verified(
 /// Downloads, verifies and installs. Running shells are left untouched; the new
 /// version only takes effect after a restart.
 pub fn install(available: &Available) -> Result<(), String> {
-    if crate::policy::current().updater_notice_only() {
+    if !crate::rights_app::allowed("updates.install", None) {
         return Err(tr("The system policy does not allow installing updates.").to_owned());
     }
     let asset = available
@@ -1106,7 +1106,7 @@ pub fn root_install_from_args(mut args: impl Iterator<Item = OsString>) -> Optio
     }
     // The system policy (read as root, with the same trust check) may leave installing to the
     // administrator: then nothing is read or installed.
-    if crate::policy::current().updater_notice_only() {
+    if !crate::rights_app::allowed("updates.install", None) {
         eprintln!("patina: the system policy does not allow installing updates");
         return Some(1);
     }
@@ -2498,10 +2498,7 @@ mod tests {
     }
 
     fn notice_only() -> crate::policy::Policy {
-        crate::policy::Policy {
-            updates: crate::policy::Updates::Notice,
-            ..crate::policy::Policy::unrestricted()
-        }
+        crate::policy::Policy::denying(&["updates.install"])
     }
 
     fn deb_offer() -> Available {
@@ -2519,12 +2516,9 @@ mod tests {
 
     #[test]
     fn the_policy_can_turn_update_checks_off() {
-        use crate::policy::{Policy, Updates};
+        use crate::policy::Policy;
         let open = Policy::unrestricted();
-        let off = Policy {
-            updates: Updates::Off,
-            ..Policy::unrestricted()
-        };
+        let off = Policy::denying(&["updates.*"]);
         assert!(enabled_with(false, None, &open));
         assert!(enabled_with(false, Some("0"), &open));
         assert!(!enabled_with(false, Some("1"), &open));

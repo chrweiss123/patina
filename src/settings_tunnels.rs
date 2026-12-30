@@ -27,10 +27,9 @@ use crate::settings_pages::{
 };
 use crate::settings_ui::{Category, Message};
 use crate::theme::{dim, ButtonKind};
-use crate::tunnels::allowed::{PolicyRefusal, TunnelRules};
+use crate::tunnels::allowed::{self, PolicyRefusal};
 use crate::tunnels::{
-    self, check_set, is_loopback, parse_port, Kind, Tunnel, TunnelSet, DEFAULT_BIND,
-    MAX_NAME_CHARS, MAX_TUNNELS,
+    self, check_set, parse_port, Kind, Tunnel, TunnelSet, DEFAULT_BIND, MAX_NAME_CHARS, MAX_TUNNELS,
 };
 
 /// Id of the box of a long list.
@@ -450,7 +449,7 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
             .selected
             .and_then(|index| settings.tunnels.list.get(index))
         {
-            sections.push(editor_section(state, tunnel, &policy.tunnels));
+            sections.push(editor_section(state, tunnel, policy));
             sections.push(advanced(Category::Tunnels, changed(tunnel), || {
                 vec![section(None, advanced_rows(state, tunnel))]
             }));
@@ -611,7 +610,7 @@ fn text_field<'a>(
 fn editor_section<'a>(
     state: &'a State,
     tunnel: &'a Tunnel,
-    rules: &TunnelRules,
+    rules: &crate::policy::Policy,
 ) -> Element<'a, Message> {
     let mut rows: Vec<Element<'a, Message>> = vec![setting(
         tr("Name").to_owned(),
@@ -636,7 +635,7 @@ fn editor_section<'a>(
         ),
         segmented_of(kinds, tunnel.kind, |kind| msg(Msg::Kind(kind))),
     ));
-    if !rules.kind_allowed(tunnel.kind) {
+    if !allowed::kind_allowed(rules, tunnel.kind) {
         rows.push(error_hint(PolicyRefusal::Kind(tunnel.kind).message()));
     }
     rows.push(setting(
@@ -697,7 +696,7 @@ fn editor_section<'a>(
         ));
     }
     // The listen address is in the "Advanced" block; what the policy refuses stays in sight.
-    if rules.loopback_only && !is_loopback(&tunnel.bind) {
+    if !allowed::bind_allowed(rules, &tunnel.bind) {
         rows.push(error_hint(PolicyRefusal::Bind.message()));
     }
     rows.push(muted(tunnel.summary()));
@@ -1015,14 +1014,9 @@ mod tests {
             for policy in [
                 crate::policy::Policy::unrestricted(),
                 crate::policy::Policy::strictest(),
-                crate::policy::Policy {
-                    tunnels: TunnelRules {
-                        enabled: true,
-                        kinds: [Kind::Local].into_iter().collect(),
-                        loopback_only: true,
-                    },
-                    ..crate::policy::Policy::unrestricted()
-                },
+                crate::policy::Policy::rules(
+                    "only = [\"tunnel.start=local\", \"tunnel.listen=127.0.0.1\", \"tunnel.listen=::1\"]",
+                ),
             ] {
                 crate::policy::set_policy_for_test(policy);
                 let mut state = State::new();

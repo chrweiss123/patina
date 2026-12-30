@@ -153,13 +153,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Die Systemrichtlinie erlaubt keine Repositorys mit diesem Schlüssel.",
     ),
     (
-        "Only with these keys: {list}",
-        "Nur mit diesen Schlüsseln: {list}",
-    ),
-    ("Plugin repositories", "Plugin-Repositorys"),
-    ("Official repository", "Offizielles Repository"),
-    ("Your own repositories", "Eigene Repositorys"),
-    (
         "Repositories set by the administrator",
         "Von der Administration vorgegebene Repositorys",
     ),

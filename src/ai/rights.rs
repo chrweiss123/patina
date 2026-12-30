@@ -50,6 +50,7 @@ impl Rights {
         }
     }
 
+    #[cfg(test)]
     pub fn from_id(id: &str) -> Option<Rights> {
         Rights::ALL.into_iter().find(|rights| rights.id() == id)
     }

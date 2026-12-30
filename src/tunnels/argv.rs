@@ -52,10 +52,7 @@ impl Refusal {
 /// `ssh -N -o … [-l user] [-p port] [-J hops] -L|-D|-R forward -- host`. Checks the tunnel again
 /// (its stored `problem` is not trusted) and applies `policy`.
 pub fn command(tunnel: &Tunnel, policy: &Policy) -> Result<(String, Vec<String>), Refusal> {
-    policy
-        .tunnels
-        .check(tunnel.kind, &tunnel.bind)
-        .map_err(Refusal::Policy)?;
+    super::allowed::check(policy, tunnel.kind, &tunnel.bind).map_err(Refusal::Policy)?;
     check(tunnel).map_err(Refusal::Invalid)?;
     let mut args = vec!["-N".to_owned()];
     for option in OPTIONS {

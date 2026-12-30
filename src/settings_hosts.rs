@@ -1136,7 +1136,7 @@ fn sharing<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message>
     let keep_label = tr("Keep an unused connection open for").to_owned();
     let except_label = tr("Not for these hosts").to_owned();
     let title = Some(tr("Shared ssh connections"));
-    if !crate::policy::current().connection_sharing_allowed() {
+    if !crate::rights_app::would_allow("ssh.share", None) {
         let hint = || Some(crate::settings_pages::policy_hint());
         return section(
             title,
@@ -2150,9 +2150,7 @@ mod tests {
         let mut off = settings.clone();
         off.hosts.share_connections = false;
         let _ = view(&state, &off);
-        let mut policy = crate::policy::Policy::unrestricted();
-        policy.connection_sharing = false;
-        crate::policy::set_policy_for_test(policy);
+        crate::policy::set_policy_for_test(crate::policy::Policy::denying(&["ssh.share"]));
         let _ = view(&state, &settings);
         crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
     }

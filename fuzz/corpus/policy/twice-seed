@@ -1,0 +1,4 @@
+version = 3
+[rights]
+deny = ["tunnel.*"]
+deny = ["vpn.*"]

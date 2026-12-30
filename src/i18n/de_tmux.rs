@@ -82,5 +82,4 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "tmux hat mehr als {count} Fenster; die übrigen werden nicht angezeigt.",
     ),
     // Policy summary
-    ("tmux integration", "tmux-Integration"),
 ];
