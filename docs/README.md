@@ -29,7 +29,7 @@ for writing plugins.
 
 ## SSH and hosts
 
-- [Hosts](hosts.md): quick picker, host lists, host notes
+- [Hosts](hosts.md): the host inventory, quick picker, tags and groups, host lists, host notes
 - [user@host in the prompt](user-host.md)
 - [Live hosts](live-hosts.md): marks and the confirmation of dangerous commands
 - [SSH tunnels](tunnels.md): local, SOCKS and remote forwards, jump hosts, Reconnect
@@ -43,7 +43,7 @@ for writing plugins.
 - [Shared ssh connections](ssh-sharing.md): one login per host for all its panes
 - [Connection checks](connection-checks.md): health of a server or network device as a badge in the pane header, read-only, over the shared connection
 - [Check profiles](check-profiles.md): how the connection checks recognise a device and read its read-only commands; your own profiles
-- [Password filler](password-filler.md): saved passwords from the system keyring at a password prompt, inserted on request
+- [Password filler](password-filler.md): saved passwords from your vault, a password manager or the system keyring at a password prompt, inserted on request
 - [Secrets](secrets.md): an encrypted vault of your own for passwords and tokens, with a security key as optional second factor; read-only password managers (Secret Service, KeePassXC, KeePass files, Bitwarden)
 - [tmux](tmux.md): tmux windows on an SSH host as tabs, tmux panes as panes
 - [Host cockpit](host-cockpit.md): all hosts with tags, search, a reachability check on click
@@ -68,7 +68,7 @@ for writing plugins.
 - [Coding agents](coding-agents.md): claude, codex, aider and others in panes: which wait for you, resuming after a restart
 - [Rules](rules.md)
 - [Command palette](command-palette.md)
-- [Commands](commands.md)
+- [Commands](commands.md): every command with its id, title and shortcut
 - [Snippets](snippets.md)
 - [Team library](team-library.md): snippets, runbooks, host lists, rules and plugin data shared through a git repository, fetched and published on click
 - [Profiles](profiles.md)
@@ -90,7 +90,7 @@ for writing plugins.
 - [Time zones](time-zones.md): clocks for more zones, timestamps in UTC and local time on hover
 - [Table view](table-view.md): CSV and JSON output as a table
 - [Case files](case-file.md): a timeline with a hash chain for an incident
-- [SOC tools](soc-tools.md): decode a selection (Base64, gzip, JWT, …) and find IOCs in a pane, with export and plugin lookups
+- [SOC tools](soc-tools.md): decode a selection (Base64, gzip, JWT, …) and find IOCs in a pane, with defanging and export
 - [Timeline and triage sets](soc-timeline-triage.md): the commands of all panes by time, and read-only command sets run after an approval
 
 ## Look and feel
@@ -129,7 +129,7 @@ for writing plugins.
 - [Modules and dock points](modules.md): switch a feature off, what a module may add, the bars
 - [Customise the window](customize.md): move items between the bars, choose sidebar sides, switch modules, `bars.toml`
 - [Rights of 3.0](rights.md): the one rights engine: levels, grants, policy
-- [Security review of 3.0](security-review-3.md): the first independent review of the rebuild: findings, fixes, what is left
+- [Security review of 3.0](security-review-3.md): the independent reviews of the rebuild: findings, fixes, what is left
 - [The layout tree](layout-tree.md): windows, pages, splits, stacks, docks and what is saved
 - [The shell widgets](shell-widgets.md): how the layout tree is drawn: split, tabs, docks, pane frame, drop zones
 

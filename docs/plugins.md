@@ -16,7 +16,7 @@ what you allow.
 the installed plugins.
 
 - **From a file:** enter the path of a `.patina-plugin` file and press **Load**, or drop the file on
-  the window.
+  the window (X11 only, see [Drag and drop](drag-and-drop.md)).
 - **From a repository:** see [Plugin repositories](#plugin-repositories) below.
 
 Nothing is installed before you have read the **review** and pressed **Install**.

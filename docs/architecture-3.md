@@ -11,7 +11,7 @@ may add more, but they do not change these without changing this page.
   `~/.config/patina` → `~/.config/patina.vor-3.0`, the same for the state, data and cache folders.
   The user starts with defaults and can copy over what they want.
 - **Kept as they are:** terminal emulation (alacritty_terminal), PTY and rendering, the relay
-  cryptography, the WebAssembly sandbox (wasmtime), packages, repositories, the updater, signing,
+  cryptography, the WebAssembly sandbox (wasmtime), the updater, the signing of releases,
   the CI frame.
 - **One way to do each thing.** An action is a command with an id. A setting is an entry of the
   schema. A right is asked from the rights engine. A text is a Fluent message. A colour is a token.
@@ -89,7 +89,7 @@ pub struct ColorTokens { // every field is also reachable by name, see `Tokens::
     pub bg: Rgba, pub surface: Rgba, pub surface_raised: Rgba, pub border: Rgba,
     pub text: Rgba, pub text_muted: Rgba, pub accent: Rgba, pub on_accent: Rgba,
     pub success: Rgba, pub info: Rgba,
-    pub yellow: Rgba, pub orange: Rgba, pub red: Rgba, pub purple: Rgba,   // severity colours of the mockups
+    pub yellow: Rgba, pub orange: Rgba, pub red: Rgba, pub purple: Rgba,   // severity colours
     // each colour also has a `*_bg` (a fill, opaque) and `*_text` (on that fill) variant
 }
 pub struct Space { pub xxs: f32, pub xs: f32, pub s: f32, pub m: f32, pub l: f32, pub xl: f32, pub xxl: f32 }
@@ -109,8 +109,8 @@ colour schemes of the terminal stay as they are (they colour the terminal text, 
 Plugins can only name a token (`"red"`, `"red_bg"`), never give RGB.
 Besides the fields above `ColorTokens` has `pane`, `pane_header`, `selected`, `border_strong`, `scrim` and `shadow` (the GUI sets their alpha) and the `*_bg`/`*_text`
 pairs for `accent`, `success`, `info`, `yellow`, `orange`, `red`, `purple` (`ColorTokens::NAMES` lists all, `named` reads one).
-All tokens are opaque (`a == 255`); `Rgba` has `hex`, `to_hex`, `luminance` and `contrast` (WCAG). The dark set is read
-off the mockups, the light set keeps the roles; tests hold the contrast (text 4.5, muted text 3, text on a fill 4.5).
+All tokens are opaque (`a == 255`); `Rgba` has `hex`, `to_hex`, `luminance` and `contrast` (WCAG). The dark and the light set
+keep the same roles; tests hold the contrast (text 4.5, muted text 3, text on a fill 4.5).
 
 ## patina-fluent
 
@@ -322,8 +322,8 @@ pub struct Policy {
 - `Ask` makes the GUI show a prompt (once, per session, always) and call `grant` with the answer.
   A subject that cannot be asked (Script, Relay) gets `Deny` instead of `Ask`.
 - The audit log has a size limit and never holds secret values (resource names only).
-- The existing keys of `policy.toml` (2.x) map to rights in this engine; the file format changes
-  (3.0 has no compatibility) to one `[rights]` section plus the few non-right keys.
+- The keys of `policy.toml` are rights of this engine: one `[rights]` section plus the few non-right keys
+  (3.0 does not read a policy of 2.x; it is the strictest policy).
 
 ## patina-settings
 
@@ -395,12 +395,12 @@ documentation links all ask the inventory instead of keeping lists of their own.
 
 What a module or plugin may add. Each kind is one **dock point** and one right (`dock.<point>`).
 Contributions are data; the GUI draws them. A plugin's content is a `View` tree (the free layout
-of plugin API 5, now the render core for all dock points) with width and pane size given by Patina.
+now the render core for all dock points) with width and pane size given by Patina.
 
-| # | Dock point | Right | Looks like (mockup 1) |
+| # | Dock point | Right | Looks like |
 |---|---|---|---|
 | 1 | `sidebar` view | `dock.sidebar` | left/right dock, stacked tabs, drag handle |
-| 2 | `pane_type` | `dock.pane` | a whole pane or tab, optional embedded terminal (mockup 2) |
+| 2 | `pane_type` | `dock.pane` | a whole pane or tab, optional embedded terminal |
 | 3 | `pane_header` item | `dock.pane.header` | fields, badges, buttons above a terminal pane |
 | 4 | `pane_footer` item | `dock.pane.footer` | the same below it |
 | 5 | `mark` | `dock.mark` | a dotted/coloured mark on text in the terminal |
@@ -497,58 +497,46 @@ pub fn subject_of(caller: &Caller) -> Subject;      // `Remote` is the relay rol
 - The registry never calls `Module`: the app runs `on_enable`/`on_disable` for `Switched::switched`, in that order.
 
 A module that is switched off disappears from menus, palette, bars, settings and shortcuts, its
-background work stops, and its stored data stays. The built-in features of 2.x become modules
-(see the plan below); plugins are modules of `kind: Plugin` and appear on the same page.
+background work stops, and its stored data stays. The built-in features are modules
+(below); plugins are modules of `kind: Plugin` and appear on the same page.
 
 ## Plugin API 7 (patina-plugin-host)
 
 - The interface is a **WIT** package `patina:plugin@7.0.0` (`wit/`): a world `plugin` exports
-  `init`, `on-event`, `on-command`, `view(id, size) -> tree`, `pane(id, size) -> tree`, `marks(text) -> list<mark>`,
-  `hover(id, ctx) -> card`, `settings-changed`; it imports `host` (log, fetch, store, secrets, panes, commands,
-  events, toast, clipboard ...), each import behind a right. A recursive `tree` is a flat list of
-  nodes with child indexes (WIT has no recursive types); it maps one to one to the free layout of
-  plugin API 5 (`src/plugin/layout`).
+  `init`, `on-event`, `on-command`, `on-ui`, `view(id, size)` and `pane(kind, pane, size)` (both give a tree change),
+  `marks(text) -> list<mark>`, `hover(id, ctx) -> card` and `settings-changed`; it imports the interfaces `log`, `net`,
+  `store`, `secrets`, `panes`, `commands`, `events`, `toast`, `clipboard`, `settings`, `timer` and `docks`, each
+  behind a right. A recursive `tree` is a flat list of nodes with child indexes (WIT has no recursive types);
+  Patina keeps it as an arena and draws it (`src/plugin_ui`).
 - **Lua** scripts run in the same host with the same imports as tables and the same rights.
   The interpreter is memory-safe or locked down: no `io`, `os`, `debug`, `package`, `load` of
   bytecode, no `require` outside the plugin's own files; instruction and memory limits as for WASM; a
   separate thread and queue per script.
-- Each call has fuel, a memory limit and a wall-clock limit (as in 2.x); a trap ends the call, never the app.
+- Each call has fuel, a memory limit and a wall-clock limit; a trap ends the call, never the app.
 - A plugin package has `plugin.toml` (api = 7, rights asked, dock points used), the component or
   `.lua` files, `l10n/*.ftl`. `pack`, `sign`, `index` and `verify` of `--plugin-tool` work on API 7.
-- Repositories, signatures, trust and the updater of plugins stay as in 2.x.
+- Packages carry a hybrid signature (Ed25519 and ML-DSA-87). A repository is pinned to the key fingerprint the user typed in;
+  a trusted source installs without the review only while the rights stay as reviewed.
 
 ## Built-in features as modules
 
 Each feature gets `src/modules/<name>/` with `module.rs` (manifest and contributions), its
 `locales/*.ftl`, and moves its menu entries, palette entries, shortcuts, settings and bar items
-to the dock points. Planned modules: `ai` (assistant and agent), `files` (file tree), `case`
+to the dock points. The modules are `ai` (assistant and agent), `files` (file tree), `case`
 (case file, evidence, timeline), `secrets`, `checks` (connection checks), `soc` (decoders, IOC, triage),
 `relay` (share, admin), `broadcast`, `agents` (coding agents), `tunnels` (tunnel and VPN per pane),
 `blocks` (command blocks), `filler` (password filler), `presentation`, `clipboard` (history),
 `preview` (file preview, new). Switched off, a module does nothing and shows nothing.
 
-State (P32, M0): `src/modules/mod.rs` (`Builtin`, `BUILTINS`), `app.rs` (`ModulesApp`: registry, catalogues,
+State: `src/modules/mod.rs` (`Builtin`, `BUILTINS`), `app.rs` (`ModulesApp`: registry, catalogues,
 `modules.toml`, `apply` into the keymap), `page.rs` (the Modules page), `switch.rs` (the switch in the app: hooks,
-toasts, menu entries), `store.rs` (the file). `clipboard` and `preview` are the modules that have moved; the other
-thirteen are `Builtin::new` lines that own their rows of the command table. `command_rights.rs` is the
-`RightCheck` over `rights_app` (the user is never asked, the policy still wins).
+toasts, menu entries), `store.rs` (the file). Every built-in module has its folder `src/modules/<name>/`
+with its commands, shortcuts and texts. `command_rights.rs` is the `RightCheck` over `rights_app`
+(the user is never asked, the policy still wins).
 
 ## Customise mode
 
-A mode of the main window (mockup 3): list of available items on the left (searchable, grouped
+A mode of the main window: list of available items on the left (searchable, grouped
 by owner), the bars (head bar, pane header, pane footer, status bar) in the middle as drop
 targets, the modules page on the right. Drag from the list into a bar, within a bar to reorder,
 out of a bar to remove. Stored as `BarLayout`; "Reset" restores the defaults of the modules.
-
-## Plan: strands and agents
-
-| Strand | Content | Needs |
-|---|---|---|
-| R | 2.4.1 / 2.5.0 / 2.6.0 release preparation | independent |
-| F | crates: ids, tokens, fluent, commands+events, rights, settings, inventory, layout, docks+modules | this page |
-| S | app shell: layout tree and docks in the GUI, tab/pane model, sessions | `patina-layout` |
-| W | wiring: commands/keymap/palette/menus, settings window from the schema, rights/policy, i18n, tokens, inventory | F crates |
-| P | plugin API 7: WIT, host, Lua, dock points in the GUI, SDK, examples, docs | F crates, S |
-| M | the built-in modules | W, S |
-| C | customise mode, modules page | docks, M |
-| Q | security reviews | P (first), all (second) |
