@@ -174,3 +174,10 @@ To rule out listeners on SSH hosts, leave `"remote"` out of `allowed_kinds`.
 Tunnels are an area of their own ("SSH tunnels") in Settings → Export &
 Import (see [Export and import](export-import.md)). Tunnels via a host that
 only lists marked "Only on this device" hold are left out.
+
+## Switching it off
+
+Tunnels and the VPN of a pane are the module `tunnels` (Settings → Modules, see
+[Modules](modules.md)). Switched off, the "SSH tunnels…" entries, the tunnel pill, the palette
+entries and the pages Tunnels and VPN are gone, and every running tunnel is asked to stop like
+its "Stop" button does. Nothing starts while it is off. `tunnels.toml` stays.

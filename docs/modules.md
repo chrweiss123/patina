@@ -147,10 +147,10 @@ editor, hosts, snippets, themes, the Modules page) and cannot be switched off.
 | `secrets` | `secrets.*` | Secrets | `secrets.*` | switchable |
 | `checks` | `checks.*` (none yet) | Connection checks | none of its own | switchable |
 | `soc` | `soc.*` (timeline, triage, decode, IOCs) | SOC tools | `ioc.*` | switchable |
-| `relay` | `relay.*` | Remote access | `relay.*`, `remote.*`, `share.*`, `ssh.share` | switchable |
+| `relay` | `relay.*` (`share.pane`, `panel`, `stop`) | Remote access | `relay.*`, `remote.*`, `share.*`, `ssh.share` | moved |
 | `broadcast` | `broadcast.*` | Broadcast | none of its own | switchable |
 | `agents` | `agents.*` (none yet) | Coding agents | `ai.agent.*` | switchable |
-| `tunnels` | `tunnels.*`, `vpn.*` | Tunnels, VPN | `tunnel.*`, `vpn.*` | switchable |
+| `tunnels` | `tunnels.*` (`list`, `vpn`) | Tunnels, VPN | `tunnel.*`, `vpn.*` | moved |
 | `blocks` | `blocks.*` | Command blocks | none of its own | switchable |
 | `filler` | `filler.*` (password filler) | none | `secrets.read` | switchable |
 | `presentation` | `presentation.*` | Presentation mode | none of its own | switchable |
@@ -164,6 +164,29 @@ the same prefix. `preview` (the file preview pane, `src/modules/preview/`) is th
 has moved: its commands stay rows of the command table with the module as owner, its settings
 section is owned by it, and its pane type is in its manifest. Switched off, its open previews are
 dropped from memory and their panes show the placeholder of an unknown pane type.
+
+`relay` and `tunnels` have moved with their code (`src/modules/relay/`, `src/modules/tunnels/`): their
+commands are in `contributes()`, their texts in their `locales/`, and the texts of the pages stay
+`tr()` texts of the central tables for now. Two things are new for such a module:
+
+- **Pages.** A settings page that is not a generated section (Remote access, Tunnels, VPN) belongs
+  to a module (`Category::owner`). Switched off, its tab, its entry in the palette and its search
+  hits are gone and a stale link to it is ignored; the open settings window follows the switch.
+- **Menu entries with a state.** "Share pane…", "SSH tunnels…" and "VPN for this pane…" change their
+  label with the state of the pane, so they stay entries of the core menu; they belong to the
+  module through their command and are hidden with it.
+
+What `relay` stops when it goes off, so that nothing listens and nothing stays connected: shares,
+watched panes, offers and guest codes end (the emergency stop), the device sessions and all relay
+connections close, the remote end of the window stops with its direct listeners, a pairing that
+waits is dropped and the device key leaves the memory. The session service (it serves the kept
+shells while no window is open) reads `modules.toml` and starts no remote end while `relay` is off.
+The paired devices, `relays.toml` and the keys in the keyring stay. A relay administration job that
+is already running ends by itself.
+
+What `tunnels` stops: every ssh tunnel is asked to stop like its "Stop" button does (SIGTERM, SIGKILL
+after the grace time), the list closes, and every pane in a VPN gets a plain shell again. `tunnels.toml`,
+`vpn.toml` and the keys stay.
 
 ## Notes for the plugin wiring
 

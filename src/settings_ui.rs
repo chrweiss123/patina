@@ -183,6 +183,15 @@ impl Category {
         tr(self.english_label())
     }
 
+    /// The module that owns the page: switched off, the page is gone (`core`: always there).
+    pub const fn owner(self) -> &'static str {
+        match self {
+            Category::Tunnels | Category::Vpn => "tunnels",
+            Category::Remote => "relay",
+            _ => "core",
+        }
+    }
+
     /// The section of the sidebar the page belongs to.
     pub fn section(self) -> Section {
         Section::ALL
@@ -690,6 +699,8 @@ pub struct State {
     pub vpn: settings_vpn::State,
     /// The "Modules" page.
     pub modules: crate::modules::page::State,
+    /// Which modules are on: the pages of the ones that are off are not shown.
+    on: crate::commands_facts::ModuleSet,
     /// The "Secrets" page (what the application shows of the vault, the forms).
     pub secrets: settings_secrets::State,
     pub sharing: crate::remote::share::settings::State,
@@ -755,6 +766,7 @@ impl State {
             transfer: settings_transfer::State::default(),
             vpn: settings_vpn::State::default(),
             modules: crate::modules::page::State::default(),
+            on: crate::commands_facts::ModuleSet::default(),
             secrets: settings_secrets::State::default(),
             sharing: crate::remote::share::settings::State::default(),
             remote_devices: crate::remote::devices::page::State::default(),
@@ -850,6 +862,10 @@ impl State {
         modules: &crate::commands_facts::ModuleSet,
     ) -> Vec<patina_settings::SchemaError> {
         let mut schema = settings_app::core_schema_for(modules);
+        self.on = modules.clone();
+        if !self.page_on(self.category) {
+            self.category = self.category.section().pages()[0];
+        }
         let mut errors = Vec::new();
         for owned in &active.settings {
             if let Err(mut e) = schema.add_section(owned.value.clone()) {
@@ -867,6 +883,27 @@ impl State {
         let values = self.values(settings);
         self.items.clear(&self.schema, &values);
         errors
+    }
+
+    /// The pages the search hits lead to (tests).
+    #[cfg(test)]
+    pub(crate) fn hits_pages(&self) -> impl Iterator<Item = Category> + '_ {
+        self.hits.iter().map(|hit| hit.page)
+    }
+
+    /// Whether the page is shown: the module that owns it is on.
+    pub(crate) fn page_on(&self, page: Category) -> bool {
+        self.on.is_enabled(page.owner())
+    }
+
+    /// The pages of a section that are shown, in the order of their tabs.
+    pub(crate) fn pages_of(&self, section: Section) -> Vec<Category> {
+        section
+            .pages()
+            .iter()
+            .copied()
+            .filter(|page| self.page_on(*page))
+            .collect()
     }
 
     /// The value of every item of the schema in force.
@@ -943,6 +980,8 @@ impl State {
                     .map_or(Outcome::Nothing, Outcome::Apply)
             }
             Message::Item(msg) => self.item_message(msg, current),
+            // The page of a module that is off is not there (a stale link or the palette).
+            Message::Select(category) if !self.page_on(category) => Outcome::Nothing,
             Message::Select(category) => {
                 // Choosing a page ends a search.
                 self.clear_search();
@@ -954,7 +993,7 @@ impl State {
                 // or the tabs of one section keeps the ring.
                 let section = self.category.section();
                 let tabs = if category.section() == section {
-                    section.pages().len()
+                    self.pages_of(section).len()
                 } else {
                     0
                 };
@@ -1125,10 +1164,12 @@ impl State {
             Message::SearchInput(text) => {
                 let values = self.values(current);
                 let when = app_page::when_of(&values, self.ready(terms::Feature::AiProvider));
-                self.hits =
+                let mut hits =
                     app_search::find(&self.schema, &self.catalog, &when, &text, |feature| {
                         self.ready(feature)
                     });
+                hits.retain(|hit| self.page_on(hit.page));
+                self.hits = hits;
                 self.search = text;
                 Outcome::Nothing
             }
@@ -1532,7 +1573,7 @@ impl State {
             let sidebar = self.sidebar();
             // The pages of a section with several: tabs above the page (after the sidebar in
             // the order of the keyboard focus, before the page).
-            let pages = self.category.section().pages();
+            let pages = self.pages_of(self.category.section());
             let tabs = (!searching && pages.len() > 1).then(|| {
                 let options = pages
                     .iter()

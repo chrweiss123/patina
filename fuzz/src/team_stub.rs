@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Stand-ins for the relay management pages (`src/remote/team/`) in the fuzz crate: the real
+//! Stand-ins for the relay management pages (`src/modules/relay/team/`) in the fuzz crate: the real
 //! modules need the relay client and the keyring, which the fuzz crate does not build. The
 //! settings pages that embed them compile against these empty versions.
 

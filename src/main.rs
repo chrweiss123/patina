@@ -192,8 +192,6 @@ mod quit_signal;
 mod recorder;
 mod recovery;
 mod recovery_app;
-// Remote access: paired devices (and the connection layer, live sharing)
-mod remote;
 mod render_mode;
 mod reopen;
 mod repo_client;
@@ -254,9 +252,7 @@ mod settings_selections;
 mod settings_snippets;
 mod settings_tools;
 mod settings_transfer;
-mod settings_tunnels;
 mod settings_ui;
-mod settings_vpn;
 mod settings_workspaces;
 mod sftp;
 mod shell;
@@ -308,9 +304,6 @@ mod transfer_app;
 mod triage;
 mod triage_app;
 mod triage_card;
-mod tunnel_app;
-mod tunnel_list;
-mod tunnels;
 mod tzif;
 mod update_check;
 mod updater;
@@ -318,8 +311,6 @@ mod urlhost;
 mod userhost;
 mod ustar;
 mod view;
-mod vpn;
-mod vpn_app;
 mod watch;
 mod watch_app;
 mod watch_card;
@@ -329,6 +320,13 @@ mod workspaces;
 mod workspaces_app;
 
 use crate::present_view::text;
+// Where the code of the `relay` and `tunnels` modules lives (`src/modules/<name>/`); the old
+// paths (`crate::remote::...`, `crate::vpn::...`) stay valid for everything that uses them.
+use modules::relay as remote;
+use modules::tunnels::{
+    app as tunnel_app, list as tunnel_list, page as settings_tunnels, ssh as tunnels, vpn, vpn_app,
+    vpn_page as settings_vpn,
+};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10312,12 +10310,10 @@ impl App {
             Command::AiAgent => self.agent_message(ai::agent::app::Msg::Open),
             Command::Search(cmd) => self.search_command(cmd),
             Command::Failures => self.open_failures(None),
-            Command::Tunnels => self.open_tunnel_list(None),
             Command::TunnelStart(name) => self.tunnel_message(tunnel_list::Msg::Start(name)),
             Command::TunnelStop(name) => self.tunnel_message(tunnel_list::Msg::Stop(name)),
             Command::VpnStart(name) => self.vpn_message(vpn_app::Msg::Start(name)),
             Command::VpnOff(pane) => self.vpn_message(vpn_app::Msg::Off(pane)),
-            Command::Remote(msg) => self.share_message(msg),
             Command::TmuxConnect => self.tmux_connect(),
             Command::TmuxReconnect => self.tmux_reconnect_focused(),
             Command::TmuxNewWindow => {

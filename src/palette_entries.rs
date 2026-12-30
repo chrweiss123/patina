@@ -169,8 +169,6 @@ pub enum Command {
     WhatsNew,
     /// The overview of failed host connections (all of them).
     Failures,
-    /// The list of SSH tunnels.
-    Tunnels,
     /// Start the SSH tunnel of this name (again, after a failure); a click like the list's.
     TunnelStart(String),
     /// Stop the SSH tunnel of this name.
@@ -179,9 +177,6 @@ pub enum Command {
     VpnStart(String),
     /// Turn off the VPN of this pane.
     VpnOff(PaneId),
-    /// Live sharing and remote access: share the focused pane, the panel, the emergency stop
-    /// (see `remote/share/app.rs`).
-    Remote(crate::remote::share::command::Msg),
     /// Attach to tmux on the focused pane's ssh host (see `tmux_app.rs`).
     TmuxConnect,
     /// Attach again to the tmux of the visible tmux tab or the focused pane's host.
@@ -716,7 +711,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     crate::agents::palette_entries(&snapshot.agents, &mut entries);
     reopen(snapshot, &mut entries);
     bookmarks(snapshot, &mut entries);
-    settings_pages(&mut entries);
+    settings_pages(snapshot, &mut entries);
     schemes(snapshot, &mut entries);
     host_lists(snapshot, &mut entries);
     info(&mut entries);
@@ -874,6 +869,14 @@ fn module_command(
 ) {
     let keymap = snapshot.keymap;
     if keymap.registry().resolve(id, ctx).is_err() {
+        return;
+    }
+    // A context menu entry that the palette lists under entries of its own (the VPN profiles).
+    let listed_elsewhere = crate::menu::ENTRIES.iter().any(|entry| {
+        entry.id == id.as_str()
+            && matches!(entry.elsewhere, crate::menu::Elsewhere::Palette(at) if at != format!("cmd:{id}"))
+    });
+    if listed_elsewhere {
         return;
     }
     let (Some(title), Some(alt_title)) = (
@@ -1330,9 +1333,12 @@ fn tabs(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     }
 }
 
-fn settings_pages(out: &mut Vec<PaletteEntry>) {
+fn settings_pages(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     let other = i18n::other_language();
     for category in Category::ALL {
+        if !snapshot.modules.is_enabled(category.owner()) {
+            continue;
+        }
         let page = category.english_label();
         out.push(PaletteEntry {
             dimmed: false,
@@ -2791,7 +2797,7 @@ mod tests {
     #[test]
     fn every_context_menu_entry_stays_reachable_when_hidden() {
         use crate::menu::{Elsewhere, ENTRIES};
-        let keymap = Keymap::default();
+        let keymap = Keymap::with_builtin_modules();
         let snapshot = everything_on(&keymap);
         assert!(snapshot.comfort.scrollback && snapshot.comfort.viewer.is_some());
         let ids: Vec<String> = build(&snapshot).into_iter().map(|entry| entry.id).collect();

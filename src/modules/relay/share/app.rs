@@ -164,6 +164,8 @@ impl App {
     pub(crate) fn share_message(&mut self, msg: Msg) -> Task<Message> {
         match msg {
             Msg::Tick => return self.share_tick(),
+            // Nothing opens while the module is off (the commands and the menu are gone as well).
+            Msg::Open(_) if !self.relay_on() => return Task::none(),
             Msg::Open(pane) => {
                 // A pane already shared gets more viewers this way.
                 let pane = pane.unwrap_or_else(|| self.focused().id);
@@ -352,13 +354,17 @@ impl App {
 
     /// The pane menu's entry: `Some(shared)` while sharing is possible for `pane`.
     pub(crate) fn share_menu_entry(&self, pane: PaneId) -> Option<bool> {
-        (crate::remote::share::policy::SharePolicy::current().sharing
+        (self.relay_on()
+            && crate::remote::share::policy::SharePolicy::current().sharing
             && !self.share.is_view(pane)
             && !self.remote_shells_shows(pane))
         .then(|| self.share.hub.share_of(pane).is_some())
     }
 
     pub(crate) fn share_subscription(&self) -> iced::Subscription<Message> {
+        if !self.relay_on() {
+            return iced::Subscription::none();
+        }
         if self.share.hub.active()
             || !self.share.links.connections().is_empty()
             || self.remote_paths.table.busy()
@@ -1351,6 +1357,44 @@ pub(crate) mod tests {
         let log = shared.0.lock().unwrap().1.log.clone();
         assert!(log.iter().any(|l| l.contains("may type")), "{log:?}");
         assert!(log.last().unwrap().starts_with("Emergency stop"));
+    }
+
+    #[test]
+    fn switching_the_relay_module_off_ends_shares_and_offers_and_nothing_opens_again() {
+        let mut app = crate::test_env::app();
+        let shared = wired(&mut app);
+        let pane = app.focused().id;
+        let _ = app.update(Message::Share(Msg::Open(Some(pane))));
+        let _ = app.update(Message::Share(Msg::Choose(fingerprint(1), true)));
+        let _ = app.update(Message::Share(Msg::Start));
+        let id = app.share.hub.shares[0].id;
+        let accept = ShareMsg::Accept { share: id }.encode();
+        let _ = app.share_run(|hub, env| hub.receive(1, &accept, env));
+        let offer = ShareMsg::Offer {
+            share: 4,
+            title: "deploy".into(),
+        }
+        .encode();
+        let _ = app.share_run(|hub, env| hub.receive(1, &offer, env));
+        assert!(app.share.hub.active());
+        assert!(!app.share.hub.offers.is_empty());
+        assert!(!shared.0.lock().unwrap().0.conns.is_empty());
+
+        let _ = app.switch_module("relay", false);
+        let _ = app.take_command_tasks();
+        // The share, the offer and the connections ended; the form is gone.
+        assert!(!app.share.hub.active());
+        assert!(app.share.hub.offers.is_empty());
+        assert!(shared.0.lock().unwrap().0.conns.is_empty());
+        assert!(app.share.form.is_none());
+        // Nothing opens, even when a stale message arrives; no timer runs.
+        let _ = app.update(Message::Share(Msg::Open(Some(pane))));
+        assert!(app.share.form.is_none());
+        assert_eq!(app.share_menu_entry(pane), None);
+        // The module back on: sharing works again.
+        let _ = app.switch_module("relay", true);
+        let _ = app.update(Message::Share(Msg::Open(Some(pane))));
+        assert!(app.share.form.is_some());
     }
 
     #[test]

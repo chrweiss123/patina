@@ -11,11 +11,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Only while the system policy allows sharing",
         "Nur wenn die Systemrichtlinie Teilen erlaubt",
     ),
-    ("Show remote access", "Fernzugriff anzeigen"),
-    (
-        "Emergency stop: end all remote connections and shares",
-        "Not-Aus: alle Fernverbindungen und Freigaben beenden",
-    ),
     ("Sharing", "Teilen"),
     // Panel
     ("Emergency stop", "Not-Aus"),
