@@ -120,6 +120,7 @@ pub struct Locale(pub String);   // "en", "de"
 impl Catalog {
     pub fn new(fallback: Locale) -> Self;
     pub fn add(&mut self, module: &ModuleId, locale: &Locale, ftl: &str) -> Result<(), Vec<FtlError>>;
+    pub fn add_static(&mut self, module: &ModuleId, locale: &Locale, ftl: &'static str) -> Result<(), Vec<FtlError>>; // parsed on first use
     pub fn remove_module(&mut self, module: &ModuleId);
     pub fn tr(&self, locale: &Locale, module: &ModuleId, id: &str, args: &Args) -> String;
     pub fn has(&self, module: &ModuleId, id: &str) -> bool;
@@ -135,6 +136,8 @@ pub struct Args(/* name -> text | number */);
 - Fluent is the only translation mechanism; values are never built by string concatenation.
 - `Args` is a builder: `Args::new().text("name", "x").number("n", 2.0)`. An id may name an attribute (`save.tooltip`).
   `add` refuses a bad file with `Vec<FtlError>` (message, line) and changes nothing; bidi isolation marks are off.
+  `add_static(module, locale, ftl: &'static str)` is `add` for the built-in files: only the tag is checked at once and the file is
+  parsed when it is first asked for (a language nobody reads is never parsed; a bad one gives the id, so a test adds every built-in file with `add`).
 - Hostile files: at most 128 KiB, 4096 entries, 64 `{`/`(` per entry; a result is cut at 64 KiB.
 
 ## patina-layout

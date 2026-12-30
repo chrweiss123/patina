@@ -65,6 +65,8 @@ import threading
 import time
 
 TICKS = os.sysconf("SC_CLK_TCK")
+# The file of Patina 3.0 that says the folders are its own (FIRST_START_MARKER in src/first_start.rs).
+FIRST_START_MARKER = "format-3"
 MARKER = "PATINA-PERF-DONE"
 LINES = 2_000_000
 YES_LINES = 5_000_000
@@ -383,12 +385,23 @@ def setup(work, binary, meter_ms, extra_config=""):
         dirs[name] = private_dir(work, name + "-")
     dirs["run"] = short_dir()
     os.makedirs(os.path.join(dirs["config"], "patina"), mode=0o700)
-    config = 'version = 1\n\n[general]\nlanguage = "en"\ncheck_updates = false\nrestore_session = false\n'
+    plain = '[general]\nlanguage = "en"\ncheck_updates = false\nrestore_session = false\n'
     if meter_ms:
-        config += f"\n[meter]\nenabled = true\ninterval_ms = {meter_ms}\n"
-    config += extra_config
-    with open(os.path.join(dirs["config"], "patina", "config.toml"), "w") as f:
-        f.write(config)
+        plain += f"\n[meter]\nenabled = true\ninterval_ms = {meter_ms}\n"
+    plain += extra_config
+    folder = os.path.join(dirs["config"], "patina")
+    # Releases before 3.0 read the plain values from config.toml, 3.0 from settings.toml (and
+    # strips them from config.toml): both files get them.
+    for name, text in (("config.toml", "version = 1\n\n" + plain), ("settings.toml", plain)):
+        with open(os.path.join(folder, name), "w") as f:
+            f.write(text)
+    # The marker of Patina 3.0 (src/first_start.rs): without it the first start renames these
+    # folders aside, and the config, the run marker and the last seen version are gone. Older
+    # releases ignore the file.
+    first_start = os.path.join(folder, FIRST_START_MARKER)
+    with open(first_start, "w") as f:
+        f.write("ci/perf.py: the folders are those of this run\n")
+    os.chmod(first_start, 0o600)
     state = os.path.join(dirs["state"], "patina")
     os.makedirs(state, mode=0o700)
     seen = os.path.join(state, "last-seen-version")

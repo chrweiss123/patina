@@ -63,8 +63,10 @@ impl ModulesApp {
                 log::error!("module {id}: {error}");
                 continue;
             }
+            // Parsed when first asked for (`add_static`); the test
+            // `every_builtin_file_parses_and_is_the_same_as_its_lazy_texts` checks the files.
             for (tag, ftl) in [("en", builtin.en), ("de", builtin.de)] {
-                if let Err(errors) = app.catalog.add(&id, &Locale::new(tag), ftl) {
+                if let Err(errors) = app.catalog.add_static(&id, &Locale::new(tag), ftl) {
                     log::error!("module {id}: {tag}.ftl: {errors:?}");
                 }
             }

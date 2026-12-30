@@ -41,27 +41,38 @@ const DEFAULT_TIMEOUTS: Timeouts = Timeouts {
 
 /// The client (one for all plugins; it keeps connections for a short while).
 pub struct Net {
-    agent: ureq::Agent,
+    agent: LazyAgent,
 }
+
+/// Made on the first request (on the worker of the plugin that asks): most runs never fetch,
+/// and the CA bundle is parsed into memory that stays.
+type LazyAgent = std::sync::LazyLock<ureq::Agent, Box<dyn FnOnce() -> ureq::Agent + Send>>;
 
 impl Net {
     /// The client for plugins: the system's trusted certificates, the proxy of the environment.
-    /// Reads the CA bundle: not on the UI thread.
+    /// Reads the CA bundle with the first request: not on the UI thread.
     pub fn new() -> Net {
-        let roots = system_roots().unwrap_or(RootCerts::WebPki);
-        Net::build(
-            roots,
-            ureq::Proxy::try_from_env(),
-            ureq::config::IpFamily::Any,
-            DEFAULT_TIMEOUTS,
-        )
+        Net {
+            agent: LazyAgent::new(Box::new(|| {
+                let roots = system_roots().unwrap_or(RootCerts::WebPki);
+                Net::build(
+                    roots,
+                    ureq::Proxy::try_from_env(),
+                    ureq::config::IpFamily::Any,
+                    DEFAULT_TIMEOUTS,
+                )
+            })),
+        }
     }
 
     /// A client that trusts only `ca` (DER), uses no proxy and IPv4 only (the local test server).
     #[cfg(test)]
     pub fn for_tests(ca: &[u8], timeouts: Timeouts) -> Net {
         let roots = RootCerts::new_with_certs(&[Certificate::from_der(ca).to_owned()]);
-        Net::build(roots, None, ureq::config::IpFamily::Ipv4Only, timeouts)
+        let agent = Net::build(roots, None, ureq::config::IpFamily::Ipv4Only, timeouts);
+        Net {
+            agent: LazyAgent::new(Box::new(move || agent)),
+        }
     }
 
     fn build(
@@ -69,7 +80,7 @@ impl Net {
         proxy: Option<ureq::Proxy>,
         family: ureq::config::IpFamily,
         timeouts: Timeouts,
-    ) -> Net {
+    ) -> ureq::Agent {
         let builder = ureq::Agent::config_builder()
             .tls_config(tls_config(roots))
             .https_only(true)
@@ -79,12 +90,11 @@ impl Net {
             .save_redirect_history(false)
             .http_status_as_error(false)
             .max_response_header_size(net::MAX_RESPONSE_HEADER);
-        let agent = timeouts
+        timeouts
             .apply(builder)
             .user_agent(format!("patina/{} plugin", env!("CARGO_PKG_VERSION")))
             .build()
-            .new_agent();
-        Net { agent }
+            .new_agent()
     }
 }
 
@@ -519,8 +529,9 @@ mod tests {
 
     #[test]
     fn the_system_bundle_is_read_when_there_is_one() {
-        // Never connects; only builds the client the app uses.
-        let _ = Net::new();
+        // Never connects; only builds the client the app uses (made with the first request).
+        let net = Net::new();
+        let _ = std::sync::LazyLock::force(&net.agent);
         assert!(read_bundle("/nonexistent/patina-ca.pem").is_none());
     }
 }
