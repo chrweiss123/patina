@@ -493,7 +493,7 @@ fn old_state_files_read_cleanly() {
 
 #[test]
 fn old_logs_read_cleanly() {
-    use crate::evidence::format::{self as log, LogKind};
+    use crate::modules::case::evidence::format::{self as log, LogKind};
     // 0.6 and 0.7 wrote the times in UTC.
     let old = log::parse(&fixture("0.6.0", "output.log"));
     assert_eq!(old.kind, LogKind::Legacy);
@@ -680,8 +680,8 @@ fn ids() -> Vec<String> {
         ids_,
         "redact",
         names(
-            &crate::evidence::redact::Category::ALL,
-            crate::evidence::redact::Category::id,
+            &crate::modules::case::evidence::redact::Category::ALL,
+            crate::modules::case::evidence::redact::Category::id,
         ),
     );
     add(

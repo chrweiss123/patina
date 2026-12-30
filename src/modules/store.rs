@@ -133,6 +133,17 @@ pub fn load(path: &Path) -> Read {
     }
 }
 
+/// Whether the user switched the built-in module `id` off in the file at `path`. For the session
+/// service, which has no app: it only reads (it never moves a bad file aside; one that cannot be
+/// used counts as no choice, as at the start of the app).
+pub fn switched_off(path: &Path, id: &str) -> bool {
+    config::read_bounded(path, MAX_FILE)
+        .ok()
+        .flatten()
+        .map(|text| parse(&text))
+        .is_some_and(|read| !read.unusable && read.choices.get(id) == Some(&false))
+}
+
 /// Moves a file Patina cannot read out of the way, so that a later save does not destroy it.
 fn set_aside(path: &Path) {
     let mut name = path.as_os_str().to_owned();

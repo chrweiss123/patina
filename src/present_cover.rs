@@ -19,9 +19,9 @@ use iced::advanced::widget::{Id, Tree};
 use iced::{Font, Pixels, Rectangle, Size};
 
 use crate::blocks;
-use crate::evidence::redact::Category;
 use crate::menu::BlockRef;
 use crate::modal::Modal;
+use crate::modules::case::evidence::redact::Category;
 use crate::present::MASK;
 use crate::present_view::{start_recording, take_shown};
 use crate::sidebar::Panel;
@@ -342,7 +342,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
         }
         // The approval card asking (0) and asking for the vault password first (1).
         Modal::SecretAccess => (variant < 2).then(|| {
-            crate::secret_access::tests::show_card(app, SAMPLE, variant == 1);
+            crate::modules::secrets::access::tests::show_card(app, SAMPLE, variant == 1);
             true
         }),
         // A plugin asking for the network (0) and the AI asking to type into a pane (1).
@@ -402,23 +402,24 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             let _ = app.open_evidence_logs();
             let card = app.w.evidence_logs.as_mut().expect("open");
             card.host = "bastion".into();
-            card.listing = crate::evidence_list::Listing::Ready(std::sync::Arc::new(vec![
-                crate::evidence::store::Summary {
-                    path: "/logs/alice-bastion.log".into(),
-                    kind: crate::evidence::format::LogKind::Evidence,
-                    header: crate::evidence::format::Header {
-                        started: Some(1_798_156_800_000),
-                        pane: Some(SAMPLE.into()),
-                        host: Some("db-prod-7.example.net".into()),
-                        user: Some("alice".into()),
-                        patina: None,
+            card.listing =
+                crate::modules::case::evidence_list::Listing::Ready(std::sync::Arc::new(vec![
+                    crate::modules::case::evidence::store::Summary {
+                        path: "/logs/alice-bastion.log".into(),
+                        kind: crate::modules::case::evidence::format::LogKind::Evidence,
+                        header: crate::modules::case::evidence::format::Header {
+                            started: Some(1_798_156_800_000),
+                            pane: Some(SAMPLE.into()),
+                            host: Some("db-prod-7.example.net".into()),
+                            user: Some("alice".into()),
+                            patina: None,
+                        },
+                        ended: None,
+                        size: 2048,
+                        modified: 1_798_156_800_000,
+                        running: false,
                     },
-                    ended: None,
-                    size: 2048,
-                    modified: 1_798_156_800_000,
-                    running: false,
-                },
-            ]));
+                ]));
             single(true)
         }
         Modal::Table => {
@@ -433,13 +434,16 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             single(true)
         }
         Modal::SecretCard => {
-            use crate::secrets::{Approval, NewEntry, SecondFactor, SecretName, SecretValue};
+            use crate::modules::secrets::vault::{
+                Approval, NewEntry, SecondFactor, SecretName, SecretValue,
+            };
             let dir = crate::test_dir::TempDir::new();
             let path = dir.join("vault");
             let password = SecretValue::new(b"correct horse battery");
-            let vault = crate::secrets::Vault::create(&path, &password, SecondFactor::None)
-                .expect("a vault");
-            app.secrets = crate::secrets::Secrets::new(Some(path));
+            let vault =
+                crate::modules::secrets::vault::Vault::create(&path, &password, SecondFactor::None)
+                    .expect("a vault");
+            app.secrets = crate::modules::secrets::vault::Secrets::new(Some(path));
             app.secrets.opened(vault);
             let entry = NewEntry {
                 value: SecretValue::new(b"token=hunter2"),
@@ -455,7 +459,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             let name = SecretName::new("db-prod-7.example.net").expect("a name");
             app.secrets.vault_mut().unwrap().put(name, entry).unwrap();
             let _ = app.run_palette_command(crate::palette_entries::Command::Secrets(
-                crate::secrets_app::Cmd::Show("db-prod-7.example.net".into()),
+                crate::modules::secrets::app::Cmd::Show("db-prod-7.example.net".into()),
             ));
             single(true)
         }
@@ -891,9 +895,9 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
 
 /// The case card: its list of case files, the fields of a new case, an open case.
 fn open_case(app: &mut App, variant: usize) -> Option<bool> {
-    use crate::case::{store, Draft, Kind};
-    use crate::case_app::Event;
-    use crate::case_card::Mode;
+    use crate::modules::case::app::Event;
+    use crate::modules::case::card::Mode;
+    use crate::modules::case::file::{store, Draft, Kind};
     let dir = crate::test_dir::TempDir::new();
     app.settings.recording.folder = dir.path().display().to_string();
     let folder = store::folder(dir.path());
@@ -909,7 +913,8 @@ fn open_case(app: &mut App, variant: usize) -> Option<bool> {
             let _ = app.open_case_card(Some(Mode::List));
             let summaries = store::list(&folder).expect("listed");
             let card = app.w.case_card.as_mut().expect("open");
-            card.listing = crate::case_card::Listing::Ready(std::sync::Arc::new(summaries));
+            card.listing =
+                crate::modules::case::card::Listing::Ready(std::sync::Arc::new(summaries));
         }
         1 => {
             let _ = app.open_case_card(Some(Mode::New));
@@ -1504,7 +1509,7 @@ fn presentation_mode_hides_the_images_in_the_terminal() {
 /// the "Open hosts" dialog it fills.
 #[test]
 fn names_of_the_open_case_and_of_workspaces_are_masked() {
-    use crate::case::{store, Draft, Kind};
+    use crate::modules::case::file::{store, Draft, Kind};
     crate::i18n::set_language(crate::i18n::Lang::En);
     let (mut app, _) = app_with_sample();
     let dir = crate::test_dir::TempDir::new();
@@ -1524,7 +1529,7 @@ fn names_of_the_open_case_and_of_workspaces_are_masked() {
         ..Draft::default()
     };
     let case = store::append(&path, &draft, 1_798_192_801_000).expect("added");
-    app.case = Some(crate::case_card::Open {
+    app.case = Some(crate::modules::case::card::Open {
         path,
         case: std::sync::Arc::new(case),
     });

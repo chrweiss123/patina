@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use zeroize::Zeroizing;
 
-use crate::evidence::redact::{Category, Options, Redactor};
+use crate::modules::case::evidence::redact::{Category, Options, Redactor};
 
 /// Most entries kept; the oldest goes first.
 pub const MAX_ENTRIES: usize = 50;

@@ -1547,8 +1547,12 @@ fn a_view_builds_at_most_so_many_nodes() {
 #[test]
 fn texts_pass_through_presentation_mode() {
     let _reset = Reset;
-    let masker =
-        crate::present::Masker::new(&crate::evidence::redact::Category::ALL, &[], vec![], vec![]);
+    let masker = crate::present::Masker::new(
+        &crate::modules::case::evidence::redact::Category::ALL,
+        &[],
+        vec![],
+        vec![],
+    );
     present_view::set(Some(std::rc::Rc::new(masker)));
     let state = state_of(vec![
         col(None, &[1, 2, 3]),

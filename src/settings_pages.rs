@@ -1764,7 +1764,7 @@ mod tests {
     #[test]
     fn a_pick_list_shows_its_entries_masked_in_presentation_mode() {
         let masker = crate::present::Masker::new(
-            &crate::evidence::redact::Category::ALL,
+            &crate::modules::case::evidence::redact::Category::ALL,
             &[],
             Vec::new(),
             Vec::new(),

@@ -921,7 +921,8 @@ mod tests {
     fn evidence_log_and_input_history_settings_are_checked() {
         let mut current = current();
         current.settings.recording.auto_hosts = String::new();
-        current.settings.recording.redact = vec![crate::evidence::redact::Category::Secret];
+        current.settings.recording.redact =
+            vec![crate::modules::case::evidence::redact::Category::Secret];
         current.settings.recording.redact_patterns = Vec::new();
         current.settings.editor.history = config::HistoryMode::Off;
         current.settings.recording.keep_days = 0;

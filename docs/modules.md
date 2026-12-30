@@ -128,6 +128,9 @@ a module can already be switched off. To move a feature into its folder:
 - Move the code of the feature (`src/<feature>.rs`, `src/<feature>_app.rs`) into the folder with
   `git mv`, and fix the `mod` lines in `main.rs` and, for pure files, in `fuzz/src/lib.rs`.
 - Make every background job check `is_enabled`, and stop what runs in `on_disable`.
+- An entry of the core's context menus that belongs to the module but is no command of its own
+  (such as "Add to case" in the block menu) is listed in `menu_entries_of` (`src/modules/mod.rs`):
+  it is hidden while the module is off, also when it was off from the start.
 
 A module's rights are in the catalogue of `patina-rights`; the module uses its own prefix. A
 command names the right a plugin, script or the AI needs to run it (`right`); the user needs none.
@@ -143,16 +146,16 @@ editor, hosts, snippets, themes, the Modules page) and cannot be switched off.
 |---|---|---|---|---|
 | `ai` | `ai.*` (`toggle`, `ask`, `log`, `docs`, `level`, `agent`) | AI assistant | `ai.chat`, `ai.agent.*` (the agent rights go with `agents`) | switchable |
 | `files` | `files.*` | File browser | `fs.*`, `library.*` | switchable |
-| `case` | `case.*` (evidence log, case file, export) | Evidence log | `evidence.record` | switchable |
-| `secrets` | `secrets.*` | Secrets | `secrets.*` | switchable |
-| `checks` | `checks.*` (none yet) | Connection checks | none of its own | switchable |
+| `case` | `case.*` (`evidence.toggle`, `evidence.logs`, `open`, `new`, `list`, `add.pane`, `add.note`, `add.bookmarks`, `check`, `export`) | Evidence log | `evidence.record` | moved |
+| `secrets` | `secrets.*` (`details`) | Secrets | `secrets.*` | moved |
+| `checks` | none (a timer, no command) | Connection checks | none of its own | moved |
 | `soc` | `soc.*` (timeline, triage, decode, IOCs) | SOC tools | `ioc.*` | switchable |
-| `relay` | `relay.*` | Remote access | `relay.*`, `remote.*`, `share.*`, `ssh.share` | switchable |
+| `relay` | `relay.*` (`share.pane`, `panel`, `stop`) | Remote access | `relay.*`, `remote.*`, `share.*`, `ssh.share` | moved |
 | `broadcast` | `broadcast.*` | Broadcast | none of its own | switchable |
 | `agents` | `agents.*` (none yet) | Coding agents | `ai.agent.*` | switchable |
-| `tunnels` | `tunnels.*`, `vpn.*` | Tunnels, VPN | `tunnel.*`, `vpn.*` | switchable |
+| `tunnels` | `tunnels.*` (`list`, `vpn`) | Tunnels, VPN | `tunnel.*`, `vpn.*` | moved |
 | `blocks` | `blocks.*` | Command blocks | none of its own | switchable |
-| `filler` | `filler.*` (password filler) | none | `secrets.read` | switchable |
+| `filler` | `filler.*` (`insert`; needs `secrets`) | none | `secrets.read` | moved |
 | `presentation` | `presentation.*` | Presentation mode | none of its own | switchable |
 | `clipboard` | `clipboard.*` | Clipboard history | `clipboard.history` | moved |
 | `preview` | `preview.*` (`open`, `selection`, `reload`, `find`, `copy`, `source`, `wrap`, `follow`) | File preview | none of its own | moved |
@@ -160,10 +163,47 @@ editor, hosts, snippets, themes, the Modules page) and cannot be switched off.
 *Switchable* means the module is in the registry, owns its table rows and settings sections and
 can be switched off on the Modules page. *Moved* means its code, texts and manifest live in its
 folder. The agent that moves a module takes its prefixes from this table; two modules never own
-the same prefix. `preview` (the file preview pane, `src/modules/preview/`) is the second module that
+the same prefix. `case`, `secrets`, `checks` and `filler` have moved too: the feature's code is in
+`src/modules/<name>/` (the pure parts in `file/`, `evidence/`, `vault/`, `providers/`, `engine/`,
+`profiles/`), its commands and default shortcuts are in its `module.rs` and no longer rows of the
+command table, and its German texts of its own are tables in the folder (`de_*.rs`) beside the
+Fluent files. Off, they stop as follows: `case` ends the running evidence logs (each log is finished
+and kept), closes its cards, lets go of the open case and starts no automatic log, no clean-up of old
+logs and no "Add to case" or "Copy block as evidence"; `secrets` locks the vault (key and values are
+wiped, the file stays), locks the password managers, closes the socket for scripts and refuses a
+request that still arrives, and drops an unlock that was on its way; `filler` drops its offer and
+types nothing (it needs `secrets`, so it goes off first, and cannot come on while `secrets` is off);
+`checks` ends the runs under way, drops the badges and cards and stops the timer. Their settings sections stay
+rows of the core table with the module as owner: the page is gone while the module is off, the values
+stay.
+
+`preview` (the file preview pane, `src/modules/preview/`) is the second module that
 has moved: its commands stay rows of the command table with the module as owner, its settings
 section is owned by it, and its pane type is in its manifest. Switched off, its open previews are
 dropped from memory and their panes show the placeholder of an unknown pane type.
+
+`relay` and `tunnels` have moved with their code (`src/modules/relay/`, `src/modules/tunnels/`): their
+commands are in `contributes()`, their texts in their `locales/`, and the texts of the pages stay
+`tr()` texts of the central tables for now. Two things are new for such a module:
+
+- **Pages.** A settings page that is not a generated section (Remote access, Tunnels, VPN) belongs
+  to a module (`Category::owner`). Switched off, its tab, its entry in the palette and its search
+  hits are gone and a stale link to it is ignored; the open settings window follows the switch.
+- **Menu entries with a state.** "Share pane…", "SSH tunnels…" and "VPN for this pane…" change their
+  label with the state of the pane, so they stay entries of the core menu; they belong to the
+  module through their command and are hidden with it.
+
+What `relay` stops when it goes off, so that nothing listens and nothing stays connected: shares,
+watched panes, offers and guest codes end (the emergency stop), the device sessions and all relay
+connections close, the remote end of the window stops with its direct listeners, a pairing that
+waits is dropped and the device key leaves the memory. The session service (it serves the kept
+shells while no window is open) reads `modules.toml` and starts no remote end while `relay` is off.
+The paired devices, `relays.toml` and the keys in the keyring stay. A relay administration job that
+is already running ends by itself.
+
+What `tunnels` stops: every ssh tunnel is asked to stop like its "Stop" button does (SIGTERM, SIGKILL
+after the grace time), the list closes, and every pane in a VPN gets a plain shell again. `tunnels.toml`,
+`vpn.toml` and the keys stay.
 
 ## Notes for the plugin wiring
 

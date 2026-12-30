@@ -68,8 +68,8 @@ fn app_in(dir: &Path, provider: Provider) -> App {
     std::fs::create_dir(&logs).unwrap();
     std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(logs.join("web-1-20261225-095958.log"), LOG).unwrap();
-    crate::case::store::create(
-        &crate::case::store::folder(&logs),
+    crate::modules::case::file::store::create(
+        &crate::modules::case::file::store::folder(&logs),
         "INC-7",
         "Nginx restart loop",
         1_798_192_800_000,
@@ -342,7 +342,7 @@ fn a_history_kept_off_the_disk_stays_out_of_the_index() {
 /// users: while presenting, the masking knows them (the list, and the log a result opens).
 #[test]
 fn the_names_of_results_are_masked_while_presenting() {
-    use crate::case::{store, Draft, Kind as CaseKind};
+    use crate::modules::case::file::{store, Draft, Kind as CaseKind};
     let dir = TempDir::new();
     let logs = dir.join("logs");
     std::fs::create_dir(&logs).unwrap();
@@ -366,7 +366,7 @@ fn the_names_of_results_are_masked_while_presenting() {
         .into_iter()
         .map(|piece| (piece.entry, 0.9))
         .collect();
-    let read = crate::evidence::store::read_log(&logs.join(log_name)).unwrap();
+    let read = crate::modules::case::evidence::store::read_log(&logs.join(log_name)).unwrap();
     found.extend(
         semsearch::evidence_pieces(log_name, &read)
             .into_iter()
@@ -381,7 +381,7 @@ fn the_names_of_results_are_masked_while_presenting() {
     assert!(hits.iter().any(|hit| hit.kind == Kind::Evidence));
 
     let mut app = crate::test_env::app();
-    app.settings.presentation.mask = crate::evidence::redact::Category::ALL.to_vec();
+    app.settings.presentation.mask = crate::modules::case::evidence::redact::Category::ALL.to_vec();
     let gen = app.w.search.gen;
     ui(
         &mut app,

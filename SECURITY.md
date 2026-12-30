@@ -1240,6 +1240,11 @@ the network.
   that holds the window lock, or the session service while no window is open. The
   session service admits only your own devices (nobody is there to confirm
   others) and writes the evidence log too.
+  The module `relay` (Settings → Modules) switches all of it off: shares,
+  offers and device sessions end, the window's remote end stops with every
+  listener and relay connection, the device key leaves the memory, and the
+  session service reads `modules.toml` and starts no remote end while the module
+  is off.
 - **Policy keys.** The system policy's `[remote]` table can switch remote
   access off (`enabled`), preset, allow or forbid relays (`preset_relays`,
   `relays`, `forbidden_relays`), forbid the direct path (`direct_path`), lower
@@ -1771,6 +1776,15 @@ environment) or that is approved by mistake.
 - A request whose names are all very long may fill the card with text: the
   heading says how many secrets it asks for, and "Deny" (Enter, Escape) stays
   the default.
+- **The module can be switched off (3.0).** Settings → Modules → "Secrets" locks
+  the vault at once (key and values wiped, masking emptied, the file untouched),
+  locks the password managers, closes the socket, answers every waiting request
+  and every later one with "blocked", drops the secret cards and the typed form
+  fields, and lets an unlock or a password change that was on its way end into
+  nothing. While it is off, a vault is never unlocked: the page, the palette
+  command and the card ask for nothing, and the `Secrets` state locks the vault
+  again after every message in case something opened it. The password filler
+  needs it and goes off first. Switching on never unlocks.
 
 ## Other protections
 

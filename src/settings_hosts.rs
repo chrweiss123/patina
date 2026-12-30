@@ -95,8 +95,8 @@ pub enum Msg {
     Conn(crate::settings_conn::Msg),
     /// The table of the hosts of the inventory (`settings_inventory.rs`).
     Inventory(crate::settings_inventory::Msg),
-    /// The section of the connection checks (`settings_checks.rs`).
-    Checks(crate::settings_checks::Msg),
+    /// The section of the connection checks (`modules/checks/settings.rs`).
+    Checks(crate::modules::checks::settings::Msg),
 }
 
 /// The inline editor of one host list.
@@ -349,8 +349,8 @@ pub struct State {
     pub conn: crate::settings_conn::Page,
     /// The hosts of the inventory (`settings_inventory.rs`).
     pub inventory: crate::settings_inventory::Page,
-    /// The connection checks (`settings_checks.rs`).
-    pub checks: crate::settings_checks::Page,
+    /// The connection checks (`modules/checks/settings.rs`).
+    pub checks: crate::modules::checks::settings::Page,
 }
 
 impl State {
@@ -409,7 +409,7 @@ impl State {
             saved_notes: None,
             conn: crate::settings_conn::Page::with_path(None),
             inventory: crate::settings_inventory::Page::new(),
-            checks: crate::settings_checks::Page::default(),
+            checks: crate::modules::checks::settings::Page::default(),
         }
     }
 
@@ -560,7 +560,7 @@ impl State {
             settings = Change::RecordingRedactPatterns(
                 patterns
                     .into_iter()
-                    .take(crate::evidence::redact::MAX_REDACT_PATTERNS)
+                    .take(crate::modules::case::evidence::redact::MAX_REDACT_PATTERNS)
                     .collect(),
             )
             .applied_to(&settings);
@@ -992,7 +992,7 @@ pub fn view_main<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Me
         crate::settings_inventory::view(&state.inventory),
         groups(state, settings),
         sharing(state, settings),
-        crate::settings_checks::view(&state.checks, settings),
+        crate::modules::checks::settings::view(&state.checks, settings),
         live_hosts(state),
         history_section(state),
         lists_section(state),
@@ -1321,7 +1321,7 @@ pub(crate) fn recording_advanced_rows<'a>(
 
 /// What exports and "Copy block as evidence" redact by default, and the own patterns.
 fn redaction_rows<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
-    use crate::evidence::redact::{Category, MAX_REDACT_PATTERNS};
+    use crate::modules::case::evidence::redact::{Category, MAX_REDACT_PATTERNS};
     let mut list = column![
         row_label(tr("Redact by default")),
         muted(tr("Ticked in the export and used by “Copy block as evidence”.").to_owned()),
@@ -2213,7 +2213,7 @@ mod tests {
             .text()
             .starts_with("ticket-[0-9]+\ncustomer"));
         // Every category has its German label.
-        for category in crate::evidence::redact::Category::ALL {
+        for category in crate::modules::case::evidence::redact::Category::ALL {
             assert!(
                 crate::i18n::tests::has_german(category.label()),
                 "{category:?}"

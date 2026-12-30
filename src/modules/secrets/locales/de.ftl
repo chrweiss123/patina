@@ -2,3 +2,4 @@
 module-title = Geheimnisse
 module-summary = Tresore und die Liste der Geheimnisse sowie der Zugriff von Skripten darauf, immer mit deiner Freigabe.
 module-adds = Die Seite Geheimnisse in den Einstellungen, der Befehl für die Details eines Geheimnisses und das Zugriffsprotokoll.
+cmd-secrets-details = Secret-Details …

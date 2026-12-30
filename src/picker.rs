@@ -1153,7 +1153,7 @@ mod tests {
         picker.loaded(id, Ok((vec![bastion.clone()], Vec::new())));
         picker.set_query("o".into());
         let masker = crate::present::Masker::new(
-            &crate::evidence::redact::Category::ALL,
+            &crate::modules::case::evidence::redact::Category::ALL,
             &[],
             vec!["bastion".into()],
             vec![],
@@ -1304,7 +1304,7 @@ mod tests {
         assert_eq!(picker.docs_click(web), None);
         assert!(picker.docs_view().is_some());
         let masker = crate::present::Masker::new(
-            &crate::evidence::redact::Category::ALL,
+            &crate::modules::case::evidence::redact::Category::ALL,
             &[],
             vec![],
             vec![],

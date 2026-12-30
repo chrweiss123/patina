@@ -466,7 +466,7 @@ messages inside a session (tags 0x01–0x1F; 0x20–0x3F are reserved for sessio
 
 ## Live sharing
 
-The tags 0x20–0x28 carry live sharing (`src/remote/share/proto.rs`, the table in
+The tags 0x20–0x28 carry live sharing (`src/modules/relay/share/proto.rs`, the table in
 [Live sharing](sharing.md#the-messages)): the sharer offers a pane, sends its screen as rows
 already masked by presentation mode (never raw PTY bytes), and allows or withdraws typing per
 viewer; the viewer accepts, declines, leaves, and sends keys and pastes, which the sharer takes
@@ -475,7 +475,7 @@ to type (checked for every frame). The same limits and rules apply as everywhere
 checked before allocation, trailing bytes refused, an unknown tag in the range is an error.
 
 The tags 0x30–0x39 carry the shell service, which lists, opens and starts the kept shells of a
-paired device (`src/remote/paths/shell_proto.rs`): the list needs the right "existing
+paired device (`src/modules/relay/paths/shell_proto.rs`): the list needs the right "existing
 sessions", attaching also "view", a new shell "new sessions" and "view", input "type"; the
 rights are checked anew for every message, and losing "view" detaches the shell.
 

@@ -20,9 +20,6 @@ mod de_alpha2_fixes;
 mod de_blocks;
 mod de_broadcast;
 mod de_broadcast_menu;
-mod de_case;
-mod de_check_profiles;
-mod de_checks;
 mod de_clicklinks;
 mod de_clipboard;
 mod de_cockpit;
@@ -41,7 +38,6 @@ mod de_dnd;
 mod de_docs;
 mod de_dropdown;
 mod de_editor;
-mod de_evidence;
 mod de_extras;
 mod de_files;
 mod de_fixes;
@@ -78,7 +74,6 @@ mod de_outdiff;
 mod de_palette;
 mod de_panels;
 mod de_panes;
-mod de_password;
 mod de_picker;
 mod de_plugin7;
 mod de_plugin_display;
@@ -104,11 +99,6 @@ mod de_rules;
 mod de_runbooks;
 mod de_schemes;
 mod de_search;
-mod de_secret_access;
-mod de_secret_providers;
-mod de_secret_sources;
-mod de_secrets_ui;
-mod de_secrets_vault;
 mod de_security_key;
 mod de_sessions;
 mod de_settings;
@@ -172,8 +162,8 @@ const TABLES: [&[(&str, &str)]; 122] = [
     de_cockpit::ENTRIES,
     de_files::ENTRIES,
     de_recording::ENTRIES,
-    de_evidence::ENTRIES,
-    de_case::ENTRIES,
+    crate::modules::case::de_evidence::ENTRIES,
+    crate::modules::case::de_case::ENTRIES,
     de_profiles::ENTRIES,
     de_links::ENTRIES,
     de_clicklinks::ENTRIES,
@@ -227,7 +217,7 @@ const TABLES: [&[(&str, &str)]; 122] = [
     de_git::ENTRIES,
     de_follow::ENTRIES,
     de_dnd::ENTRIES,
-    de_password::ENTRIES,
+    crate::modules::filler::de_password::ENTRIES,
     de_conn::ENTRIES,
     de_vpn::ENTRIES,
     de_link_devices::ENTRIES,
@@ -247,13 +237,13 @@ const TABLES: [&[(&str, &str)]; 122] = [
     de_panels::ENTRIES,
     de_misc::ENTRIES,
     de_modules::ENTRIES,
-    de_secrets_ui::ENTRIES,
-    de_secrets_vault::ENTRIES,
-    de_secret_access::ENTRIES,
-    de_secret_providers::ENTRIES,
-    de_secret_sources::ENTRIES,
-    de_checks::ENTRIES,
-    de_check_profiles::ENTRIES,
+    crate::modules::secrets::de_secrets_ui::ENTRIES,
+    crate::modules::secrets::de_secrets_vault::ENTRIES,
+    crate::modules::secrets::de_secret_access::ENTRIES,
+    crate::modules::secrets::de_secret_providers::ENTRIES,
+    crate::modules::secrets::de_secret_sources::ENTRIES,
+    crate::modules::checks::de_checks::ENTRIES,
+    crate::modules::checks::de_check_profiles::ENTRIES,
     de_timeline::ENTRIES,
     de_triage::ENTRIES,
 ];

@@ -93,3 +93,10 @@ are never shown in any mode.
 - Patina overwrites its copy of the password once it is written. The D-Bus library decrypts it
   into buffers of its own that are freed without being overwritten.
 - Labels come from your keyring and are shown as plain text, shortened.
+
+## Switching it off
+
+The password filler is a module (Settings → Modules, "Password filler") and needs the module
+"Secrets": switching Secrets off switches the filler off first, and the filler cannot be switched on
+while Secrets is off. Switched off, no prompt is looked at, no offer is shown, the shortcut reaches
+the program as usual and a secret that was on its way is not typed. See [Modules](modules.md).

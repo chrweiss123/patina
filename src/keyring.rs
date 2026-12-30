@@ -451,7 +451,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_password_filler_finds_labels_and_reads_a_secret_only_when_asked() {
-        use crate::password::{self, PasswordStore, Target};
+        use crate::modules::filler::password::{self as password, PasswordStore, Target};
         let Some(bus) = start(true) else {
             return;
         };
