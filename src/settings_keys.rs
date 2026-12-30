@@ -58,6 +58,7 @@ pub enum Msg {
 }
 
 /// The row of a command in the list.
+#[cfg(test)]
 pub fn row_of(keymap: &Keymap, id: &str) -> Option<u16> {
     keymap
         .ids()
@@ -379,7 +380,7 @@ fn command_row<'a>(
         None if !conflicts.is_empty() => Some((shared_with(keymap, &conflicts, false), true)),
         None => None,
     };
-    let title = crate::present_view::shown(&keymap.title_of(id)).into_owned();
+    let title = crate::present_view::shown(keymap.title_of(id)).into_owned();
     let title = if conflicts.is_empty() {
         title
     } else {
@@ -415,5 +416,151 @@ fn chord_field_style(status: button::Status, waiting: bool) -> button::Style {
             radius: dim::radius_button().into(),
         },
         ..button::Style::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::{set_language, Lang};
+
+    fn press(
+        state: &mut State,
+        keymap: &Keymap,
+        key: &str,
+        modifiers: Modifiers,
+    ) -> Option<BTreeMap<String, String>> {
+        handle_key(state, keymap, &Key::Character(key.into()), modifiers)
+    }
+
+    const CAS: Modifiers = Modifiers::CTRL
+        .union(Modifiers::ALT)
+        .union(Modifiers::SHIFT);
+
+    fn capture(state: &mut State, keymap: &Keymap, id: &str) {
+        let row = row_of(keymap, id).expect("a row");
+        assert_eq!(update(state, Msg::StartCapture(row), keymap), None);
+        assert!(capturing(state));
+    }
+
+    #[test]
+    fn a_captured_chord_is_stored_under_the_command_id() {
+        let keymap = Keymap::default();
+        let mut state = State::default();
+        capture(&mut state, &keymap, "edit.copy");
+        // Pure modifiers keep waiting.
+        assert_eq!(
+            handle_key(
+                &mut state,
+                &keymap,
+                &Key::Named(Named::Control),
+                Modifiers::CTRL
+            ),
+            None
+        );
+        assert!(capturing(&state));
+        let stored = press(&mut state, &keymap, "x", CAS).expect("stored");
+        assert_eq!(
+            stored.get("edit.copy").map(String::as_str),
+            Some("ctrl+shift+alt+x")
+        );
+        assert!(!capturing(&state));
+        assert_eq!(state.note, None);
+    }
+
+    #[test]
+    fn a_reserved_chord_is_refused_and_the_capture_goes_on() {
+        let keymap = Keymap::default();
+        let mut state = State::default();
+        capture(&mut state, &keymap, "edit.copy");
+        assert_eq!(press(&mut state, &keymap, "c", Modifiers::CTRL), None);
+        assert!(capturing(&state), "still waiting for a usable chord");
+        let note = state.note.clone().expect("a note");
+        assert!(!note.warning);
+        assert_eq!(note.command, "edit.copy");
+        assert!(!note.message.is_empty());
+        // Escape gives up; nothing changed.
+        let escape = handle_key(
+            &mut state,
+            &keymap,
+            &Key::Named(Named::Escape),
+            Modifiers::empty(),
+        );
+        assert_eq!(escape, None);
+        assert!(!capturing(&state));
+    }
+
+    #[test]
+    fn a_chord_of_another_command_is_taken_with_a_warning() {
+        let keymap = Keymap::default();
+        let mut state = State::default();
+        capture(&mut state, &keymap, "edit.paste");
+        let stored = press(&mut state, &keymap, "c", Modifiers::CTRL | Modifiers::SHIFT)
+            .expect("taken all the same");
+        assert_eq!(
+            stored.get("edit.paste").map(String::as_str),
+            Some("ctrl+shift+c")
+        );
+        let note = state.note.clone().expect("the warning");
+        assert!(note.warning);
+        assert!(note.message.contains("Copy"), "{}", note.message);
+        // The page marks both rows afterwards.
+        let (next, _) = Keymap::from_overrides(&stored);
+        assert_eq!(
+            next.conflicts_of("edit.copy"),
+            [crate::keymap::Action::Paste.command()]
+        );
+        assert_eq!(
+            next.conflicts_of("edit.paste"),
+            [crate::keymap::Action::Copy.command()]
+        );
+        assert!(next.has_conflicts());
+    }
+
+    #[test]
+    fn backspace_removes_the_shortcut_and_reset_brings_it_back() {
+        let keymap = Keymap::default();
+        let mut state = State::default();
+        capture(&mut state, &keymap, "edit.copy");
+        let removed = handle_key(
+            &mut state,
+            &keymap,
+            &Key::Named(Named::Backspace),
+            Modifiers::empty(),
+        )
+        .expect("removed");
+        assert_eq!(removed.get("edit.copy").map(String::as_str), Some(""));
+        let (without, notices) = Keymap::from_overrides(&removed);
+        assert!(notices.is_empty(), "{notices:?}");
+        let row = row_of(&without, "edit.copy").unwrap();
+        let reset = update(&mut state, Msg::Reset(row), &without).expect("changed");
+        assert!(reset.is_empty(), "back to the default leaves no line");
+        // Nothing to reset: no change.
+        assert_eq!(update(&mut state, Msg::Reset(row), &keymap), None);
+        // Reset all.
+        let (changed, _) = Keymap::from_overrides(&removed);
+        assert_eq!(
+            update(&mut state, Msg::ResetAll, &changed),
+            Some(BTreeMap::new())
+        );
+        assert_eq!(update(&mut state, Msg::ResetAll, &keymap), None);
+    }
+
+    #[test]
+    fn the_page_builds_with_conflicts_in_both_languages() {
+        let (keymap, _) = Keymap::from_overrides(&BTreeMap::from([(
+            "edit.paste".to_owned(),
+            "ctrl+shift+c".to_owned(),
+        )]));
+        assert!(keymap.has_conflicts());
+        for language in [Lang::En, Lang::De] {
+            set_language(language);
+            let state = State::default();
+            let _ = view(&state, &keymap);
+            let mut capturing = State::default();
+            capture(&mut capturing, &keymap, "edit.paste");
+            let _ = view(&capturing, &keymap);
+        }
+        set_language(Lang::En);
     }
 }

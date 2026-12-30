@@ -131,7 +131,7 @@ fn only_the_ticked_blocks_are_sent_through_the_gate() {
         .any(|message| message == crate::menu::Message::Block(crate::menu::BlockOp::Docs, third)));
     assert!(crate::palette_entries::build(&app.palette_snapshot())
         .iter()
-        .any(|entry| entry.id == "ai:docs"));
+        .any(|entry| entry.id == "cmd:ai.docs"));
     // The block menu opens the card with its block ticked.
     let _ = app.update(Message::Menu(crate::menu::Message::Block(
         crate::menu::BlockOp::Docs,

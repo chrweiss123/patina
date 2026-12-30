@@ -1143,7 +1143,11 @@ title = "Alarms"
         assert_eq!(app.keymap.plugin_commands().len(), 1);
         revoke(&mut app, Right::Shortcut);
         app.sync_plugin_keys();
-        assert!(app.keymap.plugin_commands().is_empty());
+        assert!(app
+            .keymap
+            .plugin_commands()
+            .iter()
+            .all(|command| command.default.is_none()));
         assert!(app.plugin_shortcut_key(&key, mods, None).is_none());
     }
 

@@ -164,6 +164,7 @@ impl ModulesApp {
     }
 
     /// Switches a module on or off (a test, later the module page).
+    #[cfg(test)]
     pub fn set_enabled(&mut self, module: &str, on: bool) {
         if on {
             self.off.remove(module);
@@ -424,5 +425,171 @@ impl Executor for App {
         let task = self.run_command_with(id, args, &caller, &rights)?;
         self.command_tasks.push(task);
         Ok(Outcome::Done)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::Shell;
+    use patina_ids::PluginId;
+
+    fn app() -> App {
+        let shell = Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let mut app = App::with_shell(Some(shell)).0;
+        app.w.window = Some(iced::window::Id::unique());
+        app
+    }
+
+    fn id(text: &str) -> CommandId {
+        CommandId(text.to_owned())
+    }
+
+    fn plugin() -> Caller {
+        Caller::Plugin(PluginId("demo".to_owned()))
+    }
+
+    #[test]
+    fn a_plugin_runs_a_command_only_with_its_right() {
+        let mut app = app();
+        let tabs = app.w.tabs.len();
+        // The stand-in lets only the user in: nothing of a plugin, the AI or a script runs.
+        for caller in [
+            plugin(),
+            Caller::Ai,
+            Caller::Script("x".into()),
+            Caller::Remote,
+        ] {
+            let result = app.execute(&id("tab.new"), &Args::new(), caller);
+            assert!(matches!(result, Err(RunError::Denied(..))), "{result:?}");
+        }
+        assert_eq!(app.w.tabs.len(), tabs, "nothing ran");
+        // With a checker that grants "commands.invoke" only, the command that needs more is
+        // refused and the plain one runs.
+        let invoke = |_: &Caller, right: &Right| right.0 == "commands.invoke";
+        let paste = app.run_command_with(&id("edit.paste"), &Args::new(), &plugin(), &invoke);
+        assert!(matches!(paste, Err(RunError::Denied(_, ref right)) if right.0 == "pane.send"));
+        let new_tab = app.run_command_with(&id("tab.new"), &Args::new(), &plugin(), &invoke);
+        assert!(new_tab.is_ok());
+        assert_eq!(app.w.tabs.len(), tabs + 1);
+        // An unknown command is unknown to everybody.
+        let unknown = app.run_command_with(&id("no.such"), &Args::new(), &plugin(), &invoke);
+        assert!(matches!(unknown, Err(RunError::Unknown(_))));
+    }
+
+    #[test]
+    fn the_user_runs_commands_through_the_same_door() {
+        let mut app = app();
+        let tabs = app.w.tabs.len();
+        let _ = app.run_user_command("tab.new");
+        assert_eq!(app.w.tabs.len(), tabs + 1);
+        // The executor path of a command the stand-in allows for the user only.
+        assert!(app
+            .execute(&id("tab.new"), &Args::new(), Caller::User)
+            .is_ok());
+        assert_eq!(app.w.tabs.len(), tabs + 2);
+        assert_eq!(app.command_tasks.len(), 1, "its task waits for update()");
+        let _ = app.take_command_tasks();
+        assert!(app.command_tasks.is_empty());
+    }
+
+    #[test]
+    fn a_command_of_a_disabled_owner_is_not_visible_and_does_not_run() {
+        let mut app = app();
+        let ctx = app.command_context(false);
+        let visible = |app: &App, ctx: &Context| -> Vec<String> {
+            app.keymap
+                .visible(ctx)
+                .iter()
+                .map(|command| command.id.as_str().to_owned())
+                .collect()
+        };
+        assert!(visible(&app, &ctx).iter().any(|shown| shown == "ai.toggle"));
+        app.modules.set_enabled("ai", false);
+        app.modules.apply(&mut app.keymap);
+        let ctx = app.command_context(false);
+        let shown = visible(&app, &ctx);
+        assert!(
+            !shown.iter().any(|shown| shown.starts_with("ai.")),
+            "{shown:?}"
+        );
+        assert!(shown.iter().any(|shown| shown == "tab.new"));
+        let result = app.run_command_with(
+            &id("ai.toggle"),
+            &Args::new(),
+            &Caller::User,
+            &CommandRights,
+        );
+        assert!(matches!(result, Err(RunError::Disabled(_))), "{result:?}");
+        assert_eq!(ctx.get("module.ai.enabled"), Some(&Value::Bool(false)));
+        // Not in the palette either, and its shortcut falls through.
+        let entries = crate::palette_entries::build(&app.palette_snapshot());
+        assert!(!entries.iter().any(|entry| entry.id.starts_with("cmd:ai.")));
+        // On again: everything is back.
+        app.modules.set_enabled("ai", true);
+        app.modules.apply(&mut app.keymap);
+        let ctx = app.command_context(false);
+        assert!(visible(&app, &ctx).iter().any(|shown| shown == "ai.toggle"));
+    }
+
+    #[test]
+    fn the_context_of_the_focused_pane_restricts_what_runs() {
+        let mut app = app();
+        // A local pane: the ssh-only commands neither show nor run.
+        let ctx = app.command_context(false);
+        assert_eq!(ctx.get("pane.is_ssh"), Some(&Value::Bool(false)));
+        for command in ["tmux.connect", "tmux.reconnect", "ssh.shared.disconnect"] {
+            let result =
+                app.run_command_with(&id(command), &Args::new(), &Caller::User, &CommandRights);
+            assert!(
+                matches!(result, Err(RunError::NotApplicable(_))),
+                "{command}: {result:?}"
+            );
+            assert!(!app
+                .keymap
+                .visible(&ctx)
+                .iter()
+                .any(|c| c.id.as_str() == command));
+        }
+        // With nothing selected "Compare selection" has nothing to do.
+        let result = app.run_command_with(
+            &id("edit.copy"),
+            &Args::new(),
+            &Caller::User,
+            &CommandRights,
+        );
+        assert!(
+            result.is_ok(),
+            "copy runs without a selection (nothing is copied)"
+        );
+        // The keys that depend on the program: Ctrl+Shift+Alt+K only at a password prompt.
+        let key = iced::keyboard::Key::Character("k".into());
+        let mods = iced::keyboard::Modifiers::CTRL
+            | iced::keyboard::Modifiers::SHIFT
+            | iced::keyboard::Modifiers::ALT;
+        assert!(app.key_command(&key, mods, None).is_none());
+    }
+
+    #[test]
+    fn the_facts_hold_the_keys_the_table_reads() {
+        let app = app();
+        let ctx = app.command_context(true);
+        for key in [
+            "pane.is_ssh",
+            "key.bare",
+            "tabs.several",
+            "broadcast.on",
+            "pane.alt_screen",
+        ] {
+            assert!(ctx.get(key).is_some(), "{key}");
+        }
+        assert_eq!(ctx.get("key.bare"), Some(&Value::Bool(true)));
+        assert_eq!(ctx.get("module.files.enabled"), Some(&Value::Bool(true)));
+        // Every module of the table's owners is known to the module set.
+        for row in commands_table::ROWS {
+            if row.owner != "core" && !row.owner.starts_with("plugin.") {
+                assert!(MODULES.contains(&row.owner), "{}: {}", row.id, row.owner);
+            }
+        }
     }
 }

@@ -995,7 +995,8 @@ mod tests {
         // The palette offers it; the pane's context menu too.
         assert!(crate::palette_entries::build(&app.palette_snapshot())
             .iter()
-            .any(|entry| entry.id == "terminal:reset" && entry.command == Command::ResetTerminal));
+            .any(|entry| entry.id == "cmd:terminal.reset"
+                && entry.command == Command::Run("terminal.reset".to_owned())));
         let menu = App::pane_menu(app.focused(), iced::Point::ORIGIN, None, None, None);
         assert_eq!(menu.reset, Some(id));
         assert!(crate::menu::extras(&menu)

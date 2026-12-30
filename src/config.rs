@@ -175,14 +175,14 @@ fn choice_id_like(text: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
-/// Whether `id` is a well-formed id of a context menu entry: 1 to 48 of `a-z`, `0-9`, `_` and
-/// `.`, starting with a letter.
+/// Whether `id` is a well-formed id of a context menu entry (the id of its command): 1 to 48 of
+/// `a-z`, `0-9`, `_`, `-` and `.`, starting with a letter.
 pub fn menu_id_ok(id: &str) -> bool {
     id.len() <= MAX_MENU_ID_CHARS
         && id.chars().next().is_some_and(|c| c.is_ascii_lowercase())
         && id
             .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '.'))
 }
 
 /// Recording the output of a pane to a file (see `recorder.rs`).
@@ -3029,13 +3029,19 @@ impl Reader<'_> {
         }
     }
 
-    /// An entry of `[keys]`: action ID → chord. The chord itself is checked by the keymap; an
-    /// empty chord means "no shortcut".
+    /// An entry of `[keys]`: command id → chord. The id must be well formed (lower-case words
+    /// joined by dots, as the registry has them: `tab.new`; an id this version does not know is
+    /// kept and reported by the keymap); the chord itself is checked by the keymap; an empty
+    /// chord means "no shortcut".
     fn shortcut(&mut self, action: &str, name: &str, value: Value) {
         self.recognized += 1;
         let usable = |text: &str| text.chars().count() <= 64 && !text.chars().any(char::is_control);
         match value {
-            Value::Str(chord) if usable(&chord) && !action.is_empty() && usable(action) => {
+            Value::Str(chord)
+                if usable(&chord)
+                    && usable(action)
+                    && patina_ids::CommandId::parse(action).is_ok() =>
+            {
                 if self.out.keys.len() < MAX_KEY_ENTRIES {
                     self.out.keys.insert(action.to_owned(), chord);
                 } else {
@@ -3466,7 +3472,12 @@ pub fn serialize(settings: &Settings) -> String {
 
     if !settings.keys.is_empty() {
         out.push_str("\n[keys]\n");
-        for (action, chord) in &settings.keys {
+        // What the reader would refuse is not written.
+        for (action, chord) in settings
+            .keys
+            .iter()
+            .filter(|(action, _)| patina_ids::CommandId::parse(action).is_ok())
+        {
             let action = if is_bare_key(action) {
                 action.clone()
             } else {
@@ -4412,7 +4423,7 @@ mod tests {
             .insert("new-tab".to_owned(), "ctrl+alt+t".to_owned());
         settings
             .keys
-            .insert("weird id \"stuff\"".to_owned(), "ctrl+shift+\\".to_owned());
+            .insert("tab.close".to_owned(), "ctrl+shift+\\".to_owned());
         settings.hosts = Hosts {
             ssh_config: false,
             lists: false,
@@ -5764,6 +5775,17 @@ mod tests {
     }
 
     #[test]
+    fn the_key_of_a_shortcut_must_be_a_command_id() {
+        let text = "[keys]\n\"tab.new\" = \"ctrl+alt+n\"\n\"Tab.New\" = \"ctrl+alt+m\"\n\
+                    \"a b\" = \"ctrl+alt+x\"\n\"a..b\" = \"ctrl+alt+y\"\n\"x.y\\u0001\" = \"ctrl+alt+z\"\n\
+                    \"future.command\" = \"ctrl+alt+f\"\n";
+        let report = parse(text);
+        let keys: Vec<&str> = report.settings.keys.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["future.command", "tab.new"], "{:?}", report.notices);
+        assert_eq!(report.notices.len(), 4, "{:?}", report.notices);
+    }
+
+    #[test]
     fn invalid_values_fall_back_to_defaults_with_one_notice_each() {
         let text = "[general]\nlanguage = \"klingon\"\ncheck_updates = \"yes\"\nrestore_session = 1\n\
                     [appearance]\nscheme = 3\nfont_family = true\nfont_size = \"big\"\n\
@@ -5941,9 +5963,9 @@ mod tests {
         assert_eq!(long.clamped().menu.hidden.len(), MAX_MENU_HIDDEN);
         // Exported with the settings (no device key) and read over another base.
         let mut settings = Settings::default();
-        settings.menu.hidden = vec!["split_below".into(), "block.copy_command".into()];
+        settings.menu.hidden = vec!["pane.split.down".into(), "blocks.copy-command".into()];
         let portable = serialize_portable(&settings);
-        assert!(portable.contains("\"split_below\""), "{portable}");
+        assert!(portable.contains("\"pane.split.down\""), "{portable}");
         assert_eq!(
             parse_over(&portable, &Settings::default()).settings.menu,
             settings.menu
@@ -5954,8 +5976,9 @@ mod tests {
     fn menu_ids_are_short_lowercase_words() {
         for good in [
             "copy",
-            "block.run_again",
+            "blocks.run-again",
             "a",
+            "copy-x",
             "x9_.y",
             "a".repeat(48).as_str(),
         ] {
@@ -5968,7 +5991,7 @@ mod tests {
             "_copy",
             ".copy",
             "co py",
-            "copy-x",
+            "copy x",
             "kopie\u{e4}",
             "a".repeat(49).as_str(),
         ] {

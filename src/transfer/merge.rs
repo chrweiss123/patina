@@ -1357,7 +1357,7 @@ pub(crate) mod tests {
     fn the_shortcuts_of_the_comfort_features_travel_with_the_settings() {
         use crate::keymap::{Action, Chord, Keymap};
         // 0.10.0: own shortcuts for reopening, the overview and bookmarks, one of them removed.
-        let config = "[keys]\nreopen_closed = \"ctrl+alt+r\"\nshow_shortcuts = \"f2\"\ntoggle_bookmark = \"\"\n";
+        let config = "[keys]\n\"reopen.closed\" = \"ctrl+alt+r\"\n\"shortcuts.show\" = \"f2\"\n\"bookmark.toggle\" = \"\"\n";
         let bundle = Bundle {
             meta: Meta {
                 format: FORMAT,
@@ -1377,15 +1377,15 @@ pub(crate) mod tests {
                 &only(Area::Settings, mode),
             );
             let settings = merged.settings.unwrap();
-            assert_eq!(settings.keys["reopen_closed"], "ctrl+alt+r", "{mode:?}");
-            assert_eq!(settings.keys["show_shortcuts"], "f2", "{mode:?}");
-            assert_eq!(settings.keys["toggle_bookmark"], "", "{mode:?}");
+            assert_eq!(settings.keys["reopen.closed"], "ctrl+alt+r", "{mode:?}");
+            assert_eq!(settings.keys["shortcuts.show"], "f2", "{mode:?}");
+            assert_eq!(settings.keys["bookmark.toggle"], "", "{mode:?}");
             // (The local test shortcuts are reserved ones; only the imported ones count here.)
             let comfort: BTreeMap<String, String> = settings
                 .keys
                 .iter()
                 .filter(|(id, _)| {
-                    ["reopen_closed", "show_shortcuts", "toggle_bookmark"].contains(&id.as_str())
+                    ["reopen.closed", "shortcuts.show", "bookmark.toggle"].contains(&id.as_str())
                 })
                 .map(|(id, chord)| (id.clone(), chord.clone()))
                 .collect();
@@ -1401,9 +1401,9 @@ pub(crate) mod tests {
             assert!(keymap.is_default(Action::NextBookmark));
         }
         for key in [
-            "reopen_closed",
-            "show_shortcuts",
-            "toggle_bookmark",
+            "reopen.closed",
+            "shortcuts.show",
+            "bookmark.toggle",
             "next_bookmark",
         ] {
             assert!(!config::is_device_key(&format!("keys.{key}")), "{key}");

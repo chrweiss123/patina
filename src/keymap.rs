@@ -258,14 +258,6 @@ impl Action {
             _ => None,
         }
     }
-
-    /// Does a held shortcut repeat the action (key auto-repeat)? Only for steps where
-    /// repeating is the point: moving the focus, a tab or a pane, the word keys, zooming and
-    /// jumping between prompts. Everything else acts once per press, so a held Ctrl+Shift+W
-    /// closes one pane, not every pane and then the window.
-    pub fn repeats(self) -> bool {
-        self.row().repeats
-    }
 }
 
 /// The localised display form of a chord (`Ctrl+Shift+T`).
@@ -567,6 +559,7 @@ impl Keymap {
     }
 
     /// The commands a menu or the palette offers in this context.
+    #[cfg(test)]
     pub fn visible(&self, ctx: &Context) -> Vec<&Command> {
         self.registry.visible(ctx)
     }
@@ -604,6 +597,7 @@ impl Keymap {
         self.map.is_default(&CommandId(id.to_owned()))
     }
 
+    #[cfg(test)]
     pub fn is_default(&self, action: Action) -> bool {
         self.is_default_id(action.id())
     }
@@ -667,6 +661,7 @@ impl Keymap {
     }
 
     /// Whether any two live bindings clash.
+    #[cfg(test)]
     pub fn has_conflicts(&self) -> bool {
         !self.map.conflicts().is_empty()
     }
@@ -679,6 +674,7 @@ impl Keymap {
         Ok(others)
     }
 
+    #[cfg(test)]
     pub fn set(&mut self, action: Action, chord: Chord) -> Result<Vec<CommandId>, BindError> {
         self.set_id(action.id(), chord)
     }
@@ -688,6 +684,7 @@ impl Keymap {
         let _ = self.map.rebind(&CommandId(id.to_owned()), None);
     }
 
+    #[cfg(test)]
     pub fn remove(&mut self, action: Action) {
         self.remove_id(action.id());
     }
@@ -697,6 +694,7 @@ impl Keymap {
         self.map.reset(&CommandId(id.to_owned()));
     }
 
+    #[cfg(test)]
     pub fn reset(&mut self, action: Action) {
         self.reset_id(action.id());
     }
@@ -715,6 +713,7 @@ impl Keymap {
     }
 
     /// The plugin commands now registered.
+    #[cfg(test)]
     pub fn plugin_commands(&self) -> &[PluginCommand] {
         &self.plugin_commands
     }
@@ -745,11 +744,15 @@ impl Keymap {
                 continue;
             };
             if let Some(chord) = command.default {
+                // A plugin never takes a chord that is in use: Patina's own shortcuts, the
+                // user's and those of plugins loaded before win.
+                let taken = self.map.all().iter().any(|binding| binding.chord == chord);
                 let source = Source::Plugin(PluginId(command.plugin.clone()));
-                if self
-                    .map
-                    .add(Binding::new(chord, id.clone(), source))
-                    .is_err()
+                if taken
+                    || self
+                        .map
+                        .add(Binding::new(chord, id.clone(), source))
+                        .is_err()
                 {
                     log::warn!("the shortcut of the plugin command {id} was refused");
                 }

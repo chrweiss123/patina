@@ -13301,7 +13301,7 @@ mod tests {
     #[test]
     fn settings_shortcut_works_with_a_changed_keymap() {
         let mut app = app();
-        let overrides = [("open_settings".to_owned(), "ctrl+alt+p".to_owned())]
+        let overrides = [("settings.open".to_owned(), "ctrl+alt+p".to_owned())]
             .into_iter()
             .collect();
         let mut settings = app.settings.clone();
@@ -13318,7 +13318,7 @@ mod tests {
         assert!(app.notices.is_empty());
         // An invalid override falls back to the default and tells the user.
         let mut settings = app.settings.clone();
-        settings.keys = [("open_settings".to_owned(), "ctrl+q+z".to_owned())]
+        settings.keys = [("settings.open".to_owned(), "ctrl+q+z".to_owned())]
             .into_iter()
             .collect();
         let _ = app.update(Message::settings_changed(settings));
@@ -14390,7 +14390,7 @@ mod tests {
         let mut settings = config::Settings::default();
         settings
             .keys
-            .insert("open_settings".into(), "ctrl+alt+p".into());
+            .insert("settings.open".into(), "ctrl+alt+p".into());
         config::save_to(&path, &settings).unwrap();
         let mut app = app_with_config(&dir);
         assert_eq!(
@@ -22250,7 +22250,7 @@ mod tests {
             [Action::OpenSnippets],
             "no other action has the chord"
         );
-        assert_eq!(Action::from_id("open_snippets"), Some(Action::OpenSnippets));
+        assert_eq!(Action::from_id("snippets.open"), Some(Action::OpenSnippets));
     }
 
     fn layout_of(name: &str, cwd: &str, tabs: &[&str]) -> layouts::SavedLayout {

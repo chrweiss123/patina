@@ -853,7 +853,7 @@ mod tests {
         save(&mut app, "db", "Sapote-31", "admin", "admin@db.example.com");
         let _ = app.close_settings();
         let entries = palette_entries::build(&app.palette_snapshot());
-        assert!(entries.iter().any(|e| e.id == "secrets:show"));
+        assert!(entries.iter().any(|e| e.id == "cmd:secrets.details"));
         assert!(
             !entries.iter().any(|e| e.id.starts_with("secret:")),
             "names only in the list"

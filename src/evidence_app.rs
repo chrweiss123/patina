@@ -1362,7 +1362,7 @@ mod tests {
         // The logs already written stay at hand.
         assert!(palette_entries::build(&app.palette_snapshot())
             .iter()
-            .any(|entry| entry.command == Command::EvidenceLogs));
+            .any(|entry| entry.command == Command::Run("case.evidence.logs".to_owned())));
         shortcut(&mut app);
         assert!(!app.focused().session.is_recording());
         assert!(

@@ -250,13 +250,13 @@ mod tests {
         let entries = palette_entries::build(&app.palette_snapshot());
         assert!(entries
             .iter()
-            .any(|entry| entry.id == "broadcast:copy-hosts"));
+            .any(|entry| entry.id == "cmd:broadcast.copy-hosts"));
         // Without a broadcast there is nothing to copy from it.
         app.stop_ring(ring);
         let entries = palette_entries::build(&app.palette_snapshot());
         assert!(!entries
             .iter()
-            .any(|entry| entry.id == "broadcast:copy-hosts"));
+            .any(|entry| entry.id == "cmd:broadcast.copy-hosts"));
     }
 
     #[test]

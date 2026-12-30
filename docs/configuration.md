@@ -128,7 +128,7 @@ hidden_plugins = []        # plugins whose header bar entries are hidden (plugin
 # [[profile]] entries and general.default_profile: see the Profiles page
 
 [keys]                     # only overrides; chord = ctrl/shift/alt + key
-new_tab = "ctrl+shift+t"   # e.g.
+"tab.new" = "ctrl+shift+t" # command id = chord, e.g.
 
 [hosts]
 ssh_config = true
@@ -200,7 +200,8 @@ hidden = []                # ids of context menu entries to leave out; see below
 | `broadcast.compare_outputs`  | `true`          | Compare the outputs after an input line command to two panes or more |
 
 - `version` is the format version (currently `1`); see [Files and formats](formats.md).
-- `[keys]` maps an action id (last column of the shortcut table) to a chord
+- `[keys]` maps a command id (last column of the [shortcut table](shortcuts.md); the key is quoted because
+  it has dots; a malformed id is left out with a notice, an unknown one is reported and ignored) to a chord
   such as `"ctrl+shift+t"`, `"ctrl+pageup"`, `"alt+left"`, `"ctrl+comma"`;
   an empty value (`""`) means no shortcut. Case-insensitive. Modifiers: `ctrl`, `shift`, `alt`. Keys: letters, digits,
   `comma`, `period`, `plus`, `minus`, `slash`, `backslash`, `semicolon`,
@@ -247,60 +248,60 @@ versions is ignored.
 ## Context menu entries
 
 `[menu] hidden` lists the context menu entries you hid (Settings, Extras,
-Context menu), for example `hidden = ["split_below", "block.run_again"]`. A
-hidden entry is only left out of the menu; its action stays in the command
+Context menu), for example `hidden = ["pane.split.down", "blocks.run-again"]`. A
+hidden entry is only left out of the menu; its command stays in the command
 palette and on its shortcut. At most 64 ids of at most 48 characters (lower-case
-letters, digits, `_` and `.`, starting with a letter); a malformed id is left
+letters, digits, `_`, `-` and `.`, starting with a letter); a malformed id is left
 out with a notice. Ids this version does not know are kept for other versions
-and change nothing. `open_settings` cannot be hidden.
+and change nothing. `settings.open` cannot be hidden. The ids are the ids of the commands, see [Commands](commands.md).
 
-| Id                    | Entry                                    | Menu          |
-|-----------------------|------------------------------------------|---------------|
-| `copy`                | Copy                                     | pane          |
-| `paste`               | Paste                                    | pane          |
-| `select_all`          | Select all                               | pane          |
-| `search`              | Search                                   | pane          |
-| `split_below`         | Split below                              | pane          |
-| `split_beside`        | Split beside                             | pane          |
-| `rename_pane`         | Rename pane                              | pane          |
-| `close_pane`          | Close pane                               | pane          |
-| `open_host_list`      | Open host list…                          | pane          |
-| `open_snippets`       | Snippets…                                | pane          |
-| `copy_markdown`       | Copy selection as Markdown               | pane          |
-| `broadcast_pane`      | Exclude from or include in broadcast     | pane          |
-| `input_editor`        | Turn the input editor on or off          | pane          |
-| `recording`           | Start or stop the evidence log           | pane          |
-| `scrollback_save`     | Save scrollback to a file                | pane          |
-| `scrollback_view`     | Open scrollback in a new pane            | pane          |
-| `reset_terminal`      | Reset terminal                           | pane          |
-| `bookmark`            | Toggle bookmark                          | pane          |
-| `tunnels`             | SSH tunnels…                             | pane          |
-| `disconnect_shared`   | Disconnect shared connection             | pane          |
-| `plugin_commands`     | Plugin commands…                         | pane          |
-| `watch`               | Watch command or stop the watch          | pane          |
-| `ask_ai`              | Ask AI about the selection               | pane          |
-| `ai_level`            | AI level for this pane…                  | pane          |
-| `ai_assist`           | AI assistance for this pane              | pane          |
-| `vpn`                 | VPN for this pane or turn it off         | pane          |
-| `share`               | Share pane                               | pane          |
-| `docs`                | Open documentation                       | pane          |
-| `open_link`           | Open link                                | pane          |
-| `copy_link`           | Copy link                                | pane          |
-| `block.copy_command`  | Copy command                             | command block |
-| `block.copy_output`   | Copy output                              | command block |
-| `block.copy_block`    | Copy command and output                  | command block |
-| `block.copy_markdown` | Copy as Markdown                         | command block |
-| `block.copy_evidence` | Copy block as evidence                   | command block |
-| `block.add_to_case`   | Add to case                              | command block |
-| `block.select_output` | Select output                            | command block |
-| `block.save_output`   | Save output to a file                    | command block |
-| `block.open_table`    | Open as table                            | command block |
-| `block.mark_compare`  | Mark for comparison                      | command block |
-| `block.compare`       | Compare with marked output               | command block |
-| `block.run_again`     | Run again                                | command block |
-| `block.create_rule`   | Create rule from this block              | command block |
-| `block.ask_ai`        | Ask AI about this block                  | command block |
-| `block.docs`          | Create documentation from blocks…        | command block |
+| Id                      | Entry                                    | Menu          |
+|-------------------------|------------------------------------------|---------------|
+| `edit.copy`             | Copy                                     | pane          |
+| `edit.paste`            | Paste                                    | pane          |
+| `edit.select-all`       | Select all                               | pane          |
+| `search.pane`           | Search                                   | pane          |
+| `pane.split.down`       | Split below                              | pane          |
+| `pane.split.right`      | Split beside                             | pane          |
+| `pane.rename`           | Rename pane                              | pane          |
+| `pane.close`            | Close pane                               | pane          |
+| `hosts.open`            | Open host list…                          | pane          |
+| `snippets.open`         | Snippets…                                | pane          |
+| `edit.copy.markdown`    | Copy selection as Markdown               | pane          |
+| `broadcast.pane.toggle` | Exclude from or include in broadcast     | pane          |
+| `editor.toggle`         | Turn the input editor on or off          | pane          |
+| `case.evidence.toggle`  | Start or stop the evidence log           | pane          |
+| `scrollback.save`       | Save scrollback to a file                | pane          |
+| `scrollback.view`       | Open scrollback in a new pane            | pane          |
+| `terminal.reset`        | Reset terminal                           | pane          |
+| `bookmark.toggle`       | Toggle bookmark                          | pane          |
+| `tunnels.list`          | SSH tunnels…                             | pane          |
+| `ssh.shared.disconnect` | Disconnect shared connection             | pane          |
+| `plugins.commands`      | Plugin commands…                         | pane          |
+| `watch.open`            | Watch command or stop the watch          | pane          |
+| `ai.ask`                | Ask AI about the selection               | pane          |
+| `ai.level`              | AI level for this pane…                  | pane          |
+| `ai.agent`              | AI assistance for this pane              | pane          |
+| `vpn.pane`              | VPN for this pane or turn it off         | pane          |
+| `relay.share.pane`      | Share pane                               | pane          |
+| `hosts.docs.open`       | Open documentation                       | pane          |
+| `links.open`            | Open link                                | pane          |
+| `links.copy`            | Copy link                                | pane          |
+| `blocks.copy-command`   | Copy command                             | command block |
+| `blocks.copy-output`    | Copy output                              | command block |
+| `blocks.copy-block`     | Copy command and output                  | command block |
+| `blocks.copy-markdown`  | Copy as Markdown                         | command block |
+| `blocks.copy-evidence`  | Copy block as evidence                   | command block |
+| `blocks.add-to-case`    | Add to case                              | command block |
+| `blocks.select-output`  | Select output                            | command block |
+| `blocks.save-output`    | Save output to a file                    | command block |
+| `blocks.open-table`     | Open as table                            | command block |
+| `blocks.mark-compare`   | Mark for comparison                      | command block |
+| `blocks.compare-marked` | Compare with marked output               | command block |
+| `blocks.run-again`      | Run again                                | command block |
+| `blocks.create-rule`    | Create rule from this block              | command block |
+| `blocks.ask-ai`         | Ask AI about this block                  | command block |
+| `ai.docs`               | Create documentation from blocks…        | command block |
 
 ## AI assistant
 

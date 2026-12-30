@@ -2135,10 +2135,10 @@ esac
     fn the_palette_starts_and_stops_tunnels_and_the_menu_opens_their_list() {
         let dir = TempDir::new();
         let mut app = app_with(&dir, vec![tunnel("db", Kind::Remote, "web1", 8080)]);
-        assert_eq!(palette_ids(&app), ["tunnels", "tunnel:start:db"]);
+        assert_eq!(palette_ids(&app), ["cmd:tunnels.list", "tunnel:start:db"]);
         let _ = app.run_palette_command(Command::TunnelStart("db".into()));
         assert_eq!(phase(&app, "db"), Some(Phase::Starting));
-        assert_eq!(palette_ids(&app), ["tunnels", "tunnel:stop:db"]);
+        assert_eq!(palette_ids(&app), ["cmd:tunnels.list", "tunnel:stop:db"]);
         let _ = app.run_palette_command(Command::TunnelStop("db".into()));
         assert_eq!(phase(&app, "db"), Some(Phase::Stopping));
         let _ = app.run_palette_command(Command::Tunnels);

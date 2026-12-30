@@ -1166,10 +1166,8 @@ fn a_shortcut_that_does_nothing_here_never_reaches_the_shell() {
     assert!(!app.focused().session.has_failed_blocks());
     let key_up = Key::Named(Named::ArrowUp);
     let shift_alt = Modifiers::SHIFT | Modifiers::ALT;
-    assert_eq!(
-        app.key_action(&key_up, shift_alt, None),
-        Some(crate::keymap::Action::PrevFailedPrompt)
-    );
+    assert!(!app.shortcut_applies(crate::keymap::Action::PrevFailedPrompt));
+    assert_eq!(app.key_action(&key_up, shift_alt, None), None);
     key(&mut app, key_up, shift_alt, None);
     no_echo(&app, pane, "[1;4A");
     assert_eq!(gate(&app, pane), Gate::Active);

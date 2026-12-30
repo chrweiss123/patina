@@ -740,9 +740,9 @@ fn kind_of(id: &str) -> Kind {
 
 /// The title of a command's entry when it depends on the state (the registry's own title is the
 /// neutral one): the English text and the value of its one placeholder.
-fn title_now<'a>(
+fn title_now(
     id: &str,
-    snapshot: &'a Snapshot<'_>,
+    snapshot: &Snapshot<'_>,
 ) -> Option<(&'static str, Option<(&'static str, String)>)> {
     Some(match id {
         "tab.pin.toggle" => (
@@ -1672,7 +1672,6 @@ mod tests {
 
     #[test]
     fn block_entries_follow_the_focused_panes_block() {
-        use crate::menu::BlockOp;
         let keymap = Keymap::default();
         let mut state = snapshot(&keymap);
         let block_ids = |state: &Snapshot<'_>| -> Vec<String> {
@@ -2735,7 +2734,7 @@ mod tests {
             }],
             shared_connection: Some("root@web01".into()),
             host_docs: true,
-            ssh_host: None,
+            ssh_host: Some("web01".to_owned()),
             modules: Default::default(),
             watch: Some(false),
             ..snapshot(keymap)
@@ -2761,7 +2760,7 @@ mod tests {
                 }
                 // The link itself, with the link keys.
                 Elsewhere::Click => {}
-                Elsewhere::Palette(id) if id.ends_with(':') => {
+                Elsewhere::Palette(id) if id.ends_with(':') || id.ends_with('.') => {
                     assert!(
                         ids.iter().any(|found| found.starts_with(id)),
                         "{}: {id} in {ids:?}",
@@ -2781,7 +2780,6 @@ mod tests {
 
     #[test]
     fn the_block_and_broadcast_gaps_of_the_menu_are_in_the_palette() {
-        use crate::menu::BlockOp;
         let keymap = Keymap::default();
         let find = |snapshot: &Snapshot<'_>, id: &str| {
             build(snapshot).into_iter().find(|entry| entry.id == id)

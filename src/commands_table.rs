@@ -959,3 +959,124 @@ pub fn fixed(id: &str) -> Option<Fixed> {
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use patina_ids::{valid_id, Right};
+    use patina_when::When;
+
+    #[test]
+    fn ids_are_unique_and_follow_their_owner() {
+        let mut seen = std::collections::BTreeSet::new();
+        for row in ROWS {
+            assert!(valid_id(row.id), "{}", row.id);
+            assert!(seen.insert(row.id), "{} twice", row.id);
+            assert!(valid_id(row.owner), "{}", row.id);
+            assert!(row.id.contains('.'), "{}: a category and a verb", row.id);
+            // A feature that is a module in Etappe 6 uses its module id as owner and prefix; the
+            // core owns the rest and never the prefix of a module or of the plugins.
+            if row.owner == "core" {
+                let word = row.category();
+                assert!(
+                    !crate::commands_app::MODULES.contains(&word) && word != "plugin",
+                    "{}: core command with the prefix of a module",
+                    row.id
+                );
+            } else if row.owner != "blocks" || !row.id.starts_with("ai.") {
+                assert_eq!(row.owner, row.category(), "{}", row.id);
+            }
+        }
+        assert_eq!(ROWS.len(), seen.len());
+        assert!(ROWS.len() > ACTIONS);
+    }
+
+    #[test]
+    fn when_and_palette_read_only_known_keys_and_parse() {
+        let known = |expr: &str, what: &str| {
+            When::parse(expr).unwrap_or_else(|err| panic!("{what}: {expr}: {err:?}"));
+            // The keys are the words outside quotes.
+            let mut outside = String::new();
+            let mut quoted = false;
+            for c in expr.chars() {
+                if c == '"' {
+                    quoted = !quoted;
+                } else if !quoted {
+                    outside.push(c);
+                }
+            }
+            for word in outside
+                .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')))
+            {
+                if word.is_empty() || matches!(word, "true" | "false") {
+                    continue;
+                }
+                assert!(
+                    crate::commands_app::KEYS.contains(&word) || word.starts_with("module."),
+                    "{what}: unknown context key {word}"
+                );
+            }
+        };
+        for row in ROWS {
+            known(row.when, row.id);
+            if let Some(expr) = row.palette {
+                known(expr, row.id);
+            }
+        }
+    }
+
+    #[test]
+    fn every_right_exists_in_the_catalog() {
+        let catalog = patina_rights::Catalog::builtin();
+        for row in ROWS {
+            assert!(
+                catalog.get(&Right(row.right.to_owned())).is_some(),
+                "{}: unknown right {}",
+                row.id,
+                row.right
+            );
+        }
+    }
+
+    #[test]
+    fn every_command_has_a_handler_and_both_titles() {
+        let keymap = crate::keymap::Keymap::default();
+        for row in ROWS {
+            let typed = crate::keymap::Action::from_id(row.id).is_some();
+            let menu_only = matches!(
+                row.id,
+                "ai.ask"
+                    | "ai.level"
+                    | "links.open"
+                    | "links.copy"
+                    | "vpn.pane"
+                    | "plugins.commands"
+            );
+            assert!(
+                typed || menu_only || fixed(row.id).is_some(),
+                "{} has no handler",
+                row.id
+            );
+            assert!(crate::i18n::tests::has_german(row.english), "{}", row.id);
+            assert!(keymap
+                .registry()
+                .get(&patina_ids::CommandId(row.id.to_owned()))
+                .is_some());
+            assert_eq!(row.title_key(), format!("cmd-{}", row.id.replace('.', "-")));
+        }
+    }
+
+    #[test]
+    fn the_commands_page_lists_every_context_key_module_and_shortcut_id() {
+        let page = include_str!("../docs/commands.md");
+        for key in crate::commands_app::KEYS {
+            assert!(page.contains(&format!("`{key}`")), "{key}");
+        }
+        for module in crate::commands_app::MODULES {
+            assert!(page.contains(&format!("`{module}`")), "{module}");
+        }
+        for row in &ROWS[..ACTIONS] {
+            assert!(page.contains(&format!("| `{}` |", row.id)), "{}", row.id);
+        }
+    }
+}

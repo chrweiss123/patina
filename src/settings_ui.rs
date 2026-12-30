@@ -564,7 +564,7 @@ impl Change {
                     list.retain(|entry| entry != id);
                 }
             }
-            // Ids of other versions (and "open_settings") stay for the version that knows them.
+            // Ids of other versions (and "settings.open") stay for the version that knows them.
             Change::MenuShowAll => settings
                 .menu
                 .hidden
@@ -2407,14 +2407,14 @@ mod tests {
             ),
             (
                 Change::MenuHidden {
-                    id: "split_below",
+                    id: "pane.split.down",
                     hidden: true,
                 },
-                Box::new(|s| s.menu.hidden = vec!["split_below".into()]),
+                Box::new(|s| s.menu.hidden = vec!["pane.split.down".into()]),
             ),
             (
                 Change::MenuHidden {
-                    id: "split_below",
+                    id: "pane.split.down",
                     hidden: false,
                 },
                 Box::new(|_| {}),
@@ -2444,7 +2444,7 @@ mod tests {
     #[test]
     fn keys_page_keeps_shortcuts_of_unknown_actions() {
         let current = Settings {
-            keys: [("foo", "ctrl+alt+f"), ("copy", "ctrl+alt+x")]
+            keys: [("foo", "ctrl+alt+f"), ("edit.copy", "ctrl+alt+x")]
                 .into_iter()
                 .map(|(id, chord)| (id.to_owned(), chord.to_owned()))
                 .collect(),
@@ -2469,7 +2469,7 @@ mod tests {
         };
         assert_eq!(after_reset_all.keys, foo_only);
         // The path of a captured chord (main.rs) applies the same change.
-        let without_foo = [("new_tab".to_owned(), "ctrl+alt+n".to_owned())]
+        let without_foo = [("tab.new".to_owned(), "ctrl+alt+n".to_owned())]
             .into_iter()
             .collect::<std::collections::BTreeMap<_, _>>();
         let applied = Change::Keys(without_foo).applied_to(&current);
@@ -2478,10 +2478,10 @@ mod tests {
             Some("ctrl+alt+f")
         );
         assert_eq!(
-            applied.keys.get("new_tab").map(String::as_str),
+            applied.keys.get("tab.new").map(String::as_str),
             Some("ctrl+alt+n")
         );
-        assert!(!applied.keys.contains_key("copy"));
+        assert!(!applied.keys.contains_key("edit.copy"));
     }
 
     #[test]
@@ -3548,8 +3548,8 @@ mod tests {
         let keys = slots_of(&mut state, Category::Keys, &settings);
         assert_eq!(
             count(&keys, focus::Kind::List),
-            crate::keymap::Action::ALL.len(),
-            "one chord field per action"
+            crate::keymap::Keymap::default().ids().len(),
+            "one chord field per command"
         );
     }
 
@@ -3580,7 +3580,7 @@ mod tests {
         assert!(!messages.contains(&Some(Message::Set(Change::MenuShowAll))));
         // Unticking hides.
         let hide = Some(Message::Set(Change::MenuHidden {
-            id: "split_below",
+            id: "pane.split.down",
             hidden: true,
         }));
         let at = messages
@@ -3589,14 +3589,14 @@ mod tests {
             .expect("the tick of Split below");
         assert!(slots[at].enabled);
         let hidden = apply(&mut state, hide.clone().unwrap(), &settings);
-        assert_eq!(hidden.menu.hidden, ["split_below"]);
+        assert_eq!(hidden.menu.hidden, ["pane.split.down"]);
         // Now it shows again, and "Show all again" is offered.
         let again = slots_of(&mut state, Category::Extras, &hidden);
         let messages = presses(&again);
         assert_eq!(
             messages[at],
             Some(Message::Set(Change::MenuHidden {
-                id: "split_below",
+                id: "pane.split.down",
                 hidden: false,
             }))
         );
@@ -3611,11 +3611,11 @@ mod tests {
         assert!(all.menu.hidden.is_empty());
         // Hiding twice keeps one id.
         let twice = Change::MenuHidden {
-            id: "split_below",
+            id: "pane.split.down",
             hidden: true,
         }
         .applied_to(&hidden);
-        assert_eq!(twice.menu.hidden, ["split_below"]);
+        assert_eq!(twice.menu.hidden, ["pane.split.down"]);
         focus::clear(Scope::Settings);
     }
 
@@ -3632,14 +3632,17 @@ mod tests {
         // Only ids this version does not know (or cannot hide): every tick is set, nothing to
         // show again.
         let mut foreign = Settings::default();
-        foreign.menu.hidden = vec!["future.thing".to_owned(), "open_settings".to_owned()];
+        foreign.menu.hidden = vec!["future.thing".to_owned(), "settings.open".to_owned()];
         assert!(!offered(&mut state, &foreign));
         // With a known one too, the button clears that one and keeps the others.
         let mut mixed = foreign.clone();
-        mixed.menu.hidden.insert(1, "recording".to_owned());
+        mixed
+            .menu
+            .hidden
+            .insert(1, "case.evidence.toggle".to_owned());
         assert!(offered(&mut state, &mixed));
         let all = apply(&mut state, Message::Set(Change::MenuShowAll), &mixed);
-        assert_eq!(all.menu.hidden, ["future.thing", "open_settings"]);
+        assert_eq!(all.menu.hidden, ["future.thing", "settings.open"]);
         focus::clear(Scope::Settings);
     }
 
