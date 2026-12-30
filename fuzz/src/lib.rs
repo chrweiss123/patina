@@ -82,6 +82,10 @@ mod patina {
     pub mod i18n;
     pub mod icons;
     pub mod instance;
+    pub mod inventory_app;
+    pub mod inventory_import;
+    pub mod inventory_lists;
+    pub mod inventory_store;
     pub mod kbd_guard;
     pub mod keymap;
     pub mod keys;
@@ -201,6 +205,7 @@ mod patina {
     pub mod settings_editor;
     pub mod settings_extras;
     pub mod settings_hosts;
+    pub mod settings_inventory;
     pub mod settings_index;
     pub mod settings_keys;
     pub mod settings_layouts;
@@ -318,7 +323,7 @@ pub use editor_input::editor_input;
 pub use evidence_files::{evidence_log, redact};
 pub use export::export_file;
 pub use files::{
-    config_toml, hosts_toml, layouts_toml, policy_toml, run_marker, session_json, snippets_toml,
+    config_toml, hosts_toml, inventory_json, layouts_toml, policy_toml, run_marker, session_json, snippets_toml,
     theme_file,
 };
 pub use images::{kitty_graphics, sixel};

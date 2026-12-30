@@ -370,4 +370,19 @@ mod tests {
         let (stored, dropped) = parse(&text).unwrap();
         assert_eq!((stored.hosts.len(), dropped), (MAX_HOSTS, 5));
     }
+
+    #[test]
+    fn the_fuzz_seeds_read_and_read_back() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fuzz/corpus/inventory_json");
+        let mut read = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+            if let Ok((stored, _)) = parse(&text) {
+                let (again, dropped) = parse(&serialize(&stored).unwrap()).unwrap();
+                assert_eq!((again, dropped), (stored, 0));
+                read += 1;
+            }
+        }
+        assert!(read >= 4, "the good seeds are read");
+    }
 }

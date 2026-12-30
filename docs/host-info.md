@@ -29,25 +29,29 @@ are hidden; only the level and the name show.
 
 ## The file
 
-Host info lives in `host-info.toml` next to `config.toml`
-(`~/.config/patina/host-info.toml`). Edit it with any editor; Patina reads it
-again within two seconds of a change.
+Host info lives in the `info` list of `inventory.json` next to `config.toml`
+(`~/.config/patina/inventory.json`), see [Hosts](hosts.md#the-host-inventory). Patina reads
+the file again when its modification time changed (within two seconds, and when the window
+gets the focus). It does not read the `host-info.toml` of earlier versions.
 
-```toml
-version = 1
-
-[[info]]
-name = "Web servers"
-hosts = ["web01", "web-*"]          # host names or globs (* and ?)
-lists = ["Production"]              # host lists (their hosts) and groups (their tabs)
-level = "warning"                   # "info" (the default) or "warning"
-text = '''
-Maintenance window **Tuesdays 6:00**: ask in `#ops` first.
-- Restart: [runbook](https://wiki.example.org/web/restart)
-'''
-links = ["Wiki https://wiki.example.org/web", "https://bookstack.example.org/books/web"]
+```json
+{
+  "version": 1,
+  "info": [
+    {
+      "name": "Web servers",
+      "hosts": ["web01", "web-*"],
+      "groups": ["production"],
+      "level": "warning",
+      "text": "Maintenance window **Tuesdays 6:00**: ask in `#ops` first.\n- Restart: [runbook](https://wiki.example.org/web/restart)",
+      "links": ["Wiki https://wiki.example.org/web", "https://bookstack.example.org/books/web"]
+    }
+  ]
+}
 ```
 
+- `hosts` are host names or globs (`*` and `?`); `groups` are groups of the inventory (the
+  old host lists) and tab groups. `level` is `"info"` (the default) or `"warning"`.
 - `name` (at most 80 characters) is required and must be unique (case does
   not matter). An entry needs at least one entry in `hosts` or `lists` and a
   `text` or a link. Matching works as for [snippet scopes](snippets.md).
@@ -57,16 +61,13 @@ links = ["Wiki https://wiki.example.org/web", "https://bookstack.example.org/boo
   characters; control and invisible characters are removed.
 - `links`: at most 16, each an `http` or `https` address, optionally after a
   label (`"Wiki https://…"`).
-- An entry that breaks a rule (a key given twice, too), or a table other than `[[info]]`, is left out
-  and a notice says how many were; Patina never rewrites such a file. The file is read up to 256 KiB and 500
-  entries.
+- An entry that breaks a rule is left out and a notice says how many were; the file is
+  copied to `inventory.json.bak` before Patina rewrites it. At most 500 entries.
 
 ## Team library
 
 Host info is a content type of the [team library](team-library.md): each entry
-is one file `host-info/<name>.toml` in the format above. "Add to library"
+is one file `host-info/<name>.toml` (the entry as TOML: `name`, `hosts`, `lists`, `level`, `text`, `links`). "Add to library"
 offers your entries; a fetch shows what would change and applies only after
-your review, with conflicts per entry. A library never writes over a
-`host-info.toml` that has entries Patina cannot read. Comments are not kept when
-a library writes the file: one with comments of your own is first copied to
-`host-info.toml.bak`, as for the host lists.
+your review, with conflicts per entry. A library never writes over an
+`inventory.json` Patina cannot read.

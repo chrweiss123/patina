@@ -127,6 +127,30 @@ pub fn session_json(data: &[u8]) {
     }
 }
 
+/// `inventory.json` (the hosts, labels, groups, facts and host info): what is kept is within the
+/// limits, every kept host is usable, and what is written reads back to the same value.
+pub fn inventory_json(data: &[u8]) {
+    use crate::inventory_store as store;
+    let Some(text) = utf8(data) else {
+        return;
+    };
+    let Ok((stored, _dropped)) = store::parse(text) else {
+        return;
+    };
+    assert!(stored.hosts.len() <= store::MAX_HOSTS);
+    assert!(stored.groups.len() <= store::MAX_GROUPS);
+    assert!(stored.info.len() <= store::MAX_INFO);
+    for host in &stored.hosts {
+        assert!(host.to_host().is_some(), "a kept host is usable: {host:?}");
+    }
+    let Ok(written) = store::serialize(&stored) else {
+        return;
+    };
+    let (again, dropped) = store::parse(&written).expect("what is written reads back");
+    assert_eq!(dropped, 0, "nothing of what was written is left out:\n{written}");
+    assert_eq!(again, stored, "the written file reads back:\n{written}");
+}
+
 /// `hosts.toml` (the host lists and notes): parse, write, parse again; the notes as Patina
 /// keeps them are clean and stay so.
 pub fn hosts_toml(data: &[u8]) {

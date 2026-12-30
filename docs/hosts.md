@@ -1,12 +1,47 @@
 # Hosts
 
+## The host inventory
+
+Patina keeps one list of hosts for the quick picker, the [host cockpit](host-cockpit.md),
+[broadcast](broadcast.md), [live hosts](live-hosts.md) and the host info. It is filled from:
+
+- `~/.ssh/config` and the files it `Include`s. Patina only reads them, runs nothing in them
+  and skips `Match` blocks. It reads regular files below your home folder and `/etc/ssh`
+  only (at most 256 files of 1 MiB, 16 levels deep); a link that leads elsewhere, a loop
+  and an entry that is not a valid host name are not used, and the page says so. Patina
+  looks again when the window gets the focus and a file changed, or on "Rescan ssh config".
+- the hosts you typed in (Settings → Hosts & Broadcast → Hosts → "Add host"): name,
+  address, user, port, tags and groups,
+- [plugins](plugins.md) with the right to supply hosts, and Teleport.
+
+A host of a plugin or Teleport never replaces a host you typed in or one from your ssh
+configuration: its row is left out and a notice names it.
+
+Every host can have **tags** and **groups** (spaces and commas are not part of one; at most
+64 characters). They are Patina's own: for a host of your ssh configuration they are kept
+beside it and survive a rescan, nothing is written to `~/.ssh/config`. A host list of
+earlier versions is a group now. The tag `live` marks a live host like the
+[live pattern](live-hosts.md) does.
+
+The hosts, their labels, groups, notes, connection types and the
+[host info](host-info.md) are in `inventory.json` next to `config.toml`
+(mode 600, at most 8 MiB, written atomically). A file Patina cannot read is never
+overwritten; entries it cannot use are left out with a notice, and the file is copied to
+`inventory.json.bak` before it is rewritten. Patina 3.0 does not read the `hosts.toml`,
+`host-info.toml` and `host-tags.txt` of earlier versions.
+
+Host names, users and ports go to ssh as separate arguments, never through a shell. A port you
+typed in is passed as `-p`; a host from your ssh configuration gets its port from ssh itself.
+[Presentation mode](presentation-mode.md) masks the hosts on the page, in the picker and in
+the cockpit.
+
 ## Host quick picker
 
-Ctrl+Shift+H opens a search over all hosts Patina knows: `~/.ssh/config`,
-your host lists, the history and Teleport (each can be switched off in
-Settings → Hosts & Broadcast), your [serial consoles](serial-console.md) and
-hosts from [plugins](plugins.md). Type to filter (fuzzy); each row shows its
-source.
+Ctrl+Shift+H opens a search over all hosts Patina knows: the inventory above
+(`~/.ssh/config` and typed-in hosts can be switched off in Settings → Hosts &
+Broadcast), the history and Teleport, your [serial consoles](serial-console.md)
+and hosts from [plugins](plugins.md). Type to filter (fuzzy); the search also finds
+tags and groups. Each row shows its source, its tags (`#prod`) and its groups.
 
 - Up / Down move, Tab (Shift+Tab) selects a row and moves on, a click
   selects too. Enter opens the selection, or the highlighted host without one.
@@ -63,19 +98,15 @@ regard to case.
 
 A note shows in the header row of the host's panes (cut to 40 characters; the
 whole note is its tooltip) and in the host's row of the quick picker. It is
-only shown, never searched or sent anywhere. Saved notes show at once; a note
-edited by hand in `hosts.toml` shows when the quick picker opens next.
+only shown, never searched or sent anywhere. Saved notes show at once.
 
 A host list can be marked "Only on this device" in its editor (the list shows
 "This device"): an export of the settings leaves such lists out. Saving a list
 from the "Open hosts" dialog keeps that mark.
 
-Notes and the mark live in `hosts.toml` (`[[note]]` tables with `host` and
-`text`, `device_only = true` in a `[[list]]`), as do a list's user (`user =
-"root"`, or `own_user = true` for "Own user") and hosts with their own user
-(`hosts = ["web01", "admin@web02"]`). An older Patina reads such a file too
-(without the `user@host` entries; "Own user" becomes no user) and backs it up
-to `hosts.toml.bak` before it rewrites it.
+Notes, the mark, a list's user and the hosts with their own user live in
+`inventory.json` (see above). A host list is a group of the inventory: its name has no
+spaces or commas and at most 64 characters.
 
 ## tmux on a host
 
