@@ -178,7 +178,9 @@ vault is unlocked).
   **Change password** changes the password and, if you want, the security key.
 - **Show** reveals a value for 5 seconds; **Copy** puts it on the clipboard once. Neither
   works on what presentation mode would show: while it is on, values stay hidden. Copies of
-  vault values never go into the clipboard history.
+  vault values never go into the clipboard history. The copy itself stays on the system
+  clipboard until something else is copied: locking the vault does not take it back, and every
+  program of your desktop session can read the clipboard.
 - "Where used" takes places separated by commas. A place written as a host (`db01`,
   `admin@db01.example.com`, `ssh://admin@db01:22`) is what the password filler matches.
 
