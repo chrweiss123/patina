@@ -11,6 +11,8 @@
 
 pub mod app;
 #[cfg(test)]
+mod b1_tests;
+#[cfg(test)]
 mod bar_tests;
 mod dashed;
 #[cfg(test)]
