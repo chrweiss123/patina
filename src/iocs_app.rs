@@ -186,8 +186,10 @@ impl App {
                     .get(&value)
                     .and_then(|(_, enrichment)| enrichment.link.clone())
                     .filter(|link| enrich::link_ok(link));
+                // As a link in the output: an internationalised host name (look-alike
+                // characters) asks first, and the question shows its punycode form.
                 if let Some(link) = link {
-                    self.open_link(&link);
+                    self.open_hyperlink(&link, &link, &link, false, false);
                 }
                 Task::none()
             }
@@ -680,6 +682,41 @@ mod tests {
         answer(&mut app, &["192.0.2.1"], r#"{"enrich":[]}"#);
         assert!(!busy(&app));
         assert!(app.w.iocs.is_none());
+    }
+
+    #[test]
+    fn a_look_alike_host_in_an_answer_asks_before_the_link_opens() {
+        let mut app = app_with(Some(SIX));
+        app.link_opener = fake_opener;
+        OPENED.with(|opened| opened.borrow_mut().clear());
+        open_with(&mut app, "192.0.2.1 198.51.100.9 203.0.113.5");
+        for index in 0..3 {
+            let _ = app.update(Message::Iocs(Msg::Toggle(index)));
+        }
+        let _ = app.update(Message::Iocs(Msg::Enrich("intel".into())));
+        answer(
+            &mut app,
+            &["192.0.2.1", "198.51.100.9", "203.0.113.5"],
+            r#"{"enrich":[
+                {"value":"192.0.2.1","link":"https://\u0430pple.example.com/x"},
+                {"value":"198.51.100.9","link":"https://a%D0%B0pple.example.com/x"},
+                {"value":"203.0.113.5","link":"https://xn--pple-43d.example.com/x"}]}"#,
+        );
+        for value in ["192.0.2.1", "198.51.100.9", "203.0.113.5"] {
+            app.w.link_confirm = None;
+            let _ = app.update(Message::Iocs(Msg::OpenLink(value.into())));
+            let state = app.w.iocs.as_ref().unwrap();
+            assert!(
+                app.w.link_confirm.is_some(),
+                "{value}: it asks first ({:?}, {:?})",
+                state.note,
+                state.enriched.keys().collect::<Vec<_>>()
+            );
+        }
+        assert!(
+            OPENED.with(|opened| opened.borrow().is_empty()),
+            "nothing opened without the answer"
+        );
     }
 
     #[test]

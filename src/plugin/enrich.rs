@@ -247,4 +247,131 @@ mod tests {
         assert!(link_ok("HTTPS://intel.example.com/x?y=1"));
         assert!(!link_ok("https://"));
     }
+
+    // ---- Attack tests (security review C5) ----
+
+    #[test]
+    fn answer_texts_are_one_plain_line_whatever_they_hold() {
+        let sent = sent();
+        let hostile = [
+            "a\u{1b}[31m red\u{1b}]52;c;AAAA\u{7}",
+            "bidi \u{202e}evil\u{2066}x\u{2069}",
+            "zero\u{200b}width\u{feff}\u{2060}\u{180e}",
+            "c1 \u{85}\u{9b}31m",
+            "lines \u{2028}\u{2029}\r\n\t\u{b}\u{c}x",
+            "nul \u{0}",
+        ];
+        for text in hostile {
+            let answer = format!(
+                r#"{{"enrich":[{{"value":"192.0.2.1","text":{}}}]}}"#,
+                serde_json::to_string(text).unwrap()
+            );
+            let got = parse_answer(answer.as_bytes(), &sent).unwrap();
+            let shown = got[0].text.clone().unwrap_or_default();
+            assert!(
+                shown
+                    .chars()
+                    .all(|c| !crate::cleantext::is_hidden(c) && !c.is_whitespace() || c == ' '),
+                "{text:?} -> {shown:?}"
+            );
+        }
+        // A verdict is one of four words, in lower case only.
+        for verdict in ["Malicious", "MALICIOUS", " malicious", "malicious\n", ""] {
+            let answer = format!(
+                r#"{{"enrich":[{{"value":"192.0.2.1","verdict":{}}}]}}"#,
+                serde_json::to_string(verdict).unwrap()
+            );
+            assert!(
+                parse_answer(answer.as_bytes(), &sent).is_err(),
+                "{verdict:?}"
+            );
+        }
+        // A value that only looks like a sent one is another value.
+        for value in [
+            "192.0.2.1 ",
+            "192.0.2.01",
+            "\u{ff11}92.0.2.1",
+            "192.0.2.1\u{200b}",
+        ] {
+            let answer = format!(
+                r#"{{"enrich":[{{"value":{}}}]}}"#,
+                serde_json::to_string(value).unwrap()
+            );
+            assert!(parse_answer(answer.as_bytes(), &sent).is_err(), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn links_name_the_host_a_browser_will_open() {
+        // (link, the host the card names, `None`: refused)
+        let table: [(&str, Option<&str>); 14] = [
+            ("https://intel.example.com/x", Some("intel.example.com")),
+            (
+                "https://intel.example.com:8443/x",
+                Some("intel.example.com"),
+            ),
+            ("https://intel.example.com@evil.example/", None),
+            ("https://intel.example.com:443@evil.example/", None),
+            ("https://u:p@intel.example.com/", None),
+            // A backslash ends the host, as in a browser (and `links::for_opener` writes it
+            // as `/`): the card names the host that is opened.
+            (
+                "https://evil.example\\@intel.example.com/",
+                Some("evil.example"),
+            ),
+            (
+                "https://intel.example.com\\.evil.example/",
+                Some("intel.example.com"),
+            ),
+            (
+                "https://intel.example.com#@evil.example/",
+                Some("intel.example.com"),
+            ),
+            (
+                "https://intel.example.com?@evil.example/",
+                Some("intel.example.com"),
+            ),
+            (
+                "https://intel.example.com/@evil.example/",
+                Some("intel.example.com"),
+            ),
+            ("https://[::1]/", Some("[::1]")),
+            ("https://intel.example.com%00.evil.example/", None),
+            ("https://intel.example.com%2f@evil.example/", None),
+            ("https:///evil.example/", None),
+        ];
+        for (link, host) in table {
+            let ok = link_ok(link);
+            match host {
+                None => assert!(!ok, "{link}"),
+                Some(host) => {
+                    assert!(ok, "{link}");
+                    assert_eq!(
+                        crate::urlhost::host_of(link).as_deref(),
+                        Some(host),
+                        "{link}"
+                    );
+                }
+            }
+        }
+        // Names with look-alike characters pass the link check; the app asks before it opens
+        // them (see `iocs_app`), as for every link of the terminal.
+        assert!(link_ok("https://\u{430}pple.example.com/"));
+        assert!(crate::urlhost::is_idn("\u{430}pple.example.com"));
+    }
+
+    #[test]
+    fn a_huge_answer_is_refused_or_parsed_in_bounds() {
+        let many = format!(
+            r#"{{"enrich":[{}]}}"#,
+            vec![r#"{"value":"192.0.2.1"}"#; 100_000].join(",")
+        );
+        assert!(parse_answer(many.as_bytes(), &sent()).is_err());
+        let deep = format!(
+            "{}1{}",
+            r#"{"enrich":"#.to_owned() + &"[".repeat(100_000),
+            "]".repeat(100_000)
+        );
+        assert!(parse_answer(deep.as_bytes(), &sent()).is_err());
+    }
 }
