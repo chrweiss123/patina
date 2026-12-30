@@ -145,7 +145,7 @@ pub fn parse_line(line: &str) -> Option<Fired> {
     let [time, rule, pane, host, action, outcome] = fields.as_slice() else {
         return None;
     };
-    let at = crate::plugin::actlog::parse_iso(time)?;
+    let at = parse_iso(time)?;
     if rule.is_empty() || rule.chars().any(is_hidden) {
         return None;
     }
@@ -262,6 +262,39 @@ impl RuleLog {
         }
         last
     }
+}
+
+/// `YYYY-MM-DDTHH:MM:SSZ` (as `logging::iso_time` writes it) back to Unix seconds.
+fn parse_iso(text: &str) -> Option<u64> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 20
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b'T'
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+        || bytes[19] != b'Z'
+    {
+        return None;
+    }
+    let number = |range: std::ops::Range<usize>| -> Option<u64> {
+        let part = text.get(range)?;
+        part.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| part.parse().ok())?
+    };
+    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
+    let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
+    if year < 1970
+        || !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+    crate::clock::unix_from_civil(year, month, day, hour, minute, second)
 }
 
 #[cfg(test)]

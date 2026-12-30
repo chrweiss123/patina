@@ -67,10 +67,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Den Verlauf in einem Pane öffnen, wenn kein Editor gesetzt ist",
     ),
     (
-        "Signing plugins (patina --plugin-tool)",
-        "Plugins signieren (patina --plugin-tool)",
-    ),
-    (
         "Coding agent in a pane (information only, Patina does not start it)",
         "Coding-Agent in einem Pane (nur zur Info, Patina startet ihn nicht)",
     ),

@@ -45,6 +45,9 @@ impl App {
             dialog.set_active(&active, &texts, &settings, &set);
             dialog.modules.set_rows(self.modules.rows());
         }
+        // The pages of the plugins are added again.
+        self.plugins.page_seen = u64::MAX;
+        self.plugin_page_refresh();
     }
 
     /// The hook of a built-in module, if it is one.

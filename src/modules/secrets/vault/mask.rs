@@ -402,6 +402,7 @@ pub fn learn<'a>(values: impl IntoIterator<Item = &'a SecretValue>) {
 
 /// Whether any value is looked for now (the vault is unlocked and holds some, or password
 /// managers gave some).
+#[cfg(test)]
 pub fn active() -> bool {
     read_current(|current| current.matcher.is_some() || current.learned_matcher.is_some())
 }

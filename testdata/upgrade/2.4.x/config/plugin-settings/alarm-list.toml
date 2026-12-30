@@ -1,6 +1,0 @@
-# Settings of the plugin "alarm-list" (Patina, Settings → Plugins).
-format_version = 1
-input = "journalctl -n 50 -u {source}"
-interval = 120
-path = "/api/v2/alarms?state=open&sort=age"
-user = "ops"

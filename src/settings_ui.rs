@@ -1727,7 +1727,7 @@ impl State {
                 }
                 settings_pages::page(sections)
             }
-            Category::Meter => settings_meter::view(&self.meter, settings, &self.plugins.data.rows),
+            Category::Meter => settings_meter::view(&self.meter, settings, &self.plugins.rows),
             Category::Profiles => settings_profiles::view(&self.profiles, settings),
             Category::Snippets => settings_snippets::view(&self.snippets, settings),
             Category::Layouts => settings_layouts::view(

@@ -1,31 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The rights engine behind the plugin host's gate: every import of a plugin (WebAssembly or
-//! Lua) asks [`RightsApp`], which asks the one engine of the app (`rights_app.rs`). The answer
-//! `Ask` means a card waits for the user; the plugin's call fails with "needs approval" and the
-//! plugin tries again after the answer.
+//! The rights gate of the plugin host: every import of a plugin (WebAssembly or Lua) asks
+//! [`AppGate`]. It answers in two steps.
 //!
-//! The 2.x plugin API (3 to 5) does not go through here: its rights are decided as before, and
-//! the policy applies to them through `Policy::right_allowed`.
+//! 1. **Consent.** What the user granted in the install review (and on the plugin's page) is the
+//!    one truth about what a plugin may use. A right that is not in the consent is refused
+//!    without a question. `events.<kind>` is covered by the exact kind or its family
+//!    (`events.block` covers `events.block.finished`), `net.fetch` by an approved target.
+//! 2. **The rights engine** (`rights_app.rs`) for the rights it knows: the system policy
+//!    (`only`, `deny`) always applies, and a right the catalogue keeps at "ask each time"
+//!    (`pane.send`) is asked at every use. The consent is handed to the engine as grants of the
+//!    session, so that a right the user granted at install is not asked again; `Ask` means a card
+//!    waits for the user, the plugin's call fails with "needs approval" and the plugin tries
+//!    again after the answer.
+//!
+//! The names the plugin host asks for are the ones of plugin.toml; the engine's catalogue has its
+//! own (`store` is `store.use`, `ui.toast` is `notify.toast`, ...): [`engine_right`] maps them.
+//! `log`, `timer`, `settings`, `events.publish` and `dock.refresh` are the plugin's own business
+//! and have no engine right: the consent alone decides.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use patina_ids::{PluginId, Right};
 use patina_plugin_host::{Gate, RightGate};
-use patina_rights::{Request, Subject};
+use patina_rights::{Grant, Level, Request, Scope, Subject, Who};
 
 use crate::rights_app::{self, Verdict};
 
-/// The app's implementation of the host's [`RightGate`].
+/// What the plugin host needs of a rights engine (the one of the app, or a fixed one in tests).
+pub trait Engine: Send + Sync {
+    fn check(&self, subject: &Subject, right: &str, resource: Option<&str>) -> Gate;
+    /// A grant for this session; refusals (the catalogue never grants it) are ignored: the
+    /// engine's own answer then stands.
+    fn grant_session(&self, subject: &Subject, right: &str, resource: Option<&str>);
+    fn revoke(&self, subject: &Subject, right: &str, resource: Option<&str>);
+}
+
+/// The one engine of the app.
 #[derive(Clone, Copy, Debug, Default)]
-#[allow(
-    dead_code,
-    reason = "handed to the plugin host when it asks for a gate"
-)]
 pub struct RightsApp;
 
-impl RightGate for RightsApp {
-    fn check(&self, plugin: &PluginId, right: &Right, resource: Option<&str>) -> Gate {
+impl Engine for RightsApp {
+    fn check(&self, subject: &Subject, right: &str, resource: Option<&str>) -> Gate {
         let request = Request {
-            subject: Subject::Plugin(plugin.clone()),
-            right: right.clone(),
+            subject: subject.clone(),
+            right: Right(right.to_owned()),
             resource: resource.map(str::to_owned),
             why: None,
         };
@@ -35,71 +54,197 @@ impl RightGate for RightsApp {
             Verdict::Asked(_) => Gate::Ask,
         }
     }
+
+    fn grant_session(&self, subject: &Subject, right: &str, resource: Option<&str>) {
+        let _ = rights_app::with(|engine| {
+            engine.grant_with(
+                Who::Subject(subject.clone()),
+                &Right(right.to_owned()),
+                resource.map(str::to_owned),
+                Grant {
+                    level: Level::Allow,
+                    scope: Scope::Session,
+                    until: None,
+                },
+            )
+        });
+    }
+
+    fn revoke(&self, subject: &Subject, right: &str, resource: Option<&str>) {
+        rights_app::revoke(
+            &Who::Subject(subject.clone()),
+            &Right(right.to_owned()),
+            resource,
+        );
+    }
+}
+
+/// The family of the engine's `events.*` rights an event kind belongs to.
+fn event_family(kind: &str) -> &str {
+    match kind.split('.').next().unwrap_or(kind) {
+        "title" => "pane",
+        other => other,
+    }
+}
+
+/// The right of the engine's catalogue a right of the plugin host stands for; `None`: the
+/// consent alone decides.
+pub fn engine_right(right: &str) -> Option<String> {
+    Some(match right {
+        "store" => "store.use".to_owned(),
+        "ui.toast" => "notify.toast".to_owned(),
+        "commands.run" => "commands.invoke".to_owned(),
+        "secrets.use" => "net.token".to_owned(),
+        "pane.cwd" => "pane.host".to_owned(),
+        "log" | "timer" | "settings" | "events.publish" | "dock.refresh" => return None,
+        other => match other.strip_prefix("events.") {
+            Some(kind) => format!("events.{}", event_family(kind)),
+            None => other.to_owned(),
+        },
+    })
+}
+
+/// What one plugin may use.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Consented {
+    /// A Lua script: its own subject for the engine.
+    pub lua: bool,
+    pub rights: BTreeSet<String>,
+    /// Approved network targets: name → `host:port`.
+    pub targets: BTreeMap<String, String>,
+}
+
+impl Consented {
+    fn subject(&self, id: &PluginId) -> Subject {
+        if self.lua {
+            Subject::Lua(id.clone())
+        } else {
+            Subject::Plugin(id.clone())
+        }
+    }
+
+    fn covers(&self, right: &str) -> bool {
+        if self.rights.contains(right) {
+            return true;
+        }
+        right.strip_prefix("events.").is_some_and(|kind| {
+            self.rights.contains(&format!(
+                "events.{}",
+                kind.split('.').next().unwrap_or(kind)
+            ))
+        })
+    }
+
+    /// What the engine gets as grants: the right, the resource.
+    fn grants(&self) -> Vec<(String, Option<String>)> {
+        let mut out: BTreeSet<(String, Option<String>)> = BTreeSet::new();
+        for right in &self.rights {
+            // Asked at every use, whatever the user granted at install.
+            if right == "pane.send" {
+                continue;
+            }
+            if right == "net.fetch" {
+                for host in self.targets.values() {
+                    out.insert(("net.fetch".to_owned(), Some(host.clone())));
+                }
+                continue;
+            }
+            if let Some(engine) = engine_right(right) {
+                out.insert((engine, None));
+            }
+        }
+        out.into_iter().collect()
+    }
+}
+
+/// The gate of the plugin host: consent first, then the engine.
+pub struct AppGate {
+    engine: Arc<dyn Engine>,
+    who: Mutex<BTreeMap<PluginId, Consented>>,
+}
+
+impl AppGate {
+    pub fn new(engine: Arc<dyn Engine>) -> AppGate {
+        AppGate {
+            engine,
+            who: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// The consent of a plugin (when it loads, and when the user changes it). The grants made
+    /// for the old consent are taken back first.
+    pub fn set(&self, id: &PluginId, consent: Consented) {
+        let old = self.lock().insert(id.clone(), consent.clone());
+        if let Some(old) = old {
+            for (right, resource) in old.grants() {
+                self.engine
+                    .revoke(&old.subject(id), &right, resource.as_deref());
+            }
+        }
+        for (right, resource) in consent.grants() {
+            self.engine
+                .grant_session(&consent.subject(id), &right, resource.as_deref());
+        }
+    }
+
+    /// The plugin is unloaded: nothing is allowed for it any more.
+    pub fn forget(&self, id: &PluginId) {
+        if let Some(old) = self.lock().remove(id) {
+            for (right, resource) in old.grants() {
+                self.engine
+                    .revoke(&old.subject(id), &right, resource.as_deref());
+            }
+            rights_app_gone(&old.subject(id));
+        }
+    }
+
+    /// Whether the consent covers the right (the engine is not asked).
+    pub fn granted(&self, id: &PluginId, right: &str) -> bool {
+        self.consent(id).is_some_and(|c| c.covers(right))
+    }
+
+    pub fn consent(&self, id: &PluginId) -> Option<Consented> {
+        self.lock().get(id).cloned()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<PluginId, Consented>> {
+        self.who.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(not(test))]
+fn rights_app_gone(subject: &Subject) {
+    rights_app::cancel_questions_of(subject);
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::policy::Policy;
-    use crate::rights_app::Answer;
-    use patina_rights::Scope;
+fn rights_app_gone(_: &Subject) {}
 
-    fn plugin() -> PluginId {
-        PluginId("alarm-list".to_owned())
-    }
-
-    fn right(id: &str) -> Right {
-        Right(id.to_owned())
-    }
-
-    #[test]
-    fn the_gate_allows_asks_and_refuses_as_the_engine_does() {
-        crate::policy::set_policy_for_test(Policy::unrestricted());
-        let gate = RightsApp;
-        // A dock point a plugin may use after one answer; `ask` until then.
-        assert_eq!(
-            gate.check(&plugin(), &right("dock.sidebar"), None),
-            Gate::Ask
-        );
-        let (asked, _, _) = rights_app::front().unwrap();
-        rights_app::answer(asked.id, Answer::Allow(Scope::Session)).unwrap();
-        assert_eq!(
-            gate.check(&plugin(), &right("dock.sidebar"), None),
-            Gate::Allow
-        );
-        // Never granted to plugins.
-        assert!(matches!(
-            gate.check(&plugin(), &right("exec.run"), None),
-            Gate::Deny(text) if !text.is_empty()
-        ));
-        assert!(matches!(
-            gate.check(&plugin(), &right("no.such.right"), None),
-            Gate::Deny(_)
-        ));
-    }
-
-    #[test]
-    fn the_policy_refuses_before_anybody_is_asked() {
-        crate::policy::set_text_for_test(
-            "version = 3\n[rights]\nonly = [\"net.fetch=api.example.com:443\"]\n",
-        );
-        let gate = RightsApp;
-        let other = gate.check(&plugin(), &right("net.fetch"), Some("other.example:443"));
-        assert!(matches!(other, Gate::Deny(_)), "{other:?}");
-        assert!(!rights_app::asking());
-        assert_eq!(
-            gate.check(&plugin(), &right("net.fetch"), Some("api.example.com:443")),
-            Gate::Ask
-        );
-    }
-
-    #[test]
-    fn it_can_stand_where_the_host_wants_a_gate() {
-        let gate: std::sync::Arc<dyn RightGate> = std::sync::Arc::new(RightsApp);
-        crate::policy::set_policy_for_test(Policy::strictest());
-        assert!(matches!(
-            gate.check(&plugin(), &right("plugin.run"), None),
-            Gate::Deny(_)
-        ));
+impl RightGate for AppGate {
+    fn check(&self, plugin: &PluginId, right: &Right, resource: Option<&str>) -> Gate {
+        let Some(consent) = self.consent(plugin) else {
+            return Gate::Deny("the plugin is not running".to_owned());
+        };
+        let name = right.0.as_str();
+        if !consent.covers(name) {
+            return Gate::Deny(format!("the right {name} was not granted to this plugin"));
+        }
+        let Some(engine) = engine_right(name) else {
+            return Gate::Allow;
+        };
+        // A network target is a name of the manifest; the engine and the policy know the server.
+        let resource: Option<String> = if name == "net.fetch" {
+            match resource.and_then(|r| consent.targets.get(r)) {
+                Some(host) => Some(host.clone()),
+                None => return Gate::Deny("this network target was not approved".to_owned()),
+            }
+        } else {
+            resource.map(str::to_owned)
+        };
+        self.engine
+            .check(&consent.subject(plugin), &engine, resource.as_deref())
     }
 }
+
+#[cfg(test)]
+mod tests;

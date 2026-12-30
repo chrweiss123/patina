@@ -3,7 +3,7 @@
 //! docs/formats.md mirrors.
 //!
 //! Every structured file Patina keeps has a format version: TOML files a top-level
-//! `version = N` (plugin settings `format_version = N`, export files `format = N`) right after
+//! `version = N` (export files `format = N`) right after
 //! Patina's header comment, JSON files `"version": N`. A file without the key is read as the
 //! version the file kind had before markers existed (`Spec::unmarked`).
 //!
@@ -32,17 +32,13 @@ pub enum Kind {
     Tunnels,
     BroadcastSelections,
     PluginRepos,
-    PluginSettings,
     Theme,
     Policy,
     Session,
     HostHistory,
     BroadcastHistory,
     InputHistory,
-    Grants,
-    Origin,
     PluginKeys,
-    RepoState,
     Export,
     EvidenceLog,
     RunMarker,
@@ -59,7 +55,7 @@ impl Kind {
         not(test),
         allow(dead_code, reason = "the tests go through every kind")
     )]
-    pub const ALL: [Kind; 27] = [
+    pub const ALL: [Kind; 23] = [
         Kind::Config,
         Kind::Hosts,
         Kind::Snippets,
@@ -68,17 +64,13 @@ impl Kind {
         Kind::Tunnels,
         Kind::BroadcastSelections,
         Kind::PluginRepos,
-        Kind::PluginSettings,
         Kind::Theme,
         Kind::Policy,
         Kind::Session,
         Kind::HostHistory,
         Kind::BroadcastHistory,
         Kind::InputHistory,
-        Kind::Grants,
-        Kind::Origin,
         Kind::PluginKeys,
-        Kind::RepoState,
         Kind::Export,
         Kind::EvidenceLog,
         Kind::RunMarker,
@@ -94,9 +86,9 @@ impl Kind {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Spec {
     pub kind: Kind,
-    /// Shown in notices and docs ("hosts.toml", "plugin-settings/<plugin>.toml").
+    /// Shown in notices and docs ("hosts.toml", "tunnels.toml").
     pub file: &'static str,
-    /// The key that holds the version: "version", "format_version" (plugin settings), "format"
+    /// The key that holds the version: "version", "format"
     /// (export files); for evidence logs the number in their first line.
     pub key: &'static str,
     /// The version this Patina writes.
@@ -135,15 +127,6 @@ pub const SPECS: &[Spec] = &[
         Kind::PluginRepos,
         "plugin-repos.toml",
         "version",
-        1,
-        0,
-        true,
-        true,
-    ),
-    spec_of(
-        Kind::PluginSettings,
-        "plugin-settings/<plugin>.toml",
-        "format_version",
         1,
         0,
         true,
@@ -196,24 +179,6 @@ pub const SPECS: &[Spec] = &[
         false,
     ),
     spec_of(
-        Kind::Grants,
-        "plugins/<plugin>/grants.toml",
-        "version",
-        1,
-        0,
-        false,
-        true,
-    ),
-    spec_of(
-        Kind::Origin,
-        "plugins/<plugin>/origin.toml",
-        "version",
-        1,
-        0,
-        false,
-        true,
-    ),
-    spec_of(
         Kind::PluginKeys,
         "plugin-keys.toml",
         "version",
@@ -221,15 +186,6 @@ pub const SPECS: &[Spec] = &[
         0,
         false,
         true,
-    ),
-    spec_of(
-        Kind::RepoState,
-        "repos/<id>/state.toml",
-        "version",
-        1,
-        0,
-        false,
-        false,
     ),
     spec_of(
         Kind::Export,
@@ -655,17 +611,12 @@ mod tests {
             Kind::Rules,
             Kind::Tunnels,
             Kind::PluginRepos,
-            Kind::PluginSettings,
-            Kind::Grants,
-            Kind::Origin,
             Kind::PluginKeys,
-            Kind::RepoState,
         ] {
             assert_eq!(spec(kind).unmarked, 0, "{kind:?}");
         }
         assert_eq!(spec(Kind::Export).current, 5);
-        assert_eq!(spec(Kind::PluginSettings).key, "format_version");
-        assert!(!spec(Kind::RepoState).backup);
+        assert_eq!(spec(Kind::Export).key, "format");
         assert!(!spec(Kind::Session).stable);
         assert!(!spec(Kind::RunMarker).stable && !spec(Kind::RunMarker).backup);
         assert!(!spec(Kind::Recovery).stable && !spec(Kind::Recovery).backup);
@@ -707,11 +658,7 @@ mod tests {
             Some(1)
         );
         // The key of the kind.
-        assert_eq!(toml_version(Kind::PluginSettings, "version = 1\n"), Some(0));
-        assert_eq!(
-            toml_version(Kind::PluginSettings, "format_version = 1\nversion = 5\n"),
-            Some(1)
-        );
+        assert_eq!(toml_version(Kind::Hosts, "format = 1\n"), Some(0));
         assert_eq!(toml_version(Kind::Config, "[general]\n"), Some(1));
     }
 
@@ -739,7 +686,6 @@ mod tests {
         // config.toml without the line is format 1; caches are never backed up.
         assert_eq!(needs_migration(Kind::Config, "[general]\n"), None);
         assert_eq!(needs_migration(Kind::Config, "version = 0\n"), None);
-        assert_eq!(needs_migration(Kind::RepoState, "blocked = 1\n"), None);
         assert_eq!(needs_migration(Kind::BroadcastSelections, "{}"), None);
     }
 
@@ -749,10 +695,7 @@ mod tests {
             header_with_version("# a\n# b\n", Kind::Tunnels),
             "# a\n# b\nversion = 1\n"
         );
-        assert_eq!(
-            header_with_version("", Kind::PluginSettings),
-            "format_version = 1\n"
-        );
+        assert_eq!(header_with_version("", Kind::PluginRepos), "version = 1\n");
     }
 
     pub(super) fn mode(path: &Path) -> u32 {
@@ -823,11 +766,8 @@ mod tests {
             migrated.contains("/x/rules.toml.format-0.bak"),
             "{migrated}"
         );
-        let log = migrated_log(Kind::PluginSettings, 0);
-        assert_eq!(
-            log,
-            "plugin-settings/<plugin>.toml: format 0 → 1, backup written"
-        );
+        let log = migrated_log(Kind::PluginRepos, 0);
+        assert_eq!(log, "plugin-repos.toml: format 0 → 1, backup written");
     }
 
     /// Saves `old` (the whole file) through the real `save` of its kind and reads the result.
@@ -1001,18 +941,14 @@ mod tests {
 
     #[test]
     fn plugin_files_are_written_with_their_version() {
-        use crate::plugin::{install, repo, settings, trust};
-        let repos = repo::serialize_repo_file(&repo::RepoFile::default());
-        assert_eq!(repo::parse_repo_file(&repos), repo::RepoFile::default());
-        let values = settings::serialize_values("demo", &settings::Values::default());
+        use crate::plugin::{sources, trust};
+        let repos = sources::serialize_repo_file(&sources::RepoFile::default());
+        assert_eq!(
+            sources::parse_repo_file(&repos),
+            sources::RepoFile::default()
+        );
         for (kind, text) in [
             (Kind::PluginRepos, repos),
-            (Kind::PluginSettings, values),
-            (
-                Kind::Grants,
-                install::serialize_grants(&install::Grants::default()),
-            ),
-            (Kind::Origin, install::Origin::Import.serialize()),
             (
                 Kind::PluginKeys,
                 trust::serialize(&trust::KeyStore::default()),
@@ -1022,43 +958,34 @@ mod tests {
             assert_eq!(toml_version(kind, &text), Some(1), "{kind:?}: {text}");
             assert_eq!(needs_migration(kind, &text), None, "{kind:?}");
         }
-        assert_eq!(
-            install::Origin::parse(&install::Origin::Import.serialize()),
-            install::Origin::Import
-        );
     }
 
     #[test]
     fn plugin_files_are_backed_up_before_their_first_rewrite() {
         let temp = TempDir::new();
-        let path = temp.0.join("demo.toml");
-        let old = "# Settings of the plugin \"demo\" (Patina, Settings → Plugins).\ncount = 3\n";
+        let path = temp.0.join("plugin-repos.toml");
+        let old = "# Plugin repositories (Patina).\ncheck_daily = true\n";
         fs::write(&path, old).unwrap();
-        backup_before_rewrite(&path, Kind::PluginSettings, 1024).unwrap();
+        backup_before_rewrite(&path, Kind::PluginRepos, 1024).unwrap();
         let backup = migration_backup_path(&path, 0, 1);
         assert_eq!(fs::read_to_string(&backup).unwrap(), old);
         assert_eq!(mode(&backup), 0o600);
         // Again (a rewrite that failed after the backup): the same backup, no second one.
-        backup_before_rewrite(&path, Kind::PluginSettings, 1024).unwrap();
+        backup_before_rewrite(&path, Kind::PluginRepos, 1024).unwrap();
         assert!(!migration_backup_path(&path, 0, 2).exists());
         // A current file, a file over the limit, a missing file and a link need none.
-        fs::write(&path, "format_version = 1\ncount = 4\n").unwrap();
-        backup_before_rewrite(&path, Kind::PluginSettings, 1024).unwrap();
+        fs::write(&path, "version = 1\ncount = 4\n").unwrap();
+        backup_before_rewrite(&path, Kind::PluginRepos, 1024).unwrap();
         fs::write(&path, "count = 5\n").unwrap();
-        backup_before_rewrite(&path, Kind::PluginSettings, 4).unwrap();
+        backup_before_rewrite(&path, Kind::PluginRepos, 4).unwrap();
         fs::remove_file(&path).unwrap();
-        backup_before_rewrite(&path, Kind::PluginSettings, 1024).unwrap();
+        backup_before_rewrite(&path, Kind::PluginRepos, 1024).unwrap();
         let target = temp.0.join("elsewhere.toml");
         fs::write(&target, "count = 6\n").unwrap();
         std::os::unix::fs::symlink(&target, &path).unwrap();
-        backup_before_rewrite(&path, Kind::PluginSettings, 1024).unwrap();
+        backup_before_rewrite(&path, Kind::PluginRepos, 1024).unwrap();
         assert!(!migration_backup_path(&path, 0, 2).exists());
         assert!(!migration_backup_path(&path, 1, 1).exists());
-        // The repository cache is never backed up.
-        let state = temp.0.join("state.toml");
-        fs::write(&state, "fetched = 1\n").unwrap();
-        backup_before_rewrite(&state, Kind::RepoState, 1024).unwrap();
-        assert!(!migration_backup_path(&state, 0, 1).exists());
         // All names taken: the rewrite is refused.
         let keys = temp.0.join("plugin-keys.toml");
         fs::write(&keys, "[[key]]\n").unwrap();
@@ -1073,20 +1000,12 @@ mod tests {
         let temp = TempDir::new();
         let repos = "# Plugin repositories (Patina).\nversion = 2\n\n[[repo]]\nid = \"team\"\n\
                      name = \"Team\"\nmirror = \"https://mirror.example.org\"\n";
-        let values = "# Settings of the plugin \"demo\" (Patina, Settings → Plugins).\n\
-                      format_version = 2\ncount = 3\n";
         for (kind, name, text) in [
             (Kind::PluginRepos, "plugin-repos.toml", repos),
-            (Kind::PluginSettings, "demo.toml", values),
             (
                 Kind::PluginKeys,
                 "plugin-keys.toml",
                 "version = \"x\"\n[[key]]\n",
-            ),
-            (
-                Kind::Grants,
-                "grants.toml",
-                "version = -1\nenabled = true\n",
             ),
         ] {
             let path = temp.0.join(name);
@@ -1115,31 +1034,27 @@ mod tests {
             repos
         );
         // A link at the backup name is never followed or written through.
-        let link = temp.0.join("origin.toml");
+        let link = temp.0.join("keys.toml");
         fs::write(&link, "version = 9\n").unwrap();
         let target = temp.0.join("target");
         fs::write(&target, "keep").unwrap();
         std::os::unix::fs::symlink(&target, config::backup_path(&link)).unwrap();
-        assert!(backup_before_rewrite(&link, Kind::Origin, 1024).is_err());
+        assert!(backup_before_rewrite(&link, Kind::PluginKeys, 1024).is_err());
         assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
         // Bytes that are no UTF-8 text are kept too.
         let binary = temp.0.join("binary.toml");
         fs::write(&binary, b"version = 1\n\xff\xfe\n").unwrap();
-        backup_before_rewrite(&binary, Kind::PluginSettings, 1024).unwrap();
+        backup_before_rewrite(&binary, Kind::PluginRepos, 1024).unwrap();
         assert_eq!(
             fs::read(config::backup_path(&binary)).unwrap(),
             b"version = 1\n\xff\xfe\n"
         );
-        // A current file gets no backup at all; neither does the repository cache.
+        // A current file gets no backup at all.
         let current = temp.0.join("current.toml");
         fs::write(&current, "# Plugin repositories (Patina).\nversion = 1\n").unwrap();
         backup_before_rewrite(&current, Kind::PluginRepos, 1024).unwrap();
         assert!(!config::backup_path(&current).exists());
         assert!(!migration_backup_path(&current, 1, 1).exists());
-        let state = temp.0.join("state.toml");
-        fs::write(&state, "version = 5\n").unwrap();
-        backup_before_rewrite(&state, Kind::RepoState, 1024).unwrap();
-        assert!(!config::backup_path(&state).exists());
     }
 
     #[test]

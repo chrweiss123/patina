@@ -34,7 +34,6 @@ stops after 25 ms and very large patterns are refused.
   host and LIVE for live hosts. Cancel is the default; Enter, Space and Tab
   never run it, only a click on Run or **Ctrl+Enter**. The live host warning
   still follows.
-- Hand the event to a plugin with the right `rule.events`.
 
 Only one rule command per prompt: once a rule put a command into a pane, no
 other rule does until the next prompt.
@@ -100,12 +99,6 @@ filled in from a block and runs the dry run on it; nothing is saved before
 "Save". The rule log (`$XDG_STATE_HOME/patina/rules.log`, mode 600, at most
 2 × 256 KiB) records time, rule, pane, host, action and result, never output;
 "Clear" empties it.
-
-**Rules from plugins.** A plugin with the right `rule.suggest` can suggest up
-to 8 rules. They show up on the Rules page under "Suggested by plugins"; you
-accept (optionally after "Review…") or dismiss each one. An accepted rule
-keeps the plugin as its origin and never runs without asking; only you can
-allow that later. The system policy can forbid rules from plugins.
 
 ```toml
 # rules.toml (written by Settings → Rules)

@@ -110,10 +110,10 @@ In `config.toml` the `[keys]` table maps command ids to chords (see
 they contain dots. The ids of Patina 2.x (`new_tab`, `split_below`, …) are not read; the
 [Commands](commands.md) page lists the new id of each.
 
-Commands of plugins with a default shortcut (plugin API 4, right `shortcut`) are listed at the
-end, named after the plugin. A plugin never takes a chord that is in use: Patina's own shortcuts,
-yours and those of plugins loaded before it win, and the command then has no shortcut until you
-give it one. Their ids in `[keys]` are `plugin.<plugin>.<command>`.
+Commands of plugins with a default shortcut (right `dock.command`) are listed at the
+end, named after the plugin. Patina's own shortcuts always win: a row whose shortcut another
+action or plugin command has says so and has none until you give it another one. Their ids in
+`[keys]` are `plugin.<plugin>.<command>`.
 
 A shortcut must include Ctrl or Alt (F1 to F12 are exempt). Not assignable:
 Escape, Enter, Alt+C (search bar) and, without Shift/Alt, Ctrl plus a letter,

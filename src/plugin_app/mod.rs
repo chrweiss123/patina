@@ -1,0 +1,975 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Plugins in the GUI app (plugin API 7).
+//!
+//! * [`Plugins`] (this file) is the state: the installed plugins and their state, the worker
+//!   ([`patina_plugin_host::Runtime`]), the module registry with the contributions of the running
+//!   plugins ([`patina_modules::Registry`], [`patina_docks::ActiveContributions`]), the bus of
+//!   typed events, the trees plugins drew, the catalogue of their texts.
+//! * `api.rs` is what a plugin may call (`HostApi`); `convert.rs` turns what it registered into
+//!   dock contributions; `rights_gate.rs` (crate level) is the gate in front of every call.
+//! * `app.rs` is the glue to [`crate::App`]: loading in the background, the tick that delivers
+//!   requests, events and timers, the commands, and the answers of plugin calls.
+//! * `view.rs` draws what a plugin contributes into the shell (sidebar view, bar items, menu).
+//! * `page.rs` is the Plugins page of the settings: install review, consent, enable, remove.
+//!
+//! No call into a plugin is ever made on the UI thread: a call is a job for a thread that waits
+//! for the worker (`Runtime::call` blocks), its answer comes back as a message.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use patina_docks::ActiveContributions;
+use patina_events::{Bus, Event, EventKind, Filter, Subscriber};
+use patina_fluent::{Catalog, Locale};
+use patina_ids::{ModuleId, PluginId, Right};
+use patina_modules::{Kind as ModuleKind, ModuleManifest, Registry};
+use patina_plugin_host::wit::patina::plugin::types as wit;
+use patina_plugin_host::{Allowed, Budget, Call, CallError, LuaPlugin, Reply, Runtime, WasmPlugin};
+
+use crate::plugin::archive::Package;
+use crate::plugin::install::Installed;
+use crate::plugin::manifest::Entry;
+use crate::plugin::net::{parse_host_entry, Fetcher};
+use crate::plugin::secret::SecretStore;
+use crate::plugin_ui::UiState;
+use crate::rights_gate::{AppGate, Consented, Engine, RightsApp};
+
+mod api;
+mod app;
+mod convert;
+pub(crate) mod page;
+mod panes;
+pub(crate) mod repos;
+mod send;
+pub(crate) mod view;
+pub use panes::PaneOpen;
+
+#[cfg(test)]
+mod tests;
+
+pub(crate) use api::Request;
+pub(crate) use convert::global;
+
+/// How often the UI looks for requests of plugins, due timers and events to deliver.
+pub const TICK: Duration = Duration::from_millis(100);
+/// How long a caller of the worker waits for a call: the plugin's own time limit is shorter.
+pub const CALL_WAIT: Duration = Duration::from_secs(8);
+/// How long loading a component may take (it is compiled).
+pub const LOAD_WAIT: Duration = Duration::from_secs(30);
+/// The time limit of one call into a plugin, in ticks of 100 ms (host functions included).
+pub const CALL_TICKS: u64 = 50;
+/// After this many failed calls in a row a plugin is stopped until it is switched on again.
+pub const MAX_FAILURES: u32 = 5;
+
+/// The size a view of a bar item gets.
+pub const ITEM_SIZE: wit::ViewSize = wit::ViewSize {
+    width: 320,
+    height: 28,
+};
+
+/// The budget of a call (the limits of the product, with the time limit of the app).
+pub fn budget() -> Budget {
+    Budget {
+        ticks: CALL_TICKS,
+        ..Budget::default()
+    }
+}
+
+/// What a tree belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TreeKind {
+    /// A sidebar view.
+    View,
+    /// A bar item with the content `view`.
+    Item,
+    /// A pane of a pane type (the id is the pane's number).
+    Pane,
+}
+
+/// The identity of one tree a plugin drew.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TreeKey {
+    pub plugin: String,
+    pub kind: TreeKind,
+    /// The local id of the view or item, the kind of the pane type for `Pane` (with the pane's
+    /// number after a `#`).
+    pub id: String,
+}
+
+impl TreeKey {
+    pub fn view(plugin: &str, id: &str) -> TreeKey {
+        TreeKey {
+            plugin: plugin.to_owned(),
+            kind: TreeKind::View,
+            id: id.to_owned(),
+        }
+    }
+
+    pub fn item(plugin: &str, id: &str) -> TreeKey {
+        TreeKey {
+            plugin: plugin.to_owned(),
+            kind: TreeKind::Item,
+            id: id.to_owned(),
+        }
+    }
+
+    pub fn pane(plugin: &str, kind: &str, pane: u64) -> TreeKey {
+        TreeKey {
+            plugin: plugin.to_owned(),
+            kind: TreeKind::Pane,
+            id: format!("{kind}#{pane}"),
+        }
+    }
+}
+
+/// The messages of the plugin layer.
+#[derive(Clone, Debug)]
+pub(crate) enum Msg {
+    /// The folder of the plugins was read.
+    Listed(Vec<Installed>, Vec<String>),
+    /// A plugin was loaded and its `init` ran (the texts of the plugin), or it failed.
+    Loaded {
+        id: String,
+        result: Result<Vec<(String, String)>, String>,
+    },
+    /// Every 100 ms while a plugin runs.
+    Tick,
+    /// The answers of calls into plugins.
+    Answered(Vec<Answer>),
+    /// The user did something in a tree of a plugin.
+    Ui {
+        key: TreeKey,
+        msg: crate::plugin_ui::UiMsg,
+    },
+    /// The pause after typing in an input of a plugin ended.
+    InputDue { key: TreeKey, seq: u64 },
+    /// The close button of a plugin's pane.
+    ClosePane(u64),
+    /// A button of a hover card: the command of the plugin; `text` is the marked text.
+    Card {
+        plugin: String,
+        command: String,
+        text: String,
+    },
+    /// The Plugins page of the settings.
+    Page(page::Msg),
+}
+
+/// What a plugin is doing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    /// Switched off (or not started: the safe mode).
+    Off,
+    /// Being loaded.
+    Loading,
+    Running,
+    /// Could not be loaded or was stopped; the reason is shown on the plugin's page.
+    Failed(String),
+}
+
+/// One installed plugin.
+pub struct Plugin {
+    pub installed: Installed,
+    pub state: State,
+    pub api: Option<Arc<api::PluginApi>>,
+    /// Failed calls in a row.
+    pub failures: u32,
+}
+
+impl Plugin {
+    pub fn id(&self) -> &str {
+        self.installed.id()
+    }
+
+    pub fn title(&self) -> &str {
+        &self.installed.package.manifest.name
+    }
+
+    pub fn is_lua(&self) -> bool {
+        matches!(self.installed.package.manifest.entry, Entry::Script(_))
+    }
+
+    pub fn running(&self) -> bool {
+        self.state == State::Running
+    }
+}
+
+/// Why a call was made, for what to do with its answer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Why {
+    Event,
+    Command,
+    Ui,
+    Tree(TreeKey),
+}
+
+/// The answer of one call.
+#[derive(Clone, Debug)]
+pub struct Answer {
+    pub plugin: PluginId,
+    pub why: Why,
+    pub result: Result<Reply, CallError>,
+}
+
+/// What the plugins need from the outside; tests put fakes in.
+pub struct Deps {
+    pub engine: Arc<dyn Engine>,
+    pub secrets: Arc<dyn SecretStore>,
+    pub net: Arc<dyn Fetcher>,
+}
+
+impl Deps {
+    #[cfg(not(test))]
+    pub fn production() -> Deps {
+        Deps {
+            engine: Arc::new(RightsApp),
+            secrets: Arc::new(crate::keyring::Keyring::session()),
+            net: Arc::new(crate::plugin_net::Net::new()),
+        }
+    }
+}
+
+/// The state of all plugins of the app.
+pub struct Plugins {
+    pub data_dir: Option<PathBuf>,
+    /// `plugin-repos.toml` (`None`: no config folder; the repositories cannot be changed).
+    pub repos_file: Option<PathBuf>,
+    /// The safe mode (`--no-plugins`): nothing is loaded.
+    pub safe_mode: bool,
+    /// The switch "Plugins" in the settings is off.
+    pub off: bool,
+    pub list: Vec<Plugin>,
+    /// Folders that could not be used, one line each.
+    pub problems: Vec<String>,
+    runtime: Option<Runtime>,
+    gate: Arc<AppGate>,
+    deps: Deps,
+    requests: mpsc::Receiver<Request>,
+    requests_tx: mpsc::Sender<Request>,
+    registry: Registry,
+    pub active: ActiveContributions,
+    bus: Bus,
+    /// The kinds of events each plugin subscribed to.
+    subscribed: BTreeMap<String, BTreeSet<EventKind>>,
+    pub trees: BTreeMap<TreeKey, UiState>,
+    catalog: Catalog,
+    /// Events are delivered one batch at a time, in order.
+    pub events_in_flight: bool,
+    /// The listing of the folder is under way.
+    pub listing: bool,
+    /// Typed text of an input waits for its pause: the newest event of a tree.
+    pub pending_input: BTreeMap<TreeKey, (u64, wit::UiEvent)>,
+    pub input_seq: u64,
+    /// What the panes looked like at the last look (see `App::plugin_poll_events`).
+    pub seen: Option<Seen>,
+    /// Counts the changes of the contributions: the settings page builds its schema again when
+    /// it differs from what the page saw.
+    pub generation: u64,
+    /// The generation the settings page was built for (`u64::MAX`: none yet).
+    pub page_seen: u64,
+    /// The generation the terminal marks were built for.
+    pub marks_seen: u64,
+    /// The mark rules of the running plugins (`None`: there are none).
+    marker: Option<crate::plugin_marks::Marker>,
+    /// Events for one plugin only (the user's rules hand them over), delivered on the next tick.
+    direct: Vec<(PluginId, wit::Event)>,
+    /// How much a plugin may type into panes, by plugin.
+    sends: BTreeMap<String, crate::ratelimit::RateLimit>,
+}
+
+impl Plugins {
+    /// No plugins at all (the safe mode, tests, windows before the listing).
+    pub fn none() -> Plugins {
+        Plugins::new(None, true, Deps::inert())
+    }
+
+    pub fn new(data_dir: Option<PathBuf>, safe_mode: bool, deps: Deps) -> Plugins {
+        let (requests_tx, requests) = mpsc::channel();
+        let gate = Arc::new(AppGate::new(deps.engine.clone()));
+        let check_gate = gate.clone();
+        let registry = Registry::new(Box::new(move |module: &ModuleId, right: &Right| {
+            module
+                .as_str()
+                .strip_prefix("plugin.")
+                .is_some_and(|id| check_gate.granted(&PluginId(id.to_owned()), right.as_str()))
+        }));
+        Plugins {
+            data_dir,
+            repos_file: repos::path(),
+            safe_mode,
+            off: false,
+            list: Vec::new(),
+            problems: Vec::new(),
+            runtime: None,
+            gate,
+            deps,
+            requests,
+            requests_tx,
+            registry,
+            active: ActiveContributions::default(),
+            bus: Bus::new(),
+            subscribed: BTreeMap::new(),
+            trees: BTreeMap::new(),
+            catalog: Catalog::new(Locale::new("en")),
+            events_in_flight: false,
+            listing: false,
+            pending_input: BTreeMap::new(),
+            input_seq: 0,
+            seen: None,
+            generation: 0,
+            page_seen: u64::MAX,
+            marks_seen: 0,
+            marker: None,
+            direct: Vec::new(),
+            sends: BTreeMap::new(),
+        }
+    }
+
+    /// The network client of the plugins (the repositories use it too).
+    pub fn net(&self) -> Arc<dyn Fetcher> {
+        self.deps.net.clone()
+    }
+
+    pub fn find(&self, id: &str) -> Option<&Plugin> {
+        self.list.iter().find(|p| p.id() == id)
+    }
+
+    pub fn find_mut(&mut self, id: &str) -> Option<&mut Plugin> {
+        self.list.iter_mut().find(|p| p.id() == id)
+    }
+
+    /// Whether anything runs or loads (the tick is needed).
+    pub fn busy(&self) -> bool {
+        self.list
+            .iter()
+            .any(|p| matches!(p.state, State::Running | State::Loading))
+    }
+
+    /// The worker, started when the first plugin loads.
+    fn runtime(&mut self) -> Result<Runtime, String> {
+        if let Some(r) = &self.runtime {
+            return Ok(r.clone());
+        }
+        let r = Runtime::start().map_err(|e| format!("the plugin worker did not start: {e}"))?;
+        self.runtime = Some(r.clone());
+        Ok(r)
+    }
+
+    /// The text of a message of the plugin, in the language of the app (the id itself if the
+    /// plugin has no such message).
+    pub fn text(&self, plugin: &str, id: &str) -> String {
+        self.text_with(plugin, id, patina_fluent::Args::new())
+    }
+
+    /// [`Self::text`] with arguments.
+    pub fn text_with(&self, plugin: &str, id: &str, args: patina_fluent::Args) -> String {
+        let locale = match crate::i18n::language() {
+            crate::i18n::Lang::De => Locale::new("de"),
+            crate::i18n::Lang::En => Locale::new("en"),
+        };
+        crate::cleantext::one_line(&self.catalog.tr(
+            &locale,
+            &ModuleId(format!("plugin.{plugin}")),
+            id,
+            &args,
+        ))
+    }
+
+    /// What `listing` found (the folder was read in the background).
+    pub fn set_listed(&mut self, installed: Vec<Installed>, problems: Vec<String>) {
+        self.listing = false;
+        self.problems = problems;
+        // Plugins that run keep running (a second listing after an install).
+        let old: BTreeMap<String, Plugin> = std::mem::take(&mut self.list)
+            .into_iter()
+            .map(|p| (p.id().to_owned(), p))
+            .collect();
+        let mut old = old;
+        for installed in installed {
+            let id = installed.id().to_owned();
+            match old.remove(&id) {
+                Some(mut p)
+                    if installed.package == p.installed.package
+                        && installed.consent == p.installed.consent =>
+                {
+                    p.installed = installed;
+                    self.list.push(p);
+                }
+                other => {
+                    // A new version: the old one is unloaded first.
+                    if let Some(old) = other {
+                        self.stop(&old.installed.package.manifest.id);
+                    }
+                    self.list.push(Plugin {
+                        installed,
+                        state: State::Off,
+                        api: None,
+                        failures: 0,
+                    });
+                }
+            }
+        }
+        for gone in old.into_keys() {
+            self.stop(&gone);
+        }
+    }
+
+    /// The consent of a plugin as the gate takes it.
+    fn consented(installed: &Installed) -> Consented {
+        let consent = &installed.consent;
+        let targets = consent
+            .targets
+            .iter()
+            .filter_map(|t| {
+                let (name, host) = t.split_once('=')?;
+                let host = parse_host_entry(host)?;
+                Some((name.to_owned(), format!("{}:{}", host.name, host.port)))
+            })
+            .collect();
+        Consented {
+            lua: matches!(installed.package.manifest.entry, Entry::Script(_)),
+            rights: if consent.enabled {
+                consent.granted.clone()
+            } else {
+                BTreeSet::new()
+            },
+            targets,
+        }
+    }
+
+    /// Everything a load needs, made on the UI thread (it touches nothing slow): `None` when the
+    /// plugin is not to run.
+    pub fn prepare_load(&mut self, id: &str) -> Option<LoadJob> {
+        if self.safe_mode || self.off {
+            return None;
+        }
+        let runtime = match self.runtime() {
+            Ok(r) => r,
+            Err(e) => {
+                if let Some(p) = self.find_mut(id) {
+                    p.state = State::Failed(e);
+                }
+                return None;
+            }
+        };
+        let plugin = self.find(id)?;
+        if !plugin.installed.enabled() || matches!(plugin.state, State::Running | State::Loading) {
+            return None;
+        }
+        let installed = plugin.installed.clone();
+        let manifest = Arc::new(installed.package.manifest.clone());
+        let plugin_id = PluginId(id.to_owned());
+        let consented = Self::consented(&installed);
+        let allowed = Allowed::from_rights(
+            &consented
+                .rights
+                .iter()
+                .map(|r| Right(r.clone()))
+                .collect::<Vec<_>>(),
+        );
+        let data_dir = self.data_dir.clone();
+        let store = match &data_dir {
+            Some(dir) => crate::plugin::store::open(dir, id, crate::plugin::store::MAX_TOTAL),
+            None => crate::plugin::store::Store::memory(id, crate::plugin::store::MAX_TOTAL),
+        };
+        let values = match &data_dir {
+            Some(dir) => crate::plugin::values::Values::load(dir, &manifest).0,
+            None => crate::plugin::values::Values::defaults(&manifest),
+        };
+        let api = api::PluginApi::new(api::Parts {
+            manifest: manifest.clone(),
+            key: installed.package.signer.clone(),
+            store,
+            values,
+            data_dir,
+            secrets: self.deps.secrets.clone(),
+            net: self.deps.net.clone(),
+            approved: installed.consent.targets.iter().cloned().collect(),
+            ui: self.requests_tx.clone(),
+        });
+        self.gate.set(&plugin_id, consented);
+        let l10n = installed
+            .package
+            .files
+            .iter()
+            .filter(|(name, _)| name.starts_with("l10n/"))
+            .map(|(name, bytes)| (name.clone(), String::from_utf8_lossy(bytes).into_owned()))
+            .collect();
+        if let Some(p) = self.find_mut(id) {
+            p.state = State::Loading;
+            p.api = Some(api.clone());
+            p.failures = 0;
+        }
+        Some(LoadJob {
+            runtime,
+            id: plugin_id,
+            package: installed.package,
+            allowed,
+            api,
+            gate: self.gate.clone(),
+            l10n,
+        })
+    }
+
+    /// The result of a load (and `init`): the plugin runs and its contributions are taken, or it
+    /// failed with a reason.
+    pub fn finish_load(&mut self, id: &str, result: Result<Vec<(String, String)>, String>) {
+        let Some(api) = self.find(id).and_then(|p| p.api.clone()) else {
+            return;
+        };
+        let outcome = result.and_then(|l10n| {
+            let declared = api.declared().ok_or_else(|| {
+                "the plugin did not register its contributions in init".to_owned()
+            })?;
+            Ok((l10n, declared))
+        });
+        match outcome {
+            Ok((l10n, declared)) => {
+                let module = ModuleId(format!("plugin.{id}"));
+                self.catalog.remove_module(&module);
+                for (name, text) in l10n {
+                    let lang = name
+                        .trim_start_matches("l10n/")
+                        .trim_end_matches(".ftl")
+                        .to_owned();
+                    // A file that does not parse is left out; the others are used.
+                    let _ = self.catalog.add(&module, &Locale::new(&lang), &text);
+                }
+                let manifest = &api.manifest();
+                let added = self.registry.add(ModuleManifest {
+                    id: module.clone(),
+                    title: patina_ids::MsgRef::new("plugin-title"),
+                    summary: patina_ids::MsgRef::new("plugin-summary"),
+                    default_on: false,
+                    contributes: declared.docks,
+                    needs: Vec::new(),
+                    kind: ModuleKind::Plugin,
+                });
+                let switched = added.map_err(|e| e.to_string()).and_then(|()| {
+                    self.registry
+                        .set_enabled(&module, true)
+                        .map_err(|e| e.to_string())
+                });
+                let _ = manifest;
+                match switched {
+                    Ok(_) => {
+                        if let Some(p) = self.find_mut(id) {
+                            p.state = State::Running;
+                        }
+                        self.rebuild();
+                    }
+                    Err(e) => self.fail(id, format!("its contributions were refused: {e}")),
+                }
+            }
+            Err(reason) => self.fail(id, reason),
+        }
+    }
+
+    /// The plugin is stopped with a reason.
+    pub fn fail(&mut self, id: &str, reason: String) {
+        self.unload(id);
+        if let Some(p) = self.find_mut(id) {
+            p.state = State::Failed(reason);
+        }
+    }
+
+    /// Switches a plugin off and forgets what it contributed. Its store is flushed.
+    pub fn stop(&mut self, id: &str) {
+        self.unload(id);
+        if let Some(p) = self.find_mut(id) {
+            p.state = State::Off;
+        }
+    }
+
+    fn unload(&mut self, id: &str) {
+        let plugin_id = PluginId(id.to_owned());
+        if let Some(runtime) = &self.runtime {
+            runtime.unload(&plugin_id);
+        }
+        if let Some(p) = self.find_mut(id) {
+            if let Some(api) = p.api.take() {
+                api.stop_timers();
+            }
+        }
+        self.gate.forget(&plugin_id);
+        self.bus.unsubscribe_plugin(&plugin_id);
+        self.subscribed.remove(id);
+        self.trees.retain(|k, _| k.plugin != id);
+        let module = ModuleId(format!("plugin.{id}"));
+        let _ = self.registry.remove(&module);
+        self.catalog.remove_module(&module);
+        self.rebuild();
+        crate::rights_app::subject_gone(&patina_rights::Subject::Plugin(plugin_id.clone()));
+        crate::rights_app::subject_gone(&patina_rights::Subject::Lua(plugin_id));
+    }
+
+    /// The contributions of the running plugins, after a change.
+    pub fn rebuild(&mut self) {
+        self.active = self.registry.active();
+        let _ = self.registry.refresh();
+        self.generation += 1;
+        self.marker = Some(crate::plugin_marks::Marker::new(
+            self.active.marks.iter().map(|m| crate::plugin_marks::Spec {
+                owner: m.owner.0.clone(),
+                id: m.value.id.clone(),
+                pattern: m.value.pattern.as_str().to_owned(),
+                color: m.value.style.color.clone(),
+                line: match m.value.style.underline {
+                    patina_docks::Underline::Dotted => crate::plugin_marks::Line::Dotted,
+                    patina_docks::Underline::Solid => crate::plugin_marks::Line::Solid,
+                    patina_docks::Underline::None if m.value.style.fill.is_some() => {
+                        crate::plugin_marks::Line::Solid
+                    }
+                    patina_docks::Underline::None => crate::plugin_marks::Line::None,
+                },
+                hover: m.value.hover.clone(),
+            }),
+        ))
+        .filter(|m| !m.is_empty());
+    }
+
+    /// The marks of the plugins in the terminal text.
+    pub fn marks(&self) -> Option<&crate::plugin_marks::Marker> {
+        self.marker.as_ref()
+    }
+
+    /// Takes the requests of plugins waiting for the UI thread.
+    pub fn take_requests(&self) -> Vec<Request> {
+        std::iter::from_fn(|| self.requests.try_recv().ok())
+            .take(256)
+            .collect()
+    }
+
+    /// A kind of event a plugin wants (the gate checks the right when the event is delivered).
+    pub fn subscribe(&mut self, plugin: &PluginId, kinds: &[String]) {
+        let lua = self.find(&plugin.0).is_some_and(Plugin::is_lua);
+        let set = self.subscribed.entry(plugin.0.clone()).or_default();
+        set.extend(kinds.iter().filter_map(|k| EventKind::parse(k)));
+        let who = if lua {
+            Subscriber::Lua(plugin.clone())
+        } else {
+            Subscriber::Plugin(plugin.clone())
+        };
+        self.bus.unsubscribe_owner(&who);
+        let _ = self.bus.subscribe(who, Filter::kinds(set.iter().copied()));
+    }
+
+    /// Whether any plugin listens to events.
+    pub fn listening(&self) -> bool {
+        self.bus.subscriptions() > 0
+    }
+
+    pub fn publish(&mut self, event: Event) {
+        if self.bus.subscriptions() > 0 {
+            self.bus.publish(event);
+        }
+    }
+
+    /// The events to deliver now: the rights are checked here, the delivery is the caller's.
+    pub fn due_events(&mut self) -> Vec<(PluginId, wit::Event)> {
+        let mut out = std::mem::take(&mut self.direct);
+        let gate = self.gate.clone();
+        self.bus.drain(&mut |who, event| {
+            let (Subscriber::Plugin(id) | Subscriber::Lua(id)) = who else {
+                return;
+            };
+            let right = Right(format!("events.{}", event.kind().name()));
+            if gate.granted(id, right.as_str()) {
+                if let Some(e) = event_to_wit(event) {
+                    out.push((id.clone(), e));
+                }
+            }
+        });
+        out
+    }
+
+    /// An event for one plugin: only when it runs and the user allowed it events of this kind.
+    pub fn deliver(
+        &mut self,
+        plugin: &str,
+        kind: patina_events::EventKind,
+        event: wit::Event,
+    ) -> bool {
+        let id = PluginId(plugin.to_owned());
+        let runs = self.find(plugin).is_some_and(|p| p.running());
+        if !runs || !self.gate.granted(&id, &kind.right_name()) {
+            return false;
+        }
+        if self.direct.len() < 64 {
+            self.direct.push((id, event));
+        }
+        true
+    }
+
+    /// Timers that are due, as events of the kind `timer`.
+    pub fn due_timers(&self, now: std::time::Instant) -> Vec<(PluginId, wit::Event)> {
+        let mut out = Vec::new();
+        for p in self.list.iter().filter(|p| p.running()) {
+            let Some(api) = &p.api else { continue };
+            for (id, _) in api.timers_due(now) {
+                out.push((
+                    PluginId(p.id().to_owned()),
+                    wit::Event {
+                        kind: "timer".to_owned(),
+                        pane: None,
+                        data: id,
+                    },
+                ));
+            }
+        }
+        out
+    }
+
+    /// The limit of text a plugin may type: 10 sends a minute.
+    pub fn send_limit(&mut self, plugin: &str) -> &mut crate::ratelimit::RateLimit {
+        self.sends
+            .entry(plugin.to_owned())
+            .or_insert_with(|| crate::ratelimit::RateLimit::new(10, Duration::from_secs(60)))
+    }
+
+    pub fn runtime_handle(&self) -> Option<Runtime> {
+        self.runtime.clone()
+    }
+
+    /// The keyring of the plugins.
+    pub fn secrets(&self) -> Arc<dyn SecretStore> {
+        self.deps.secrets.clone()
+    }
+
+    pub fn gate(&self) -> &Arc<AppGate> {
+        &self.gate
+    }
+
+    /// Records the end of a call: a failure counts, a success resets the count. After
+    /// [`MAX_FAILURES`] failures in a row the plugin is stopped.
+    pub fn note_result(&mut self, plugin: &PluginId, result: &Result<Reply, CallError>) {
+        let Some(p) = self.find_mut(&plugin.0) else {
+            return;
+        };
+        match result {
+            Ok(_) => p.failures = 0,
+            // The plugin answered with an error of its own: that is its business.
+            Err(CallError::Plugin(_)) => {}
+            // Busy or late: not the plugin's fault.
+            Err(CallError::Busy | CallError::Queued | CallError::Timeout) => {}
+            Err(_) => p.failures += 1,
+        }
+        if p.failures >= MAX_FAILURES {
+            let reason = match result {
+                Err(e) => {
+                    format!("stopped after {MAX_FAILURES} failed calls in a row; the last: {e}")
+                }
+                Ok(_) => String::new(),
+            };
+            let id = plugin.0.clone();
+            self.fail(&id, reason);
+        }
+    }
+}
+
+/// A network that refuses everything (a state that never loads anything).
+struct NoNet;
+
+impl Fetcher for NoNet {
+    fn fetch(
+        &self,
+        _: &crate::plugin::net::Plan,
+        _: &[(&str, &str)],
+        _: Duration,
+    ) -> Result<crate::plugin::net::Fetched, crate::plugin::net::FetchError> {
+        Err(crate::plugin::net::FetchError::Refused)
+    }
+}
+
+impl Deps {
+    /// Tests never reach the keyring or the network.
+    #[cfg(test)]
+    pub fn production() -> Deps {
+        Deps::inert()
+    }
+
+    /// Dependencies of a state that never loads anything.
+    fn inert() -> Deps {
+        Deps {
+            engine: Arc::new(RightsApp),
+            secrets: Arc::new(NoSecrets),
+            net: Arc::new(NoNet),
+        }
+    }
+}
+
+/// No keyring.
+struct NoSecrets;
+
+impl SecretStore for NoSecrets {
+    fn get(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<crate::plugin::secret::Token>, crate::plugin::secret::SecretError> {
+        Err(crate::plugin::secret::SecretError::Unavailable)
+    }
+    fn state(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> Result<crate::plugin::secret::TokenState, crate::plugin::secret::SecretError> {
+        Err(crate::plugin::secret::SecretError::Unavailable)
+    }
+    fn set(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &crate::plugin::secret::Token,
+    ) -> Result<(), crate::plugin::secret::SecretError> {
+        Err(crate::plugin::secret::SecretError::Unavailable)
+    }
+    fn delete(&self, _: &str) -> Result<(), crate::plugin::secret::SecretError> {
+        Err(crate::plugin::secret::SecretError::Unavailable)
+    }
+}
+
+/// A load, ready to run on a thread.
+pub struct LoadJob {
+    runtime: Runtime,
+    id: PluginId,
+    package: Package,
+    allowed: Allowed,
+    api: Arc<api::PluginApi>,
+    gate: Arc<AppGate>,
+    l10n: Vec<(String, String)>,
+}
+
+impl LoadJob {
+    /// Loads the plugin and runs its `init`; the texts of the plugin on success.
+    pub fn run(self) -> Result<Vec<(String, String)>, String> {
+        let manifest = &self.package.manifest;
+        let api: Arc<dyn patina_plugin_host::api::HostApi> = self.api.clone();
+        let gate: Arc<dyn patina_plugin_host::RightGate> = self.gate.clone();
+        match &manifest.entry {
+            Entry::Component(file) => {
+                let bytes = self
+                    .package
+                    .files
+                    .get(file)
+                    .ok_or_else(|| format!("{file} is missing"))?
+                    .clone();
+                self.runtime
+                    .load_wasm(
+                        &self.id,
+                        WasmPlugin {
+                            bytes,
+                            allowed: self.allowed,
+                            api,
+                            gate,
+                            budget: budget(),
+                        },
+                        LOAD_WAIT,
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
+            Entry::Script(main) => {
+                let mut files = BTreeMap::new();
+                for name in std::iter::once(main).chain(manifest.modules.iter()) {
+                    let bytes = self
+                        .package
+                        .files
+                        .get(name)
+                        .ok_or_else(|| format!("{name} is missing"))?;
+                    files.insert(
+                        name.clone(),
+                        String::from_utf8(bytes.clone())
+                            .map_err(|_| format!("{name} is not text"))?,
+                    );
+                }
+                self.runtime
+                    .load_lua(
+                        &self.id,
+                        LuaPlugin {
+                            files,
+                            allowed: self.allowed,
+                            api,
+                            gate,
+                            budget: budget(),
+                        },
+                        LOAD_WAIT,
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        match self.runtime.call(&self.id, Call::Init, CALL_WAIT) {
+            Ok(_) => Ok(self.l10n),
+            Err(e) => {
+                self.runtime.unload(&self.id);
+                Err(format!("init failed: {e}"))
+            }
+        }
+    }
+}
+
+/// The WIT event of a bus event; `None` for what a plugin never gets (terminal text is not in
+/// any event).
+pub fn event_to_wit(event: &Event) -> Option<wit::Event> {
+    use serde_json::json;
+    let kind = event.kind().name().to_owned();
+    let pane = event.pane().map(|p| p.0);
+    let data = match event {
+        Event::PaneOpened { kind, .. } => json!({ "kind": kind.as_str() }),
+        Event::PaneClosed { .. } | Event::TitleChanged { .. } => json!({}),
+        Event::FocusChanged { .. } => json!({}),
+        Event::HostConnected { host, .. } | Event::HostDisconnected { host, .. } => {
+            json!({ "host": host.as_str() })
+        }
+        Event::BlockFinished {
+            block,
+            exit,
+            millis,
+            ..
+        } => json!({ "block": block, "exit": exit, "millis": millis }),
+        Event::CwdChanged { cwd, .. } => json!({ "cwd": cwd }),
+        Event::PromptMark { mark, .. } => json!({
+            "mark": match mark {
+                patina_events::PromptMark::PromptStart => "prompt-start",
+                patina_events::PromptMark::InputStart => "input-start",
+                patina_events::PromptMark::OutputStart => "output-start",
+            }
+        }),
+        Event::Output { bytes, .. } => json!({ "bytes": bytes }),
+        Event::SettingChanged { key } => json!({ "key": key }),
+        Event::ModuleToggled { module, on } => json!({ "module": module.as_str(), "on": on }),
+        Event::Custom { name, data } => {
+            // The data of a custom event is the publisher's text; it goes along as a string.
+            json!({ "name": name, "data": data })
+        }
+    };
+    Some(wit::Event {
+        kind,
+        pane,
+        data: data.to_string(),
+    })
+}
+
+/// `PATINA_NO_PLUGINS=1` asks for the safe mode.
+pub(crate) fn env_safe_mode(value: Option<&str>) -> bool {
+    value.is_some_and(|value| value.trim() == "1")
+}
+
+/// What a pane looked like at the last look.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeenPane {
+    pub title: String,
+    pub cwd: Option<String>,
+    /// The host of a pane that runs, if it has one.
+    pub host: Option<String>,
+}
+
+/// The panes of all windows at the last look, and the focused one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    pub panes: BTreeMap<u64, SeenPane>,
+    pub focus: Option<u64>,
+}

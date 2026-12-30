@@ -102,10 +102,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Regel-Befehle ohne Rückfrage ausführen",
     ),
     (
-        "The system policy allows only some plugins (Settings → Policy).",
-        "Die Systemrichtlinie erlaubt nur bestimmte Plugins (Einstellungen → Richtlinie).",
-    ),
-    (
         "Not allowed by the system policy",
         "Von der Systemrichtlinie nicht erlaubt",
     ),

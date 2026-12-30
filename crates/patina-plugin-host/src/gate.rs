@@ -7,7 +7,7 @@
 //! and only then makes a [`Permit`] and calls the API. `Permit` cannot be made outside this
 //! crate, so a `HostApi` method cannot be called without a decision of the gate.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -191,7 +191,7 @@ pub struct Gated {
     /// Whether `docks.register` is open (only during `init`).
     registering: AtomicBool,
     /// The timers started and not cancelled (ids), for the limit.
-    timers: Mutex<BTreeSet<String>>,
+    timers: Mutex<BTreeMap<String, bool>>,
 }
 
 impl Gated {
@@ -201,7 +201,7 @@ impl Gated {
             api,
             gate,
             registering: AtomicBool::new(false),
-            timers: Mutex::new(BTreeSet::new()),
+            timers: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -394,7 +394,7 @@ impl Gated {
         }
         let p = self.permit("timer", None)?;
         let mut timers = self.timers.lock().unwrap_or_else(|e| e.into_inner());
-        if !timers.contains(id) && timers.len() >= MAX_TIMERS {
+        if !timers.contains_key(id) && timers.len() >= MAX_TIMERS {
             return Err(err(
                 ErrorCode::TooLarge,
                 format!("more than {MAX_TIMERS} timers"),
@@ -402,7 +402,7 @@ impl Gated {
         }
         self.api.timer_start(&p, id, interval_ms, repeat)?;
         // A one-shot timer is counted until it fires or is cancelled: the app calls `timer_fired`.
-        timers.insert(id.to_owned());
+        timers.insert(id.to_owned(), repeat);
         Ok(())
     }
 
@@ -419,10 +419,10 @@ impl Gated {
 
     /// The app tells that a one-shot timer has fired (it is no longer counted).
     pub fn timer_fired(&self, id: &str) {
-        self.timers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(id);
+        let mut timers = self.timers.lock().unwrap_or_else(|e| e.into_inner());
+        if timers.get(id) == Some(&false) {
+            timers.remove(id);
+        }
     }
 
     pub fn register(&self, c: Contributions) -> Result<(), Error> {

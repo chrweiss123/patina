@@ -764,7 +764,7 @@ impl App {
             return Task::none();
         }
         self.w.sidebar.focused = false;
-        self.snippet_send(text, false, None)
+        self.snippet_send(text, false)
     }
 
     /// The panel's keys while the sidebar has the keyboard. `None`: not one of them.

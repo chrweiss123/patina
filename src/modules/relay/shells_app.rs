@@ -377,7 +377,7 @@ mod tests {
             let id = app.w.picker.as_ref().unwrap().load_id;
             let _ = app.update(Message::Picker(picker::Msg::Loaded(
                 id,
-                Ok((Vec::new(), Vec::new(), Default::default())),
+                Ok((Vec::new(), Vec::new())),
             )));
         };
         // Forbidden by the policy: no row.

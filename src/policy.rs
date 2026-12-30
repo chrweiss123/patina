@@ -35,13 +35,14 @@ use std::sync::Arc;
 
 use patina_rights::{
     Catalog, Decision, Engine, Level, Policy as RightsPolicy, Reason, Request, Right as NewRight,
-    RightPattern, Subject, V2_PLUGIN_RIGHTS,
+    RightPattern, Subject,
 };
 
 use crate::config::{parse_line, scan_array, HistoryMode, Line, Value};
 use crate::i18n::{fill, tr};
-use crate::plugin::repo;
-use crate::plugin::{valid_name, Right};
+use crate::plugin::repo::{one_line, MAX_REPO_NAME};
+use crate::plugin::sources::{key_ok, RepoOrigin, RepoUrl};
+use crate::plugin::valid_name;
 use crate::remote::paths::relays::{Relay, RelayFingerprint};
 
 /// Where the system policy is. Fixed: nothing changes it.
@@ -71,7 +72,7 @@ const FILE: &str = "policy.toml";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AllowedPlugin {
     pub name: Option<String>,
-    /// The signing key line (the second line of the plugin's `minisign.pub`).
+    /// The fingerprint of the signing key (`patina --plugin-tool fingerprint`).
     pub key: Option<String>,
 }
 
@@ -106,9 +107,9 @@ impl AllowedPlugin {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PolicyRepo {
     pub name: String,
-    /// Normalized as `repo::RepoUrl` writes it (with the trailing `/`).
+    /// Normalized as `RepoUrl` writes it (with the trailing `/`).
     pub url: String,
-    /// The pinned key line.
+    /// The pinned fingerprint of the repository key.
     pub key: String,
 }
 
@@ -204,11 +205,13 @@ pub enum Locked {
     PluginRules,
     /// Plugins: plugin repositories at all (and fetching them).
     Repos,
-    /// Plugins: the switch of the official repository.
-    OfficialRepo,
     /// Plugins: adding repositories of one's own.
     UserRepos,
     /// Plugins: marking repositories and signing keys trusted.
+    #[allow(
+        dead_code,
+        reason = "trusted sources (install without the review) are not wired into the app"
+    )]
     TrustedSources,
     /// Tunnels: the whole settings page (no tunnel may start).
     Tunnels,
@@ -385,7 +388,7 @@ impl Policy {
             .map(|(_, list)| list.clone())
     }
 
-    // ---- plugins (API 3 to 5; P-wire replaces these with the engine) ----
+    // ---- plugins ----
 
     /// Plugins may run at all.
     pub fn plugins_allowed(&self) -> bool {
@@ -416,25 +419,13 @@ impl Policy {
         }
     }
 
-    /// Whether a plugin may use `right` (if the user granted it): every right of the engine
-    /// that it maps to (`V2_PLUGIN_RIGHTS`) is open.
-    pub fn right_allowed(&self, right: Right) -> bool {
-        self.plugins_allowed()
-            && V2_PLUGIN_RIGHTS
-                .iter()
-                .find(|(id, _)| *id == right.id())
-                .is_some_and(|(_, new)| new.iter().all(|id| self.may_ever(id)))
-    }
-
+    #[allow(
+        dead_code,
+        reason = "trusted sources (install without the review) are not wired into the app"
+    )]
     /// Whether a plugin request may go to `host` (lower case) on `port`.
     pub fn network_target_allowed(&self, host: &str, port: u16) -> bool {
         self.allows("net.fetch", Some(&format!("{host}:{port}")))
-    }
-
-    /// Whether the user may approve the server `host` for a plugin: the network right is not
-    /// denied and the server is allowed.
-    pub fn host_allowed(&self, host: &crate::plugin::net::HostEntry) -> bool {
-        self.right_allowed(Right::Network) && self.network_target_allowed(&host.name, host.port)
     }
 
     /// The most a plugin's key-value store may hold, in bytes (0: plugins have no store).
@@ -467,27 +458,12 @@ impl Policy {
         self.plugins_allowed() && self.may_ever("plugin.repo.use")
     }
 
-    /// The official repository may be used.
-    pub fn official_repo_allowed(&self) -> bool {
-        self.repos_allowed() && self.allows("plugin.repo.use", Some("official"))
-    }
-
-    /// The official repository is listed: not named by a rule that keeps it out. (While the
-    /// repositories are switched off it is listed and marked blocked; with the strictest
-    /// policy, which lists no plugin at all, nothing is listed.)
-    pub fn official_listed(&self) -> bool {
-        let no_plugins = self.listed.as_ref().is_some_and(Vec::is_empty);
-        !no_plugins
-            && (self.allows("plugin.repo.use", Some("official"))
-                || !self.may_ever("plugin.repo.use"))
-    }
-
     /// The user may add repositories of their own.
     pub fn user_repos_allowed(&self) -> bool {
         self.repos_allowed() && self.may_ever("plugin.repo.add")
     }
 
-    /// Whether a user repository may have the key line `key`.
+    /// Whether a user repository may have the key (fingerprint) `key`.
     pub fn user_repo_key_allowed(&self, key: &str) -> bool {
         self.allows("plugin.repo.add", Some(key))
     }
@@ -499,18 +475,26 @@ impl Policy {
     }
 
     /// Whether the repository at `url` (normalized) may be trusted.
+    #[allow(
+        dead_code,
+        reason = "trusted sources (install without the review) are not wired into the app"
+    )]
     pub fn repo_trust_allowed(&self, url: &str) -> bool {
         self.plugins_allowed() && self.allows("plugin.trust.repo", Some(url))
     }
 
     /// Whether the signing key line `key` may be trusted.
+    #[allow(
+        dead_code,
+        reason = "trusted sources (install without the review) are not wired into the app"
+    )]
     pub fn key_trust_allowed(&self, key: &str) -> bool {
         self.plugins_allowed() && self.allows("plugin.trust.key", Some(key))
     }
 
     /// Whether the repository at `url` (normalized) with the pinned key line `key` may be used,
     /// with the reason for the user. Checked again before every request.
-    pub fn check_repo(&self, origin: repo::RepoOrigin, url: &str, key: &str) -> Result<(), String> {
+    pub fn check_repo(&self, origin: RepoOrigin, url: &str, key: &str) -> Result<(), String> {
         if !self.plugins_allowed() {
             return Err(tr("The system policy does not allow plugins.").to_owned());
         }
@@ -518,10 +502,7 @@ impl Policy {
             return Err(tr("The system policy does not allow plugin repositories.").to_owned());
         }
         match origin {
-            repo::RepoOrigin::Official if !self.allows("plugin.repo.use", Some("official")) => {
-                Err(tr("The system policy switched off the official repository.").to_owned())
-            }
-            repo::RepoOrigin::Policy
+            RepoOrigin::Policy
                 if !self
                     .repos
                     .iter()
@@ -529,10 +510,10 @@ impl Policy {
             {
                 Err(tr("The system policy no longer lists this repository.").to_owned())
             }
-            repo::RepoOrigin::User if !self.may_ever("plugin.repo.add") => {
+            RepoOrigin::User if !self.may_ever("plugin.repo.add") => {
                 Err(tr("The system policy does not allow repositories of your own.").to_owned())
             }
-            repo::RepoOrigin::User if !self.user_repo_key_allowed(key) => {
+            RepoOrigin::User if !self.user_repo_key_allowed(key) => {
                 Err(tr("The system policy does not allow repositories with this key.").to_owned())
             }
             _ => Ok(()),
@@ -549,7 +530,6 @@ impl Policy {
                 !self.may_ever("rules.plugin") || !self.may_ever("rules.suggest")
             }
             Locked::Repos => !self.repos_allowed(),
-            Locked::OfficialRepo => !self.official_repo_allowed(),
             Locked::UserRepos => !self.user_repos_allowed(),
             Locked::TrustedSources => !self.trust_allowed(),
             Locked::Tunnels => !crate::tunnels::Kind::ALL
@@ -698,25 +678,6 @@ impl Policy {
     pub fn denying(patterns: &[&str]) -> Policy {
         let list: Vec<String> = patterns.iter().map(|p| format!("\"{p}\"")).collect();
         Policy::rules(&format!("deny = [{}]", list.join(", ")))
-    }
-
-    /// Tests: the engine's rights that these rights of API 3 to 5 map to, denied.
-    pub fn denying_plugin_rights(rights: &[Right]) -> Policy {
-        let ids: Vec<&str> = V2_PLUGIN_RIGHTS
-            .iter()
-            .filter(|(old, _)| rights.iter().any(|right| right.id() == *old))
-            .flat_map(|(_, new)| new.iter().copied())
-            .collect();
-        Policy::denying(&ids)
-    }
-
-    /// Tests: plugins may reach only these `host:port` servers.
-    pub fn net_only(servers: &[&str]) -> Policy {
-        let list: Vec<String> = servers
-            .iter()
-            .map(|s| format!("\"net.fetch={s}\""))
-            .collect();
-        Policy::rules(&format!("only = [{}]", list.join(", ")))
     }
 }
 
@@ -1233,7 +1194,7 @@ impl Reader {
             ("name", Value::Str(name)) if valid_name(&name) => draft.name = Some(name),
             ("key", Value::Str(text)) => {
                 let text = text.trim();
-                if minisign_verify::PublicKey::from_base64(text).is_ok() {
+                if key_ok(text) {
                     draft.key = Some(text.to_owned());
                 } else {
                     draft.bad = true;
@@ -1252,14 +1213,14 @@ impl Reader {
             return;
         }
         match (key, value) {
-            ("name", Value::Str(name)) if repo::one_line(&name, repo::MAX_REPO_NAME) => {
+            ("name", Value::Str(name)) if one_line(&name, MAX_REPO_NAME) => {
                 draft.name = Some(name);
             }
-            ("url", Value::Str(text)) => match repo::RepoUrl::parse(text.trim()) {
+            ("url", Value::Str(text)) => match RepoUrl::parse(text.trim()) {
                 Ok(url) => draft.url = Some(url.as_str().to_owned()),
                 Err(_) => draft.bad = true,
             },
-            ("key", Value::Str(text)) if repo::key_ok(text.trim()) => {
+            ("key", Value::Str(text)) if key_ok(text.trim()) => {
                 draft.key = Some(text.trim().to_owned());
             }
             _ => draft.bad = true,

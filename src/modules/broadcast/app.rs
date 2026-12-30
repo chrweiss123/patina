@@ -2163,52 +2163,6 @@ mod tests {
     }
 
     #[test]
-    fn a_plugin_text_asks_naming_every_target_in_every_window() {
-        struct Quiet;
-        impl crate::plugin::Caller for Quiet {
-            fn call(
-                &self,
-                _: &str,
-                _: Vec<u8>,
-                _: std::time::Duration,
-            ) -> Result<Vec<u8>, crate::plugin::CallError> {
-                Ok(br#"{"actions":[]}"#.to_vec())
-            }
-        }
-        let (mut app, _, second, [a, b, _], _) = ring_over_two_windows();
-        app.plugins = crate::plugin_app::Plugins::with(
-            vec![crate::plugin::fixtures::installed(
-                "demo",
-                &["palette", "pane.send"],
-                &["go"],
-            )],
-            std::sync::Arc::new(Quiet),
-        );
-        let live = app.any_pane_mut(b).unwrap();
-        live.live = true;
-        live.host = Some("dns-live-02".into());
-        let answer = serde_json::json!({
-            "actions": [{"send": {"to": "active", "text": "systemctl restart nginx"}}]
-        })
-        .to_string();
-        let _ = app.update(Message::Plugin(crate::plugin_app::Msg::Reply {
-            plugin: "demo".to_owned(),
-            load: app.plugins.generation,
-            kind: crate::plugin_app::Kind::Command,
-            pane: Some(a),
-            result: Ok(answer.into_bytes()),
-        }));
-        let pending = app.w.pending_run.clone().expect("asks first");
-        assert_eq!(pending.targets, [a, b]);
-        assert_eq!(
-            pending.warning.hosts,
-            [format!("#{a}"), "dns-live-02".into()]
-        );
-        assert!(app.win(second).unwrap().pending_run.is_none());
-        assert_eq!(line_buffers(&app, &[a, b]), ["", ""], "nothing typed yet");
-    }
-
-    #[test]
     fn patterns_see_the_whole_name_of_a_pane() {
         let mut app = app();
         let id = app.focused().id;

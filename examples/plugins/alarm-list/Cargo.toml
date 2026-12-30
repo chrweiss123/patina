@@ -1,15 +1,14 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
 [package]
 name = "alarm-list"
-version.workspace = true
-edition.workspace = true
+description = "Plugin API 7 example: an alarm list as a sidebar view and as a pane with a terminal, with invented data"
+version = "1.0.0"
+edition = "2021"
 license = "MIT OR Apache-2.0"
-publish.workspace = true
+publish = false
 
-# cdylib: the WebAssembly module; rlib: so the handler can be tested natively (cargo test).
 [lib]
-crate-type = ["cdylib", "rlib"]
+crate-type = ["cdylib"]
 
 [dependencies]
-patina-plugin-sdk.workspace = true
-serde.workspace = true
-serde_json.workspace = true
+patina-plugin-sdk = { path = "../sdk" }

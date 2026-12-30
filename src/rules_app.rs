@@ -16,7 +16,6 @@ use crate::blocks::{self, BlockId, FinishedBlock};
 use crate::cleantext::{one_line_max, same_name};
 use crate::i18n::{fill, tr};
 use crate::modules::broadcast::ring::Origin;
-use crate::plugin::api;
 use crate::rules::ask::Ask;
 use crate::rules::engine::{
     Action, BuildOptions, Engine, Event, Facts, Rule, Suggestion, Trigger, EVENT_BUDGET,
@@ -44,10 +43,6 @@ pub(crate) struct RulesState {
     pub(crate) runtime: Runtime,
     /// The rule log on disk (`rules.log`), shown on the Rules page.
     pub(crate) log_file: crate::rulelog::RuleLog,
-    /// The rule suggestions of plugins the user accepted or dismissed.
-    pub(crate) suggestions: crate::rules_suggest::Store,
-    /// Suggestions (`<plugin>/<id>`) a notice told about in this run.
-    pub(crate) noticed: std::collections::HashSet<String>,
     queue: Vec<Queued>,
     /// Commands that ran without asking (pane, command), for the tests.
     #[cfg(test)]
@@ -70,6 +65,10 @@ pub(crate) enum Queued {
         event: ConnEvent,
         facts: Option<Facts>,
     },
+    #[allow(
+        dead_code,
+        reason = "nothing feeds the channel trigger since the 2.x plugin channels are gone"
+    )]
     Channel {
         channel: String,
         data: String,
@@ -110,7 +109,6 @@ impl RulesState {
         Self {
             engine: Engine::build(set, build_options()),
             log_file: crate::rulelog::RuleLog::open(crate::logging::state_dir().as_deref()),
-            suggestions: crate::rules_suggest::Store::open(crate::logging::state_dir().as_deref()),
             ..Self::default()
         }
     }
@@ -806,30 +804,35 @@ impl App {
         let (channel, data) = match &firing.channel {
             Some((channel, data)) => (
                 Some(channel.clone()),
-                serde_json::from_str(data).ok().map(Arc::new),
+                serde_json::from_str::<serde_json::Value>(data)
+                    .ok()
+                    .map(Arc::new),
             ),
             None => (None, None),
         };
-        let event = api::RuleEvent {
-            rule: rule.name.clone(),
-            trigger: trigger.id(),
-            event: firing.connection.map(ConnEvent::id),
-            host: firing.host.clone(),
-            live,
-            exit: firing.exit,
-            command: firing
+        let mut data = serde_json::json!({
+            "rule": rule.name,
+            "trigger": trigger.id(),
+            "event": firing.connection.map(ConnEvent::id),
+            "host": firing.host,
+            "live": live,
+            "exit": firing.exit,
+            "channel": channel,
+            "data": data.as_deref(),
+        });
+        // What the screen showed only goes to a plugin that may read screens.
+        if self.plugin_may(name, "pane.read") {
+            data["command"] = serde_json::json!(firing
                 .command
                 .as_deref()
-                .map(|command| one_line_max(command, MAX_EVENT_COMMAND_CHARS)),
-            values: values
+                .map(|command| one_line_max(command, MAX_EVENT_COMMAND_CHARS)));
+            data["values"] = serde_json::json!(values
                 .0
                 .into_iter()
                 .map(|(name, value)| (name, template::clean_value(&value).0))
-                .collect(),
-            channel,
-            data,
-        };
-        match self.plugin_rule_event(name, event, firing.pane) {
+                .collect::<std::collections::BTreeMap<_, _>>());
+        }
+        match self.plugin_rule_event(name, &data.to_string()) {
             Ok(task) => (Outcome::Sent, task),
             Err(outcome) => (outcome, Task::none()),
         }
@@ -1945,74 +1948,6 @@ mod tests {
         ended(&mut app, web);
         let names: Vec<String> = outcomes(&app).into_iter().map(|(name, _)| name).collect();
         assert_eq!(names, ["opened", "failed", "opened", "closed"]);
-    }
-
-    /// Answers every call with no actions.
-    struct Quiet;
-
-    impl crate::plugin::Caller for Quiet {
-        fn call(
-            &self,
-            _: &str,
-            _: Vec<u8>,
-            _: Duration,
-        ) -> Result<Vec<u8>, crate::plugin::CallError> {
-            Ok(br#"{"actions":[]}"#.to_vec())
-        }
-    }
-
-    #[test]
-    fn a_channel_rule_calls_the_plugin_only_with_the_channel_it_may_read() {
-        use crate::plugin::fixtures::installed_from;
-        const FEED: &str = "api = 2\nname = \"feed\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"Alarms.\"\nrights = [\"channel.publish\", \"status\"]\n\n[[channel]]\nname = \"alarms\"\ndescription = \"Open alarms\"\n";
-        const READER: &str = "api = 2\nname = \"reader\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"Rules.\"\nrights = [\"rule.events\", \"channel.read\"]\nreads = [\"feed.alarms\"]\n";
-        const BLIND: &str = "api = 2\nname = \"blind\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"Rules.\"\nrights = [\"rule.events\"]\n";
-        let mut app = app();
-        app.plugins = crate::plugin_app::Plugins::with(
-            vec![
-                installed_from(FEED),
-                installed_from(READER),
-                installed_from(BLIND),
-            ],
-            Arc::new(Quiet),
-        );
-        let channel = |name: &str, action: &str, plugin: &str| {
-            spec(name, |s| {
-                s.trigger = "channel".into();
-                s.channel = "feed.alarms".into();
-                s.pattern = "crit".into();
-                s.action = action.into();
-                s.plugin = plugin.into();
-            })
-        };
-        let mut quiet = channel("quiet", "notice", "");
-        quiet.pattern = "nothing like it".into();
-        set_rules(
-            &mut app,
-            vec![
-                channel("reader", "plugin", "reader"),
-                channel("blind", "plugin", "blind"),
-                quiet,
-                channel("note", "notice", ""),
-            ],
-        );
-        let answer = serde_json::json!({"actions": [{"publish": {"channel": "alarms", "data": {"level": "crit"}}}]});
-        let _ = app.update(Message::Plugin(crate::plugin_app::Msg::Reply {
-            plugin: "feed".to_owned(),
-            load: app.plugins.generation,
-            kind: crate::plugin_app::Kind::Status,
-            pane: None,
-            result: Ok(answer.to_string().into_bytes()),
-        }));
-        assert_eq!(
-            outcomes(&app),
-            [
-                ("reader".to_owned(), Outcome::Sent),
-                ("blind".to_owned(), Outcome::Refused),
-                ("note".to_owned(), Outcome::Shown)
-            ]
-        );
-        assert_eq!(toast(&app), "Rule “note”: Look");
     }
 
     #[test]

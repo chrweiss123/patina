@@ -7,7 +7,6 @@ use patina_ids::PluginId;
 use std::time::Duration;
 
 use super::*;
-use crate::plugin::Right as PluginRight;
 use crate::policy::Policy;
 use crate::remote::devices::policy::DeviceRules;
 use crate::remote::paths::policy::RemoteRules;
@@ -39,6 +38,8 @@ fn ask(subject: Subject, right: &str, resource: Option<&str>) -> Request {
     }
 }
 
+use crate::plugin::fixtures::{KEY_A, KEY_B};
+
 // ---- the table: one test per group of rows of `patina-rights`'s mapping ----
 
 #[test]
@@ -51,10 +52,9 @@ fn row_plugins_enabled_and_deny_rights_and_allowed_servers() {
     assert!(!policy::current().plugin_allowed("x", None));
     // `deny_rights = ["screen.read", "network"]`
     rights("deny = [\"pane.read\", \"net.fetch\"]");
-    let policy = policy::current();
-    assert!(!policy.right_allowed(PluginRight::ScreenRead));
-    assert!(!policy.right_allowed(PluginRight::Network));
-    assert!(policy.right_allowed(PluginRight::Palette));
+    assert!(!allowed("pane.read", None));
+    assert!(!allowed("net.fetch", None));
+    assert!(allowed("dock.command", None));
     // `allowed_servers`
     rights("only = [\"net.fetch=api.example.com:443\", \"net.fetch=*.corp.example:8443\"]");
     let policy = policy::current();
@@ -71,13 +71,15 @@ fn row_plugins_enabled_and_deny_rights_and_allowed_servers() {
 fn row_trusted_sources_and_repos_and_keys() {
     rights("deny = [\"plugin.trust.*\"]");
     assert!(!policy::current().trust_allowed());
-    rights("only = [\"plugin.trust.repo=https://plugins.example.com/patina/\", \"plugin.trust.key=RWQkey\"]");
+    rights(&format!(
+        "only = [\"plugin.trust.repo=https://plugins.example.com/patina/\", \"plugin.trust.key={KEY_A}\"]"
+    ));
     let policy = policy::current();
     assert!(policy.trust_allowed());
     assert!(policy.repo_trust_allowed("https://plugins.example.com/patina/"));
     assert!(!policy.repo_trust_allowed("https://other.example/"));
-    assert!(policy.key_trust_allowed("RWQkey"));
-    assert!(!policy.key_trust_allowed("RWQother"));
+    assert!(policy.key_trust_allowed(KEY_A));
+    assert!(!policy.key_trust_allowed(KEY_B));
 }
 
 #[test]
@@ -176,17 +178,15 @@ fn row_input_history_recording_sessions_ssh_tmux_clipboard() {
 fn row_plugin_repositories() {
     rights("deny = [\"plugin.repo.*\"]");
     assert!(!policy::current().repos_allowed());
-    rights("never = [\"plugin.repo.use=official\"]");
-    let policy = policy::current();
-    assert!(policy.repos_allowed());
-    assert!(!policy.official_repo_allowed());
+    rights("never = [\"plugin.repo.use=https://plugins.example.com/patina/\"]");
+    assert!(policy::current().repos_allowed());
     rights("deny = [\"plugin.repo.add\"]");
     assert!(!policy::current().user_repos_allowed());
     assert!(policy::current().repos_allowed());
-    rights("only = [\"plugin.repo.add=RWQteam\"]");
+    rights(&format!("only = [\"plugin.repo.add={KEY_A}\"]"));
     let policy = policy::current();
-    assert!(policy.user_repo_key_allowed("RWQteam"));
-    assert!(!policy.user_repo_key_allowed("RWQother"));
+    assert!(policy.user_repo_key_allowed(KEY_A));
+    assert!(!policy.user_repo_key_allowed(KEY_B));
 }
 
 #[test]

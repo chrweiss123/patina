@@ -41,8 +41,7 @@ rename or delete one (see [Drag and drop](drag-and-drop.md) and the
 | `relays.toml` | config | registered relays, the relays of each paired device, the direct path; no keys (those are in the keyring) | `version = 1` | yes | no | 2.0.0 |
 | `devices.toml` | config | paired devices of the remote access and this device's public keys (the private keys and pair secrets are in the keyring) | `version = 1` | no | no | 2.0.0 |
 | `broadcast-selections.json` | config | saved broadcast selections | `"version": 1` | yes | yes | 0.9.0 |
-| `plugin-repos.toml` | config | registered plugin repositories | `version = 1` | yes | no | 0.12.0 |
-| `plugin-settings/<plugin>.toml` | config | the settings of one plugin | `format_version = 1` | yes | no | 0.12.0 |
+| `plugin-repos.toml` | config | registered plugin repositories (key fingerprints) | `version = 1` | yes | no | 0.12.0 |
 | `ai.toml` | config | the providers of the [AI assistant](ai-assistant.md), without keys | none | internal | no | 2.0.0 |
 | `wiki.toml` | config | the BookStack wiki [documentation](ai-docs.md) is uploaded to, without the token | none | internal | no | 2.0.0 |
 | `confluence.toml` | config | the Confluence site [documentation](ai-docs.md#confluence) is uploaded to, without the token | none | internal | no | 2.0.0 |
@@ -56,14 +55,10 @@ rename or delete one (see [Drag and drop](drag-and-drop.md) and the
 | `host-history.json` | state | recently used hosts | `"version": 1` | internal | no | 0.5.0 |
 | `broadcast-history.json` | state | recently broadcast commands | `"version": 1` | internal | no | 0.9.0 |
 | `input-history.json` | state | the history of the input editor | `"version": 1` | internal | no | 0.13.0 |
-| `sidebar-widths.json` | state | the widths you dragged plugin sidebars to, per plugin and sidebar | `"version": 1` | internal | no | 2.3.1 |
 | `recovery.json` | state | windows, tabs, folders and hosts to offer after a crash when restoring the session is off (no output) | `"version": 2` | internal | no | 1.0.0 |
 | `running` | state | the run marker of the Patina that owns the session (removed on a clean exit) | first line `patina-running 1` | internal | no | 1.0.0 |
-| `last-seen-version`, `crash-acknowledged`, `rule-suggestions` | state | one value per line | by name | internal | no | 0.6.0, 0.6.0, 0.11.0 |
-| `plugins/<plugin>/grants.toml` | data | the rights you granted a plugin | `version = 1` | internal | yes | 0.8.0 |
-| `plugins/<plugin>/origin.toml` | data | where a plugin was installed from | `version = 1` | internal | no | 0.12.0 |
-| `plugin-keys.toml` | data | the public keys of plugin authors you trusted | `version = 1` | internal | no | 0.8.0 |
-| `repos/<id>/state.toml` (+ `index.json`) | data | the cache of a plugin repository | `version = 1` | internal | no | 0.12.0 |
+| `last-seen-version`, `crash-acknowledged` | state | one value per line | by name | internal | no | 0.6.0 |
+| `plugin-keys.toml` | data | the key fingerprints of plugin authors you trusted | `version = 1` | internal | no | 0.8.0 |
 | `plugin-data/<plugin>/store.json` | data | what a plugin stores between runs | `"version": 1` | internal | no | 2.0.0 |
 | `secrets/vault` | data | the [secrets vault](#secrets-vault), encrypted as a whole (names too) | first line `PATINA-SECRETS-VAULT 1` | yes | no | 2.4.0 |
 | `library/<id>/library.json` (+ `repo.git/`) | data | a [team library](team-library.md): name, URL, branch, what was last synced, the bare clone | `"version": 1` | internal | no | 2.0.0 |
@@ -79,7 +74,7 @@ rename or delete one (see [Drag and drop](drag-and-drop.md) and the
 the others; deleting it costs only a new download (the pins in the keyring still refuse a
 rolled back or forked log).
 
-Plugin archives (`.patina-plugin`), plugin manifests and the repository `index.json` belong to
+Plugin archives (`.patina-plugin`), plugin manifests (`plugin.toml`) and the repository `index.json` belong to
 the [plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/), which describes
 their formats and API levels. Shell integration scripts, scrollback temp files and update
 downloads are written anew each time and are no data formats.
@@ -147,8 +142,7 @@ the config file since 2.0, the team log, the objects and backups of version 1 si
 ## Format versions
 
 - TOML files have a line `version = 1` right after Patina's comment lines at the top, before
-  the first table. Plugin settings use `format_version = 1`, because a plugin may have a
-  setting called `version`. Export files have `format = N` in their `patina-export.toml`.
+  the first table. Export files have `format = N` in their `patina-export.toml`.
 - JSON files have `"version": 1`.
 - One-line state files are versioned by their name: a change that older versions cannot read
   gets a new file name.
@@ -183,10 +177,7 @@ Patina keeps a copy before a rewrite drops anything:
   same format gets `-2` to `-9` (`hosts.toml.format-0-2.bak`); when all nine names are taken the
   save is refused ("the backups of the older file format are all taken") until you delete old
   backups. Delete them yourself once you no longer need them. Plugin files get the same backup
-  without a notice (only a line in the log); the repository cache gets none (it is fetched
-  again). The backups inside a plugin's folder (of `grants.toml` and `origin.toml`) go with the
-  plugin when it is updated or removed. Removing a plugin with its settings deletes
-  `plugin-settings/<plugin>.toml` but keeps its backups.
+  without a notice (only a line in the log).
 - `session.json.bak` in the state folder – written when a restored session could not start
   every pane (the pane limit, a shell that fails), before Patina saves the session again. It
   is a new file; an existing `session.json.bak` with other content is never replaced, and then
@@ -209,7 +200,7 @@ exported.
 | 0.7.0 | `layouts.toml` |
 | 0.8.0 | plugins: `grants.toml`, `plugin-keys.toml`, `session.json.lock`; plain output logs with local times; the VPN interface list of the performance meter gets `vpn*` (an unchanged 0.8.0 default list is read as today's default) |
 | 0.9.0 | `broadcast-selections.json`, `broadcast-history.json`, export format 1 |
-| 0.11.0 | `rules.toml`, `rule-suggestions`, `/etc/patina/policy.toml`, export format 2 |
+| 0.11.0 | `rules.toml`, `/etc/patina/policy.toml`, export format 2 |
 | 0.12.0 | `tunnels.toml`, `plugin-repos.toml`, `plugin-settings/<plugin>.toml`, `origin.toml`, `repos/<id>/state.toml`, export format 3 |
 | 0.13.0 | `input-history.json`; evidence logs (`# Patina evidence log 1`) replace the plain output logs, which are still read, never rewritten |
 | 1.0.0 | format version lines in every TOML file Patina writes; `.format-<N>.bak` backups; `running` and `recovery.json` for the restore offer after a crash |
@@ -235,14 +226,14 @@ categories), `inventory.json`, `snippets.toml`, `layouts.toml`, `rules.toml`, `t
 `themes/<name>.toml`, `/etc/patina/policy.toml`, export files (formats 1 to 5), evidence logs
 (format 1 and the older plain logs), the keyring entries (except the relay team item of 2.3,
 which is internal), and the plugin formats of the plugin
-documentation. The command line options (`--toggle`, `--check-config`, `--plugin-tool`,
-`--check-plugin` and the others in [Installation](install.md)) are stable too.
+documentation. The command line options (`--toggle`, `--check-config`, `--plugin-tool`
+and the others in [Installation](install.md)) are stable too.
 
 Internal files may change in any release: the session, the run marker `running`, the crash
 recovery snapshot `recovery.json`, the histories, `last-seen-version`,
-`crash-acknowledged`, `rule-suggestions`, `grants.toml`, `origin.toml`, `plugin-keys.toml`, the
-repository cache, the caches of relay teams and the relay team item, logs, crash reports, shell integration scripts, temporary files and the
-socket protocol. A change that would lose something you see (session, histories, granted rights,
+`crash-acknowledged`, `plugin-keys.toml`, the
+caches of relay teams and the relay team item, logs, crash reports, shell integration scripts, temporary files and the
+socket protocol. A change that would lose something you see (session, histories,
 trusted plugin keys) still comes with a migration.
 
 ## How a format changes

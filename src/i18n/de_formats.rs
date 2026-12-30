@@ -34,10 +34,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Config folder: {path}", "Konfigurationsordner: {path}"),
     ("No problems found.", "Keine Fehler gefunden."),
     (
-        "Plugin “{plugin}”: the setting “{key}” is not valid and uses its default.",
-        "Plugin „{plugin}“: Die Einstellung „{key}“ ist ungültig und hat ihren Standardwert.",
-    ),
-    (
         "serial.toml: some lines could not be read and would be lost on the next save.",
         "serial.toml: Einige Zeilen konnten nicht gelesen werden und gingen beim nächsten Speichern verloren.",
     ),

@@ -52,26 +52,24 @@ pub fn notices(config: &Path, data: Option<&Path>) -> Vec<String> {
                 .iter()
                 .map(|problem| fill(tr("Plugins: {problem}"), &[("problem", problem)])),
         );
-        // The plugins' settings files are in `<config home>/patina/plugin-settings/`.
-        let home = config.parent().and_then(Path::parent).unwrap_or(config);
         for plugin in &installed {
-            match crate::plugin::store::check(data, plugin.name()) {
+            let name = plugin.id();
+            match crate::plugin::store::check(data, name) {
                 Some(crate::plugin::store::Unreadable::Corrupt(why)) => notices.push(fill(
                     tr("Plugin “{plugin}”: its stored data cannot be used: {why}"),
-                    &[("plugin", plugin.name()), ("why", &why)],
+                    &[("plugin", name), ("why", &why)],
                 )),
                 Some(crate::plugin::store::Unreadable::Newer(version)) => notices.push(fill(
                     tr("Plugin “{plugin}”: its stored data is from a newer Patina (format {version}) and is not used."),
-                    &[("plugin", plugin.name()), ("version", &version.to_string())],
+                    &[("plugin", name), ("version", &version.to_string())],
                 )),
                 None => {}
             }
-            let path = crate::plugin::settings::values_path(home, plugin.name());
-            let loaded = crate::plugin::settings::load(&path, &plugin.manifest.settings);
-            notices.extend(loaded.problems.iter().map(|(key, _)| {
+            let (_, problems) = crate::plugin::values::Values::load(data, &plugin.package.manifest);
+            notices.extend(problems.iter().map(|problem| {
                 fill(
-                    tr("Plugin “{plugin}”: the setting “{key}” is not valid and uses its default."),
-                    &[("plugin", plugin.name()), ("key", key)],
+                    tr("Plugin “{plugin}”: {message}"),
+                    &[("plugin", name), ("message", problem)],
                 )
             }));
         }

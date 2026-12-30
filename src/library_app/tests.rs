@@ -265,11 +265,8 @@ fn every_kind_travels_and_a_removed_library_leaves_its_items() {
     .unwrap();
     let data_a = a.library.data_dir.clone().unwrap();
     let store = kv::open(&data_a, "alarm-list", kv::MAX_TOTAL);
-    let mut txn = kv::Txn::new(store.clone());
-    txn.set(b"shared/filters", b"severity >= 3".to_vec())
-        .unwrap();
-    txn.set(b"private", b"x".to_vec()).unwrap();
-    txn.commit();
+    store.set("shared/filters", b"severity >= 3").unwrap();
+    store.set("private", b"x").unwrap();
     store.flush();
     let candidates = candidates(&mut a, &id_a);
     assert_eq!(candidates.len(), 3, "{candidates:?}");
@@ -311,10 +308,10 @@ fn every_kind_travels_and_a_removed_library_leaves_its_items() {
         kv::MAX_TOTAL,
     );
     assert_eq!(
-        store_b.get(b"shared/filters").unwrap().as_deref(),
-        Some("severity >= 3")
+        store_b.get("shared/filters").unwrap().as_deref(),
+        Some(b"severity >= 3".as_slice())
     );
-    assert_eq!(store_b.get(b"private").unwrap(), None);
+    assert_eq!(store_b.get("private").unwrap(), None);
     assert!(crate::library::badge(Kind::Runbook, "restart.md").is_some());
     assert!(crate::library::badge(Kind::HostList, "DNS").is_some());
 
@@ -425,9 +422,7 @@ fn store_set(app: &App, plugin: &str, key: &str, value: &str) {
         plugin,
         kv::MAX_TOTAL,
     );
-    let mut txn = kv::Txn::new(store.clone());
-    txn.set(key.as_bytes(), value.as_bytes().to_vec()).unwrap();
-    txn.commit();
+    store.set(key, value.as_bytes()).unwrap();
     store.flush();
 }
 
@@ -437,7 +432,10 @@ fn store_get(app: &App, plugin: &str, key: &str) -> Option<String> {
         plugin,
         kv::MAX_TOTAL,
     );
-    store.get(key.as_bytes()).unwrap()
+    store
+        .get(key)
+        .unwrap()
+        .map(|value| String::from_utf8(value).unwrap())
 }
 
 /// Adds a library named `name` at `remote`; its id.

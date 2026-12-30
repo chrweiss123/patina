@@ -1,23 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Signatures of plugins and the keys Patina remembers (trust on first use).
+//! The signing keys Patina remembers (trust on first use).
 //!
-//! A signed plugin carries `minisign.pub` and one minisign signature each for `manifest.toml`
-//! and `plugin.wasm` (`examples/plugins/pack.sh` makes them). The module's signature binds the
-//! pair: its trusted comment is `patina-plugin manifest <signature line of manifest.toml.minisig>`,
-//! so a manifest and a module signed for different versions or plugins (with the same key) do not
-//! verify together. The key of the first installed version of a plugin is remembered in
-//! `plugin-keys.toml`; a later version signed with another key is called out as a danger, and so
-//! is an unsigned one.
+//! A signed package carries the signer's public key; what Patina remembers is its fingerprint
+//! (`sign::fingerprint`), per plugin, in `plugin-keys.toml`. The key of the first installed
+//! version stays the one a later version must be signed with; another key, or no signature where
+//! there was one, is called out as a danger and needs an explicit "yes".
 
-use super::archive::SignatureFiles;
-use super::valid_name;
+use super::manifest::valid_plugin_id;
 use crate::config::{parse_line, quote, Line, Value};
-use crate::i18n::tr;
 
 /// The largest key store that is read.
 pub const MAX_KEYS_FILE: u64 = 256 << 10;
 
-/// How an archive's signature relates to what Patina knows about the plugin.
+/// How a package's signature relates to what Patina knows about the plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Trust {
     /// No signature. `was_signed`: the installed version of this plugin is signed.
@@ -36,7 +31,7 @@ impl Trust {
         matches!(self, Trust::Unsigned { .. } | Trust::Changed { .. })
     }
 
-    /// The signing key, if signed.
+    /// The signing key (a fingerprint), if signed.
     pub fn key(&self) -> Option<&str> {
         match self {
             Trust::Unsigned { .. } => None,
@@ -44,45 +39,6 @@ impl Trust {
             Trust::Changed { new, .. } => Some(new),
         }
     }
-}
-
-/// The key line of a `minisign.pub` file (its second line), checked to be a minisign key.
-pub fn key_line(public_key_file: &str) -> Result<String, String> {
-    let line = public_key_file
-        .lines()
-        .nth(1)
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .ok_or_else(|| tr("minisign.pub is not a minisign public key").to_owned())?;
-    minisign_verify::PublicKey::from_base64(line)
-        .map_err(|_| tr("minisign.pub is not a minisign public key").to_owned())?;
-    Ok(line.to_owned())
-}
-
-/// The trusted comment the module's signature must carry: it names the manifest's signature
-/// (the second line of `manifest.toml.minisig`).
-pub fn binding(manifest_sig: &str) -> String {
-    let line = manifest_sig.lines().nth(1).unwrap_or_default().trim();
-    format!("patina-plugin manifest {line}")
-}
-
-/// Verifies both signatures with the archive's key and that they were made for each other;
-/// returns the key line.
-pub fn verify(sig: &SignatureFiles, manifest: &[u8], wasm: &[u8]) -> Result<String, String> {
-    let key = key_line(&sig.public_key)?;
-    let check = |what: &str, data: &[u8], signature: &str| {
-        crate::updater::check_signature(&sig.public_key, data, signature)
-            .map_err(|error| format!("{what}: {error}"))
-    };
-    check(super::archive::MANIFEST, manifest, &sig.manifest_sig)?;
-    let module = check(super::archive::WASM, wasm, &sig.wasm_sig)?;
-    // The comment is signed with the module: it was made for exactly this manifest.
-    if module.trusted_comment() != binding(&sig.manifest_sig) {
-        return Err(
-            tr("The signatures of the manifest and the module do not belong together.").to_owned(),
-        );
-    }
-    Ok(key)
 }
 
 /// One remembered key.
@@ -94,7 +50,7 @@ pub struct KeyEntry {
     pub added: u64,
 }
 
-/// The remembered keys, one per plugin name.
+/// The remembered keys, one per plugin id.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KeyStore {
     entries: Vec<KeyEntry>,
@@ -125,25 +81,14 @@ impl KeyStore {
 }
 
 /// Reads `plugin-keys.toml` (`[[key]]` tables with `plugin`, `key`, `added`). Broken entries are
-/// skipped; the first entry of a plugin wins.
+/// skipped (a key that is no fingerprint, a bad id); the first entry of a plugin wins.
 pub fn parse(text: &str) -> KeyStore {
-    parse_with(text, |key| {
-        minisign_verify::PublicKey::from_base64(key).is_ok()
-    })
-}
-
-/// [`parse`] with the rule for a key: minisign key lines for API 1 to 5, fingerprints for API 7
-/// (`plugin7::sign::fingerprint_ok`).
-pub fn parse_with(text: &str, key_ok: fn(&str) -> bool) -> KeyStore {
-    fn flush(
-        store: &mut KeyStore,
-        plugin: Option<String>,
-        key: Option<String>,
-        added: u64,
-        key_ok: fn(&str) -> bool,
-    ) {
+    fn flush(store: &mut KeyStore, plugin: Option<String>, key: Option<String>, added: u64) {
         if let (Some(plugin), Some(key)) = (plugin, key) {
-            if valid_name(&plugin) && key_ok(&key) && store.get(&plugin).is_none() {
+            if valid_plugin_id(&plugin)
+                && super::sign::fingerprint_ok(&key)
+                && store.get(&plugin).is_none()
+            {
                 store.entries.push(KeyEntry { plugin, key, added });
             }
         }
@@ -154,12 +99,12 @@ pub fn parse_with(text: &str, key_ok: fn(&str) -> bool) -> KeyStore {
     for line in text.lines() {
         match parse_line(line) {
             Some(Line::TableArray(name)) => {
-                flush(&mut store, plugin.take(), key.take(), added, key_ok);
+                flush(&mut store, plugin.take(), key.take(), added);
                 added = 0;
                 in_entry = name == "key";
             }
             Some(Line::Table(_)) => {
-                flush(&mut store, plugin.take(), key.take(), added, key_ok);
+                flush(&mut store, plugin.take(), key.take(), added);
                 in_entry = false;
             }
             Some(Line::Pair(name, value)) if in_entry => match (name.as_str(), value) {
@@ -171,7 +116,7 @@ pub fn parse_with(text: &str, key_ok: fn(&str) -> bool) -> KeyStore {
             _ => {}
         }
     }
-    flush(&mut store, plugin, key, added, key_ok);
+    flush(&mut store, plugin, key, added);
     store
 }
 
@@ -191,9 +136,10 @@ pub fn serialize(store: &KeyStore) -> String {
     out
 }
 
-/// How the archive's signature (`signed`: its verified key line) relates to the remembered key.
-/// `installed_signed`: the version installed now is signed. An unsigned file counts as a step
-/// down also when only the remembered key says the plugin was signed (it was removed since).
+/// How the package's signature (`signed`: the signer's fingerprint, already verified) relates to
+/// the remembered key. `installed_signed`: the version installed now is signed. An unsigned file
+/// counts as a step down also when only the remembered key says the plugin was signed (it was
+/// removed since).
 pub fn assess(
     store: &KeyStore,
     plugin: &str,
@@ -219,99 +165,29 @@ pub fn assess(
 
 #[cfg(test)]
 mod tests {
-    use super::super::fixtures;
     use super::*;
 
-    #[test]
-    fn valid_signatures_give_the_key() {
-        let key = verify(
-            &fixtures::signature_a(),
-            fixtures::MANIFEST.as_bytes(),
-            fixtures::WASM,
-        )
-        .unwrap();
-        assert_eq!(key, fixtures::KEY_A);
-    }
-
-    #[test]
-    fn tampered_or_foreign_signatures_fail() {
-        let sig = fixtures::signature_a();
-        assert!(verify(&sig, b"api = 2\n", fixtures::WASM).is_err());
-        let mut wasm = fixtures::WASM.to_vec();
-        wasm.push(0);
-        assert!(verify(&sig, fixtures::MANIFEST.as_bytes(), &wasm).is_err());
-        // The signatures of key B with the public key of A.
-        let mixed = SignatureFiles {
-            public_key: fixtures::PUB_A.to_owned(),
-            ..fixtures::signature_b()
-        };
-        assert!(verify(&mixed, fixtures::MANIFEST.as_bytes(), fixtures::WASM).is_err());
-        // Manifest and wasm signatures swapped.
-        let swapped = SignatureFiles {
-            manifest_sig: sig.wasm_sig.clone(),
-            wasm_sig: sig.manifest_sig.clone(),
-            ..sig.clone()
-        };
-        assert!(verify(&swapped, fixtures::MANIFEST.as_bytes(), fixtures::WASM).is_err());
-        let garbage = SignatureFiles {
-            public_key: "untrusted comment: x\nnot a key\n".into(),
-            ..sig.clone()
-        };
-        assert!(verify(&garbage, fixtures::MANIFEST.as_bytes(), fixtures::WASM).is_err());
-    }
-
-    #[test]
-    fn manifest_and_module_of_different_versions_do_not_verify_together() {
-        let v1 = fixtures::signature_a();
-        let v2 = fixtures::signature_a2();
-        let manifest_v2 = fixtures::MANIFEST_V2.as_bytes();
-        assert_eq!(
-            verify(&v2, manifest_v2, fixtures::WASM_V2).unwrap(),
-            fixtures::KEY_A
-        );
-        // Each signature is valid for its file, with the same key, but they were not made for
-        // each other: the old module under the new manifest, and the other way round.
-        for (manifest_sig, wasm_sig, manifest, wasm) in [
-            (&v2.manifest_sig, &v1.wasm_sig, manifest_v2, fixtures::WASM),
-            (
-                &v1.manifest_sig,
-                &v2.wasm_sig,
-                fixtures::MANIFEST.as_bytes(),
-                fixtures::WASM_V2,
-            ),
-        ] {
-            let mixed = SignatureFiles {
-                manifest_sig: manifest_sig.clone(),
-                wasm_sig: wasm_sig.clone(),
-                ..v1.clone()
-            };
-            let error = verify(&mixed, manifest, wasm).unwrap_err();
-            assert!(error.contains("do not belong together"), "{error}");
-        }
-    }
+    const KEY_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const KEY_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
     #[test]
     fn trust_on_first_use() {
         let mut store = KeyStore::default();
         assert_eq!(
-            assess(&store, "demo", Some(fixtures::KEY_A), false),
-            Trust::NewKey {
-                key: fixtures::KEY_A.into()
-            }
+            assess(&store, "demo", Some(KEY_A), false),
+            Trust::NewKey { key: KEY_A.into() }
         );
-        store.set("demo", fixtures::KEY_A, 5);
+        store.set("demo", KEY_A, 5);
         assert_eq!(
-            assess(&store, "demo", Some(fixtures::KEY_A), true),
-            Trust::Known {
-                key: fixtures::KEY_A.into()
-            }
+            assess(&store, "demo", Some(KEY_A), true),
+            Trust::Known { key: KEY_A.into() }
         );
-        let changed = assess(&store, "demo", Some(fixtures::KEY_B), true);
+        let changed = assess(&store, "demo", Some(KEY_B), true);
         assert_eq!(
             changed,
             Trust::Changed {
-                old: fixtures::KEY_A.into(),
-                new: fixtures::KEY_B.into()
+                old: KEY_A.into(),
+                new: KEY_B.into()
             }
         );
         assert!(changed.is_danger());
@@ -330,10 +206,8 @@ mod tests {
             Trust::Unsigned { was_signed: false }
         );
         assert_eq!(
-            assess(&store, "other", Some(fixtures::KEY_A), false),
-            Trust::NewKey {
-                key: fixtures::KEY_A.into()
-            },
+            assess(&store, "other", Some(KEY_A), false),
+            Trust::NewKey { key: KEY_A.into() },
             "keys are per plugin"
         );
     }
@@ -341,25 +215,16 @@ mod tests {
     #[test]
     fn the_key_store_reads_back_and_skips_broken_entries() {
         let mut store = KeyStore::default();
-        store.set("demo", fixtures::KEY_A, 1_700_000_000);
-        store.set("other", fixtures::KEY_B, 7);
+        store.set("demo", KEY_A, 1_700_000_000);
+        store.set("other", KEY_B, 7);
         let text = serialize(&store);
         assert_eq!(parse(&text), store);
-        store.set("demo", fixtures::KEY_B, 9);
-        assert_eq!(store.get("demo"), Some(fixtures::KEY_B));
+        store.set("demo", KEY_B, 9);
+        assert_eq!(store.get("demo"), Some(KEY_B));
         assert_eq!(store.entries().len(), 2);
         let broken = format!(
-            "[[key]]\nplugin = \"Bad Name\"\nkey = \"{}\"\n[[key]]\nplugin = \"x\"\nkey = \"nope\"\n[[key]]\nplugin = \"y\"\n[other]\nplugin = \"z\"\nkey = \"{}\"\n",
-            fixtures::KEY_A,
-            fixtures::KEY_A
+            "[[key]]\nplugin = \"Bad Name\"\nkey = \"{KEY_A}\"\n[[key]]\nplugin = \"x\"\nkey = \"nope\"\n[[key]]\nplugin = \"y\"\n[other]\nplugin = \"z\"\nkey = \"{KEY_A}\"\n"
         );
         assert_eq!(parse(&broken), KeyStore::default());
-    }
-
-    #[test]
-    fn key_line_wants_a_real_key() {
-        assert_eq!(key_line(fixtures::PUB_A).unwrap(), fixtures::KEY_A);
-        assert!(key_line("only one line").is_err());
-        assert!(key_line("comment\nRWQ\n").is_err());
     }
 }

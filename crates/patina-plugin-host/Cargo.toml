@@ -17,7 +17,7 @@ wasmtime = { version = "36.0.25", default-features = false, features = ["craneli
 
 # The Lua guest (src/lua/): Lua 5.4 built from source (vendored), locked down in src/lua/sandbox.rs.
 # No `send`, no `async`, no `serde` and no `macros` features: a Lua state lives for one call, inside
-# the worker thread. See docs/plugins-7-lua.md for the choice of the engine.
+# the worker thread. See docs/plugins/src/lua.md for the choice of the engine.
 # `patina.json` for scripts (data of events, answers of fetch).
 serde_json = "1.0.157"
 # Linear-time substring search for `string.find(s, p, 1, true)`.

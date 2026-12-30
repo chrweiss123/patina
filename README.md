@@ -47,9 +47,11 @@ English and German.
 - **Signed updates and package repositories.** Every package carries a
   minisign signature, the apt, dnf and pacman repositories are signed, and the
   updater installs nothing without a valid signature.
-- **Plugins in a sandbox.** Plugins run as WebAssembly without any access of
-  their own and only get the rights you confirm once at install; they reach
-  only the servers their manifest names.
+- **Plugins in a sandbox.** Plugins (WebAssembly components or Lua) run
+  without any access of their own and only get the rights you tick, one by one,
+  at install; each place they may add to (sidebar, pane, bars, marks, menus,
+  settings) has a right of its own, and they reach only the servers you
+  approved.
 - **A policy for companies.** Administrators can switch plugins off, limit
   their rights, servers and repositories, restrict SSH tunnels, the AI
   assistant, VPNs and remote access, and control updates with
@@ -189,7 +191,7 @@ A short tour: [First steps](docs/getting-started.md). More in
   timestamp shows it in UTC and local time – [Time zones](docs/time-zones.md)
 - **Comfort** (2.0): [workspaces](docs/workspaces.md),
   [presentation mode](docs/presentation-mode.md), a [job overview](docs/job-overview.md),
-  [Git info](docs/git-info.md) with a GitHub plugin, a
+  [Git info](docs/git-info.md), a
   [file browser](docs/file-browser.md) over SFTP that follows the pane's folder (2.3) and a
   [host cockpit](docs/host-cockpit.md)
 - **File preview** (3.0): Markdown, JSON, YAML, CSV, logs and PNG in a read-only pane, for
@@ -253,8 +255,10 @@ A short tour: [First steps](docs/getting-started.md). More in
   images (kitty graphics, Sixel), a performance meter –
   [Colour schemes](docs/colour-schemes.md), [Images](docs/images.md),
   [Performance meter](docs/performance-meter.md), [Font](docs/fonts.md)
-- **Plugins:** sandboxed, installed from a file or from signed plugin
-  repositories – [Plugins](docs/plugins.md)
+- **Plugins:** sidebar views, pane types, pane headers and footers, marks and hover
+  cards, menu entries, commands, bars and settings pages; sandboxed, signed, installed from a
+  file –
+  [Plugins](docs/plugins.md), [Plugin sidebars](docs/plugin-sidebars.md)
 - **Modules** (3.0): every built-in feature is a module you can switch off in Settings → Modules.
   A module that is off is gone from menus, palette, shortcuts and settings and does nothing;
   its data stays – [Modules](docs/modules.md)
@@ -289,9 +293,9 @@ All pages: the handbook in [docs/](docs/README.md), online at
 
 Patina has no account and no telemetry. It goes on the network only for the
 update check (signed packages from GitHub, can be switched off), for plugin
-requests to the servers you approved at install, for plugin repositories (the
-official one and those you or your administrator added: only when you press
-Fetch or Check, install or update from one, or turn on the daily check), for
+requests to the servers you approved at install, for plugin repositories (none
+is built in; only those you or your administrator added, and only when you press
+Fetch, Install or Update), for
 team libraries over git and wiki uploads (only on your click, only to the
 addresses you entered), for the AI providers you set up (off by default), for remote access, live sharing,
 relay management and sharing over a relay (only through the relays you registered or your administrator preset, and the direct path on
@@ -305,14 +309,22 @@ More in [Security](docs/security.md), the [system policy](docs/policy.md) and
 
 ## Plugins
 
-Plugins add palette commands, hosts, snippets, hints, rules, sidebars with
-tiles, tables that unfold, buttons and forms, notices and header elements
-with counters, context menu entries, host cards, pane badges, header bar
-entries and shortcuts; they run as
-WebAssembly in a sandbox and only get the rights you grant. Install them from a
-file or from signed plugin repositories, such as the official one with the
-examples ([Plugins](docs/plugins.md)); to write your own, see the
-[plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/).
+A plugin is a WebAssembly component or a few Lua files that add to Patina at
+fixed dock points: views in the left and right sidebars, whole panes and tabs,
+fields and buttons above and below a
+pane, marks on terminal text with hover cards, context menu entries, commands
+and shortcuts, items in the top and status bar, and pages in the settings.
+They run in a sandbox without files, programs or network of their own. You tick
+each right they ask for at install, they reach only the servers you approve, and
+a policy can restrict all of it. Packages carry a hybrid post-quantum
+signature; an unsigned plugin or a changed key needs your explicit yes.
+
+Install them from a file or from signed plugin repositories
+([Plugins](docs/plugins.md), [Plugin sidebars](docs/plugin-sidebars.md)). To
+write your own, see the
+[plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/) and
+the examples in [`examples/plugins`](examples/plugins/README.md) (`alarm-list`
+in Rust, a JavaScript and a Lua plugin).
 
 ## Roadmap
 

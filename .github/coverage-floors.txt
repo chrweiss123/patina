@@ -61,13 +61,8 @@ src/copyfmt.rs 98
 
 # Plugins: runtime, rights, rate limits, action log
 src/plugin/mod.rs 92
-src/plugin/api.rs 95
 src/plugin/install.rs 89
 src/plugin/trust.rs 97
-src/plugin/limits.rs 98
-src/plugin/actlog.rs 95
-src/plugin/source.rs 96
-src/plugin_app.rs 74
 
 # Smaller pieces of 0.8 (host links, progress reports, quit signals)
 src/hostlinks.rs 97
@@ -107,9 +102,7 @@ src/meter/vpn.rs 97
 
 # Plugin network, tokens and channels (0.9)
 src/plugin/net.rs 97
-src/plugin/exchange.rs 96
 src/plugin/secret.rs 97
-src/plugin/channels.rs 97
 src/plugin_net.rs 96
 src/keyring.rs 89
 
@@ -158,7 +151,6 @@ src/rules_app.rs 93
 # Rule editor, dry run, rule log, rules from plugins (0.11)
 src/rule_form.rs 97
 src/rulelog.rs 96
-src/rules_suggest.rs 96
 src/rules_editor_app.rs 95
 src/settings_rules.rs 95
 
@@ -185,18 +177,11 @@ src/modules/tunnels/page.rs 93
 # (paket-14 28b0a36, before the version bump to 0.12.0) minus 2 points, rounded down.
 
 # Plugin settings fields, repository index and its checks, fetching from repositories (0.12)
-src/plugin/settings.rs 95
 src/plugin/repo.rs 97
-src/repo_client.rs 94
 
 # Plugin author tool (0.12)
-src/plugin_tool.rs 79
 
 # Plugins page: settings form, tiles, repositories (0.12)
-src/plugin_app/repos.rs 86
-src/settings_plugins/form.rs 87
-src/settings_plugins/tiles.rs 87
-src/settings_plugins/repos.rs 95
 
 # Files new in 0.13.0 (evidence log, input editor, context menu and settings search): measured in
 # CI run 51865194772 (paket-15 5653d71, before the version bump to 0.13.0) minus 2 points,
@@ -225,7 +210,6 @@ src/settings_editor.rs 83
 # Context menu list and settings search (0.13)
 src/menu.rs 93
 src/menu_app.rs 98
-src/settings_index.rs 70  # measured 72.2 %: the rest are the table's const fns, run at compile time
 
 # Files new in 1.0.0-rc.1 (kitty keyboard protocol, redraw pacing, software rendering, crash
 # recovery, file formats, conformance helpers): measured in CI run 51896806198 (p16-Z e08b912,

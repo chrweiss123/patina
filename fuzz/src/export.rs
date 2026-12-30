@@ -10,7 +10,7 @@ use crate::config::{self, Settings};
 use crate::hosts::lists::{HostList, HostNote, HostsFile};
 use crate::transfer::bundle::{self, Bundle, BundleError};
 use crate::transfer::imported::Imported;
-use crate::transfer::merge::{self, Current, LocalPlugin, LocalTheme};
+use crate::transfer::merge::{self, Current, LocalTheme};
 use crate::transfer::preview::{self, MAX_LISTED};
 use crate::transfer::{Area, Mode};
 
@@ -24,18 +24,9 @@ pub fn export_file(data: &[u8]) {
     assert!(read.meta.patina.chars().count() <= 21);
     assert!(!read.meta.patina.chars().any(crate::cleantext::is_hidden));
     assert!(read.themes.len() <= crate::themefile::MAX_THEMES);
-    assert!(read.plugins.len() <= crate::plugin::MAX_INSTALLED);
     for (stem, text) in &read.themes {
         assert!(crate::themefile::stem_ok(stem), "stem {stem:?}");
         assert!(text.len() as u64 <= crate::themefile::MAX_FILE_BYTES);
-    }
-    for plugin in &read.plugins {
-        assert!(
-            crate::plugin::valid_name(&plugin.name),
-            "name {:?}",
-            plugin.name
-        );
-        assert!(plugin.archive.len() as u64 <= crate::plugin::archive::MAX_ARCHIVE);
     }
     for (area, text) in &read.texts {
         let (_, max) = area.info().file.expect("a text area is one file");
@@ -52,7 +43,7 @@ pub fn export_file(data: &[u8]) {
 }
 
 /// This device: a profile with its environment, shortcuts, a snippet, a shared and a private
-/// host list with notes, a color scheme and a plugin.
+/// host list with notes, a color scheme.
 fn current() -> Current {
     let mut settings = Settings::default();
     settings.general.log_level = config::LogLevelSetting::Debug;
@@ -108,11 +99,6 @@ fn current() -> Current {
         }],
         // A `link.toml` here that is not a usable color scheme.
         blocked_themes: BTreeSet::from(["link".to_owned()]),
-        plugins: vec![LocalPlugin {
-            name: "demo".into(),
-            version: "1.0.0".into(),
-            hash: 0,
-        }],
         vpn: Vec::new(),
     }
 }
@@ -124,16 +110,6 @@ fn import(read: Bundle) {
     assert!(imported.areas().eq(areas.iter().copied()));
     if let Some(hosts) = &imported.hosts {
         assert!(hosts.lists.iter().all(|list| !list.device_only));
-    }
-    // A plugin the preview calls signed has a signature that verifies.
-    for plugin in imported.plugins.iter().flatten() {
-        let parsed = crate::plugin::archive::parse(&plugin.archive).expect("read before");
-        assert_eq!(plugin.signed, parsed.signature.is_some());
-        if let Some(sig) = &parsed.signature {
-            let verified =
-                crate::plugin::trust::verify(sig, parsed.manifest.as_bytes(), &parsed.wasm);
-            assert!(verified.is_ok(), "{} counts as signed", plugin.name);
-        }
     }
     let current = current();
     for mode in [Mode::Merge, Mode::Replace] {

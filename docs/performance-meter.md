@@ -40,6 +40,6 @@ answers slowly twice (for example the fill of a mount on a hanging network file
 system, which is given up after 1 s) is left out until the meter is switched off
 and on again.
 
-Plugins with the right `status.bar` may put up to two short entries beside the
-meter ([Plugin API 4](plugins.md#plugin-api-4)). They show also while the meter
+Plugins with the right `dock.statusbar` may put entries beside the
+meter ([Plugins](plugins.md)). They show also while the meter
 is off. "Plugin entries" on this page has a switch per plugin to hide them.

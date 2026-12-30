@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The whole path with a real plugin: `testdata/plugins/hello7.wasm`, built from
-//! `examples/plugins/api7/hello` (see examples/plugins/README.md) with the SDK, wit-bindgen and
+//! `examples/plugins/hello` (see examples/plugins/README.md) with the SDK, wit-bindgen and
 //! `componentize`.
 
 use std::sync::Arc;
@@ -24,7 +24,7 @@ fn bytes() -> Vec<u8> {
     std::fs::read(path).expect("testdata/plugins/hello7.wasm")
 }
 
-/// The rights of examples/plugins/api7/hello/plugin.toml.
+/// The rights of examples/plugins/hello/plugin.toml.
 fn rights() -> Vec<Right> {
     [
         "log",

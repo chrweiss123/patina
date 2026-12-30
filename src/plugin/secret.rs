@@ -137,8 +137,6 @@ pub trait SecretStore: Send + Sync {
     /// Removes every token of `plugin` (with any key). A locked one is unlocked first, so the
     /// keyring may ask the user: called on a user action only.
     fn delete(&self, plugin: &str) -> Result<(), SecretError>;
-    /// Asks the user to unlock the keyring for the token of `plugin` (a user action).
-    fn unlock(&self, plugin: &str, key: &str) -> Result<(), SecretError>;
 }
 
 /// Tests: tokens in memory, as a keyring would keep them, or no keyring at all.
@@ -246,10 +244,6 @@ impl SecretStore for MemoryStore {
         items.retain(|(name, _), _| name != plugin);
         Ok(())
     }
-
-    fn unlock(&self, _plugin: &str, _key: &str) -> Result<(), SecretError> {
-        self.ask()
-    }
 }
 
 #[cfg(test)]
@@ -311,7 +305,9 @@ mod tests {
             .store(true, std::sync::atomic::Ordering::Relaxed);
         assert_eq!(store.get("feed", "K2"), Err(SecretError::Locked));
         assert_eq!(store.state("feed", "K2"), Ok(TokenState::Locked));
-        store.unlock("feed", "K2").unwrap();
+        store
+            .locked
+            .store(false, std::sync::atomic::Ordering::Relaxed);
         assert_eq!(store.state("feed", "K2"), Ok(TokenState::Set));
         // Removing or saving while locked asks to unlock; a cancelled question keeps the token.
         use std::sync::atomic::Ordering::Relaxed;

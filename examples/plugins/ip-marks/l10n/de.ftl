@@ -1,0 +1,10 @@
+hover-ip = IP-Adresse
+hover-ip-body = Um welche Art Adresse es sich handelt, und ein Knopf zum Kopieren.
+hover-ip-copy = Kopieren
+cmd-copy-ip = Zuletzt angesehene IP-Adresse kopieren
+bar-inspected = Angesehene IP-Adressen
+settings-general = IP-Markierungen
+setting-lang = Sprache der Karten
+setting-lang-help = Die Sprache der Texte, die das Plugin selbst zeichnet (die Hover-Karte).
+lang-en = English
+lang-de = Deutsch

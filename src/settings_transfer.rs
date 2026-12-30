@@ -641,8 +641,8 @@ mod tests {
         state.open(None);
         assert!(state.export_path.starts_with("~/patina-export-"));
         assert_eq!(state.export_areas().len(), Area::ALL.len());
-        assert_eq!(state.update(Msg::ExportArea(Area::Plugins, false)), None);
-        assert!(!state.export_areas().contains(&Area::Plugins));
+        assert_eq!(state.update(Msg::ExportArea(Area::Themes, false)), None);
+        assert!(!state.export_areas().contains(&Area::Themes));
         // A relative path is refused with a reason.
         state.update(Msg::ExportPath("backup".into()));
         assert_eq!(state.update(Msg::Export), None);
@@ -702,10 +702,9 @@ mod tests {
         let all = state.import_choices();
         assert_eq!(all.len(), Area::ALL.len());
         assert!(all.values().all(|mode| *mode == Mode::Merge));
-        // Replace changes the preview of that area only; Plugins have no Replace.
+        // Replace changes the preview of that area only.
         let before = state.previews.clone();
         state.update(Msg::Mode(Area::Snippets, Mode::Replace));
-        state.update(Msg::Mode(Area::Plugins, Mode::Replace));
         let index = |area| Area::ALL.iter().position(|known| *known == area).unwrap();
         assert_ne!(
             state.previews[index(Area::Snippets)],
@@ -720,7 +719,6 @@ mod tests {
             panic!("an import");
         };
         assert_eq!(choices.get(&Area::Snippets), Some(&Mode::Replace));
-        assert_eq!(choices.get(&Area::Plugins), Some(&Mode::Merge));
         assert!(!choices.contains_key(&Area::Hosts));
         // The same file again keeps the choices; another one starts fresh.
         let same = state.data.clone();

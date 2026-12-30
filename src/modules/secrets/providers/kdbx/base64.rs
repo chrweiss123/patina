@@ -103,7 +103,7 @@ mod tests {
         assert_eq!(decode("Zm9vYmFy").unwrap(), b"foobar");
         assert_eq!(decode(" Zm9v\r\nYmFy\t").unwrap(), b"foobar");
         let bytes: Vec<u8> = (0..=255).collect();
-        let text = crate::plugin::file::encode_base64(&bytes);
+        let text = crate::base64::encode(&bytes);
         assert_eq!(decode(&text).unwrap(), bytes);
     }
 
@@ -123,7 +123,7 @@ mod tests {
     fn the_counter_agrees_with_the_decoder_for_pieces() {
         let bytes: Vec<u8> = (0..100).collect();
         for n in 0..bytes.len() {
-            let text = crate::plugin::file::encode_base64(&bytes[..n]);
+            let text = crate::base64::encode(&bytes[..n]);
             let mut counter = Counter::default();
             for piece in text.as_bytes().chunks(3) {
                 counter.push(piece);

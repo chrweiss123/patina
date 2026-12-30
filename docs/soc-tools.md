@@ -91,23 +91,6 @@ the visible output of each pane. A right click on a marked value adds **Copy IOC
   columns of a row. Defanged values in the output are not marked (the IOC card reads them).
 - In presentation mode masked text stays masked, and a copy is masked before it is
   defanged.
-
-### Looking up IOCs with a plugin
-
-A plugin with the right **IOC lookup** (`ioc.enrich`, plugin API 6) adds a **Look up with
-…** button to the card. Nothing is sent until you click it, and then only the ticked values
-(at most 50) go to that plugin. The plugin answers per value with a verdict (malicious,
-suspicious, harmless or unknown), a short text and a link; Patina shows them under the
-value. A link opens only when you click its button, which names the host it leads to (a
-look-alike host, with non-ASCII letters or `%` escapes, asks first and is shown in its
-`xn--` form); only an `https` link that passes Patina's link checks (and holds no user name)
-is shown. An answer that names a value that was not sent, or breaks the format, is refused
-as a whole. The values go to the plugin as they are, also in presentation mode (a lookup of
-masked text would find nothing), so click it only when the plugin may see them. A value that is
-a secret of the vault or of a password manager (a password that reads as a domain) is never
-sent: the lookup says so and sends nothing while it is ticked. See
-[Plugins](plugins.md) for granting rights.
-
 ## As a module
 
 The tools of this page and the [timeline and triage](soc-timeline-triage.md) are the module `soc`

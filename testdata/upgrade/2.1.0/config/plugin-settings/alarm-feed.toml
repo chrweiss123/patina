@@ -1,9 +1,0 @@
-# Settings of the plugin "alarm-feed" (Patina, Settings → Plugins).
-format_version = 1
-hosts = [
-    "web01",
-    "db-1.example.org",
-]
-interval = 300
-path = "/api/v2/open_alarms.json"
-severity = "major"

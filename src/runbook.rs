@@ -35,7 +35,7 @@ pub const MAX_FILE_BYTES: u64 = 256 << 10;
 /// Most steps of one runbook; later code blocks are left out.
 pub const MAX_STEPS: usize = 200;
 /// Longest step, in bytes (the most a pane takes at once from a rule or a plugin).
-pub const MAX_STEP_BYTES: usize = crate::plugin::api::MAX_SEND;
+pub const MAX_STEP_BYTES: usize = 4096;
 /// Most headings and paragraphs of one runbook; later ones are left out.
 pub const MAX_TEXTS: usize = 2000;
 /// Longest heading or paragraph shown, in characters (longer ones are shortened).

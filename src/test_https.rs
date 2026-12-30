@@ -304,7 +304,7 @@ fn route_answer(route: &str, body: Vec<u8>, auth: String) -> (&'static str, &'st
         "/big" => (
             "200 OK",
             "Content-Type: text/plain\r\n",
-            vec![b'x'; crate::plugin::net::MAX_BODY + 1],
+            vec![b'x'; SMALL_BODY + 1],
         ),
         "/binary" => (
             "200 OK",
@@ -354,7 +354,10 @@ pub fn alarm_list() -> Vec<u8> {
     .into_bytes()
 }
 
-/// The size of `/huge`: the API 3 default answer limit.
+/// What the `/big` answer exceeds by one byte: the limit of a small request.
+pub const SMALL_BODY: usize = 64 << 10;
+
+/// The size of `/huge`: the answer limit of a plugin request.
 pub const HUGE: usize = 16 << 20;
 
 /// A JSON string of `len` bytes: `"xxx…"`.

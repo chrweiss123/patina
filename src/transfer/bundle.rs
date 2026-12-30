@@ -7,8 +7,6 @@
 //! | `patina-export.toml` | `format`, `patina` (the version that wrote it), `created` (Unix seconds), `areas` |
 //! | `config.toml`, `snippets.toml`, `rules.toml`, `layouts.toml`, `hosts.toml`, `broadcast-selections.json`, `tunnels.toml` | the file of that area (see `AREAS`) |
 //! | `themes/<stem>.toml` | a color scheme file |
-//! | `plugins/<name>.patina-plugin` | a plugin archive |
-//! | `plugins/<name>.grants.toml` | the rights the other device granted that plugin (a suggestion only) |
 //!
 //! Nothing else is read: no other names, no folders, links or paths, every member at most the
 //! size of its own file type, the whole file at most `MAX_EXPORT_BYTES`. Members are checked to
@@ -29,27 +27,20 @@ pub const EXTENSION: &str = "patina-export";
 pub const FORMAT: i64 = 5;
 /// The largest export file.
 pub const MAX_EXPORT_BYTES: u64 = 64 << 20;
-/// Most members: the description, the one-file areas, 32 color schemes, 32 plugins with their
-/// rights, and room for a few more areas.
-pub const MAX_MEMBERS: usize = 110;
+/// Most members: the description, the one-file areas, 32 color schemes, and room for a few more
+/// areas.
+pub const MAX_MEMBERS: usize = 50;
 /// The first member.
 pub const META: &str = "patina-export.toml";
 const MAX_META: usize = 4096;
-/// A plugin's rights file (the limit of an installed plugin's `grants.toml`).
-const MAX_GRANTS: usize = 16 << 10;
 /// Longest version text shown from the file (a longer one is cut and ends in "…").
 const MAX_VERSION_CHARS: usize = 20;
 const THEMES: &str = "themes/";
-const PLUGINS: &str = "plugins/";
-const ARCHIVE_SUFFIX: &str = ".patina-plugin";
-const GRANTS_SUFFIX: &str = ".grants.toml";
 
 // What can be wrong with the content (English, translated when shown).
 const BAD_DESCRIPTION: &str = "its description is not valid";
 const AREAS_DIFFER: &str = "the list of areas does not match the content";
-const ORPHAN_GRANTS: &str = "plugin rights without the plugin";
 const TOO_MANY_THEMES: &str = "too many color schemes";
-const TOO_MANY_PLUGINS: &str = "too many plugins";
 const NAME_TWICE: &str = "a name is used twice";
 const BAD_NAME: &str = "a name is not valid";
 const BAD_HEADER: &str = "a header is broken";
@@ -65,17 +56,7 @@ pub struct Meta {
     pub areas: BTreeSet<Area>,
 }
 
-/// An exported plugin.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PluginEntry {
-    pub name: String,
-    /// The plugin archive (`.patina-plugin`), not checked here.
-    pub archive: Vec<u8>,
-    /// Its `grants.toml` on the other device; `None`: no rights suggested.
-    pub grants: Option<String>,
-}
-
-/// The content of an export file: each member UTF-8 checked (archives excepted), not yet read
+/// The content of an export file: each member UTF-8 checked, not yet read
 /// by its own parser.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bundle {
@@ -84,7 +65,6 @@ pub struct Bundle {
     pub texts: BTreeMap<Area, String>,
     /// Color scheme files: stem and text, in file order.
     pub themes: Vec<(String, String)>,
-    pub plugins: Vec<PluginEntry>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -145,8 +125,6 @@ enum Member<'a> {
     Meta,
     File(Area),
     Theme(&'a str),
-    Archive(&'a str),
-    Grants(&'a str),
 }
 
 /// The kind of an allowed member name; `None` for every other name.
@@ -164,12 +142,7 @@ fn member(name: &str) -> Option<Member<'_>> {
         let stem = rest.strip_suffix(".toml")?;
         return crate::themefile::stem_ok(stem).then_some(Member::Theme(stem));
     }
-    let rest = name.strip_prefix(PLUGINS)?;
-    if let Some(plugin) = rest.strip_suffix(ARCHIVE_SUFFIX) {
-        return crate::plugin::valid_name(plugin).then_some(Member::Archive(plugin));
-    }
-    let plugin = rest.strip_suffix(GRANTS_SUFFIX)?;
-    crate::plugin::valid_name(plugin).then_some(Member::Grants(plugin))
+    None
 }
 
 /// The size limit of an allowed member.
@@ -178,8 +151,6 @@ fn limit(name: &str) -> Option<usize> {
         Member::Meta => MAX_META,
         Member::File(area) => area.info().file.map_or(0, |(_, max)| max as usize),
         Member::Theme(_) => crate::themefile::MAX_FILE_BYTES as usize,
-        Member::Archive(_) => crate::plugin::archive::MAX_ARCHIVE as usize,
-        Member::Grants(_) => MAX_GRANTS,
     })
 }
 
@@ -216,8 +187,6 @@ pub fn read(bytes: &[u8]) -> Result<Bundle, BundleError> {
     let meta = parse_meta(std::str::from_utf8(meta).map_err(|_| BundleError::NotExport)?)?;
     let mut texts = BTreeMap::new();
     let mut themes = Vec::new();
-    let mut archives: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut grants: BTreeMap<String, String> = BTreeMap::new();
     for (name, data) in members {
         let text = || {
             std::str::from_utf8(data)
@@ -229,10 +198,6 @@ pub fn read(bytes: &[u8]) -> Result<Bundle, BundleError> {
                 texts.insert(area, text()?);
             }
             Some(Member::Theme(stem)) => themes.push((stem.to_owned(), text()?)),
-            Some(Member::Archive(plugin)) => archives.push((plugin.to_owned(), data.to_vec())),
-            Some(Member::Grants(plugin)) => {
-                grants.insert(plugin.to_owned(), text()?);
-            }
             // The archive reader refuses a second description and any other name.
             Some(Member::Meta) | None => {
                 return Err(BundleError::Tar(TarError::Member(crate::hosts::printable(
@@ -241,23 +206,10 @@ pub fn read(bytes: &[u8]) -> Result<Bundle, BundleError> {
             }
         }
     }
-    let mut plugins = Vec::with_capacity(archives.len());
-    for (name, archive) in archives {
-        let grants = grants.remove(&name);
-        plugins.push(PluginEntry {
-            name,
-            archive,
-            grants,
-        });
-    }
-    if !grants.is_empty() {
-        return Err(BundleError::Damaged(ORPHAN_GRANTS));
-    }
     let bundle = Bundle {
         meta,
         texts,
         themes,
-        plugins,
     };
     check(&bundle)?;
     Ok(bundle)
@@ -265,13 +217,10 @@ pub fn read(bytes: &[u8]) -> Result<Bundle, BundleError> {
 
 /// What every bundle must hold together: counts, names, and the areas of the description match
 /// the content (an area that is one file is listed exactly when its file is there; color schemes
-/// and plugins may be listed without any, which means none).
+/// may be listed without any, which means none).
 fn check(bundle: &Bundle) -> Result<(), BundleError> {
     if bundle.themes.len() > crate::themefile::MAX_THEMES {
         return Err(BundleError::Damaged(TOO_MANY_THEMES));
-    }
-    if bundle.plugins.len() > crate::plugin::MAX_INSTALLED {
-        return Err(BundleError::Damaged(TOO_MANY_PLUGINS));
     }
     let mut stems = BTreeSet::new();
     for (stem, _) in &bundle.themes {
@@ -282,22 +231,12 @@ fn check(bundle: &Bundle) -> Result<(), BundleError> {
             return Err(BundleError::Damaged(NAME_TWICE));
         }
     }
-    let mut names = BTreeSet::new();
-    for plugin in &bundle.plugins {
-        if !crate::plugin::valid_name(&plugin.name) {
-            return Err(BundleError::Damaged(BAD_NAME));
-        }
-        if !names.insert(plugin.name.as_str()) {
-            return Err(BundleError::Damaged(NAME_TWICE));
-        }
-    }
     for info in &AREAS {
         let listed = bundle.meta.areas.contains(&info.area);
         let present = match info.file {
             Some(_) => bundle.texts.contains_key(&info.area),
             None => match info.area {
                 Area::Themes => !bundle.themes.is_empty(),
-                Area::Plugins => !bundle.plugins.is_empty(),
                 _ => false,
             },
         };
@@ -398,16 +337,6 @@ pub fn write(bundle: &Bundle) -> Result<Vec<u8>, BundleError> {
     for (stem, text) in &bundle.themes {
         members.push((format!("{THEMES}{stem}.toml"), text.as_bytes()));
     }
-    for plugin in &bundle.plugins {
-        let name = &plugin.name;
-        members.push((
-            format!("{PLUGINS}{name}{ARCHIVE_SUFFIX}"),
-            plugin.archive.as_slice(),
-        ));
-        if let Some(grants) = &plugin.grants {
-            members.push((format!("{PLUGINS}{name}{GRANTS_SUFFIX}"), grants.as_bytes()));
-        }
-    }
     if members.len() > MAX_MEMBERS {
         return Err(BundleError::TooLarge);
     }
@@ -456,10 +385,6 @@ pub(crate) mod tests {
 
     /// A small bundle with every area.
     pub(crate) fn sample() -> Bundle {
-        let archive = crate::plugin::fixtures::unsigned(
-            crate::plugin::fixtures::MANIFEST,
-            crate::plugin::fixtures::WASM,
-        );
         Bundle {
             meta: Meta {
                 format: FORMAT,
@@ -496,11 +421,6 @@ pub(crate) mod tests {
             .into_iter()
             .collect(),
             themes: vec![("my-theme".into(), "name = \"Mine\"\n".into())],
-            plugins: vec![PluginEntry {
-                name: "demo".into(),
-                archive,
-                grants: Some("enabled = true\nrights = [\"hosts\"]\n".into()),
-            }],
         }
     }
 
@@ -537,9 +457,7 @@ pub(crate) mod tests {
                 "tunnels.toml",
                 "workspaces.toml",
                 "vpn.toml",
-                "themes/my-theme.toml",
-                "plugins/demo.patina-plugin",
-                "plugins/demo.grants.toml"
+                "themes/my-theme.toml"
             ]
         );
         // Only some areas; color schemes listed without any.
@@ -547,12 +465,7 @@ pub(crate) mod tests {
         small.meta.areas = [Area::Settings, Area::Themes].into_iter().collect();
         small.texts.retain(|area, _| *area == Area::Settings);
         small.themes.clear();
-        small.plugins.clear();
         assert_eq!(read(&write(&small).unwrap()), Ok(small));
-        // A plugin without suggested rights.
-        let mut bare = sample();
-        bare.plugins[0].grants = None;
-        assert_eq!(read(&write(&bare).unwrap()), Ok(bare));
     }
 
     #[test]
@@ -636,9 +549,9 @@ pub(crate) mod tests {
             "themes/a.json",
             "themes/",
             "themes/sub/a.toml",
-            "plugins/X.patina-plugin",
-            "plugins/a.b.patina-plugin",
-            "plugins/demo.zip",
+            // Plugins are no user data: their members are refused, like any other name.
+            "plugins/demo.patina-plugin",
+            "plugins/demo.grants.toml",
             "session.json",
             "host-history.json",
             "keys.toml",
@@ -663,11 +576,12 @@ pub(crate) mod tests {
                 "{typeflag}"
             );
         }
-        // Rights without the plugin, a member twice.
+        // The old plugins area is no area any more.
         assert_eq!(
-            read(&archive(&[], &[("plugins/demo.grants.toml", x)])),
-            Err(BundleError::Damaged(ORPHAN_GRANTS))
+            read(&archive(&["plugins"], &[])),
+            Err(BundleError::Damaged(BAD_DESCRIPTION))
         );
+        // A member twice.
         assert!(matches!(
             read(&archive(
                 &["settings"],
@@ -718,7 +632,7 @@ pub(crate) mod tests {
         bundle.themes.push(bundle.themes[0].clone());
         assert_eq!(write(&bundle), Err(BundleError::Damaged(NAME_TWICE)));
         let mut bundle = sample();
-        bundle.plugins[0].name = "Bad".into();
+        bundle.themes[0].0 = "Bad name".into();
         assert_eq!(write(&bundle), Err(BundleError::Damaged(BAD_NAME)));
         let mut bundle = sample();
         bundle.texts.remove(&Area::Snippets);
@@ -730,12 +644,6 @@ pub(crate) mod tests {
         let error = read(&archive(&["hosts"], &[("hosts.toml", b"\xff\xfe")])).unwrap_err();
         assert_eq!(error, BundleError::NotText("hosts.toml".into()));
         assert!(error.message().contains("hosts.toml"));
-        // A plugin archive is bytes.
-        assert!(read(&archive(
-            &["plugins"],
-            &[("plugins/demo.patina-plugin", b"\xff")]
-        ))
-        .is_ok());
     }
 
     #[test]
@@ -754,9 +662,7 @@ pub(crate) mod tests {
         for what in [
             BAD_DESCRIPTION,
             AREAS_DIFFER,
-            ORPHAN_GRANTS,
             TOO_MANY_THEMES,
-            TOO_MANY_PLUGINS,
             NAME_TWICE,
             BAD_NAME,
             BAD_HEADER,
@@ -770,9 +676,6 @@ pub(crate) mod tests {
     fn the_fuzz_seeds_are_export_files() {
         let full = read(include_bytes!("../../fuzz/corpus/export_file/full-seed")).unwrap();
         assert_eq!(full.meta.areas.len(), AREAS.len());
-        assert_eq!(full.plugins.len(), 1);
-        assert!(full.plugins[0].grants.is_some());
-        assert!(crate::plugin::archive::parse(&full.plugins[0].archive).is_ok());
         let settings = read(include_bytes!(
             "../../fuzz/corpus/export_file/settings-only-seed"
         ))

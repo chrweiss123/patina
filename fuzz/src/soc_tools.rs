@@ -88,7 +88,7 @@ fn round_trips(input: &[u8]) {
             .unwrap_or_else(|error| panic!("{decoder:?} of its own encoding: {error:?}"));
         assert_eq!(output.bytes, input, "{decoder:?}");
     };
-    let base64 = crate::plugin::file::encode_base64(input);
+    let base64 = crate::base64::encode(input);
     check(Decoder::Base64, base64.as_bytes());
     let url_safe: String = base64
         .chars()

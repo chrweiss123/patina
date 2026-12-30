@@ -1,1 +1,0 @@
-{"actions":[{"notice":{"text":"3 new alarms","level":"warning","secs":10,"action":{"label":"Show","command":"show"}}},{"header":{"text":"3 alarms","icon":"bell","level":"error","tip":"Rack 4","click":{"panel":"alarms"},"secs":60}},{"notify":{"title":"Alarm","body":"Rack 4 is hot"}},{"header":null}]}

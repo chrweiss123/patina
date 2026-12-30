@@ -357,7 +357,8 @@ impl Local {
                     return write.clone().map(Item::Data);
                 }
                 let store = self.store(&plugin)?;
-                store.get(name.as_bytes()).ok()?.map(Item::Data)
+                let bytes = store.get(name).ok()??;
+                String::from_utf8(bytes).ok().map(Item::Data)
             }
         }
     }
@@ -378,7 +379,7 @@ impl Local {
             Kind::Runbook => self.runbooks.is_some(),
             Kind::PluginData => layout::plugin_of(path)
                 .and_then(|plugin| self.store(plugin))
-                .is_some_and(|store| store.keys(b"").is_ok()),
+                .is_some_and(|store| store.keys("").is_ok()),
         }
     }
 
@@ -803,15 +804,28 @@ fn write_files(local: &Local) -> Written {
             written.failed += writes.len();
             continue;
         };
-        let mut txn = kv::Txn::new(store.clone());
-        let ok = writes.iter().all(|(key, value)| match value {
-            Some(value) => txn.set(key.as_bytes(), value.clone().into_bytes()).is_ok(),
-            None => txn.delete(key.as_bytes()).is_ok(),
+        // All of a plugin's writes or none: what was written before a failure is put back.
+        let mut undo: Vec<(&str, Option<Vec<u8>>)> = Vec::new();
+        let ok = writes.iter().all(|(key, value)| {
+            let before = store.get(key).ok().flatten();
+            let done = match value {
+                Some(value) => store.set(key, value.as_bytes()).is_ok(),
+                None => store.delete(key).is_ok(),
+            };
+            if done {
+                undo.push((key, before));
+            }
+            done
         });
         if ok {
-            txn.commit();
             store.flush();
         } else {
+            for (key, before) in undo.into_iter().rev() {
+                let _ = match before {
+                    Some(bytes) => store.set(key, &bytes),
+                    None => store.delete(key).map(|_| ()),
+                };
+            }
             written.failed += writes.len();
         }
     }
@@ -2104,10 +2118,7 @@ fn candidates(local: &Local, tracked: &BTreeSet<(Kind, String)>) -> Vec<page::Ca
                 let Some(store) = local.store(&plugin) else {
                     continue;
                 };
-                for key in store
-                    .keys(layout::SHARED_PREFIX.as_bytes())
-                    .unwrap_or_default()
-                {
+                for key in store.keys(layout::SHARED_PREFIX).unwrap_or_default() {
                     if layout::encode_key(&key).is_some() {
                         push(Kind::PluginData, key, Some(plugin.clone()));
                     }

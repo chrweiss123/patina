@@ -58,9 +58,23 @@ fn zoneinfo() -> std::path::PathBuf {
 
 /// The zone `name` from the system database (`None`: no valid name, no such zone, or no
 /// readable TZif file).
+/// Whether `name` can be an IANA zone name (`Europe/Berlin`, `UTC`, `Etc/GMT+1`): a relative
+/// path of plain parts, so it can be looked up under a `zoneinfo` folder safely.
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('/')
+        && !name.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'+'))
+        // A POSIX rule (`CET-1CEST`, `EST5EDT`) has digits after letters outside an `Etc/` name.
+        && (name.starts_with("Etc/") || !name.bytes().any(|b| b.is_ascii_digit()))
+}
+
 pub fn load(name: &str) -> Option<Tz> {
     use std::io::Read;
-    if !crate::plugin::timezone::valid_name(name) {
+    if !valid_name(name) {
         return None;
     }
     let file = std::fs::File::open(zoneinfo().join(name)).ok()?;

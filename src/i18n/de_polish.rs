@@ -8,8 +8,4 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Beantworte zuerst die offene Frage.",
     ),
     // F3
-    (
-        "The request for the plugin is too large.",
-        "Die Anfrage an das Plugin ist zu groß.",
-    ),
 ];

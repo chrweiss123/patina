@@ -810,14 +810,14 @@ jobs:
 
   plugin-examples:
     name: 3 · Plugin examples
-    # examples/plugins (a workspace of its own): format, clippy and tests of the SDK and the
-    # examples, then the plugins built for WebAssembly, packed with `patina --plugin-tool` of the
-    # build job (hosts-list, alarm-feed, github and alarm-list signed with a throwaway key, the
-    # others unsigned; one with pack.sh, which stays for authors) and checked end to end
-    # (--check-plugin never sends a request). A plugin repository of all six is built, signed and
-    # verified with the tool, and a changed file must fail its check. The raw examples (manifest
-    # and module) go to the release job, which builds the official repository from them with the
-    # release key.
+    # examples/plugins (a workspace of its own, plus the JavaScript example with its own
+    # package-lock.json): format, clippy and tests of the SDK and the Rust examples, then the
+    # plugins built (Rust for WebAssembly and made components, JavaScript with jco, Lua as it is),
+    # packed with `patina --plugin-tool pack` of the build job (hybrid Ed25519 + ML-DSA-87, a
+    # throwaway key) and checked with `verify`. A plugin repository of all four is built, signed
+    # and verified with the tool, and a changed file or another key must fail its check. The raw
+    # examples (plugin.toml, texts and the component or the script) go to the release job, which
+    # builds the official repository from them with the release key (ci/plugin-repo.sh).
     if: ${{ !inputs.quick || contains(inputs.extra, 'plugins') || contains(inputs.extra, 'packages') }}
     needs: build
     runs-on: ubuntu-latest
@@ -838,90 +838,86 @@ jobs:
         if: github.ref_type != 'tag'
         with:
           workspaces: examples/plugins
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.13.0'
       - name: Check formatting
         run: cargo fmt --all --check
       - name: Run clippy (native with tests, and for WebAssembly)
         run: |
           cargo clippy --locked --all-targets -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown \
+            -p patina-plugin-sdk -p hello -p alarm-list -- -D warnings
       - name: Run tests
         env:
           RUSTFLAGS: -D warnings
         run: cargo test --locked
-      - name: Build the plugins
-        run: cargo build --release --locked --target wasm32-unknown-unknown
-      - name: API 7 SDK and the hello plugin (examples/plugins/api7)
-        working-directory: examples/plugins/api7
+      - name: Build the plugins (the Rust ones with the SDK and componentize, the JavaScript one with jco)
         run: |
-          cargo fmt --all --check
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown -p patina-plugin-sdk -p hello -- -D warnings
-          RUSTFLAGS='-D warnings' cargo test --locked -p patina-plugin-sdk
-          ./build.sh hello "$RUNNER_TEMP/hello.wasm"
-      - name: Install minisign
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+          mkdir -p "$RUNNER_TEMP/components"
+          for name in hello alarm-list; do
+            ./build.sh "$name" "$RUNNER_TEMP/components/$name.wasm"
+          done
+          (cd status-counter \
+            && npm ci --ignore-scripts --no-audit --no-fund \
+            && ./build.sh "$RUNNER_TEMP/components/status-counter.wasm")
+          ls -la "$RUNNER_TEMP/components"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: binary
           path: bin
-      - name: Pack with patina --plugin-tool and check with patina --check-plugin
+      - name: Pack with patina --plugin-tool and check with verify
         run: |
           patina="$GITHUB_WORKSPACE/bin/patina"
           chmod +x "$patina"
           keys=$(mktemp -d)
           trap 'rm -rf "$keys"' EXIT
-          minisign -G -W -p "$keys/example.pub" -s "$keys/example.key"
-          sign=(--key "$keys/example.key" --pub "$keys/example.pub")
-          release=target/wasm32-unknown-unknown/release
+          "$patina" --plugin-tool keygen "$keys/example"
           mkdir -p out
-          "$patina" --plugin-tool pack hosts-list "$release/hosts_list.wasm" \
-            out/hosts-list.patina-plugin "${sign[@]}"
-          ./pack.sh send-selection "$release/send_selection.wasm" out/send-selection.patina-plugin
-          "$patina" --plugin-tool pack alarm-feed "$release/alarm_feed.wasm" \
-            out/alarm-feed.patina-plugin "${sign[@]}"
-          "$patina" --plugin-tool pack alarm-hint "$release/alarm_hint.wasm" \
-            out/alarm-hint.patina-plugin
-          "$patina" --plugin-tool pack github "$release/github.wasm" \
-            out/github.patina-plugin "${sign[@]}"
-          "$patina" --plugin-tool pack alarm-list "$release/alarm_list.wasm" \
-            out/alarm-list.patina-plugin "${sign[@]}"
+          # A component is taken from the build; a script and the texts are in the folder.
+          for name in hello alarm-list status-counter; do
+            "$patina" --plugin-tool pack "$name" "out/$name.patina-plugin" \
+              --key "$keys/example.key" --component "$RUNNER_TEMP/components/$name.wasm"
+          done
+          "$patina" --plugin-tool pack ip-marks out/ip-marks.patina-plugin --key "$keys/example.key"
           ls -la out
           for file in out/*.patina-plugin; do
-            "$patina" --check-plugin "$file"
+            "$patina" --plugin-tool verify "$file"
           done
+          # The same folder packs to the same bytes (unsigned; a signature is hedged).
+          "$patina" --plugin-tool pack hello "$keys/a.patina-plugin" --component "$RUNNER_TEMP/components/hello.wasm"
+          "$patina" --plugin-tool pack hello "$keys/b.patina-plugin" --component "$RUNNER_TEMP/components/hello.wasm"
+          cmp "$keys/a.patina-plugin" "$keys/b.patina-plugin"
       - name: Build and verify a plugin repository with patina --plugin-tool
         run: |
           patina="$GITHUB_WORKSPACE/bin/patina"
           keys=$(mktemp -d)
           trap 'rm -rf "$keys"' EXIT
-          minisign -G -W -p "$keys/repo.pub" -s "$keys/repo.key"
-          sign=(--key "$keys/repo.key" --pub "$keys/repo.pub")
-          release=target/wasm32-unknown-unknown/release
-          mkdir -p raw repo/files
-          for name in hosts-list send-selection alarm-feed alarm-hint github alarm-list; do
-            module="$release/${name//-/_}.wasm"
-            version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' "$name/manifest.toml" | head -n 1)
-            [ -n "$version" ] || { echo "::error::$name has no plain version"; exit 1; }
-            mkdir -p "raw/$name"
-            cp "$name/manifest.toml" "raw/$name/manifest.toml"
-            cp "$module" "raw/$name/plugin.wasm"
-            "$patina" --plugin-tool pack "raw/$name" "raw/$name/plugin.wasm" \
-              "repo/files/$name-$version.patina-plugin" "${sign[@]}"
+          "$patina" --plugin-tool keygen "$keys/repo"
+          "$patina" --plugin-tool keygen "$keys/other"
+          # The raw examples as the release job gets them: one folder per plugin with plugin.toml,
+          # the texts and plugin.wasm (or main.lua).
+          mkdir -p raw
+          for name in hello alarm-list status-counter ip-marks; do
+            mkdir "raw/$name"
+            cp "$name/plugin.toml" "raw/$name/"
+            cp -R "$name/l10n" "raw/$name/l10n"
+            if [ -f "$name/main.lua" ]; then
+              cp "$name/main.lua" "raw/$name/"
+            else
+              cp "$RUNNER_TEMP/components/$name.wasm" "raw/$name/plugin.wasm"
+            fi
           done
-          "$patina" --plugin-tool index repo "${sign[@]}" --name "Patina examples" \
-            --generated "$(git log -1 --format=%ct)"
-          "$patina" --plugin-tool verify repo
-          "$patina" --plugin-tool verify repo --pub "$keys/repo.pub"
-          for file in repo/files/*.patina-plugin; do
-            "$patina" --check-plugin "$file"
+          sh ../../ci/plugin-repo.sh "$patina" raw "$RUNNER_TEMP/repo" "$keys/repo.key" "$keys/repo.pub"
+          repo="$RUNNER_TEMP/repo"
+          "$patina" --plugin-tool verify "$repo"
+          fp=$("$patina" --plugin-tool fingerprint "$keys/repo.pub")
+          "$patina" --plugin-tool verify "$repo" --fingerprint "$fp"
+          for file in "$repo"/files/*.patina-plugin; do
+            "$patina" --plugin-tool verify "$file"
           done
-          # Built again from the same input: the same list (minisign signatures are deterministic).
-          cp repo/index.json "$keys/index.json"
-          "$patina" --plugin-tool index repo "${sign[@]}" --name "Patina examples" \
-            --generated "$(git log -1 --format=%ct)"
-          cmp repo/index.json "$keys/index.json"
           # A plugin file changed after the list was signed fails the check (exit code 1).
-          cp -R repo tampered
+          cp -R "$repo" tampered
           for file in tampered/files/*.patina-plugin; do
             printf 'x' >> "$file"
             break
@@ -929,11 +925,12 @@ jobs:
           code=0
           "$patina" --plugin-tool verify tampered || code=$?
           [ "$code" -eq 1 ] || { echo "::error::verify of a changed file gave $code, not 1"; exit 1; }
-          # Another key than the repository's fails as well.
-          minisign -G -W -p "$keys/other.pub" -s "$keys/other.key"
+          # Another key than the one pinned fails as well.
+          other=$("$patina" --plugin-tool fingerprint "$keys/other.pub")
           code=0
-          "$patina" --plugin-tool verify repo --pub "$keys/other.pub" || code=$?
+          "$patina" --plugin-tool verify "$repo" --fingerprint "$other" || code=$?
           [ "$code" -eq 1 ] || { echo "::error::verify with another key gave $code, not 1"; exit 1; }
+          rm -rf tampered
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: plugin-examples
@@ -1067,14 +1064,12 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
             apt-utils createrepo-c rpm gnupg minisign shellcheck
-      - name: Build the official plugin repository (dry run, throwaway key with a password)
+      - name: Build the official plugin repository (dry run, throwaway key)
         run: |
           keys=$(mktemp -d)
-          printf 'ci-test\n' > "$keys/pass"
-          # minisign reads the password (twice) from a pipe.
-          printf 'ci-test\nci-test\n' | minisign -G -p "$keys/throwaway.pub" -s "$keys/throwaway.key"
+          "$GITHUB_WORKSPACE/bin/patina" --plugin-tool keygen "$keys/throwaway"
           sh ci/plugin-repo.sh "$GITHUB_WORKSPACE/bin/patina" plugin-examples-raw \
-            "$RUNNER_TEMP/site-extra/plugins" "$keys/throwaway.key" "$keys/throwaway.pub" "$keys/pass"
+            "$RUNNER_TEMP/site-extra/plugins" "$keys/throwaway.key" "$keys/throwaway.pub"
           rm -rf "$keys"
       - name: Check the scripts
         run: shellcheck packaging/repo/*.sh ci/*.sh packaging/pkg-version.sh
@@ -1116,8 +1111,8 @@ jobs:
             sh packaging/repo/publish.sh "v$version" out arch-repo site
           cmp "$RUNNER_TEMP/ci-key.asc" site/patina-repo.asc
           test -f site/.nojekyll
-          test -f site/plugins/index.json && test -f site/plugins/index.json.minisig
-          test -f site/plugins/minisign.pub
+          test -f site/plugins/index.json && test -f site/plugins/index.json.sig
+          test -f site/plugins/repo.pub
           ls site/plugins/files/*.patina-plugin
           grep -q "$fpr" site/index.html
           find site -type f | sort

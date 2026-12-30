@@ -9,7 +9,7 @@
 //!
 //! Every call runs in a fresh Lua state: `main.lua` runs again from the top and then the
 //! function of the call (`init`, `on_event`, `view`, ...) is called. Nothing survives a call
-//! except what the script keeps in `patina.store`. See `docs/plugins-7-lua.md`.
+//! except what the script keeps in `patina.store`. See `docs/plugins/src/lua.md`.
 
 #[macro_use]
 mod convert;
@@ -210,6 +210,10 @@ impl Guest for LuaGuest {
     }
 
     fn on_event(&mut self, e: &Event) -> CallResult<()> {
+        // A one-shot timer that fired is not counted any more.
+        if e.kind == "timer" {
+            self.gated.timer_fired(&e.data);
+        }
         self.call(
             "on_event",
             false,

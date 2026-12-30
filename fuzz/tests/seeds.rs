@@ -302,33 +302,8 @@ fn plugin7_archive() {
 }
 
 #[test]
-fn plugin_archive() {
-    run("plugin_archive", patina_fuzz::plugin_archive);
-}
-
-#[test]
-fn plugin_manifest() {
-    run("plugin_manifest", patina_fuzz::plugin_manifest);
-}
-
-#[test]
-fn plugin_output() {
-    run("plugin_output", patina_fuzz::plugin_output);
-}
-
-#[test]
-fn plugin_ui_tree() {
-    run("plugin_ui_tree", patina_fuzz::plugin_ui_tree);
-}
-
-#[test]
 fn layout_json() {
     run("layout_json", patina_fuzz::layout_json);
-}
-
-#[test]
-fn plugin_layout() {
-    run("plugin_layout", patina_fuzz::plugin_layout);
 }
 
 #[test]
@@ -344,11 +319,6 @@ fn broadcast_filter() {
 #[test]
 fn export_file() {
     run("export_file", patina_fuzz::export_file);
-}
-
-#[test]
-fn plugin_fetch() {
-    run("plugin_fetch", patina_fuzz::plugin_fetch);
 }
 
 #[test]
@@ -384,21 +354,6 @@ fn modules_toml() {
 #[test]
 fn rights_toml() {
     run("rights_toml", patina_fuzz::rights_toml);
-}
-
-#[test]
-fn plugin_index() {
-    run("plugin_index", patina_fuzz::plugin_index);
-}
-
-#[test]
-fn plugin_settings() {
-    run("plugin_settings", patina_fuzz::plugin_settings);
-}
-
-#[test]
-fn plugin_form() {
-    run("plugin_form", patina_fuzz::plugin_form);
 }
 
 #[test]

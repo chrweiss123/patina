@@ -43,7 +43,6 @@ mod de_files;
 mod de_fixes;
 mod de_follow;
 mod de_formats;
-mod de_forms;
 mod de_git;
 mod de_groups;
 mod de_guard;
@@ -58,8 +57,6 @@ mod de_ioc_marks;
 mod de_jobs;
 mod de_keymap;
 mod de_keysui;
-mod de_layout;
-mod de_layout_view;
 mod de_layouts;
 mod de_levels;
 mod de_library;
@@ -78,14 +75,13 @@ mod de_palette;
 mod de_panels;
 mod de_panes;
 mod de_picker;
+mod de_plugin7;
 mod de_plugin_display;
 mod de_plugin_extend;
-mod de_plugin_files;
 mod de_plugin_net;
 mod de_plugin_repos;
 mod de_plugin_ui;
-mod de_plugin_v5_display;
-mod de_plugin_views;
+mod de_plugin_ui_tree;
 mod de_plugins;
 mod de_policy;
 mod de_polish;
@@ -101,7 +97,6 @@ mod de_rights;
 mod de_rule_editor;
 mod de_rules;
 mod de_runbooks;
-mod de_runtime;
 mod de_schemes;
 mod de_search;
 mod de_security_key;
@@ -109,7 +104,6 @@ mod de_sessions;
 mod de_settings;
 mod de_sharing;
 mod de_snippets;
-mod de_store;
 mod de_table;
 mod de_tabs;
 mod de_terminal;
@@ -129,10 +123,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 128] = [
-    de_layout::ENTRIES,
-    de_forms::ENTRIES,
-    de_store::ENTRIES,
+const TABLES: [&[(&str, &str)]; 122] = [
     de_agent::ENTRIES,
     de_agent_stop::ENTRIES,
     de_ai::ENTRIES,
@@ -192,7 +183,7 @@ const TABLES: [&[(&str, &str)]; 128] = [
     de_plugins::ENTRIES,
     de_groups::ENTRIES,
     de_transfer::ENTRIES,
-    de_plugin_files::ENTRIES,
+    de_plugin7::ENTRIES,
     de_plugin_net::ENTRIES,
     de_plugin_repos::ENTRIES,
     de_display::ENTRIES,
@@ -202,7 +193,7 @@ const TABLES: [&[(&str, &str)]; 128] = [
     de_menu_settings::ENTRIES,
     de_rule_editor::ENTRIES,
     de_plugin_ui::ENTRIES,
-    de_plugin_views::ENTRIES,
+    de_plugin_ui_tree::ENTRIES,
     de_tunnels::ENTRIES,
     de_editor::ENTRIES,
     de_compat::ENTRIES,
@@ -240,11 +231,8 @@ const TABLES: [&[(&str, &str)]; 128] = [
     de_library::ENTRIES,
     de_plugin_display::ENTRIES,
     de_plugin_extend::ENTRIES,
-    de_layout_view::ENTRIES,
-    de_plugin_v5_display::ENTRIES,
     de_hostinfo::ENTRIES,
     de_hostnotes::ENTRIES,
-    de_runtime::ENTRIES,
     de_trust::ENTRIES,
     de_panels::ENTRIES,
     de_misc::ENTRIES,

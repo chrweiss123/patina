@@ -6,6 +6,7 @@ mod agents_app;
 mod ai;
 mod allsearch;
 mod anim;
+mod base64;
 mod blocks;
 mod bookmarks;
 mod boxdraw;
@@ -41,6 +42,7 @@ mod dropdown;
 mod editor;
 mod editor_app;
 mod envpath;
+mod export_file;
 mod extras;
 mod extras_app;
 mod failures;
@@ -75,7 +77,6 @@ mod inventory_lists;
 mod inventory_store;
 mod jobs;
 mod kbd_guard;
-mod keyed_state;
 mod keyhelp;
 mod keymap;
 mod keyring;
@@ -128,24 +129,10 @@ mod persist_ring;
 mod persist_sock;
 mod picker;
 mod plugin;
-mod plugin7;
 mod plugin_app;
-mod plugin_card;
-mod plugin_display;
-mod plugin_display_app;
-mod plugin_extend_app;
-mod plugin_form_view;
-#[cfg(test)]
-mod plugin_layout_limits;
-#[cfg(test)]
-mod plugin_layout_shots;
-mod plugin_layout_view;
+mod plugin_marks;
 mod plugin_net;
-mod plugin_panel_app;
-mod plugin_rt;
-mod plugin_sidebar_width;
-mod plugin_tool;
-mod plugin_view_app;
+mod plugin_ui;
 mod policy;
 mod portal;
 mod present;
@@ -157,12 +144,12 @@ mod profile_menu;
 mod profiles;
 mod progress;
 mod quit_signal;
+mod ratelimit;
 mod recorder;
 mod recovery;
 mod recovery_app;
 mod render_mode;
 mod reopen;
-mod repo_client;
 mod rights_app;
 mod rights_card;
 mod rights_gate;
@@ -173,7 +160,6 @@ mod rulelog;
 mod rules;
 mod rules_app;
 mod rules_editor_app;
-mod rules_suggest;
 mod runbook;
 mod runbook_card;
 mod runbooks_app;
@@ -218,6 +204,8 @@ mod sftp;
 mod shell;
 mod shell_modes;
 mod shellint;
+#[cfg(test)]
+mod shots;
 mod sidebar;
 mod snippet_card;
 mod snippet_scope;
@@ -459,18 +447,12 @@ fn main() -> iced::Result {
             print!("{}", instance::USAGE);
             return Ok(());
         }
-        // For plugin authors; checks a file, never touches the installed plugins.
-        instance::Cli::CheckPlugin(file) => std::process::exit(plugin_app::check_plugin(&file)),
-        instance::Cli::MissingFile => {
-            eprintln!("patina: --check-plugin needs a file (see patina --help)");
-            std::process::exit(2);
-        }
         // For administrators; reads the policy (or the draft), changes nothing.
         instance::Cli::CheckPolicy(file) => std::process::exit(policy::check_cli(file.as_deref())),
         // For upgrades and bug reports; reads the user's files, writes nothing.
         instance::Cli::CheckConfig => std::process::exit(config_check::run()),
         // For plugin authors and the release job; never touches the installed plugins.
-        instance::Cli::PluginTool(args) => std::process::exit(plugin_tool::run(args)),
+        instance::Cli::PluginTool(args) => std::process::exit(plugin::tool::run(&args)),
         instance::Cli::Run {
             toggle,
             new_instance,
@@ -744,9 +726,9 @@ struct Pane {
     /// The coding agent in its foreground, and after a restart the offer to resume one (see
     /// `agents_app.rs`).
     agent: agents::PaneAgent,
-    /// The plugin view it shows instead of a terminal (see `plugin_view_app.rs`): its session
-    /// is idle and never runs.
-    plugin_view: Option<Box<plugin_panel_app::Open>>,
+    /// The plugin pane type it shows instead of a terminal (see `plugin_app/panes.rs`): its
+    /// session is idle and never runs.
+    plugin_view: Option<Box<plugin_app::PaneOpen>>,
     /// The kind and state of a pane this build does not draw (see `pane_kinds.rs`).
     foreign: Option<pane_kinds::Foreign>,
 }
@@ -883,11 +865,9 @@ struct Win {
     /// Open context menu (right click), otherwise `None`.
     menu: Option<menu::State>,
     /// The plugins' entries of the open context menu (`menu::Message::Plugin` indexes them).
-    menu_plugins: Vec<plugin_extend_app::MenuEntry>,
+    menu_plugins: Vec<plugin_app::view::MenuEntry>,
     /// The entries modules brought to the open context menu (`menu::Message::Module` indexes them).
     menu_modules: Vec<modules::MenuEntry>,
-    /// The host name under the pointer and its pane, while a plugin may want it (API 4).
-    hover_host: Option<(PaneId, String)>,
     /// The menu of profiles at the "+" button while it is open.
     profile_menu: Option<profile_menu::State>,
     /// The broadcast menu at the broadcast button while it is open.
@@ -928,8 +908,13 @@ struct Win {
     runbooks: runbooks_app::State,
     cockpit: cockpit_app::State,
     files: files_app::State,
-    /// The plugin sidebar shown in this window (see `plugin_panel_app.rs`).
-    plugin_panel: plugin_panel_app::State,
+    /// The plugin sidebar view shown in this window (see `plugin_app/view.rs`).
+    plugin_side: plugin_app::view::Side,
+    /// The items of plugins in the top bar as the bar draws them (kept up to date by
+    /// `plugin_sync_bars`).
+    plugin_top: Vec<plugin_app::view::BarView>,
+    /// The hover card of a plugin's mark under the pointer: the pane and the mark.
+    plugin_card: Option<(PaneId, view::PluginMark)>,
     /// The terminal pane that had the focus last (plugin answers type there while a plugin
     /// view has the focus, see `plugin_view_app.rs`).
     terminal_focus: Option<PaneId>,
@@ -943,8 +928,6 @@ struct Win {
     search: semsearch_app::Panel,
     /// Files dropped on the window and the card of an upload (see `dnd_app.rs`).
     dnd: dnd_app::State,
-    /// The save or open dialog of a plugin (see `plugin_app/file.rs`).
-    plugin_file: Option<plugin_app::file::Dialog>,
     /// A multi-line paste into several panes waiting for confirmation.
     pending_paste: Option<crate::modules::broadcast::ring::PendingPaste>,
     /// Input with a dangerous command for live hosts, held back until confirmed.
@@ -1013,10 +996,6 @@ struct Win {
     focused: bool,
     /// The items of the performance meter (empty while it is off; see `meter_app.rs`).
     meter_items: Vec<meter::Item>,
-    /// The newest plugin hint, shown in every window's header (see `plugin_app.rs`).
-    plugin_hint: Option<plugin_app::Hint>,
-    /// The header elements of plugins of API 3 (kept in step by `App::sync_plugin_items`).
-    plugin_items: Vec<plugin_display::HeaderItem>,
     /// The pills of the header the tab strip makes room for: the one of automatic rules and
     /// the one of the SSH tunnels (kept in step by `App::sync_header_pills`).
     header_pills: (Option<bool>, Option<titlebar::TunnelPill>),
@@ -1106,14 +1085,10 @@ struct App {
     logo: titlebar::Logo,
     /// The performance meter while it is switched on (see `meter_app.rs`).
     meter: Option<meter::Meter>,
-    /// The installed plugins and their runtime (see `plugin_app.rs`).
+    /// The installed plugins and their runtime (see `plugin_app/`).
     plugins: plugin_app::Plugins,
-    /// The calls of the plugin views, shared by their instances (see `plugin_view_app.rs`).
-    plugin_channels: plugin_view_app::Channels,
     /// The views of the preview panes by pane (see `modules/preview/app.rs`).
     previews: HashMap<PaneId, modules::preview::app::PreviewPane>,
-    /// The widths the user gave plugin sidebars (see `plugin_sidebar_width.rs`).
-    sidebar_widths: plugin_sidebar_width::Store,
     /// Last known keyboard modifier state.
     modifiers: Modifiers,
     /// File the layout is remembered in (`None`: do not remember).
@@ -1514,8 +1489,6 @@ enum Message {
     SnippetCard(snippet_card::Msg),
     /// Message of the sidebar and its panels (see `sidebar.rs`).
     Sidebar(sidebar::Msg),
-    /// Plugin views in panes, and the answers of all plugin views (see `plugin_view_app.rs`).
-    PluginView(plugin_view_app::Msg),
     /// A preview pane (see `modules/preview/app.rs`).
     Preview(PaneId, modules::preview::app::Msg),
     /// The timer that follows the end of a log shown in a preview pane.
@@ -1533,10 +1506,8 @@ enum Message {
     Guard(guard::Msg),
     /// Files dropped on a pane and the card of their upload (see `dnd_app.rs`).
     Dnd(dnd_app::Msg),
-    /// Loading, answers and the tick of the plugins (see `plugin_app.rs`).
+    /// Loading, answers and the tick of the plugins (see `plugin_app/`).
     Plugin(plugin_app::Msg),
-    /// The notices and header elements of plugins (see `plugin_display_app.rs`).
-    PluginDisplay(plugin_display::Msg),
     /// A finished export or import of the settings (see `transfer_app.rs`).
     Transfer(transfer_app::Msg),
     /// A button of the bar of an ended or disconnected connection.
@@ -2064,11 +2035,7 @@ impl App {
             logo: titlebar::Logo::new(),
             meter: None,
             plugins: plugin_app::Plugins::none(),
-            plugin_channels: plugin_view_app::Channels::default(),
             previews: HashMap::new(),
-            sidebar_widths: plugin_sidebar_width::Store::open(
-                plugin_sidebar_width::Store::default_path(),
-            ),
             modifiers: Modifiers::empty(),
             state_file,
             last_saved: None,
@@ -2325,7 +2292,7 @@ impl App {
         if let Some(pane) = self.attach_next(size, &leaf) {
             return Some(pane);
         }
-        // A plugin view comes back and reads its view again (see `plugin_view_app.rs`).
+        // A plugin pane comes back and reads its tree again (see `plugin_app/panes.rs`).
         if let Some(view) = leaf.plugin_view.as_ref().filter(|view| view.is_valid()) {
             return self.plugin_view_restored(size, view, leaf.name.clone());
         }
@@ -2464,7 +2431,7 @@ impl App {
                 .as_deref()
                 .map(|open| session_state::ViewSnap {
                     plugin: open.plugin.clone(),
-                    panel: open.panel.clone(),
+                    panel: open.kind.clone(),
                 }),
         }
     }
@@ -3327,8 +3294,10 @@ impl App {
             Bar::OpenMeter => self.w.meter_card = !self.w.meter_card && self.meter.is_some(),
             Bar::AutomaticPause => return self.toggle_automatic_pause(),
             Bar::OpenTunnels => return self.open_tunnel_list(None),
-            Bar::PluginItem(name) => {
-                return self.plugin_display_message(plugin_display::Msg::HeaderClick(name))
+            Bar::PluginItem { plugin, command } => {
+                if let Some(command) = command {
+                    return self.run_plugin_command(&plugin, &command);
+                }
             }
             Bar::ToggleMaximize => return self.window_task(iced::window::toggle_maximize),
             Bar::CloseWindow => return self.request_close_window(),
@@ -3396,7 +3365,6 @@ impl App {
             self.ask_system_scheme_if_wanted(),
             self.rules_flush(),
             self.sharing_flush(),
-            self.plugin_views_due(),
             self.previews_due(),
         ]);
         let after = self.tab_view_state();
@@ -4104,7 +4072,6 @@ impl App {
             Message::Library(message) => return self.library_message(message),
             Message::SnippetCard(message) => return self.snippet_card_message(message),
             Message::Sidebar(message) => return self.sidebar_message(message),
-            Message::PluginView(message) => return self.plugin_view_message(message),
             Message::Preview(id, message) => return self.preview_message(id, message),
             Message::PreviewTick => return self.previews_tick(),
             Message::WhatsNew(message) => return self.whats_new_message(message),
@@ -4112,7 +4079,6 @@ impl App {
             Message::Guard(message) => return self.guard_message(message),
             Message::Dnd(message) => return self.dnd_message(message),
             Message::Plugin(message) => return self.plugin_message(message),
-            Message::PluginDisplay(message) => return self.plugin_display_message(message),
             Message::Transfer(message) => return self.transfer_message(message),
             Message::LinkCard(message) => return self.link_card_message(message),
             Message::FileLinkOpened(outcome) => self.file_link_opened(outcome),
@@ -4192,6 +4158,14 @@ impl App {
                 self.rules.queue(rules_app::Queued::CommandEnd {
                     pane,
                     info: info.clone(),
+                });
+                self.plugin_event(patina_events::Event::BlockFinished {
+                    pane: patina_ids::PaneId(pane),
+                    block: info.block.id,
+                    exit: info.exit,
+                    millis: info
+                        .duration
+                        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
                 });
                 // A guessed block's end is no report of the shell: the watch of the done
                 // notice reports such commands (no second notice, no desktop notification).
@@ -4888,9 +4862,11 @@ impl App {
         if self.settings_dialog.is_none() {
             focus::clear(focus::Scope::Settings);
             let mut dialog = settings_ui::State::new();
+            // The pages of the running plugins come in `plugin_page_refresh`.
             let (active, texts, set) = self.settings_active();
             dialog.set_active(&active, &texts, &self.settings, &set);
             dialog.modules.set_rows(self.modules.rows());
+            self.plugins.page_seen = u64::MAX;
             dialog.settings_reloaded(&self.settings);
             dialog.selections.open(&self.selections.list);
             dialog.editor.file_left = self.editor_history.file_left();
@@ -5032,8 +5008,8 @@ impl App {
                 self.rules_page_refresh();
                 task
             }
-            // Settings of modules and plugins: nothing in the application reads them yet.
-            settings_ui::Outcome::Extra(_) => Task::none(),
+            // Settings of plugins (the pages they added).
+            settings_ui::Outcome::Extra(changes) => self.plugin_setting_changes(changes),
             settings_ui::Outcome::Modules(request) => self.modules_request(request),
             settings_ui::Outcome::Rules(request) => self.rules_request(request),
             settings_ui::Outcome::Plugins(request) => self.plugin_request(request),
@@ -5054,8 +5030,6 @@ impl App {
                 Task::batch([close, self.open_evidence_logs()])
             }
         };
-        // The Plugins page asks the keyring where the tokens stand when it shows up.
-        let tokens = self.plugin_token_check();
         // The Tunnels page offers the hosts of the host sources.
         let hosts = self.tunnel_hosts_task();
         let keys = if ai_page {
@@ -5064,7 +5038,8 @@ impl App {
             self.ai_page_refresh();
             Task::none()
         };
-        Task::batch([task, reveal, scroll, tokens, hosts, keys])
+        let repos = self.plugin_repos_load();
+        Task::batch([task, reveal, scroll, hosts, keys, repos])
     }
 
     /// Closes the settings dialog; text edits that wait to be applied are applied first.
@@ -5379,8 +5354,6 @@ impl App {
         apply_language(self.settings.general.language);
         self.remote_devices_log_folder();
         self.sync_meter();
-        // The user may have hidden a plugin's header bar entries.
-        self.sync_plugin_items(std::time::Instant::now());
         self.sync_git_info();
         self.sync_history_file(true);
         logging::set_setting(self.settings.general.log_level);
@@ -6102,12 +6075,10 @@ impl App {
                 self.block_hovered(id, block);
                 return Task::none();
             }
-            ViewEvent::HostHover(host) => return self.plugin_hover(id, host),
-            ViewEvent::CardAction {
-                plugin,
-                action,
-                host,
-            } => return self.plugin_card_action(id, &plugin, action, host),
+            ViewEvent::PluginMark(mark) => {
+                self.w.plugin_card = mark.map(|mark| (id, mark));
+                return Task::none();
+            }
             ViewEvent::CopyMatch(text) => {
                 let end = self.update_view(id, ViewEvent::Select(Selecting::End));
                 return Task::batch([end, self.copy_log_match(text)]);
@@ -6277,8 +6248,7 @@ impl App {
             ViewEvent::PointerEntered
             | ViewEvent::Zoom(_)
             | ViewEvent::BlockHover(_)
-            | ViewEvent::HostHover(_)
-            | ViewEvent::CardAction { .. }
+            | ViewEvent::PluginMark(_)
             | ViewEvent::CopyMatch(_) => {}
         }
         Task::none()
@@ -6418,6 +6388,7 @@ impl App {
             None => grid,
         };
         let grid: Element<'_, Message> = match self.sidebar_view(win) {
+            Some(sidebar) if self.plugin_side_left(win) => iced::widget::row![sidebar, grid].into(),
             Some(sidebar) => iced::widget::row![grid, sidebar].into(),
             None => grid,
         };
@@ -6434,6 +6405,11 @@ impl App {
                 )
             },
         );
+        // The status bar of the plugins, at the bottom of the window.
+        let grid: Element<'_, Message> = match self.plugin_status_bar() {
+            Some(status) => column![grid, on_window(status)].into(),
+            None => grid,
+        };
         let body: Element<'_, Message> = match update {
             Some(banner) => column![on_window(banner), grid].into(),
             None => grid,
@@ -6480,11 +6456,7 @@ impl App {
                     }),
                 keymap: &self.keymap,
                 meter: self.bar_meter(win),
-                hint: win
-                    .plugin_hint
-                    .as_ref()
-                    .map(|hint| (hint.text.as_str(), hint.tip.as_str())),
-                items: &win.plugin_items,
+                items: &win.plugin_top,
                 strip_offset: win.tab_scroll,
                 automatic: self.automatic_pill(),
                 tunnels: self.tunnel_pill(),
@@ -6563,10 +6535,9 @@ impl App {
             ligatures: self.settings.appearance.ligatures,
             loghl: self.log_highlighter(pane),
             ioc_marks: self.ioc_marker(pane),
+            plugin_marks: self.plugins.marks(),
             present: self.present_masker(),
             time_hover: self.settings.terminal.time_hover,
-            host_watch: self.plugins_watch_hosts(),
-            host_cards: self.plugin_cards(pane.id),
         };
         let id = pane.id;
         let canvas = Element::from(
@@ -6629,10 +6600,7 @@ impl App {
                         .is_some_and(|l| l.connect.unencrypted()),
                     git: pane.git_info().map(git_app::header),
                     vpn: pane.vpn.as_ref().map(vpn_app::header),
-                    badges: modules::checks::app::with_badge(
-                        self.checks_badge(id, &pane.checks),
-                        self.pane_badges_view(pane.host.as_deref()),
-                    ),
+                    badges: self.checks_badge(id, &pane.checks),
                 },
                 move |msg| Message::Rename(id, msg),
             );
@@ -6742,6 +6710,8 @@ impl App {
         let canvas = self.with_password_bar(canvas, id, bar_width, focused);
         // After a restart: the offer to resume the coding agent that ran here.
         let canvas = self.with_agent_bar(canvas, pane, bar_width);
+        // The items plugins put in the head and the foot of a pane.
+        let canvas = self.with_plugin_pane_bars(canvas);
         // The rounded pane: its padding keeps text away from the corners and the
         // canvas out of the dividers' grab zones (see divider.rs). The border
         // and glow show the state: focused (verdigris), broadcasting (copper),
@@ -6793,6 +6763,7 @@ impl App {
             None => body,
         };
         let content = self.with_drop_overlay(ctx, pane, content);
+        let content = self.with_plugin_card(id, content);
         // Click mode of the broadcast selection: the click chooses the pane.
         let content: Element<'_, Message> = match &self.pick_click {
             Some(clicks) => {
@@ -6882,19 +6853,11 @@ impl App {
         let mut layers = Vec::new();
         // Below menus and dialogs: a short hint never covers what asks for an answer.
         if let Some(hint) = &win.toast {
-            layers.push(match hint.plugin.as_deref() {
-                Some(notice) => plugin_display::toast_view(
-                    hint,
-                    notice,
-                    Message::ToastDismiss,
-                    Message::PluginDisplay(plugin_display::Msg::NoticeAction),
-                ),
-                None => toast::view(
-                    hint,
-                    Message::ToastDismiss,
-                    hint.action.map(Message::ToastJump),
-                ),
-            });
+            layers.push(toast::view(
+                hint,
+                Message::ToastDismiss,
+                hint.action.map(Message::ToastJump),
+            ));
         }
         // The context menu covers the whole window view (mouse position = window coordinates).
         if let Some(state) = win.menu {
@@ -7003,7 +6966,6 @@ impl App {
         layers.extend(self.watch_card_layer(win, appear(anim::Key::Watch), now));
         layers.extend(self.runbook_card_layer(win, appear(anim::Key::RunbookCard)));
         layers.extend(self.dnd_card_layer(win, appear(anim::Key::DropCard)));
-        layers.extend(self.plugin_file_layer(win, appear(anim::Key::PluginFile)));
         if let Some(picker) = &win.picker {
             layers.push(picker.view(appear(anim::Key::Picker)).map(Message::Picker));
         }
@@ -7304,9 +7266,11 @@ impl App {
                     // A plugin file dropped on the window opens its install review (X11 only:
                     // winit has no file drops on Wayland).
                     iced::Event::Window(iced::window::Event::FileDropped(path))
-                        if settings_plugins::is_plugin_file(&path) =>
+                        if crate::settings_plugins::is_plugin_file(&path) =>
                     {
-                        Some(Message::Plugin(plugin_app::Msg::Dropped(path)))
+                        Some(Message::Plugin(plugin_app::Msg::Page(
+                            plugin_app::page::Msg::Dropped(path),
+                        )))
                     }
                     // An export file opens the import with its preview.
                     iced::Event::Window(iced::window::Event::FileDropped(path))
@@ -7408,8 +7372,6 @@ impl App {
         subscriptions.push(self.blink_subscription());
         subscriptions.push(self.meter_subscription());
         subscriptions.push(self.plugin_subscription());
-        subscriptions.push(self.plugin_layout_subscription());
-        subscriptions.push(self.plugin_sidebar_subscription());
         subscriptions.push(self.git_subscription());
         subscriptions.push(self.checks_subscription());
         subscriptions.push(self.files_follow_subscription());
@@ -9094,7 +9056,6 @@ impl App {
         if run {
             self.deliver(&pending.targets, &pending.bytes, pending.origin);
         }
-        self.plugin_answered(&pending, run);
         // The input editor keeps its text when the command was not sent.
         if let Origin::Editor(pane) = pending.origin {
             if run {
@@ -9742,9 +9703,8 @@ impl App {
         let config::Hosts {
             history, teleport, ..
         } = self.settings.hosts;
-        let extra = self.plugin_host_sources();
         let load = Task::perform(
-            updater::blocking(move || picker::load(history, teleport, extra)),
+            updater::blocking(move || picker::load(history, teleport)),
             move |result| Message::Picker(picker::Msg::Loaded(id, result)),
         );
         // A note edited by hand shows when the picker opens.
@@ -9843,7 +9803,7 @@ impl App {
             }
             picker::Msg::User(user) => picker.user = user,
             picker::Msg::Loaded(id, result) => {
-                let result = result.map(|(mut hosts, errors, extras)| {
+                let result = result.map(|(mut hosts, errors)| {
                     hosts.extend(devices);
                     let (hosts, keys) = self.inventory.compose(
                         hosts,
@@ -9851,14 +9811,12 @@ impl App {
                         self.settings.hosts.lists,
                     );
                     picker.set_inventory(Arc::clone(self.inventory.inventory()), keys);
-                    (hosts, errors, extras)
+                    (hosts, errors)
                 });
                 picker.loaded(id, result);
                 for notice in self.inventory.take_notices() {
                     self.add_notice(notice);
                 }
-                // The plugins' host sources: their failures count as every call's do.
-                self.plugin_host_outcomes();
             }
             picker::Msg::Click(index) => {
                 if picker.click(index, Instant::now()) {
@@ -9979,7 +9937,6 @@ impl App {
             })
             .collect();
         let host_lists = crate::inventory_lists::saved();
-        let plugin_snippets = self.plugin_snippets();
         // The panes a snippet would reach, looked at once (not once per snippet), and only if
         // a snippet has a scope.
         let reached = if self
@@ -9988,15 +9945,12 @@ impl App {
             .list
             .iter()
             .any(|snippet| !snippet.scope.is_everywhere())
-            || plugin_snippets
-                .iter()
-                .any(|(_, _, snippet)| !snippet.scope.is_everywhere())
         {
             self.snippet_targets()
         } else {
             Vec::new()
         };
-        let info = |snippet: &snippets::Snippet, plugin: Option<(String, String)>| {
+        let info = |snippet: &snippets::Snippet| {
             let everywhere = snippet.scope.is_everywhere();
             palette_entries::SnippetInfo {
                 name: snippet.name.clone(),
@@ -10008,10 +9962,9 @@ impl App {
                     Self::scope_misses(&snippet.scope, &reached, &host_lists)
                 },
                 panes: reached.len(),
-                plugin,
             }
         };
-        // The active workspace offers only its own snippets (those of plugins stay).
+        // The active workspace offers only its own snippets.
         let workspace = self.active_workspace();
         let snippets = self
             .settings
@@ -10019,10 +9972,7 @@ impl App {
             .list
             .iter()
             .filter(|snippet| workspace.is_none_or(|space| space.offers_snippet(&snippet.name)))
-            .map(|snippet| info(snippet, None))
-            .chain(plugin_snippets.iter().map(|(plugin, title, snippet)| {
-                info(snippet, Some(((*plugin).to_owned(), (*title).to_owned())))
-            }))
+            .map(info)
             .collect();
         let lists = host_lists
             .into_iter()
@@ -10356,14 +10306,10 @@ impl App {
                 self.stop_watch(self.focused().id, watch::Stop::User);
                 Task::none()
             }
-            Command::InsertPluginSnippet { plugin, name } => {
-                let snippet = self.plugin_snippet(&plugin, &name);
-                self.insert_snippet_checked(snippet, Some(&plugin))
-            }
             Command::Plugin { plugin, command } => self.run_plugin_command(&plugin, &command),
             Command::PluginPanel { plugin, panel } => self.toggle_plugin_panel(&plugin, &panel),
             Command::PluginView { plugin, panel, tab } => {
-                self.open_plugin_view(&plugin, &panel, tab)
+                self.open_plugin_pane(&plugin, &panel, tab)
             }
             // Only meaningful in the open palette (`palette_run` handles it there).
             Command::ShowHiddenSnippets(on) => {
@@ -10574,7 +10520,7 @@ impl App {
     /// values first; the text then goes the way a paste goes (`snippet_send`).
     fn insert_snippet(&mut self, name: &str) -> Task<Message> {
         let snippet = self.settings.snippets.get(name).cloned();
-        self.insert_snippet_checked(snippet, None)
+        self.insert_snippet_checked(snippet)
     }
 
     /// Inserts `snippet` (the user's own, or one of the plugin `plugin`) after the checks of
@@ -10582,7 +10528,6 @@ impl App {
     pub(crate) fn insert_snippet_checked(
         &mut self,
         snippet: Option<snippets::Snippet>,
-        plugin: Option<&str>,
     ) -> Task<Message> {
         // Another question is open: one at a time.
         if [Modal::RunConfirm, Modal::PasteConfirm, Modal::SnippetScope]
@@ -10614,7 +10559,6 @@ impl App {
                     scope: snippet.scope.describe(),
                     misses,
                     total: reached.len(),
-                    plugin: plugin.map(str::to_owned),
                     enter: snippet.enter,
                 });
                 // Cancel (the first button) has the focus; Enter keeps cancelling.
@@ -10623,18 +10567,14 @@ impl App {
                 return Task::none();
             }
         }
-        self.insert_snippet_now(snippet, plugin)
+        self.insert_snippet_now(snippet)
     }
 
     /// Inserts a snippet whose scope was checked (or that the user wants anyway): the card asks
-    /// for the placeholder values first, if it has any. `plugin`: the plugin it comes from.
-    fn insert_snippet_now(
-        &mut self,
-        snippet: snippets::Snippet,
-        plugin: Option<&str>,
-    ) -> Task<Message> {
+    /// for the placeholder values first, if it has any.
+    fn insert_snippet_now(&mut self, snippet: snippets::Snippet) -> Task<Message> {
         if snippets::placeholders(&snippet.text).is_empty() {
-            return self.snippet_send(snippet.text, snippet.enter, plugin);
+            return self.snippet_send(snippet.text, snippet.enter);
         }
         self.w.menu = None;
         self.w.profile_menu = None;
@@ -10643,7 +10583,6 @@ impl App {
         let values = self.snippet_values.get(&snippet.name);
         let mut card = snippet_card::State::new(snippet, values);
         card.pane = Some(self.focused().id);
-        card.plugin = plugin.map(str::to_owned);
         let focus = card.focus_first().map(Message::SnippetCard);
         self.w.snippet_card = Some(card);
         focus
@@ -10657,17 +10596,13 @@ impl App {
     /// (`hold_plugin_snippet`), also with the input editor on: once confirmed it goes to the
     /// shell directly, as other plugin text does. Everything else goes into an input editor
     /// that takes the keys.
-    fn snippet_send(&mut self, text: String, enter: bool, plugin: Option<&str>) -> Task<Message> {
+    fn snippet_send(&mut self, text: String, enter: bool) -> Task<Message> {
         // Whatever the text is made of, control characters other than line breaks and tabs never get through.
         let text = snippets::clean_text(&text);
         if text.is_empty() && !enter {
             return Task::none();
         }
         let source = self.focused().id;
-        if let Some(plugin) = plugin.filter(|_| text.contains('\n')) {
-            self.hold_plugin_snippet(plugin, source, &text, enter);
-            return Task::none();
-        }
         // Into the input editor that takes the keys; with Enter it is sent from there.
         let text = match self.editor_takes_snippet(text, enter) {
             Ok(task) => return task,
@@ -10735,15 +10670,12 @@ impl App {
             return Task::none();
         }
         // The snippet may have changed or gone meanwhile; the checks of a paste still follow.
-        let snippet = match &pending.plugin {
-            Some(plugin) => self.plugin_snippet(plugin, &pending.name),
-            None => self.settings.snippets.get(&pending.name).cloned(),
-        };
+        let snippet = self.settings.snippets.get(&pending.name).cloned();
         match snippet {
             Some(mut snippet) => {
                 // Picked from the input editor's list: still only into the field.
                 snippet.enter &= pending.enter;
-                self.insert_snippet_now(snippet, pending.plugin.as_deref())
+                self.insert_snippet_now(snippet)
             }
             None => Task::none(),
         }
@@ -10784,7 +10716,6 @@ impl App {
             snippet_card::Outcome::Insert { insertion, values } => {
                 let name = card.snippet.name.clone();
                 let pane = card.pane;
-                let plugin = card.plugin.take();
                 self.w.snippet_card = None;
                 self.snippet_values.insert(name, values);
                 // The pane the snippet was checked for closed meanwhile (its shell ended, a
@@ -10796,7 +10727,7 @@ impl App {
                     );
                     return Task::none();
                 }
-                self.snippet_send(insertion.text, insertion.enter, plugin.as_deref())
+                self.snippet_send(insertion.text, insertion.enter)
             }
         }
     }
@@ -13782,11 +13713,7 @@ mod tests {
         };
         let _ = app.update(Message::Picker(picker::Msg::Loaded(
             load_id,
-            Ok((
-                vec![host],
-                vec!["Teleport: offline".into()],
-                Default::default(),
-            )),
+            Ok((vec![host], vec!["Teleport: offline".into()])),
         )));
         let _ = app.update(Message::Picker(picker::Msg::Query(String::new())));
         let _ = app.update(Message::Picker(picker::Msg::User(
@@ -13820,7 +13747,7 @@ mod tests {
         // A late result for a closed picker is ignored.
         let _ = app.update(Message::Picker(picker::Msg::Loaded(
             load_id,
-            Ok((Vec::new(), Vec::new(), Default::default())),
+            Ok((Vec::new(), Vec::new())),
         )));
         assert!(app.w.picker.is_none());
         enter(&mut app);
@@ -21695,7 +21622,6 @@ mod tests {
         let _ = app.snippet_send(
             app.settings.snippets.get("Sneaky").unwrap().text.clone(),
             false,
-            None,
         );
         assert!(wait_for(&app, "^[[200~a[201~b^[[201~"), "{}", screen(&app));
         assert!(!screen(&app).contains("^[[201~b"), "{}", screen(&app));

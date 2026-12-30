@@ -31,13 +31,4 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Zeigt Zweig, geänderte Dateien, Vorsprung/Rückstand und den letzten Commit des Ordners, in dem ein lokales Pane steht. Patina führt nur lesende git-Befehle auf diesem Computer aus (nie fetch, pull oder push) und schaut nie in Panes von Hosts.",
     ),
     // The plugin right
-    (
-        "Git branch and remote of the active pane",
-        "Git-Zweig und Remote des aktiven Panes",
-    ),
-    ("Git", "Git"),
-    (
-        "Branch and remote (host and repository path, never a password) of a local pane's folder, from the Git info. With network access the plugin can send them to its servers.",
-        "Zweig und Remote (Host und Repository-Pfad, nie ein Passwort) des Ordners eines lokalen Panes, aus der Git-Info. Mit Netzwerkzugriff kann das Plugin sie an seine Server senden.",
-    ),
 ];

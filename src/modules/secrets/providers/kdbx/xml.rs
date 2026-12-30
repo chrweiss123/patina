@@ -578,7 +578,7 @@ pub fn parse(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::plugin::file::encode_base64;
+    use crate::base64::encode as encode_base64;
 
     pub(crate) fn stream() -> InnerStream {
         super::super::payload::tests::stream_for(&[0x42; 64])

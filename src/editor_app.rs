@@ -1093,7 +1093,7 @@ impl App {
                         snippet.enter = false;
                         snippet
                     });
-                let task = self.insert_snippet_checked(snippet, None);
+                let task = self.insert_snippet_checked(snippet);
                 self.editor_suggest(pane);
                 Task::batch([task, self.editor_refocus(pane)])
             }

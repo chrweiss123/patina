@@ -229,9 +229,7 @@ impl App {
                 .map(|tab| self.restart_shell(*tab))
                 .collect();
         }
-        if let Some(pending) = self.w.pending_run.take() {
-            self.plugin_answered(&pending, false);
-        }
+        self.w.pending_run.take();
         let win = &mut self.w;
         win.focused = false;
         win.menu = None;

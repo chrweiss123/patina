@@ -3530,6 +3530,7 @@ dependencies = [
  "minisign-verify",
  "patina-commands",
  "patina-docks",
+ "patina-events",
  "patina-fluent",
  "patina-ids",
  "patina-inventory",

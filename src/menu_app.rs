@@ -19,8 +19,7 @@ impl App {
             state.preview = self.preview_menu_entry(pane);
         }
         state.setup = menu::Setup {
-            no_snippets: self.settings.snippets.list.is_empty()
-                && self.plugin_snippets().is_empty(),
+            no_snippets: self.settings.snippets.list.is_empty(),
             no_rules: self.settings.rules.list.is_empty(),
             plugin_commands: !self.plugin_palette_commands().is_empty(),
             ai: self.ai.ready(),

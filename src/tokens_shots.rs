@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Pictures of the chrome in dark and light: the main window, the settings window and a
 //! menu, drawn with the software renderer into `PATINA_SCREENS_DIR` (see
-//! `plugin_layout_shots`). To look at, not to compare.
+//! `shots`). To look at, not to compare.
 
 use iced::{Point, Size};
 
 use crate::colors::{self, Scheme};
-use crate::plugin_layout_shots::{shot, terminal_lines};
+use crate::shots::{shot, terminal_lines};
 use crate::{menu, titlebar, Message};
 
 const WINDOW: Size = Size::new(1440.0, 900.0);

@@ -1,0 +1,57 @@
+# Status counter: an example of plugin API 7 in JavaScript (built with jco).
+id = "status-counter"
+name = "Status counter"
+version = "1.0.0"
+api = 7
+authors = ["The Patina authors"]
+license = "MIT OR Apache-2.0"
+description = "A counter in the status bar and a command that counts, in JavaScript"
+component = "plugin.wasm"
+
+[[rights]]
+id = "store"
+why = "Keeps the count."
+
+[[rights]]
+id = "settings"
+why = "Reads the step."
+
+[[rights]]
+id = "ui.toast"
+why = "Shows the new count."
+
+[[rights]]
+id = "dock.statusbar"
+why = "Shows the count in the status bar."
+
+[[rights]]
+id = "dock.command"
+why = "Adds the commands Count and Reset, with a shortcut."
+
+[[rights]]
+id = "dock.settings"
+why = "Adds the settings page with the step."
+
+[[rights]]
+id = "dock.refresh"
+why = "Redraws the counter after a change."
+
+[docks]
+statusbar = ["clicks"]
+command = ["count", "reset"]
+
+[[settings]]
+id = "general"
+title = "settings-general"
+
+[[settings.items]]
+key = "step"
+title = "setting-step"
+help = "setting-step-help"
+kind = "integer"
+min = 1
+max = 10
+default = 1
+
+[l10n]
+files = ["l10n/en.ftl", "l10n/de.ftl"]

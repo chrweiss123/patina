@@ -19,7 +19,6 @@
 // The UI is added in a later step; until then most of this is used by tests only.
 
 pub mod detect;
-pub mod extra;
 pub mod files;
 pub mod fuzzy;
 pub mod history;
@@ -231,11 +230,6 @@ pub trait HostSource: Send + Sync {
     fn label(&self) -> String;
     /// All hosts of this source. Errors are short texts for the user.
     fn load(&self) -> Result<Vec<Host>, String>;
-    /// [`load`](Self::load) with the extras of the hosts that have some (plugin API 3); the
-    /// built-in sources have none.
-    fn load_with_extras(&self) -> Result<(Vec<Host>, extra::Extras), String> {
-        self.load().map(|hosts| (hosts, extra::Extras::new()))
-    }
 }
 
 /// A source that could not be loaded.
@@ -261,8 +255,6 @@ impl SourceError {
 pub struct Loaded {
     pub hosts: Vec<Host>,
     pub errors: Vec<SourceError>,
-    /// The extras of the hosts whose source gave some.
-    pub extras: extra::Extras,
 }
 
 /// The set of active host sources.
@@ -318,12 +310,11 @@ impl Registry {
     /// Blocks for as long as the slowest source (Teleport: a few seconds at
     /// most), so it must run on a background thread, never on the UI thread.
     pub fn load(&self) -> Loaded {
-        type SourceResult = Result<(Vec<Host>, extra::Extras), String>;
-        let results: Vec<SourceResult> = std::thread::scope(|scope| {
+        let results: Vec<Result<Vec<Host>, String>> = std::thread::scope(|scope| {
             let handles: Vec<_> = self
                 .sources
                 .iter()
-                .map(|source| scope.spawn(|| source.load_with_extras()))
+                .map(|source| scope.spawn(|| source.load()))
                 .collect();
             handles
                 .into_iter()
@@ -337,10 +328,7 @@ impl Registry {
         let mut loaded = Loaded::default();
         for (source, result) in self.sources.iter().zip(results) {
             match result {
-                Ok((hosts, extras)) => {
-                    loaded.hosts.extend(hosts);
-                    loaded.extras.extend(extras);
-                }
+                Ok(hosts) => loaded.hosts.extend(hosts),
                 Err(message) => loaded.errors.push(SourceError {
                     source: source.id().to_owned(),
                     label: source.label(),

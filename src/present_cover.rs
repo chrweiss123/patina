@@ -42,14 +42,13 @@ const SECRETS: [&str; 6] = [
 ];
 
 /// Every panel of the sidebar.
-const PANELS: [Panel; 8] = [
+const PANELS: [Panel; 7] = [
     Panel::Runbooks,
     Panel::Hosts,
     Panel::Files,
     Panel::Ai,
     Panel::Agent,
     Panel::Search,
-    Panel::Plugin,
     Panel::Remote,
 ];
 
@@ -179,25 +178,6 @@ fn host(name: &str, user: Option<&str>) -> crate::hosts::Host {
         source: crate::hosts::SourceId::SshConfig,
         connect: crate::hosts::Connect::Ssh,
     }
-}
-
-/// What a load finds: a host of a plugin with a subtitle holding [`SAMPLE`] and a badge naming
-/// the alias (plugin API 3).
-fn plugin_host() -> crate::picker::Found {
-    use crate::hosts::extra::{Extra, Extras, Severity};
-    let host = crate::hosts::Host {
-        source: crate::hosts::SourceId::Other {
-            id: "plugin:alarms".into(),
-            label: "Alarms".into(),
-        },
-        ..host("alarm-7", None)
-    };
-    let mut extras = Extras::new();
-    extras.insert(
-        host.clone(),
-        Extra::new(Some(SAMPLE), Severity::Critical, Some("bastion")).expect("extras"),
-    );
-    (vec![host], Vec::new(), std::sync::Arc::new(extras))
 }
 
 /// A tunnel to the sample's hosts.
@@ -394,7 +374,6 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
                 scope: "bastion, 10.20.30.40".into(),
                 misses: vec!["db-prod-7.example.net".into(), "alice@bastion".into()],
                 total: 2,
-                plugin: None,
                 enter: true,
             });
             single(true)
@@ -498,9 +477,9 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             single(true)
         }
         Modal::Decoder => {
+            use crate::base64::encode as encode_base64;
             use crate::modules::soc::decoder::Decoder;
             use crate::modules::soc::decoder_card::{Msg, State};
-            use crate::plugin::file::encode_base64;
             let (input, decoder) = match variant {
                 // The sample in base64, decoded.
                 0 => (encode_base64(SAMPLE.as_bytes()), Some(Decoder::Base64)),
@@ -529,12 +508,11 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             Some(true)
         }
         Modal::Iocs => {
-            use crate::modules::soc::iocs_card::{Enricher, Msg, State};
-            use crate::plugin::enrich::{Enrichment, Verdict};
+            use crate::modules::soc::iocs_card::{Msg, State};
             if variant > 2 {
                 return None;
             }
-            // Scanning, then the sample's values (defanged in variant 2) with a plugin's text.
+            // Scanning, then the sample's values (defanged in variant 2)
             let mut state = State::scanning(SAMPLE.to_owned(), 1, format!("~/{SAMPLE}.txt"));
             if variant > 0 {
                 state.apply(&Msg::Scanned(
@@ -543,22 +521,6 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
                 ));
                 state.apply(&Msg::Defang(variant == 2));
                 state.apply(&Msg::TickAll(true));
-                state.enrichers = vec![Enricher {
-                    name: "intel".into(),
-                    title: SAMPLE.to_owned(),
-                }];
-                state.enriched.insert(
-                    "10.20.30.40".into(),
-                    (
-                        SAMPLE.to_owned(),
-                        Enrichment {
-                            value: "10.20.30.40".into(),
-                            verdict: Verdict::Suspicious,
-                            text: Some(SAMPLE.to_owned()),
-                            link: Some("https://intel.example.com/x".into()),
-                        },
-                    ),
-                );
                 state.note = Some((SAMPLE.to_owned(), false));
             }
             app.w.iocs = Some(state);
@@ -683,33 +645,6 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             card.folder = format!("/srv/{SAMPLE}");
             card.error = Some(format!("cannot reach {SAMPLE}"));
             app.w.dnd.card = Some(card);
-            Some(true)
-        }
-        Modal::PluginFile => {
-            use crate::plugin::file::{Ask, Request};
-            let ask = match variant {
-                0 => Ask::Save {
-                    name: format!("{SAMPLE}.json"),
-                    content: vec![b'x'; 10],
-                },
-                1 => Ask::Open {
-                    extensions: vec!["json".into()],
-                    max_bytes: 1 << 20,
-                    binary: false,
-                },
-                _ => return None,
-            };
-            let mut dialog = crate::plugin_app::file::Dialog::new(
-                "demo",
-                Default::default(),
-                "Demo",
-                None,
-                Request { ask, state: None },
-            );
-            dialog.typed = format!("/home/{SAMPLE}/x.json");
-            dialog.error = Some(format!("cannot write {SAMPLE}"));
-            dialog.entries = vec![(SAMPLE.to_owned(), true), (format!("{SAMPLE}.json"), false)];
-            app.w.plugin_file = Some(dialog);
             Some(true)
         }
         Modal::Docs => {
@@ -879,13 +814,12 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
         Modal::Picker => {
             let mut picker = crate::picker::Picker::new();
             let load = picker.load_id;
-            let (mut hosts, _, extras) = plugin_host();
-            hosts.extend([
+            let hosts = vec![
                 host("bastion", Some("alice")),
                 host("db-prod-7.example.net", None),
                 host("10.20.30.40", None),
-            ]);
-            picker.loaded(load, Ok((hosts, Vec::new(), extras)));
+            ];
+            picker.loaded(load, Ok((hosts, Vec::new())));
             app.w.picker = Some(picker);
             single(true)
         }
@@ -1046,13 +980,12 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
         (Panel::Hosts, 0) => {
             let _ = app.toggle_sidebar(panel);
             let id = app.w.cockpit.loading.expect("a load runs");
-            let (mut hosts, _, extras) = plugin_host();
-            hosts.extend([
+            let hosts = vec![
                 host("bastion", Some("alice")),
                 host("db-prod-7.example.net", None),
                 host("10.20.30.40", Some("alice")),
-            ]);
-            let message = crate::cockpit_app::Msg::Loaded(id, Ok((hosts, Vec::new(), extras)));
+            ];
+            let message = crate::cockpit_app::Msg::Loaded(id, Ok((hosts, Vec::new())));
             let _ = app.update(crate::Message::Sidebar(Sidebar::Hosts(message)));
         }
         (Panel::Files, 0) => {
@@ -1242,9 +1175,6 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                 hit(Kind::Case, "INC-1 · alice on bastion", SAMPLE.to_owned()),
             ];
         }
-        (Panel::Plugin, 0) => crate::plugin_panel_app::tests::show_sample(app, SAMPLE),
-        (Panel::Plugin, 1) => crate::plugin_panel_app::tests::show_sample_4(app, SAMPLE),
-        (Panel::Plugin, 2) => crate::plugin_layout_view::tests::show_sample(app, SAMPLE),
         (Panel::Remote, 0) => crate::remote::share::app::tests::show_sample(app, SAMPLE),
         _ => return None,
     }
@@ -1270,7 +1200,8 @@ fn presentation_mode_masks_every_card_and_panel() {
         }
     }
     for panel in PANELS {
-        // A new panel does not compile here until it is listed in `PANELS`.
+        // A new panel does not compile here until it is listed in `PANELS`. The plugin panel has
+        // no sample yet.
         match panel {
             Panel::Runbooks
             | Panel::Hosts
@@ -1303,62 +1234,13 @@ type Surface = (&'static str, fn(&mut App, BlockRef) -> bool);
 fn presentation_mode_masks_bars_headers_menus_and_notices() {
     use crate::view::ViewEvent;
     crate::i18n::set_language(crate::i18n::Lang::En);
-    let surfaces: [Surface; 20] = [
+    let surfaces: [Surface; 16] = [
         ("notice", |app, _| {
             app.show_toast(format!("Command finished in {SAMPLE}"));
             true
         }),
         ("notice bar", |app, _| {
             app.notices.push(format!("Config: {SAMPLE}"));
-            true
-        }),
-        ("plugin notice", |app, _| {
-            app.w.toast = Some(crate::toast::Toast {
-                text: format!("Alarm on {SAMPLE}"),
-                until: std::time::Instant::now() + std::time::Duration::from_secs(60),
-                action: None,
-                plugin: Some(Box::new(crate::plugin_display::ToastNotice {
-                    plugin: "alarms".into(),
-                    title: SAMPLE.into(),
-                    level: crate::plugin::display::Level::Warning,
-                    action: Some((
-                        "Show".into(),
-                        crate::plugin::display::Click::Command("show".into()),
-                    )),
-                })),
-            });
-            true
-        }),
-        ("plugin header element", |app, _| {
-            app.w.window_width = 3000.0;
-            app.w.plugin_items = vec![crate::plugin_display::HeaderItem {
-                plugin: "alarms".into(),
-                text: SAMPLE.into(),
-                text_chars: crate::plugin_display::ITEM_CHARS,
-                icon: Some(crate::icons::Glyph::Bell),
-                tone: crate::plugin::display::Tone::Error,
-                tip: format!("Plugin: Alarms\n{SAMPLE}"),
-                tip_chars: crate::plugin::display::MAX_TIP_CHARS,
-                clickable: true,
-                counters: Vec::new(),
-                color: None,
-            }];
-            true
-        }),
-        ("plugin header bar entry", |app, _| {
-            app.w.window_width = 3000.0;
-            app.w.plugin_items = vec![crate::plugin_display::HeaderItem {
-                plugin: "alarms".into(),
-                text: SAMPLE.into(),
-                text_chars: crate::plugin::extend::MAX_STATUS_CHARS,
-                icon: None,
-                tone: crate::plugin::display::Tone::Warning,
-                tip: format!("Plugin: Alarms\n{SAMPLE}"),
-                tip_chars: crate::plugin::display::MAX_TIP_CHARS,
-                clickable: false,
-                counters: Vec::new(),
-                color: None,
-            }];
             true
         }),
         ("crash notice", |app, _| {
@@ -1452,10 +1334,6 @@ fn presentation_mode_masks_bars_headers_menus_and_notices() {
         ("presentation menu", |app, _| {
             let _ = app.present_open_menu();
             false
-        }),
-        ("plugin view in a pane", |app, _| {
-            crate::plugin_view_app::tests::show_sample_in_pane(app, SAMPLE);
-            true
         }),
     ];
     for (what, open) in surfaces {

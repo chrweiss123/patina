@@ -204,10 +204,6 @@ pub enum Cli {
     },
     Version,
     Help,
-    /// `--check-plugin <file>`: check a plugin file and print a report (no window).
-    CheckPlugin(std::path::PathBuf),
-    /// `--check-plugin` without a file.
-    MissingFile,
     /// `--check-policy [file]`: check the system policy (or a draft of one) and print what
     /// applies (no window).
     CheckPolicy(Option<std::path::PathBuf>),
@@ -221,10 +217,9 @@ pub enum Cli {
 
 /// The help of `patina --help`.
 pub const USAGE: &str = "Usage: patina [--toggle] [--new-instance] [--no-plugins]\n\
-       patina --check-plugin <file>\n\
        patina --check-policy [file]\n\
        patina --check-config\n\
-       patina --plugin-tool <pack|sign|index|verify> ... (see patina --plugin-tool --help)\n\
+       patina --plugin-tool <keygen|fingerprint|pack|sign|index|verify> ... (see patina --plugin-tool --help)\n\
        patina secret get NAME\n\
        patina run --env VAR=secret:NAME [--env ...] -- PROGRAM [ARGS...]\n\
 \n\
@@ -232,10 +227,9 @@ pub const USAGE: &str = "Usage: patina [--toggle] [--new-instance] [--no-plugins
   --toggle               show or hide the dropdown window\n\
   --new-instance         start a Patina of its own instead\n\
   --no-plugins           start a Patina of its own without plugins (safe mode)\n\
-  --check-plugin <file>  check a .patina-plugin file and print a report\n\
   --check-policy [file]  check the system policy (or a draft file) and print what applies\n\
   --check-config         read your settings, lists and plugins and print any problem\n\
-  --plugin-tool          pack and sign plugins, build and check plugin repositories\n\
+  --plugin-tool          make keys, pack and sign plugins, build and check plugin repositories\n\
   secret get NAME        print a secret of the running Patina (see patina secret --help)\n\
   run ... -- PROGRAM     start PROGRAM with secrets in its environment (see patina run --help)\n\
   --version, -V          print the version\n\
@@ -251,12 +245,6 @@ pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> Cli {
         match arg.to_str() {
             Some("--version" | "-V") => return Cli::Version,
             Some("--help" | "-h") => return Cli::Help,
-            Some("--check-plugin") => {
-                return match args.next() {
-                    Some(file) => Cli::CheckPlugin(file.into()),
-                    None => Cli::MissingFile,
-                }
-            }
             Some("--check-policy") => return Cli::CheckPolicy(args.next().map(Into::into)),
             Some("--check-config") => return Cli::CheckConfig,
             Some("--plugin-tool") => return Cli::PluginTool(args.collect()),
@@ -792,11 +780,16 @@ mod tests {
                 unknown: Vec::new(),
             }
         );
+        // The check of a plugin file moved into the plugin tool (`verify`).
         assert_eq!(
-            args(&["--toggle", "--check-plugin", "x.patina-plugin", "--version"]),
-            Cli::CheckPlugin("x.patina-plugin".into())
+            args(&["--check-plugin"]),
+            Cli::Run {
+                toggle: false,
+                new_instance: false,
+                no_plugins: false,
+                unknown: vec!["--check-plugin".into()],
+            }
         );
-        assert_eq!(args(&["--check-plugin"]), Cli::MissingFile);
         assert_eq!(args(&["--check-policy"]), Cli::CheckPolicy(None));
         assert_eq!(args(&["--toggle", "--check-config", "x"]), Cli::CheckConfig);
         assert_eq!(

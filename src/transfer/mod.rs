@@ -4,9 +4,9 @@
 //! each area.
 //!
 //! Never exported: the session, the histories, secrets (plugin tokens live in the keyring only),
-//! the remembered plugin keys, host lists marked "Only on this device" (and the notes of hosts
-//! that only they hold, also in saved broadcast selections) and the settings of this device
-//! (`config::DEVICE_KEYS`).
+//! plugins (signed packages, installed from a file or a repository), host lists marked "Only on
+//! this device" (and the notes of hosts that only they hold, also in saved broadcast selections)
+//! and the settings of this device (`config::DEVICE_KEYS`).
 //!
 //! Adding an area: a variant of [`Area`] and its
 //! entry in [`AREAS`] (id, label, member file and size limit, whether "Replace" is offered). An
@@ -34,7 +34,6 @@ pub enum Area {
     Hosts,
     Selections,
     Themes,
-    Plugins,
     Tunnels,
     Workspaces,
     /// The WireGuard profiles of the pane VPN, never their keys (those stay in the keyring).
@@ -59,14 +58,14 @@ pub struct AreaInfo {
     /// The English label (shown through `tr`).
     pub label: &'static str,
     /// For an area that is one file: its member name and size limit in bytes. `None`: several
-    /// members (color schemes, plugins).
+    /// members (color schemes).
     pub file: Option<(&'static str, u64)>,
-    /// Whether "Replace" is offered (an import never removes a plugin).
+    /// Whether "Replace" is offered.
     pub replace: bool,
 }
 
 /// Every area, in the order of `Area`, of the page and of the export file.
-pub static AREAS: [AreaInfo; 11] = [
+pub static AREAS: [AreaInfo; 10] = [
     AreaInfo {
         area: Area::Settings,
         id: "settings",
@@ -120,13 +119,6 @@ pub static AREAS: [AreaInfo; 11] = [
         replace: true,
     },
     AreaInfo {
-        area: Area::Plugins,
-        id: "plugins",
-        label: "Plugins and their rights",
-        file: None,
-        replace: false,
-    },
-    AreaInfo {
         area: Area::Tunnels,
         id: "tunnels",
         label: "SSH tunnels",
@@ -150,7 +142,7 @@ pub static AREAS: [AreaInfo; 11] = [
 ];
 
 impl Area {
-    pub const ALL: [Area; 11] = [
+    pub const ALL: [Area; 10] = [
         Area::Settings,
         Area::Snippets,
         Area::Rules,
@@ -158,7 +150,6 @@ impl Area {
         Area::Hosts,
         Area::Selections,
         Area::Themes,
-        Area::Plugins,
         Area::Tunnels,
         Area::Workspaces,
         Area::Vpn,
@@ -216,13 +207,7 @@ mod tests {
             );
         }
         assert_eq!(Area::from_id("session"), None);
-        assert!(!Area::Plugins.replace_allowed() && Area::Themes.replace_allowed());
-        let modes: BTreeMap<Area, Mode> = [
-            (Area::Plugins, Mode::Replace),
-            (Area::Themes, Mode::Replace),
-        ]
-        .into();
-        assert_eq!(Area::Plugins.mode_in(&modes), Mode::Merge);
+        let modes: BTreeMap<Area, Mode> = [(Area::Themes, Mode::Replace)].into();
         assert_eq!(Area::Themes.mode_in(&modes), Mode::Replace);
         assert_eq!(Area::Snippets.mode_in(&modes), Mode::Merge);
         let mut ids: Vec<&str> = AREAS.iter().map(|info| info.id).collect();

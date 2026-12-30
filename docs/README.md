@@ -102,10 +102,8 @@ for writing plugins.
 
 ## Plugins
 
-- [Plugins](plugins.md): rights, network, tokens, channels, settings, installing, plugin repositories
-- [Plugin API 7: Lua scripts](plugins-7-lua.md): the same plugin API as a few Lua files, the sandbox and its limits
-- [Plugin API 7: the WIT interface](plugins-7-wit.md): the world, rights and limits of WebAssembly component plugins
-- [Plugin sidebars](plugin-sidebars.md): lists, tables and editors of plugins in the sidebar (plugin API 3)
+- [Plugins](plugins.md): installing, the review and its rights, how Patina asks, the policy, network targets, plugin repositories, settings of a plugin
+- [Plugin sidebars](plugin-sidebars.md): plugin views in the left and right sidebars, width, tabs, and as a pane or a tab
 
 ## For administrators
 

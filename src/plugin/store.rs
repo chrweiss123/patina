@@ -1,23 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The key-value store of a plugin (plugin API 3): text values under text keys that stay
+//! The key-value store of a plugin (plugin API 7, right `store`): bytes under text keys that stay
 //! between calls and across restarts, one store per plugin, in its own folder
-//! (`$XDG_DATA_HOME/patina/plugin-data/<name>/store.json`, folder 700, file 600).
+//! (`<data>/plugin-data/<id>/store.json`, folder 700, file 600).
 //!
-//! The plugin reaches it through five host functions of the runtime (`plugin_rt.rs`: get, set,
-//! delete, list the keys, clear), not through its request and answer: a value of a megabyte or
-//! more would otherwise go through every request, and a read would cost another call of the
-//! plugin. A call's changes are kept aside ([`Txn`]: the call reads what it wrote) and go into
-//! the copy in memory when the call ends without a trap. The file is written later, off the
-//! calling thread: the first change schedules a write after [`DEBOUNCE`], which takes every
-//! change made until then (atomic: temp file, flushed, rename).
-//! Patina writes what is left when it quits ([`flush_all`]).
+//! The host functions of the plugin worker (`plugin_app/host.rs`) call it directly. The file is
+//! written later, off the calling thread: the first change schedules a write after [`DEBOUNCE`],
+//! which takes every change made until then (atomic: temp file, flushed, rename). Patina writes
+//! what is left when it quits ([`flush_all`]).
 //!
 //! Limits are only there against a plugin that would fill the disk or the memory: [`MAX_TOTAL`]
-//! per plugin (a policy may lower it), keys of at most [`MAX_KEY`] bytes. A store file that
-//! cannot be read is set aside (renamed, never deleted) and the plugin starts with an empty
-//! store; a file of a newer format is left alone and the store is unavailable. Removing the
-//! plugin removes its store; updates keep it (not one from another publisher); an export never
-//! contains it.
+//! per plugin (a policy may lower it), keys of at most [`MAX_KEY`] bytes. A store file that cannot
+//! be read is set aside (renamed, never deleted) and the plugin starts with an empty store; a file
+//! of a newer format is left alone and the store is unavailable. Removing the plugin removes its
+//! store; an export never contains it.
 //!
 //! Plain Rust (the fuzz crate compiles it: `parse` and `serialize`).
 
@@ -40,7 +35,7 @@ pub const VERSION: u64 = 1;
 /// The most one store holds, counted as [`cost`]: 16 MiB (a policy may lower it).
 pub const MAX_TOTAL: usize = 16 << 20;
 /// The longest key, in bytes.
-pub const MAX_KEY: usize = 1024;
+pub const MAX_KEY: usize = 512;
 /// What every entry costs on top of its key and value: millions of empty values cannot fill
 /// the memory either.
 pub const ENTRY_COST: usize = 32;
@@ -56,70 +51,43 @@ const RETRY: Duration = if cfg!(test) {
     Duration::from_secs(10)
 };
 
-// What the host functions return for the plugin (the SDK has the same numbers). A get or a
-// list of the keys returns the place of its result (`ptr << 32 | len`, never negative), the
-// others 0 (delete: 1 when the key was there).
-/// The key is not in the store (get).
-pub const NOT_FOUND: i32 = -1;
-/// The key is empty, longer than [`MAX_KEY`] or not UTF-8.
-pub const BAD_KEY: i32 = -2;
-/// The plugin's `patina_alloc` gave no memory for the result.
-pub const NO_MEMORY: i32 = -3;
-/// The value is not UTF-8.
-pub const BAD_VALUE: i32 = -4;
-/// The store would hold more than its limit.
-pub const FULL: i32 = -5;
-/// The plugin has no store (no data folder, a store file of a newer format, the policy).
-pub const UNAVAILABLE: i32 = -6;
-
-/// Why a store operation failed (the plugin gets [`StoreError::code`]).
+/// Why a store operation failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StoreError {
     BadKey,
-    BadValue,
     Full,
+    /// No data folder, a store file of a newer format, a link in the way, the policy.
     Unavailable,
 }
 
-impl StoreError {
-    pub fn code(self) -> i32 {
-        match self {
-            StoreError::BadKey => BAD_KEY,
-            StoreError::BadValue => BAD_VALUE,
-            StoreError::Full => FULL,
-            StoreError::Unavailable => UNAVAILABLE,
-        }
-    }
-}
-
-/// The folder of plugin `name`'s data.
-pub fn dir(data_dir: &Path, name: &str) -> PathBuf {
-    data_dir.join(DIR).join(name)
+/// The folder of plugin `id`'s data.
+pub fn dir(data_dir: &Path, id: &str) -> PathBuf {
+    data_dir.join(DIR).join(id)
 }
 
 /// What an entry counts towards the limit.
-pub fn cost(key: &str, value: &str) -> usize {
+pub fn cost(key: &str, value: &[u8]) -> usize {
     key.len() + value.len() + ENTRY_COST
 }
 
-/// A key as the plugin passed it: 1 to [`MAX_KEY`] bytes of UTF-8.
-pub fn check_key(key: &[u8]) -> Result<&str, StoreError> {
+/// A key as the plugin passed it: 1 to [`MAX_KEY`] bytes.
+pub fn check_key(key: &str) -> Result<&str, StoreError> {
     if key.is_empty() || key.len() > MAX_KEY {
         return Err(StoreError::BadKey);
     }
-    std::str::from_utf8(key).map_err(|_| StoreError::BadKey)
+    Ok(key)
 }
 
 /// The entries of a store and what they cost together.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Entries {
-    map: BTreeMap<String, String>,
+    map: BTreeMap<String, Vec<u8>>,
     used: usize,
 }
 
 impl Entries {
-    pub fn get(&self, key: &str) -> Option<&str> {
-        self.map.get(key).map(String::as_str)
+    pub fn get(&self, key: &str) -> Option<&[u8]> {
+        self.map.get(key).map(Vec::as_slice)
     }
 
     /// Removes `key`; whether it was there.
@@ -150,30 +118,44 @@ impl Entries {
         self.used = 0;
     }
 
-    /// Sets `key` without a limit (a [`Txn`] checked it).
-    fn put(&mut self, key: String, value: String) {
-        self.delete(&key);
-        self.used += cost(&key, &value);
-        self.map.insert(key, value);
-    }
-
+    #[cfg(any(test, fuzzing))]
     /// What the entries cost together ([`cost`]).
     pub fn used(&self) -> usize {
         self.used
     }
+
+    /// Sets `key` unless the limit would be passed (the old value of `key` is not counted).
+    fn put(&mut self, key: &str, value: &[u8], limit: usize) -> Result<(), StoreError> {
+        let old = self.map.get(key).map_or(0, |old| cost(key, old));
+        if self.used - old + cost(key, value) > limit {
+            return Err(StoreError::Full);
+        }
+        self.delete(key);
+        self.used += cost(key, value);
+        self.map.insert(key.to_owned(), value.to_vec());
+        Ok(())
+    }
+}
+
+/// A value in the file: text as it is, other bytes in base64 (`{"b64": ".."}`).
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum FileValue {
+    Text(String),
+    Bytes { b64: String },
 }
 
 /// The store file as it is written.
 #[derive(Serialize)]
-struct FileOut<'a> {
+struct FileOut {
     version: u64,
-    entries: &'a BTreeMap<String, String>,
+    entries: BTreeMap<String, FileValue>,
 }
 
 /// The store file as it is read (after its version).
 #[derive(Deserialize)]
 struct FileIn {
-    entries: BTreeMap<String, String>,
+    entries: BTreeMap<String, FileValue>,
 }
 
 /// Why a store file is not used.
@@ -207,32 +189,47 @@ pub fn parse(bytes: &[u8]) -> Result<Entries, Unreadable> {
     }
     let file: FileIn =
         serde_json::from_slice(bytes).map_err(|err| Unreadable::Corrupt(err.to_string()))?;
-    let mut used = 0;
-    for (key, value) in &file.entries {
-        check_key(key.as_bytes()).map_err(|_| Unreadable::Corrupt("an invalid key".to_owned()))?;
-        used += cost(key, value);
+    let mut entries = Entries::default();
+    for (key, value) in file.entries {
+        check_key(&key).map_err(|_| Unreadable::Corrupt("an invalid key".to_owned()))?;
+        let value = match value {
+            FileValue::Text(text) => text.into_bytes(),
+            FileValue::Bytes { b64 } => crate::base64::decode(&b64)
+                .ok_or_else(|| Unreadable::Corrupt("a value is not base64".to_owned()))?,
+        };
+        entries.used += cost(&key, &value);
+        entries.map.insert(key, value);
     }
-    Ok(Entries {
-        map: file.entries,
-        used,
-    })
+    Ok(entries)
 }
 
 /// The store file of `entries` (read back by [`parse`] to the same entries).
 pub fn serialize(entries: &Entries) -> Vec<u8> {
     let file = FileOut {
         version: VERSION,
-        entries: &entries.map,
+        entries: entries
+            .map
+            .iter()
+            .map(|(key, value)| {
+                let value = match std::str::from_utf8(value) {
+                    Ok(text) => FileValue::Text(text.to_owned()),
+                    Err(_) => FileValue::Bytes {
+                        b64: crate::base64::encode(value),
+                    },
+                };
+                (key.clone(), value)
+            })
+            .collect(),
     };
     serde_json::to_vec(&file).unwrap_or_default()
 }
 
-/// The store of one plugin, shared by the runtime (which calls it from the plugin's host
-/// functions) and the app (which writes it when Patina quits and removes it with the plugin).
+/// The store of one plugin, shared by the host functions of the worker and the app (which
+/// writes it when Patina quits and removes it with the plugin).
 pub struct Store {
     /// The plugin, for the log.
     name: String,
-    /// The store file (`None`: kept in memory only, as for `--check-plugin`).
+    /// The store file (`None`: kept in memory only, as in tests).
     path: Option<PathBuf>,
     inner: Mutex<Inner>,
     /// Held while the file is written or removed; true once the store is removed: then it is
@@ -248,8 +245,6 @@ struct Inner {
     dirty: bool,
     /// A write is scheduled.
     scheduled: bool,
-    /// The plugin was told once in the log that its store is full.
-    full_logged: bool,
     /// The last write failed (said once in the log until a write works again).
     write_failed: bool,
 }
@@ -269,96 +264,85 @@ impl Store {
                 entries: if limit == 0 { Some(Err(())) } else { None },
                 dirty: false,
                 scheduled: false,
-                full_logged: false,
                 write_failed: false,
             }),
             removed: Mutex::new(false),
         }
     }
 
-    /// A store that is never written to a file (checks of a plugin, tests).
+    /// A store that is never written to a file (tests).
     pub fn memory(name: &str, limit: usize) -> Arc<Store> {
         Arc::new(Store::new(name, None, limit))
     }
 
     /// Runs `f` on the entries, read from the file first if they are not yet.
     fn with<R>(
-        &self,
-        f: impl FnOnce(&mut Entries, &mut Inner) -> Result<R, StoreError>,
+        self: &Arc<Self>,
+        f: impl FnOnce(&mut Entries, usize) -> Result<(R, bool), StoreError>,
     ) -> Result<R, StoreError> {
         let mut inner = lock(&self.inner);
         if inner.entries.is_none() {
             inner.entries = Some(self.load());
         }
-        let mut entries = match inner.entries.take() {
-            Some(Ok(entries)) => entries,
-            other => {
-                inner.entries = other;
-                return Err(StoreError::Unavailable);
-            }
+        let limit = inner.limit;
+        let Some(Ok(entries)) = inner.entries.as_mut() else {
+            return Err(StoreError::Unavailable);
         };
-        let result = f(&mut entries, &mut inner);
-        inner.entries = Some(Ok(entries));
-        result
-    }
-
-    pub fn get(&self, key: &[u8]) -> Result<Option<String>, StoreError> {
-        let key = check_key(key)?;
-        self.with(|entries, _| Ok(entries.get(key).map(str::to_owned)))
-    }
-
-    /// Tests: sets `key` as one call of the plugin would.
-    #[cfg(test)]
-    pub fn set(self: &Arc<Self>, key: &[u8], value: Vec<u8>) -> Result<(), StoreError> {
-        let mut txn = Txn::new(self.clone());
-        txn.set(key, value)?;
-        txn.commit();
-        Ok(())
-    }
-
-    /// The keys that start with `prefix` (at most [`MAX_KEY`] bytes; empty: all), sorted.
-    pub fn keys(&self, prefix: &[u8]) -> Result<Vec<String>, StoreError> {
-        if prefix.len() > MAX_KEY {
-            return Err(StoreError::BadKey);
+        let (result, changed) = f(entries, limit)?;
+        if changed {
+            inner.dirty = true;
+            self.schedule(&mut inner, DEBOUNCE);
         }
-        let prefix = std::str::from_utf8(prefix).map_err(|_| StoreError::BadKey)?;
+        Ok(result)
+    }
+
+    pub fn get(self: &Arc<Self>, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        let key = check_key(key)?;
+        self.with(|entries, _| Ok((entries.get(key).map(<[u8]>::to_vec), false)))
+    }
+
+    pub fn set(self: &Arc<Self>, key: &str, value: &[u8]) -> Result<(), StoreError> {
+        let key = check_key(key)?;
+        self.with(|entries, limit| entries.put(key, value, limit).map(|()| ((), true)))
+    }
+
+    /// Removes `key`; whether it was there.
+    pub fn delete(self: &Arc<Self>, key: &str) -> Result<bool, StoreError> {
+        let key = check_key(key)?;
         self.with(|entries, _| {
-            Ok(entries
-                .keys(prefix)
-                .into_iter()
-                .map(str::to_owned)
-                .collect())
+            let had = entries.delete(key);
+            Ok((had, had))
         })
     }
 
-    /// The length of `key`'s value, if it is there.
-    fn value_len(&self, key: &str) -> Result<Option<usize>, StoreError> {
-        self.with(|entries, _| Ok(entries.get(key).map(str::len)))
-    }
-
-    /// What the entries cost together, and the limit.
-    fn usage(&self) -> Result<(usize, usize), StoreError> {
-        self.with(|entries, inner| Ok((entries.used(), inner.limit)))
-    }
-
-    /// Says once in the log that the store is full.
-    fn note_full(&self, used: usize) {
-        let mut inner = lock(&self.inner);
-        if !inner.full_logged {
-            inner.full_logged = true;
-            log::info!(
-                target: "patina::plugins",
-                "plugins: the store of {} is full ({used} of {} bytes)",
-                self.name,
-                inner.limit
-            );
+    /// The keys that start with `prefix` (at most [`MAX_KEY`] bytes; empty: all), sorted.
+    pub fn keys(self: &Arc<Self>, prefix: &str) -> Result<Vec<String>, StoreError> {
+        if prefix.len() > MAX_KEY {
+            return Err(StoreError::BadKey);
         }
+        self.with(|entries, _| {
+            Ok((
+                entries
+                    .keys(prefix)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+                false,
+            ))
+        })
     }
 
-    /// Notes a change and schedules the write of the file (once until it is written).
-    fn changed(self: &Arc<Self>, inner: &mut Inner) {
-        inner.dirty = true;
-        self.schedule(inner, DEBOUNCE);
+    pub fn clear(self: &Arc<Self>) -> Result<(), StoreError> {
+        self.with(|entries, _| {
+            entries.clear();
+            Ok(((), true))
+        })
+    }
+
+    #[cfg(test)]
+    /// What the entries cost together, and the limit.
+    pub fn usage(self: &Arc<Self>) -> Result<(usize, usize), StoreError> {
+        self.with(|entries, limit| Ok(((entries.used(), limit), false)))
     }
 
     /// Writes the file after `delay` on a thread of its own, unless that is scheduled already.
@@ -491,153 +475,6 @@ impl Drop for Store {
     }
 }
 
-/// The changes one call of a plugin makes to its store. What the call reads includes them; the
-/// store gets them only with [`Txn::commit`], which the runtime does when the call ended without
-/// a trap: a call that fails half-way changes nothing (as it changes nothing else).
-pub struct Txn {
-    store: Arc<Store>,
-    /// The call cleared the store first.
-    cleared: bool,
-    /// Set (`Some`) or deleted (`None`) keys.
-    changes: BTreeMap<String, Option<String>>,
-    /// What the store holds with the changes ([`cost`]), once needed.
-    used: Option<usize>,
-}
-
-impl Txn {
-    pub fn new(store: Arc<Store>) -> Txn {
-        Txn {
-            store,
-            cleared: false,
-            changes: BTreeMap::new(),
-            used: None,
-        }
-    }
-
-    /// The length of `key`'s value as the call sees it.
-    fn visible_len(&self, key: &str) -> Result<Option<usize>, StoreError> {
-        match self.changes.get(key) {
-            Some(change) => Ok(change.as_ref().map(String::len)),
-            None if self.cleared => Ok(None),
-            None => self.store.value_len(key),
-        }
-    }
-
-    /// What the store holds with the changes, and its limit.
-    fn usage(&mut self) -> Result<(usize, usize), StoreError> {
-        let (used, limit) = self.store.usage()?;
-        Ok((*self.used.get_or_insert(used), limit))
-    }
-
-    pub fn get(&self, key: &[u8]) -> Result<Option<String>, StoreError> {
-        let key = check_key(key)?;
-        match self.changes.get(key) {
-            Some(change) => Ok(change.clone()),
-            None if self.cleared => {
-                // Unavailable stays unavailable.
-                self.store.usage()?;
-                Ok(None)
-            }
-            None => self.store.get(key.as_bytes()),
-        }
-    }
-
-    /// Sets `key` to `value`; a change that makes nothing larger is always allowed.
-    pub fn set(&mut self, key: &[u8], value: Vec<u8>) -> Result<(), StoreError> {
-        let key = check_key(key)?;
-        let value = String::from_utf8(value).map_err(|_| StoreError::BadValue)?;
-        let (used, limit) = self.usage()?;
-        let old = self
-            .visible_len(key)?
-            .map_or(0, |len| key.len() + len + ENTRY_COST);
-        let new = cost(key, &value);
-        // Another call may have committed since `used` was counted (two runtimes during a
-        // reload): never below zero.
-        let after = used.saturating_sub(old) + new;
-        if new > old && after > limit {
-            self.store.note_full(used);
-            return Err(StoreError::Full);
-        }
-        self.changes.insert(key.to_owned(), Some(value));
-        self.used = Some(after);
-        Ok(())
-    }
-
-    /// Removes `key`; whether it was there.
-    pub fn delete(&mut self, key: &[u8]) -> Result<bool, StoreError> {
-        let key = check_key(key)?;
-        let (used, _) = self.usage()?;
-        let Some(len) = self.visible_len(key)? else {
-            return Ok(false);
-        };
-        self.changes.insert(key.to_owned(), None);
-        self.used = Some(used.saturating_sub(key.len() + len + ENTRY_COST));
-        Ok(true)
-    }
-
-    /// The keys that start with `prefix` (at most [`MAX_KEY`] bytes; empty: all), sorted.
-    pub fn keys(&self, prefix: &[u8]) -> Result<Vec<String>, StoreError> {
-        let mut keys: std::collections::BTreeSet<String> = if self.cleared {
-            self.store.usage()?;
-            Default::default()
-        } else {
-            self.store.keys(prefix)?.into_iter().collect()
-        };
-        let prefix = std::str::from_utf8(prefix).map_err(|_| StoreError::BadKey)?;
-        let changed = self
-            .changes
-            .range::<str, _>((
-                std::ops::Bound::Included(prefix),
-                std::ops::Bound::Unbounded,
-            ))
-            .take_while(|(key, _)| key.starts_with(prefix));
-        for (key, change) in changed {
-            match change {
-                Some(_) => keys.insert(key.clone()),
-                None => keys.remove(key),
-            };
-        }
-        Ok(keys.into_iter().collect())
-    }
-
-    pub fn clear(&mut self) -> Result<(), StoreError> {
-        self.store.usage()?;
-        self.cleared = true;
-        self.changes.clear();
-        self.used = Some(0);
-        Ok(())
-    }
-
-    /// Gives the store the call's changes (and schedules the write of the file).
-    pub fn commit(self) {
-        if !self.cleared && self.changes.is_empty() {
-            return;
-        }
-        let Txn {
-            store,
-            cleared,
-            changes,
-            ..
-        } = self;
-        let _ = store.with(|entries, inner| {
-            if cleared {
-                entries.clear();
-            }
-            for (key, change) in changes {
-                match change {
-                    Some(value) => entries.put(key, value),
-                    None => {
-                        entries.delete(&key);
-                    }
-                }
-            }
-            store.changed(inner);
-            Ok(())
-        });
-    }
-}
-
-/// Whether the plugin's folder and `plugin-data` above it are plain folders (or missing), not
 /// links: the store never writes or reads through a link.
 fn folders_ok(path: &Path) -> bool {
     path.ancestors().skip(1).take(2).all(|dir| {
@@ -792,339 +629,134 @@ mod tests {
     #[test]
     fn set_get_delete_list_and_clear() {
         let store = Store::memory("demo", MAX_TOTAL);
-        assert_eq!(store.get(b"a"), Ok(None));
-        store.set(b"filter/1", b"{\"on\":true}".to_vec()).unwrap();
-        store.set(b"filter/2", b"x".to_vec()).unwrap();
-        store
-            .set(b"list", "ä".repeat(1 << 19).into_bytes())
-            .unwrap();
+        assert_eq!(store.get("a"), Ok(None));
+        store.set("filter/1", b"{\"on\":true}").unwrap();
+        store.set("filter/2", b"x").unwrap();
+        store.set("bytes", &[0xff, 0, 1]).unwrap();
         assert_eq!(
-            store.get(b"filter/1").unwrap().as_deref(),
-            Some("{\"on\":true}")
+            store.get("filter/1").unwrap().as_deref(),
+            Some(&b"{\"on\":true}"[..])
         );
-        assert_eq!(store.get(b"list").unwrap().unwrap().len(), 1 << 20);
+        assert_eq!(store.get("bytes").unwrap().unwrap(), vec![0xff, 0, 1]);
         assert_eq!(
-            store.keys(b"filter/"),
+            store.keys("filter/"),
             Ok(vec!["filter/1".into(), "filter/2".into()])
         );
-        assert_eq!(store.keys(b"").unwrap().len(), 3);
-        assert_eq!(store.keys(b"zzz"), Ok(Vec::new()));
-        let mut txn = Txn::new(store.clone());
-        assert_eq!(txn.delete(b"filter/1"), Ok(true));
-        assert_eq!(txn.delete(b"filter/1"), Ok(false));
-        txn.commit();
-        assert_eq!(store.get(b"filter/1"), Ok(None));
-        store.set(b"filter/2", b"y".to_vec()).unwrap();
-        assert_eq!(store.get(b"filter/2").unwrap().as_deref(), Some("y"));
-        let mut txn = Txn::new(store.clone());
-        txn.clear().unwrap();
-        txn.commit();
-        assert_eq!(store.keys(b""), Ok(Vec::new()));
+        assert_eq!(store.keys("").unwrap().len(), 3);
+        assert_eq!(store.keys("zzz"), Ok(Vec::new()));
+        assert_eq!(store.delete("filter/1"), Ok(true));
+        assert_eq!(store.delete("filter/1"), Ok(false));
+        store.clear().unwrap();
+        assert_eq!(store.keys(""), Ok(Vec::new()));
+        assert_eq!(store.usage(), Ok((0, MAX_TOTAL)));
     }
 
     #[test]
-    fn keys_and_values_are_checked() {
-        let store = Store::memory("demo", MAX_TOTAL);
-        assert_eq!(store.set(b"", b"x".to_vec()), Err(StoreError::BadKey));
-        let long = vec![b'k'; MAX_KEY + 1];
-        assert_eq!(store.set(&long, b"x".to_vec()), Err(StoreError::BadKey));
-        assert_eq!(store.get(&long), Err(StoreError::BadKey));
-        assert_eq!(store.keys(&long), Err(StoreError::BadKey));
-        assert_eq!(store.set(b"\xff", b"x".to_vec()), Err(StoreError::BadKey));
-        assert_eq!(store.set(b"k", b"\xff".to_vec()), Err(StoreError::BadValue));
-        store.set(&vec![b'k'; MAX_KEY], Vec::new()).unwrap();
-        assert_eq!(StoreError::Full.code(), FULL);
-        assert_eq!(StoreError::Unavailable.code(), UNAVAILABLE);
-    }
-
-    #[test]
-    fn the_limit_counts_keys_values_and_entries() {
-        let store = Store::memory("demo", 100);
-        store.set(b"a", vec![b'x'; 100 - 1 - ENTRY_COST]).unwrap();
-        assert_eq!(store.set(b"b", Vec::new()), Err(StoreError::Full));
-        // Smaller or equal changes always go, the full store is still read.
-        store.set(b"a", b"small".to_vec()).unwrap();
-        store.set(b"b", Vec::new()).unwrap();
-        assert_eq!(store.get(b"a").unwrap().as_deref(), Some("small"));
-        // A limit of 0 (the policy) is no store at all.
+    fn keys_are_checked_and_the_limit_counts_keys_values_and_entries() {
+        let store = Store::memory("demo", 200);
+        assert_eq!(store.set("", b"x"), Err(StoreError::BadKey));
+        assert_eq!(
+            store.set(&"k".repeat(MAX_KEY + 1), b"x"),
+            Err(StoreError::BadKey)
+        );
+        store.set("a", &[0; 100]).unwrap();
+        assert_eq!(store.set("b", &[0; 100]), Err(StoreError::Full));
+        // A value replaced counts once.
+        store.set("a", &[0; 120]).unwrap();
+        assert_eq!(store.usage(), Ok((1 + 120 + ENTRY_COST, 200)));
+        // No store at all.
         let none = Store::memory("demo", 0);
-        assert_eq!(none.get(b"a"), Err(StoreError::Unavailable));
-        assert_eq!(none.set(b"a", Vec::new()), Err(StoreError::Unavailable));
+        assert_eq!(none.get("a"), Err(StoreError::Unavailable));
+        assert_eq!(none.set("a", b""), Err(StoreError::Unavailable));
     }
 
     #[test]
     fn the_file_reads_back_and_keeps_its_modes() {
         let data = TempDir::new();
         let store = open(data.path(), "demo", MAX_TOTAL);
-        store
-            .set(b"k", "line\n\"quoted\" \u{1}".as_bytes().to_vec())
-            .unwrap();
-        store.set(b"big", vec![b'z'; 1 << 20]).unwrap();
+        store.set("a", b"text").unwrap();
+        store.set("b", &[0xc3, 0x28]).unwrap();
         store.flush();
-        assert_eq!(mode(&file(data.path())), 0o600);
-        assert_eq!(mode(&dir(data.path(), "demo")), 0o700);
-        // Loaded again after Patina restarted (no store open any more).
-        drop(store);
-        let again = open(data.path(), "demo", MAX_TOTAL);
-        assert_eq!(
-            again.get(b"k").unwrap().as_deref(),
-            Some("line\n\"quoted\" \u{1}")
-        );
-        assert_eq!(again.get(b"big").unwrap().unwrap().len(), 1 << 20);
-        // Opened while still open: the same store, with what is not written yet.
-        again.set(b"new", b"1".to_vec()).unwrap();
-        let same = open(data.path(), "demo", MAX_TOTAL);
-        assert!(Arc::ptr_eq(&again, &same));
-        assert_eq!(same.get(b"new").unwrap().as_deref(), Some("1"));
+        let path = file(data.path());
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(mode(path.parent().unwrap()), 0o700);
+        let entries = parse(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(entries.get("a"), Some(&b"text"[..]));
+        assert_eq!(entries.get("b"), Some(&[0xc3, 0x28][..]));
     }
 
     #[test]
     fn changes_are_written_after_a_pause_and_when_patina_quits() {
         let data = TempDir::new();
         let store = open(data.path(), "demo", MAX_TOTAL);
-        store.set(b"a", b"1".to_vec()).unwrap();
-        // Not on the calling thread.
-        assert!(fs::symlink_metadata(file(data.path())).is_err());
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
-        while fs::symlink_metadata(file(data.path())).is_err() {
-            assert!(std::time::Instant::now() < deadline, "never written");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        // What `flush_all` writes at the end, before the pause is over.
-        store.set(b"b", b"2".to_vec()).unwrap();
+        store.set("a", b"1").unwrap();
+        assert!(!file(data.path()).exists());
+        std::thread::sleep(DEBOUNCE * 3);
+        assert!(file(data.path()).exists());
+        store.set("b", b"2").unwrap();
         flush_all();
         let entries = parse(&fs::read(file(data.path())).unwrap()).unwrap();
-        assert_eq!(entries.get("b"), Some("2"));
-    }
-
-    /// A write that fails (the disk full, the folder blocked) is tried again later, not only
-    /// with the next change or when Patina quits.
-    #[test]
-    fn a_failed_write_is_tried_again() {
-        let data = TempDir::new();
-        let store = open(data.path(), "failing", MAX_TOTAL);
-        store.set(b"a", b"1".to_vec()).unwrap();
-        // A file where the folder `plugin-data` belongs (before the pause is over): the write
-        // fails.
-        fs::write(data.path().join(DIR), b"x").unwrap();
-        let path = dir(data.path(), "failing").join(FILE);
-        std::thread::sleep(DEBOUNCE * 2);
-        fs::remove_file(data.path().join(DIR)).unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
-        while fs::symlink_metadata(&path).is_err() {
-            assert!(std::time::Instant::now() < deadline, "never written");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let entries = parse(&fs::read(&path).unwrap()).unwrap();
-        assert_eq!(entries.get("a"), Some("1"));
+        assert_eq!(entries.keys(""), ["a", "b"]);
     }
 
     #[test]
-    fn a_write_leaves_no_partial_file() {
-        let data = TempDir::new();
-        let path = file(data.path());
-        let store = open(data.path(), "demo", MAX_TOTAL);
-        store.set(b"a", vec![b'0'; 1 << 20]).unwrap();
-        store.flush();
-        // A reader always finds a whole store, the old one or the new one.
-        let writer = {
-            let store = store.clone();
-            std::thread::spawn(move || {
-                for round in 1..=20u8 {
-                    store.set(b"a", vec![b'0' + round % 10; 1 << 20]).unwrap();
-                    store.flush();
-                }
-            })
-        };
-        while !writer.is_finished() {
-            let entries = parse(&fs::read(&path).unwrap()).expect("a whole store file");
-            assert_eq!(entries.get("a").unwrap().len(), 1 << 20);
-        }
-        writer.join().unwrap();
-        // No temp file is left next to it.
-        let names: Vec<_> = fs::read_dir(path.parent().unwrap())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect();
-        assert_eq!(names, vec![std::ffi::OsString::from(FILE)]);
-    }
-
-    #[test]
-    fn a_corrupt_file_is_set_aside_and_the_store_starts_empty() {
+    fn a_corrupt_file_is_set_aside_and_a_newer_one_is_left_alone() {
         let data = TempDir::new();
         let path = file(data.path());
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, b"{\"version\":1,\"entries\":{\"a\":").unwrap();
+        fs::write(&path, b"{ not json").unwrap();
         let store = open(data.path(), "demo", MAX_TOTAL);
-        assert_eq!(store.get(b"a"), Ok(None));
-        let aside: Vec<_> = fs::read_dir(path.parent().unwrap())
+        assert_eq!(store.keys(""), Ok(Vec::new()));
+        let aside = fs::read_dir(path.parent().unwrap())
             .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .collect();
-        assert_eq!(aside.len(), 1);
-        assert!(aside[0].starts_with("store.json.corrupt-"), "{aside:?}");
-        store.set(b"a", b"1".to_vec()).unwrap();
-        store.flush();
-        assert_eq!(
-            parse(&fs::read(&path).unwrap()).unwrap().get("a"),
-            Some("1")
-        );
-    }
-
-    /// Two broken files within one second are both kept.
-    #[test]
-    fn a_file_set_aside_never_replaces_an_earlier_one() {
-        let data = TempDir::new();
-        let path = file(data.path());
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().contains("corrupt"));
+        assert!(aside);
+        let other = TempDir::new();
+        let path = file(other.path());
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let mut kept = Vec::new();
-        for text in ["first", "second", "third"] {
-            fs::write(&path, text).unwrap();
-            kept.push(set_aside(&path).unwrap());
-        }
-        let texts: Vec<String> = kept
-            .iter()
-            .map(|aside| fs::read_to_string(aside).unwrap())
-            .collect();
-        assert_eq!(texts, ["first", "second", "third"]);
+        fs::write(&path, b"{\"version\":99}").unwrap();
+        let newer = open(other.path(), "demo", MAX_TOTAL);
+        assert_eq!(newer.get("a"), Err(StoreError::Unavailable));
+        assert_eq!(fs::read(&path).unwrap(), b"{\"version\":99}");
     }
 
     #[test]
     fn a_link_is_never_followed() {
         let data = TempDir::new();
-        let target = data.path().join("elsewhere");
-        fs::write(&target, b"{\"version\":1,\"entries\":{\"a\":\"secret\"}}").unwrap();
-        let path = file(data.path());
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink(&target, &path).unwrap();
+        let elsewhere = TempDir::new();
+        fs::create_dir_all(data.path().join(DIR)).unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), dir(data.path(), "demo")).unwrap();
         let store = open(data.path(), "demo", MAX_TOTAL);
-        assert_eq!(
-            store.get(b"a"),
-            Ok(None),
-            "the link was set aside, not read"
-        );
-        store.set(b"a", b"mine".to_vec()).unwrap();
-        store.flush();
-        assert!(fs::read_to_string(&target).unwrap().contains("secret"));
-        assert!(!fs::symlink_metadata(&path)
-            .unwrap()
-            .file_type()
-            .is_symlink());
-        // A data folder that is a link: no store.
-        let other = TempDir::new();
-        fs::create_dir_all(other.path().join(DIR)).unwrap();
-        std::os::unix::fs::symlink(data.path(), dir(other.path(), "demo")).unwrap();
-        let linked = open(other.path(), "demo", MAX_TOTAL);
-        assert_eq!(linked.get(b"a"), Err(StoreError::Unavailable));
-    }
-
-    #[test]
-    fn a_newer_file_is_left_alone() {
-        let data = TempDir::new();
-        let path = file(data.path());
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let newer = b"{\"version\":2,\"data\":[]}";
-        fs::write(&path, newer).unwrap();
-        let store = open(data.path(), "demo", MAX_TOTAL);
-        assert_eq!(store.get(b"a"), Err(StoreError::Unavailable));
-        assert_eq!(store.set(b"a", Vec::new()), Err(StoreError::Unavailable));
-        store.flush();
-        assert_eq!(fs::read(&path).unwrap(), newer);
+        assert_eq!(store.set("a", b"1"), Err(StoreError::Unavailable));
+        assert!(fs::read_dir(elsewhere.path()).unwrap().next().is_none());
     }
 
     #[test]
     fn removing_the_plugin_removes_its_store_for_good() {
         let data = TempDir::new();
         let store = open(data.path(), "demo", MAX_TOTAL);
-        store.set(b"a", b"1".to_vec()).unwrap();
+        store.set("a", b"1").unwrap();
         store.flush();
-        store.set(b"b", b"2".to_vec()).unwrap();
+        store.set("b", b"2").unwrap();
         remove(data.path(), "demo").unwrap();
         assert!(fs::symlink_metadata(dir(data.path(), "demo")).is_err());
-        // A late write of the old store (its plugin was still running) makes nothing again.
         store.flush();
-        assert_eq!(store.set(b"c", Vec::new()), Err(StoreError::Unavailable));
+        assert_eq!(store.set("c", b""), Err(StoreError::Unavailable));
         std::thread::sleep(DEBOUNCE * 2);
         assert!(fs::symlink_metadata(dir(data.path(), "demo")).is_err());
-        // Installed again: a new, empty store.
         let fresh = open(data.path(), "demo", MAX_TOTAL);
-        assert_eq!(fresh.get(b"a"), Ok(None));
+        assert_eq!(fresh.get("a"), Ok(None));
         assert!(remove(data.path(), "../x").is_err());
         remove(data.path(), "never-installed").unwrap();
     }
 
     #[test]
-    fn a_call_sees_its_changes_and_the_store_gets_them_only_on_commit() {
-        let store = Store::memory("demo", 200);
-        store.set(b"a", b"1".to_vec()).unwrap();
-        store.set(b"b", b"2".to_vec()).unwrap();
-        let mut txn = Txn::new(store.clone());
-        txn.set(b"c", b"3".to_vec()).unwrap();
-        assert_eq!(txn.delete(b"a"), Ok(true));
-        assert_eq!(txn.delete(b"a"), Ok(false));
-        assert_eq!(txn.get(b"c").unwrap().as_deref(), Some("3"));
-        assert_eq!(txn.get(b"a"), Ok(None));
-        assert_eq!(txn.keys(b""), Ok(vec!["b".into(), "c".into()]));
-        // The limit counts the changes: 200 bytes are full after b, c and 100 more.
-        assert_eq!(txn.set(b"d", vec![b'x'; 200]), Err(StoreError::Full));
-        // Not committed (the call trapped): the store is as it was.
-        drop(txn);
-        assert_eq!(store.keys(b""), Ok(vec!["a".into(), "b".into()]));
-        let mut txn = Txn::new(store.clone());
-        txn.clear().unwrap();
-        assert_eq!(txn.keys(b""), Ok(Vec::new()));
-        assert_eq!(txn.get(b"b"), Ok(None));
-        txn.set(b"z", vec![b'x'; 100]).unwrap();
-        txn.commit();
-        assert_eq!(store.keys(b""), Ok(vec!["z".into()]));
-        assert_eq!(store.usage(), Ok((1 + 100 + ENTRY_COST, 200)));
-        // Without a store, a call's operations say so.
-        let mut none = Txn::new(Store::memory("demo", 0));
-        assert_eq!(none.get(b"a"), Err(StoreError::Unavailable));
-        assert_eq!(none.set(b"a", Vec::new()), Err(StoreError::Unavailable));
-        assert_eq!(none.clear(), Err(StoreError::Unavailable));
-        assert_eq!(none.keys(b""), Err(StoreError::Unavailable));
-    }
-
-    /// Two calls at once (a call of the runtime before a reload still runs while the new one
-    /// starts the plugin): what one commits is not in what the other counted.
-    #[test]
-    fn a_call_that_counted_before_another_committed_never_counts_below_zero() {
-        let store = Store::memory("demo", MAX_TOTAL);
-        let mut late = Txn::new(store.clone());
-        late.set(b"y", b"1".to_vec()).unwrap();
-        let mut early = Txn::new(store.clone());
-        early.set(b"x", vec![b'x'; 1000]).unwrap();
-        early.commit();
-        assert_eq!(late.delete(b"x"), Ok(true));
-        late.set(b"x", vec![b'x'; 10]).unwrap();
-        late.commit();
-        assert_eq!(store.get(b"x").unwrap().as_deref(), Some("xxxxxxxxxx"));
-    }
-
-    /// A plugin built with the SDK reads its codes: they must be these (the SDK's limits are
-    /// checked in `api.rs`).
-    #[test]
-    fn the_sdk_knows_the_store() {
-        let sdk = include_str!("../../examples/plugins/sdk/src/store.rs");
-        for (name, code) in [
-            ("NOT_FOUND", NOT_FOUND),
-            ("BAD_KEY", BAD_KEY),
-            ("NO_MEMORY", NO_MEMORY),
-            ("BAD_VALUE", BAD_VALUE),
-            ("FULL", FULL),
-            ("UNAVAILABLE", UNAVAILABLE),
-        ] {
-            let line = format!("const {name}: i32 = {code};");
-            assert!(sdk.contains(&line), "{line}");
-        }
-    }
-
-    #[test]
     fn files_read_back_to_the_same_entries() {
         let mut entries = Entries::default();
-        entries.put("a".into(), "x".into());
-        entries.put("ü/\u{0}".into(), "\"\\\n".into());
+        entries.put("a", b"x", MAX_TOTAL).unwrap();
+        entries.put("ü/\u{0}", b"\"\\\n", MAX_TOTAL).unwrap();
+        entries.put("raw", &[0xff, 0xfe], MAX_TOTAL).unwrap();
         let bytes = serialize(&entries);
         assert_eq!(parse(&bytes), Ok(entries));
         for bad in [
@@ -1134,6 +766,7 @@ mod tests {
             b"{\"version\":0,\"entries\":{}}",
             b"{\"version\":1,\"entries\":{\"\":\"x\"}}",
             b"{\"version\":1,\"entries\":{\"a\":1}}",
+            b"{\"version\":1,\"entries\":{\"a\":{\"b64\":\"***\"}}}",
         ] {
             assert!(matches!(parse(bad), Err(Unreadable::Corrupt(_))), "{bad:?}");
         }

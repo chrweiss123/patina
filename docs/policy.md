@@ -204,7 +204,6 @@ this list; a policy with `deny = ["net.*"]` refuses `net.fetch` and `net.token`.
 | `[tmux] enabled = false` | `deny = ["tmux.connect"]` |
 | `[clipboard] history = false` | `deny = ["clipboard.history"]` |
 | `[plugin_repos] enabled = false` | `deny = ["plugin.repo.*"]` |
-| `official = false` | `never = ["plugin.repo.use=official"]` |
 | `user_repos = false` | `deny = ["plugin.repo.add"]` |
 | `allowed_keys` | `only` on `plugin.repo.add` (the key is the resource) |
 | `[ai] enabled = false` | `deny = ["ai.*"]` |
@@ -261,28 +260,33 @@ redact_categories = ["ip", "host", "user", "secret", "email", "custom"]
 ## Allowed plugins and repositories
 
 With one or more `[[allowed_plugin]]` tables only the plugins they match are allowed (none if
-the list is empty because no table is valid). Each entry has a `key` (the plugin's signing key:
-the second line of its `minisign.pub`), a `name`, or both. Key alone: every plugin signed with
+the list is empty because no table is valid). Each entry has a `key` (the fingerprint of the
+plugin's signing key: 64 hex digits, printed by `patina --plugin-tool fingerprint`), a `name`, or
+both. Key alone: every plugin signed with
 that key. Name and key: that plugin, signed with that key. Name alone: any plugin of that name,
 signed or not (weak: anyone can choose a name). At most 64 entries.
 
 ```toml
 [[allowed_plugin]]
-key = "RWQ...the key of your team..."
+key = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
 
 [[allowed_plugin]]
 name = "jira-status"
-key = "RWT...the author's key..."
+key = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
 ```
 
-`[[plugin_repo]]` tables list repositories every user gets; users cannot remove or change them.
-Each has `name`, `url` (HTTPS) and `key`. At most 16; an address given twice is left out.
+`[[plugin_repo]]` tables list repositories every user gets; users cannot remove or change them
+(Settings marks them as set by the policy). `plugin.repo.use` and `plugin.repo.add` are checked
+before every request; a repository the policy does not allow stays in the list, greyed out with the
+reason. Trusted sources (installing without the review) do not exist yet: every install shows the
+review, and `plugin.trust.*` has no effect.
+Each has `name`, `url` (HTTPS) and `key` (the fingerprint of the repository's key, 64 hex digits). At most 16; an address given twice is left out.
 
 ```toml
 [[plugin_repo]]
 name = "Company plugins"
 url = "https://plugins.example.com/patina/"
-key = "RWQ...the key of the repository..."
+key = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
 ```
 
 ## Where the rules are checked
@@ -308,7 +312,7 @@ version = 3
 deny = ["tunnel.*", "ai.agent.allowlist", "ai.agent.autonomous"]
 
 [[allowed_plugin]]
-key = "RWQ...the key of your team..."
+key = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
 ```
 
 Plugins may reach two servers only, and the AI only your own provider:

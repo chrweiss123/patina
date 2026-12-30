@@ -14,7 +14,6 @@
 //! for that host runs it.
 
 use crate::present_view::{text, text_input};
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -80,8 +79,6 @@ pub struct Row {
     pub host: Host,
     /// The labels of its sources, in load order.
     pub sources: String,
-    /// Its subtitle and badge (from the first of its sources that gave some; plugin API 3).
-    pub extra: Option<hosts::extra::Extra>,
     /// The host info that fits it (see `host_info_app.rs`).
     pub info: Vec<crate::host_info::Entry>,
 }
@@ -132,14 +129,9 @@ impl State {
             .iter()
             .enumerate()
             .filter(|(_, row)| {
-                // The subtitle and badge are searched like the sources.
-                let sources = match &row.extra {
-                    Some(extra) => Cow::Owned(format!("{} {}", row.sources, extra.search_text())),
-                    None => Cow::Borrowed(row.sources.as_str()),
-                };
                 cockpit::matches(
                     &row.host,
-                    &sources,
+                    &row.sources,
                     cockpit::tags_of(tags, &row.host.name),
                     cockpit::tags_of(groups, &row.host.name),
                     query,
@@ -152,19 +144,15 @@ impl State {
 }
 
 /// The hosts as rows: one per host name, user and way to connect, the first source first.
-fn rows_of(hosts: Vec<Host>, extras: &hosts::extra::Extras) -> Vec<Row> {
+fn rows_of(hosts: Vec<Host>) -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
     let mut index: HashMap<(String, Option<String>, hosts::Connect), usize> = HashMap::new();
     for host in hosts {
         let key = (hosts::host_key(&host.name), host.user.clone(), host.connect);
         let label = host.source.label();
-        let extra = extras.get(&host);
         match index.get(&key) {
             Some(&at) => {
                 let row = &mut rows[at];
-                if row.extra.is_none() {
-                    row.extra = extra.cloned();
-                }
                 if !row.sources.split(" · ").any(|known| known == label) {
                     row.sources = format!("{} · {label}", row.sources);
                 }
@@ -173,7 +161,6 @@ fn rows_of(hosts: Vec<Host>, extras: &hosts::extra::Extras) -> Vec<Row> {
                 index.insert(key, rows.len());
                 rows.push(Row {
                     sources: label,
-                    extra: extra.cloned(),
                     host,
                     info: Vec::new(),
                 });
@@ -199,9 +186,8 @@ impl App {
         let crate::config::Hosts {
             history, teleport, ..
         } = self.settings.hosts;
-        let extra = self.plugin_host_sources();
         Task::perform(
-            updater::blocking(move || crate::picker::load(history, teleport, extra)),
+            updater::blocking(move || crate::picker::load(history, teleport)),
             move |result| panel_message(Msg::Loaded(id, result)),
         )
     }
@@ -218,7 +204,6 @@ impl App {
         id: u64,
         result: Result<crate::picker::Found, String>,
     ) -> Task<Message> {
-        self.plugin_host_outcomes();
         let state = &mut self.w.cockpit;
         if state.loading != Some(id) {
             return Task::none();
@@ -226,14 +211,14 @@ impl App {
         state.loading = None;
         let highlighted = state.current().map(|row| row.host.clone());
         match result {
-            Ok((hosts, errors, extras)) => {
+            Ok((hosts, errors)) => {
                 let (hosts, _) = self.inventory.compose(
                     hosts,
                     self.settings.hosts.ssh_config,
                     self.settings.hosts.lists,
                 );
                 let state = &mut self.w.cockpit;
-                state.rows = rows_of(hosts, &extras);
+                state.rows = rows_of(hosts);
                 state.errors.extend(errors);
             }
             Err(error) => {
@@ -534,29 +519,16 @@ fn host_row<'a>(state: &'a State, index: usize, item: &'a Row) -> Element<'a, Me
         .width(Length::Fill)]
     .spacing(dim::space_xs())
     .align_y(iced::Alignment::Center);
-    let extra = item.extra.as_ref();
-    if let Some((badge, severity)) = extra.and_then(|extra| Some((extra.badge()?, extra.severity)))
-    {
-        top = top.push(overlay::tag(badge, crate::picker::severity_kind(severity)));
-    }
     if let Some(first) = item.info.first() {
         top = top.push(crate::host_info_app::level_tag(first.level));
     }
-    let mut label = column![
+    let label = column![
         top.push(text(status).size(dim::font_small()).color(color)),
         text(detail)
             .size(dim::font_small())
             .color(t.text_tertiary)
             .wrapping(text::Wrapping::None),
     ];
-    if let Some(subtitle) = extra.and_then(hosts::extra::Extra::subtitle_shown) {
-        label = label.push(
-            text(subtitle)
-                .size(dim::font_small())
-                .color(t.text_weak)
-                .wrapping(text::Wrapping::None),
-        );
-    }
     let selected = index == state.selected;
     let head = button(label)
         .on_press(panel_message(Msg::Select(index)))
@@ -687,13 +659,8 @@ mod tests {
 
     /// The load the panel waits for answers with `hosts`.
     fn deliver(app: &mut App, hosts: Vec<Host>) {
-        deliver_with(app, hosts, hosts::extra::Extras::new());
-    }
-
-    /// [`deliver`] with the subtitles and badges of some hosts.
-    fn deliver_with(app: &mut App, hosts: Vec<Host>, extras: hosts::extra::Extras) {
         let id = app.w.cockpit.loading.expect("a load runs");
-        let result = Ok((hosts, Vec::new(), std::sync::Arc::new(extras)));
+        let result = Ok((hosts, Vec::new()));
         let _ = app.update(panel_message(Msg::Loaded(id, result)));
     }
 
@@ -769,67 +736,6 @@ mod tests {
         // The tags are there again after reading.
         let _ = app.update(panel_message(Msg::Reload));
         assert_eq!(app.w.cockpit.tags["db01"], ["database", "prod"]);
-    }
-
-    #[test]
-    fn plugin_hosts_show_and_are_searched_by_subtitle_and_badge() {
-        use crate::hosts::extra::{Extra, Severity};
-        let dir = TempDir::sub("cockpit-extras");
-        let mut app = crate::test_env::app_with_config(&dir);
-        shortcut(&mut app);
-        let plugin = SourceId::Other {
-            id: "plugin:alarms".into(),
-            label: "Alarms".into(),
-        };
-        let alarm = host("alarm1", plugin.clone());
-        let quiet = host("alarm2", plugin);
-        let mut extras = hosts::extra::Extras::new();
-        extras.insert(
-            alarm.clone(),
-            Extra::new(Some("3 open alarms"), Severity::Critical, Some("2 crit")).unwrap(),
-        );
-        extras.insert(
-            quiet.clone(),
-            Extra::new(Some("all quiet"), Severity::None, None).unwrap(),
-        );
-        // The same host from the history first: the row takes the plugin's extras.
-        deliver_with(
-            &mut app,
-            vec![
-                host("alarm1", SourceId::History),
-                alarm,
-                quiet,
-                host("web01", SourceId::History),
-            ],
-            extras,
-        );
-        assert_eq!(shown_names(&app), ["alarm1", "alarm2", "web01"]);
-        let row = &app.w.cockpit.rows[0];
-        assert_eq!(row.sources, "Alarms · History");
-        assert_eq!(
-            row.extra.as_ref().and_then(|e| e.badge()).as_deref(),
-            Some("2 crit")
-        );
-        crate::present_view::start_recording();
-        let _ = app.view();
-        let shown = crate::present_view::take_shown();
-        for expected in ["3 open alarms", "2 crit", "all quiet"] {
-            assert!(
-                shown.iter().any(|text| text == expected),
-                "{expected}: {shown:?}"
-            );
-        }
-        // Searched by subtitle, label and severity word.
-        for (query, names) in [
-            ("open alarms", vec!["alarm1"]),
-            ("crit", vec!["alarm1"]),
-            ("critical", vec!["alarm1"]),
-            ("quiet", vec!["alarm2"]),
-            ("alarm", vec!["alarm1", "alarm2"]),
-        ] {
-            let _ = app.update(panel_message(Msg::Query(query.into())));
-            assert_eq!(shown_names(&app), names, "{query}");
-        }
     }
 
     #[test]

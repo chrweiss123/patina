@@ -795,12 +795,6 @@ impl Keymap {
         !self.map.user_overrides().is_empty()
     }
 
-    /// The plugin commands now registered.
-    #[cfg(test)]
-    pub fn plugin_commands(&self) -> &[PluginCommand] {
-        &self.plugin_commands
-    }
-
     /// Replaces the commands of plugins (after plugins loaded or their rights changed): the
     /// registry and the plugin bindings follow. The user's own shortcuts of plugin commands
     /// stay, also for a plugin that is gone.
