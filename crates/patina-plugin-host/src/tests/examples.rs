@@ -239,23 +239,38 @@ fn assert_registration_matches(m: &Manifest, c: &Contributions) {
             .collect())
     };
     let registered: BTreeMap<&str, BTreeSet<String>> = BTreeMap::from([
-        ("sidebar", ids(c.views.iter().map(|v| v.id.as_str()).collect())),
-        ("pane", ids(c.pane_types.iter().map(|v| v.kind.as_str()).collect())),
+        (
+            "sidebar",
+            ids(c.views.iter().map(|v| v.id.as_str()).collect()),
+        ),
+        (
+            "pane",
+            ids(c.pane_types.iter().map(|v| v.kind.as_str()).collect()),
+        ),
         ("pane_header", bar(Bar::PaneHeader)),
         ("pane_footer", bar(Bar::PaneFooter)),
         ("topbar", bar(Bar::TopBar)),
         ("statusbar", bar(Bar::StatusBar)),
         ("mark", ids(c.marks.iter().map(|v| v.id.as_str()).collect())),
-        ("hover", ids(c.hovers.iter().map(|v| v.id.as_str()).collect())),
+        (
+            "hover",
+            ids(c.hovers.iter().map(|v| v.id.as_str()).collect()),
+        ),
         ("menu", ids(c.menu.iter().map(|v| v.id.as_str()).collect())),
-        ("command", ids(c.commands.iter().map(|v| v.id.as_str()).collect())),
+        (
+            "command",
+            ids(c.commands.iter().map(|v| v.id.as_str()).collect()),
+        ),
     ]);
     for (point, have) in &registered {
         let want = m.docks.get(*point).cloned().unwrap_or_default();
         assert_eq!(*have, want, "[docks] {point}");
     }
     for key in m.docks.keys() {
-        assert!(registered.contains_key(key.as_str()), "[docks] {key}: unknown");
+        assert!(
+            registered.contains_key(key.as_str()),
+            "[docks] {key}: unknown"
+        );
     }
     // What the contributions name must be declared.
     let commands = &registered["command"];
@@ -437,7 +452,9 @@ fn example_alarm_list() {
     assert_eq!(
         t.nodes
             .iter()
-            .filter(|n| matches!(&n.kind, Kind::Button(b) if b.label.as_deref() == Some("Acknowledge")))
+            .filter(
+                |n| matches!(&n.kind, Kind::Button(b) if b.label.as_deref() == Some("Acknowledge"))
+            )
             .count(),
         13
     );
@@ -459,7 +476,9 @@ fn example_alarm_list() {
     let ack = |key: &str| p.command("ack", &[("key", key)]);
     assert_eq!(ack("db-ber-03"), Ok(Reply::Done));
     assert!(matches!(ack("../../etc"), Err(CallError::Plugin(e)) if e.code == ErrorCode::NotFound));
-    assert!(matches!(p.command("ack", &[]), Err(CallError::Plugin(e)) if e.code == ErrorCode::Invalid));
+    assert!(
+        matches!(p.command("ack", &[]), Err(CallError::Plugin(e)) if e.code == ErrorCode::Invalid)
+    );
     assert!(matches!(p.command("nope", &[]), Err(CallError::Plugin(_))));
 
     // The button that opens the board runs the global command.
@@ -470,8 +489,13 @@ fn example_alarm_list() {
         "{calls:?}"
     );
     assert!(calls.iter().any(|c| c.starts_with("toast ui.toast")));
-    assert!(calls.iter().any(|c| c.starts_with("refresh dock.refresh[alarm-list.alarms]")));
-    assert_eq!(p.call(Call::Marks("203.0.113.45".into())), Ok(Reply::Marks(vec![])));
+    assert!(calls
+        .iter()
+        .any(|c| c.starts_with("refresh dock.refresh[alarm-list.alarms]")));
+    assert_eq!(
+        p.call(Call::Marks("203.0.113.45".into())),
+        Ok(Reply::Marks(vec![]))
+    );
     assert!(matches!(
         p.call(Call::Hover {
             id: "x".into(),
@@ -528,12 +552,18 @@ fn example_status_counter() {
         Err(CallError::Plugin(e)) if e.code == ErrorCode::NotFound
     ));
     assert!(matches!(
-        p.call(Call::View { id: "nope".into(), size: SIZE }),
+        p.call(Call::View {
+            id: "nope".into(),
+            size: SIZE
+        }),
         Err(CallError::Plugin(_))
     ));
     assert_eq!(p.call(Call::Marks("x".into())), Ok(Reply::Marks(vec![])));
     let calls = p.api.calls();
-    assert!(calls.iter().any(|c| c.starts_with("toast ui.toast")), "{calls:?}");
+    assert!(
+        calls.iter().any(|c| c.starts_with("toast ui.toast")),
+        "{calls:?}"
+    );
     assert!(
         calls.contains(&"refresh dock.refresh[status-counter.clicks]".to_owned()),
         "{calls:?}"
@@ -589,7 +619,11 @@ fn example_ip_marks() {
         id: "copy-ip".into(),
         args: vec![],
     });
-    assert!(!p.api.calls().iter().any(|c| c.starts_with("clipboard_write")));
+    assert!(!p
+        .api
+        .calls()
+        .iter()
+        .any(|c| c.starts_with("clipboard_write")));
 
     // The cards say what kind of address it is.
     for (ip, kind) in [
@@ -605,7 +639,11 @@ fn example_ip_marks() {
     ] {
         let card = hover(&p, ip);
         assert_eq!(card.title, ip);
-        assert!(card_text(&card).contains(kind), "{ip}: {}", card_text(&card));
+        assert!(
+            card_text(&card).contains(kind),
+            "{ip}: {}",
+            card_text(&card)
+        );
         assert_eq!(card.buttons[0].command, "copy-ip");
     }
     assert!(card_text(&hover(&p, "1.2.3.4")).contains("session: 10"));
@@ -616,9 +654,14 @@ fn example_ip_marks() {
         args: vec![],
     });
     let calls = p.api.calls();
-    assert!(calls.contains(&"clipboard_write clipboard.write".to_owned()), "{calls:?}");
+    assert!(
+        calls.contains(&"clipboard_write clipboard.write".to_owned()),
+        "{calls:?}"
+    );
     assert_eq!(p.api.kv.lock().unwrap()["last"], b"1.2.3.4");
-    assert!(calls.iter().any(|c| c.starts_with("refresh dock.refresh[ip-marks.inspected]")));
+    assert!(calls
+        .iter()
+        .any(|c| c.starts_with("refresh dock.refresh[ip-marks.inspected]")));
     p.assert_only_declared_rights();
 }
 
@@ -649,7 +692,15 @@ fn the_lua_example_cannot_use_a_right_it_did_not_ask_for() {
         text: "10.0.0.1".into(),
         data: None,
     };
-    rt.call(&id, Call::Hover { id: "ip".into(), ctx }, WAIT).unwrap();
+    rt.call(
+        &id,
+        Call::Hover {
+            id: "ip".into(),
+            ctx,
+        },
+        WAIT,
+    )
+    .unwrap();
     let cmd = Call::Command {
         id: "copy-ip".into(),
         args: vec![],
