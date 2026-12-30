@@ -705,6 +705,9 @@ pub struct Terminal {
     pub kitty_keyboard: bool,
     /// Log highlighting (see `loghl/`) in panes whose profile has no value of its own.
     pub log_highlight: bool,
+    /// IOC marks: the indicators of compromise in the visible output get a dotted underline
+    /// (see `ioc_marks.rs`).
+    pub mark_iocs: bool,
     /// The IOC list files of log highlighting (absolute or `~/`), at most
     /// `loghl::ioc::MAX_FILES`.
     pub ioc_files: Vec<String>,
@@ -968,6 +971,7 @@ impl Default for Terminal {
             clipboard_history_minutes: 15,
             highlight_user_host: true,
             log_highlight: false,
+            mark_iocs: false,
             ioc_files: Vec::new(),
             images: true,
             images_ssh: false,
@@ -2044,6 +2048,10 @@ impl Reader<'_> {
             ("terminal", "log_highlight") => {
                 self.out.terminal.log_highlight =
                     self.boolean(&name, &value, base.terminal.log_highlight);
+                true
+            }
+            ("terminal", "mark_iocs") => {
+                self.out.terminal.mark_iocs = self.boolean(&name, &value, base.terminal.mark_iocs);
                 true
             }
             ("terminal", "ioc_files") => {
@@ -3271,6 +3279,7 @@ pub fn serialize(settings: &Settings) -> String {
         "log_highlight = {}\n",
         settings.terminal.log_highlight
     ));
+    out.push_str(&format!("mark_iocs = {}\n", settings.terminal.mark_iocs));
     out.push_str(&format!(
         "ioc_files = {}\n",
         array(&settings.terminal.ioc_files)

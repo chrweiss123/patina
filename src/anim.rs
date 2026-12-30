@@ -138,10 +138,18 @@ pub enum Key {
     SecretCard,
     /// The comparison of two outputs.
     OutDiff,
+    /// The decoder card (SOC tools).
+    Decoder,
+    /// The IOC card (SOC tools).
+    Iocs,
     /// The card "Documentation from command blocks".
     Docs,
     /// The card "Case file".
     Case,
+    /// The card "Timeline".
+    Timeline,
+    /// The card "Triage sets".
+    Triage,
     WhatsNew,
     SnippetCard,
     /// The card of watch mode.

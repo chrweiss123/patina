@@ -8,6 +8,37 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [2.6.0] - 2026-12-30
+
+### Highlights
+
+- SOC tools: decode a selection step by step (Base64, hex, gzip, JWT and more), pull IOCs out of a pane, see all panes on one timeline, and run read-only triage sets on approval.
+- IOC marks: indicators in the visible output get a dotted line; a right click copies them, also defanged. Triage sets run only known read-only commands.
+
+### Added
+
+- Decoder card ("Decode selection" in the context menu and palette): Base64 (standard and URL-safe), hex, URL encoding, gzip/zlib/deflate, JWT (the signature is never verified, and the card says so), quoted-printable, HTML entities, ROT13, Unicode escapes and Unix timestamps; chainable, with an "Auto" suggestion, a hex dump for binary data and size limits against zip bombs.
+- IOC card ("Find IOCs" for the selection or scrollback, "Find IOCs in output" for a command block): IPv4/IPv6 addresses, domains, URLs, e-mail addresses and MD5/SHA-1/SHA-256/SHA-512 hashes, defanged input read too; filter by kind, defang, copy or save as a list, CSV or JSON.
+- Plugin API 6: the right `ioc.enrich` and the `enrich` call let a plugin give a verdict, a short text and a link for the IOCs the user ticks, only on the user's click. SDK 0.9.
+- IOC marks (Settings → Terminal → Log highlighting, `mark_iocs`, off by default): a dotted line under the IP addresses, domains, URLs, e-mail addresses and hashes of the visible output; a right click copies the value, also defanged. It never changes text colours, so it goes with log highlighting.
+- Timeline of all panes (palette): command blocks and running evidence logs of every pane by time, local time and UTC, filters by pane, host, kind and text, Enter jumps to the block, "Add to case" for ticked rows (rows already in the case file are marked), export as Markdown, CSV or JSON with the evidence log's redaction.
+- Triage sets (palette "Run a triage set…"): read-only command sets ("Linux first response", "Linux network view", "Linux persistence check", own sets in `triage/*.toml`), shown in full on an approval card, run one after the other in the chosen pane with timeout and Stop; the output goes into the evidence log and the open case file. A set needs a prompt marked by shell integration, and it does not start while text is typed at the prompt.
+- Fuzz targets `decoder` (every decoder, chains, round trips through every encoding) and `ioc_search` (IOC search, defang/refang, exports, row marks).
+
+### Changed
+
+- Triage sets: the read-only check is an allow rule. Only known read-only programs (named bare or from the system folders) pass, with options that only read. Files under `/dev`, `/proc/kmsg`, `trace_pipe` and PCI configuration space are not read. No DNS lookups, pagers or endless follow modes; `systemctl`, `journalctl`, `loginctl`, `resolvectl` and `dpkg` need `--no-pager`, and `netstat`, `lsof` and `iptables -L` need `-n`. Sets with other commands are refused when loaded.
+
+### Fixed
+
+- IOC search: a defanged domain or e-mail address that starts with a scheme word (`fxp[.]example[.]com`) now reads back as itself, not as `ftp.example.com`.
+- Decoder: the HTML decoder no longer takes quadratic time on a text of `&`; a JWT's `alg` is shown as plain text (cut and cleaned); time claims beyond year 9999 are not shown as dates.
+
+### Security
+
+- Plugin answers to `enrich` are checked strictly (only the values that were sent, known verdicts, plain text, `https` links that pass the link checks, opened only on click). A link whose host has non-ASCII letters or `%` escapes asks first and shows the `xn--` form. In presentation mode IOC values are masked before they are defanged, also in copies of marked IOCs.
+- Triage sets no longer run a program of someone's choosing under a known name (`/tmp/x/cat`, `./ps`), and the gaps of the former denylist are closed (regression tests). A `grep` pattern may not hold `*`, `?` or `[`, `lsof` takes no `@host`, and `/net` is also refused behind `.` and `..` segments.
+
 ## [2.5.0] - 2026-12-30
 
 ### Highlights

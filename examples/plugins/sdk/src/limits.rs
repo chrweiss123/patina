@@ -156,3 +156,7 @@ pub const LAYOUT_PART_WEIGHT: usize = 64;
 pub const MAX_LAYOUT_KEY: usize = 512;
 /// The longest id of a node, in bytes (letters, digits and `-_.:`).
 pub const MAX_LAYOUT_ID: usize = 64;
+/// Values one `enrich` call carries at most (API 6); an answer names at most these.
+pub const MAX_ENRICH_VALUES: usize = 50;
+/// Characters of an enrichment's text that Patina shows (API 6).
+pub const MAX_ENRICH_TEXT: usize = 120;

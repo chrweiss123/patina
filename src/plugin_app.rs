@@ -102,6 +102,9 @@ pub(crate) enum Kind {
     /// A click on a button of one of its cards (API 5, `plugin_extend_app.rs`): answered like a
     /// command.
     CardAction,
+    /// The values the user asked it about in the IOC card (API 6, `iocs_app.rs`; its answers
+    /// take their own way).
+    Enrich,
 }
 
 impl Kind {
@@ -116,6 +119,7 @@ impl Kind {
             Kind::Hosts => Right::Hosts,
             Kind::Menu(on) => on.right(),
             Kind::Hover | Kind::CardAction => Right::HoverHost,
+            Kind::Enrich => Right::IocEnrich,
         }
     }
 
@@ -151,6 +155,7 @@ impl Kind {
                 action: String::new(),
                 host: String::new(),
             },
+            Kind::Enrich => Call::Enrich { iocs: Vec::new() },
         }
     }
 }
@@ -1229,6 +1234,7 @@ impl App {
             Call::Menu { on, .. } => Kind::Menu(*on),
             Call::Hover { .. } => Kind::Hover,
             Call::CardAction { .. } => Kind::CardAction,
+            Call::Enrich { .. } => Kind::Enrich,
             // Hosts are asked for by the host source, and `fetched` by the exchange, never here.
             Call::Status | Call::Hosts | Call::Fetched { .. } => Kind::Status,
         };
@@ -1538,7 +1544,7 @@ impl App {
         };
         let declined = kind == Kind::Command && std::mem::take(&mut plugin.file_declined);
         match kind {
-            Kind::Command | Kind::Menu(_) | Kind::CardAction => plugin.busy = false,
+            Kind::Command | Kind::Menu(_) | Kind::CardAction | Kind::Enrich => plugin.busy = false,
             Kind::Status => plugin.status_busy = false,
             Kind::Refresh => plugin.refresh_busy = false,
             Kind::RuleEvent => plugin.rule_busy = false,

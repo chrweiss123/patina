@@ -299,7 +299,7 @@ impl App {
     }
 
     /// Adds `drafts` to the open case, one after the other.
-    fn case_append(&mut self, drafts: Vec<Draft>) -> Task<Message> {
+    pub(crate) fn case_append(&mut self, drafts: Vec<Draft>) -> Task<Message> {
         let Some(open) = &self.case else {
             return self.case_missing();
         };

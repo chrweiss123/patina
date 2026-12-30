@@ -49,6 +49,7 @@ images = true              # kitty graphics and Sixel images (see Images)
 images_ssh = false         # ... also in panes of hosts and with ssh/tsh in the foreground
 kitty_keyboard = true      # programs may ask for the kitty keyboard protocol; false: classic keys only
 log_highlight = false      # colour IPs, hashes, URLs, timestamps, error words (see Log highlighting)
+mark_iocs = false          # dotted line under the IOCs "Find IOCs" takes (see docs/soc-tools.md)
 ioc_files = []             # IOC lists (.txt / .csv, absolute or ~/), at most 16; never exported
 git_info = true            # branch, changes, ahead/behind, last commit in local panes' header (read-only git)
 files_follow = true        # the open file browser shows the focused pane's folder (see File browser)
@@ -290,12 +291,16 @@ and change nothing. `open_settings` cannot be hidden.
 | `watch`               | Watch command or stop the watch          | pane          |
 | `ask_ai`              | Ask AI about the selection               | pane          |
 | `ai_level`            | AI level for this pane…                  | pane          |
+| `decode_selection`    | Decode selection                         | pane          |
+| `find_iocs`           | Find IOCs                                | pane          |
 | `ai_assist`           | AI assistance for this pane              | pane          |
 | `vpn`                 | VPN for this pane or turn it off         | pane          |
 | `share`               | Share pane                               | pane          |
 | `docs`                | Open documentation                       | pane          |
 | `open_link`           | Open link                                | pane          |
 | `copy_link`           | Copy link                                | pane          |
+| `copy_ioc`            | Copy IOC (on a marked IOC)               | pane          |
+| `copy_ioc_defanged`   | Copy IOC defanged (on a marked IOC)      | pane          |
 | `block.copy_command`  | Copy command                             | command block |
 | `block.copy_output`   | Copy output                              | command block |
 | `block.copy_block`    | Copy command and output                  | command block |
@@ -305,6 +310,7 @@ and change nothing. `open_settings` cannot be hidden.
 | `block.select_output` | Select output                            | command block |
 | `block.save_output`   | Save output to a file                    | command block |
 | `block.open_table`    | Open as table                            | command block |
+| `block.find_iocs`     | Find IOCs in output                      | command block |
 | `block.mark_compare`  | Mark for comparison                      | command block |
 | `block.compare`       | Compare with marked output               | command block |
 | `block.run_again`     | Run again                                | command block |

@@ -35,6 +35,7 @@ mod de_conn;
 mod de_connection;
 mod de_core;
 mod de_crash;
+mod de_decoder;
 mod de_display;
 mod de_dnd;
 mod de_docs;
@@ -56,6 +57,8 @@ mod de_hostlists;
 mod de_hostnotes;
 mod de_hosts;
 mod de_images;
+mod de_ioc;
+mod de_ioc_marks;
 mod de_jobs;
 mod de_keymap;
 mod de_keysui;
@@ -118,10 +121,12 @@ mod de_table;
 mod de_tabs;
 mod de_terminal;
 mod de_time;
+mod de_timeline;
 mod de_tips;
 mod de_tmux;
 mod de_toolcheck;
 mod de_transfer;
+mod de_triage;
 mod de_trust;
 mod de_tunnels;
 mod de_updates;
@@ -131,7 +136,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 120] = [
+const TABLES: [&[(&str, &str)]; 125] = [
     de_layout::ENTRIES,
     de_forms::ENTRIES,
     de_store::ENTRIES,
@@ -215,6 +220,9 @@ const TABLES: [&[(&str, &str)]; 120] = [
     de_clipboard::ENTRIES,
     de_table::ENTRIES,
     de_outdiff::ENTRIES,
+    de_decoder::ENTRIES,
+    de_ioc::ENTRIES,
+    de_ioc_marks::ENTRIES,
     de_watch::ENTRIES,
     de_jobs::ENTRIES,
     de_coding_agents::ENTRIES,
@@ -252,6 +260,8 @@ const TABLES: [&[(&str, &str)]; 120] = [
     de_secret_sources::ENTRIES,
     de_checks::ENTRIES,
     de_check_profiles::ENTRIES,
+    de_timeline::ENTRIES,
+    de_triage::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -445,3 +445,13 @@ fn relays_toml() {
 fn relay_invite() {
     run("relay_invite", patina_fuzz::relay_invite);
 }
+
+#[test]
+fn decoder() {
+    run("decoder", patina_fuzz::decoder);
+}
+
+#[test]
+fn ioc_search() {
+    run("ioc_search", patina_fuzz::ioc_search);
+}

@@ -32,6 +32,7 @@ refused and written to the action log as "refused".
 | `shortcut` | 4 | on | default shortcuts of its commands, which the user can change |
 | `clipboard` | 4 | on | text to the clipboard from a sidebar, after a click ([Building blocks](blocks.md#actions)) |
 | `status.bar` | 4 | on | up to two short entries in the header bar beside the meter ([Header bar](extensions.md#entries-in-the-header-bar)) |
+| `ioc.enrich` | 6 | **off** | the indicators of compromise the user ticks in the IOC card, on the user's click, answered with verdicts ([IOC lookups](extensions.md#api-6-ioc-lookups)) |
 | `files` | – | never | known, always refused in this version (a save or open dialog needs no right: [Files](files.md)) |
 | `programs` | – | never | known, always refused in this version |
 
@@ -186,7 +187,8 @@ A plugin with `screen.read` and `pane.send` (it can read a terminal and type int
 [store](storage.md) until a background call publishes it), is marked **powerful**
 everywhere: in the review, on its tile and in its palette commands. From API 4 on,
 `menu.selection` (the selection of a menu entry) and `hover.host` (the host names under the
-pointer, without a click) count as reading here like `screen.read`. Ask for this combination
+pointer, without a click) count as reading here like `screen.read`; from API 6 on,
+`ioc.enrich` (the values the user ticks) does too. Ask for this combination
 only if your plugin cannot work without it; many users will not grant it.
 
 ## Design for missing rights

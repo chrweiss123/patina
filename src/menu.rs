@@ -66,6 +66,11 @@ pub enum Message {
     Watch(PaneId),
     /// "Ask AI about the selection": the AI chat with the pane's selection attached.
     AskAi(PaneId),
+    /// "Decode selection": the decoder card with the pane's selection (see `decoder_app.rs`).
+    Decode(PaneId),
+    /// "Find IOCs": the IOC card with the pane's selection, or its scrollback without one (see
+    /// `iocs_app.rs`).
+    FindIocs(PaneId),
     /// "AI level for this pane…": the AI panel with the pane's classification level.
     AiLevel(PaneId),
     /// "AI assistance for this pane": the AI agent's panel for this pane.
@@ -78,6 +83,10 @@ pub enum Message {
     OpenLink(PaneId),
     /// "Copy link": the target of the link under the right click into the clipboard.
     CopyLink(PaneId),
+    /// "Copy IOC": the marked IOC under the right click into the clipboard (`ioc_marks.rs`).
+    CopyIoc(PaneId),
+    /// "Copy IOC defanged": the same, defanged.
+    CopyIocDefanged(PaneId),
     /// A plugin's entry (API 4): an index into the entries the app keeps for the open menu
     /// (`App::finish_menu`).
     Plugin(u8),
@@ -125,6 +134,8 @@ pub enum BlockOp {
     AskAi,
     /// The card that writes documentation from the pane's blocks (see `ai/docs_app.rs`).
     Docs,
+    /// The IOC card with the indicators found in the output (see `iocs_app.rs`).
+    FindIocs,
 }
 
 impl BlockOp {
@@ -146,6 +157,7 @@ impl BlockOp {
             BlockOp::CompareMarked => "block.compare",
             BlockOp::AskAi => "block.ask_ai",
             BlockOp::Docs => "block.docs",
+            BlockOp::FindIocs => "block.find_iocs",
         }
     }
 }
@@ -229,6 +241,9 @@ pub struct State {
     /// The clicked pane, when the right click was on a link ("Open link", "Copy link"; the
     /// link itself waits in the app, see `linkmenu.rs`).
     pub link: Option<PaneId>,
+    /// The clicked pane, when the right click was on a marked IOC ("Copy IOC", "Copy IOC
+    /// defanged"; the value waits in the app, see `ioc_marks.rs`).
+    pub ioc_mark: Option<PaneId>,
     /// What is set up, for the entries left out without it.
     pub setup: Setup,
     /// The entries the user hid (Settings → Extras → Context menu).
@@ -263,6 +278,7 @@ impl State {
             share: None,
             docs: None,
             link: None,
+            ioc_mark: None,
             setup: Setup::default(),
             hidden: Hidden::NONE,
             plugin_entries: 0,
@@ -523,6 +539,20 @@ pub const ENTRIES: &[EntryDef] = &[
         Some("Only with a selection and the AI assistant set up"),
     ),
     def(
+        "decode_selection",
+        "Decode selection",
+        Place::Pane,
+        Elsewhere::Palette("selection:decode"),
+        Some("Only with a selection"),
+    ),
+    def(
+        "find_iocs",
+        "Find IOCs",
+        Place::Pane,
+        Elsewhere::Palette("iocs:find"),
+        None,
+    ),
+    def(
         "ai_assist",
         "AI assistance for this pane",
         Place::Pane,
@@ -570,6 +600,20 @@ pub const ENTRIES: &[EntryDef] = &[
         Place::Pane,
         Elsewhere::Click,
         Some("Only on a link"),
+    ),
+    def(
+        "copy_ioc",
+        "Copy IOC",
+        Place::Pane,
+        Elsewhere::Click,
+        Some("Only on a marked IOC"),
+    ),
+    def(
+        "copy_ioc_defanged",
+        "Copy IOC defanged",
+        Place::Pane,
+        Elsewhere::Click,
+        Some("Only on a marked IOC"),
     ),
     def(
         "block.copy_command",
@@ -633,6 +677,13 @@ pub const ENTRIES: &[EntryDef] = &[
         Place::Block,
         Elsewhere::Palette("block:open_table"),
         Some("Only when the output is CSV or JSON"),
+    ),
+    def(
+        "block.find_iocs",
+        "Find IOCs in output",
+        Place::Block,
+        Elsewhere::Palette("block:find_iocs"),
+        None,
     ),
     def(
         "block.mark_compare",
@@ -738,6 +789,8 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::ResetTerminal(_) => Some("reset_terminal"),
         Message::Watch(_) => Some("watch"),
         Message::AskAi(_) => Some("ask_ai"),
+        Message::Decode(_) => Some("decode_selection"),
+        Message::FindIocs(_) => Some("find_iocs"),
         Message::AiLevel(_) => Some("ai_level"),
         Message::AiAssist(_) => Some("ai_assist"),
         Message::Vpn(_) => Some("vpn"),
@@ -745,6 +798,8 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::Docs(_) => Some("docs"),
         Message::OpenLink(_) => Some("open_link"),
         Message::CopyLink(_) => Some("copy_link"),
+        Message::CopyIoc(_) => Some("copy_ioc"),
+        Message::CopyIocDefanged(_) => Some("copy_ioc_defanged"),
         Message::Plugin(_) => None,
     }
 }
@@ -790,6 +845,19 @@ pub fn extras(state: &State) -> Vec<Extra> {
             message: Message::CopyLink(pane),
         });
     }
+    // Then the marked IOC under the pointer ("Find IOCs" stays among the regular entries).
+    if let (Some(pane), false) = (state.ioc_mark, state.block_only) {
+        extras.push(Extra {
+            label: "Copy IOC",
+            glyph: Glyph::Copy,
+            message: Message::CopyIoc(pane),
+        });
+        extras.push(Extra {
+            label: "Copy IOC defanged",
+            glyph: Glyph::Copy,
+            message: Message::CopyIocDefanged(pane),
+        });
+    }
     if let Some(block) = state.block {
         for (label, glyph, op, shown) in [
             ("Copy command", Glyph::Copy, BlockOp::CopyCommand, true),
@@ -830,6 +898,12 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 Glyph::List,
                 BlockOp::OpenTable,
                 state.block_table,
+            ),
+            (
+                "Find IOCs in output",
+                Glyph::Search,
+                BlockOp::FindIocs,
+                state.block_output,
             ),
             (
                 "Mark for comparison",
@@ -892,6 +966,24 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 message: Message::AskAi(pane),
             });
         }
+    }
+    // The selection to the decoder card (over a block too: a token in an output is selected
+    // there).
+    if let (Some(pane), true, false) = (state.reset, state.can_copy, state.block_only) {
+        extras.push(Extra {
+            label: "Decode selection",
+            glyph: Glyph::Search,
+            message: Message::Decode(pane),
+        });
+    }
+    // The indicators of compromise in the selection or the scrollback (over a block the
+    // block's own entry searches its output).
+    if let (Some(pane), false, None) = (state.reset, state.block_only, state.block) {
+        extras.push(Extra {
+            label: "Find IOCs",
+            glyph: Glyph::Search,
+            message: Message::FindIocs(pane),
+        });
     }
     // The AI agent for this pane.
     if let (Some(pane), true, false) = (state.reset, state.setup.ai, state.block_only) {
@@ -1692,6 +1784,7 @@ mod tests {
                 "Add to case",
                 "Select output",
                 "Save output to a file",
+                "Find IOCs in output",
                 "Mark for comparison",
                 "Create rule from this block",
                 "Exclude from broadcast"
@@ -1746,12 +1839,13 @@ mod tests {
                 "Add to case",
                 "Select output",
                 "Save output to a file",
+                "Find IOCs in output",
                 "Mark for comparison",
                 "Create rule from this block"
             ]
         );
         // No separator without entries before it.
-        assert_eq!(extras_height(&extras(&state), false), 9.0 * item_height());
+        assert_eq!(extras_height(&extras(&state), false), 10.0 * item_height());
         // "Run again" while the block's pane can take the command.
         let rerun = extras(&State {
             rerun: true,
@@ -2006,6 +2100,8 @@ mod tests {
             Message::Vpn(1),
             Message::OpenLink(1),
             Message::CopyLink(1),
+            Message::CopyIoc(1),
+            Message::CopyIocDefanged(1),
         ]);
         for message in messages {
             let id = extra_id(&message).expect("an id");
