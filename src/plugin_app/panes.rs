@@ -32,6 +32,9 @@ use crate::{
 pub struct PaneOpen {
     pub plugin: String,
     pub kind: String,
+    /// `kind` is a sidebar view the user made a pane or a tab (customise mode): the pane shows
+    /// the tree of that view, the same one the sidebar shows.
+    pub view: bool,
     /// A terminal of its own below the tree.
     pub terminal: bool,
     /// The share of the tree in the pane, in thousandths (the divider moves it; not saved).
@@ -47,6 +50,7 @@ impl PaneOpen {
         Self {
             plugin: plugin.to_owned(),
             kind: kind.to_owned(),
+            view: false,
             terminal,
             tree_share: TREE_SHARE,
         }
@@ -74,6 +78,9 @@ impl Pane {
 impl PaneOpen {
     /// The tree of the pane `id`.
     pub(crate) fn key(&self, id: PaneId) -> TreeKey {
+        if self.view {
+            return TreeKey::view(&self.plugin, &self.kind);
+        }
         TreeKey::pane(&self.plugin, &self.kind, id)
     }
 }
@@ -102,11 +109,40 @@ impl App {
             .map(|t| &t.value)
     }
 
-    fn plugin_pane_title(&self, plugin: &str, kind: &str) -> String {
-        let name = match self.plugin_pane_type(plugin, kind) {
-            Some(t) => self.plugins.text(plugin, t.title.as_str()),
-            None => kind.to_owned(),
-        };
+    /// The sidebar view `view` of `plugin`, when the plugin runs and declares it.
+    fn plugin_sidebar_view(&self, plugin: &str, view: &str) -> Option<&patina_docks::SidebarView> {
+        if !self.plugins.find(plugin).is_some_and(|p| p.running()) {
+            return None;
+        }
+        let global = super::global(&PluginId(plugin.to_owned()), view);
+        self.plugins
+            .active
+            .views
+            .iter()
+            .find(|v| {
+                v.owner.as_str() == format!("plugin.{plugin}") && v.value.id.as_str() == global
+            })
+            .map(|v| &v.value)
+    }
+
+    /// Whether the pane type (or, with `view`, the sidebar view) `kind` of `plugin` runs.
+    fn plugin_pane_exists(&self, plugin: &str, kind: &str, view: bool) -> bool {
+        if view {
+            self.plugin_sidebar_view(plugin, kind).is_some()
+        } else {
+            self.plugin_pane_type(plugin, kind).is_some()
+        }
+    }
+
+    fn plugin_pane_title(&self, plugin: &str, kind: &str, view: bool) -> String {
+        let name = if view {
+            self.plugin_sidebar_view(plugin, kind)
+                .map(|v| self.plugins.text(plugin, v.title.as_str()))
+        } else {
+            self.plugin_pane_type(plugin, kind)
+                .map(|t| self.plugins.text(plugin, t.title.as_str()))
+        }
+        .unwrap_or_else(|| kind.to_owned());
         self.present_text(fill(
             tr("{plugin}: {entry}"),
             &[("plugin", &self.plugin_title(plugin)), ("entry", &name)],
@@ -115,11 +151,18 @@ impl App {
 
     /// A pane of the pane type `kind` of `plugin`: an idle terminal that never runs, of `size`.
     /// `None` at the limit of panes.
-    fn plugin_pane_new(&mut self, size: GridSize, plugin: &str, kind: &str) -> Option<Pane> {
+    fn plugin_pane_new(
+        &mut self,
+        size: GridSize,
+        plugin: &str,
+        kind: &str,
+        view: bool,
+    ) -> Option<Pane> {
         // A pane type with a terminal: a plain shell with the view on top of it.
-        if self
-            .plugin_pane_type(plugin, kind)
-            .is_some_and(|t| t.embeds_terminal)
+        if !view
+            && self
+                .plugin_pane_type(plugin, kind)
+                .is_some_and(|t| t.embeds_terminal)
         {
             let cwd = self.focused().session.working_directory();
             let mut pane = self.spawn_pane(size, cwd)?;
@@ -143,8 +186,10 @@ impl App {
         // Not a shell: nothing follows its foreground, nothing may type into it.
         pane.launched = true;
         pane.status = connection::Status::Disconnected;
-        pane.title = self.plugin_pane_title(plugin, kind);
-        pane.plugin_view = Some(Box::new(PaneOpen::new(plugin, kind, false)));
+        pane.title = self.plugin_pane_title(plugin, kind, view);
+        let mut open = PaneOpen::new(plugin, kind, false);
+        open.view = view;
+        pane.plugin_view = Some(Box::new(open));
         Some(pane)
     }
 
@@ -156,7 +201,18 @@ impl App {
         kind: &str,
         tab: bool,
     ) -> Task<Message> {
-        if self.plugin_pane_type(plugin, kind).is_none() {
+        self.open_plugin_pane_as(plugin, kind, tab, false)
+    }
+
+    /// [`App::open_plugin_pane`]; with `view`, `kind` names a sidebar view (see [`PaneOpen::view`]).
+    pub(crate) fn open_plugin_pane_as(
+        &mut self,
+        plugin: &str,
+        kind: &str,
+        tab: bool,
+        view: bool,
+    ) -> Task<Message> {
+        if !self.plugin_pane_exists(plugin, kind, view) {
             self.show_toast(fill(
                 tr("Plugin “{plugin}” does not run, or it has no such pane type."),
                 &[("plugin", &self.plugin_title(plugin))],
@@ -164,7 +220,7 @@ impl App {
             return Task::none();
         }
         let size = grid_size_of(&self.focused().session);
-        let Some(pane) = self.plugin_pane_new(size, plugin, kind) else {
+        let Some(pane) = self.plugin_pane_new(size, plugin, kind, view) else {
             return Task::none();
         };
         let id = pane.id;
@@ -193,7 +249,7 @@ impl App {
         view: &ViewSnap,
         name: Option<String>,
     ) -> Option<Pane> {
-        let mut pane = self.plugin_pane_new(size, &view.plugin, &view.panel)?;
+        let mut pane = self.plugin_pane_new(size, &view.plugin, &view.panel, view.view)?;
         pane.name = name.as_deref().and_then(crate::panename::sanitize_name);
         Some(pane)
     }
@@ -291,7 +347,7 @@ impl App {
                 .into()
             })
             .into(),
-            _ if self.plugin_pane_type(&open.plugin, &open.kind).is_none() => text(tr(
+            _ if !self.plugin_pane_exists(&open.plugin, &open.kind, open.view) => text(tr(
                 "The plugin of this pane does not run. The pane keeps its place.",
             ))
             .size(dim::font_ui())

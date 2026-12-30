@@ -608,6 +608,12 @@ pub fn bars_toml(data: &[u8]) {
     for view in stored.docks.keys() {
         assert!(patina_ids::valid_id(view), "invalid view id kept: {view:?}");
     }
+    for width in stored.width.iter().flatten() {
+        assert!(
+            (bars_store::MIN_WIDTH..=bars_store::MAX_WIDTH).contains(width),
+            "a width outside the limits was kept: {width}"
+        );
+    }
     let again = bars_store::parse(&bars_store::serialize(stored));
     assert_eq!(again.stored, *stored, "what is written does not read back");
     assert_eq!(

@@ -92,6 +92,8 @@ pub struct Strip<'a, M> {
     pub badges: Option<Element<'a, M>>,
     /// Which of the movable items follow the name, and in which order (customise mode).
     pub order: Vec<HeaderItem>,
+    /// The items plugins put in the pane header: they stand in this row, after the others.
+    pub extra: Option<Element<'a, M>>,
 }
 
 /// The items of the header row the user can place (the pills about the pane's state and its name
@@ -102,6 +104,50 @@ pub enum HeaderItem {
     Git,
     Badges,
     Note,
+}
+
+thread_local! {
+    /// The movable items the user took out of the header (a bit each, see [`HeaderItem::bit`]).
+    /// Per thread: the window's update and view run on one, and tests do not meet.
+    static HIDDEN: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+impl HeaderItem {
+    const ALL: [HeaderItem; 4] = [
+        HeaderItem::UserHost,
+        HeaderItem::Git,
+        HeaderItem::Badges,
+        HeaderItem::Note,
+    ];
+
+    fn bit(self) -> u8 {
+        1 << self as u8
+    }
+
+    /// Tells which items are in the header now (the rest is hidden, and asks no room).
+    /// Returns the mask before, for [`restore_hidden`].
+    pub fn set_placed(order: &[HeaderItem]) -> u8 {
+        let hidden = HeaderItem::ALL
+            .iter()
+            .filter(|item| !order.contains(item))
+            .fold(0, |mask, item| mask | item.bit());
+        HIDDEN.with(|cell| cell.replace(hidden))
+    }
+
+    /// Whether the user left the item in the header.
+    pub fn is_placed(self) -> bool {
+        HIDDEN.with(|cell| cell.get()) & self.bit() == 0
+    }
+}
+
+/// Puts back a mask [`HeaderItem::set_placed`] returned.
+pub fn restore_hidden(mask: u8) {
+    HIDDEN.with(|cell| cell.set(mask));
+}
+
+/// The current mask.
+pub fn hidden_mask() -> u8 {
+    HIDDEN.with(std::cell::Cell::get)
 }
 
 impl HeaderItem {
@@ -144,6 +190,7 @@ pub fn strip<'a, M: Clone + 'a>(
         vpn,
         badges,
         order,
+        extra,
     } = strip;
     // A host label the user took out of the bar is not drawn, and does not make pills either.
     let user_host = user_host.filter(|_| order.contains(&HeaderItem::UserHost));
@@ -275,6 +322,7 @@ pub fn strip<'a, M: Clone + 'a>(
             items.push(movable.remove(at).1);
         }
     }
+    items.extend(extra);
     container(
         row(items)
             .spacing(theme::dim::space_s())
@@ -353,6 +401,7 @@ mod tests {
                         badges: renaming
                             .then(|| crate::overlay::pill("2 alarms", theme::PillKind::Copper)),
                         order: HeaderItem::DEFAULT.to_vec(),
+                        extra: None,
                     },
                     |_| 0,
                 );

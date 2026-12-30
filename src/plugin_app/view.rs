@@ -172,6 +172,17 @@ impl App {
 
     /// Shows the view `view` of `plugin` in the sidebar, or closes it when it shows already.
     pub(crate) fn toggle_plugin_panel(&mut self, plugin: &str, view: &str) -> Task<Message> {
+        // A view the user made a pane or a tab (customise mode) opens as that, not in the sidebar.
+        let global = super::global(&PluginId(plugin.to_owned()), view);
+        match self.bars.place_of(&global) {
+            Some(crate::bars_store::Place::Pane) => {
+                return self.open_plugin_pane_as(plugin, view, false, true)
+            }
+            Some(crate::bars_store::Place::Tab) => {
+                return self.open_plugin_pane_as(plugin, view, true, true)
+            }
+            _ => {}
+        }
         let target = (plugin.to_owned(), view.to_owned());
         if self.w.plugin_side.open.as_ref() == Some(&target)
             && self.w.sidebar.shows(sidebar::Panel::Plugin)
@@ -457,8 +468,14 @@ impl App {
         win: &Win,
         pane: &crate::Pane,
         canvas: Element<'a, Message>,
+        // The pane's header row shows the plugins' header items itself.
+        in_strip: bool,
     ) -> Element<'a, Message> {
-        let head = self.bar_row(Bar::PaneHeader, win, Some(pane), true);
+        let head = if in_strip {
+            None
+        } else {
+            self.bar_row(Bar::PaneHeader, win, Some(pane), true)
+        };
         let foot = self.bar_row(Bar::PaneFooter, win, Some(pane), false);
         if head.is_none() && foot.is_none() {
             return canvas;

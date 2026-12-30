@@ -103,7 +103,12 @@ fn the_builtin_modules_are_the_planned_ones_and_all_register_with_their_texts() 
         assert_eq!(manifest.kind, Kind::Builtin);
         assert!(modules.is_enabled(builtin.id) == builtin.default_on, "{id}");
         for lang in [Lang::En, Lang::De] {
-            for msg in ["module-title", "module-summary", "module-adds"] {
+            for msg in [
+                "module-title",
+                "module-summary",
+                "module-short",
+                "module-adds",
+            ] {
                 let text = modules.text(lang, &id, &MsgRef::new(msg));
                 assert_ne!(text, msg, "{id}: {msg} in {lang:?}");
                 assert!(!text.is_empty());
@@ -168,8 +173,10 @@ fn switching_the_clipboard_module_off_removes_it_everywhere_and_on_brings_it_bac
         Some(id("clipboard.history"))
     );
     let state = right_click(&mut app);
-    assert_eq!(state.module_entries, 1);
+    // The clipboard's entry, then the core's "Customise the window".
+    assert_eq!(state.module_entries, 2);
     assert_eq!(app.w.menu_modules[0].label, "Clipboard history…");
+    assert_eq!(app.w.menu_modules[1].command.as_str(), "ui.customize");
     assert!(menu_rows(&app, &state).contains(&crate::menu::Message::Module(0)));
     assert!(settings_has_clipboard_row(&mut app));
     app.settings_dialog = None;
@@ -191,9 +198,13 @@ fn switching_the_clipboard_module_off_removes_it_everywhere_and_on_brings_it_bac
         "the key reaches the program"
     );
     let state = right_click(&mut app);
-    assert_eq!(state.module_entries, 0);
-    assert!(app.w.menu_modules.is_empty());
-    assert!(!menu_rows(&app, &state).contains(&crate::menu::Message::Module(0)));
+    assert_eq!(state.module_entries, 1, "only the core's entry is left");
+    assert_eq!(app.w.menu_modules[0].command.as_str(), "ui.customize");
+    assert!(!app
+        .w
+        .menu_modules
+        .iter()
+        .any(|entry| entry.command.as_str() == "clipboard.history"));
     assert!(!settings_has_clipboard_row(&mut app));
     app.settings_dialog = None;
     let result = app.run_command_with(
@@ -231,7 +242,7 @@ fn switching_the_clipboard_module_off_removes_it_everywhere_and_on_brings_it_bac
         app.key_command(&key, mods, None).map(|(id, _)| id),
         Some(id("clipboard.history"))
     );
-    assert_eq!(right_click(&mut app).module_entries, 1);
+    assert_eq!(right_click(&mut app).module_entries, 2);
     assert!(settings_has_clipboard_row(&mut app));
     assert_eq!(app.settings.terminal.clipboard_history_minutes, 30);
     let _ = app.copy_to_clipboard("uptime".to_owned());
@@ -444,6 +455,7 @@ fn german_texts_of_a_module_come_from_its_own_catalogue() {
     );
     let _ = right_click(&mut app);
     assert_eq!(app.w.menu_modules[0].label, "Zwischenablage-Verlauf …");
+    assert_eq!(app.w.menu_modules[1].label, "Fenster anpassen");
     let _ = app.switch_module("clipboard", false);
     assert_eq!(
         app.w.toast.as_ref().unwrap().text,

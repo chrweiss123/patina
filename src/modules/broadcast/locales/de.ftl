@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 module-title = Broadcast
 module-summary = In mehrere Panes gleichzeitig tippen, mit gespeicherten Auswahlen und einem Verlauf.
+module-short = Eingabe in mehrere Panes
 module-adds = Die Befehle und Kürzel zum Starten, Ändern und Beenden eines Broadcasts, den Broadcast-Knopf in der Titelleiste mit Menü und Anzeige, die Eingabezeile, die Einträge in der Palette und im Pane-Menü sowie die Einstellungen.
 
 # Texts that used to be in the central table

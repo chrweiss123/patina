@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 module-title = Presentation mode
 module-summary = Masks host names, users and secrets on the screen and in copies, for screen sharing. The masking itself is part of Patina. Switching the module off ends presentation mode.
+module-short = Masks hosts, users, secrets
 module-adds = The command and shortcut that switch presentation mode, the eye button in the header bar with its menu, and the settings of what is masked.
 cmd-presentation-toggle = Presentation mode on or off
 toggle-help-off = Presentation mode (right click: what is masked)

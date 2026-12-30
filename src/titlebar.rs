@@ -427,6 +427,8 @@ pub struct Bar<'a, 't> {
     pub tunnels: Option<TunnelPill>,
     /// Presentation mode is on (its button is filled).
     pub presenting: bool,
+    /// The time the clock item shows ("14:05"), in the zone of the meter's clock.
+    pub clock: &'a str,
     /// What stands in the right half of the bar, in the user's order (customise mode); an entry
     /// that is not here is not drawn.
     pub order: &'a [TopEntry],
@@ -441,6 +443,7 @@ pub enum TopEntry {
     Meter,
     Presentation,
     Broadcast,
+    Clock,
     /// The plugin item at this index of `Bar::items`.
     Plugin(usize),
 }
@@ -1559,6 +1562,9 @@ pub fn view<'t>(bar: &Bar<'_, 't>, logo: &'t Logo) -> Element<'t, Event> {
                 if broadcast_button_on() {
                     movable.push(broadcast_button(bar.broadcast, bar.keymap));
                 }
+            }
+            TopEntry::Clock => {
+                movable.push(crate::overlay::pill(bar.clock, theme::PillKind::Neutral))
             }
             TopEntry::Plugin(index) if index < item_count => movable.push(plugin_pill(index)),
             TopEntry::Plugin(_) => {}

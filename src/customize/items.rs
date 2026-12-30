@@ -22,6 +22,7 @@ pub enum Core {
     Meter,
     Presentation,
     Broadcast,
+    Clock,
     // pane header
     UserHost,
     Git,
@@ -33,6 +34,7 @@ pub enum Core {
     BroadcastTargets,
     TunnelsRunning,
     SecretsState,
+    ClockStatus,
 }
 
 struct Def {
@@ -125,6 +127,15 @@ const ITEMS: &[Def] = &[
     ),
     def(
         "core",
+        "clock",
+        Bar::TopBar,
+        "Clock",
+        false,
+        150,
+        Core::Clock,
+    ),
+    def(
+        "core",
         "user-host",
         Bar::PaneHeader,
         "User and host",
@@ -186,6 +197,15 @@ const ITEMS: &[Def] = &[
         false,
         300,
         Core::SecretsState,
+    ),
+    def(
+        "core",
+        "clock-status",
+        Bar::StatusBar,
+        "Clock",
+        false,
+        400,
+        Core::ClockStatus,
     ),
 ];
 

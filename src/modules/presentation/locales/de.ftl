@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 module-title = Präsentationsmodus
 module-summary = Maskiert Hostnamen, Benutzer und Geheimnisse auf dem Bildschirm und beim Kopieren, zum Teilen des Bildschirms. Die Maskierung selbst gehört zu Patina. Wer das Modul abschaltet, beendet den Präsentationsmodus.
+module-short = Maskiert Hosts, Benutzer, Secrets
 module-adds = Den Befehl mit Kürzel, der den Präsentationsmodus schaltet, den Augen-Knopf in der Titelleiste mit seinem Menü und die Einstellungen, was maskiert wird.
 cmd-presentation-toggle = Präsentationsmodus ein oder aus
 toggle-help-off = Präsentationsmodus (Rechtsklick: was maskiert wird)

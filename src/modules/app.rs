@@ -177,6 +177,17 @@ impl ModulesApp {
                 value,
             }),
         );
+        // The one entry of the core in the pane menu: customise mode.
+        active.menu.push(Owned {
+            owner: core,
+            value: patina_docks::MenuItem {
+                id: "customize".to_owned(),
+                title: patina_ids::MsgRef::new("Customise the window"),
+                command: patina_ids::CommandId("ui.customize".to_owned()),
+                applies: patina_when::When::always(),
+                group: patina_docks::MenuGroup::Other,
+            },
+        });
         active
     }
 
@@ -296,6 +307,15 @@ impl ModulesApp {
                 id: m.id.as_str().to_owned(),
                 title: both(&|lang| modules.text(lang, &m.id, &m.title)),
                 summary: both(&|lang| modules.text(lang, &m.id, &m.summary)),
+                // A plugin's module may have no short text: its summary stands in.
+                short: both(&|lang| {
+                    let short = patina_ids::MsgRef::new("module-short");
+                    if modules.catalog.has(&m.id, short.as_str()) {
+                        modules.text(lang, &m.id, &short)
+                    } else {
+                        modules.text(lang, &m.id, &m.summary)
+                    }
+                }),
                 adds: both(&|lang| {
                     modules.text(lang, &m.id, &patina_ids::MsgRef::new("module-adds"))
                 }),
