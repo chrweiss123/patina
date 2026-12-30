@@ -1277,6 +1277,50 @@ pub(crate) mod testing {
         }
     }
 
+    /// A session text written with the 2.x tree (`layout` per tab: panes with `cwd`, `launch` ...
+    /// and binary splits) as the file of this version: the same panes as a page. What a pane
+    /// holds is carried over as it is, so a hostile field stays hostile.
+    pub fn upgrade(old: &str) -> String {
+        use serde_json::{json, Value};
+        fn node(v: &Value, next: &mut u64) -> Value {
+            if v.get("type") == Some(&json!("split")) {
+                let ratio = v.get("ratio").and_then(Value::as_f64).unwrap_or(0.5);
+                let a = node(&v["a"], next);
+                let b = node(&v["b"], next);
+                return json!({"type": "split", "axis": v["axis"], "parts": [
+                    {"weight": ratio, "node": a}, {"weight": 1.0 - ratio, "node": b}]});
+            }
+            *next += 1;
+            let mut state = v.clone();
+            if let Some(map) = state.as_object_mut() {
+                map.remove("type");
+            }
+            json!({"type": "leaf", "id": *next, "kind": "terminal", "state": state})
+        }
+        let mut v: Value = serde_json::from_str(old).expect("old session text");
+        if v["version"] == json!(1) {
+            v["version"] = json!(VERSION);
+        }
+        if let Some(tabs) = v["tabs"].as_array_mut() {
+            for tab in tabs {
+                let Some(map) = tab.as_object_mut() else {
+                    continue;
+                };
+                let Some(layout) = map.remove("layout") else {
+                    continue;
+                };
+                let focus = map.remove("focus").and_then(|f| f.as_u64()).unwrap_or(0) + 1;
+                let mut next = 0;
+                let root = node(&layout, &mut next);
+                map.insert(
+                    "page".into(),
+                    json!({"format": 1, "id": 1, "root": root, "focus": focus.min(next)}),
+                );
+            }
+        }
+        v.to_string()
+    }
+
     /// The page of a tab written as a tree.
     pub fn page(layout: Layout, focus: usize) -> Page {
         layout.page(focus)
@@ -1303,7 +1347,7 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
-    use super::testing::{self, Layout, SplitAxis};
+    use super::testing::{self, upgrade, Layout, SplitAxis};
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
@@ -1428,50 +1472,6 @@ mod tests {
             wide = split(SplitAxis::Vertical, 0.5, wide, pane("/", None));
         }
         wide
-    }
-
-    /// A session text written with the 2.x tree (`layout` per tab: panes with `cwd`, `launch` ...
-    /// and binary splits) as the file of this version: the same panes as a page. What a pane
-    /// holds is carried over as it is, so a hostile field stays hostile.
-    fn upgrade(old: &str) -> String {
-        use serde_json::{json, Value};
-        fn node(v: &Value, next: &mut u64) -> Value {
-            if v.get("type") == Some(&json!("split")) {
-                let ratio = v.get("ratio").and_then(Value::as_f64).unwrap_or(0.5);
-                let a = node(&v["a"], next);
-                let b = node(&v["b"], next);
-                return json!({"type": "split", "axis": v["axis"], "parts": [
-                    {"weight": ratio, "node": a}, {"weight": 1.0 - ratio, "node": b}]});
-            }
-            *next += 1;
-            let mut state = v.clone();
-            if let Some(map) = state.as_object_mut() {
-                map.remove("type");
-            }
-            json!({"type": "leaf", "id": *next, "kind": "terminal", "state": state})
-        }
-        let mut v: Value = serde_json::from_str(old).expect("old session text");
-        if v["version"] == json!(1) {
-            v["version"] = json!(VERSION);
-        }
-        if let Some(tabs) = v["tabs"].as_array_mut() {
-            for tab in tabs {
-                let Some(map) = tab.as_object_mut() else {
-                    continue;
-                };
-                let Some(layout) = map.remove("layout") else {
-                    continue;
-                };
-                let focus = map.remove("focus").and_then(|f| f.as_u64()).unwrap_or(0) + 1;
-                let mut next = 0;
-                let root = node(&layout, &mut next);
-                map.insert(
-                    "page".into(),
-                    json!({"format": 1, "id": 1, "root": root, "focus": focus.min(next)}),
-                );
-            }
-        }
-        v.to_string()
     }
 
     #[test]
@@ -1782,11 +1782,11 @@ mod tests {
     #[test]
     fn tab_options_of_older_files_and_wrong_shapes_count_as_absent() {
         let old = r#"{"version":1,"active":0,"tabs":[{"layout":{"type":"pane"}}]}"#;
-        let snapshot: Snapshot = serde_json::from_str(old).unwrap();
+        let snapshot: Snapshot = serde_json::from_str(&upgrade(old)).unwrap();
         assert_eq!(snapshot.tabs[0].options, TabOptions::default());
         let odd = r#"{"version":1,"active":0,"tabs":[{"layout":{"type":"pane"},
             "tab_name":7,"tab_color":"purple","pinned":"yes","protected":null}]}"#;
-        let snapshot: Snapshot = serde_json::from_str(odd).unwrap();
+        let snapshot: Snapshot = serde_json::from_str(&upgrade(odd)).unwrap();
         assert_eq!(snapshot.tabs[0].options, TabOptions::default());
     }
 
@@ -2289,13 +2289,16 @@ mod tests {
     #[test]
     fn hostile_group_and_host_fields_are_cleaned_or_dropped() {
         let huge = "N".repeat(100_000);
+        // A pane keeps at most 64 KiB of state in a page: a host just under that is oversized
+        // for a host and goes, a pane with more refuses the whole file (below).
+        let big = "N".repeat(60_000);
         let json = format!(
             r#"{{"version":1,"active":0,"tabs":[
               {{"title":"a","group":{{"key":1,"name":"{huge}","index":0,"count":1}},"layout":{{"type":"split","axis":"vertical","ratio":0.5,
                 "a":{{"type":"pane","launch":{{"host":"-oProxyCommand=sh","connect":"ssh"}}}},
                 "b":{{"type":"pane","launch":{{"host":"web01\u001b[2J","user":"root"}}}}}}}},
               {{"title":"b","group":{{"key":2,"name":"\u001b]0;pwned\u0007 ops\n","index":0,"count":1}},"layout":{{"type":"split","axis":"vertical","ratio":0.5,
-                "a":{{"type":"pane","launch":{{"host":"{huge}"}}}},
+                "a":{{"type":"pane","launch":{{"host":"{big}"}}}},
                 "b":{{"type":"pane","launch":{{"host":"ok","connect":"rsh"}},"excluded":"yes"}}}}}},
               {{"title":"c","group":{{"key":3,"name":"\u0007\u0008  ","index":0,"count":1}},"layout":{{"type":"pane","launch":5}}}},
               {{"title":"d","group":"everything","layout":{{"type":"pane","launch":null,"excluded":null}}}},
@@ -2334,6 +2337,13 @@ mod tests {
         // The cleaned file is small again.
         save(&file, &loaded).unwrap();
         assert!(std::fs::metadata(&file).unwrap().len() < 4096);
+        // A pane with more state than a page allows: the file is not used.
+        let over = format!(
+            r#"{{"version":1,"active":0,"tabs":[{{"layout":{{"type":"pane","cwd":"/{}"}}}}]}}"#,
+            "d".repeat(70_000)
+        );
+        std::fs::write(&file, upgrade(&over)).unwrap();
+        assert!(load(&file).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

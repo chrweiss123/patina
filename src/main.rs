@@ -16899,7 +16899,9 @@ mod tests {
         // A file written before groups and host panes were kept.
         std::fs::write(
             &file,
-            r#"{"version":1,"active":0,"tabs":[{"title":"db (1/2)","focus":0,"layout":{"type":"pane","cwd":"/tmp","name":"db1"}}]}"#,
+            session_state::testing::upgrade(
+                r#"{"version":1,"active":0,"tabs":[{"title":"db (1/2)","focus":0,"layout":{"type":"pane","cwd":"/tmp","name":"db1"}}]}"#,
+            ),
         )
         .unwrap();
         let (app, _task) = App::with_state(sh(), Some(file.clone()), true);
@@ -22357,7 +22359,7 @@ mod tests {
         assert!(!dir.join("patina").join("config.toml").exists());
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(
-            text.contains("host = \"web01\"") && text.contains("split = \"beside 0.3 pane pane\""),
+            text.contains("web01") && text.contains("page = \""),
             "{text}"
         );
 

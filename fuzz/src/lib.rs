@@ -100,6 +100,7 @@ mod patina {
     pub mod osc133;
     pub mod osc7;
     pub mod overlay;
+    pub mod pages;
     pub mod palette;
     pub mod palette_entries;
     pub mod palette_match;
@@ -233,6 +234,7 @@ mod patina {
     pub mod tabmenu;
     pub mod tap;
     pub mod theme;
+    pub mod tokens_iced;
     pub mod themefile;
     pub mod ticker;
     pub mod timestamp;

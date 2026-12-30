@@ -412,6 +412,69 @@ fn node_of(tree: &Tree, keys: &HashMap<u32, PaneId>) -> Option<PaneTree> {
     })
 }
 
+/// The tab's tree as a tmux tree (a chain of binary splits, the ratio of a part among the
+/// rest), the leaves by their value.
+#[cfg(any(test, fuzzing))]
+pub fn grid_tree(state: &Panes<u32>) -> Tree {
+    fn walk(state: &Panes<u32>, node: &PaneTree) -> Tree {
+        match node {
+            PaneTree::Leaf(l) => Tree::Leaf(state.get(l.id.0).copied().unwrap_or(u32::MAX)),
+            PaneTree::Stack { items, .. } => walk(state, &items[0]),
+            PaneTree::Split { axis, parts } => chain(state, *axis, parts),
+        }
+    }
+    fn chain(state: &Panes<u32>, axis: crate::pages::Axis, parts: &[patina_layout::Part]) -> Tree {
+        match parts {
+            [only] => walk(state, &only.node),
+            [first, rest @ ..] => {
+                let all: f32 = parts.iter().map(|p| p.weight).sum();
+                Tree::Split {
+                    axis: match axis {
+                        crate::pages::Axis::Horizontal => Axis::Horizontal,
+                        crate::pages::Axis::Vertical => Axis::Vertical,
+                    },
+                    ratio: first.weight / all,
+                    a: Box::new(walk(state, &first.node)),
+                    b: Box::new(chain(state, axis, rest)),
+                }
+            }
+            [] => Tree::Leaf(u32::MAX),
+        }
+    }
+    walk(state, state.layout())
+}
+
+/// Same shape, axes and panes; ratios within a rounding error.
+#[cfg(any(test, fuzzing))]
+pub fn same_tree(a: &Tree, b: &Tree) -> bool {
+    match (a, b) {
+        (Tree::Leaf(x), Tree::Leaf(y)) => x == y,
+        (
+            Tree::Split {
+                axis: xa,
+                ratio: xr,
+                a: xl,
+                b: xb,
+            },
+            Tree::Split {
+                axis: ya,
+                ratio: yr,
+                a: yl,
+                b: yb,
+            },
+        ) => xa == ya && (xr - yr).abs() < 1e-4 && same_tree(xl, yl) && same_tree(xb, yb),
+        _ => false,
+    }
+}
+
+#[cfg(any(test, fuzzing))]
+pub fn grid(tree: &Tree) -> Panes<u32> {
+    Panes::from_configuration(configuration(tree, &mut Some).expect("all present"), &|v| {
+        u64::from(*v)
+    })
+    .expect("a grid")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -419,70 +482,6 @@ mod tests {
     /// A layout string with its checksum.
     fn layout(body: &str) -> String {
         format!("{:04x},{body}", tmux_cm::checksum(body))
-    }
-
-    /// The tab's tree as a tmux tree (a chain of binary splits, the ratio of a part among the
-    /// rest), the leaves by their value.
-    fn grid_tree(state: &Panes<u32>) -> Tree {
-        fn walk(state: &Panes<u32>, node: &PaneTree) -> Tree {
-            match node {
-                PaneTree::Leaf(l) => Tree::Leaf(state.get(l.id.0).copied().unwrap_or(u32::MAX)),
-                PaneTree::Stack { items, .. } => walk(state, &items[0]),
-                PaneTree::Split { axis, parts } => chain(state, *axis, parts),
-            }
-        }
-        fn chain(
-            state: &Panes<u32>,
-            axis: crate::pages::Axis,
-            parts: &[patina_layout::Part],
-        ) -> Tree {
-            match parts {
-                [only] => walk(state, &only.node),
-                [first, rest @ ..] => {
-                    let all: f32 = parts.iter().map(|p| p.weight).sum();
-                    Tree::Split {
-                        axis: match axis {
-                            crate::pages::Axis::Horizontal => Axis::Horizontal,
-                            crate::pages::Axis::Vertical => Axis::Vertical,
-                        },
-                        ratio: first.weight / all,
-                        a: Box::new(walk(state, &first.node)),
-                        b: Box::new(chain(state, axis, rest)),
-                    }
-                }
-                [] => Tree::Leaf(u32::MAX),
-            }
-        }
-        walk(state, state.layout())
-    }
-
-    /// Same shape, axes and panes; ratios within a rounding error.
-    fn same_tree(a: &Tree, b: &Tree) -> bool {
-        match (a, b) {
-            (Tree::Leaf(x), Tree::Leaf(y)) => x == y,
-            (
-                Tree::Split {
-                    axis: xa,
-                    ratio: xr,
-                    a: xl,
-                    b: xb,
-                },
-                Tree::Split {
-                    axis: ya,
-                    ratio: yr,
-                    a: yl,
-                    b: yb,
-                },
-            ) => xa == ya && (xr - yr).abs() < 1e-4 && same_tree(xl, yl) && same_tree(xb, yb),
-            _ => false,
-        }
-    }
-
-    fn grid(tree: &Tree) -> Panes<u32> {
-        Panes::from_configuration(configuration(tree, &mut Some).expect("all present"), &|v| {
-            u64::from(*v)
-        })
-        .expect("a grid")
     }
 
     #[test]

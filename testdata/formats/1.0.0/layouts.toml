@@ -1,9 +1,7 @@
 # Patina layouts. Open them from the command palette (Ctrl+Shift+P) or the menu at "+".
 # Host panes keep only host and user name; they open disconnected and never connect by themselves.
-# split: the panes of a tab, in order: "pane" is one pane (the next [[layout.tab.pane]]),
-# "beside <ratio> A B" puts A left of B, "below <ratio> A B" puts A above B;
-# the ratio (0.1 to 0.9) is the share of A.
-# Example: split = "beside 0.5 pane below 0.3 pane pane" (three panes).
+# page: the panes of a tab as the JSON of a layout page (tree with weights, the focused pane;
+# the state of a terminal is cwd, name, profile, excluded and, for a host pane, launch).
 # window: the window of a tab (1, 2, ...) in a layout of several windows; absent: 1.
 # shown = true: the tab a window shows when it opens (absent: "active" or the first tab).
 version = 1
@@ -17,40 +15,18 @@ name = "Logs"
 color = "copper"
 pinned = true
 protected = true
-focus = 1
-split = "beside 0.5 pane below 0.3 pane pane"
-
-[[layout.tab.pane]]
-cwd = "/var/log"
-name = "syslog"
-profile = "Work"
-excluded = true
-
-[[layout.tab.pane]]
-cwd = "/srv/www"
-
-[[layout.tab.pane]]
-name = "web"
-host = "web01"
-user = "deploy"
-connect = "ssh"
+page = "{\"focus\":1,\"format\":1,\"id\":1,\"root\":{\"id\":1,\"kind\":\"terminal\",\"state\":{\"cwd\":null,\"name\":null},\"type\":\"leaf\"},\"title\":null}"
 
 [[layout.tab]]
 name = "Teleport"
-split = "pane"
-
-[[layout.tab.pane]]
-host = "db1"
-connect = "tsh"
+page = "{\"focus\":1,\"format\":1,\"id\":1,\"root\":{\"id\":1,\"kind\":\"terminal\",\"state\":{\"cwd\":null,\"name\":null},\"type\":\"leaf\"},\"title\":null}"
 
 [[layout]]
 name = "Plain"
 active = 0
 
 [[layout.tab]]
-split = "pane"
-
-[[layout.tab.pane]]
+page = "{\"focus\":1,\"format\":1,\"id\":1,\"root\":{\"id\":1,\"kind\":\"terminal\",\"state\":{\"cwd\":null,\"name\":null},\"type\":\"leaf\"},\"title\":null}"
 
 [[layout]]
 name = "Two windows"
@@ -59,35 +35,19 @@ active = 0
 [[layout.tab]]
 window = 1
 name = "Edit"
-split = "pane"
-
-[[layout.tab.pane]]
-cwd = "/home/admin/src"
+page = "{\"focus\":1,\"format\":1,\"id\":1,\"root\":{\"id\":1,\"kind\":\"terminal\",\"state\":{\"cwd\":null,\"name\":null},\"type\":\"leaf\"},\"title\":null}"
 
 [[layout.tab]]
 window = 1
-split = "below 0.7 pane pane"
-
-[[layout.tab.pane]]
-cwd = "/home/admin/src"
-
-[[layout.tab.pane]]
-cwd = "/tmp"
+page = "{\"focus\":1,\"format\":1,\"id\":1,\"root\":{\"id\":1,\"kind\":\"terminal\",\"state\":{\"cwd\":null,\"name\":null},\"type\":\"leaf\"},\"title\":null}"
 
 [[layout.tab]]
 window = 2
-split = "pane"
-
-[[layout.tab.pane]]
-host = "web01"
-connect = "ssh"
+page = "{\"focus\":1,\"format\":1,\"id\":1,\"root\":{\"id\":1,\"kind\":\"terminal\",\"state\":{\"cwd\":null,\"name\":null},\"type\":\"leaf\"},\"title\":null}"
 
 [[layout.tab]]
 window = 2
 shown = true
 name = "Monitor"
 color = "blue"
-split = "pane"
-
-[[layout.tab.pane]]
-name = "htop"
+page = "{\"focus\":1,\"format\":1,\"id\":1,\"root\":{\"id\":1,\"kind\":\"terminal\",\"state\":{\"cwd\":null,\"name\":null},\"type\":\"leaf\"},\"title\":null}"

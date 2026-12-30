@@ -168,7 +168,8 @@ fn a_hostile_page_in_the_session_is_not_used() {
     for case in cases {
         std::fs::write(&file, serde_json::to_vec(&case).unwrap()).unwrap();
         assert!(session_state::load(&file).is_none(), "{case}");
-        let (app, _task) = App::with_state(Some(crate::test_env::shell()), Some(file.clone()), true);
+        let (app, _task) =
+            App::with_state(Some(crate::test_env::shell()), Some(file.clone()), true);
         assert_eq!(app.w.tabs.len(), 1, "{case}");
         assert_eq!(app.tab().panes.len(), 1, "{case}");
     }

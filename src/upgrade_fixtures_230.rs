@@ -3,9 +3,9 @@
 //! folder and a state folder as Patina 2.3.0's own writers wrote them (see
 //! testdata/upgrade/README.md): the settings with every key 2.2 and 2.3 added, the API 4
 //! alarm-list with its grants, settings values and stored keys, and a session of two windows
-//! with split panes, a host pane and a pinned tab. This version reads all of it unchanged:
-//! sessions keep their panes (no `plugin_view` in them), no `sidebar-widths.json` is needed,
-//! and a session of this version with plugin views is read leniently.
+//! with split panes, a host pane and a pinned tab. 3.0 reads the settings and the plugin data
+//! unchanged, but not the session (it keeps pages, not trees); no `sidebar-widths.json` is
+//! needed, and a session with plugin views is read leniently.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -211,15 +211,24 @@ fn panes_of(snapshot: &session_state::Snapshot) -> Vec<Vec<Seen>> {
         .collect()
 }
 
-/// The session of 2.3.0 keeps its windows, tabs and panes, has no plugin views, and this
-/// version writes it back byte for byte (the new field stays out for terminal panes). No
+/// The session of 2.3.0 keeps its tabs as a tree of splits: 3.0 keeps layout pages and does
+/// not read it (the start is one fresh tab; the file is left as it is). No
 /// `sidebar-widths.json`: every plugin sidebar starts at its preferred width.
 #[test]
-fn the_session_of_2_3_keeps_its_panes_and_is_written_back_unchanged() {
+fn the_session_of_2_3_is_not_read_and_stays_as_it_is() {
     let temp = TempDir::new();
     let (_, _, state) = copied(&temp);
     let file = state.join("session.json");
     let old = fs::read(&file).unwrap();
+    assert!(session_state::load(&file).is_none());
+    assert_eq!(fs::read(&file).unwrap(), old);
+
+    // The same panes as a page of this version are read: windows, tabs, panes.
+    fs::write(
+        &file,
+        session_state::testing::upgrade(std::str::from_utf8(&old).unwrap()),
+    )
+    .unwrap();
     let snapshot = session_state::load(&file).expect("the session is read");
     assert_eq!(snapshot.window_counts(), [1, 1]);
     let shown = panes_of(&snapshot);
@@ -241,8 +250,6 @@ fn the_session_of_2_3_keeps_its_panes_and_is_written_back_unchanged() {
     );
     assert_eq!(snapshot.tabs[1].options.name.as_deref(), Some("logs"));
     assert!(snapshot.tabs[1].options.pinned);
-    session_state::save(&file, &snapshot).unwrap();
-    assert_eq!(fs::read(&file).unwrap(), old);
 
     // No widths file: nothing chosen, the preferred width of the manifest.
     let widths = crate::plugin_sidebar_width::Store::open(Some(state.join("sidebar-widths.json")));
@@ -252,28 +259,31 @@ fn the_session_of_2_3_keeps_its_panes_and_is_written_back_unchanged() {
     assert!(!state.join("sidebar-widths.json").exists());
 }
 
-/// A session of 2.3.1 with plugin views, read by this version: views with names a manifest
-/// allows come back, a view of the wrong shape or with bad names (or beside a connection)
-/// leaves a plain pane, unknown keys are ignored. (Patina 2.3.0 reads the same file too: it does
-/// not know `plugin_view` and opens a shell in those panes; checked against 2.3.0's reader
-/// when the fixtures were written, see the report of P30.)
+/// A session with plugin views, read by this version: views with names a manifest allows
+/// come back, a view of the wrong shape or with bad names (or beside a connection) leaves a
+/// plain pane, unknown keys are ignored.
 #[test]
 fn a_session_with_plugin_views_is_read_leniently() {
     let temp = TempDir::new();
     let (_, _, state) = copied(&temp);
     let file = state.join("session.json");
-    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let old = fs::read_to_string(&file).unwrap();
+    let mut value: serde_json::Value =
+        serde_json::from_str(&session_state::testing::upgrade(&old)).unwrap();
     let view = serde_json::json!({"plugin": "alarm-list", "panel": "alarms"});
-    let tab = &mut value["tabs"][0]["layout"];
-    tab["a"]["plugin_view"] = view.clone();
-    tab["a"]["later_key"] = serde_json::json!({"from": "a newer version"});
-    tab["b"]["a"]["plugin_view"] = view.clone();
-    tab["b"]["b"]["plugin_view"] = serde_json::json!("alarm-list");
-    value["tabs"][1]["layout"] = serde_json::json!({"type": "pane", "plugin_view": {"plugin": "Alarm List", "panel": "alarms"}});
-    value["tabs"]
-        .as_array_mut()
-        .unwrap()
-        .push(serde_json::json!({"focus": 0, "layout": {"type": "pane", "plugin_view": view}}));
+    // The first tab: a pane, then a split of the host pane and the pane with a profile.
+    let root = &mut value["tabs"][0]["page"]["root"]["parts"];
+    root[0]["node"]["state"]["plugin_view"] = view.clone();
+    root[0]["node"]["state"]["later_key"] = serde_json::json!({"from": "a newer version"});
+    let inner = &mut root[1]["node"]["parts"];
+    inner[0]["node"]["state"]["plugin_view"] = view.clone();
+    inner[1]["node"]["state"]["plugin_view"] = serde_json::json!("alarm-list");
+    value["tabs"][1]["page"]["root"]["state"]["plugin_view"] =
+        serde_json::json!({"plugin": "Alarm List", "panel": "alarms"});
+    let mut third = value["tabs"][1].clone();
+    third["page"]["id"] = 3.into();
+    third["page"]["root"]["state"]["plugin_view"] = view.clone();
+    value["tabs"].as_array_mut().unwrap().push(third);
     value["windows"][1]["tabs"] = serde_json::json!(2);
     fs::write(&file, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
 

@@ -338,7 +338,7 @@ fn the_session_keeps_plugin_views_and_brings_them_back() {
     );
     // Through the file format and back.
     let json = serde_json::to_string(&snapshot).unwrap();
-    assert!(json.contains("\"plugin_view\":{\"plugin\":\"alarms\",\"panel\":\"list\"}"));
+    assert!(json.contains("\"plugin_view\":{\"panel\":\"list\",\"plugin\":\"alarms\"}"));
     let loaded: crate::session_state::Snapshot = serde_json::from_str(&json).unwrap();
     let mut restored = self::app();
     let before = restored.w.tabs.len();
