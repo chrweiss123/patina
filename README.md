@@ -140,6 +140,13 @@ Patina then tells you about new versions and installs them after checking
 their signature ([Updates](docs/updates.md)). To build it yourself, see
 [Building](docs/building.md).
 
+### Upgrading from 2.x
+
+Patina 3.0 is a rebuild and reads no file of 2.x. At its first start it renames your old
+folders (`~/.config/patina` to `~/.config/patina.vor-3.0`, the same for the data, state and cache
+folders), deletes nothing and starts with the defaults; renaming them back goes back. See
+[Upgrading to 3.0](docs/upgrading-to-3.md).
+
 ## First steps
 
 Start Patina from the application menu or with `patina`. The most important
@@ -259,9 +266,15 @@ A short tour: [First steps](docs/getting-started.md). More in
   cards, menu entries, commands, bars and settings pages; sandboxed, signed, installed from a
   file –
   [Plugins](docs/plugins.md), [Plugin sidebars](docs/plugin-sidebars.md)
+- **A modular core** (3.0): tabs, splits and docks are one layout tree, every action is a command
+  with an id that menus, the palette, shortcuts, plugins and Lua all call, one rights engine
+  decides for plugins, scripts, the AI and the policy, and settings, texts and colours come from
+  one schema, catalogue and set of tokens – [Layout tree](docs/layout-tree.md),
+  [Commands](docs/commands.md), [Rights](docs/rights.md)
 - **Modules** (3.0): every built-in feature is a module you can switch off in Settings → Modules.
   A module that is off is gone from menus, palette, shortcuts and settings and does nothing;
-  its data stays – [Modules](docs/modules.md)
+  its data stays – [Modules](docs/modules.md). Customise mode (dragging items in the head bar,
+  pane header, pane footer and status bar) is planned for a later 3.0 beta.
 - **Extras** you can switch on, such as PuTTY mode or clickable host names –
   [Extras](docs/extras.md)
 - **A tidy interface:** a context menu you can trim, settings with a search
