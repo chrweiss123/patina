@@ -156,3 +156,61 @@ installs it. Log in once in a terminal with `bw login` (for Vaultwarden first
   a log, and only `bw` itself gets it, again as an environment variable.
 - Only logins are listed (name, user, first URL); notes, cards and identities are not.
 - Every run of `bw` has a time limit. Locking forgets the session key and runs `bw lock`.
+## The Secrets page
+
+Settings → Security & privacy → Secrets (or "Show secret…" in the command palette while no
+vault is unlocked).
+
+- **Create a vault**: the password twice (a hint says how strong it looks), optionally
+  **Use a security key** (and its PIN, if it has one), and the tick that a lost password or
+  key cannot be recovered.
+- **Unlock** asks for the password (and a touch of the security key, if the vault has one).
+  Unlocking and changing the password run in the background: Argon2 takes about half a second,
+  a security key waits for its touch.
+- Unlocked, the page lists the secrets with their user, where they are used and their level
+  for scripts, never their values. The search finds names, users and places. **New secret**,
+  **Edit** and **Delete** (after a question) change the vault at once; **Lock** locks it;
+  **Change password** changes the password and, if you want, the security key.
+- **Show** reveals a value for 5 seconds; **Copy** puts it on the clipboard once. Neither
+  works on what presentation mode would show: while it is on, values stay hidden. Copies of
+  vault values never go into the clipboard history.
+- "Where used" takes places separated by commas. A place written as a host (`db01`,
+  `admin@db01.example.com`, `ssh://admin@db01:22`) is what the password filler matches.
+
+What you type into the page's password and value fields is wiped from Patina's memory once it
+was used or the dialog closes; a wrong password leaves the field empty. The toolkit keeps short
+copies of its own while you type, which Patina cannot reach.
+
+## The secret card
+
+"Show secret…" in the command palette lists the names of the unlocked vault; choosing one
+opens a small card with its name, user, where it is used and its level for scripts, the value
+as dots, **Show** (5 seconds) and **Copy**. Escape or a click beside it closes the card; it
+also closes when the vault locks.
+
+## The password filler
+
+While the vault is unlocked, the [password filler](password-filler.md) offers its entries
+first, before the keyring's, by the same rules: an entry fits when one of its "where used"
+places names the host the prompt is for and, if the prompt names a user, that user (written in
+the place as `user@host`, else the entry's user). The passphrase of an ssh key fits a place
+that is exactly the key's path. A locked vault offers nothing. The level for scripts does not
+apply here: inserting is your own click.
+
+## Masking of values
+
+While the vault is unlocked, its values count as secrets everywhere Patina masks or redacts:
+
+- presentation mode masks every exact occurrence in the panes and in Patina's own views;
+- the evidence log writes `[SECRET]` in place of a value before a line reaches the file;
+- exports and copies of evidence and case files, and the AI assistant's requests (also with
+  its redaction switched off), have them replaced by `[SECRET]`;
+- copies that hold a value are not kept in the clipboard history, and those kept before the
+  vault knew the value are forgotten when it opens or changes.
+
+Values shorter than 4 characters and values of blanks only are not looked for: they would mask
+ordinary text everywhere. The screen is searched line by line, so a value with a line break is
+found only in copies, exports and AI requests. A value split by the evidence log at its line
+limit (8 KiB) is not found. The matcher keeps its copy of the values in locked memory and is
+dropped when the vault locks; from then on nothing is masked for the vault any more, as there
+is nothing in memory to look for.

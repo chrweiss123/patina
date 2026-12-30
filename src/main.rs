@@ -187,8 +187,10 @@ mod scrollback_io;
 mod search;
 mod search_index;
 mod secret_access;
+mod secret_card;
 mod secret_providers;
 mod secrets;
+mod secrets_app;
 mod selection_text;
 mod semsearch;
 mod semsearch_app;
@@ -214,6 +216,7 @@ mod settings_policy;
 mod settings_profiles;
 mod settings_rules;
 mod settings_search;
+mod settings_secrets;
 mod settings_selections;
 mod settings_snippets;
 mod settings_tools;
@@ -982,6 +985,8 @@ struct Win {
     evidence_logs: Option<evidence_list::State>,
     /// The open table view of a command block's output, otherwise `None`.
     table: Option<table_card::State>,
+    /// The open secret card ("Show secret…"), otherwise `None`.
+    secret_card: Option<secret_card::State>,
     /// The open comparison of two outputs ("Compare outputs"), otherwise `None`.
     outdiff: Option<outdiff_card::State>,
     /// The open card of watch mode (its form or its runs), otherwise `None`.
@@ -1405,6 +1410,9 @@ enum Message {
     SecretsTick,
     /// A script's request for secrets and its approval card (see `secret_access/`).
     SecretAccess(secret_access::app::Msg),
+    /// Patina Secrets in the app: a background step finished, the reveal timer (see
+    /// `secrets_app.rs`).
+    Secrets(secrets_app::Msg),
     /// New settings (from the settings dialog): stored, saved and applied (boxed: the
     /// settings are large and messages are moved around a lot; see `Message::settings_changed`).
     SettingsChanged(Box<config::Settings>),
@@ -3292,6 +3300,7 @@ impl App {
         // Programs learn about focus changes in any window.
         self.sync_focus_reports();
         self.sync_tunnel_page();
+        self.secrets_sync();
         self.present_sync();
         self.render_check();
         task
@@ -4142,10 +4151,11 @@ impl App {
                 return self.quit();
             }
             Message::SecretsTick => {
-                self.secrets.tick(&self.settings.secrets);
+                self.secrets_tick();
                 // Serves the scripts once another Patina that did has ended.
                 secret_access::serve();
             }
+            Message::Secrets(message) => return self.secrets_message(message),
             Message::Housekeeping => {
                 self.clip_expire();
                 self.agent_expire(Instant::now());
@@ -4842,6 +4852,7 @@ impl App {
         }
         self.plugin_page_refresh();
         self.vpn_page_refresh();
+        self.secrets_page_refresh();
         self.remote_devices_refresh();
         self.remote_paths_refresh();
         self.library_page_refresh();
@@ -4944,6 +4955,7 @@ impl App {
         self.plugin_page_refresh();
         self.transfer_page_refresh();
         self.rules_page_refresh();
+        self.secrets_page_refresh();
         if let Some(notes) = saved_notes {
             self.set_host_notes(&hosts::lists::Notes::new(&notes));
         }
@@ -4967,6 +4979,7 @@ impl App {
             settings_ui::Outcome::Transfer(request) => self.transfer_request(request),
             settings_ui::Outcome::DeleteSearchIndex => self.search_delete_index(),
             settings_ui::Outcome::Vpn(request) => self.vpn_request(request),
+            settings_ui::Outcome::Secrets(request) => self.secrets_request(request),
             settings_ui::Outcome::RemoteDevices(request) => self.remote_devices_request(request),
             settings_ui::Outcome::RemotePaths(request) => self.remote_paths_request(request),
             settings_ui::Outcome::Library(request) => self.library_request(request),
@@ -6941,6 +6954,12 @@ impl App {
         if let Some(card) = &win.table {
             layers.push(table_card::view(card, appear(anim::Key::Table)).map(Message::Table));
         }
+        if let Some(card) = &win.secret_card {
+            layers.push(
+                secret_card::view(card, appear(anim::Key::SecretCard))
+                    .map(|msg| Message::Secrets(secrets_app::Msg::Card(msg))),
+            );
+        }
         if let Some(card) = &win.outdiff {
             layers.push(outdiff_card::view(card, appear(anim::Key::OutDiff)).map(Message::OutDiff));
         }
@@ -7175,6 +7194,9 @@ impl App {
             subscriptions.push(Subscription::run(housekeeping_ticks));
         }
         // While the vault is unlocked: it locks after the idle time and on a screen lock.
+        if self.secrets_revealing() {
+            subscriptions.push(Subscription::run(secrets_reveal_ticks));
+        }
         if self.secrets.is_unlocked() {
             subscriptions.push(Subscription::run(secrets_ticks));
         }
@@ -10120,6 +10142,7 @@ impl App {
                 self.run_clip_command(command)
             }
             Command::AiLog => self.ai_show_log(),
+            Command::Secrets(command) => self.secrets_command(command),
             Command::AiDocs => self.docs_message(ai::docs_card::Msg::Open(None)),
             Command::AiAgent => self.agent_message(ai::agent::app::Msg::Open),
             Command::Search(cmd) => self.search_command(cmd),
@@ -10980,6 +11003,12 @@ const HOUSEKEEPING_INTERVAL: Duration = Duration::from_secs(3);
 /// Ticks for `Message::Housekeeping`; the first one comes after one interval.
 fn housekeeping_ticks() -> impl iced::futures::Stream<Item = Message> {
     ticker::every(HOUSEKEEPING_INTERVAL, || Message::Housekeeping)
+}
+
+fn secrets_reveal_ticks() -> impl iced::futures::Stream<Item = Message> {
+    ticker::every(std::time::Duration::from_secs(1), || {
+        Message::Secrets(secrets_app::Msg::RevealTick)
+    })
 }
 
 fn secrets_ticks() -> impl iced::futures::Stream<Item = Message> {

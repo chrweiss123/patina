@@ -293,6 +293,8 @@ pub enum Scope {
     EvidenceLogs,
     /// The table view of a command block's output.
     Table,
+    /// The secret card.
+    SecretCard,
     /// The comparison of two outputs.
     OutDiff,
     /// The card "Documentation from command blocks".
