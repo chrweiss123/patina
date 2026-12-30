@@ -57,7 +57,7 @@ key = "RWQ..."
 | Key | What it does |
 |---|---|
 | `enabled` | `false` switches plugins off (also repositories and trusted sources) |
-| `deny_rights` | rights no plugin gets; a denied right is never ticked in the review and never granted from a trusted source. Includes the rights of plugin API 3: `notify` (desktop notifications) and `panel` ([plugin sidebars](plugin-sidebars.md)); `status` covers the header element too. The rights of plugin API 4: `menu.pane`, `menu.selection`, `menu.host`, `hover.host`, `pane.badge`, `shortcut`, `status.bar` ([extensions](plugins.md#plugin-api-4)), `clipboard` (copying from a sidebar). `files` and `programs` are refused in this version anyway; a plugin's save or open dialog needs no right (the user picks each file) |
+| `deny_rights` | rights no plugin gets; a denied right is never ticked in the review and never granted from a trusted source. Includes the rights of plugin API 3: `notify` (desktop notifications) and `panel` ([plugin sidebars](plugin-sidebars.md)); `status` covers the header element too. The rights of plugin API 4: `menu.pane`, `menu.selection`, `menu.host`, `hover.host`, `pane.badge`, `shortcut`, `status.bar` ([extensions](plugins.md)), `clipboard` (copying from a sidebar). `files` and `programs` are refused in this version anyway; a plugin's save or open dialog needs no right (the user picks each file) |
 | `allowed_servers` | the servers plugins may reach; an empty list allows none |
 | `trusted_sources`, `trusted_repos`, `trusted_keys` | whether and which repositories and signing keys users may trust ([below](#trusted-plugin-sources)) |
 | `store_mib` | the size of the plugins' key-value stores ([below](#plugin-stores)) |
@@ -138,7 +138,7 @@ trusted_sources = true   # false: nothing can be trusted, every install shows th
 - A value that is not understood makes that setting strictest (nothing
   trusted, no repository, no key).
 
-More in [Plugins](plugins.md#trusted-sources) and
+More in [Plugins](plugins.md) and
 [SSH tunnels](tunnels.md#system-policy).
 
 ## Rules and updates

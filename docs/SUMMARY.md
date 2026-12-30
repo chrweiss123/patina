@@ -92,9 +92,6 @@
 # Plugins
 
 - [Plugins](plugins.md)
-- [Plugin API 6: the WIT interface](plugins-6-wit.md)
-- [Plugin API 7: Lua scripts](plugins-7-lua.md)
-- [Plugin API 7: the WIT interface](plugins-7-wit.md)
 - [Plugin sidebars](plugin-sidebars.md)
 
 # For administrators

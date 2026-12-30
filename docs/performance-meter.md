@@ -41,5 +41,5 @@ system, which is given up after 1 s) is left out until the meter is switched off
 and on again.
 
 Plugins with the right `status.bar` may put up to two short entries beside the
-meter ([Plugin API 4](plugins.md#plugin-api-4)). They show also while the meter
+meter ([Plugin API 4](plugins.md)). They show also while the meter
 is off. "Plugin entries" on this page has a switch per plugin to hide them.

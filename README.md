@@ -47,9 +47,11 @@ English and German.
 - **Signed updates and package repositories.** Every package carries a
   minisign signature, the apt, dnf and pacman repositories are signed, and the
   updater installs nothing without a valid signature.
-- **Plugins in a sandbox.** Plugins run as WebAssembly without any access of
-  their own and only get the rights you confirm once at install; they reach
-  only the servers their manifest names.
+- **Plugins in a sandbox.** Plugins (WebAssembly components or Lua) run
+  without any access of their own and only get the rights you tick, one by one,
+  at install; each place they may add to (sidebar, pane, bars, marks, menus,
+  settings) has a right of its own, and they reach only the servers you
+  approved.
 - **A policy for companies.** Administrators can switch plugins off, limit
   their rights, servers and repositories, restrict SSH tunnels, the AI
   assistant, VPNs and remote access, and control updates with
@@ -188,7 +190,7 @@ A short tour: [First steps](docs/getting-started.md). More in
   timestamp shows it in UTC and local time – [Time zones](docs/time-zones.md)
 - **Comfort** (2.0): [workspaces](docs/workspaces.md),
   [presentation mode](docs/presentation-mode.md), a [job overview](docs/job-overview.md),
-  [Git info](docs/git-info.md) with a GitHub plugin, a
+  [Git info](docs/git-info.md), a
   [file browser](docs/file-browser.md) over SFTP that follows the pane's folder (2.3) and a
   [host cockpit](docs/host-cockpit.md)
 - **Clipboard history** (2.1): Patina's own recent copies, in memory only,
@@ -249,8 +251,10 @@ A short tour: [First steps](docs/getting-started.md). More in
   images (kitty graphics, Sixel), a performance meter –
   [Colour schemes](docs/colour-schemes.md), [Images](docs/images.md),
   [Performance meter](docs/performance-meter.md), [Font](docs/fonts.md)
-- **Plugins:** sandboxed, installed from a file or from signed plugin
-  repositories – [Plugins](docs/plugins.md)
+- **Plugins:** sidebar views, pane types with a terminal inside, pane
+  headers and footers, marks and hover cards, menu entries, commands, bars and
+  settings pages; sandboxed, signed, installed from a file or a repository –
+  [Plugins](docs/plugins.md), [Plugin sidebars](docs/plugin-sidebars.md)
 - **Extras** you can switch on, such as PuTTY mode or clickable host names –
   [Extras](docs/extras.md)
 - **A tidy interface:** a context menu you can trim, settings with a search
@@ -298,14 +302,22 @@ More in [Security](docs/security.md), the [system policy](docs/policy.md) and
 
 ## Plugins
 
-Plugins add palette commands, hosts, snippets, hints, rules, sidebars with
-tiles, tables that unfold, buttons and forms, notices and header elements
-with counters, context menu entries, host cards, pane badges, header bar
-entries and shortcuts; they run as
-WebAssembly in a sandbox and only get the rights you grant. Install them from a
-file or from signed plugin repositories, such as the official one with the
-examples ([Plugins](docs/plugins.md)); to write your own, see the
-[plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/).
+A plugin is a WebAssembly component or a few Lua files that add to Patina at
+fixed dock points: views in the left and right sidebars, whole panes and tabs
+(with a terminal inside, if they want), fields and buttons above and below a
+pane, marks on terminal text with hover cards, context menu entries, commands
+and shortcuts, items in the top and status bar, and pages in the settings.
+They run in a sandbox without files, programs or network of their own. You tick
+each right they ask for at install, they reach only the servers you approve, and
+a policy can restrict all of it. Packages carry a hybrid post-quantum
+signature; an unsigned plugin or a changed key needs your explicit yes.
+
+Install them from a file or from signed plugin repositories
+([Plugins](docs/plugins.md), [Plugin sidebars](docs/plugin-sidebars.md)). To
+write your own, see the
+[plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/) and
+the examples in [`examples/plugins`](examples/plugins/README.md) (`alarm-list`
+in Rust, a JavaScript and a Lua plugin).
 
 ## Roadmap
 
