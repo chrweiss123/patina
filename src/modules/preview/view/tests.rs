@@ -7,8 +7,8 @@ use iced::keyboard::{key::Named, Key, Modifiers};
 use super::shots::{png, sample, state};
 use super::*;
 use crate::evidence::redact::Category;
+use crate::modules::preview::MAX_BYTES;
 use crate::present::Masker;
-use crate::preview::MAX_BYTES;
 
 fn msg(s: &mut State, m: Msg) -> Event {
     s.update(m).1
@@ -147,7 +147,7 @@ fn only_a_following_log_asks_for_ticks() {
 #[test]
 fn links_go_to_the_owner_and_images_are_asked_for_once() {
     let mut s = State::new(1, "/d/README.md", None, Settings::default());
-    let doc = crate::preview::parse("README.md", &sample("README.md"), false);
+    let doc = crate::modules::preview::parse("README.md", &sample("README.md"), false);
     let ev = msg(
         &mut s,
         Msg::Loaded(Reply(Arc::new(Ok(Answer::Doc(
@@ -167,7 +167,7 @@ fn links_go_to_the_owner_and_images_are_asked_for_once() {
             url: "https://example.org/docs".into()
         }
     );
-    let decoded = match crate::preview::parse("g.png", &png(), false).body {
+    let decoded = match crate::modules::preview::parse("g.png", &png(), false).body {
         Body::Image(i) => i,
         _ => panic!(),
     };
@@ -257,7 +257,7 @@ fn a_failed_load_shows_the_reason_and_a_later_one_replaces_it() {
         Msg::Loaded(Reply(Arc::new(Err("No such file".into())))),
     );
     assert!(matches!(&s.phase, Phase::Failed(e) if e == "No such file"));
-    let doc = crate::preview::parse("x", b"hi", false);
+    let doc = crate::modules::preview::parse("x", b"hi", false);
     msg(
         &mut s,
         Msg::Loaded(Reply(Arc::new(Ok(Answer::Doc(

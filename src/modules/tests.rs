@@ -599,3 +599,34 @@ fn a_module_command_is_one_command_for_the_executor_too() {
     );
     assert!(result.is_ok(), "{result:?}");
 }
+
+#[test]
+fn the_preview_module_goes_off_with_its_commands_its_settings_and_its_views() {
+    let mut app = app();
+    assert!(app.preview_enabled());
+    assert!(palette_ids(&app).contains(&"cmd:preview.open".to_owned()));
+    assert!(settings_has_section(&mut app, "preview"));
+    app.settings_dialog = None;
+    let _ = app.switch_module("preview", false);
+    assert!(!app.preview_enabled());
+    assert!(palette_ids(&app)
+        .iter()
+        .all(|id| !id.starts_with("cmd:preview.")));
+    assert!(!settings_has_section(&mut app, "preview"));
+    app.settings_dialog = None;
+    let result = app.run_command_with(
+        &id("preview.open"),
+        &patina_commands::Args::new(),
+        &Caller::User,
+        &crate::command_rights::CommandRights,
+    );
+    assert!(matches!(result, Err(RunError::Disabled(_))), "{result:?}");
+    let _ = app.switch_module("preview", true);
+    assert!(palette_ids(&app).contains(&"cmd:preview.open".to_owned()));
+}
+
+fn settings_has_section(app: &mut App, section: &str) -> bool {
+    app.open_settings();
+    let dialog = app.settings_dialog.as_ref().expect("the settings open");
+    dialog.schema.sections.iter().any(|s| s.id == section)
+}

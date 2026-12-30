@@ -5,8 +5,8 @@
 //! Every tree stays within the depth, value and scalar limits, every table within the row,
 //! column and cell limits, and Markdown within its node limit; images name relative paths.
 
-use crate::preview::tree::{Value, MAX_DEPTH, MAX_NODES, MAX_SCALAR};
-use crate::preview::{self, csv, json, markdown, text, yaml};
+use crate::modules::preview::tree::{Value, MAX_DEPTH, MAX_NODES, MAX_SCALAR};
+use crate::modules::preview::{self, csv, json, markdown, text, yaml};
 
 fn walk(v: &Value, depth: usize, nodes: &mut usize) {
     *nodes += 1;

@@ -121,9 +121,6 @@ patina-commands = { path = "crates/patina-commands" }
 patina-modules = { path = "crates/patina-modules" }
 patina-fluent = { path = "crates/patina-fluent" }
 patina-tokens = { path = "crates/patina-tokens" }
-# The modules of the app (src/modules/): the registry, switching them on and off, their texts.
-patina-modules = { path = "crates/patina-modules" }
-patina-fluent = { path = "crates/patina-fluent" }
 # Argon2id (RFC 9106) of Patina's own vault (secrets/kdf.rs) and Argon2d/Argon2id of KeePass
 # databases (secret_providers/kdbx/). RustCrypto, pure Rust, MIT OR Apache-2.0; no password-hash
 # strings, no random numbers of its own (salts come from the OS); `zeroize` wipes its working

@@ -141,16 +141,16 @@ mod patina {
         #[path = "page.rs"]
         pub mod page;
         pub mod store;
-    }
-    pub mod preview {
-        pub mod csv;
-        pub mod doc;
-        pub mod json;
-        pub mod markdown;
-        pub mod text;
-        pub mod tree;
-        pub mod yaml;
-        pub use doc::*;
+        pub mod preview {
+            pub mod csv;
+            pub mod doc;
+            pub mod json;
+            pub mod markdown;
+            pub mod text;
+            pub mod tree;
+            pub mod yaml;
+            pub use doc::*;
+        }
     }
     pub mod profile_menu;
     pub mod profiles;

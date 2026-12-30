@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use crate::preview::tree::{summary, Value};
+use crate::modules::preview::tree::{summary, Value};
 
 /// How a value is coloured.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,7 +175,7 @@ pub fn find(rows: usize, text: impl Fn(usize) -> String, query: &str, cap: usize
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::preview::json;
+    use crate::modules::preview::json;
 
     #[test]
     fn folding_hides_the_rows_below_a_node() {

@@ -18,11 +18,14 @@
     reason = "the pane and its entry points are wired in when the layout tree plumbing lands"
 )]
 
+pub mod app;
 pub mod csv;
 pub mod doc;
 pub mod json;
 pub mod markdown;
-pub mod module;
+mod module;
+pub(super) use module::MODULE;
+pub(crate) use module::{settings_of, PANE_KIND};
 pub mod source;
 pub mod text;
 pub mod tree;

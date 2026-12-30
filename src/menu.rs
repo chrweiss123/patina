@@ -71,7 +71,7 @@ pub enum Message {
     /// "Find IOCs": the IOC card with the pane's selection, or its scrollback without one (see
     /// `iocs_app.rs`).
     FindIocs(PaneId),
-    /// "Preview file": the selection, a file path, in a preview pane (see `preview_app.rs`).
+    /// "Preview file": the selection, a file path, in a preview pane (see `modules/preview/app.rs`).
     PreviewFile(PaneId),
     /// "AI level for this pane…": the AI panel with the pane's classification level.
     AiLevel(PaneId),

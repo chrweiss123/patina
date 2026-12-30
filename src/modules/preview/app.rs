@@ -17,13 +17,13 @@ use iced::widget::mouse_area;
 use iced::{Element, Task};
 use serde::{Deserialize, Serialize};
 
+use super::PANE_KIND;
 use crate::connection::Launch;
 use crate::files::{self, Fs, Shared};
 use crate::files_app::Reply;
 use crate::i18n::tr;
+use crate::modules::preview::view::{self, Event};
 use crate::pane_kinds::Foreign;
-use crate::preview::module::PANE_KIND;
-use crate::preview::view::{self, Event};
 use crate::session::PaneId;
 use crate::session_state::LaunchSnap;
 use crate::shell::style::outline_button;
@@ -108,12 +108,12 @@ impl App {
     /// The settings of the module (`preview.*`).
     fn preview_settings(&self) -> view::Settings {
         let p = &self.settings.preview;
-        crate::preview::module::settings_of(i64::from(p.max_size_mib), p.follow, p.wrap)
+        super::settings_of(i64::from(p.max_size_mib), p.follow, p.wrap)
     }
 
     /// Whether the module is on: off, a preview leaf stays a placeholder with its data.
     pub(crate) fn preview_enabled(&self) -> bool {
-        true
+        self.modules.is_enabled(super::module::ID)
     }
 
     /// A pane that was saved (kind `preview`) gets its view; a hostile state gets an empty one.
@@ -728,7 +728,7 @@ mod tests {
         app.previews.get_mut(&id).unwrap().fs = Some(Fs::Remote(Shared::new(session)));
         load_now(&mut app, id);
         let doc = app.previews[&id].state.document().expect("read over sftp");
-        assert!(matches!(doc.body, crate::preview::Body::Table(_)));
+        assert!(matches!(doc.body, crate::modules::preview::Body::Table(_)));
     }
 
     #[test]

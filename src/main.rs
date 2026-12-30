@@ -185,8 +185,6 @@ mod present_cover;
 mod present_menu;
 mod present_settings;
 mod present_view;
-mod preview;
-mod preview_app;
 mod profile_menu;
 mod profiles;
 mod progress;
@@ -1162,8 +1160,8 @@ struct App {
     plugins: plugin_app::Plugins,
     /// The calls of the plugin views, shared by their instances (see `plugin_view_app.rs`).
     plugin_channels: plugin_view_app::Channels,
-    /// The views of the preview panes by pane (see `preview_app.rs`).
-    previews: HashMap<PaneId, preview_app::PreviewPane>,
+    /// The views of the preview panes by pane (see `modules/preview/app.rs`).
+    previews: HashMap<PaneId, modules::preview::app::PreviewPane>,
     /// The widths the user gave plugin sidebars (see `plugin_sidebar_width.rs`).
     sidebar_widths: plugin_sidebar_width::Store,
     /// Last known keyboard modifier state.
@@ -1568,8 +1566,8 @@ enum Message {
     Sidebar(sidebar::Msg),
     /// Plugin views in panes, and the answers of all plugin views (see `plugin_view_app.rs`).
     PluginView(plugin_view_app::Msg),
-    /// A preview pane (see `preview_app.rs`).
-    Preview(PaneId, preview_app::Msg),
+    /// A preview pane (see `modules/preview/app.rs`).
+    Preview(PaneId, modules::preview::app::Msg),
     /// The timer that follows the end of a log shown in a preview pane.
     PreviewTick,
     LinkCard(linkcard::Msg),
@@ -10949,7 +10947,7 @@ fn search_ticks() -> impl iced::futures::Stream<Item = Message> {
 
 /// Ticks for `Message::PreviewTick`; the first one comes after one interval.
 fn preview_ticks() -> impl iced::futures::Stream<Item = Message> {
-    ticker::every(preview::view::TICK, || Message::PreviewTick)
+    ticker::every(modules::preview::view::TICK, || Message::PreviewTick)
 }
 
 /// How soon a prompt the busy terminal kept from being read is looked at again.
@@ -13302,6 +13300,8 @@ mod tests {
                     ai: false,
                     ai_levels: false,
                 },
+                // The clipboard module's entry.
+                module_entries: 1,
                 ..menu::State::at(position)
             })
         );
@@ -14676,9 +14676,9 @@ mod tests {
         let mut app = app_with_config(&dir);
         ctrl(&mut app, "+", false);
         assert_eq!(app.metrics.font_size, 15.0, "the zoom still works");
-        // One from loading (the path is unusable), one for host-info.toml beside it, one from
-        // saving.
-        assert_eq!(app.notices.len(), 3);
+        // One from loading (the path is unusable), one each for host-info.toml and modules.toml
+        // beside it, one from saving.
+        assert_eq!(app.notices.len(), 4);
         let _ = app.update(Message::NoticesDismiss);
         assert!(app.notices.is_empty());
         let _ = std::fs::remove_dir_all(&dir);

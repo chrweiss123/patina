@@ -11,7 +11,7 @@ use patina_tokens::Tokens;
 
 use super::{Msg, State};
 use crate::fonts::{TERMINAL_FONT, UI_FONT, UI_SEMIBOLD};
-use crate::preview::markdown::{Align, Block, Document, Inline, Table};
+use crate::modules::preview::markdown::{Align, Block, Document, Inline, Table};
 use crate::shell::style::color;
 
 /// The text column is no wider than this (design pixels).
@@ -96,7 +96,7 @@ fn spans<'a>(
             Inline::Link { text, url } => spans(
                 text,
                 &Style {
-                    link: Some((crate::preview::markdown::plain(text), url.clone())),
+                    link: Some((crate::modules::preview::markdown::plain(text), url.clone())),
                     ..st.clone()
                 },
                 t,

@@ -144,7 +144,7 @@ pub struct Settings {
 /// whether long lines wrap (`[preview]`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreviewSettings {
-    /// MiB read of a file (`crate::preview::MIB_RANGE`).
+    /// MiB read of a file (`crate::modules::preview::MIB_RANGE`).
     pub max_size_mib: u32,
     pub follow: bool,
     pub wrap: bool,
@@ -153,7 +153,7 @@ pub struct PreviewSettings {
 impl Default for PreviewSettings {
     fn default() -> Self {
         Self {
-            max_size_mib: crate::preview::MIB_RANGE.0,
+            max_size_mib: crate::modules::preview::MIB_RANGE.0,
             follow: false,
             wrap: false,
         }
@@ -2281,7 +2281,7 @@ impl Reader<'_> {
             }
             ("checks", _) => self.checks_pair(key, &name, value),
             ("preview", "max_size_mib") => {
-                let (_, min, max) = crate::preview::MIB_RANGE;
+                let (_, min, max) = crate::modules::preview::MIB_RANGE;
                 self.out.preview.max_size_mib =
                     self.int_in(&name, &value, (min, max), base.preview.max_size_mib);
                 true

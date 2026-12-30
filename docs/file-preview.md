@@ -49,6 +49,13 @@ line cut after 4000 characters. A tree has at most 64 levels and 200 000 values,
 rows and 256 columns, a picture 4096 px per side and 8 million pixels. When a limit applies, the
 footer says so. Text that is not valid UTF-8 is shown with replacement characters.
 
+## Switching it off
+
+The preview is a module (Settings → Modules, "File preview"). Switched off, its commands, the
+"Preview file" entry of the pane menu and its settings are gone, and the open previews are dropped
+from memory. A preview pane that stays open shows a placeholder until the module is on again and
+the window is restored. See [Modules](modules.md).
+
 ## Safety
 
 - A file of this computer must be a regular file. Devices, pipes, sockets and `/proc` are

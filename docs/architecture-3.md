@@ -526,7 +526,7 @@ to the dock points. Planned modules: `ai` (assistant and agent), `files` (file t
 
 State (P32, M0): `src/modules/mod.rs` (`Builtin`, `BUILTINS`), `app.rs` (`ModulesApp`: registry, catalogues,
 `modules.toml`, `apply` into the keymap), `page.rs` (the Modules page), `switch.rs` (the switch in the app: hooks,
-toasts, menu entries), `store.rs` (the file). `clipboard` is the first module that has moved; the other
+toasts, menu entries), `store.rs` (the file). `clipboard` and `preview` are the modules that have moved; the other
 thirteen are `Builtin::new` lines that own their rows of the command table. `command_rights.rs` is the
 `RightCheck` over `rights_app` (the user is never asked, the policy still wins).
 

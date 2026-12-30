@@ -168,7 +168,7 @@ mod tests {
         use super::*;
         let tabs = "\t".repeat(MAX_CELL);
         let t = parse(&format!("a,{tabs}\n"), ',');
-        let cell = crate::preview::text::clean_inline(&t.rows[0][1]);
+        let cell = crate::modules::preview::text::clean_inline(&t.rows[0][1]);
         assert!(cell.chars().count() > MAX_CELL + 1);
         let fitted = fit(cell);
         assert_eq!(fitted.chars().count(), MAX_CELL + 1);

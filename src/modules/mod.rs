@@ -33,6 +33,7 @@ mod files;
 mod filler;
 pub(crate) mod page;
 mod presentation;
+pub(crate) mod preview;
 mod relay;
 mod secrets;
 mod soc;
@@ -136,6 +137,7 @@ pub(crate) static BUILTINS: &[&Builtin] = &[
     &files::MODULE,
     &filler::MODULE,
     &presentation::MODULE,
+    &preview::MODULE,
     &relay::MODULE,
     &secrets::MODULE,
     &soc::MODULE,

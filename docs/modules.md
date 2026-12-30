@@ -108,7 +108,7 @@ A built-in module is a folder `src/modules/<name>/`:
 9. The texts of the page come from the manifest; nothing else is needed for the Modules page.
 10. Update the table below, the README and the changelog.
 
-The `clipboard` module (`src/modules/clipboard/`) is the worked example: its command, shortcut,
+The `clipboard` module (`src/modules/clipboard/`) is the worked example (`preview` is the second): its command, shortcut,
 pane-menu entry, capture and settings section live in its folder.
 
 A module that has not moved yet is a `Builtin::new` line. Its commands are still rows of
@@ -155,13 +155,15 @@ editor, hosts, snippets, themes, the Modules page) and cannot be switched off.
 | `filler` | `filler.*` (password filler) | none | `secrets.read` | switchable |
 | `presentation` | `presentation.*` | Presentation mode | none of its own | switchable |
 | `clipboard` | `clipboard.*` | Clipboard history | `clipboard.history` | moved |
-| `preview` | `preview.*` (planned) | planned | planned | not in code |
+| `preview` | `preview.*` (`open`, `selection`, `reload`, `find`, `copy`, `source`, `wrap`, `follow`) | File preview | none of its own | moved |
 
 *Switchable* means the module is in the registry, owns its table rows and settings sections and
 can be switched off on the Modules page. *Moved* means its code, texts and manifest live in its
 folder. The agent that moves a module takes its prefixes from this table; two modules never own
-the same prefix. `preview` is a new feature (previews of files in a pane) that does not exist
-yet; its row only reserves the prefix.
+the same prefix. `preview` (the file preview pane, `src/modules/preview/`) is the second module that
+has moved: its commands stay rows of the command table with the module as owner, its settings
+section is owned by it, and its pane type is in its manifest. Switched off, its open previews are
+dropped from memory and their panes show the placeholder of an unknown pane type.
 
 ## Notes for the plugin wiring
 

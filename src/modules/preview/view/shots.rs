@@ -20,7 +20,7 @@ pub const SIZE: Size = Size::new(900.0, 560.0);
 
 pub fn sample(name: &str) -> Vec<u8> {
     match name {
-        "README.md" => include_str!("../../../testdata/preview/README.md").as_bytes().to_vec(),
+        "README.md" => include_str!("../../../../testdata/preview/README.md").as_bytes().to_vec(),
         "config.json" => br#"{"service": "alarm-list", "version": "3.0.0", "replicas": 3, "enabled": true, "tags": ["noc", "demo"], "limits": {"cpu": "500m", "memory": "256Mi", "burst": null}, "hosts": [{"name": "web-fra-12", "up": true, "load": 0.42}, {"name": "sw-core-02", "up": false, "load": 3.1}, {"name": "db-ber-03", "up": true, "load": 1.07}]}"#.to_vec(),
         "deploy.yaml" => b"# made-up deployment\nname: alarm-list\nreplicas: 3\nimage: registry.example.org/noc/alarm-list:3.0.0\nenv:\n  - name: LEVEL\n    value: info\n  - name: SITE\n    value: \"fra\"\nports: [8080, 8443]\nresources: {cpu: 500m, memory: 256Mi}\nnotes: |\n  first line\n  second line\n".to_vec(),
         "hosts.csv" => b"host,site,status,load,last_seen\nweb-fra-12,fra,up,0.42,2026-12-30T10:15:00Z\nsw-core-02,ber,down,3.10,2026-12-30T09:58:12Z\ndb-ber-03,ber,up,1.07,2026-12-30T10:14:41Z\nlb-fra-01,fra,degraded,2.55,2026-12-30T10:15:03Z\nmx-ham-02,ham,up,0.08,2026-12-30T10:14:59Z\n".to_vec(),
@@ -59,7 +59,7 @@ pub fn png() -> Vec<u8> {
 
 pub fn state(name: &str, bytes: &[u8], host: Option<&str>) -> State {
     let mut s = State::new(1, &format!("/srv/demo/{name}"), host, Settings::default());
-    let doc = crate::preview::parse(name, bytes, false);
+    let doc = crate::modules::preview::parse(name, bytes, false);
     let _ = s.update(Msg::Loaded(Reply(Arc::new(Ok(Answer::Doc(
         Box::new(doc),
         Some(bytes.len() as u64),
