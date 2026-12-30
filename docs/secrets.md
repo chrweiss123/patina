@@ -256,6 +256,10 @@ limit (8 KiB) is not found. The matcher keeps its copy of the values in locked m
 dropped when the vault locks; from then on nothing is masked for the vault any more, as there
 is nothing in memory to look for.
 
+Only the vault's own values are looked for. The values of password managers (keyring, KeePass
+files, Bitwarden) are never shown, copied or kept by Patina itself, but a script that prints one
+into a pane shows it there, also in presentation mode.
+
 ## How it is protected
 
 - The key (256 bits) comes from your password through Argon2id (RFC 9106) with 512 MiB of
