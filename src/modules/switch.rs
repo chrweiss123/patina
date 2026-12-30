@@ -159,7 +159,12 @@ impl App {
                 })
                 .take(MAX_MENU_ENTRIES)
                 .map(|item| MenuEntry {
-                    label: self.modules.shown(&item.owner, &item.value.title),
+                    // The core has no catalogue: its title is a key of the i18n tables.
+                    label: if item.owner.as_str() == "core" {
+                        tr("Customise the window").to_owned()
+                    } else {
+                        self.modules.shown(&item.owner, &item.value.title)
+                    },
                     command: item.value.command.clone(),
                 })
                 .collect()

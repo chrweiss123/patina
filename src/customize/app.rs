@@ -168,8 +168,14 @@ impl App {
         self.bars.seen != self.plugins.generation
     }
 
-    /// Tells the head bar which of its buttons are placed (and their module is on).
-    pub(crate) fn bars_flags(&self) {
+    /// Tells the head bar which of its buttons are placed (and their module is on), and the pane
+    /// header which of its items are. A pane header whose items all went needs no row: the panes
+    /// whose row appears or goes are fitted to the new height.
+    pub(crate) fn bars_flags(&mut self) {
+        let before = HeaderItem::set_placed(&self.header_order());
+        if before != crate::panename::hidden_mask() {
+            self.refit_strips(before);
+        }
         crate::titlebar::set_presentation_button(
             self.modules.is_enabled("presentation") && self.bars_placed(Core::Presentation),
         );
@@ -222,6 +228,7 @@ impl App {
                         Core::Meter => TopEntry::Meter,
                         Core::Presentation => TopEntry::Presentation,
                         Core::Broadcast => TopEntry::Broadcast,
+                        Core::Clock => TopEntry::Clock,
                         _ => return None,
                     },
                 )
@@ -303,6 +310,12 @@ impl App {
                     kind,
                 ))
             }
+            Core::ClockStatus => Some(pill_of(
+                &id,
+                self.clock_text(),
+                tr("Time of the clock in the performance meter").to_owned(),
+                PillKind::Neutral,
+            )),
             Core::SecretsState => {
                 let open = self.secret_sources.any_open();
                 Some(pill_of(
@@ -323,6 +336,12 @@ impl App {
             }
             _ => None,
         }
+    }
+
+    /// The time the clock items show: "14:05" in the zone the meter's clock is set to.
+    pub(crate) fn clock_text(&self) -> String {
+        let unix = crate::clock::now_secs();
+        crate::clock::fmt_hm(unix, self.settings.meter.clock.offset(unix))
     }
 
     /// One bar of the window as a row of pills: the built-in items and the plugins', in the
@@ -542,6 +561,25 @@ impl App {
         }
         self.customize_sync();
         task
+    }
+
+    /// The pane header's items changed (`before` was the mask of the hidden ones): the panes whose
+    /// header row appeared or went away follow with their size.
+    fn refit_strips(&mut self, before: u8) {
+        let now = crate::panename::hidden_mask();
+        let metrics = self.metrics;
+        for tab in crate::all_tabs_mut(&mut self.w, &mut self.parked) {
+            let maximised = tab.panes.maximized();
+            for (handle, pane) in tab.panes.iter_mut() {
+                let shown = maximised == Some(handle);
+                crate::panename::restore_hidden(before);
+                let had = pane.has_strip(shown);
+                crate::panename::restore_hidden(now);
+                if had != pane.has_strip(shown) {
+                    pane.strip_changed(had, shown, metrics);
+                }
+            }
+        }
     }
 
     /// The layout changed: keep it, draw the bars from it.

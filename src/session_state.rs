@@ -258,6 +258,9 @@ pub struct LaunchSnap {
 pub struct ViewSnap {
     pub plugin: String,
     pub panel: String,
+    /// `panel` is a sidebar view shown as a pane (customise mode), not a pane type.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub view: bool,
 }
 
 impl ViewSnap {

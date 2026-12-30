@@ -15,6 +15,8 @@ pub mod docks;
 mod drop_bar;
 pub mod items;
 #[cfg(test)]
+mod rig;
+#[cfg(test)]
 mod tests;
 mod view;
 

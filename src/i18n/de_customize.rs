@@ -93,6 +93,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Host badges", "Host-Abzeichen"),
     ("Host note", "Host-Notiz"),
     ("Pane size", "Pane-Größe"),
+    (
+        "Time of the clock in the performance meter",
+        "Uhrzeit der Uhr in der Leistungsanzeige",
+    ),
     ("Broadcast targets", "Broadcast-Ziele"),
     ("Tunnels running", "Laufende Tunnel"),
     ("Secrets state", "Secrets-Zustand"),

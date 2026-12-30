@@ -177,6 +177,17 @@ impl ModulesApp {
                 value,
             }),
         );
+        // The one entry of the core in the pane menu: customise mode.
+        active.menu.push(Owned {
+            owner: core,
+            value: patina_docks::MenuItem {
+                id: "customize".to_owned(),
+                title: patina_ids::MsgRef::new("Customise the window"),
+                command: patina_ids::CommandId("ui.customize".to_owned()),
+                applies: patina_when::When::always(),
+                group: patina_docks::MenuGroup::Other,
+            },
+        });
         active
     }
 

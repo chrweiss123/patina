@@ -134,7 +134,7 @@ fn the_defaults_are_the_bars_as_they_always_were() {
         .iter()
         .map(|e| e.r.item.clone())
         .collect();
-    assert_eq!(listed.len(), 4, "{listed:?}");
+    assert_eq!(listed.len(), 6, "{listed:?}");
 }
 
 #[test]
@@ -572,7 +572,12 @@ fn the_status_bar_and_the_footer_show_what_was_put_in() {
 
 // ---- offscreen pictures (`PATINA_SCREENS_DIR=<dir> cargo test --bin patina customize::tests::shots -- --ignored`) ----
 
-fn picture(state: &State, size: iced::Size, scale: f32) -> Vec<u8> {
+/// Draws `element` offscreen (software renderer, no GPU) at `size` and `scale`: RGBA pixels.
+pub(super) fn render<M>(
+    mut element: iced::Element<'_, M>,
+    size: iced::Size,
+    scale: f32,
+) -> Vec<u8> {
     use iced::advanced::layout::Limits;
     use iced::advanced::renderer::{Headless, Style};
     use iced::advanced::widget::Tree;
@@ -592,10 +597,6 @@ fn picture(state: &State, size: iced::Size, scale: f32) -> Vec<u8> {
         Some("tiny-skia"),
     ))
     .expect("a renderer without a GPU");
-    let mut element = view(Data {
-        state,
-        t: crate::tokens_iced::tokens(),
-    });
     let mut tree = Tree::new(&element);
     let node =
         element
@@ -620,6 +621,37 @@ fn picture(state: &State, size: iced::Size, scale: f32) -> Vec<u8> {
         scale,
         iced::Color::BLACK,
     )
+}
+
+fn picture(state: &State, size: iced::Size, scale: f32) -> Vec<u8> {
+    render(
+        view(Data {
+            state,
+            t: crate::tokens_iced::tokens(),
+        }),
+        size,
+        scale,
+    )
+}
+
+#[test]
+#[ignore = "writes pictures to PATINA_SCREENS_DIR, to look at"]
+fn window_probe() {
+    let Some(dir) = std::env::var_os("PATINA_SCREENS_DIR") else {
+        return;
+    };
+    let mut app = app();
+    let _ = app.view();
+    let size = iced::Size::new(1440.0, 900.0);
+    let pixels = render(app.view(), size, 1.0);
+    let path = std::path::PathBuf::from(dir).join("probe.png");
+    let file = std::fs::File::create(&path).unwrap();
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), 1440, 900);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header().unwrap();
+    writer.write_image_data(&pixels).unwrap();
+    writer.finish().unwrap();
 }
 
 #[test]

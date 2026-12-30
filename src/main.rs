@@ -2439,6 +2439,7 @@ impl App {
                 .map(|open| session_state::ViewSnap {
                     plugin: open.plugin.clone(),
                     panel: open.kind.clone(),
+                    view: open.view,
                 }),
         }
     }
@@ -6491,6 +6492,7 @@ impl App {
                     .tunnel_pill()
                     .filter(|_| placed(titlebar::TopEntry::Tunnels)),
                 presenting: self.present.on,
+                clock: &self.clock_text(),
                 order: &top_order,
             },
             &self.logo,
@@ -6634,6 +6636,7 @@ impl App {
                     vpn: pane.vpn.as_ref().map(vpn_app::header),
                     badges: self.checks_badge(id, &pane.checks),
                     order: header_order,
+                    extra: self.bar_row(patina_docks::Bar::PaneHeader, win, Some(pane), true),
                 },
                 move |msg| Message::Rename(id, msg),
             );
@@ -6744,7 +6747,7 @@ impl App {
         // After a restart: the offer to resume the coding agent that ran here.
         let canvas = self.with_agent_bar(canvas, pane, bar_width);
         // The items plugins put in the head and the foot of a pane.
-        let canvas = self.with_pane_bars(win, pane, canvas);
+        let canvas = self.with_pane_bars(win, pane, canvas, pane.has_strip(maximized));
         // The rounded pane: its padding keeps text away from the corners and the
         // canvas out of the dividers' grab zones (see divider.rs). The border
         // and glow show the state: focused (verdigris), broadcasting (copper),
@@ -11315,11 +11318,12 @@ impl Pane {
             || self.session.is_recording()
             || self.ring.is_some()
             || maximised
-            || self.prompt.header_row()
-            || self.note.is_some()
-            || self.git.info.is_some()
+            // What the user took out of the header (customise mode) asks no room.
+            || (self.prompt.header_row() && panename::HeaderItem::UserHost.is_placed())
+            || (self.note.is_some() && panename::HeaderItem::Note.is_placed())
+            || (self.git.info.is_some() && panename::HeaderItem::Git.is_placed())
             || self.vpn.is_some()
-            || self.checks.shows()
+            || (self.checks.shows() && panename::HeaderItem::Badges.is_placed())
     }
 
     /// Makes `change` to the pane (`maximised`: it is the maximised pane of its tab), which
@@ -13267,8 +13271,8 @@ mod tests {
                     ai: false,
                     ai_levels: false,
                 },
-                // The clipboard module's entry.
-                module_entries: 1,
+                // The clipboard module's entry and the core's "Customise the window".
+                module_entries: 2,
                 ..menu::State::at(position)
             })
         );
@@ -19602,13 +19606,14 @@ mod tests {
         let id = app.focused().id;
         let _ = app.update(Message::View(
             id,
-            ViewEvent::Resized(Size::new(800.0, 700.0)),
+            ViewEvent::Resized(Size::new(800.0, 760.0)),
         ));
-        app.w.window_height = 760.0;
+        // Room for the menu above the last row, with its entry "Customise the window".
+        app.w.window_height = 830.0;
         app.focused()
             .origin
             .set(Some(iced::Point::new(100.0, 50.0)));
-        blocks::tests::feed_session(&app.focused().session, &"line\r\n".repeat(40));
+        blocks::tests::feed_session(&app.focused().session, &"line\r\n".repeat(60));
         let (row, _) = app
             .focused()
             .session
