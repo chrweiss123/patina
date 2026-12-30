@@ -65,7 +65,12 @@ pub fn scope_label(scope: Scope) -> &'static str {
 }
 
 /// The view of a question; `mask` hides what presentation mode hides.
-pub fn view_of(asked: &Asked, waiting: usize, armed: bool, mask: impl Fn(String) -> String) -> View {
+pub fn view_of(
+    asked: &Asked,
+    waiting: usize,
+    armed: bool,
+    mask: impl Fn(String) -> String,
+) -> View {
     let prompt = &asked.prompt;
     let shown = |raw: &str| mask(cleantext::one_line_max(raw, SHOWN_MAX));
     View {
@@ -182,7 +187,12 @@ pub fn dialog<'a>(view: &View, anim: f32, shown: Option<usize>) -> Element<'a, M
     let card = overlay::card(content.push(buttons), CardKind::Panel, anim)
         .padding(theme::dim::scaled(22.0))
         .width(Length::Fixed(theme::dim::confirm_width()));
-    overlay::modal(card, Place::Center, Some(Msg::Answer(id, Answer::Deny)), anim)
+    overlay::modal(
+        card,
+        Place::Center,
+        Some(Msg::Answer(id, Answer::Deny)),
+        anim,
+    )
 }
 
 impl App {
@@ -233,7 +243,11 @@ impl App {
     }
 
     /// The card, while a question waits (in every window).
-    pub(crate) fn rights_card(&self, anim: f32, shown: Option<usize>) -> Option<Element<'_, Message>> {
+    pub(crate) fn rights_card(
+        &self,
+        anim: f32,
+        shown: Option<usize>,
+    ) -> Option<Element<'_, Message>> {
         let (asked, waiting, armed) = rights_app::front()?;
         let view = view_of(&asked, waiting, armed, |raw| self.present_text(raw));
         Some(Element::from(dialog(&view, anim, shown)).map(Message::Rights))
@@ -273,18 +287,19 @@ mod tests {
         let plugin = Subject::Plugin(PluginId("alarm-list".to_owned()));
         let hostile = "evil\u{202e}.example\nsecond line\u{7}";
         let long = "x".repeat(500);
-        let view = view_of(
-            &asked(plugin, Some(hostile), Some(&long)),
-            2,
-            true,
-            |raw| raw.replace("evil", "<masked>"),
-        );
+        let view = view_of(&asked(plugin, Some(hostile), Some(&long)), 2, true, |raw| {
+            raw.replace("evil", "<masked>")
+        });
         assert_eq!(view.subject, "alarm-list");
         assert_eq!(view.right_title, "Reach a server on the network");
         assert_eq!(view.right_id, "net.fetch");
         let resource = view.resource.unwrap();
         assert!(resource.starts_with("<masked>"), "{resource}");
-        assert!(!resource.contains('\u{202e}') && !resource.contains('\n') && !resource.contains('\u{7}'));
+        assert!(
+            !resource.contains('\u{202e}')
+                && !resource.contains('\n')
+                && !resource.contains('\u{7}')
+        );
         assert!(view.why.unwrap().chars().count() <= SHOWN_MAX + 1);
         assert_eq!(view.waiting, 2);
         assert!(view.powerful && view.armed);

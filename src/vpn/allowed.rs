@@ -85,11 +85,19 @@ mod tests {
         assert_eq!(check(&rules, "vpn.start", &office), Ok(()));
         assert_eq!(check(&rules, "vpn.import", &office), Ok(()));
         assert_eq!(
-            check(&rules, "vpn.start", &profile("home", "vpn.corp.example:51820")),
+            check(
+                &rules,
+                "vpn.start",
+                &profile("home", "vpn.corp.example:51820")
+            ),
             Err(Refusal::Profile)
         );
         assert_eq!(
-            check(&rules, "vpn.start", &profile("office", "other.example:51820")),
+            check(
+                &rules,
+                "vpn.start",
+                &profile("office", "other.example:51820")
+            ),
             Err(Refusal::Endpoint)
         );
     }

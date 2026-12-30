@@ -59,7 +59,10 @@ mod tests {
             urls(&rules),
             Some(vec!["https://git.corp.example/team.git".to_owned()])
         );
-        assert_eq!(refusal(&Policy::unrestricted(), "https://any.example/x.git"), None);
+        assert_eq!(
+            refusal(&Policy::unrestricted(), "https://any.example/x.git"),
+            None
+        );
         assert_eq!(urls(&Policy::unrestricted()), None);
         for strict in [Policy::strictest()] {
             assert!(!enabled(&strict));

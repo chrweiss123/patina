@@ -155,7 +155,11 @@ mod tests {
     fn levels_are_resources_of_remote_pair() {
         assert!(DeviceRules::unrestricted().allows(TrustLevel::Own));
         let r = rules("[rights]\nonly = [\"remote.pair=trusted\", \"remote.pair=guest\"]\n[remote]\nmax_guest_minutes = 30\n");
-        assert!(!r.allows(TrustLevel::Own) && r.allows(TrustLevel::Trusted) && r.allows(TrustLevel::Guest));
+        assert!(
+            !r.allows(TrustLevel::Own)
+                && r.allows(TrustLevel::Trusted)
+                && r.allows(TrustLevel::Guest)
+        );
         // An own device given more than the policy allows is let in as trusted.
         assert_eq!(r.level(TrustLevel::Own), Some(TrustLevel::Trusted));
         let own = Grant {

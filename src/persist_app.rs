@@ -399,7 +399,8 @@ impl App {
         if !self.persist_allowed() {
             // Forbidden by the policy now: a service that still keeps shells reads the policy
             // when greeted, and ends with them.
-            if self.state_file.is_some() && !crate::rights_app::would_allow("session.persist", None) {
+            if self.state_file.is_some() && !crate::rights_app::would_allow("session.persist", None)
+            {
                 if let Some(path) = &self.persist.path {
                     let _ = Link::connect(path);
                 }

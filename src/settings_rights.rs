@@ -170,7 +170,12 @@ pub fn view<'a>() -> Element<'a, Message> {
     };
     sections.push(section(Some(tr("Your answers")), rows));
     let policy = crate::policy::current();
-    let locked: Vec<_> = policy.rights().lock.iter().map(|p| p.as_str().to_owned()).collect();
+    let locked: Vec<_> = policy
+        .rights()
+        .lock
+        .iter()
+        .map(|p| p.as_str().to_owned())
+        .collect();
     if !locked.is_empty() {
         let rows = locked
             .into_iter()
@@ -225,7 +230,10 @@ mod tests {
         let rows = grant_rows(&rights_app::grants());
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].title, "alarm-list · Reach a server on the network");
-        assert_eq!(rows[0].detail, "Allowed · this session · api.example.com:443");
+        assert_eq!(
+            rows[0].detail,
+            "Allowed · this session · api.example.com:443"
+        );
         let _ = view();
         update(Msg::Revoke(rows[0].key.clone()));
         assert!(rights_app::grants().is_empty());
@@ -241,8 +249,17 @@ mod tests {
         let _ = rights_app::request(&denied);
         let lines: Vec<String> = rights_app::audit().iter().map(audit_line).collect();
         assert_eq!(lines.len(), 2);
-        assert!(lines[0].ends_with("a · Reach a server on the network · asked the user · h.example:443"), "{}", lines[0]);
-        assert!(lines[1].contains("a · Start a program · refused: Nothing allows this."), "{}", lines[1]);
+        assert!(
+            lines[0]
+                .ends_with("a · Reach a server on the network · asked the user · h.example:443"),
+            "{}",
+            lines[0]
+        );
+        assert!(
+            lines[1].contains("a · Start a program · refused: Nothing allows this."),
+            "{}",
+            lines[1]
+        );
         let _ = view();
         // Every kind of outcome has a text.
         for outcome in [

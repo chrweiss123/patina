@@ -336,7 +336,11 @@ impl Policy {
     /// not matter here: a policy only takes away).
     pub fn allows(&self, right: &str, resource: Option<&str>) -> bool {
         debug_assert!(
-            self.engine.0.catalog().get(&NewRight(right.to_owned())).is_some(),
+            self.engine
+                .0
+                .catalog()
+                .get(&NewRight(right.to_owned()))
+                .is_some(),
             "{right}"
         );
         matches!(
@@ -351,11 +355,11 @@ impl Policy {
     pub fn may_ever(&self, right: &str) -> bool {
         match self.engine.0.decide(&Self::request(right, None)) {
             Decision::Allow | Decision::Ask(_) => true,
-            Decision::Deny(Reason::ResourceNotAllowed) => !self.rights.only.iter().any(
-                |(pattern, list)| {
+            Decision::Deny(Reason::ResourceNotAllowed) => {
+                !self.rights.only.iter().any(|(pattern, list)| {
                     list.is_empty() && pattern.matches(&NewRight(right.to_owned()))
-                },
-            ),
+                })
+            }
             Decision::Deny(_) => false,
         }
     }
@@ -492,12 +496,7 @@ impl Policy {
 
     /// Whether the repository at `url` (normalized) with the pinned key line `key` may be used,
     /// with the reason for the user. Checked again before every request.
-    pub fn check_repo(
-        &self,
-        origin: repo::RepoOrigin,
-        url: &str,
-        key: &str,
-    ) -> Result<(), String> {
+    pub fn check_repo(&self, origin: repo::RepoOrigin, url: &str, key: &str) -> Result<(), String> {
         if !self.plugins_allowed() {
             return Err(tr("The system policy does not allow plugins.").to_owned());
         }
@@ -532,7 +531,9 @@ impl Policy {
             Locked::CheckUpdates => !self.may_ever("updates.check"),
             Locked::Plugins => !self.plugins_allowed(),
             Locked::Automatic => !self.may_ever("rules.auto"),
-            Locked::PluginRules => !self.may_ever("rules.plugin") || !self.may_ever("rules.suggest"),
+            Locked::PluginRules => {
+                !self.may_ever("rules.plugin") || !self.may_ever("rules.suggest")
+            }
             Locked::Repos => !self.repos_allowed(),
             Locked::OfficialRepo => !self.official_repo_allowed(),
             Locked::UserRepos => !self.user_repos_allowed(),
@@ -571,7 +572,10 @@ impl Policy {
         ));
         for (pattern, level) in &self.rights.ceiling {
             rows.push((
-                fill(tr("Most open level of {right}"), &[("right", pattern.as_str())]),
+                fill(
+                    tr("Most open level of {right}"),
+                    &[("right", pattern.as_str())],
+                ),
                 level.id().to_owned(),
             ));
         }
@@ -694,7 +698,10 @@ impl Policy {
 
     /// Tests: plugins may reach only these `host:port` servers.
     pub fn net_only(servers: &[&str]) -> Policy {
-        let list: Vec<String> = servers.iter().map(|s| format!("\"net.fetch={s}\"")).collect();
+        let list: Vec<String> = servers
+            .iter()
+            .map(|s| format!("\"net.fetch={s}\""))
+            .collect();
         Policy::rules(&format!("only = [{}]", list.join(", ")))
     }
 }
@@ -999,7 +1006,11 @@ impl Reader {
 
     /// Notes a rule entry that names no right of the built-in catalogue.
     fn check_known(&mut self, line: usize, pattern: &RightPattern) {
-        if !self.catalog.entries().any(|entry| pattern.matches(&entry.right)) {
+        if !self
+            .catalog
+            .entries()
+            .any(|entry| pattern.matches(&entry.right))
+        {
             self.problem(Problem::NoRight {
                 line,
                 entry: shown(pattern.as_str()),
@@ -1163,8 +1174,7 @@ impl Reader {
             }
             (Table::Ai, key, value) => self.policy.ai.apply(key, value),
             (Table::Remote, "preset_relays", Value::Array(items)) if items.len() <= MAX_PRESET => {
-                let parsed: Option<Vec<Relay>> =
-                    items.iter().map(|i| preset_relay(i)).collect();
+                let parsed: Option<Vec<Relay>> = items.iter().map(|i| preset_relay(i)).collect();
                 match parsed {
                     Some(list) => {
                         self.policy.preset_relays = list;
@@ -1484,7 +1494,6 @@ impl<'a> Source<'a> {
         Self { root, owner }
     }
 }
-
 
 /// Why the file is not used as it stands.
 enum Refusal {
@@ -1969,9 +1978,7 @@ mod tests {
 
     #[test]
     fn the_plugin_store_limit_is_only_ever_lowered() {
-        let limit = |text: &str| {
-            policy_of(&format!("version = 3\n{text}")).plugin_store_limit()
-        };
+        let limit = |text: &str| policy_of(&format!("version = 3\n{text}")).plugin_store_limit();
         assert_eq!(limit(""), crate::plugin::store::MAX_TOTAL);
         assert_eq!(limit("[plugins]\nstore_mib = 4\n"), 4 << 20);
         assert_eq!(limit("[plugins]\nstore_mib = 0\n"), 0);
@@ -1984,7 +1991,12 @@ mod tests {
 
     #[test]
     fn an_empty_file_restricts_nothing() {
-        for text in ["", "\n\n# only a comment\n", "\u{feff}version = 3\n", "version = 1\n"] {
+        for text in [
+            "",
+            "\n\n# only a comment\n",
+            "\u{feff}version = 3\n",
+            "version = 1\n",
+        ] {
             let parsed = parse(text);
             assert_eq!(parsed.problems, [], "{text:?}");
             assert_eq!(parsed.broken, None, "{text:?}");
@@ -2100,7 +2112,8 @@ mod tests {
         let policy = rules("only = [\"net.fetch=\"]");
         assert!(!policy.may_ever("net.fetch"));
         assert!(!policy.allows("net.fetch", Some("a.example:443")));
-        let policy = rules("only = [\"net.fetch=a.example:443\"]\nnever = [\"net.fetch=a.example:443\"]");
+        let policy =
+            rules("only = [\"net.fetch=a.example:443\"]\nnever = [\"net.fetch=a.example:443\"]");
         assert!(!policy.allows("net.fetch", Some("a.example:443")));
     }
 
@@ -2366,13 +2379,13 @@ mod tests {
             assert_eq!(loaded.status, Status::Strictest(expected));
             assert_eq!(loaded.policy, Policy::strictest());
         };
-        check(
-            b"version = 3\n[rights]\nwhat?\n",
-            Unusable::Line(3),
-        );
+        check(b"version = 3\n[rights]\nwhat?\n", Unusable::Line(3));
         // A 2.x file: its keys mean nothing now, so it must not loosen anything.
         check(b"[plugins]\nenabled = false\n", Unusable::OldFormat);
-        check(b"version = 1\n[tunnels]\nenabled = false\n", Unusable::OldFormat);
+        check(
+            b"version = 1\n[tunnels]\nenabled = false\n",
+            Unusable::OldFormat,
+        );
         // A rule that is no rule: not left out, the file is not used.
         check(
             b"version = 3\n[rights]\ndeny = [\"Tunnel Start\"]\n",
@@ -2400,7 +2413,6 @@ mod tests {
             );
         }
     }
-
 
     #[test]
     fn the_check_reports_what_applies_and_the_problems() {
@@ -2434,7 +2446,10 @@ mod tests {
             report.contains("ignored: users other than root"),
             "{report}"
         );
-        assert!(!report.contains("Rights denied"), "nothing applies: {report}");
+        assert!(
+            !report.contains("Rights denied"),
+            "nothing applies: {report}"
+        );
 
         fs::remove_file(file_of(&tmp)).unwrap();
         let (report, code) = check_report(&Source::at(&tmp.0, euid()));
@@ -2591,7 +2606,6 @@ mod tests {
         );
     }
 
-
     #[test]
     fn the_test_override_is_per_thread() {
         set_for_test(Loaded {
@@ -2621,5 +2635,4 @@ mod tests {
         set_policy_for_test(Policy::unrestricted());
         assert!(notices().is_empty());
     }
-
 }

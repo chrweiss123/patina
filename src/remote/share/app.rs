@@ -337,7 +337,8 @@ impl App {
             }
         }
         // With the policy against flagged panes, a VPN flags a pane whatever the user's switch.
-        let vpn_flags = settings.hint_vpn || !crate::remote::share::policy::SharePolicy::current().share_flagged;
+        let vpn_flags = settings.hint_vpn
+            || !crate::remote::share::policy::SharePolicy::current().share_flagged;
         if vpn_flags && pane.vpn.is_some() {
             return Some(tr("This pane is attached to a VPN.").to_owned());
         }

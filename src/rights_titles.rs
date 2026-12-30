@@ -64,8 +64,14 @@ pub const TITLES: &[(&str, &str)] = &[
     ("ai.agent.read", "Let the agent read"),
     ("ai.agent.suggest", "Let the agent suggest commands"),
     ("ai.agent.confirm", "Let the agent run commands you confirm"),
-    ("ai.agent.allowlist", "Let the agent run allow-listed commands"),
-    ("ai.agent.autonomous", "Let the agent run commands on its own"),
+    (
+        "ai.agent.allowlist",
+        "Let the agent run allow-listed commands",
+    ),
+    (
+        "ai.agent.autonomous",
+        "Let the agent run commands on its own",
+    ),
     ("plugin.install", "Install plugins"),
     ("plugin.run", "Run plugins"),
     ("plugin.trust.repo", "Trust a plugin repository"),
@@ -150,7 +156,11 @@ mod tests {
         titled.sort_unstable();
         assert_eq!(titled, ids);
         for (id, english) in TITLES {
-            assert_ne!(tr_in(Lang::De, *english), *english, "{id} has no German title");
+            assert_ne!(
+                tr_in(Lang::De, *english),
+                *english,
+                "{id} has no German title"
+            );
         }
     }
 }

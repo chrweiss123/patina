@@ -1375,9 +1375,8 @@ mod tests {
         };
         // No repositories of one's own: the user's is refused without a request, the policy's
         // is fetched.
-        let mut policy = Policy::rules(
-            "deny = [\"plugin.repo.add\"]\nnever = [\"plugin.repo.use=official\"]",
-        );
+        let mut policy =
+            Policy::rules("deny = [\"plugin.repo.add\"]\nnever = [\"plugin.repo.use=official\"]");
         policy.repos = vec![company.clone()];
         let ctx = ctx(&net, &dir, &log, &policy);
         let views = repo::effective_repos(&file, &policy);

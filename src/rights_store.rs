@@ -17,7 +17,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use patina_ids::{PluginId, Right};
-use patina_rights::{Catalog, Grant, GrantKey, GrantRecord, Level, Scope, Subject, SubjectKind, Who};
+use patina_rights::{
+    Catalog, Grant, GrantKey, GrantRecord, Level, Scope, Subject, SubjectKind, Who,
+};
 
 use crate::cleantext;
 use crate::config::{self, parse_line, Line, Value};
@@ -115,7 +117,9 @@ fn kind_id(kind: SubjectKind) -> &'static str {
 fn valid_name(name: &str, max: usize) -> bool {
     !name.is_empty()
         && name.chars().count() <= max
-        && !name.chars().any(|c| c.is_control() || cleantext::is_hidden(c))
+        && !name
+            .chars()
+            .any(|c| c.is_control() || cleantext::is_hidden(c))
 }
 
 /// [`who_text`] read back; `None` for anything that is not one.
@@ -366,8 +370,18 @@ mod tests {
         let mut timed = record("ai:agent", "ai.agent.autonomous", None, Level::Allow);
         timed.grant.until = Some(1_800_000_000);
         let records = vec![
-            record("plugin:alarm-list", "net.fetch", Some("api.example.com:443"), Level::Allow),
-            record("kind:script", "secrets.read", Some("db \"quoted\" \\ name"), Level::Deny),
+            record(
+                "plugin:alarm-list",
+                "net.fetch",
+                Some("api.example.com:443"),
+                Level::Allow,
+            ),
+            record(
+                "kind:script",
+                "secrets.read",
+                Some("db \"quoted\" \\ name"),
+                Level::Deny,
+            ),
             record("user", "dock.sidebar", None, Level::Allow),
             record("lua:greeter", "pane.read", None, Level::Deny),
             record("script:deploy.sh", "secrets.read", Some("db"), Level::Allow),
@@ -435,7 +449,10 @@ mod tests {
         assert_eq!(read.dropped.malformed, 7);
         let notice = read.dropped.notice().unwrap();
         assert!(notice.contains("Unknown rights: made.up"), "{notice}");
-        assert!(!notice.contains('\u{202e}') && !notice.contains('\u{7}'), "{notice:?}");
+        assert!(
+            !notice.contains('\u{202e}') && !notice.contains('\u{7}'),
+            "{notice:?}"
+        );
     }
 
     #[test]

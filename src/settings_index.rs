@@ -174,7 +174,8 @@ impl Entry {
 
 use Category::{
     Ai, Appearance, Extras, General, Hosts, Keys, Layouts, Library, Meter, Plugins, Policy,
-    Privacy, Profiles, Remote, Rights, Rules, Secrets, Snippets, System, Terminal, Transfer, Tunnels, Vpn,
+    Privacy, Profiles, Remote, Rights, Rules, Secrets, Snippets, System, Terminal, Transfer,
+    Tunnels, Vpn,
 };
 
 const IMAGES: &str = "Show images in the terminal (kitty graphics, Sixel)";
@@ -811,7 +812,14 @@ pub const ENTRIES: &[Entry] = &[
     // Policy
     whole(Policy).keywords(&["administrator", "admin", "richtlinie"]),
     // Rights
-    whole(Rights).keywords(&["permission", "permissions", "audit", "revoke", "berechtigung", "erlaubnis"]),
+    whole(Rights).keywords(&[
+        "permission",
+        "permissions",
+        "audit",
+        "revoke",
+        "berechtigung",
+        "erlaubnis",
+    ]),
     // System
     whole(System),
     row(System, None, "One Patina for all windows")

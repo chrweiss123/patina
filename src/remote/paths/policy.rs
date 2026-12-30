@@ -105,7 +105,9 @@ impl RemoteRules {
         }
         let verdicts = self.verdicts(relay);
         let forbidden = |d: &Decision| matches!(d, Decision::Deny(Reason::ResourceForbidden));
-        if verdicts.iter().any(forbidden) || !verdicts.iter().any(|d| !matches!(d, Decision::Deny(_))) {
+        if verdicts.iter().any(forbidden)
+            || !verdicts.iter().any(|d| !matches!(d, Decision::Deny(_)))
+        {
             return Err(Refusal::Relay);
         }
         Ok(())
@@ -117,7 +119,9 @@ impl RemoteRules {
         if !self.enabled() {
             return Err(Refusal::Disabled);
         }
-        let by_host = self.policy.decide("remote.relay.connect", Some(&relay.host));
+        let by_host = self
+            .policy
+            .decide("remote.relay.connect", Some(&relay.host));
         if matches!(by_host, Decision::Deny(Reason::ResourceForbidden)) {
             return Err(Refusal::Relay);
         }
@@ -146,11 +150,7 @@ impl RemoteRules {
     /// name), then the user's.
     pub fn effective(&self, user: &[Relay]) -> Vec<Relay> {
         let mut out = self.policy.preset_relays.clone();
-        out.extend(
-            user.iter()
-                .filter(|r| !self.is_preset(&r.name))
-                .cloned(),
-        );
+        out.extend(user.iter().filter(|r| !self.is_preset(&r.name)).cloned());
         out
     }
 

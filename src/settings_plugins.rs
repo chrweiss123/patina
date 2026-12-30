@@ -2818,7 +2818,12 @@ pub(crate) mod tests {
             name: Some("c".into()),
             key: None,
         }]);
-        let denied = policy::Policy::denying(&["pane.read", "pane.selection", "data.channel.read", "net.fetch"]);
+        let denied = policy::Policy::denying(&[
+            "pane.read",
+            "pane.selection",
+            "data.channel.read",
+            "net.fetch",
+        ]);
         for current in [policy::Policy::strictest(), listed, denied] {
             policy::set_policy_for_test(current);
             let mut state = State::default();

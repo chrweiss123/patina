@@ -120,7 +120,11 @@ impl Service {
             store,
             notices,
             shown: None,
-            arm_delay: if cfg!(test) { Duration::ZERO } else { ARM_DELAY },
+            arm_delay: if cfg!(test) {
+                Duration::ZERO
+            } else {
+                ARM_DELAY
+            },
         }
     }
 
@@ -371,7 +375,9 @@ pub fn answer(id: u64, answer: Answer) -> Result<(), AnswerError> {
 /// and its grants go.
 pub fn subject_gone(subject: &Subject) {
     with_service(|service| {
-        service.queue.retain(|asked| asked.prompt.subject != *subject);
+        service
+            .queue
+            .retain(|asked| asked.prompt.subject != *subject);
         service.engine.forget_subject(subject);
         service.save();
     });
@@ -379,7 +385,11 @@ pub fn subject_gone(subject: &Subject) {
 
 /// Ends the questions of a subject without touching its grants (a window closed).
 pub fn cancel_questions_of(subject: &Subject) {
-    with_service(|service| service.queue.retain(|asked| asked.prompt.subject != *subject));
+    with_service(|service| {
+        service
+            .queue
+            .retain(|asked| asked.prompt.subject != *subject)
+    });
 }
 
 /// The start or the end of the session: `Session` and `Once` answers go, questions end.
@@ -490,6 +500,8 @@ fn agent_standing(
     left: std::time::Duration,
 ) -> Option<(&'static str, Vec<GrantRecord>)> {
     use crate::ai::rights::Rights;
+    // `Always` (not `Session`): a session answer holds against a ceiling of `ask`, the user's
+    // standing choice of a level must not.
     let standing = |right: &str, until: Option<u64>| GrantRecord {
         key: patina_rights::GrantKey {
             who: Who::Kind(patina_rights::SubjectKind::Ai),
@@ -498,7 +510,7 @@ fn agent_standing(
         },
         grant: Grant {
             level: Level::Allow,
-            scope: Scope::Session,
+            scope: Scope::Always,
             until,
         },
     };
@@ -512,7 +524,10 @@ fn agent_standing(
         Rights::AllowList => Some(("ai.agent.confirm", Vec::new())),
         Rights::Autonomous => Some((
             "ai.agent.autonomous",
-            vec![standing("ai.agent.autonomous", Some(now() + left.as_secs()))],
+            vec![standing(
+                "ai.agent.autonomous",
+                Some(now() + left.as_secs()),
+            )],
         )),
     }
 }
@@ -574,6 +589,117 @@ pub fn agent_run_checked(
             _ => false,
         }
     })
+}
+
+/// What the engine says about a script's request for one secret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SecretRun {
+    /// The values may go out at once.
+    Free,
+    /// Only the user's approval on the secret-access card lets them go.
+    Card,
+    /// Not at all (the policy, or the level of the secret).
+    Refused,
+}
+
+/// The subject of a script that asks for secrets: the program that started the request (the
+/// script that ran `patina secret get`, else the process itself), by its file name.
+pub fn script_subject(requester: &crate::secret_access::peer::Requester) -> Subject {
+    let exe = requester
+        .parent
+        .as_ref()
+        .unwrap_or(&requester.process)
+        .exe
+        .as_deref()
+        .and_then(|path| path.rsplit('/').next())
+        .unwrap_or("");
+    let name: String = exe.chars().filter(|c| !c.is_control()).take(64).collect();
+    Subject::Script {
+        name: if name.is_empty() {
+            "unknown".to_owned()
+        } else {
+            name
+        },
+    }
+}
+
+/// How the script may read the secret `name`, whose own level (already the stricter of the
+/// global level for scripts and the entry's) is `level`: the level is the user's standing choice
+/// (a grant of the kind on that secret), the policy and the catalogue still apply, and the
+/// stricter of both counts: an engine that allows never loosens a level that asks. `approved`:
+/// the user approved this one read on the card (a grant of one use that the engine consumes).
+/// `logged`: the decision goes into the audit log (once per read, not per check).
+pub fn secret_run(
+    subject: &Subject,
+    name: &str,
+    level: crate::secrets::Approval,
+    approved: bool,
+    logged: bool,
+) -> SecretRun {
+    use crate::secrets::Approval;
+    if level == Approval::Blocked {
+        return SecretRun::Refused;
+    }
+    let request = Request {
+        subject: subject.clone(),
+        right: NewRight("secrets.read".to_owned()),
+        resource: Some(name.to_owned()),
+        why: None,
+    };
+    let standing: Vec<GrantRecord> = match level {
+        Approval::Free => vec![GrantRecord {
+            key: patina_rights::GrantKey {
+                who: Who::Kind(patina_rights::SubjectKind::Script),
+                right: request.right.clone(),
+                resource: Some(name.to_owned()),
+            },
+            grant: Grant {
+                level: Level::Allow,
+                scope: Scope::Always,
+                until: None,
+            },
+        }],
+        _ => Vec::new(),
+    };
+    let decision = if logged {
+        with_service(|service| {
+            let asks = matches!(
+                service.engine.decide_with(&request, &standing),
+                Decision::Deny(patina_rights::Reason::NotAskable(_)) | Decision::Ask(_)
+            );
+            // Only a question the engine leaves to the user is answered: a policy that
+            // refuses leaves no grant behind.
+            if approved && level != Approval::Free && asks {
+                let once = Grant {
+                    level: Level::Allow,
+                    scope: Scope::Once,
+                    until: None,
+                };
+                let _ = service.engine.grant_with(
+                    Who::Subject(subject.clone()),
+                    &request.right,
+                    Some(name.to_owned()),
+                    once,
+                );
+            }
+            service.engine.check_with(&request, now(), &standing)
+        })
+    } else {
+        with(|engine| engine.decide_with(&request, &standing))
+    };
+    match decision {
+        Decision::Allow if level == Approval::Free || approved => SecretRun::Free,
+        Decision::Allow => SecretRun::Card,
+        // A script cannot be asked by the engine: this is where the card asks.
+        Decision::Deny(patina_rights::Reason::NotAskable(_)) | Decision::Ask(_) if !approved => {
+            if level == Approval::Free {
+                SecretRun::Refused
+            } else {
+                SecretRun::Card
+            }
+        }
+        _ => SecretRun::Refused,
+    }
 }
 
 /// The agent's levels that may not be chosen: those the policy closes.

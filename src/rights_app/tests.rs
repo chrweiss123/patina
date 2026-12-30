@@ -10,12 +10,12 @@ use super::*;
 use crate::plugin::Right as PluginRight;
 use crate::policy::Policy;
 use crate::remote::devices::policy::DeviceRules;
-use crate::remote::share::policy::SharePolicy;
-use patina_link::TrustLevel;
 use crate::remote::paths::policy::RemoteRules;
 use crate::remote::paths::relays::tests::{relay, FP};
+use crate::remote::share::policy::SharePolicy;
 use crate::test_dir::TempDir;
 use crate::tunnels::{allowed as tunnels, Kind};
+use patina_link::TrustLevel;
 
 /// Makes `rules` (the lines under `[rights]`, then more tables) the policy in effect.
 fn policy_of(text: &str) {
@@ -87,7 +87,10 @@ fn row_rules_and_agent_levels() {
     assert!(!allowed("rules.auto", None));
     assert_eq!(
         agent_forbidden(),
-        [crate::ai::rights::Rights::AllowList, crate::ai::rights::Rights::Autonomous]
+        [
+            crate::ai::rights::Rights::AllowList,
+            crate::ai::rights::Rights::Autonomous
+        ]
     );
     // `allow_plugin_rules = false`
     rights("deny = [\"rules.suggest\", \"rules.plugin\"]");
@@ -134,9 +137,15 @@ fn row_tunnels() {
 fn row_input_history_recording_sessions_ssh_tmux_clipboard() {
     use crate::config::HistoryMode;
     rights("deny = [\"input.history.file\"]");
-    assert_eq!(policy::current().editor_history(HistoryMode::File), HistoryMode::Memory);
+    assert_eq!(
+        policy::current().editor_history(HistoryMode::File),
+        HistoryMode::Memory
+    );
     rights("deny = [\"input.history.*\"]");
-    assert_eq!(policy::current().editor_history(HistoryMode::File), HistoryMode::Off);
+    assert_eq!(
+        policy::current().editor_history(HistoryMode::File),
+        HistoryMode::Off
+    );
     for (right, text) in [
         ("evidence.record", "recording"),
         ("session.persist", "sessions"),
@@ -210,7 +219,9 @@ fn row_vpn() {
     assert!(!vpn::enabled(policy::current(), "vpn.start"));
     assert!(!vpn::enabled(policy::current(), "vpn.import"));
     // `profiles`, `endpoints`
-    rights("only = [\"vpn.start=office\", \"vpn.import=office\", \"vpn.endpoint=vpn.corp.example\"]");
+    rights(
+        "only = [\"vpn.start=office\", \"vpn.import=office\", \"vpn.endpoint=vpn.corp.example\"]",
+    );
     let policy = policy::current();
     assert!(policy.allows("vpn.start", Some("office")));
     assert!(!policy.allows("vpn.start", Some("home")));
@@ -273,7 +284,10 @@ fn row_sharing_and_library() {
         Some(vec!["https://git.corp.example/ops/library.git".to_owned()])
     );
     assert!(crate::library::allowed::refusal(policy, "https://git.other.example/x.git").is_some());
-    assert!(crate::library::allowed::refusal(policy, "https://git.corp.example/ops/library.git").is_none());
+    assert!(
+        crate::library::allowed::refusal(policy, "https://git.corp.example/ops/library.git")
+            .is_none()
+    );
 }
 
 #[test]
@@ -307,7 +321,10 @@ fn a_question_is_answered_once_for_the_session_or_for_good() {
     let (front, more, _) = front().unwrap();
     assert_eq!((front.id, more), (id, 0));
     assert_eq!(front.prompt.subject, who);
-    assert_eq!(front.prompt.scopes, [Scope::Once, Scope::Session, Scope::Always]);
+    assert_eq!(
+        front.prompt.scopes,
+        [Scope::Once, Scope::Session, Scope::Always]
+    );
     // Asking again waits on the same card.
     assert_eq!(request(&net), Verdict::Asked(id));
     assert_eq!(super::with_service(|s| s.queue.len()), 1);
@@ -359,7 +376,10 @@ fn only_the_scopes_the_engine_offered_can_be_chosen() {
         panic!()
     };
     // `pane.send` asks every time: "Always" is not on offer, and a forged answer is refused.
-    assert_eq!(answer(id, Answer::Allow(Scope::Always)), Err(AnswerError::Refused(GrantError::BadScope)));
+    assert_eq!(
+        answer(id, Answer::Allow(Scope::Always)),
+        Err(AnswerError::Refused(GrantError::BadScope))
+    );
     assert!(grants().is_empty());
     assert!(!asking(), "the question is gone, nothing was granted");
     assert!(matches!(request(&send), Verdict::Asked(_)));
@@ -370,8 +390,14 @@ fn only_the_scopes_the_engine_offered_can_be_chosen() {
     let Verdict::Asked(id) = request(&net) else {
         panic!()
     };
-    assert_eq!(front().unwrap().0.prompt.scopes, [Scope::Once, Scope::Session]);
-    assert_eq!(answer(id, Answer::Allow(Scope::Always)), Err(AnswerError::Refused(GrantError::BadScope)));
+    assert_eq!(
+        front().unwrap().0.prompt.scopes,
+        [Scope::Once, Scope::Session]
+    );
+    assert_eq!(
+        answer(id, Answer::Allow(Scope::Always)),
+        Err(AnswerError::Refused(GrantError::BadScope))
+    );
 }
 
 #[test]
@@ -383,7 +409,12 @@ fn a_locked_right_is_neither_asked_nor_granted() {
     assert!(locked("net.fetch") && !locked("pane.read"));
     // Even a grant made behind the card's back does nothing.
     let result = with(|engine| {
-        engine.grant(&plugin("a"), &NewRight("net.fetch".to_owned()), Level::Allow, Scope::Always)
+        engine.grant(
+            &plugin("a"),
+            &NewRight("net.fetch".to_owned()),
+            Level::Allow,
+            Scope::Always,
+        )
     });
     assert_eq!(result, Err(GrantError::Locked));
     assert_eq!(request(&net), Verdict::Deny(Reason::Default));
@@ -404,18 +435,29 @@ fn questions_wait_in_order_and_end_with_their_subject() {
     policy::set_policy_for_test(Policy::unrestricted());
     let ids: Vec<u64> = ["a", "b", "c"]
         .into_iter()
-        .map(|name| match request(&ask(plugin(name), "net.fetch", Some("h.example:443"))) {
-            Verdict::Asked(id) => id,
-            other => panic!("{other:?}"),
-        })
+        .map(
+            |name| match request(&ask(plugin(name), "net.fetch", Some("h.example:443"))) {
+                Verdict::Asked(id) => id,
+                other => panic!("{other:?}"),
+            },
+        )
         .collect();
-    assert_eq!(front().map(|(asked, more, _)| (asked.id, more)), Some((ids[0], 2)));
+    assert_eq!(
+        front().map(|(asked, more, _)| (asked.id, more)),
+        Some((ids[0], 2))
+    );
     subject_gone(&plugin("a"));
-    assert_eq!(front().map(|(asked, more, _)| (asked.id, more)), Some((ids[1], 1)));
+    assert_eq!(
+        front().map(|(asked, more, _)| (asked.id, more)),
+        Some((ids[1], 1))
+    );
     cancel_questions_of(&plugin("c"));
     assert_eq!(front().map(|(_, more, _)| more), Some(0));
     // An answer to a question that is gone changes nothing.
-    assert_eq!(answer(ids[0], Answer::Allow(Scope::Session)), Err(AnswerError::Gone));
+    assert_eq!(
+        answer(ids[0], Answer::Allow(Scope::Session)),
+        Err(AnswerError::Gone)
+    );
     assert!(grants().is_empty());
 }
 
@@ -424,7 +466,11 @@ fn a_subject_that_asks_too_often_is_refused_not_queued() {
     policy::set_policy_for_test(Policy::unrestricted());
     for n in 0..MAX_PER_SUBJECT {
         assert!(matches!(
-            request(&ask(plugin("noisy"), "net.fetch", Some(&format!("h{n}.example:443")))),
+            request(&ask(
+                plugin("noisy"),
+                "net.fetch",
+                Some(&format!("h{n}.example:443"))
+            )),
             Verdict::Asked(_)
         ));
     }
@@ -435,7 +481,11 @@ fn a_subject_that_asks_too_often_is_refused_not_queued() {
     // Others are not blocked by it, up to the limit of the queue.
     for n in 0..(MAX_QUEUE - MAX_PER_SUBJECT) {
         assert!(matches!(
-            request(&ask(plugin(&format!("p{n}")), "net.fetch", Some("h.example:443"))),
+            request(&ask(
+                plugin(&format!("p{n}")),
+                "net.fetch",
+                Some("h.example:443")
+            )),
             Verdict::Asked(_)
         ));
     }
@@ -454,7 +504,9 @@ fn a_right_a_kind_can_never_have_is_not_asked() {
         request(&ask(plugin("a"), "exec.run", None)),
         Verdict::Deny(Reason::Default)
     );
-    let script = Subject::Script { name: "deploy.sh".to_owned() };
+    let script = Subject::Script {
+        name: "deploy.sh".to_owned(),
+    };
     assert_eq!(
         request(&ask(script, "secrets.read", Some("db"))),
         Verdict::Deny(Reason::NotAskable(Level::AskEach))
@@ -474,7 +526,11 @@ fn an_answer_for_good_is_kept_across_a_restart_and_a_revoke_removes_it() {
     let dir = TempDir::new();
     let file = dir.join("patina").join("rights.toml");
     set_store_for_test(Some(file.clone()));
-    let net = ask(plugin("alarm-list"), "net.fetch", Some("api.example.com:443"));
+    let net = ask(
+        plugin("alarm-list"),
+        "net.fetch",
+        Some("api.example.com:443"),
+    );
     let Verdict::Asked(id) = request(&net) else {
         panic!()
     };
@@ -556,7 +612,11 @@ fn a_hostile_rights_file_gives_no_more_than_the_defaults() {
         Verdict::Deny(Reason::Default)
     );
     // Not TOML, not UTF-8, far too large: defaults, the file is set aside.
-    for text in [&b"\x00\x01garbage"[..], &b"\xff\xfe"[..], &vec![b'#'; 300_000][..]] {
+    for text in [
+        &b"\x00\x01garbage"[..],
+        &b"\xff\xfe"[..],
+        &vec![b'#'; 300_000][..],
+    ] {
         let (verdict, notices) = check(text);
         assert!(matches!(verdict, Verdict::Asked(_)));
         assert_eq!(notices.len(), 1, "{notices:?}");
@@ -568,7 +628,9 @@ fn a_hostile_rights_file_gives_no_more_than_the_defaults() {
         "version = 1\n[[grant]]\nwho = \"user\"\nright = \"x\\u202Ey\\u0007\"\nlevel = \"allow\"\n"
             .as_bytes(),
     );
-    assert!(notices.iter().all(|n| !n.contains('\u{202e}') && !n.contains('\u{7}')));
+    assert!(notices
+        .iter()
+        .all(|n| !n.contains('\u{202e}') && !n.contains('\u{7}')));
 }
 
 #[test]
@@ -621,7 +683,10 @@ fn an_answer_that_allows_waits_for_the_card_to_be_armed() {
     // A key or click that was on its way when the card came up: nothing is granted, the question
     // stays, and a refusal always counts.
     assert_eq!(front().map(|(_, _, armed)| armed), Some(false));
-    assert_eq!(answer(id, Answer::Allow(Scope::Once)), Err(AnswerError::NotArmed));
+    assert_eq!(
+        answer(id, Answer::Allow(Scope::Once)),
+        Err(AnswerError::NotArmed)
+    );
     assert!(asking() && grants().is_empty());
     assert_eq!(request(&net), Verdict::Asked(id));
     // Focusing the window starts the delay again.
@@ -629,7 +694,10 @@ fn an_answer_that_allows_waits_for_the_card_to_be_armed() {
     assert_eq!(front().map(|(_, _, armed)| armed), Some(true));
     set_arm_delay_for_test(Duration::from_secs(3600));
     window_focused();
-    assert_eq!(answer(id, Answer::Allow(Scope::Once)), Err(AnswerError::NotArmed));
+    assert_eq!(
+        answer(id, Answer::Allow(Scope::Once)),
+        Err(AnswerError::NotArmed)
+    );
     answer(id, Answer::Deny).unwrap();
     assert!(!asking());
 }
@@ -642,22 +710,72 @@ fn the_agent_runs_commands_as_its_level_and_the_policy_say() {
     let quarter = Duration::from_secs(15 * 60);
     policy::set_policy_for_test(Policy::unrestricted());
     // "Run after approval": every command goes through the dialog, never alone.
-    assert_eq!(agent_run(Rights::Confirm, false, Duration::ZERO), AgentRun::Dialog);
-    assert!(!agent_run_checked(Rights::Confirm, false, Duration::ZERO, false));
-    assert!(agent_run_checked(Rights::Confirm, false, Duration::ZERO, true));
+    assert_eq!(
+        agent_run(Rights::Confirm, false, Duration::ZERO),
+        AgentRun::Dialog
+    );
+    assert!(!agent_run_checked(
+        Rights::Confirm,
+        false,
+        Duration::ZERO,
+        false
+    ));
+    assert!(agent_run_checked(
+        Rights::Confirm,
+        false,
+        Duration::ZERO,
+        true
+    ));
     // The approval was one use: the next command needs its own.
-    assert!(!agent_run_checked(Rights::Confirm, false, Duration::ZERO, false));
+    assert!(!agent_run_checked(
+        Rights::Confirm,
+        false,
+        Duration::ZERO,
+        false
+    ));
     // "Allow list": alone only for a command on the list, else the dialog.
-    assert_eq!(agent_run(Rights::AllowList, true, Duration::ZERO), AgentRun::Alone);
-    assert_eq!(agent_run(Rights::AllowList, false, Duration::ZERO), AgentRun::Dialog);
-    assert!(agent_run_checked(Rights::AllowList, true, Duration::ZERO, false));
-    assert!(!agent_run_checked(Rights::AllowList, false, Duration::ZERO, false));
-    assert!(agent_run_checked(Rights::AllowList, false, Duration::ZERO, true));
+    assert_eq!(
+        agent_run(Rights::AllowList, true, Duration::ZERO),
+        AgentRun::Alone
+    );
+    assert_eq!(
+        agent_run(Rights::AllowList, false, Duration::ZERO),
+        AgentRun::Dialog
+    );
+    assert!(agent_run_checked(
+        Rights::AllowList,
+        true,
+        Duration::ZERO,
+        false
+    ));
+    assert!(!agent_run_checked(
+        Rights::AllowList,
+        false,
+        Duration::ZERO,
+        false
+    ));
+    assert!(agent_run_checked(
+        Rights::AllowList,
+        false,
+        Duration::ZERO,
+        true
+    ));
     // "Autonomous": alone while its time lasts, nothing once it is over.
-    assert_eq!(agent_run(Rights::Autonomous, false, quarter), AgentRun::Alone);
+    assert_eq!(
+        agent_run(Rights::Autonomous, false, quarter),
+        AgentRun::Alone
+    );
     assert!(agent_run_checked(Rights::Autonomous, false, quarter, false));
-    assert_eq!(agent_run(Rights::Autonomous, false, Duration::ZERO), AgentRun::Refused);
-    assert!(!agent_run_checked(Rights::Autonomous, false, Duration::ZERO, true));
+    assert_eq!(
+        agent_run(Rights::Autonomous, false, Duration::ZERO),
+        AgentRun::Refused
+    );
+    assert!(!agent_run_checked(
+        Rights::Autonomous,
+        false,
+        Duration::ZERO,
+        true
+    ));
     // "Read only" and "Suggest" run no command.
     for level in [Rights::Read, Rights::Suggest] {
         assert_eq!(agent_run(level, true, quarter), AgentRun::Refused);
@@ -673,28 +791,57 @@ fn the_policy_closes_what_the_agent_may_run() {
     let quarter = Duration::from_secs(900);
     // `allow_automatic = false`
     rights("deny = [\"rules.auto\", \"ai.agent.allowlist\", \"ai.agent.autonomous\"]");
-    assert_eq!(agent_run(Rights::AllowList, true, quarter), AgentRun::Refused);
-    assert_eq!(agent_run(Rights::Autonomous, true, quarter), AgentRun::Refused);
+    assert_eq!(
+        agent_run(Rights::AllowList, true, quarter),
+        AgentRun::Refused
+    );
+    assert_eq!(
+        agent_run(Rights::Autonomous, true, quarter),
+        AgentRun::Refused
+    );
     assert!(!agent_run_checked(Rights::Autonomous, true, quarter, true));
     // The dialog still works at "Allow list" for a command that is not on the list.
     assert_eq!(agent_run(Rights::Confirm, false, quarter), AgentRun::Dialog);
     // `agent_forbid = ["confirm"]`: not even the approved command runs.
     rights("deny = [\"ai.agent.confirm\"]");
-    assert_eq!(agent_run(Rights::Confirm, false, quarter), AgentRun::Refused);
+    assert_eq!(
+        agent_run(Rights::Confirm, false, quarter),
+        AgentRun::Refused
+    );
     assert!(!agent_run_checked(Rights::Confirm, false, quarter, true));
+    // A ceiling that asks also holds the allow list and the autonomous level back.
+    rights("ceiling = [\"ai.agent.allowlist=ask\", \"ai.agent.autonomous=ask\"]");
+    assert_eq!(
+        agent_run(Rights::AllowList, true, quarter),
+        AgentRun::Dialog
+    );
+    assert_eq!(
+        agent_run(Rights::Autonomous, false, quarter),
+        AgentRun::Dialog
+    );
     // A lock keeps the user's choice of the level from counting: the default (the dialog) holds.
     rights("lock = [\"ai.agent.autonomous\"]");
-    assert_eq!(agent_run(Rights::Autonomous, false, quarter), AgentRun::Refused);
+    assert_eq!(
+        agent_run(Rights::Autonomous, false, quarter),
+        AgentRun::Refused
+    );
 }
 
 #[test]
 fn the_audit_log_names_what_the_agent_did_and_nothing_it_was_told() {
     use crate::ai::rights::Rights;
     policy::set_policy_for_test(Policy::unrestricted());
-    assert!(agent_run_checked(Rights::Confirm, false, Duration::ZERO, true));
+    assert!(agent_run_checked(
+        Rights::Confirm,
+        false,
+        Duration::ZERO,
+        true
+    ));
     let rows = audit();
     assert!(rows
         .iter()
         .all(|row| row.subject == agent_subject() && row.resource.is_none()));
-    assert!(rows.iter().any(|row| row.outcome == patina_rights::Outcome::Allow));
+    assert!(rows
+        .iter()
+        .any(|row| row.outcome == patina_rights::Outcome::Allow));
 }

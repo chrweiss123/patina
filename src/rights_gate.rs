@@ -53,10 +53,16 @@ mod tests {
         crate::policy::set_policy_for_test(Policy::unrestricted());
         let gate = RightsApp;
         // A dock point a plugin may use after one answer; `ask` until then.
-        assert_eq!(gate.check(&plugin(), &right("dock.sidebar"), None), Gate::Ask);
+        assert_eq!(
+            gate.check(&plugin(), &right("dock.sidebar"), None),
+            Gate::Ask
+        );
         let (asked, _, _) = rights_app::front().unwrap();
         rights_app::answer(asked.id, Answer::Allow(Scope::Session)).unwrap();
-        assert_eq!(gate.check(&plugin(), &right("dock.sidebar"), None), Gate::Allow);
+        assert_eq!(
+            gate.check(&plugin(), &right("dock.sidebar"), None),
+            Gate::Allow
+        );
         // Never granted to plugins.
         assert!(matches!(
             gate.check(&plugin(), &right("exec.run"), None),

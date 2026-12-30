@@ -615,7 +615,8 @@ impl App {
     /// The pane the context menu offers "SSH tunnels…" for: while tunnels are allowed and some
     /// are set up.
     pub(crate) fn tunnel_menu_entry(&self, id: PaneId) -> Option<PaneId> {
-        (crate::tunnels::allowed::any(policy::current()) && !self.settings.tunnels.list.is_empty()).then_some(id)
+        (crate::tunnels::allowed::any(policy::current()) && !self.settings.tunnels.list.is_empty())
+            .then_some(id)
     }
 
     /// "SSH tunnels…" of the context menu: the list of the tunnels over the pane's host when
@@ -702,12 +703,13 @@ impl App {
                 Some(&crate::tunnels::allowed::bind_resource(&tunnel.bind)),
             );
         if !engine_ok {
-            let refusal = crate::tunnels::allowed::check(policy::current(), tunnel.kind, &tunnel.bind)
-                .err()
-                .map_or_else(
-                    || tr("The system policy does not allow SSH tunnels.").to_owned(),
-                    |refusal| refusal.message(),
-                );
+            let refusal =
+                crate::tunnels::allowed::check(policy::current(), tunnel.kind, &tunnel.bind)
+                    .err()
+                    .map_or_else(
+                        || tr("The system policy does not allow SSH tunnels.").to_owned(),
+                        |refusal| refusal.message(),
+                    );
             return self.tunnel_not_started(key, tunnel, Reason::Refused(refusal));
         }
         let (program, args) = match argv::command(&tunnel, policy::current()) {

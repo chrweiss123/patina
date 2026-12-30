@@ -224,8 +224,7 @@ impl App {
             }
             Msg::Autonomous(on) => {
                 let state = &mut self.w.agent;
-                let allowed = !crate::rights_app::agent_forbidden()
-                    .contains(&Rights::Autonomous);
+                let allowed = !crate::rights_app::agent_forbidden().contains(&Rights::Autonomous);
                 if on && state.confirm_autonomous && allowed {
                     state.rights = Rights::Autonomous;
                     state.autonomous_until = Some(Instant::now() + rights::AUTONOMOUS_FOR);
@@ -649,9 +648,8 @@ impl App {
             ));
         }
         let found = proposals(&answer, run.targets.len());
-        let read_only = state
-            .rights_now(&crate::rights_app::agent_forbidden(), Instant::now())
-            == Rights::Read;
+        let read_only =
+            state.rights_now(&crate::rights_app::agent_forbidden(), Instant::now()) == Rights::Read;
         let Some(run) = state.run.as_mut() else {
             return Task::none();
         };

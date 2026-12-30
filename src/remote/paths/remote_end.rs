@@ -297,7 +297,10 @@ pub fn supervise(dir: PathBuf, socket: PathBuf, stop: Arc<AtomicBool>) -> Option
 type Rules = (RemoteRules, crate::remote::devices::policy::DeviceRules);
 
 fn rules_of(policy: &crate::policy::Policy) -> Rules {
-    (RemoteRules::of(policy), crate::remote::devices::policy::DeviceRules::of(policy))
+    (
+        RemoteRules::of(policy),
+        crate::remote::devices::policy::DeviceRules::of(policy),
+    )
 }
 
 /// The remote end of the session service: the kept shells, nobody to confirm.
@@ -396,7 +399,8 @@ mod tests {
         let mut keyed = open.clone();
         keyed.require_security_key = true;
         assert_ne!(rules_of(&open), rules_of(&keyed));
-        let forbidden = crate::policy::Policy::rules("never = [\"remote.relay.connect=relay.example\"]");
+        let forbidden =
+            crate::policy::Policy::rules("never = [\"remote.relay.connect=relay.example\"]");
         assert_ne!(rules_of(&open), rules_of(&forbidden));
         assert_ne!(
             rules_of(&open),

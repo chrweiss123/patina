@@ -512,10 +512,7 @@ pub fn effective_repos(file: &RepoFile, policy: &Policy) -> Vec<RepoView> {
         }));
     }
     for repo in &file.repos {
-        let hidden = policy
-            .repos
-            .iter()
-            .any(|own| own.url == repo.url.as_str());
+        let hidden = policy.repos.iter().any(|own| own.url == repo.url.as_str());
         if !hidden {
             out.push(view(RepoDef {
                 origin: RepoOrigin::User,

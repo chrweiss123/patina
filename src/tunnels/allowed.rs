@@ -108,7 +108,9 @@ mod tests {
             check(&rules, Kind::Local, "0.0.0.0"),
             Err(PolicyRefusal::Bind)
         );
-        assert!(any(&rules) && kind_allowed(&rules, Kind::Local) && !kind_allowed(&rules, Kind::Remote));
+        assert!(
+            any(&rules) && kind_allowed(&rules, Kind::Local) && !kind_allowed(&rules, Kind::Remote)
+        );
         assert!(bind_limited(&rules));
     }
 
