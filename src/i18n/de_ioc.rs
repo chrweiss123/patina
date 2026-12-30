@@ -17,7 +17,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Malicious", "Bösartig"),
     ("Suspicious", "Verdächtig"),
     ("Harmless", "Harmlos"),
-    ("Unknown", "Unbekannt"),
     ("1 value", "1 Wert"),
     ("{count} values", "{count} Werte"),
     // The card

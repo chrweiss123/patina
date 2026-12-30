@@ -89,7 +89,7 @@ pub(crate) enum Modal {
 
 impl Modal {
     /// The order in which a pressed key looks for an open one (the first open one gets it).
-    pub(crate) const KEY_ORDER: [Modal; 33] = [
+    pub(crate) const KEY_ORDER: [Modal; 35] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -129,7 +129,7 @@ impl Modal {
 
     /// The same for a key a text field captured: the fields of the picker and the pane choice
     /// come before click mode.
-    pub(crate) const FIELD_ORDER: [Modal; 33] = [
+    pub(crate) const FIELD_ORDER: [Modal; 35] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
