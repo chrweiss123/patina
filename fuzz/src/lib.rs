@@ -53,6 +53,8 @@ mod patina {
     pub mod cliphistory;
     pub mod clock;
     pub mod colors;
+    pub mod commands_facts;
+    pub mod commands_table;
     pub mod compare;
     pub mod config;
     pub mod connection;

@@ -11,7 +11,7 @@
 //! same code as the shortcut, menu or button of that feature (so the live warning,
 //! the confirmations and the host checks apply unchanged).
 
-use crate::commands_app::{Facts, ModulesApp};
+use crate::commands_facts::{Facts, ModulesApp};
 use crate::config::SchemeSetting;
 use crate::i18n::{self, fill, tr, tr_in};
 use crate::keymap::{Action, Keymap};
@@ -618,7 +618,7 @@ pub fn plain(raw: &str) -> String {
 
 impl Snapshot<'_> {
     /// The facts the `when` and `palette` expressions of the commands read (the keys are listed
-    /// in `commands_app::KEYS`). The palette hides what cannot do anything now rather than
+    /// in `commands_facts::KEYS`). The palette hides what cannot do anything now rather than
     /// showing it greyed out: a dead line in a list that is searched by typing only gets in the way.
     pub fn context(&self) -> Context {
         let mut facts = Facts::new();

@@ -425,7 +425,7 @@ pub fn chord(data: &[u8]) {
                 Ok(chord),
                 "{written:?} does not read back"
             );
-            let _ = chord.display_localized();
+            let _ = crate::keymap::chord_label(&chord);
             let _ = chord.to_string();
             let _ = chord.check_assignable();
         }

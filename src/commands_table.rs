@@ -979,7 +979,7 @@ mod tests {
             if row.owner == "core" {
                 let word = row.category();
                 assert!(
-                    !crate::commands_app::MODULES.contains(&word) && word != "plugin",
+                    !crate::commands_facts::MODULES.contains(&word) && word != "plugin",
                     "{}: core command with the prefix of a module",
                     row.id
                 );
@@ -1012,7 +1012,7 @@ mod tests {
                     continue;
                 }
                 assert!(
-                    crate::commands_app::KEYS.contains(&word) || word.starts_with("module."),
+                    crate::commands_facts::KEYS.contains(&word) || word.starts_with("module."),
                     "{what}: unknown context key {word}"
                 );
             }
@@ -1069,10 +1069,10 @@ mod tests {
     #[test]
     fn the_commands_page_lists_every_context_key_module_and_shortcut_id() {
         let page = include_str!("../docs/commands.md");
-        for key in crate::commands_app::KEYS {
+        for key in crate::commands_facts::KEYS {
             assert!(page.contains(&format!("`{key}`")), "{key}");
         }
-        for module in crate::commands_app::MODULES {
+        for module in crate::commands_facts::MODULES {
             assert!(page.contains(&format!("`{module}`")), "{module}");
         }
         for row in &ROWS[..ACTIONS] {

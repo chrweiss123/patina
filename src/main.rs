@@ -33,6 +33,7 @@ mod cockpit_app;
 mod colors;
 mod comfort_app;
 mod commands_app;
+mod commands_facts;
 mod commands_table;
 mod compare;
 mod compare_app;
@@ -1124,7 +1125,7 @@ struct App {
     /// The commands and the shortcuts that run them (see `commands_app.rs`).
     keymap: Keymap,
     /// Which modules are on (a placeholder that says "all" until the module registry lands).
-    modules: commands_app::ModulesApp,
+    modules: commands_facts::ModulesApp,
     /// Tasks of commands that ran through the `Executor` (plugins, scripts), for `update`.
     command_tasks: Vec<Task<Message>>,
     /// The user's settings (see `config.rs`); changes go through `Message::SettingsChanged`.
@@ -2028,7 +2029,7 @@ impl App {
             last_saved: None,
             session_error: None,
             keymap: Keymap::default(),
-            modules: commands_app::ModulesApp::all_on(),
+            modules: commands_facts::ModulesApp::all_on(),
             command_tasks: Vec::new(),
             config_file: WatchedFile::new(config_path),
             snippets_file: WatchedFile::new(snippets_path),
