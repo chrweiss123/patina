@@ -1075,7 +1075,7 @@ fn the_context_menu_opens_the_agent_for_its_pane_and_reach_chooses_panes() {
     let dir = TempDir::new();
     let mut app = app_with(&server, &dir.join("state"));
     let first = app.focused().id;
-    app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+    app.split_focused(crate::pages::Axis::Vertical);
     let second = app.focused().id;
     assert_ne!(first, second);
     let _ = app.update(Message::Menu(crate::menu::Message::AiAssist(first)));
@@ -1122,7 +1122,7 @@ fn opening_the_agent_again_works_in_the_focused_pane_not_an_old_context_menu_pan
     let dir = TempDir::new();
     let mut app = app_with(&server, &dir.join("state"));
     let first = app.focused().id;
-    app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+    app.split_focused(crate::pages::Axis::Vertical);
     let second = app.focused().id;
     let _ = app.update(Message::Menu(crate::menu::Message::AiAssist(first)));
     ui(&mut app, Msg::NewRun);
@@ -1169,11 +1169,11 @@ fn more_panes_than_the_agent_takes_get_a_note() {
     let mut app = app_with(&server, &dir.join("state"));
     ui(&mut app, Msg::Reach(Reach::All));
     for _ in 0..MAX_PANES - 1 {
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
     }
     // Eight panes: all of them take part.
     assert_eq!(reach_note(&app.w), None);
-    app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+    app.split_focused(crate::pages::Axis::Vertical);
     assert_eq!(
         reach_note(&app.w).as_deref(),
         Some("The window has 9 panes; the agent works in the first 8, the focused one first.")
@@ -1222,7 +1222,7 @@ fn the_panes_to_choose_can_be_ticked_with_the_keyboard() {
     let dir = TempDir::new();
     let mut app = app_with(&server, &dir.join("state"));
     let first = app.focused().id;
-    app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+    app.split_focused(crate::pages::Axis::Vertical);
     let second = app.focused().id;
     ui(&mut app, Msg::Open);
     assert!(app.w.sidebar.focused);

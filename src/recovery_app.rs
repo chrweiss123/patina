@@ -350,11 +350,7 @@ impl App {
         if self.state_file.as_deref() != Some(source) {
             return;
         }
-        let saved: usize = snapshot
-            .tabs
-            .iter()
-            .map(|tab| tab.layout.leaf_count())
-            .sum();
+        let saved: usize = snapshot.tabs.iter().map(|tab| tab.leaf_count()).sum();
         let placed: usize = self
             .w
             .tabs
@@ -400,7 +396,8 @@ mod tests {
     use super::*;
     use crate::config;
     use crate::keymap::Action;
-    use crate::session_state::{Layout, Snapshot, TabOptions, TabSnap};
+    use crate::session_state::testing::Layout;
+    use crate::session_state::{Snapshot, TabOptions, TabSnap};
     use crate::test_dir::TempDir;
 
     fn settings(restore: bool) -> config::Settings {
@@ -415,25 +412,27 @@ mod tests {
             0,
             vec![TabSnap {
                 title: None,
-                focus: 0,
-                layout: Layout::Pane {
-                    cwd: Some(cwd.to_owned()),
-                    name: Some("from the crash".to_owned()),
-                    launch: None,
-                    excluded: false,
-                    profile: None,
-                    agent: None,
-                    plugin_view: None,
-                },
+                page: crate::session_state::testing::page(
+                    Layout::Pane {
+                        cwd: Some(cwd.to_owned()),
+                        name: Some("from the crash".to_owned()),
+                        launch: None,
+                        excluded: false,
+                        profile: None,
+                        agent: None,
+                        plugin_view: None,
+                    },
+                    0,
+                ),
                 group: None,
                 options: TabOptions::default(),
             }],
         )
     }
 
-    fn pane_name(snapshot: &Snapshot) -> Option<&str> {
-        match &snapshot.tabs.first()?.layout {
-            Layout::Pane { name, .. } => name.as_deref(),
+    fn pane_name(snapshot: &Snapshot) -> Option<String> {
+        match crate::session_state::testing::tree(snapshot.tabs.first()?) {
+            Layout::Pane { name, .. } => name,
             Layout::Split { .. } => None,
         }
     }
@@ -504,7 +503,7 @@ mod tests {
         // The housekeeping leaves the offered state alone.
         let _ = app.update(Message::Housekeeping);
         let kept = session_state::load(&recovery).unwrap();
-        assert_eq!(pane_name(&kept), Some("from the crash"));
+        assert_eq!(pane_name(&kept), Some("from the crash".to_owned()));
         let tabs = app.w.tabs.len();
         let _ = app.update(Message::Recovery(Msg::Restore));
         assert!(app.recovery.offer.is_none() && app.recovery_banner().is_none());
@@ -587,7 +586,7 @@ mod tests {
         let layout = leaves
             .into_iter()
             .reduce(|a, b| Layout::Split {
-                axis: session_state::SplitAxis::Vertical,
+                axis: session_state::testing::SplitAxis::Vertical,
                 ratio: 0.5,
                 a: Box::new(a),
                 b: Box::new(b),
@@ -595,8 +594,7 @@ mod tests {
             .unwrap();
         TabSnap {
             title: None,
-            focus: 0,
-            layout,
+            page: crate::session_state::testing::page(layout, 0),
             group: None,
             options: TabOptions::default(),
         }

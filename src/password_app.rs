@@ -1010,7 +1010,7 @@ mod tests {
         let dir = crate::test_dir::TempDir::sub("password-stores");
         let (mut app, store) = app_with_entry(&dir);
         // Two panes in a broadcast, the first one focused; the evidence log of the first runs.
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         let ids = crate::broadcast_app::tab_pane_ids(app.tab());
         let (first, second) = (ids[0], ids[1]);
         let handle = app.w.locate(first).unwrap().1;

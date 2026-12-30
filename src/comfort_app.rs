@@ -7,8 +7,8 @@
 use std::io::Write;
 use std::path::PathBuf;
 
+use crate::pages::Axis;
 use crate::session::Shell;
-use iced::widget::pane_grid::{self, Axis};
 use iced::Task;
 
 use crate::bookmarks::{self, Toggled};
@@ -182,7 +182,7 @@ impl App {
 
     /// Remembers pane `handle` of tab `index` right before the user closes it (its folder is
     /// read while its shell still runs).
-    pub(crate) fn remember_pane(&mut self, index: usize, handle: pane_grid::Pane) {
+    pub(crate) fn remember_pane(&mut self, index: usize, handle: PaneId) {
         let Some(pane) = self.w.tabs.get(index).and_then(|tab| tab.panes.get(handle)) else {
             return;
         };
@@ -217,11 +217,7 @@ impl App {
 
     /// Closes a pane whose process ended by itself: it is not offered to be reopened. A
     /// scrollback viewer's temporary file goes with it (see `TempFile::viewer_ended`).
-    pub(crate) fn close_ended_pane(
-        &mut self,
-        index: usize,
-        handle: pane_grid::Pane,
-    ) -> Task<Message> {
+    pub(crate) fn close_ended_pane(&mut self, index: usize, handle: PaneId) -> Task<Message> {
         if let Some(file) = self
             .w
             .tabs
@@ -614,7 +610,6 @@ impl App {
 mod tests {
     use iced::keyboard::key::Named;
     use iced::keyboard::{Key, Modifiers};
-    use iced::widget::pane_grid;
 
     use crate::keymap::Action;
     use crate::palette_entries::{Command, Kind};
@@ -741,7 +736,7 @@ mod tests {
     fn a_closed_tab_comes_back_with_its_name_colour_and_panes() {
         let mut app = app();
         app.new_tab();
-        app.split_focused(pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         app.tab_mut().name = Some("logs".into());
         app.tab_mut().color = Some(TabColor::Copper);
         let tabs = app.w.tabs.len();
@@ -780,9 +775,9 @@ mod tests {
         };
         let size = crate::grid_size_of(&app.focused().session);
         let pane = app.spawn_disconnected(size, launch, None).unwrap();
-        app.split_in(pane_grid::Axis::Vertical, pane);
+        app.split_in(crate::pages::Axis::Vertical, pane);
         assert_eq!(tab_panes(&app), 2);
-        let _ = app.close_pane(app.tab().focus);
+        let _ = app.close_pane(app.tab().focus());
         assert_eq!(tab_panes(&app), 1);
         let _ = app.run_action(Action::ReopenClosed);
         assert_eq!(tab_panes(&app), 2);
@@ -799,14 +794,14 @@ mod tests {
     #[test]
     fn only_what_the_user_closed_is_remembered() {
         let mut app = app();
-        app.split_focused(pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         let ended = app.focused().id;
         // A shell that ended by itself (`exit`) closes, but is not offered again.
         let _ = app.update(Message::Term(ended, crate::TermEvent::Exit(Some(0))));
         assert_eq!(tab_panes(&app), 1);
         assert!(app.closed.is_empty());
         // One the user closes is; it comes back beside the focused pane.
-        app.split_focused(pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         app.focused_mut().name = Some("build".into());
         let _ = app.run_action(Action::ClosePane);
         assert_eq!(app.closed.infos()[0].title, "build");
@@ -819,7 +814,7 @@ mod tests {
     fn the_last_ten_are_listed_newest_first_and_one_can_be_picked() {
         let mut app = app();
         for n in 0..11 {
-            app.split_focused(pane_grid::Axis::Vertical);
+            app.split_focused(crate::pages::Axis::Vertical);
             app.focused_mut().name = Some(format!("p{n}"));
             let _ = app.run_action(Action::ClosePane);
         }
@@ -1020,7 +1015,7 @@ mod tests {
             .unwrap();
         let mut app = crate::test_env::app();
         app.settings.terminal.highlight_user_host = true;
-        let handle = app.tab().focus;
+        let handle = app.tab().focus();
         let session_ready = |app: &App| app.focused().session.foreground_command().is_some();
         let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while std::time::Instant::now() < end && !session_ready(&app) {
@@ -1102,7 +1097,7 @@ mod tests {
             .unwrap()
             .starts_with("visible text"));
         // Closing the viewer deletes the file; the viewer is nothing to reopen.
-        let handle = app.tab().focus;
+        let handle = app.tab().focus();
         let _ = app.close_pane(handle);
         assert_eq!(app.tab().panes.len(), 1);
         assert!(!file.exists());

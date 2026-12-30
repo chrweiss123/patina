@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The windows of the app: how they open, which window a message is for, and what each one shows.
 
-use iced::widget::pane_grid;
 use std::time::Duration;
 
 use iced::{Element, Point, Size, Task, Theme};
@@ -392,8 +391,8 @@ impl App {
     pub(crate) fn fresh_tab(&mut self, cwd: Option<std::path::PathBuf>) -> Option<Tab> {
         let size = grid_size_of(&self.focused().session);
         let pane = self.spawn_profile(size, cwd, None, true, false)?;
-        let (panes, focus) = pane_grid::State::new(pane);
-        Some(self.new_tab_of(panes, focus))
+        let panes = crate::pages::Panes::new(pane.id, pane);
+        Some(self.new_tab_of(panes))
     }
 
     pub(crate) fn too_many_windows(&mut self) -> Task<Message> {
@@ -1031,12 +1030,12 @@ impl Win {
     }
 
     /// Tab index and pane in any tab (including hidden ones).
-    pub(crate) fn locate(&self, id: PaneId) -> Option<(usize, pane_grid::Pane)> {
+    pub(crate) fn locate(&self, id: PaneId) -> Option<(usize, PaneId)> {
         self.tabs.iter().enumerate().find_map(|(index, tab)| {
             tab.panes
                 .iter()
                 .find(|(_, pane)| pane.id == id)
-                .map(|(handle, _)| (index, *handle))
+                .map(|(handle, _)| (index, handle))
         })
     }
 
@@ -1046,7 +1045,7 @@ impl Win {
 
     pub(crate) fn focused(&self) -> &Pane {
         let tab = self.tab();
-        tab.panes.get(tab.focus).expect("focused pane exists")
+        tab.panes.get(tab.focus()).expect("focused pane exists")
     }
 
     /// The number of pinned tabs (they come first).
@@ -1532,7 +1531,7 @@ mod tests {
         let mut app = app();
         app.w.window = Some(iced::window::Id::unique());
         let first = app.w.key;
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         let _ = app.run_action(crate::keymap::Action::NewTab);
         let _ = app.run_action(crate::keymap::Action::SplitBelow);
         let moved = app.tab().id;
@@ -1689,7 +1688,7 @@ mod tests {
         let id = iced::window::Id::unique();
         app.w.window = Some(id);
         app.w.tabs[0].name = None;
-        let focus = app.w.tabs[0].focus;
+        let focus = app.w.tabs[0].focus();
         app.w.tabs[0].panes.get_mut(focus).unwrap().name = Some("build".into());
         assert_eq!(app.title_of(id), "build");
         let _ = app.view_of(id);

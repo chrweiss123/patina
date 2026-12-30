@@ -366,29 +366,14 @@ impl Window {
         new: Leaf,
         after: bool,
     ) -> Result<(), LayoutError> {
-        check_leaf(&new)?;
         if self.panes().any(|l| l.id == new.id) {
             return Err(LayoutError::DuplicatePane(new.id));
         }
         let (pi, path) = self.locate(pane)?;
         self.room(path.len(), 2)?;
         let id = new.id;
-        let edge = match (axis, after) {
-            (Axis::Vertical, true) => Edge::Right,
-            (Axis::Vertical, false) => Edge::Left,
-            (Axis::Horizontal, true) => Edge::Bottom,
-            (Axis::Horizontal, false) => Edge::Top,
-        };
-        let page = &mut self.pages[pi];
-        insert_at(&mut page.root, &path, Node::Leaf(new), edge, 0.5)?;
-        normalize(&mut page.root);
-        page.focus = id;
-        page.zoom = None;
+        self.pages[pi].split(pane, axis, new, after)?;
         self.bump(id);
-        let page = &mut self.pages[pi];
-        if let Some(p) = page.root.path_to(id) {
-            reveal(&mut page.root, &p);
-        }
         Ok(())
     }
 
@@ -412,29 +397,7 @@ impl Window {
                 _ => None,
             });
         }
-        // The pane that gets the focus: the first one of the neighbour.
-        let sibling = {
-            let parent = self.pages[pi]
-                .root
-                .at(&path[..path.len() - 1])
-                .ok_or(LayoutError::BadPath)?;
-            let idx = path[path.len() - 1];
-            let n = if idx > 0 { idx - 1 } else { 1 };
-            parent.child(n).and_then(Node::first_visible)
-        };
-        let page = &mut self.pages[pi];
-        let removed = remove_at(&mut page.root, &path)?;
-        normalize(&mut page.root);
-        if page.focus == pane {
-            page.focus = sibling.unwrap_or_else(|| page.root.first_visible().unwrap_or(pane));
-        }
-        if page.zoom == Some(pane) || page.root.leaves().len() < 2 {
-            page.zoom = None;
-        }
-        Ok(match removed {
-            Node::Leaf(l) => Some(l),
-            _ => None,
-        })
+        Ok(Some(self.pages[pi].close(pane)?.0))
     }
 
     /// Moves `pane` to an edge of `target` (the target is split) or, with `Edge::Into`, into the
@@ -455,21 +418,7 @@ impl Window {
             return Err(LayoutError::DifferentPages);
         }
         self.room(tpath.len().max(ppath.len()), 0)?;
-        let page = &mut self.pages[pi];
-        let moved = remove_at(&mut page.root, &ppath)?;
-        normalize(&mut page.root);
-        let tpath = page
-            .root
-            .path_to(target)
-            .ok_or(LayoutError::NoSuchPane(target))?;
-        insert_at(&mut page.root, &tpath, moved, edge, 0.5)?;
-        normalize(&mut page.root);
-        page.focus = pane;
-        page.zoom = None;
-        if let Some(p) = page.root.path_to(pane) {
-            reveal(&mut page.root, &p);
-        }
-        Ok(())
+        self.pages[pi].move_pane(pane, target, edge)
     }
 
     /// Exchanges the places of two panes of one page. The panes keep everything, so the focus
@@ -478,30 +427,12 @@ impl Window {
         if a == b {
             return Err(LayoutError::SamePane);
         }
-        let (pa, path_a) = self.locate(a)?;
-        let (pb, path_b) = self.locate(b)?;
+        let (pa, _) = self.locate(a)?;
+        let (pb, _) = self.locate(b)?;
         if pa != pb {
             return Err(LayoutError::DifferentPages);
         }
-        let page = &mut self.pages[pa];
-        let (Some(Node::Leaf(la)), Some(Node::Leaf(lb))) =
-            (page.root.at(&path_a), page.root.at(&path_b))
-        else {
-            return Err(LayoutError::BadPath);
-        };
-        let (la, lb) = (la.clone(), lb.clone());
-        if let Some(Node::Leaf(x)) = page.root.at_mut(&path_a) {
-            *x = lb;
-        }
-        if let Some(Node::Leaf(x)) = page.root.at_mut(&path_b) {
-            *x = la;
-        }
-        page.zoom = None;
-        let focus = page.focus;
-        if let Some(p) = page.root.path_to(focus) {
-            reveal(&mut page.root, &p);
-        }
-        Ok(())
+        self.pages[pa].swap(a, b)
     }
 
     /// Moves a divider: the part `index` of the split at `path` (child indexes from the root of
@@ -525,14 +456,8 @@ impl Window {
     /// Focuses a pane: its page does not change (use `activate_pane` for that), a stack shows it
     /// and a zoom on another pane ends.
     pub fn set_focus(&mut self, pane: PaneId) -> Result<(), LayoutError> {
-        let (pi, path) = self.locate(pane)?;
-        let page = &mut self.pages[pi];
-        page.focus = pane;
-        if page.zoom.is_some_and(|z| z != pane) {
-            page.zoom = None;
-        }
-        reveal(&mut page.root, &path);
-        Ok(())
+        let (pi, _) = self.locate(pane)?;
+        self.pages[pi].set_focus(pane)
     }
 
     /// Focuses a pane and makes its page the active one.
@@ -547,19 +472,8 @@ impl Window {
     /// Shows `pane` alone and page-sized, or ends the zoom if it is on. A lone pane cannot be
     /// zoomed. Returns whether a pane is zoomed afterwards.
     pub fn toggle_zoom(&mut self, pane: PaneId) -> Result<bool, LayoutError> {
-        let (pi, path) = self.locate(pane)?;
-        let page = &mut self.pages[pi];
-        if page.zoom.is_some() {
-            page.zoom = None;
-            return Ok(false);
-        }
-        if page.root.leaves().len() < 2 {
-            return Ok(false);
-        }
-        page.zoom = Some(pane);
-        page.focus = pane;
-        reveal(&mut page.root, &path);
-        Ok(true)
+        let (pi, _) = self.locate(pane)?;
+        self.pages[pi].toggle_zoom(pane)
     }
 
     /// The neighbour of `from` in `dir`, by the rectangles of `geometry` (see `focus_dir` of
@@ -791,5 +705,181 @@ impl Page {
     /// Gives every part of every split the same share and ends nothing else.
     pub fn equalize(&mut self) {
         equalize_node(&mut self.root);
+    }
+}
+
+impl Page {
+    fn locate(&self, pane: PaneId) -> Result<Vec<usize>, LayoutError> {
+        self.root.path_to(pane).ok_or(LayoutError::NoSuchPane(pane))
+    }
+
+    /// Like `Window::split`, within this page (the limits are those of one page).
+    pub fn split(
+        &mut self,
+        pane: PaneId,
+        axis: Axis,
+        new: Leaf,
+        after: bool,
+    ) -> Result<(), LayoutError> {
+        check_leaf(&new)?;
+        if self.contains(new.id) {
+            return Err(LayoutError::DuplicatePane(new.id));
+        }
+        let path = self.locate(pane)?;
+        if path.len() + 2 > MAX_DEPTH {
+            return Err(LayoutError::TooDeep);
+        }
+        if self.root.count() + 2 > MAX_NODES {
+            return Err(LayoutError::TooMany("nodes"));
+        }
+        let id = new.id;
+        let edge = match (axis, after) {
+            (Axis::Vertical, true) => Edge::Right,
+            (Axis::Vertical, false) => Edge::Left,
+            (Axis::Horizontal, true) => Edge::Bottom,
+            (Axis::Horizontal, false) => Edge::Top,
+        };
+        insert_at(&mut self.root, &path, Node::Leaf(new), edge, 0.5)?;
+        normalize(&mut self.root);
+        self.focus = id;
+        self.zoom = None;
+        if let Some(p) = self.root.path_to(id) {
+            reveal(&mut self.root, &p);
+        }
+        Ok(())
+    }
+
+    /// The pane that takes over the room of `pane` when it closes: the first shown pane of its
+    /// neighbour (the part before it, else the one after it). `None` for a lone pane.
+    pub fn neighbour_of(&self, pane: PaneId) -> Option<PaneId> {
+        let path = self.root.path_to(pane)?;
+        let (idx, parent_path) = path.split_last()?;
+        let parent = self.root.at(parent_path)?;
+        let n = if *idx > 0 { idx - 1 } else { 1 };
+        parent.child(n).and_then(Node::first_visible)
+    }
+
+    /// Like `Window::close`, within this page: returns the closed leaf and the neighbour that
+    /// took over its room. The last pane of the page is refused (`LastPane`: the caller closes
+    /// the page).
+    pub fn close(&mut self, pane: PaneId) -> Result<(Leaf, PaneId), LayoutError> {
+        let path = self.locate(pane)?;
+        if path.is_empty() {
+            return Err(LayoutError::LastPane);
+        }
+        let sibling = self.neighbour_of(pane);
+        let removed = remove_at(&mut self.root, &path)?;
+        normalize(&mut self.root);
+        let sibling = sibling.or_else(|| self.root.first_visible());
+        if self.focus == pane {
+            self.focus = sibling.unwrap_or(pane);
+        }
+        if self.zoom == Some(pane) || self.root.leaves().len() < 2 {
+            self.zoom = None;
+        }
+        match (removed, sibling) {
+            (Node::Leaf(l), Some(s)) => Ok((l, s)),
+            _ => Err(LayoutError::BadPath),
+        }
+    }
+
+    /// Like `Window::move_pane`, within this page.
+    pub fn move_pane(
+        &mut self,
+        pane: PaneId,
+        target: PaneId,
+        edge: Edge,
+    ) -> Result<(), LayoutError> {
+        if pane == target {
+            return Err(LayoutError::SamePane);
+        }
+        let ppath = self.locate(pane)?;
+        let tpath = self.locate(target)?;
+        if tpath.len().max(ppath.len()) + 2 > MAX_DEPTH {
+            return Err(LayoutError::TooDeep);
+        }
+        let saved = self.root.clone();
+        let result = (|| {
+            let moved = remove_at(&mut self.root, &ppath)?;
+            normalize(&mut self.root);
+            let tpath = self.locate(target)?;
+            insert_at(&mut self.root, &tpath, moved, edge, 0.5)?;
+            normalize(&mut self.root);
+            Ok(())
+        })();
+        if result.is_err() {
+            self.root = saved;
+            return result;
+        }
+        self.focus = pane;
+        self.zoom = None;
+        if let Some(p) = self.root.path_to(pane) {
+            reveal(&mut self.root, &p);
+        }
+        Ok(())
+    }
+
+    /// Like `Window::swap`, within this page.
+    pub fn swap(&mut self, a: PaneId, b: PaneId) -> Result<(), LayoutError> {
+        if a == b {
+            return Err(LayoutError::SamePane);
+        }
+        let path_a = self.locate(a)?;
+        let path_b = self.locate(b)?;
+        let (Some(Node::Leaf(la)), Some(Node::Leaf(lb))) =
+            (self.root.at(&path_a), self.root.at(&path_b))
+        else {
+            return Err(LayoutError::BadPath);
+        };
+        let (la, lb) = (la.clone(), lb.clone());
+        if let Some(Node::Leaf(x)) = self.root.at_mut(&path_a) {
+            *x = lb;
+        }
+        if let Some(Node::Leaf(x)) = self.root.at_mut(&path_b) {
+            *x = la;
+        }
+        self.zoom = None;
+        let focus = self.focus;
+        if let Some(p) = self.root.path_to(focus) {
+            reveal(&mut self.root, &p);
+        }
+        Ok(())
+    }
+
+    /// Like `Window::set_focus`, within this page.
+    pub fn set_focus(&mut self, pane: PaneId) -> Result<(), LayoutError> {
+        let path = self.locate(pane)?;
+        self.focus = pane;
+        if self.zoom.is_some_and(|z| z != pane) {
+            self.zoom = None;
+        }
+        reveal(&mut self.root, &path);
+        Ok(())
+    }
+
+    /// Like `Window::toggle_zoom`, within this page.
+    pub fn toggle_zoom(&mut self, pane: PaneId) -> Result<bool, LayoutError> {
+        let path = self.locate(pane)?;
+        if self.zoom.is_some() {
+            self.zoom = None;
+            return Ok(false);
+        }
+        if self.root.leaves().len() < 2 {
+            return Ok(false);
+        }
+        self.zoom = Some(pane);
+        self.focus = pane;
+        reveal(&mut self.root, &path);
+        Ok(true)
+    }
+
+    /// Gives the parts of the split at `path` the same share (not the splits inside them).
+    pub fn equalize_at(&mut self, path: &[usize]) -> Result<(), LayoutError> {
+        let Some(Node::Split { parts, .. }) = self.root.at_mut(path) else {
+            return Err(LayoutError::BadPath);
+        };
+        let w = 1.0 / parts.len() as f32;
+        parts.iter_mut().for_each(|p| p.weight = w);
+        Ok(())
     }
 }

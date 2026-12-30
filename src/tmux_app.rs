@@ -15,8 +15,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::pages::Axis;
 use iced::futures::channel::mpsc::UnboundedReceiver;
-use iced::widget::pane_grid::{self, Axis};
 use iced::Task;
 
 use crate::connection::{self, Launch};
@@ -644,11 +644,8 @@ impl App {
             }
             return None;
         };
-        let panes = pane_grid::State::with_configuration(config);
-        let focus = crate::session_state::leaf_handles(panes.layout())
-            .first()
-            .copied()?;
-        let mut tab = self.new_tab_of(panes, focus);
+        let panes = crate::pages::Panes::from_configuration(config, &|pane: &Pane| pane.id)?;
+        let mut tab = self.new_tab_of(panes);
         tab.tmux = Some(TabRef {
             link,
             window: info.id,
@@ -802,7 +799,7 @@ impl App {
         }
         let focused = self.w.tabs[index]
             .panes
-            .get(self.w.tabs[index].focus)
+            .get(self.w.tabs[index].focus())
             .map(|pane| pane.id);
         // A pane that could not be made (the pane limit) leaves the tab as it is.
         let complete = wanted
@@ -816,7 +813,13 @@ impl App {
                 self.rules.runtime.pane_closed(id);
             }
             let id_of = |pane: &Pane| pane.tmux.map_or(u32::MAX, |r| r.pane);
-            match tmux_layout::apply(&mut self.w.tabs[index].panes, &tree, id_of, &mut fresh) {
+            match tmux_layout::apply(
+                &mut self.w.tabs[index].panes,
+                &tree,
+                id_of,
+                |pane: &Pane| pane.id,
+                &mut fresh,
+            ) {
                 Ok(gone) => dropped = gone,
                 Err(ApplyError::Missing(pane)) => {
                     log::debug!("tmux layout: pane %{pane} is missing");
@@ -824,12 +827,13 @@ impl App {
                 Err(ApplyError::NoKeeper) => {
                     // Not one pane stays: a new grid of the fresh panes.
                     let config = tmux_layout::configuration(&tree, &mut |pane| fresh.remove(&pane));
-                    if let Some(config) = config {
-                        let old = std::mem::replace(
-                            &mut self.w.tabs[index].panes,
-                            pane_grid::State::with_configuration(config),
-                        );
-                        dropped.extend(old.panes.into_values());
+                    let new = config.and_then(|config| {
+                        crate::pages::Panes::from_configuration(config, &|pane: &Pane| pane.id)
+                    });
+                    if let Some(mut new) = new {
+                        new.set_tab(self.w.tabs[index].id);
+                        let old = std::mem::replace(&mut self.w.tabs[index].panes, new);
+                        dropped.extend(old.into_values());
                     }
                 }
             }
@@ -873,9 +877,9 @@ impl App {
         let handle = focused
             .and_then(|id| tab.panes.iter().find(|(_, pane)| pane.id == id))
             .or_else(|| tab.panes.iter().next())
-            .map(|(handle, _)| *handle);
+            .map(|(handle, _)| handle);
         if let Some(handle) = handle {
-            tab.focus = handle;
+            tab.panes.set_focus(handle);
         }
         let tasks: Vec<_> = made
             .into_iter()
@@ -886,8 +890,8 @@ impl App {
 
     /// A pane that is no tmux pane but ended up in a tmux tab gets a tab of its own.
     fn tmux_rehome(&mut self, pane: Pane) {
-        let (panes, focus) = pane_grid::State::new(pane);
-        let tab = self.new_tab_of(panes, focus);
+        let panes = crate::pages::Panes::new(pane.id, pane);
+        let tab = self.new_tab_of(panes);
         self.w.tabs.push(tab);
     }
 
@@ -1124,11 +1128,7 @@ impl App {
 
     /// Closing a pane of a running tmux connection detaches it instead (the session keeps
     /// running on the host): true then. Ended tmux panes close as usual.
-    pub(crate) fn tmux_intercept_close_pane(
-        &mut self,
-        index: usize,
-        handle: pane_grid::Pane,
-    ) -> bool {
+    pub(crate) fn tmux_intercept_close_pane(&mut self, index: usize, handle: PaneId) -> bool {
         let Some(r) = self
             .w
             .tabs
@@ -1724,7 +1724,7 @@ touch "$D/stop"
         };
         let before = ids(&app);
         // Closing a pane detaches: nothing closes, the panes end with Reconnect.
-        let _ = app.close_pane(app.tab().focus);
+        let _ = app.close_pane(app.tab().focus());
         wait(|| commands(&dir).contains("detach-client"), "the detach");
         pump_until(&mut app, "the detached panes", |app| {
             !app.focused().status.is_running()

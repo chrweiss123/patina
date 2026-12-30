@@ -103,7 +103,7 @@ impl Tab {
         let maximised = self.panes.maximized();
         self.panes
             .iter_mut()
-            .map(move |(handle, pane)| (maximised == Some(*handle), pane))
+            .map(move |(handle, pane)| (maximised == Some(handle), pane))
     }
 }
 
@@ -1204,8 +1204,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pages::Axis;
     use crate::windows::WinKey;
-    use iced::widget::pane_grid::Axis;
 
     use crate::test_env::app;
 
