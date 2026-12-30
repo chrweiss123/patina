@@ -479,6 +479,28 @@ fn bypasses_of_the_old_denylist_are_refused() {
             check(command)
         );
     }
+    // A pager would wait for a key; a delay without a count never ends.
+    for (command, program) in [
+        ("journalctl -n 50", "journalctl"),
+        ("systemctl status sshd", "systemctl"),
+        ("loginctl list-sessions", "loginctl"),
+        ("sudo journalctl -u sshd", "journalctl"),
+    ] {
+        assert_eq!(
+            check_command(command, true, &no_rules()),
+            Err(Refusal::Pager(program.into())),
+            "{command}"
+        );
+    }
+    assert_eq!(
+        check("vmstat 1"),
+        Err(Refusal::Argument("vmstat".into(), String::new()))
+    );
+    assert_eq!(check("vmstat 1 5"), Ok(()));
+    assert_eq!(
+        check("cat /proc/kcore"),
+        Err(Refusal::Path("/proc/kcore".into()))
+    );
     // Characters beyond the allowed ones.
     for command in ["^who^rm", "ls %1^", "date +%F^"] {
         assert_eq!(check(command), Err(Refusal::ShellChar('^')), "{command}");

@@ -551,8 +551,20 @@ pub(super) fn check(first: &str, args: &[&str]) -> Result<(), Refusal> {
             let spec = simple(name).ok_or_else(|| Refusal::Unknown(name.to_owned()))?;
             with_spec(name, &spec, args)
         }
+    }?;
+    // `vmstat DELAY` without a count never ends.
+    if name == "vmstat" && args.iter().filter(|word| !word.starts_with('-')).count() == 1 {
+        return Err(Refusal::Argument(name.to_owned(), String::new()));
     }
+    // A pager would wait for a key until the command's time is up.
+    if PAGED.contains(&name) && !args.contains(&"--no-pager") {
+        return Err(Refusal::Pager(name.to_owned()));
+    }
+    Ok(())
 }
+
+/// The programs that start a pager unless told not to: `--no-pager` is required.
+const PAGED: &[&str] = &["systemctl", "journalctl", "loginctl"];
 
 /// The program's name: a bare name, or one from the system folders. `None` for any other
 /// path (`./ps`, `/tmp/x/cat`, `~/bin/ls`).
@@ -581,8 +593,8 @@ fn listed_ok(word: &str) -> bool {
     value_ok(word) && (!word.starts_with('~') || word == "~" || word.starts_with("~/"))
 }
 
-/// `/proc` and `/sys` entries whose reading changes something or that lead elsewhere.
-const PROC_LINKS: &[&str] = &["root", "cwd", "fd", "map_files", "exe"];
+/// `/proc` and `/sys` entries that lead elsewhere (or, `kcore`, never end).
+const PROC_LINKS: &[&str] = &["root", "cwd", "fd", "map_files", "exe", "kcore"];
 
 /// Whether the contents of `word` may be read: from `/` or `~/`, no `..`, not under
 /// `/dev`; under `/proc` and `/sys` no file pattern, no link into another root or file

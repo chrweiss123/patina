@@ -132,6 +132,8 @@ pub enum Refusal {
     /// A path whose contents may not be read (device files, `..`, `/proc` links, log
     /// buffers that reading empties).
     Path(String),
+    /// A program that starts a pager without `--no-pager`.
+    Pager(String),
     /// The live host guard calls it dangerous (the rule).
     Dangerous(String),
 }
@@ -168,6 +170,10 @@ impl Refusal {
             Refusal::Argument(program, word) => fill(
                 tr("{program}: the argument {word} is not allowed in a triage set"),
                 &[("program", program), ("word", word)],
+            ),
+            Refusal::Pager(program) => fill(
+                tr("{program} needs --no-pager (a pager would wait for a key)"),
+                &[("program", program)],
             ),
             Refusal::Path(path) => fill(
                 tr("the contents of {path} may not be read (device files, .., /proc links and log buffers are refused)"),

@@ -39,6 +39,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{program} gehört nicht zu den nur lesenden Programmen, die ein Triage-Set ausführen darf",
     ),
     (
+        "{program} needs --no-pager (a pager would wait for a key)",
+        "{program} braucht --no-pager (ein Pager würde auf eine Taste warten)",
+    ),
+    (
         "{program}: an argument is missing or the arguments are not allowed",
         "{program}: Ein Argument fehlt oder die Argumente sind nicht erlaubt",
     ),
