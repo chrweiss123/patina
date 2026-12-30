@@ -293,7 +293,12 @@ fn block<'a>(s: &'a State, b: &'a Block, t: &Tokens, depth: usize) -> Element<'a
                     (Some(true), _) => "☑".to_owned(),
                     (Some(false), _) => "☐".to_owned(),
                     (None, Some(first)) => format!("{}.", first + n as u64),
-                    (None, None) => if depth % 2 == 0 { "•" } else { "◦" }.to_owned(),
+                    (None, None) => if depth.is_multiple_of(2) {
+                        "•"
+                    } else {
+                        "◦"
+                    }
+                    .to_owned(),
                 };
                 rows.push(
                     row![

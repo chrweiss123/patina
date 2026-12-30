@@ -371,7 +371,7 @@ impl App {
         if pane.is_content_only() || pane.tmux.is_some() {
             return None;
         }
-        let path = path_in(&pane.session.selection_text()?)?;
+        let path = path_in(&pane.session.copy_text(false)?)?;
         match &pane.launch {
             Some(launch) if launch.connect.is_ssh() => Some((path, Some(launch.clone()))),
             Some(_) => None,

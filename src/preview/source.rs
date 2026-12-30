@@ -204,17 +204,9 @@ mod tests {
         assert_eq!(size_of(&Fs::Local, path, true).unwrap(), Some(6));
         // a folder, a missing file, a FIFO, a device, procfs
         let fifo = dir.join("fifo");
-        assert_eq!(
-            unsafe {
-                libc::mkfifo(
-                    std::ffi::CString::new(fifo.to_str().unwrap())
-                        .unwrap()
-                        .as_ptr(),
-                    0o600,
-                )
-            },
-            0
-        );
+        let name = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        // SAFETY: `name` is a valid NUL-terminated path that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
         for bad in [
             dir.path().to_str().unwrap(),
             fifo.to_str().unwrap(),

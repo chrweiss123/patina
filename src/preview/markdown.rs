@@ -218,9 +218,7 @@ fn is_rule(l: &str) -> bool {
         return false;
     }
     let t: String = l.chars().filter(|c| *c != ' ' && *c != '\t').collect();
-    t.len() >= 3
-        && matches!(t.chars().next(), Some('-' | '*' | '_'))
-        && t.chars().all(|c| Some(c) == t.chars().next())
+    t.len() >= 3 && t.starts_with(['-', '*', '_']) && t.chars().all(|c| t.starts_with(c))
 }
 
 /// `(indent, ordered number, delimiter, marker width incl. following spaces, rest)` of a list

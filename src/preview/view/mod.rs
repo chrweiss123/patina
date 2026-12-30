@@ -823,7 +823,7 @@ impl State {
 
     fn path_field<'a>(&'a self, t: &Tokens) -> Element<'a, Msg> {
         match &self.edit {
-            Some(p) => crate::present_view::text_input(&tr("Path of a file"), p)
+            Some(p) => crate::present_view::text_input(tr("Path of a file"), p)
                 .id(self.path_id())
                 .on_input(Msg::PathInput)
                 .on_submit(Msg::PathSubmit)
@@ -1092,7 +1092,7 @@ impl State {
         } else {
             format!("{} / {}", s.at + 1, s.hits.len())
         };
-        let input = crate::present_view::text_input(&tr("Search"), &s.query)
+        let input = crate::present_view::text_input(tr("Search"), &s.query)
             .id(self.input_id())
             .on_input(Msg::SearchInput)
             .on_submit(Msg::Step(true))
@@ -1283,7 +1283,7 @@ impl State {
             let body: Element<'a, Msg> = if d.kind == Kind::Log {
                 log_line(t, &shown)
             } else {
-                mono(shown, color(t.color.text), d.kind == Kind::Binary && false)
+                mono(shown, color(t.color.text), false)
             };
             return row![no, body].into();
         }

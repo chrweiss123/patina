@@ -246,7 +246,7 @@ fn reading_a_file_gives_a_document_and_the_follow_check_is_cheap() {
         panic!()
     };
     assert!(doc.truncated && doc.bytes == 100_000);
-    assert!(MAX_BYTES > 100_000);
+    const { assert!(MAX_BYTES > 100_000) };
 }
 
 #[test]
@@ -290,10 +290,9 @@ fn the_path_field_opens_another_file_and_an_empty_pane_starts_in_it() {
     msg(&mut s, Msg::PathInput("/x".into()));
     msg(&mut s, Msg::PathCancel);
     assert!(!s.is_editing_path(), "the old path stays");
-    assert!(matches!(
-        s.key(&Key::Named(Named::Escape), Modifiers::empty()),
-        None
-    ));
+    assert!(s
+        .key(&Key::Named(Named::Escape), Modifiers::empty())
+        .is_none());
     msg(&mut s, Msg::EditPath);
     assert!(matches!(
         s.key(&Key::Named(Named::Escape), Modifiers::empty()),

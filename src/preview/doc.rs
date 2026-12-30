@@ -2,7 +2,7 @@
 //! The model of a preview: the bytes of a file as a [`Document`] (see the module docs of
 //! `preview`). Pure functions of bytes; nothing here draws or reads a file.
 
-use super::tree::{self, ParseError, Value};
+use super::tree::{ParseError, Value};
 use super::{csv, json, markdown, text, yaml};
 use crate::graphics::decode::{self, Rgba};
 use crate::graphics::Limits;
@@ -258,6 +258,7 @@ fn image(data: &[u8], format: &'static str, truncated: bool) -> Body {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tree;
     use super::*;
 
     fn png(w: u32, h: u32) -> Vec<u8> {
