@@ -61,7 +61,7 @@ deny = []
 # only = ["remote.pair=own", "remote.pair=trusted"]
 
 # A right never on these resources, same form as only. The preset relays are not exempt.
-# never = ["remote.relay.connect=relay.other.example", "plugin.repo.use=official"]
+# never = ["remote.relay.connect=relay.other.example"]
 
 # ---- Plugins ----
 [plugins]
@@ -71,26 +71,26 @@ store_mib = 16
 
 # Allow only some plugins: one [[allowed_plugin]] table per entry. As soon as there is one,
 # every plugin that matches none of them is refused.
-#   key   the plugin's signing key: the line Patina shows under Settings → Plugins
-#         (the second line of the plugin's minisign.pub)
+#   key   the fingerprint of the plugin's signing key: 64 hex digits (patina --plugin-tool
+#         fingerprint, also shown in the install review)
 #   name  the plugin's name
 # key alone: every plugin signed with that key. name and key: that plugin, signed with that
 # key. name alone: any plugin of that name, signed or not (weak: anyone can choose a name).
 #
 # [[allowed_plugin]]
-# key = "RWQ...the key of your team..."
+# key = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
 #
 # [[allowed_plugin]]
 # name = "jira-status"
-# key = "RWT...the author's key..."
+# key = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
 
 # Repositories every user gets; users cannot remove or change them. One [[plugin_repo]]
-# table per repository, with its name, its address (HTTPS) and its key.
+# table per repository, with its name, its address (HTTPS) and the fingerprint of its key (64 hex digits).
 #
 # [[plugin_repo]]
 # name = "Company plugins"
 # url = "https://plugins.example.com/patina/"
-# key = "RWQ...the key of the repository..."
+# key = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
 
 # ---- AI assistant ----
 # [ai]

@@ -36,11 +36,10 @@ there. Patina's other network connections are listed under
 ## Upgrading from 1.x
 
 Your files stay as they are: Patina 2 reads the settings, host lists, snippets,
-layouts, rules, tunnels and plugin files of 1.x without converting them (the
-formats did not change, see [Files and formats](formats.md)). Plugins of API 1
-and 2 keep working with the rights you granted, and their tokens stay in the
-keyring under the same names. New settings start with their defaults. A plugin
-this version cannot use stays off, and a notice names it and says what to do.
+layouts, rules and tunnels of 1.x without converting them (the formats did not
+change, see [Files and formats](formats.md)). Plugins of 1.x and 2.x do not run
+any more: plugin API 7 replaced them, and a notice names what was left over.
+New settings start with their defaults.
 `patina --check-config` reads everything as a start does and prints any
 problem, without writing anything.
 
