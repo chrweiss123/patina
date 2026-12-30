@@ -44,7 +44,9 @@ pub fn notices(config: &Path, data: Option<&Path>) -> Vec<String> {
         Ok(_) => {}
         Err(notice) => notices.push(notice),
     }
-    notices.extend(crate::ai::levels::load(&crate::ai::levels::path_beside(config)).1);
+    notices.extend(
+        crate::modules::ai::levels::load(&crate::modules::ai::levels::path_beside(config)).1,
+    );
     if let Some(data) = data {
         let (installed, problems) = crate::plugin::install::list(data);
         notices.extend(

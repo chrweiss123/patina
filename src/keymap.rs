@@ -117,10 +117,6 @@ pub enum Action {
     SwitchWorkspace,
     /// Show or hide the host cockpit in the sidebar (see `cockpit_app.rs`).
     ToggleHostCockpit,
-    /// Show or hide the file browser in the sidebar (see `files_app.rs`).
-    ToggleFiles,
-    /// Show or hide the AI assistant in the sidebar (see `ai/chat_app.rs`).
-    ToggleAi,
     /// Show or hide a plugin's sidebar: the one shown last, the only one, or a choice in the
     /// command palette (see `plugin_panel_app.rs`).
     TogglePluginPanel,
@@ -184,8 +180,6 @@ impl Action {
         Action::JobOverview,
         Action::SwitchWorkspace,
         Action::ToggleHostCockpit,
-        Action::ToggleFiles,
-        Action::ToggleAi,
         Action::TogglePluginPanel,
     ];
 

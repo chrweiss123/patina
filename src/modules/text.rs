@@ -170,4 +170,55 @@ mod tests {
         assert_eq!(mt_in(Lang::De, "clipboard", "no-such-id"), "no-such-id");
         assert_eq!(mt_in(Lang::De, "nomodule", "x"), "x");
     }
+
+    /// The ids a module's sources ask for with `t("..")`, `ta("..", ..)` or `tn("..", ..)`.
+    fn asked_ids(dir: &std::path::Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                asked_ids(&path, found);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                for call in ["t(\"", "ta(\"", "tn(\""] {
+                    for (at, _) in text.match_indices(call) {
+                        // Only the module's own helpers: not `format(\"` or `.get(\"`.
+                        let before = text[..at].chars().next_back();
+                        if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.') {
+                            continue;
+                        }
+                        let rest = &text[at + call.len()..];
+                        if let Some(end) = rest.find('"') {
+                            found.push(rest[..end].to_owned());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The modules that moved their texts: every id the code asks for is in both catalogues, and
+    /// both catalogues have the same ids (a missing one would show the bare id).
+    #[test]
+    fn the_moved_modules_have_every_text_they_ask_for_in_english_and_german() {
+        for id in ["ai", "agents", "files"] {
+            let builtin = BUILTINS.iter().find(|b| b.id == id).unwrap();
+            let ids_of = |ftl: &str| -> std::collections::BTreeSet<String> {
+                ftl.lines()
+                    .filter(|l| !l.starts_with('#') && !l.starts_with(' '))
+                    .filter_map(|l| l.split_once(" = ").map(|(k, _)| k.trim().to_owned()))
+                    .collect()
+            };
+            let (en, de) = (ids_of(builtin.en), ids_of(builtin.de));
+            assert_eq!(en, de, "{id}: the two catalogues have different ids");
+            let mut asked = Vec::new();
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("src/modules")
+                .join(id);
+            asked_ids(&dir, &mut asked);
+            assert!(!asked.is_empty(), "{id}: no text is asked for");
+            for ask in asked {
+                assert!(en.contains(&ask), "{id}: `{ask}` is in no catalogue");
+            }
+        }
+    }
 }

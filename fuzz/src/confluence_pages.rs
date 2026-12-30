@@ -2,7 +2,7 @@
 //! Documentation as Confluence pages: Markdown (the AI's answer as the user edited it) to the
 //! storage format that is saved as an `.xhtml` file or uploaded.
 
-use crate::ai::confluence::{check, storage};
+use crate::modules::ai::confluence::{check, storage};
 
 /// The conversion: always well-formed storage format with only the elements and attributes the
 /// converter writes (no HTML of the input passed through, every character escaped or in CDATA,

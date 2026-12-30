@@ -6,10 +6,10 @@
 
 use std::sync::atomic::AtomicBool;
 
-use crate::ai::client::{self, Answer, MAX_MODELS, MAX_TEXT};
-use crate::ai::extract::{self, MAX_COMMANDS, MAX_COMMAND_BYTES, MAX_COMMAND_LINES};
-use crate::ai::injection;
-use crate::ai::provider::{valid_model, Kind};
+use crate::modules::ai::client::{self, Answer, MAX_MODELS, MAX_TEXT};
+use crate::modules::ai::extract::{self, MAX_COMMANDS, MAX_COMMAND_BYTES, MAX_COMMAND_LINES};
+use crate::modules::ai::injection;
+use crate::modules::ai::provider::{valid_model, Kind};
 
 /// An answer stream: read, collect the text, extract the commands.
 pub fn ai_reply(data: &[u8]) {

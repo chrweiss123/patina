@@ -2202,7 +2202,7 @@ impl Reader<'_> {
             }
             ("search", "model") => {
                 let model = self.text(&name, &value, &base.search.model);
-                self.out.search.model = if crate::ai::provider::valid_model(&model) {
+                self.out.search.model = if crate::modules::ai::provider::valid_model(&model) {
                     model
                 } else {
                     self.invalid(&name);

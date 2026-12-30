@@ -296,7 +296,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
                         unusual: false,
                         depth: 0,
                         why: None,
-                        agent: Some(crate::ai::agent::StepRef { run: 0, step: 1 }),
+                        agent: Some(crate::modules::ai::agent::StepRef { run: 0, step: 1 }),
                     })),
                     after_rule: None,
                 },
@@ -648,7 +648,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             Some(true)
         }
         Modal::Docs => {
-            use crate::ai::docs_card::{Ask, Msg, Setup, Stage};
+            use crate::modules::ai::docs_card::{Ask, Msg, Setup, Stage};
             if variant > 3 {
                 return None;
             }
@@ -675,7 +675,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
                 3 => {
                     card.set_result(&format!("# Log in to {SAMPLE}\n\n```sh\nssh {SAMPLE}\n"));
                     card.path = format!("/home/alice/{SAMPLE}.xhtml");
-                    card.confluence_setup = Some(crate::ai::docs_confluence::Setup {
+                    card.confluence_setup = Some(crate::modules::ai::docs_confluence::Setup {
                         url: "https://db-prod-7.example.net/wiki".into(),
                         space: SAMPLE.into(),
                         parent: "7".into(),
@@ -995,7 +995,7 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
         (Panel::Files, 1) => {
             let _ = app.toggle_sidebar(panel);
             let files = &mut app.w.files;
-            files.at = Some(crate::files_app::At {
+            files.at = Some(crate::modules::files::app::At {
                 launch: Some(launch),
                 dir: "/home/alice/10.20.30.40".into(),
             });
@@ -1006,7 +1006,7 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
             }];
         }
         (Panel::Ai, 0 | 1) => {
-            use crate::ai::context::{Attachment, Source, Turn, TurnState};
+            use crate::modules::ai::context::{Attachment, Source, Turn, TurnState};
             let _ = app.toggle_sidebar(panel);
             let pane = app.focused().id;
             let attachment = |text: String| Attachment {
@@ -1043,13 +1043,15 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
             app.w.agent.folder = "/home/alice/10.20.30.40".into();
             app.w.agent.input = format!("why does {SAMPLE} fail?");
             // The panes to tick show their names.
-            app.w.agent.reach = crate::ai::agent::Reach::Several;
+            app.w.agent.reach = crate::modules::ai::agent::Reach::Several;
             app.w.agent.chosen = vec![app.focused().id];
             let _ = app.toggle_sidebar(panel);
         }
         (Panel::Agent, 1) => {
-            use crate::ai::agent::{folder, readonly, Output, Phase, Proposal, ProposalState};
-            use crate::ai::agent::{ReplyState, Run, Step, Target};
+            use crate::modules::ai::agent::{
+                folder, readonly, Output, Phase, Proposal, ProposalState,
+            };
+            use crate::modules::ai::agent::{ReplyState, Run, Step, Target};
             let _ = app.toggle_sidebar(panel);
             let dir = crate::test_dir::TempDir::new();
             let root = dir.join("10.20.30.40");
@@ -1440,13 +1442,13 @@ fn presentation_mode_hides_the_image_preview_of_the_file_browser() {
     crate::i18n::set_language(crate::i18n::Lang::En);
     let (mut app, _) = app_with_sample();
     let _ = app.toggle_sidebar(Panel::Files);
-    app.w.files.at = Some(crate::files_app::At {
+    app.w.files.at = Some(crate::modules::files::app::At {
         launch: None,
         dir: "/home/user".into(),
     });
-    app.w.files.preview = Some(crate::files_app::Shown::new(
+    app.w.files.preview = Some(crate::modules::files::app::Shown::new(
         "photo.png".into(),
-        crate::files::Preview::Image(crate::graphics::decode::Rgba {
+        crate::modules::files::browser::Preview::Image(crate::graphics::decode::Rgba {
             width: 2,
             height: 2,
             pixels: vec![200; 16],

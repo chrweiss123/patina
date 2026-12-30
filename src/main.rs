@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Patina - a lean terminal with split panes.
 
-mod agents;
-mod agents_app;
-mod ai;
 mod allsearch;
 mod anim;
 mod base64;
@@ -46,9 +43,6 @@ mod export_file;
 mod extras;
 mod extras_app;
 mod failures;
-mod files;
-mod files_app;
-mod files_follow;
 mod focus;
 mod fonts;
 mod formats;
@@ -175,8 +169,6 @@ mod serial_app;
 mod serial_port;
 mod session;
 mod session_state;
-mod settings_ai;
-mod settings_ai_levels;
 mod settings_app;
 mod settings_conn;
 mod settings_editor;
@@ -724,8 +716,8 @@ struct Pane {
     /// Its connection checks: badge, card, the run under way (see `modules/checks/app.rs`).
     checks: modules::checks::app::PaneChecks,
     /// The coding agent in its foreground, and after a restart the offer to resume one (see
-    /// `agents_app.rs`).
-    agent: agents::PaneAgent,
+    /// `modules/agents/app.rs`).
+    agent: modules::agents::detect::PaneAgent,
     /// The plugin pane type it shows instead of a terminal (see `plugin_app/panes.rs`): its
     /// session is idle and never runs.
     plugin_view: Option<Box<plugin_app::PaneOpen>>,
@@ -907,7 +899,7 @@ struct Win {
     sidebar: sidebar::Slot,
     runbooks: runbooks_app::State,
     cockpit: cockpit_app::State,
-    files: files_app::State,
+    files: modules::files::app::State,
     /// The plugin sidebar view shown in this window (see `plugin_app/view.rs`).
     plugin_side: plugin_app::view::Side,
     /// The items of plugins in the top bar as the bar draws them (kept up to date by
@@ -919,11 +911,11 @@ struct Win {
     /// view has the focus, see `plugin_view_app.rs`).
     terminal_focus: Option<PaneId>,
     /// The AI chat of the window (see `ai/chat_app.rs`).
-    ai: ai::chat_app::State,
+    ai: modules::ai::chat_app::State,
     /// The open card "Documentation from command blocks" (see `ai/docs_app.rs`).
-    docs: Option<Box<ai::docs_card::State>>,
+    docs: Option<Box<modules::ai::docs_card::State>>,
     /// The AI agent of the window (see `ai/agent/`).
-    agent: ai::agent::State,
+    agent: modules::ai::agent::State,
     /// The semantic search panel of the window (see `semsearch_app.rs`).
     search: semsearch_app::Panel,
     /// Files dropped on the window and the card of an upload (see `dnd_app.rs`).
@@ -1250,7 +1242,7 @@ struct App {
     /// The tmux connections (see `tmux_app.rs`).
     tmux: tmux_app::Tmux,
     /// The AI assistant (see `ai/`).
-    ai: ai::Ai,
+    ai: modules::ai::Ai,
     /// The semantic search's index (see `semsearch_app.rs`).
     semsearch: semsearch_app::Shared,
     /// Patina Secrets: the vault, locked or unlocked (see `secrets/`).
@@ -1390,7 +1382,7 @@ enum Message {
     /// The IOC card (see `iocs_app.rs`).
     Iocs(modules::soc::iocs_card::Msg),
     /// The card "Documentation from command blocks" (see `ai/docs_app.rs`).
-    Docs(ai::docs_card::Msg),
+    Docs(modules::ai::docs_card::Msg),
     /// The card "Case file" and its work in the background (see `case_app.rs`).
     Case(modules::case::app::Event),
     Timeline(modules::soc::timeline_app::Event),
@@ -1469,8 +1461,8 @@ enum Message {
     AllSearch(allsearch::Msg),
     /// Message from the job overview (and its timer).
     Jobs(jobs::Msg),
-    /// Coding agents in panes: their timer and the resume bar (see `agents_app.rs`).
-    Agents(agents_app::Msg),
+    /// Coding agents in panes: their timer and the resume bar (see `modules/agents/app.rs`).
+    Agents(modules::agents::app::Msg),
     Vpn(vpn_app::Msg),
     /// Live sharing and remote access (see `remote/share/app.rs`).
     Share(remote::share::app::Msg),
@@ -1990,7 +1982,7 @@ impl App {
         let metrics = measure_cell(settings.appearance.font_size);
         let (tx, rx) = mpsc::unbounded();
         // The AI assistant's settings (`ai.toml`) and request log; tests have neither.
-        let ai = ai::Ai::open(
+        let ai = modules::ai::Ai::open(
             config_path.as_deref(),
             logging::state_dir().as_deref(),
             &mut notices,
@@ -2308,13 +2300,13 @@ impl App {
             None => {
                 let cwd = session_state::resolve_cwd(leaf.cwd.as_deref(), home);
                 // The coding agent that ran here: offered to resume, only in its folder.
-                let resume = agents::resume_offer(
+                let resume = modules::agents::detect::resume_offer(
                     leaf.agent.as_deref(),
                     false,
                     leaf.cwd.as_deref(),
                     cwd.as_deref(),
                 )
-                .filter(|_| self.settings.notifications.agents);
+                .filter(|_| self.agents_on());
                 // A profile that still exists starts as before; a missing one (or a
                 // file without profiles) gives the default profile. Quietly: a hint
                 // for every pane would be noise.
@@ -3640,6 +3632,7 @@ impl App {
         let show_user_host = self.settings.terminal.highlight_user_host;
         let tab_progress = self.settings.extras.tab_progress;
         let metrics = self.metrics;
+        let agents_on = self.agents_on();
         let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
             return Task::none();
         };
@@ -3661,8 +3654,8 @@ impl App {
             pane.prompt.forget_remote_label(&pane.session.term.lock());
             pane.cache.clear();
         }
-        // A coding agent in the foreground (see `agents_app.rs`).
-        pane.agent_output(self.settings.notifications.agents, Instant::now());
+        // A coding agent in the foreground (see `modules/agents/app.rs`).
+        pane.agent_output(agents_on, Instant::now());
         // A pane of a host shows images only with the setting for ssh panes
         // (ssh or tsh in the foreground is also checked when an image starts).
         pane.session
@@ -4400,12 +4393,18 @@ impl App {
             menu::Message::Module(index) => self.run_module_menu(index),
             menu::Message::ResetTerminal(id) => self.reset_terminal(id),
             menu::Message::Watch(pane) => self.watch_menu(pane),
-            menu::Message::AskAi(pane) => self.ai_message(ai::chat_app::Msg::AskSelection(pane)),
+            menu::Message::AskAi(pane) => {
+                self.ai_message(modules::ai::chat_app::Msg::AskSelection(pane))
+            }
             menu::Message::Decode(pane) => self.open_decoder(pane),
             menu::Message::FindIocs(pane) => self.open_iocs(pane),
             menu::Message::PreviewFile(pane) => self.preview_selection(pane),
-            menu::Message::AiLevel(pane) => self.ai_message(ai::chat_app::Msg::ChooseLevel(pane)),
-            menu::Message::AiAssist(pane) => self.agent_message(ai::agent::app::Msg::OpenFor(pane)),
+            menu::Message::AiLevel(pane) => {
+                self.ai_message(modules::ai::chat_app::Msg::ChooseLevel(pane))
+            }
+            menu::Message::AiAssist(pane) => {
+                self.agent_message(modules::ai::agent::app::Msg::OpenFor(pane))
+            }
             menu::Message::SaveScrollback(_)
             | menu::Message::ViewScrollback(_)
             | menu::Message::ToggleBookmark(..) => self.scrollback_menu(message),
@@ -4455,8 +4454,10 @@ impl App {
             menu::BlockOp::FindIocs => self.open_block_iocs(target),
             menu::BlockOp::MarkCompare => self.mark_output(target),
             menu::BlockOp::CompareMarked => self.compare_with_marked(target),
-            menu::BlockOp::AskAi => self.ai_message(ai::chat_app::Msg::AskBlock(target)),
-            menu::BlockOp::Docs => self.docs_message(ai::docs_card::Msg::Open(Some(target))),
+            menu::BlockOp::AskAi => self.ai_message(modules::ai::chat_app::Msg::AskBlock(target)),
+            menu::BlockOp::Docs => {
+                self.docs_message(modules::ai::docs_card::Msg::Open(Some(target)))
+            }
             menu::BlockOp::SelectOutput => {
                 if !pane.session.select_block_output(target.block) {
                     return Task::none();
@@ -4524,8 +4525,6 @@ impl App {
             Action::PauseAutomatic => return self.toggle_automatic_pause(),
             Action::ToggleRunbooks => return self.toggle_sidebar(sidebar::Panel::Runbooks),
             Action::ToggleHostCockpit => return self.toggle_sidebar(sidebar::Panel::Hosts),
-            Action::ToggleFiles => return self.toggle_sidebar(sidebar::Panel::Files),
-            Action::ToggleAi => return self.toggle_sidebar(sidebar::Panel::Ai),
             Action::TogglePluginPanel => return self.plugin_panel_shortcut(),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_block(false, false),
@@ -10275,10 +10274,7 @@ impl App {
             command @ (Command::PickClip(_) | Command::ClearClips) => {
                 self.run_clip_command(command)
             }
-            Command::AiLog => self.ai_show_log(),
             Command::Secrets(command) => self.secrets_command(command),
-            Command::AiDocs => self.docs_message(ai::docs_card::Msg::Open(None)),
-            Command::AiAgent => self.agent_message(ai::agent::app::Msg::Open),
             Command::Search(cmd) => self.search_command(cmd),
             Command::Failures => self.open_failures(None),
             Command::TunnelStart(name) => self.tunnel_message(tunnel_list::Msg::Start(name)),
@@ -11248,7 +11244,7 @@ impl Pane {
             vpn: None,
             git: git_app::PaneGit::default(),
             checks: modules::checks::app::PaneChecks::default(),
-            agent: agents::PaneAgent::default(),
+            agent: modules::agents::detect::PaneAgent::default(),
             plugin_view: None,
             foreign: None,
         }

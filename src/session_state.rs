@@ -283,7 +283,7 @@ pub struct PaneSnap {
     /// arguments or variables.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub profile: Option<String>,
-    /// The coding agent (`agents::AGENTS`, by program name) that ran in the foreground of a
+    /// The coding agent (`modules::agents::detect::AGENTS`, by program name) that ran in the foreground of a
     /// local shell when it was saved. Only the name: the command that resumes it comes from
     /// Patina's own table.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
@@ -813,7 +813,7 @@ pub(crate) fn clean_pane(pane: PaneSnap) -> PaneSnap {
     let agent = pane
         .agent
         .filter(|_| pane.launch.is_none())
-        .filter(|agent| crate::agents::by_program(agent).is_some());
+        .filter(|agent| crate::modules::agents::detect::by_program(agent).is_some());
     // Only names a manifest allows (a pane with others comes back as a shell), never beside a
     // connection.
     let plugin_view = pane

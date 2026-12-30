@@ -110,7 +110,7 @@ pub enum Category {
     Extras,
     /// Team libraries (see `settings_library.rs`).
     Library,
-    /// The AI assistant (see `settings_ai.rs`).
+    /// The AI assistant (see `modules/ai/settings.rs`).
     Ai,
     Plugins,
     /// Which modules are on (see `modules/page.rs`).
@@ -186,6 +186,7 @@ impl Category {
     /// The module that owns the page: switched off, the page is gone (`core`: always there).
     pub const fn owner(self) -> &'static str {
         match self {
+            Category::Ai => "ai",
             Category::Tunnels | Category::Vpn => "tunnels",
             Category::Remote => "relay",
             _ => "core",
@@ -565,7 +566,7 @@ pub enum Message {
     /// A message of the "Plugins" page.
     Plugins(settings_plugins::Msg),
     /// A message of the "AI assistant" page.
-    Ai(crate::settings_ai::Msg),
+    Ai(crate::modules::ai::settings::Msg),
     /// A message of the "Semantic search" section of the "AI assistant" page.
     Search(crate::settings_search::Msg),
     /// A message of the broadcast sections of the "Hosts & Broadcast" page (saved selections).
@@ -619,7 +620,7 @@ pub enum Outcome {
     /// application's.
     Plugins(settings_plugins::Request),
     /// Something for the AI assistant (its file, the keyring, requests are the application's).
-    Ai(crate::settings_ai::Request),
+    Ai(crate::modules::ai::settings::Request),
     /// Something for the broadcast (the saved selections changed): its file is the
     /// application's.
     Broadcast(settings_selections::Request),
@@ -685,7 +686,7 @@ pub struct State {
     /// State of the "Plugins" page (the path typed, the review, what the application shows).
     pub plugins: settings_plugins::State,
     /// State of the "AI assistant" page (the form; the application fills in what it shows).
-    pub ai: crate::settings_ai::State,
+    pub ai: crate::modules::ai::settings::State,
     /// State of the "Semantic search" section of the "AI assistant" page.
     pub semsearch: crate::settings_search::State,
     /// State of the broadcast sections of the "Hosts & Broadcast" page (saved selections; the
@@ -759,7 +760,7 @@ impl State {
             extras: settings_extras::State::default(),
             rules: settings_rules::State::default(),
             plugins: settings_plugins::State::default(),
-            ai: crate::settings_ai::State::default(),
+            ai: crate::modules::ai::settings::State::default(),
             semsearch: crate::settings_search::State::default(),
             selections: settings_selections::State::default(),
             editor: settings_editor::State::default(),
@@ -1721,9 +1722,9 @@ impl State {
                     Some(tr("Presentation mode")),
                     crate::modules::presentation::settings::settings_rows(settings, keymap),
                 )];
-                // Without an AI provider the levels have nothing to apply to.
-                if self.ready(terms::Feature::AiProvider) {
-                    sections.extend(crate::settings_ai::levels_sections(&self.ai));
+                // Without an AI provider (or the module) the levels have nothing to apply to.
+                if self.on.is_enabled("ai") && self.ready(terms::Feature::AiProvider) {
+                    sections.extend(crate::modules::ai::settings::levels_sections(&self.ai));
                 }
                 settings_pages::page(sections)
             }
@@ -1800,7 +1801,7 @@ impl State {
                     .width(Length::Fill)
                     .into()
             }
-            Category::Ai => column![crate::settings_ai::view(&self.ai)]
+            Category::Ai => column![crate::modules::ai::settings::view(&self.ai)]
                 // The semantic search needs a provider for its embeddings.
                 .push(self.ready(terms::Feature::AiProvider).then(|| {
                     crate::settings_search::view(&self.semsearch, &self.ai.data, settings)
@@ -3523,7 +3524,7 @@ mod tests {
             Category::Snippets => Some(Message::Snippets(settings_snippets::Msg::Add)),
             Category::Tunnels => Some(Message::Tunnels(settings_tunnels::Msg::Add)),
             Category::Layouts => Some(Message::Workspaces(settings_workspaces::Msg::Add)),
-            Category::Ai => Some(Message::Ai(crate::settings_ai::Msg::Add)),
+            Category::Ai => Some(Message::Ai(crate::modules::ai::settings::Msg::Add)),
             _ => None,
         };
         match add.map(|add| state.update(add, settings, &Keymap::default())) {
@@ -3750,11 +3751,11 @@ mod tests {
     }
 
     /// An approved Ollama provider on this computer.
-    fn a_provider() -> crate::ai::provider::Provider {
-        crate::ai::provider::Provider {
+    fn a_provider() -> crate::modules::ai::provider::Provider {
+        crate::modules::ai::provider::Provider {
             id: "p1".into(),
             name: "Here".into(),
-            kind: crate::ai::provider::Kind::Ollama,
+            kind: crate::modules::ai::provider::Kind::Ollama,
             url: "http://localhost:11434".into(),
             model: "m".into(),
             approved: Some("http://localhost:11434".into()),

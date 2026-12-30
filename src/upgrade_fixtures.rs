@@ -254,13 +254,13 @@ fn the_lists_of_2_1_load_cleanly_and_are_written_back_unchanged() {
     assert_eq!(crate::serial::save(&path, &parsed.profiles).unwrap(), None);
     unchanged(crate::serial::FILE_NAME, &old);
 
-    let path = config_dir.join(crate::ai::levels::FILE_NAME);
+    let path = config_dir.join(crate::modules::ai::levels::FILE_NAME);
     let old = fs::read_to_string(&path).unwrap();
-    let (levels, notices) = crate::ai::levels::load(&path);
+    let (levels, notices) = crate::modules::ai::levels::load(&path);
     assert!(notices.is_empty(), "{notices:?}");
     assert!(levels.on);
-    crate::ai::levels::save(&path, &levels).unwrap();
-    unchanged(crate::ai::levels::FILE_NAME, &old);
+    crate::modules::ai::levels::save(&path, &levels).unwrap();
+    unchanged(crate::modules::ai::levels::FILE_NAME, &old);
 
     // The connection types of 2.0 in hosts.toml.
     let hosts = crate::hosts::lists::load_file(&config_dir.join("hosts.toml")).unwrap();

@@ -25,17 +25,6 @@
 
 #[path = "../../src"]
 mod patina {
-    pub mod ai {
-        pub mod client;
-        pub mod confluence;
-        pub mod extract;
-        pub mod gate;
-        pub mod injection;
-        pub mod levels;
-        pub mod provider;
-        pub mod rights;
-    }
-    pub mod agents;
     pub mod anim;
     pub mod base64;
     pub mod blocks;
@@ -127,6 +116,39 @@ mod patina {
         vpn_page as settings_vpn,
     };
     pub mod modules {
+        pub mod ai {
+            pub mod client;
+            pub mod confluence;
+            pub mod extract;
+            pub mod gate;
+            pub mod injection;
+            pub mod levels;
+            pub mod provider;
+            pub mod rights;
+            pub mod settings;
+            pub mod settings_levels;
+            // The texts of the module need the whole module list; the fuzz crate shows the id.
+            pub fn t(id: &'static str) -> &'static str {
+                id
+            }
+            pub fn ta(id: &str, _args: &[(&str, &str)]) -> String {
+                id.to_owned()
+            }
+            pub fn tn(id: &str, _count: usize) -> String {
+                id.to_owned()
+            }
+        }
+        pub mod agents {
+            #[path = "detect.rs"]
+            pub mod detect;
+            // The texts of the module need the whole module list; the fuzz crate shows the id.
+            pub fn t(id: &'static str) -> &'static str {
+                id
+            }
+            pub fn ta(id: &str, _args: &[(&str, &str)]) -> String {
+                id.to_owned()
+            }
+        }
         pub mod case {
             pub mod card;
             pub mod de_case;
@@ -290,8 +312,6 @@ mod patina {
     pub mod serial_port;
     pub mod session;
     pub mod session_state;
-    pub mod settings_ai;
-    pub mod settings_ai_levels;
     pub mod settings_app;
     pub mod settings_conn;
     pub mod settings_editor;

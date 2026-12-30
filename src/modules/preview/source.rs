@@ -6,7 +6,7 @@
 //!   Markdown file) a link is refused. Then the file is opened without waiting and without
 //!   becoming a terminal, and only a regular file that is not on `/proc` is read: never a
 //!   device, a FIFO, a socket or a folder.
-//! * **An ssh host**: over the file browser's SFTP connection ([`crate::files::Shared`]). The
+//! * **An ssh host**: over the file browser's SFTP connection ([`crate::modules::files::browser::Shared`]). The
 //!   path goes into the protocol as a string, never through a shell, and nothing runs on the
 //!   host but the SFTP server. The size comes first (`stat`); only a regular file is opened.
 //!
@@ -17,8 +17,8 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use super::{MAX_BYTES, MIN_BYTES};
-use crate::files::{self, Fs};
 use crate::i18n::tr;
+use crate::modules::files::browser::{self as files, Fs};
 use crate::sftp::Kind;
 
 /// Longest path accepted.
@@ -183,7 +183,7 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     use super::*;
-    use crate::files::{Session, Shared};
+    use crate::modules::files::browser::{Session, Shared};
     use crate::test_dir::TempDir;
 
     fn remote(root: &Path) -> Fs {

@@ -51,7 +51,12 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("blocks.compare-marked", "pane.block", "commands.invoke"),
     ("blocks.run-again", "pane.block_rerun", "commands.invoke"),
     ("blocks.create-rule", "pane.block", "commands.invoke"),
-    ("blocks.ask-ai", "pane.block", "ai.chat"),
+    // Asks the AI gate: it goes with the `ai` module.
+    (
+        "blocks.ask-ai",
+        "pane.block && module.ai.enabled",
+        "ai.chat",
+    ),
 ];
 
 fn contributes() -> Contributions {

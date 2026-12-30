@@ -52,10 +52,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Suchindex löschen? Die Quellen bleiben; der Index wird beim Aktualisieren neu aufgebaut.",
     ),
     // The AI gate
-    (
-        "The semantic search only uses an Ollama server on this computer.",
-        "Die semantische Suche nutzt nur einen Ollama-Server auf diesem Computer.",
-    ),
     // Settings
     (
         "Search the input history, evidence logs and case files with questions in plain words. Embeddings only come from an Ollama server on this computer; the index holds vectors and pointers, no text.",

@@ -89,9 +89,7 @@ A built-in module is a folder `src/modules/<name>/`:
    `cmd-<command id with dashes>` per command and one `menu-<id>` per menu entry. Every message of
    the English file must be in the German one (a test checks it); the texts are Fluent.
 2. `module.rs`: `pub(crate) const MODULE: Builtin = Builtin { id, needs, default_on, en, de,
-   contributes, on_enable, on_disable, run };`. For a module with no code of its own yet,
-   `Builtin::new(id, needs, default_on, include_str!("locales/en.ftl"), include_str!("locales/de.ftl"))`
-   is enough.
+   contributes, on_enable, on_disable, run };`.
 3. `mod.rs`: `mod module; pub(super) use module::MODULE;` plus the module's code.
 4. One line in `BUILTINS` and one `mod <name>;` in `src/modules/mod.rs`, and the id in
    `MODULES` (`src/commands_facts.rs`, it feeds the `module.<id>.enabled` context key).
@@ -111,9 +109,9 @@ A built-in module is a folder `src/modules/<name>/`:
 The `clipboard` module (`src/modules/clipboard/`) is the worked example (`preview` is the second): its command, shortcut,
 pane-menu entry, capture and settings section live in its folder.
 
-A module that has not moved yet is a `Builtin::new` line. Its commands are still rows of
-`src/commands_table.rs` with the module as `owner`; the manifest picks them up from there, so such
-a module can already be switched off. To move a feature into its folder:
+All built-in modules have moved. A command that only a menu runs (such as `ai.ask`) can stay a row of
+`src/commands_table.rs` with the module as `owner`; the manifest picks it up from there, so the module
+switches it off. To move a feature into its folder:
 
 - Move its table rows into `contributes()`. A row among the first `ACTIONS` rows is a typed
   shortcut: also remove its `Action` variant, its `Action::ALL` entry and its handler arm in
@@ -144,15 +142,15 @@ editor, hosts, snippets, themes, the Modules page) and cannot be switched off.
 
 | Module | Commands | Settings | Rights | State |
 |---|---|---|---|---|
-| `ai` | `ai.*` (`toggle`, `ask`, `log`, `docs`, `level`, `agent`) | AI assistant | `ai.chat`, `ai.agent.*` (the agent rights go with `agents`) | switchable |
-| `files` | `files.*` | File browser | `fs.*`, `library.*` | switchable |
+| `ai` | `ai.*` (`toggle`, `ask`, `log`, `docs`, `level`, `agent`) | AI assistant | `ai.chat`, `ai.agent.*` (the agent rights go with `agents`) | moved |
+| `files` | `files.*` (`toggle`) | File browser | `fs.*`, `library.*` | moved |
 | `case` | `case.*` (`evidence.toggle`, `evidence.logs`, `open`, `new`, `list`, `add.pane`, `add.note`, `add.bookmarks`, `check`, `export`) | Evidence log | `evidence.record` | moved |
 | `secrets` | `secrets.*` (`details`) | Secrets | `secrets.*` | moved |
 | `checks` | none (a timer, no command) | Connection checks | none of its own | moved |
 | `soc` | `soc.*` (`timeline`, `triage`, `decode`, `iocs.find`, `iocs.block`, `iocs.copy`, `iocs.copy-defanged`) | SOC tools | `ioc.*` | moved |
 | `relay` | `relay.*` (`share.pane`, `panel`, `stop`) | Remote access | `relay.*`, `remote.*`, `share.*`, `ssh.share` | moved |
 | `broadcast` | `broadcast.*` (`menu`, `input.toggle`, `start.tab`, `start.group`, `stop`, `pick`, `click`, `result`, `copy-hosts`, `pane.toggle`) | Broadcast | none of its own | moved |
-| `agents` | `agents.*` (none yet) | Coding agents | `ai.agent.*` | switchable |
+| `agents` | `agents.*` (none yet) | Coding agents | `ai.agent.*` | moved |
 | `tunnels` | `tunnels.*` (`list`, `vpn`) | Tunnels, VPN | `tunnel.*`, `vpn.*` | moved |
 | `blocks` | `blocks.*` (`copy-output`, `copy-command`, `copy-block`, `copy-markdown`, `copy-evidence`, `add-to-case`, `save-output`, `select-output`, `open-table`, `mark-compare`, `compare-marked`, `run-again`, `create-rule`, `ask-ai`) | Command blocks | `ai.chat` (for `ask-ai`) | moved |
 | `filler` | `filler.*` (`insert`; needs `secrets`) | none | `secrets.read` | moved |
@@ -181,6 +179,22 @@ stay.
 has moved: its commands stay rows of the command table with the module as owner, its settings
 section is owned by it, and its pane type is in its manifest. Switched off, its open previews are
 dropped from memory and their panes show the placeholder of an unknown pane type.
+
+`files`, `agents` and `ai` have moved as well (`src/modules/files/`, `src/modules/agents/`, `src/modules/ai/`).
+
+- `files` owns the toggle command with its shortcut. Switched off, the panel closes in every window and drops its
+  listing, its SFTP sessions and its running copies, and the folder-follow timer stops. The "Preview in pane" button
+  needs `preview` on; the file browser works without it.
+- `agents` has no command. Switched off, nothing is looked at, marked, listed in the palette or offered to resume:
+  the detection forgets every agent, the waiting marks leave the tabs and the timer stops. The saved resume list stays.
+- `ai` owns `ai.toggle` (shortcut), `ai.log`, `ai.docs` and `ai.agent`. Switched off, every request and every job
+  stops (the AI gate refuses with the policy), the chat, the agent run, the documentation job and a running
+  semantic search are cancelled and dropped, the panels close, and all AI entries leave the menus. The AI settings
+  page and its levels on the Privacy page are gone. The semantic search and "Ask AI about this block" belong to
+  other modules but go through the AI gate; they are hidden and refuse while `ai` is off. The history, the levels
+  file and the keys stay.
+- `ai.ask` and `ai.level` are entries of the context menu only. There is no menu-only flag for module commands, so
+  they stay rows of the command table with `ai` as owner.
 
 `relay` and `tunnels` have moved with their code (`src/modules/relay/`, `src/modules/tunnels/`): their
 commands are in `contributes()`, their texts in their `locales/`, and the texts of the pages stay
@@ -233,7 +247,10 @@ explicitly (with a notice); nothing can switch the mode on while the module is o
 
 The texts of a module that has moved are Fluent messages. Code that has no `App` reads them with
 `crate::modules::mt("<module>", "<id>")` (a `&'static str`), `mta` (text arguments) and `mtn` (a count that
-picks the plural form); the central table `src/i18n/de_*.rs` no longer holds them.
+picks the plural form); the central table `src/i18n/de_*.rs` no longer holds them. Inside a module the
+helpers `t`, `ta` and `tn` of its `mod.rs` do the same for its own id. Words that several modules or the core use
+("Cancel", "Delete", …) stay in the central table. A test checks that every id a module asks for is in both of its
+Fluent files and that the two files have the same ids.
 
 ## Notes for the plugin wiring
 

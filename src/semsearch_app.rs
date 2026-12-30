@@ -24,16 +24,16 @@ use crate::present_view::{text, text_input};
 use iced::widget::{button, column, container, row, scrollable};
 use iced::{Element, Length, Task};
 
-use crate::ai::chat_app::{Event, Route};
-use crate::ai::client::{AiError, Answer};
-use crate::ai::gate;
-use crate::ai::provider::Provider;
 use crate::comfort_app::Viewed;
-use crate::files_app::Reply;
 use crate::i18n::{count_text, fill, tr};
 use crate::icons::Glyph;
+use crate::modules::ai::chat_app::{Event, Route};
+use crate::modules::ai::client::{AiError, Answer};
+use crate::modules::ai::gate;
+use crate::modules::ai::provider::Provider;
 use crate::modules::case::app as case_app;
 use crate::modules::case::card::{self as case_card, Mode};
+use crate::modules::files::app::Reply;
 use crate::search_index::{self, Entry, Index, Kind};
 use crate::semsearch::{self, Cmd, Folders, Hit, Piece, Plan, Target};
 use crate::settings_search::may_embed;
@@ -287,6 +287,11 @@ impl App {
     }
 
     pub(crate) fn search_message(&mut self, message: Msg) -> Task<Message> {
+        // The search works through the AI gate: with the `ai` module off it does nothing, and the
+        // answers still on their way are dropped.
+        if !self.ai_enabled() {
+            return Task::none();
+        }
         match message {
             Msg::Show => return self.search_show(),
             Msg::Query(query) => {
@@ -544,7 +549,7 @@ impl App {
     }
 
     /// Ends the update under way (`why`: it failed); what is indexed so far is saved.
-    fn search_stop(&mut self, why: Option<String>) -> Task<Message> {
+    pub(crate) fn search_stop(&mut self, why: Option<String>) -> Task<Message> {
         let Some(mut run) = self.semsearch.run.take() else {
             return Task::none();
         };

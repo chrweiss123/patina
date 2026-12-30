@@ -232,7 +232,12 @@ impl State {
                     }
                 }
             }
-            Msg::Path(path) => self.path = path.chars().take(crate::ai::docs::MAX_PATH).collect(),
+            Msg::Path(path) => {
+                self.path = path
+                    .chars()
+                    .take(crate::modules::ai::docs::MAX_PATH)
+                    .collect()
+            }
             Msg::Redact(category, on) => {
                 if *on {
                     self.redact.insert(*category);

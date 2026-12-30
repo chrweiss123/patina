@@ -508,14 +508,14 @@ pub fn ai_provider_allowed(host: &str, port: u16) -> bool {
 
 /// The agent mode may be used: the assistant is allowed and so is the agent's base level.
 pub fn ai_agent_allowed() -> bool {
-    ai_allowed() && ai_level_open(crate::ai::rights::Rights::Read)
+    ai_allowed() && ai_level_open(crate::modules::ai::rights::Rights::Read)
 }
 
 /// Whether the policy leaves the agent's level open (grants do not matter here: the user's
 /// choice of a level is what grants it). The levels that run commands without the dialog
 /// (allow list, autonomous) also need `rules.auto`.
-fn ai_level_open(level: crate::ai::rights::Rights) -> bool {
-    use crate::ai::rights::Rights;
+fn ai_level_open(level: crate::modules::ai::rights::Rights) -> bool {
+    use crate::modules::ai::rights::Rights;
     let right = format!("ai.agent.{}", level.id());
     policy::current().may_ever(&right)
         && (!matches!(level, Rights::AllowList | Rights::Autonomous) || may_ever("rules.auto"))
@@ -544,11 +544,11 @@ pub enum AgentRun {
 /// (for `left`, the time that remains) allow without the dialog; every other level asks for
 /// each command (the default of the catalogue). `None`: this level runs no commands.
 fn agent_standing(
-    level: crate::ai::rights::Rights,
+    level: crate::modules::ai::rights::Rights,
     on_allow_list: bool,
     left: std::time::Duration,
 ) -> Option<(&'static str, Vec<GrantRecord>)> {
-    use crate::ai::rights::Rights;
+    use crate::modules::ai::rights::Rights;
     // `Always` (not `Session`): a session answer holds against a ceiling of `ask`, the user's
     // standing choice of a level must not.
     let standing = |right: &str, until: Option<u64>| GrantRecord {
@@ -593,7 +593,7 @@ fn agent_request(right: &str) -> Request {
 /// How a command of the agent runs at `level` now. Not logged (the window asks while it draws
 /// and while it goes on by itself); [`agent_run_checked`] is the one that is.
 pub fn agent_run(
-    level: crate::ai::rights::Rights,
+    level: crate::modules::ai::rights::Rights,
     on_allow_list: bool,
     left: std::time::Duration,
 ) -> AgentRun {
@@ -611,7 +611,7 @@ pub fn agent_run(
 /// `approved`: the user approved it in the dialog (an answer of one use, which the engine
 /// consumes); without it only a command that may run alone passes.
 pub fn agent_run_checked(
-    level: crate::ai::rights::Rights,
+    level: crate::modules::ai::rights::Rights,
     on_allow_list: bool,
     left: std::time::Duration,
     approved: bool,
@@ -741,8 +741,8 @@ pub fn secret_run(
 }
 
 /// The agent's levels that may not be chosen: those the policy closes.
-pub fn agent_forbidden() -> Vec<crate::ai::rights::Rights> {
-    crate::ai::rights::Rights::ALL
+pub fn agent_forbidden() -> Vec<crate::modules::ai::rights::Rights> {
+    crate::modules::ai::rights::Rights::ALL
         .into_iter()
         .filter(|level| !ai_level_open(*level))
         .collect()

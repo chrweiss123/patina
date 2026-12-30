@@ -545,7 +545,7 @@ pub const ENTRIES: &[EntryDef] = &[
         "ai.ask",
         "Ask AI about the selection",
         Place::Pane,
-        Elsewhere::Shortcut(Action::ToggleAi),
+        Elsewhere::Palette("cmd:ai.toggle"),
         Some("Only with a selection and the AI assistant set up"),
     ),
     def(
@@ -580,7 +580,7 @@ pub const ENTRIES: &[EntryDef] = &[
         "ai.level",
         "AI level for this pane…",
         Place::Pane,
-        Elsewhere::Shortcut(Action::ToggleAi),
+        Elsewhere::Palette("cmd:ai.toggle"),
         Some("Only with AI classification levels on"),
     ),
     def(

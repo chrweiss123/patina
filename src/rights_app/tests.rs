@@ -90,8 +90,8 @@ fn row_rules_and_agent_levels() {
     assert_eq!(
         agent_forbidden(),
         [
-            crate::ai::rights::Rights::AllowList,
-            crate::ai::rights::Rights::Autonomous
+            crate::modules::ai::rights::Rights::AllowList,
+            crate::modules::ai::rights::Rights::Autonomous
         ]
     );
     // `allow_plugin_rules = false`
@@ -200,7 +200,10 @@ fn row_ai() {
     // `agent_forbid = ["autonomous"]`
     rights("deny = [\"ai.agent.autonomous\"]");
     assert!(ai_agent_allowed());
-    assert_eq!(agent_forbidden(), [crate::ai::rights::Rights::Autonomous]);
+    assert_eq!(
+        agent_forbidden(),
+        [crate::modules::ai::rights::Rights::Autonomous]
+    );
     // `agent_forbid = ["read"]` forbids the agent.
     rights("deny = [\"ai.agent.read\"]");
     assert!(!ai_agent_allowed());
@@ -706,7 +709,7 @@ fn an_answer_that_allows_waits_for_the_card_to_be_armed() {
 
 #[test]
 fn the_agent_runs_commands_as_its_level_and_the_policy_say() {
-    use crate::ai::rights::Rights;
+    use crate::modules::ai::rights::Rights;
     let quarter = Duration::from_secs(15 * 60);
     policy::set_policy_for_test(Policy::unrestricted());
     // "Run after approval": every command goes through the dialog, never alone.
@@ -787,7 +790,7 @@ fn the_agent_runs_commands_as_its_level_and_the_policy_say() {
 
 #[test]
 fn the_policy_closes_what_the_agent_may_run() {
-    use crate::ai::rights::Rights;
+    use crate::modules::ai::rights::Rights;
     let quarter = Duration::from_secs(900);
     // `allow_automatic = false`
     rights("deny = [\"rules.auto\", \"ai.agent.allowlist\", \"ai.agent.autonomous\"]");
@@ -829,7 +832,7 @@ fn the_policy_closes_what_the_agent_may_run() {
 
 #[test]
 fn the_audit_log_names_what_the_agent_did_and_nothing_it_was_told() {
-    use crate::ai::rights::Rights;
+    use crate::modules::ai::rights::Rights;
     policy::set_policy_for_test(Policy::unrestricted());
     assert!(agent_run_checked(
         Rights::Confirm,

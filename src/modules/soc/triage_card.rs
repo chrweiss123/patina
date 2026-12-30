@@ -339,7 +339,7 @@ fn commands<'a>(set: &'a Set, run: Option<&'a Run>, height: f32) -> Element<'a, 
                     }
                     None => crate::modules::mt("soc", "done").to_owned(),
                 };
-                mark += &format!(" · {}", crate::ai::docs::size_text(*bytes));
+                mark += &format!(" · {}", crate::modules::ai::docs::size_text(*bytes));
                 if *cut {
                     mark += &format!(" · {}", crate::modules::mt("soc", "cut"));
                 }

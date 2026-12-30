@@ -3,6 +3,7 @@
 //! the settings). Key = English text exactly as passed to `tr()`.
 
 pub const ENTRIES: &[(&str, &str)] = &[
+    ("Documentation", "Dokumentation"),
     (
         "Plugin “{plugin}”: its view was refused: {problem}",
         "Plugin „{plugin}“: Seine Ansicht wurde abgelehnt: {problem}",

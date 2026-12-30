@@ -193,3 +193,11 @@ providers by id, hosts, broadcast groups and workspaces by name). See
   ends with its timeout and its answer is dropped.
 - No proxy for `http://` to this computer; `https://` uses the proxy of the environment
   (`HTTPS_PROXY`).
+
+## As a module
+
+The AI assistant, the [agent](ai-agent.md) and the [documentation](ai-docs.md) are one module
+(Settings → Modules, "AI assistant and agent"). Switched off, every request and job stops, the chat is
+cleared, the panels close, and its commands, shortcut, menu entries, settings page and the AI levels on
+the Privacy page are gone. The semantic search and "Ask AI about this block" go through the same gate and
+are hidden too. The request history, the levels file and the keys stay. See [Modules](modules.md).

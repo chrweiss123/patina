@@ -96,7 +96,7 @@ impl Row {
 
 /// How many rows are typed `Action`s (the rows of `Action::ALL`). A module that has moved to
 /// `src/modules/<name>/` takes its rows and its `Action` variants with it.
-pub const ACTIONS: usize = 58;
+pub const ACTIONS: usize = 56;
 
 /// All commands, the 2.x shortcuts first.
 pub static ROWS: &[Row] = &[
@@ -387,21 +387,6 @@ pub static ROWS: &[Row] = &[
         Some(""),
     ),
     row(
-        "files.toggle",
-        "Show or hide the file browser",
-        Some("ctrl+shift+alt+f"),
-        Some(""),
-    )
-    .owner("files"),
-    row(
-        "ai.toggle",
-        "Show or hide the AI assistant",
-        Some("ctrl+shift+alt+a"),
-        Some(""),
-    )
-    .owner("ai")
-    .right("ai.chat"),
-    row(
         "panel.plugin.toggle",
         "Show or hide a plugin sidebar",
         Some("ctrl+shift+alt+g"),
@@ -560,33 +545,27 @@ pub static ROWS: &[Row] = &[
     )
     .owner("preview")
     .when(PREVIEW),
-    row("ai.log", "AI request log", None, Some(""))
-        .owner("ai")
-        .right("ai.chat"),
-    row(
-        "ai.docs",
-        "Create documentation from blocks…",
-        None,
-        Some(""),
-    )
-    .owner("ai")
-    .right("ai.chat"),
-    row("ai.agent", "AI agent", None, Some(""))
-        .owner("ai")
-        .right("ai.agent.suggest"),
     row("ai.ask", "Ask AI about the selection", None, None)
         .owner("ai")
         .right("ai.chat"),
     row("ai.level", "AI level for this pane…", None, None)
         .owner("ai")
         .right("ai.chat"),
-    row("search.semantic.open", "Semantic search…", None, Some("")),
+    // The semantic search asks the AI gate for every embedding: it goes with the `ai` module.
+    row(
+        "search.semantic.open",
+        "Semantic search…",
+        None,
+        Some("module.ai.enabled"),
+    )
+    .when("module.ai.enabled"),
     row(
         "search.semantic.delete",
         "Delete search index…",
         None,
-        Some(""),
-    ),
+        Some("module.ai.enabled"),
+    )
+    .when("module.ai.enabled"),
     row("layout.save.tab", "Save tab as layout…", None, Some("")),
     row(
         "layout.save.window",
@@ -698,9 +677,6 @@ pub fn fixed(id: &str) -> Option<Fixed> {
         "tmux.reconnect" => Fixed::TmuxReconnect,
         "tmux.window.new" => Fixed::TmuxNewWindow,
         "tmux.detach" => Fixed::TmuxDetach,
-        "ai.log" => Fixed::AiLog,
-        "ai.docs" => Fixed::AiDocs,
-        "ai.agent" => Fixed::AiAgent,
         "search.semantic.open" => Fixed::Search(crate::semsearch::Cmd::Open),
         "search.semantic.delete" => Fixed::Search(crate::semsearch::Cmd::DeleteIndex),
         "layout.save.tab" => Fixed::SaveTabAsLayout,

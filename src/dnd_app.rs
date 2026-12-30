@@ -32,12 +32,12 @@ use iced::{Element, Length, Task};
 
 use crate::connection::Launch;
 use crate::dnd::{self, Refused, Upload};
-use crate::files::{self, Copied, Session, Shared};
-use crate::files_app::Reply;
 use crate::i18n::{count_text, fill, tr};
 use crate::icons::Glyph;
 use crate::modules::broadcast::ring::Origin;
 use crate::modules::case::evidence_list::size_text;
+use crate::modules::files::app::Reply;
+use crate::modules::files::browser::{self as files, Copied, Session, Shared};
 use crate::overlay::{self, CardKind, Place};
 use crate::session::PaneId;
 use crate::theme::{self, dim, ButtonKind, PillKind};

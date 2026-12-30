@@ -74,7 +74,7 @@ pub enum Kind {
     Shortcut,
     /// A copy of the clipboard history; only listed there (see `modules/clipboard/app.rs`).
     Clipboard,
-    /// A coding agent running in a pane (see `agents_app.rs`).
+    /// A coding agent running in a pane (see `modules/agents/app.rs`).
     Agent,
     /// A secret of the unlocked vault; only listed by "Secret details…" (see `secrets_app.rs`).
     Secret,
@@ -163,7 +163,7 @@ pub enum Command {
     OpenHostList(String),
     /// Show a tab.
     SwitchTab(TabId),
-    /// Show a pane wherever it is (a running coding agent, see `agents_app.rs`).
+    /// Show a pane wherever it is (a running coding agent, see `modules/agents/app.rs`).
     ShowPane(PaneId),
     /// The "What's new" card (the latest releases).
     WhatsNew,
@@ -244,12 +244,6 @@ pub enum Command {
     Watch,
     /// Stop the focused pane's watch.
     StopWatch,
-    /// The AI assistant's request log (in its sidebar panel, see `ai/chat_app.rs`).
-    AiLog,
-    /// The card that writes documentation from the focused pane's blocks (`ai/docs_app.rs`).
-    AiDocs,
-    /// "AI agent": its panel.
-    AiAgent,
     /// The semantic search's panel, or the question whether to delete its index (see
     /// `semsearch_app.rs`).
     Search(crate::semsearch::Cmd),
@@ -413,7 +407,7 @@ pub struct Snapshot<'a> {
     pub comfort: ComfortInfo,
     pub tabs: Vec<TabInfo>,
     /// The coding agents running in panes, those that wait first.
-    pub agents: Vec<crate::agents::AgentInfo>,
+    pub agents: Vec<crate::modules::agents::detect::AgentInfo>,
     pub lists: Vec<ListInfo>,
     /// The focused pane has command marks to jump between.
     pub can_jump_prompts: bool,
@@ -683,7 +677,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     remote_shells(snapshot, &mut entries);
     vpn(snapshot, &mut entries);
     tabs(snapshot, &mut entries);
-    crate::agents::palette_entries(&snapshot.agents, &mut entries);
+    crate::modules::agents::detect::palette_entries(&snapshot.agents, &mut entries);
     reopen(snapshot, &mut entries);
     bookmarks(snapshot, &mut entries);
     settings_pages(snapshot, &mut entries);
