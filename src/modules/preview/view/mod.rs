@@ -749,15 +749,32 @@ pub fn load_images(fs: Fs, dir: String, paths: Vec<String>) -> Task<Msg> {
     let tasks = paths.into_iter().map(|p| {
         let (tx, rx) = iced::futures::channel::oneshot::channel();
         let (fs, full) = (fs.clone(), format!("{}/{p}", dir.trim_end_matches('/')));
+        let dir = dir.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(image_of(&fs, &full));
+            let _ = tx.send(image_of(&fs, &dir, &full));
         });
         Task::future(async move { Msg::Image(p, Arc::new(rx.await.ok().flatten())) })
     });
     Task::batch(tasks)
 }
 
-fn image_of(fs: &Fs, full: &str) -> Option<crate::graphics::decode::Rgba> {
+/// Whether `full` is still inside `dir` once every link on the way is resolved (a folder that is
+/// a link to somewhere else does not lead out). On a remote host the server resolves the path;
+/// only the names are checked there (see [`markdown::local`]).
+fn stays_inside(fs: &Fs, dir: &str, full: &str) -> bool {
+    match fs {
+        Fs::Local => match (std::fs::canonicalize(dir), std::fs::canonicalize(full)) {
+            (Ok(dir), Ok(full)) => full.starts_with(dir),
+            _ => false,
+        },
+        Fs::Remote(_) => true,
+    }
+}
+
+fn image_of(fs: &Fs, dir: &str, full: &str) -> Option<crate::graphics::decode::Rgba> {
+    if !stays_inside(fs, dir, full) {
+        return None;
+    }
     let loaded = source::load(fs, full, false, false, MAX_MD_IMAGE_BYTES).ok()?;
     if loaded.truncated {
         return None;

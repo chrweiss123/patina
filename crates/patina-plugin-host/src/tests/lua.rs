@@ -76,6 +76,18 @@ fn eval_with(body: &str, b: Budget) -> Result<String, CallError> {
     Ok(String::from_utf8(kv.get("r").cloned().unwrap_or_default()).unwrap())
 }
 
+/// [`eval`] with a wall-clock limit that a slow, busy machine does not reach: for the tests that
+/// wait for the step budget of a host function (a count, not a time) to end the call.
+fn patient(body: &str) -> Result<String, CallError> {
+    eval_with(
+        body,
+        Budget {
+            ticks: 1200,
+            ..budget()
+        },
+    )
+}
+
 fn ok(body: &str) -> String {
     eval(body).unwrap_or_else(|e| panic!("{e}"))
 }
@@ -452,7 +464,7 @@ fn coroutines_are_not_there() {
 #[test]
 fn patterns_end_by_their_budget() {
     // The classic: it would run for years in the C library.
-    let r = eval("return ('a'):rep(1e6):find('.-.-.-b')").unwrap_err();
+    let r = patient("return ('a'):rep(1e6):find('.-.-.-b')").unwrap_err();
     assert!(
         matches!(&r, CallError::Trap(m) if m.contains("too complex")),
         "{r:?}"
@@ -463,7 +475,7 @@ fn patterns_end_by_their_budget() {
         "return ('a'):rep(3e5):gsub('.-.-.-b', 'x')",
         "for w in (('a'):rep(1e6)):gmatch('.-.-.-b') do end",
     ] {
-        let r = eval(body).unwrap_err();
+        let r = patient(body).unwrap_err();
         assert!(
             matches!(&r, CallError::Trap(m) if m.contains("complex")),
             "{body}: {r:?}"
