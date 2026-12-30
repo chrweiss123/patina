@@ -24,10 +24,10 @@ use crate::present_view::{text, text_input};
 use iced::widget::{button, column, container, row, scrollable};
 use iced::{Element, Length, Task};
 
-use crate::ai::chat_app::{Event, Route};
-use crate::ai::client::{AiError, Answer};
-use crate::ai::gate;
-use crate::ai::provider::Provider;
+use crate::modules::ai::chat_app::{Event, Route};
+use crate::modules::ai::client::{AiError, Answer};
+use crate::modules::ai::gate;
+use crate::modules::ai::provider::Provider;
 use crate::case_card::{self, Mode};
 use crate::comfort_app::Viewed;
 use crate::modules::files::app::Reply;

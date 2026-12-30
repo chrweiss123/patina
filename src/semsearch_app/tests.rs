@@ -6,9 +6,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::ai::fake_server::Server;
-use crate::ai::log::RequestLog;
-use crate::ai::provider::Config;
+use crate::modules::ai::fake_server::Server;
+use crate::modules::ai::log::RequestLog;
+use crate::modules::ai::provider::Config;
 use crate::test_dir::TempDir;
 
 /// Runs the work that was started, as its threads would, until none is left.
@@ -37,7 +37,7 @@ fn provider(url: &str) -> Provider {
     Provider {
         id: "p1".into(),
         name: "Ollama here".into(),
-        kind: crate::ai::provider::Kind::Ollama,
+        kind: crate::modules::ai::provider::Kind::Ollama,
         url: url.into(),
         model: "llama3:8b".into(),
         approved: Some(url.into()),
@@ -105,7 +105,7 @@ fn the_index_is_built_searched_kept_up_to_date_and_deleted() {
     let index = app.semsearch.index.clone().expect("read");
     // Two commands, two log commands, the case's first entry.
     assert_eq!(index.len(), 5, "{:?}", app.semsearch.status);
-    assert_eq!(index.dims, crate::ai::fake_server::DIMS);
+    assert_eq!(index.dims, crate::modules::ai::fake_server::DIMS);
     assert_eq!(
         app.semsearch.status.as_deref(),
         Some("The index is up to date: 5 pieces.")

@@ -25,16 +25,6 @@
 
 #[path = "../../src"]
 mod patina {
-    pub mod ai {
-        pub mod client;
-        pub mod confluence;
-        pub mod extract;
-        pub mod gate;
-        pub mod injection;
-        pub mod levels;
-        pub mod provider;
-        pub mod rights;
-    }
     pub mod anim;
     pub mod blocks;
     pub mod bookmarks;
@@ -138,6 +128,18 @@ mod patina {
         vpn_page as settings_vpn,
     };
     pub mod modules {
+        pub mod ai {
+            pub mod client;
+            pub mod confluence;
+            pub mod extract;
+            pub mod gate;
+            pub mod injection;
+            pub mod levels;
+            pub mod provider;
+            pub mod rights;
+            pub mod settings;
+            pub mod settings_levels;
+        }
         pub mod agents {
             #[path = "detect.rs"]
             pub mod detect;
@@ -254,8 +256,6 @@ mod patina {
     pub mod serial_port;
     pub mod session;
     pub mod session_state;
-    pub mod settings_ai;
-    pub mod settings_ai_levels;
     pub mod settings_app;
     pub mod settings_checks;
     pub mod settings_conn;

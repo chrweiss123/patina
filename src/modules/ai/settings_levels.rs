@@ -10,8 +10,8 @@
 use iced::widget::{column, row};
 use iced::{Element, Length};
 
-use crate::ai::levels::{self, Kind, Settings};
-use crate::ai::provider::Provider;
+use crate::modules::ai::levels::{self, Kind, Settings};
+use crate::modules::ai::provider::Provider;
 use crate::evidence::redact::Category;
 use crate::i18n::{fill, tr};
 use crate::policy::AiPolicy;
@@ -173,7 +173,7 @@ impl Form {
 }
 
 fn msg(msg: Msg) -> Message {
-    Message::Ai(crate::settings_ai::Msg::Levels(msg))
+    Message::Ai(crate::modules::ai::settings::Msg::Levels(msg))
 }
 
 /// A choice of the level of `thing`: none, or one of the names.
@@ -456,7 +456,7 @@ mod tests {
         let provider = Provider {
             id: "p1".into(),
             name: "Here".into(),
-            kind: crate::ai::provider::Kind::Ollama,
+            kind: crate::modules::ai::provider::Kind::Ollama,
             url: "http://localhost:11434".into(),
             model: "m".into(),
             approved: None,

@@ -192,8 +192,8 @@ impl App {
     // ---------------------------------------------------------------------------------------
 
     /// The classification part of what the settings page shows.
-    pub(crate) fn ai_levels_page_data(&self) -> crate::settings_ai_levels::Data {
-        crate::settings_ai_levels::Data {
+    pub(crate) fn ai_levels_page_data(&self) -> crate::modules::ai::settings_levels::Data {
+        crate::modules::ai::settings_levels::Data {
             settings: self.ai.levels.clone(),
             policy: crate::policy::current().ai.clone(),
             workspaces: self

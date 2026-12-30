@@ -35,7 +35,7 @@ use crate::menu::BlockRef;
 use crate::overlay;
 use crate::plugin::secret::{SecretError, SecretStore, Token, TokenState};
 use crate::session::PaneId;
-use crate::settings_ai::{PageData, Request as PageRequest};
+use crate::modules::ai::settings::{PageData, Request as PageRequest};
 use crate::sidebar::{self, Content};
 use crate::theme::{self, dim, ButtonKind, PillKind};
 use crate::{fonts, App, Message, Win};

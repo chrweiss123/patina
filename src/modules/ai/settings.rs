@@ -16,7 +16,7 @@ use crate::present_view::{text, text_input};
 use iced::widget::{column, row, space};
 use iced::{Element, Length};
 
-use crate::ai::provider::{self, check_url, clean_name, valid_model, Config, Kind, Provider};
+use crate::modules::ai::provider::{self, check_url, clean_name, valid_model, Config, Kind, Provider};
 use crate::focus::{self, Spec};
 use crate::i18n::{fill, tr};
 use crate::overlay;
@@ -48,7 +48,7 @@ pub struct PageData {
     pub notice: Option<String>,
     pub policy_allows: bool,
     /// Classification levels and redaction (see `settings_ai_levels.rs`).
-    pub levels: crate::settings_ai_levels::Data,
+    pub levels: crate::modules::ai::settings_levels::Data,
 }
 
 /// A text field of the form.
@@ -77,7 +77,7 @@ pub enum Msg {
     Confirm,
     Cancel,
     /// A message of the classification sections.
-    Levels(crate::settings_ai_levels::Msg),
+    Levels(crate::modules::ai::settings_levels::Msg),
 }
 
 /// What the application is asked to do.
@@ -94,7 +94,7 @@ pub enum Request {
     RemoveKey(String),
     ListModels(String),
     /// Keep and save these classification settings.
-    Levels(crate::ai::levels::Settings),
+    Levels(crate::modules::ai::levels::Settings),
 }
 
 /// The provider being edited.
@@ -149,7 +149,7 @@ pub struct State {
     pub form: Option<Form>,
     pub ask: Option<Ask>,
     /// What is typed in the classification sections.
-    pub levels: crate::settings_ai_levels::Form,
+    pub levels: crate::modules::ai::settings_levels::Form,
 }
 
 impl State {
@@ -323,7 +323,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
 
 /// The classification levels and the redaction before sending (on the Privacy page).
 pub fn levels_sections(state: &State) -> Vec<Element<'_, Message>> {
-    crate::settings_ai_levels::sections(
+    crate::modules::ai::settings_levels::sections(
         &state.data.levels,
         &state.data.config.providers,
         &state.levels,
@@ -341,8 +341,8 @@ fn list_section(state: &State) -> Element<'_, Message> {
     }
     let group = focus::new_group();
     for provider in &data.config.providers {
-        let allowed = crate::ai::provider::check_url(&provider.url).is_ok_and(|endpoint| {
-            let port = crate::ai::levels::port_of(&endpoint.base, endpoint.secure);
+        let allowed = crate::modules::ai::provider::check_url(&provider.url).is_ok_and(|endpoint| {
+            let port = crate::modules::ai::levels::port_of(&endpoint.base, endpoint.secure);
             crate::rights_app::ai_provider_allowed(&endpoint.host, port)
         });
         let badge = if !allowed {

@@ -9,9 +9,9 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 
 use super::*;
-use crate::ai::fake_server::Server;
-use crate::ai::log::RequestLog;
-use crate::ai::provider::{Config, Kind, Provider};
+use crate::modules::ai::fake_server::Server;
+use crate::modules::ai::log::RequestLog;
+use crate::modules::ai::provider::{Config, Kind, Provider};
 use crate::blocks::tests::{command_output, feed_session};
 use crate::test_dir::TempDir;
 use crate::test_env::key_press;
@@ -87,7 +87,7 @@ fn run_io(app: &mut App) {
     run_jobs(app, jobs);
 }
 
-fn run_jobs(app: &mut App, jobs: Vec<crate::ai::chat_app::Job>) {
+fn run_jobs(app: &mut App, jobs: Vec<crate::modules::ai::chat_app::Job>) {
     for job in jobs {
         let mut messages = Vec::new();
         job(&mut |message| messages.push(message));
@@ -318,7 +318,7 @@ fn files_are_read_only_inside_the_folder_and_go_through_the_gate() {
 
 #[test]
 fn files_of_the_folder_count_as_the_highest_level() {
-    use crate::ai::levels::Kind as Of;
+    use crate::modules::ai::levels::Kind as Of;
     let server = Server::start();
     let dir = TempDir::new();
     let root = dir.join("logs");

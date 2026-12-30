@@ -450,7 +450,7 @@ pub fn export_path(
     if typed.is_empty() {
         return Err(PathError::Empty);
     }
-    if typed.len() > crate::ai::docs::MAX_PATH || typed.chars().any(char::is_control) {
+    if typed.len() > crate::modules::ai::docs::MAX_PATH || typed.chars().any(char::is_control) {
         return Err(PathError::Invalid);
     }
     let path = match (typed.strip_prefix("~/"), home) {

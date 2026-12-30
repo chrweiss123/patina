@@ -10,10 +10,10 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 
 use super::*;
-use crate::ai::docs::Kind;
-use crate::ai::fake_server::Server;
-use crate::ai::log::RequestLog;
-use crate::ai::provider::{Config, Kind as ApiKind, Provider};
+use crate::modules::ai::docs::Kind;
+use crate::modules::ai::fake_server::Server;
+use crate::modules::ai::log::RequestLog;
+use crate::modules::ai::provider::{Config, Kind as ApiKind, Provider};
 use crate::modal::Modal;
 use crate::plugin::secret::{MemoryStore, SecretText};
 use crate::test_dir::TempDir;
@@ -185,7 +185,7 @@ fn only_the_ticked_blocks_are_sent_through_the_gate() {
 
 #[test]
 fn the_blocks_keep_the_level_their_pane_had_when_the_card_opened() {
-    use crate::ai::levels::Kind as Of;
+    use crate::modules::ai::levels::Kind as Of;
     let server = Server::start();
     let dir = TempDir::new();
     let (mut app, _) = app_with(&server, dir.path());
@@ -586,8 +586,8 @@ fn set_up_confluence(app: &mut App, url: &str, email: &str, token: &str) {
     run_jobs(app);
 }
 
-use crate::ai::confluence_upload as cu;
-use crate::ai::docs_confluence::Cf;
+use crate::modules::ai::confluence_upload as cu;
+use crate::modules::ai::docs_confluence::Cf;
 
 #[test]
 fn a_confluence_upload_needs_an_approved_site_and_a_yes_and_sends_storage_format() {

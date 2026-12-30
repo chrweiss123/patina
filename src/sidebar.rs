@@ -80,9 +80,9 @@ pub enum Msg {
     /// A message of the file browser.
     Files(crate::modules::files::app::Msg),
     /// A message of the AI assistant (also its answers for the settings page).
-    Ai(crate::ai::chat_app::Msg),
+    Ai(crate::modules::ai::chat_app::Msg),
     /// A message of the AI agent.
-    Agent(crate::ai::agent::app::Msg),
+    Agent(crate::modules::ai::agent::app::Msg),
     /// A message of the semantic search (also the answers of its work).
     Search(crate::semsearch_app::Msg),
     /// A message of a plugin sidebar (also the plugin's answers).

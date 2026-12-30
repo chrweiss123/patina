@@ -22,7 +22,7 @@ use crate::{App, Message};
 use iced::Task;
 
 pub(crate) mod agents;
-mod ai;
+pub(crate) mod ai;
 mod app;
 mod blocks;
 mod broadcast;

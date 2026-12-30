@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Patina - a lean terminal with split panes.
 
-mod ai;
 mod allsearch;
 mod anim;
 mod block_header;
@@ -220,8 +219,6 @@ mod serial_app;
 mod serial_port;
 mod session;
 mod session_state;
-mod settings_ai;
-mod settings_ai_levels;
 mod settings_app;
 mod settings_checks;
 mod settings_conn;
@@ -975,11 +972,11 @@ struct Win {
     /// view has the focus, see `plugin_view_app.rs`).
     terminal_focus: Option<PaneId>,
     /// The AI chat of the window (see `ai/chat_app.rs`).
-    ai: ai::chat_app::State,
+    ai: modules::ai::chat_app::State,
     /// The open card "Documentation from command blocks" (see `ai/docs_app.rs`).
-    docs: Option<Box<ai::docs_card::State>>,
+    docs: Option<Box<modules::ai::docs_card::State>>,
     /// The AI agent of the window (see `ai/agent/`).
-    agent: ai::agent::State,
+    agent: modules::ai::agent::State,
     /// The semantic search panel of the window (see `semsearch_app.rs`).
     search: semsearch_app::Panel,
     /// Files dropped on the window and the card of an upload (see `dnd_app.rs`).
@@ -1316,7 +1313,7 @@ struct App {
     /// The tmux connections (see `tmux_app.rs`).
     tmux: tmux_app::Tmux,
     /// The AI assistant (see `ai/`).
-    ai: ai::Ai,
+    ai: modules::ai::Ai,
     /// The semantic search's index (see `semsearch_app.rs`).
     semsearch: semsearch_app::Shared,
     /// Patina Secrets: the vault, locked or unlocked (see `secrets/`).
@@ -1456,7 +1453,7 @@ enum Message {
     /// The IOC card (see `iocs_app.rs`).
     Iocs(iocs_card::Msg),
     /// The card "Documentation from command blocks" (see `ai/docs_app.rs`).
-    Docs(ai::docs_card::Msg),
+    Docs(modules::ai::docs_card::Msg),
     /// The card "Case file" and its work in the background (see `case_app.rs`).
     Case(case_app::Event),
     Timeline(timeline_app::Event),
@@ -2052,7 +2049,7 @@ impl App {
         let metrics = measure_cell(settings.appearance.font_size);
         let (tx, rx) = mpsc::unbounded();
         // The AI assistant's settings (`ai.toml`) and request log; tests have neither.
-        let ai = ai::Ai::open(
+        let ai = modules::ai::Ai::open(
             config_path.as_deref(),
             logging::state_dir().as_deref(),
             &mut notices,
@@ -4458,12 +4455,12 @@ impl App {
             menu::Message::Module(index) => self.run_module_menu(index),
             menu::Message::ResetTerminal(id) => self.reset_terminal(id),
             menu::Message::Watch(pane) => self.watch_menu(pane),
-            menu::Message::AskAi(pane) => self.ai_message(ai::chat_app::Msg::AskSelection(pane)),
+            menu::Message::AskAi(pane) => self.ai_message(modules::ai::chat_app::Msg::AskSelection(pane)),
             menu::Message::Decode(pane) => self.open_decoder(pane),
             menu::Message::FindIocs(pane) => self.open_iocs(pane),
             menu::Message::PreviewFile(pane) => self.preview_selection(pane),
-            menu::Message::AiLevel(pane) => self.ai_message(ai::chat_app::Msg::ChooseLevel(pane)),
-            menu::Message::AiAssist(pane) => self.agent_message(ai::agent::app::Msg::OpenFor(pane)),
+            menu::Message::AiLevel(pane) => self.ai_message(modules::ai::chat_app::Msg::ChooseLevel(pane)),
+            menu::Message::AiAssist(pane) => self.agent_message(modules::ai::agent::app::Msg::OpenFor(pane)),
             menu::Message::SaveScrollback(_)
             | menu::Message::ViewScrollback(_)
             | menu::Message::ToggleBookmark(..) => self.scrollback_menu(message),
@@ -4507,8 +4504,8 @@ impl App {
             menu::BlockOp::FindIocs => self.open_block_iocs(target),
             menu::BlockOp::MarkCompare => self.mark_output(target),
             menu::BlockOp::CompareMarked => self.compare_with_marked(target),
-            menu::BlockOp::AskAi => self.ai_message(ai::chat_app::Msg::AskBlock(target)),
-            menu::BlockOp::Docs => self.docs_message(ai::docs_card::Msg::Open(Some(target))),
+            menu::BlockOp::AskAi => self.ai_message(modules::ai::chat_app::Msg::AskBlock(target)),
+            menu::BlockOp::Docs => self.docs_message(modules::ai::docs_card::Msg::Open(Some(target))),
             menu::BlockOp::SelectOutput => {
                 if !pane.session.select_block_output(target.block) {
                     return Task::none();
@@ -10299,8 +10296,8 @@ impl App {
             }
             Command::AiLog => self.ai_show_log(),
             Command::Secrets(command) => self.secrets_command(command),
-            Command::AiDocs => self.docs_message(ai::docs_card::Msg::Open(None)),
-            Command::AiAgent => self.agent_message(ai::agent::app::Msg::Open),
+            Command::AiDocs => self.docs_message(modules::ai::docs_card::Msg::Open(None)),
+            Command::AiAgent => self.agent_message(modules::ai::agent::app::Msg::Open),
             Command::Search(cmd) => self.search_command(cmd),
             Command::Failures => self.open_failures(None),
             Command::Tunnels => self.open_tunnel_list(None),

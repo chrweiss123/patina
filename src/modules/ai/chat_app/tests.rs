@@ -8,11 +8,11 @@ use std::time::Duration;
 use iced::keyboard::{Key, Modifiers};
 
 use super::*;
-use crate::ai::fake_server::Server;
-use crate::ai::log::RequestLog;
-use crate::ai::provider::{Config, Kind, Provider};
+use crate::modules::ai::fake_server::Server;
+use crate::modules::ai::log::RequestLog;
+use crate::modules::ai::provider::{Config, Kind, Provider};
 use crate::plugin::secret::{MemoryStore, SecretStore};
-use crate::settings_ai::{Field, Msg as PageMsg};
+use crate::modules::ai::settings::{Field, Msg as PageMsg};
 use crate::settings_ui::{Category, Message as UiMessage};
 use crate::test_dir::TempDir;
 use crate::test_env::key_press;
@@ -477,7 +477,7 @@ fn a_key_only_goes_to_the_address_it_was_saved_for() {
     store
         .set(
             "ai:p1",
-            crate::ai::keys::KEY_ATTR,
+            crate::modules::ai::keys::KEY_ATTR,
             "old",
             &crate::plugin::secret::Token::new(KEY).unwrap(),
         )
@@ -533,7 +533,7 @@ fn keyring_work_runs_in_the_order_it_was_asked_for() {
         let _ = app.update(message);
     }
     assert_eq!(
-        crate::ai::keys::get(store.as_ref(), "p1", "http://127.0.0.1:10/v1"),
+        crate::modules::ai::keys::get(store.as_ref(), "p1", "http://127.0.0.1:10/v1"),
         Ok(crate::plugin::secret::Token::new("sk-new-2")),
         "the key is saved"
     );
@@ -568,10 +568,10 @@ fn an_older_reading_of_the_keyring_never_hides_a_newer_change() {
 
 #[test]
 fn a_new_address_drops_the_providers_level() {
-    use crate::ai::levels::Kind as Of;
+    use crate::modules::ai::levels::Kind as Of;
     let dir = TempDir::new();
     let (mut app, _store) = app_with_page(dir.path());
-    app.ai.levels_path = Some(dir.join("config").join(crate::ai::levels::FILE_NAME));
+    app.ai.levels_path = Some(dir.join("config").join(crate::modules::ai::levels::FILE_NAME));
     save_provider(&mut app, "https://llm.internal.example/v1", None);
     assert!(app.ai.levels.set(Of::Provider, "p1", Some("secret")));
     // The same address again keeps the level.
@@ -759,21 +759,21 @@ fn on_screen(app: &App) -> Vec<String> {
     texts.0
 }
 
-fn page_levels(app: &mut App, msg: crate::settings_ai_levels::Msg) {
+fn page_levels(app: &mut App, msg: crate::modules::ai::settings_levels::Msg) {
     let _ = app.update(Message::Settings(UiMessage::Ai(PageMsg::Levels(msg))));
 }
 
 #[test]
 fn data_never_goes_to_a_provider_with_too_low_a_level_when_levels_are_on() {
-    use crate::ai::levels::Kind as Of;
-    use crate::settings_ai_levels::Msg as LevelMsg;
+    use crate::modules::ai::levels::Kind as Of;
+    use crate::modules::ai::settings_levels::Msg as LevelMsg;
     let server = Server::start();
     let dir = TempDir::new();
     let mut app = app_with(
         provider(Kind::Ollama, &server.url(), true),
         &dir.join("state"),
     );
-    app.ai.levels_path = Some(dir.join("config").join(crate::ai::levels::FILE_NAME));
+    app.ai.levels_path = Some(dir.join("config").join(crate::modules::ai::levels::FILE_NAME));
     app.ai.levels.on = true;
     let pane = app.focused().id;
     crate::blocks::tests::feed_session(&app.focused().session, "classified-output-31\r\n");
@@ -864,7 +864,7 @@ fn data_never_goes_to_a_provider_with_too_low_a_level_when_levels_are_on() {
     let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
     assert_eq!(
-        crate::ai::levels::load(&path).0.level(Of::Provider, "p1"),
+        crate::modules::ai::levels::load(&path).0.level(Of::Provider, "p1"),
         Some("secret")
     );
     let _ = app.update(Message::Settings(UiMessage::Ai(PageMsg::Select(
@@ -878,7 +878,7 @@ fn data_never_goes_to_a_provider_with_too_low_a_level_when_levels_are_on() {
 
 #[test]
 fn hosts_and_broadcast_groups_give_a_pane_their_level() {
-    use crate::ai::levels::Kind as Of;
+    use crate::modules::ai::levels::Kind as Of;
     let server = Server::start();
     let dir = TempDir::new();
     let mut app = app_with(
@@ -917,7 +917,7 @@ fn hosts_and_broadcast_groups_give_a_pane_their_level() {
 
 #[test]
 fn an_attachment_keeps_the_level_its_pane_had_when_it_was_attached() {
-    use crate::ai::levels::Kind as Of;
+    use crate::modules::ai::levels::Kind as Of;
     let server = Server::start();
     let dir = TempDir::new();
     let mut app = app_with(

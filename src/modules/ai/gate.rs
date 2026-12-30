@@ -371,7 +371,7 @@ mod tests {
 
     /// A context with levels on: provider p1 of level `provider` (`None`: none).
     fn levelled<'a>(config: &'a Config, provider: Option<&str>) -> Context<'a> {
-        use crate::ai::levels::{Kind, Settings};
+        use crate::modules::ai::levels::{Kind, Settings};
         let mut settings = Settings {
             on: true,
             ..Settings::default()
@@ -400,7 +400,7 @@ mod tests {
 
     #[test]
     fn secrets_are_masked_by_default_and_nothing_else() {
-        use crate::ai::levels::Settings;
+        use crate::modules::ai::levels::Settings;
         let url = "http://127.0.0.1:11434";
         let config = config(url, Some(url));
         let context = |settings: &Settings| Context {
@@ -433,7 +433,7 @@ mod tests {
 
     #[test]
     fn values_of_the_unlocked_vault_never_leave_also_with_redaction_off() {
-        use crate::ai::levels::Settings;
+        use crate::modules::ai::levels::Settings;
         let url = "http://127.0.0.1:11434";
         let config = config(url, Some(url));
         let off = Settings {
@@ -475,7 +475,7 @@ mod tests {
             provider: provider.into(),
         };
         // Every pair of levels: through only when the provider's is at least the data's.
-        let names = crate::ai::levels::DEFAULT_NAMES;
+        let names = crate::modules::ai::levels::DEFAULT_NAMES;
         for (p, provider) in names.iter().enumerate() {
             let context = levelled(&config, Some(provider));
             for (d, data) in names.iter().enumerate() {
@@ -542,9 +542,9 @@ mod tests {
         crate::policy::set_policy_for_test(crate::policy::Policy::rules(
             "only = [\"ai.chat=127.0.0.1:11434\"]",
         ));
-        let every_category = crate::ai::levels::Settings {
+        let every_category = crate::modules::ai::levels::Settings {
             categories: crate::evidence::redact::Category::ALL.to_vec(),
-            ..crate::ai::levels::Settings::default()
+            ..crate::modules::ai::levels::Settings::default()
         };
         let context = Context {
             policy_allows: true,
@@ -570,7 +570,7 @@ mod tests {
             policy_allows: true,
             agent_allowed: true,
             config: &config,
-            rules: Rules::new(&crate::ai::levels::Settings::default(), &policy),
+            rules: Rules::new(&crate::modules::ai::levels::Settings::default(), &policy),
         };
         for request in [
             chat_of(&config, None),
@@ -593,7 +593,7 @@ mod tests {
             policy_allows: true,
             agent_allowed: true,
             config: &config,
-            rules: Rules::new(&crate::ai::levels::Settings::default(), &policy),
+            rules: Rules::new(&crate::modules::ai::levels::Settings::default(), &policy),
         };
         // The end of a large file (the agent sends its start and end), or the last lines of a
         // pane: the key's first lines are not in the text.

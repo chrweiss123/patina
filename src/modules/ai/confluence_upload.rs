@@ -279,8 +279,8 @@ fn valid_path(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai::provider::UrlError;
-    use crate::ai::upload::shown;
+    use crate::modules::ai::provider::UrlError;
+    use crate::modules::ai::upload::shown;
     use crate::plugin::secret::MemoryStore;
 
     #[test]

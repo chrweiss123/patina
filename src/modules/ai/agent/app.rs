@@ -35,12 +35,12 @@ use super::{
     MAX_FILES, MAX_FILE_BYTES, MAX_INPUT_CHARS, MAX_OUTPUT_BYTES, MAX_PANES, MAX_ROUNDS,
     OUTPUT_LINES, SYSTEM_PROMPT,
 };
-use crate::ai::chat_app::{Event, Job, Route};
-use crate::ai::client::{self, AiError, Answer, ChatMessage, Role};
-use crate::ai::context;
-use crate::ai::gate::{self, Purpose, Refused};
-use crate::ai::injection;
-use crate::ai::rights::{self, Rights};
+use crate::modules::ai::chat_app::{Event, Job, Route};
+use crate::modules::ai::client::{self, AiError, Answer, ChatMessage, Role};
+use crate::modules::ai::context;
+use crate::modules::ai::gate::{self, Purpose, Refused};
+use crate::modules::ai::injection;
+use crate::modules::ai::rights::{self, Rights};
 use crate::blocks::FinishedBlock;
 use crate::broadcast::Origin;
 use crate::i18n::{count_text, fill, tr};
@@ -1375,7 +1375,7 @@ impl App {
                 tr("Open AI settings"),
                 ButtonKind::Secondary,
                 Some(Message::Sidebar(sidebar::Msg::Ai(
-                    crate::ai::chat_app::Msg::OpenSettings,
+                    crate::modules::ai::chat_app::Msg::OpenSettings,
                 ))),
             ));
         }
