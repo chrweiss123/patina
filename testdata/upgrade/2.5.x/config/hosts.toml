@@ -1,0 +1,26 @@
+# Patina host lists. Written by Patina; comments are not kept.
+version = 1
+
+[[list]]
+name = "edge-switches"
+user = "netops"
+hosts = [
+    "sw-edge-01.example.net",
+    "admin@sw-edge-02.example.net",
+]
+
+[[list]]
+name = "Lab racks"
+device_only = true
+hosts = [
+    "lab-rack-1",
+]
+
+[[note]]
+host = "sw-edge-01.example.net"
+text = "Access switch, floor 2"
+
+[[connection]]
+host = "lab-rack-1"
+type = "telnet"
+port = 2323

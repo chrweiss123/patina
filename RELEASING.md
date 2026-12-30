@@ -113,7 +113,7 @@ to the whole section in `CHANGELOG.md` at the tag.
 The tag starts the full CI run (`.github/workflows/ci.yml`, which calls `checks.yml`,
 `docs.yml` and at the end `release.yml`): tests (also on Arch Linux in German), stress
 tests, formatting and clippy, cargo-deny and cargo-audit, fuzzing, the packages (.deb, .rpm,
-Arch, tarball, AppImage) with smoke tests on every target system, the upgrades from the oldest release still in the repositories and the previous one, the
+Arch, tarball, AppImage) with smoke tests on every target system, the upgrades from the last three releases in the package repositories, the
 example plugins and a dry run of the package repositories. `gh workflow run ci.yml --ref
 <branch> -f release_dry_run=true` runs the same on a branch, and the release job on its
 artifacts without the environment `release`: nothing is signed or published. The jobs that build what is
