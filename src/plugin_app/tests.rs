@@ -589,3 +589,27 @@ fn a_package_from_a_repository_opens_the_review_and_installs_nothing() {
     let _ = app.plugin_page_message(Page::Downloaded(Err("no".into())));
     assert_eq!(page(&app).repo_note, Some(("no".to_owned(), true)));
 }
+
+#[test]
+fn text_a_plugin_sends_always_waits_for_the_user_with_the_whole_text() {
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let pane = app.focused().id;
+    let plugin = PluginId("typist".to_owned());
+    // One short line into a pane that is not live: the answer to the right named no text, so
+    // nothing is typed before the user has seen this one.
+    assert!(app.plugin_send(&plugin, pane, "ls\n").is_ok());
+    let held = app
+        .w
+        .pending_run
+        .take()
+        .expect("the text is held for the user");
+    assert_eq!(held.bytes, b"ls");
+    assert_eq!(
+        held.warning.plugin.map(|p| p.name),
+        Some("typist".to_owned())
+    );
+    // Control characters never get that far.
+    assert!(app.plugin_send(&plugin, pane, "a\u{1b}[31m").is_err());
+    assert!(app.w.pending_run.is_none());
+}

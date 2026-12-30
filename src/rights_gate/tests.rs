@@ -248,7 +248,10 @@ mod with_the_real_engine {
         for right in ["events.output", "events.output.bytes", "pane.read", "log"] {
             assert!(gate.granted(&plugin, right), "{right}");
         }
-        assert!(!rights_app::asking(), "asking is for calls, not for delivery");
+        assert!(
+            !rights_app::asking(),
+            "asking is for calls, not for delivery"
+        );
         // The user takes the answer back on the Rights page.
         rights_app::revoke(
             &patina_rights::Who::Subject(Subject::Plugin(plugin.clone())),
