@@ -1540,7 +1540,7 @@ title_de = "Auswahl an das nächste Pane senden"
     #[test]
     fn anything_wrong_refuses_the_manifest() {
         let cases: &[(&str, &str)] = &[
-            ("api = 1", "api = 7"),
+            ("api = 1", "api = 6"),
             ("api = 1", "api = 0"),
             ("api = 1", "api = \"1\""),
             ("api = 1\n", ""),
@@ -1889,7 +1889,7 @@ title = "Alarms"
             "API 3 is this one"
         );
         assert_eq!(
-            parse(&GOOD.replace("api = 1", "api = 7")),
+            parse(&GOOD.replace("api = 1", "api = 6")),
             Err(ManifestError::NewerApi(6))
         );
         let err = parse(&GOOD.replace("\"pane.send\"", "\"pane.read\"")).unwrap_err();
