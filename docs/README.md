@@ -123,6 +123,7 @@ for writing plugins.
 - [Modules and dock points](modules.md): switch a feature off, what a module may add, the bars
 - [Rights of 3.0](rights.md): the one rights engine: levels, grants, policy
 - [The layout tree](layout-tree.md): windows, pages, splits, stacks, docks and what is saved
+- [The shell widgets](shell-widgets.md): how the layout tree is drawn: split, tabs, docks, pane frame, drop zones
 
 ## Help
 

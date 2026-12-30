@@ -114,6 +114,7 @@
 - [Modules and dock points](modules.md)
 - [Rights of 3.0](rights.md)
 - [The layout tree](layout-tree.md)
+- [The shell widgets](shell-widgets.md)
 
 # Help
 
