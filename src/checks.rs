@@ -58,8 +58,10 @@ pub const MASTER_TIMEOUT: Duration = Duration::from_secs(5);
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a whole run may take.
 pub const RUN_TIMEOUT: Duration = Duration::from_secs(60);
-/// Most bytes read of one command's output; more counts as no answer.
-pub const MAX_OUTPUT: usize = 64 * 1024;
+/// Most bytes read of one command's output; more counts as no answer (the profiles read the
+/// first 1 MiB; `cat /proc/cpuinfo` of a large server or `show interfaces` of a large switch
+/// is several hundred KiB).
+pub const MAX_OUTPUT: usize = 1024 * 1024;
 /// Most commands of one run (probe and checks).
 pub const MAX_COMMANDS: usize = 32;
 /// Most items shown of one run.
@@ -78,7 +80,7 @@ pub const ISSUE_URL: &str = "https://github.com/chrweiss123/patina/issues/new";
 /// Options of every check session, in front of `[-l user] -- host command`: no terminal, stdin
 /// from /dev/null, never a question, only over Patina's master (the control path follows), and
 /// every way to log in switched off in case the master went away (see the module comment).
-pub const CHANNEL_OPTIONS: [&str; 34] = [
+pub const CHANNEL_OPTIONS: [&str; 38] = [
     "-T",
     "-n",
     "-o",
@@ -113,7 +115,29 @@ pub const CHANNEL_OPTIONS: [&str; 34] = [
     "RequestTTY=no",
     "-o",
     "LogLevel=ERROR",
+    "-o",
+    "Tunnel=no",
+    "-o",
+    "EscapeChar=none",
 ];
+
+/// Options of OpenSSH 8.7 and newer, added when `ssh -G` shows that this ssh knows them (an
+/// older one would end at an unknown option): a session that runs the command, does not go to
+/// the background and reads nothing, whatever the user's configuration says.
+pub const NEW_CHANNEL_OPTIONS: [&str; 6] = [
+    "-o",
+    "SessionType=default",
+    "-o",
+    "ForkAfterAuthentication=no",
+    "-o",
+    "StdinNull=yes",
+];
+
+/// Whether the output of [`resolve_argv`] comes from an ssh that knows
+/// [`NEW_CHANNEL_OPTIONS`].
+pub fn knows_new_options(output: &str) -> bool {
+    output.lines().any(|line| line.starts_with("sessiontype "))
+}
 
 /// The `[checks]` settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -289,10 +313,14 @@ pub const FALLBACK_OPTIONS: [&str; 12] = [
     "ConnectionAttempts=1",
 ];
 
-/// `ssh <CHANNEL_OPTIONS> -o ControlPath=<socket> <FALLBACK_OPTIONS> [-l user] -- host`: the
-/// start of every check session; the command goes after it as one argument.
-pub fn channel_argv(socket: &Path, target: &Target) -> Vec<String> {
+/// `ssh <CHANNEL_OPTIONS> [NEW_CHANNEL_OPTIONS] -o ControlPath=<socket> <FALLBACK_OPTIONS>
+/// [-l user] -- host`: the start of every check session; the command goes after it as one
+/// argument.
+pub fn channel_argv(socket: &Path, target: &Target, new_options: bool) -> Vec<String> {
     let mut args: Vec<String> = CHANNEL_OPTIONS.iter().map(|o| (*o).to_owned()).collect();
+    if new_options {
+        args.extend(NEW_CHANNEL_OPTIONS.iter().map(|o| (*o).to_owned()));
+    }
     args.push("-o".to_owned());
     args.push(format!("ControlPath={}", socket.display()));
     args.extend(FALLBACK_OPTIONS.iter().map(|o| (*o).to_owned()));
@@ -351,12 +379,56 @@ const VERBS: [&str; 16] = [
     "ip",
 ];
 
+/// Words the floor refuses anywhere in a command (compared without case): what changes or acts
+/// on a device or a service, or reaches elsewhere.
+const FLOOR_FORBIDDEN: [&str; 38] = [
+    "configure",
+    "conf",
+    "config",
+    "set",
+    "delete",
+    "del",
+    "commit",
+    "write",
+    "wr",
+    "copy",
+    "request",
+    "reload",
+    "reboot",
+    "reset",
+    "clear",
+    "debug",
+    "install",
+    "update",
+    "upgrade",
+    "remove",
+    "add",
+    "shell",
+    "start",
+    "stop",
+    "restart",
+    "kill",
+    "exec",
+    "run",
+    "edit",
+    "load",
+    "save",
+    "undo",
+    "isolate",
+    "enable",
+    "disable",
+    "flush",
+    "netns",
+    "system-view",
+];
+
 /// The floor every command must pass besides `check_profiles::validate_command`, kept apart
 /// from it on purpose: the remote side hands the command to a shell or a device's command line,
 /// so a mistake in the profile rule must not be enough to run something else. One line of
 /// printable ASCII without any shell syntax (no chaining, pipes, substitution, redirection,
-/// quoting, globs, comments or variables), a first word from [`VERBS`], and `cat` only of
-/// status files. `None`: it passes.
+/// quoting, globs, comments or variables), no word that changes something
+/// ([`FLOOR_FORBIDDEN`]), a first word from [`VERBS`] and, per verb, only arguments that read
+/// ([`floor_args`]). `None`: it passes.
 pub fn floor(command: &str) -> Option<&'static str> {
     if command.trim().is_empty() || command.len() > MAX_COMMAND_CHARS {
         return Some("empty or too long");
@@ -370,32 +442,101 @@ pub fn floor(command: &str) -> Option<&'static str> {
     ]) {
         return Some("shell syntax");
     }
-    let mut words = command.split(' ').filter(|word| !word.is_empty());
-    let first = words.next().unwrap_or_default();
-    if !VERBS.contains(&first) {
+    let words: Vec<&str> = command.split(' ').filter(|word| !word.is_empty()).collect();
+    if words.iter().any(|word| {
+        FLOOR_FORBIDDEN
+            .iter()
+            .any(|bad| bad.eq_ignore_ascii_case(word))
+    }) {
+        return Some("a word that changes something");
+    }
+    let Some((first, rest)) = words.split_first() else {
+        return Some("empty or too long");
+    };
+    if !VERBS.contains(first) {
         return Some("not a command that only reads");
     }
-    if first == "cat" && !words.all(readable_file) {
-        return Some("not a status file");
+    if !floor_args(first, rest) {
+        return Some("arguments that do not only read");
     }
     None
 }
 
-/// The files `cat` may show: below `/proc` and `/sys`, and the release and version files.
-fn readable_file(path: &str) -> bool {
-    !path.split('/').any(|part| part == "..")
-        && (path.starts_with("/proc/")
-            || path.starts_with("/sys/")
-            || matches!(
-                path,
-                "/etc/os-release"
-                    | "/usr/lib/os-release"
-                    | "/etc/debian_version"
-                    | "/etc/redhat-release"
-                    | "/etc/version"
-                    | "/etc/board.info"
-            ))
+/// The arguments the floor lets each verb have (the profile rule then narrows them further).
+fn floor_args(verb: &str, args: &[&str]) -> bool {
+    let options = || args.iter().filter(|a| a.starts_with('-'));
+    let words = || args.iter().filter(|a| !a.starts_with('-'));
+    match verb {
+        // A device's command line: words only, no options (`display -write` is ImageMagick).
+        "show" | "display" => !args.is_empty() && options().next().is_none(),
+        check_profiles::VYATTA_WRAPPER => {
+            args.first() == Some(&"show") && options().next().is_none()
+        }
+        "cat" => !args.is_empty() && args.iter().all(|path| READABLE_FILES.contains(path)),
+        "systemctl" => {
+            words().all(|w| matches!(*w, "list-units" | "is-system-running"))
+                && options().all(|o| {
+                    o.starts_with("--") && !o.starts_with("--host") && !o.starts_with("--machine")
+                })
+        }
+        "uptime" | "uname" | "who" | "nproc" | "free" => words().next().is_none(),
+        // File system types after -x/-t, never a path.
+        "df" => !args.iter().any(|a| a.contains('/')),
+        "apt" => args == ["list", "--upgradable"],
+        "dnf" | "yum" => {
+            options().any(|o| matches!(*o, "-C" | "--cacheonly"))
+                && options().all(|o| {
+                    matches!(
+                        *o,
+                        "-C" | "--cacheonly"
+                            | "-q"
+                            | "--quiet"
+                            | "--upgrades"
+                            | "--security"
+                            | "--bugfix"
+                    )
+                })
+                && words().all(|w| matches!(*w, "check-update" | "list" | "updateinfo" | "updates"))
+        }
+        "pacman" => matches!(args, ["-Qu"] | ["-Qqu"]),
+        "ip" => {
+            let mut rest = args
+                .iter()
+                .skip_while(|a| matches!(**a, "-o" | "-s" | "-br" | "-brief" | "-d" | "-4" | "-6"));
+            let object = rest.next();
+            let tail: Vec<&&str> = rest.collect();
+            object.is_some_and(|o| matches!(*o, "link" | "addr" | "address" | "route" | "neigh"))
+                && tail.len() <= 3
+                && tail.first().is_none_or(|w| matches!(**w, "show" | "list"))
+                && !tail.iter().any(|w| w.starts_with('-'))
+        }
+        _ => false,
+    }
 }
+
+/// The files `cat` may show: small status files, named one by one (a prefix like `/proc/`
+/// would take `/proc/self/root/…`, any file, or `/proc/kmsg`, which a read consumes).
+const READABLE_FILES: [&str; 19] = [
+    "/proc/loadavg",
+    "/proc/uptime",
+    "/proc/meminfo",
+    "/proc/cpuinfo",
+    "/proc/stat",
+    "/proc/version",
+    "/proc/net/dev",
+    "/proc/mounts",
+    "/proc/swaps",
+    "/proc/diskstats",
+    "/proc/pressure/cpu",
+    "/proc/pressure/io",
+    "/proc/pressure/memory",
+    "/etc/os-release",
+    "/usr/lib/os-release",
+    "/etc/debian_version",
+    "/etc/redhat-release",
+    "/etc/version",
+    "/etc/board.info",
+];
 
 /// Device output made safe for the profile: invalid UTF-8 replaced, control and invisible
 /// characters removed except line breaks and tabs, `\r\n` read as a line break.
@@ -753,16 +894,19 @@ impl Job {
         let program = &self.target.program;
         // The literal socket of Patina's master for this target (`ssh -G` connects nowhere).
         let resolve = resolve_argv(&self.dir, &self.target);
-        let socket = match run_program(program, &resolve, master, MAX_OUTPUT, &self.cancel) {
-            Ended::Exit(Some(0), output) => socket_from(&output, &self.dir),
-            Ended::Cancelled => return Outcome::Cancelled,
-            _ => None,
-        };
+        let (socket, new_options) =
+            match run_program(program, &resolve, master, MAX_OUTPUT, &self.cancel) {
+                Ended::Exit(Some(0), output) => {
+                    (socket_from(&output, &self.dir), knows_new_options(&output))
+                }
+                Ended::Cancelled => return Outcome::Cancelled,
+                _ => (None, false),
+            };
         let Some(socket) = socket else {
             return Outcome::NoShared;
         };
         let session = Session {
-            channel: channel_argv(&socket, &self.target),
+            channel: channel_argv(&socket, &self.target, new_options),
             master: master_argv(&socket, &self.target),
             master_timeout: master,
             command_timeout: command,
@@ -782,7 +926,7 @@ impl Job {
         let probes = self.profiles.probe_commands();
         let mut detected = None;
         for command in &probes {
-            match self.run_one(&session, command, &mut shown, &mut budget) {
+            match self.run_one(&session, command, &mut shown, &mut budget, true) {
                 Fate::Answer(output) => probed.push((command.clone(), output)),
                 Fate::Cancelled => return Outcome::Cancelled,
                 Fate::Refused | Fate::NoAnswer { .. } => {
@@ -814,12 +958,17 @@ impl Job {
         // unknown with the reason (never left out, never fine).
         let mut missing: Vec<(String, String)> = Vec::new();
         for command in self.profiles.commands(&id, &enabled) {
-            // A probe's answer of a moment ago is used again (`show version` and the like).
-            if let Some((_, output)) = probed.iter().find(|(probe, _)| *probe == command) {
+            // A probe's answer of a moment ago is used again (`show version` and the like),
+            // unless it came without an exit code from a command of a shell (see `run_one`).
+            let cli = check_profiles::cli_command(&command);
+            if let Some((_, output)) = probed
+                .iter()
+                .find(|(probe, output)| *probe == command && (cli || output.exit.is_some()))
+            {
                 outputs.push((command, output.clone()));
                 continue;
             }
-            let why = match self.run_one(&session, &command, &mut shown, &mut budget) {
+            let why = match self.run_one(&session, &command, &mut shown, &mut budget, cli) {
                 Fate::Answer(output) => {
                     outputs.push((command, output));
                     continue;
@@ -878,14 +1027,18 @@ impl Job {
     /// Runs one command over the master, if the rules let it and the run has time and commands
     /// left. Exit code 255 is ssh's own failure (no session, the connection broke), so it is no
     /// answer and never an empty, "fine" output; but a device that sends no exit code at all
-    /// also ends in 255, so an output with 255 counts (without an exit code) when the master is
-    /// still there afterwards. An empty one never does: a session ssh could not open has none.
+    /// also ends in 255. With `no_exit_code` (a probe, or a command of a device's command line)
+    /// an output with 255 therefore counts, without an exit code, when the master is still
+    /// there afterwards. An empty one never does: a session ssh could not open has none. A
+    /// shell always sends an exit code, so for its commands 255 is never an answer (a cut
+    /// output must not look complete).
     fn run_one(
         &self,
         session: &Session,
         command: &str,
         shown: &mut Shown,
         budget: &mut usize,
+        no_exit_code: bool,
     ) -> Fate {
         if self.cancel.is_cancelled() {
             return Fate::Cancelled;
@@ -906,11 +1059,12 @@ impl Job {
         let program = &self.target.program;
         let timeout = session.command_timeout.min(left);
         let fate = match run_program(program, &args, timeout, MAX_OUTPUT, &self.cancel) {
-            Ended::Exit(Some(255), stdout) if !stdout.trim().is_empty() => {
+            Ended::Exit(Some(255), stdout) if no_exit_code && !stdout.trim().is_empty() => {
+                let left = session.deadline.saturating_duration_since(Instant::now());
                 match run_program(
                     program,
                     &session.master,
-                    session.master_timeout,
+                    session.master_timeout.min(left),
                     4096,
                     &self.cancel,
                 ) {
@@ -1118,7 +1272,15 @@ mod tests {
             ])
         );
         let v6 = target(&launch("[2001:db8::7]", None)).unwrap();
-        let args = channel_argv(&socket, &v6);
+        // An ssh of 8.7 or newer also gets the options that keep the session a plain command.
+        let new = channel_argv(&socket, &v6, true);
+        for option in NEW_CHANNEL_OPTIONS.iter().skip(1).step_by(2) {
+            assert!(new.contains(&(*option).to_owned()), "{option}");
+        }
+        assert!(knows_new_options("user ops\nsessiontype default\n"));
+        assert!(!knows_new_options("user ops\ncontrolpath /x\n"));
+        let args = channel_argv(&socket, &v6, false);
+        assert!(!args.iter().any(|a| a.starts_with("SessionType")));
         assert_eq!(args[args.len() - 2..], ["--", "2001:db8::7"]);
         for option in [
             "BatchMode=yes",
@@ -1303,6 +1465,8 @@ mod tests {
             "/opt/vyatta/bin/vyatta-op-cmd-wrapper configure",
             "mca-cli-op set-inform x",
         ] {
+            // The floor alone refuses each, whatever the profile rule would say.
+            assert!(floor(command).is_some(), "{command:?}");
             assert!(
                 matches!(allowed(command, &[]), Err(Refusal::NotAllowed(_))),
                 "{command:?}"
@@ -1386,6 +1550,29 @@ mod tests {
             "cat /etc/shadow",
             "cat /proc/../etc/shadow",
             "cat /etc/version/../shadow",
+            // Reading verbs with arguments that change or reach elsewhere.
+            "ip link set eth0 down",
+            "ip netns exec x id",
+            "ip route add 192.0.2.0/24 dev eth0",
+            "systemctl kill nginx",
+            "systemctl isolate rescue.target",
+            "systemctl -H other list-units",
+            "systemctl --host=other list-units",
+            "apt -o APT::Update::Pre-Invoke::=reboot update",
+            "pacman -Syu",
+            "yum -C --setopt=x=y list",
+            "dnf -C -c /tmp/x list",
+            "/opt/vyatta/bin/vyatta-op-cmd-wrapper reset ip bgp all",
+            "/opt/vyatta/bin/vyatta-op-cmd-wrapper add system image x",
+            "display -write /tmp/x version",
+            "show -x version",
+            "uname /etc",
+            "df /home",
+            "cat /proc/self/root/etc/shadow",
+            "cat /proc/1/environ",
+            "cat /proc/kmsg",
+            "cat /sys/kernel/tracing/trace_pipe",
+            "show running-config RELOAD",
         ] {
             assert!(floor(command).is_some(), "{command:?}");
         }
@@ -1666,7 +1853,7 @@ mod tests {
         let dir = TempDir::for_programs();
         let mut replies = linux();
         reply(&mut replies, LOAD, "exec sleep 30");
-        reply(&mut replies, DF, "head -c 200000 /dev/zero");
+        reply(&mut replies, DF, "head -c 2000000 /dev/zero");
         let ssh = fake_ssh(&dir, "exit 0", &replies);
         let started = Instant::now();
         let Outcome::Done(shown) = job(&ssh, &[], &[]).run_within(

@@ -51,7 +51,8 @@ only in a pane that uses Patina's [shared ssh connection](ssh-sharing.md):
    `ProxyJump` are off and the address is replaced by `127.0.0.1` port 1. Such
    a session counts as no answer. Forwardings, agent and X11 forwarding,
    `LocalCommand` and `RemoteCommand` of your ssh configuration are switched
-   off for checks too.
+   off for checks too, and with OpenSSH 8.7 or newer `SessionType`,
+   `ForkAfterAuthentication` and `StdinNull`.
 
 `Match exec` lines of your ssh configuration run for `ssh -G` and the checks
 as for any ssh call. RemoteCommand needs OpenSSH 7.6 or newer.
@@ -62,9 +63,10 @@ pane; no shell runs on this computer.
 ## Which device it is
 
 Patina runs the probe commands of the [profiles](check-profiles.md#how-a-device-is-recognised)
-one by one and stops as soon as one profile is certain: a Linux server gets
-the probes of your own profiles, `cat /etc/version`, the VyOS probe and
-`cat /etc/os-release`, never the built-in `show` or `display` probes. When a probe is refused or gets no answer, Patina stops there:
+one by one and stops as soon as one profile is certain. Probes of a device's
+command line (`show`, `display`) come last, so a Linux server gets
+`cat /etc/version`, the VyOS probe and `cat /etc/os-release` (and shell
+probes of your own profiles), never `show` or `display`. When a probe is refused or gets no answer, Patina stops there:
 the badge says **Checks: unknown** and nothing else runs.
 
 ## Read-only, always
@@ -74,7 +76,9 @@ the badge says **Checks: unknown** and nothing else runs.
   and the card says so:
   1. Patina's own floor: one line of plain ASCII without any shell syntax
      (no `;`, `|`, `&`, `$`, `<`, `>`, quotes, backticks, brackets, globs or
-     `#`), starting with a command the profiles may use.
+     `#`), no word that changes something (`set`, `delete`, `reload`, `kill`
+     …), a command the profiles may use, and per command only arguments that
+     read (`cat` only of the listed status files).
   2. The [command rule of the profiles](check-profiles.md#allowed-commands):
      read-only commands with their allowed arguments, the same rule a
      profile file is checked with when it is loaded.
@@ -85,13 +89,14 @@ the badge says **Checks: unknown** and nothing else runs.
   configuration mode is entered. Pending updates are read from the package
   cache only: `apt list --upgradable` reads it, `dnf -C` uses it without a
   refresh. A check never refreshes the cache.
-- Each command has 10 seconds, a whole run 60 seconds; output beyond 64 KiB
+- Each command has 10 seconds, a whole run 60 seconds; output beyond 1 MiB
   counts as no answer. A pane runs one check at a time, at most four run in
   all, and closing the pane ends a running check.
 - A check that was not run or got no answer shows as **Unknown** with the
   reason, never as OK. Network devices often send no exit code, so ssh ends
-  with 255: their output counts only while the shared connection is still
-  there afterwards, and an empty one never.
+  with 255: for probes and `show`/`display` commands the output then counts
+  only while the shared connection is still there afterwards, and an empty
+  one never. For a command of a shell, 255 is always no answer.
 
 Output from the server is untrusted: control and invisible characters are
 removed and every text in the card is one line of limited length. In

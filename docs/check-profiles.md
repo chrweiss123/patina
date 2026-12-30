@@ -49,8 +49,9 @@ Put files ending in `.toml` into the folder `check-profiles` next to the config 
 ```
 
 A file whose `id` is that of a built-in profile replaces it. Other profiles are tried before
-the built-in ones, in the order of their file names. At most 32 files of 64 KiB each are
-read, once, before the first check runs (restart Patina after a change). A file with a
+the built-in ones, in the order of their file names; profiles whose probe is a `show` or
+`display` command come after all others (after the Linux ones). At most 32 files of 64 KiB
+each are read, once, before the first check runs (restart Patina after a change). A file with a
 mistake is not used, or the check with the mistake is left out; the warning names the file
 and line.
 

@@ -49,6 +49,14 @@ fn timed_out() -> CommandOutput {
     }
 }
 
+/// Whether the own profile `ops-day` (probe `show version`) is tried first of all the profiles
+/// with a `show`/`display` probe, after those a shell answers.
+fn first_with_show(profiles: &Profiles) -> bool {
+    let ids = profiles.ids();
+    let at = |id: &str| ids.iter().position(|i| i == id);
+    at("ops-day").is_some() && at("ops-day") == at("linux").map(|linux| linux + 1)
+}
+
 /// The status of a report's items that needs the most attention.
 fn worst(report: &Report) -> Status {
     report
@@ -1164,8 +1172,9 @@ fn a_user_profile_adds_a_device_and_comes_first() {
     );
     let (profiles, warnings, _dir) = load_dir(&[("ops.toml", &text), ("notes.txt", "x")]);
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(profiles.ids()[0], "ops-day");
-    assert_eq!(profiles.probe_commands()[0], "show version");
+    assert!(first_with_show(&profiles), "{:?}", profiles.ids());
+    // Its probe is that of Junos and the other `show version` devices.
+    assert_eq!(profiles.probe_commands(), built_in().probe_commands());
     let probes = [("show version", net("OpsDay OS 3.1\n"))];
     assert_eq!(
         detected(&profiles, &probes),
@@ -1278,8 +1287,8 @@ fn broken_huge_and_strange_files_do_not_stop_the_others() {
     std::fs::create_dir(dir.0.join("j-folder.toml")).unwrap();
     std::fs::write(dir.0.join(".hidden.toml"), "nonsense").unwrap();
     let (profiles2, warnings2) = Profiles::load(Some(&dir.0));
-    assert_eq!(profiles.ids()[0], "ops-day");
-    assert_eq!(profiles2.ids()[0], "ops-day");
+    assert!(first_with_show(&profiles), "{:?}", profiles.ids());
+    assert!(first_with_show(&profiles2), "{:?}", profiles2.ids());
     assert_eq!(profiles2.ids().len(), built_in().ids().len() + 1);
     let all = warnings2.join("\n");
     for file in [
@@ -1314,7 +1323,7 @@ fn a_fifo_or_a_link_to_a_device_does_not_block_loading() {
     std::os::unix::fs::symlink(dir.0.join("real.toml"), dir.0.join("linked.toml")).unwrap();
     let (profiles, warnings) = Profiles::load(Some(&dir.0));
     // The link to a profile is read (same id: the second file is not used).
-    assert_eq!(profiles.ids()[0], "ops-day");
+    assert!(first_with_show(&profiles), "{:?}", profiles.ids());
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].contains("real.toml: another file already has the id"));
 }

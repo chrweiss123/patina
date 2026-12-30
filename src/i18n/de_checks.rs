@@ -108,4 +108,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The device was not recognised: a probe command was not run or gave no answer, so no check ran.",
         "Das Gerät wurde nicht erkannt: ein Erkennungsbefehl lief nicht oder bekam keine Antwort, darum lief keine Prüfung.",
     ),
+    (
+        "Own check profiles could not be read; only the built-in ones are used.",
+        "Eigene Prüfprofile konnten nicht gelesen werden; nur die eingebauten werden benutzt.",
+    ),
 ];

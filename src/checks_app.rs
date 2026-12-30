@@ -244,11 +244,14 @@ impl App {
             Task::perform(
                 crate::updater::blocking(move || job.run()),
                 move |outcome| {
-                    Message::Checks(Msg::Done {
-                        pane,
-                        run,
-                        outcome: outcome.unwrap_or(Outcome::Cancelled),
-                    })
+                    // A run that broke off shows as unknown, never the last result.
+                    let outcome = outcome.unwrap_or_else(|_| {
+                        Outcome::Done(Box::new(Shown {
+                            failed: 1,
+                            ..Shown::default()
+                        }))
+                    });
+                    Message::Checks(Msg::Done { pane, run, outcome })
                 },
             )
         }))
@@ -381,7 +384,15 @@ impl App {
         Task::perform(
             crate::updater::blocking(move || Profiles::load(user_dir.as_deref())),
             |loaded| {
-                let (profiles, warnings) = loaded.unwrap_or_else(|_| Profiles::load(None));
+                let (profiles, warnings) = loaded.unwrap_or_else(|_| {
+                    let (profiles, mut warnings) = Profiles::load(None);
+                    warnings.insert(
+                        0,
+                        tr("Own check profiles could not be read; only the built-in ones are used.")
+                            .to_owned(),
+                    );
+                    (profiles, warnings)
+                });
                 Message::Checks(Msg::Loaded(Arc::new(profiles), warnings))
             },
         )

@@ -9,7 +9,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use super::*;
-use crate::check_profiles::Report;
+use crate::check_profiles::{cli_command, Report};
 use crate::checks_app::{badge, View};
 use crate::connection::Launch;
 use crate::test_dir::TempDir;
@@ -768,5 +768,67 @@ fn a_hostile_own_profile_cannot_send_more_than_the_rules_allow() {
     assert!(
         shown.items.iter().all(|i| i.status != Level::Ok),
         "{shown:?}"
+    );
+}
+
+#[test]
+fn an_own_network_profile_does_not_send_show_to_a_linux_host() {
+    // Own profiles are tried before the built-in ones, but a `show`/`display` probe only after
+    // every probe a shell answers.
+    let folder = TempDir::new();
+    fs::write(
+        folder.0.join("acme.toml"),
+        "id = \"acme\"\nvendor = \"Acme\"\nprobe = \"show version\"\ndetect = '^Acme'\n\
+         \n[[check]]\nkey = \"version\"\nlabel = \"Version\"\ncommand = \"show version\"\nrule = \"info\"\npattern = '^Acme (?P<value>.+)'\n",
+    )
+    .unwrap();
+    let (profiles, warnings) = Profiles::load(Some(&folder.0));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let profiles = Arc::new(profiles);
+    assert_eq!(profiles.ids()[0], "unifi-switch");
+    let dir = TempDir::for_programs();
+    let ssh = fake_ssh(&dir, &device("linux-debian"), &[]);
+    let shown = run(job(&ssh, &profiles, &[], &[]));
+    assert_eq!(shown.profile, "linux-debian");
+    assert!(
+        !sent(&dir).iter().any(|c| cli_command(c)),
+        "{:?}",
+        sent(&dir)
+    );
+    // A device of the own profile is still found.
+    let acme = Device {
+        profile: "acme",
+        kind: Kind::Network,
+        replies: Vec::new(),
+    };
+    let dir = TempDir::for_programs();
+    let extra = [(
+        "show version".to_owned(),
+        "echo Acme 2.1; exit 255".to_owned(),
+    )];
+    let ssh = fake_ssh(&dir, &acme, &extra);
+    let shown = run(job(&ssh, &profiles, &[], &[]));
+    assert_eq!(shown.profile, "acme");
+    assert_eq!(shown.items[0].status, Level::Ok);
+    assert_eq!(shown.items[0].detail, "2.1");
+}
+
+#[test]
+fn exit_code_255_is_no_answer_for_a_command_of_a_shell() {
+    // A Linux command that ends with 255 and output (cut off, killed by a signal) is never
+    // taken as complete, even with the master still there.
+    let profiles = profiles();
+    let dir = TempDir::for_programs();
+    let file = path("linux-debian", "df.txt");
+    let extra = [(
+        DF.to_owned(),
+        format!("head -n 2 '{}'; exit 255", file.display()),
+    )];
+    let ssh = fake_ssh(&dir, &device("linux-debian"), &extra);
+    let shown = run(job(&ssh, &profiles, &[], &[]));
+    let df = shown.items.iter().find(|i| i.key == "filesystems").unwrap();
+    assert_eq!(
+        (df.status, df.detail.as_str()),
+        (Level::Unknown, "No answer.")
     );
 }

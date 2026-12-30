@@ -191,6 +191,9 @@ pub struct Profiles {
     list: Vec<Profile>,
 }
 
+// The runner shows every check of a profile.
+const _: () = assert!(format::MAX_CHECKS <= crate::checks::MAX_ITEMS);
+
 // The runner shares the profiles with its worker threads.
 const _: () = {
     const fn shared<T: Send + Sync>() {}
@@ -272,6 +275,9 @@ impl Profiles {
             .cloned()
             .collect();
         ordered.extend(list);
+        // A probe of a device's command line (`show`, `display`) only after every probe a shell
+        // answers, own profiles included: a Linux host is recognised before it would get one.
+        ordered.sort_by_key(|profile| cli_command(&profile.probe));
         (Profiles { list: ordered }, warnings)
     }
 
@@ -467,6 +473,12 @@ impl Profiles {
             unsupported: None,
         }
     }
+}
+
+/// Whether `command` is one of a network device's command line (`show …`, `display …`), which
+/// a host with a shell does not know.
+pub fn cli_command(command: &str) -> bool {
+    matches!(command.split(' ').next(), Some("show" | "display"))
 }
 
 /// The `*.toml` files of `dir` (not hidden, regular files), sorted by name, at most
