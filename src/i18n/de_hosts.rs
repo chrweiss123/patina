@@ -48,6 +48,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The list name must be 1 to 64 characters long, without spaces or commas.",
         "Der Listenname muss 1 bis 64 Zeichen lang sein, ohne Leerzeichen und Kommas.",
     ),
+    ("e.g. dns-live", "z. B. dns-live"),
     // The inventory (inventory_app.rs)
     (
         "{file} cannot be read ({reason}); it is left as it is and nothing is saved to it.",
@@ -68,6 +69,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "The host “{key}” was not taken into the inventory: its key is taken or it is not valid.",
         "Der Host „{key}“ kam nicht ins Inventar: Sein Schlüssel ist vergeben oder ungültig.",
+    ),
+    (
+        "The inventory had entries Patina could not keep; the previous version was saved as {path}.",
+        "Das Inventar enthielt Einträge, die Patina nicht übernehmen konnte; die vorherige Fassung wurde als {path} gesichert.",
     ),
     ("This is not a usable host.", "Das ist kein brauchbarer Host."),
     ("A host with this name exists.", "Einen Host mit diesem Namen gibt es schon."),

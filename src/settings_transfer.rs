@@ -671,7 +671,7 @@ mod tests {
     fn device_only_lists_are_counted() {
         let dir = TempDir::new();
         let path = dir.0.join("hosts.toml");
-        std::fs::write(
+        crate::inventory_lists::write_text(
             &path,
             "[[list]]\nname = \"a\"\nhosts = [\"h\"]\n\n[[list]]\nname = \"b\"\ndevice_only = true\nhosts = [\"p\"]\n",
         )

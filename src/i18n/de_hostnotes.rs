@@ -15,10 +15,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "inventory.json: {count} host info entries could not be used and were left out.",
         "inventory.json: {count} Hosthinweise waren nicht brauchbar und wurden weggelassen.",
     ),
-    (
-        "host-info.toml had comments Patina could not keep; the previous version was saved as {path}.",
-        "host-info.toml enthielt Kommentare, die Patina nicht übernehmen konnte; die vorherige Fassung wurde als {path} gesichert.",
-    ),
     ("Open documentation", "Doku öffnen"),
     (
         "Only when the host info of the pane has links",

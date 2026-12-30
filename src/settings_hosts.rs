@@ -456,10 +456,6 @@ impl State {
                 self.show_notes(Err(err));
             }
         }
-        // A file from a newer Patina is said where its lists are shown (once per opening).
-        if self.lists_error.is_none() {
-            self.lists_error = self.lists_path.as_deref().and_then(lists::newer_notice_at);
-        }
         self.notes_notice = None;
         self.conn.open(self.lists_path.as_deref());
     }
@@ -1717,7 +1713,7 @@ fn list_editor(editor: &ListEditor) -> Element<'_, Message> {
         setting(
             tr("Name").to_owned(),
             None,
-            input("e.g. DNS live", "list-name", &editor.name, Msg::EditorName)
+            input("e.g. dns-live", "list-name", &editor.name, Msg::EditorName)
         ),
         setting(
             tr("User").to_owned(),
@@ -2330,17 +2326,17 @@ mod tests {
         let mut state = state(&dir);
         state.open(&settings);
         let _ = state.update(Msg::EditList("DNS".into()), &settings);
-        let _ = state.update(Msg::EditorName("DNS servers".into()), &settings);
+        let _ = state.update(Msg::EditorName("DNS-servers".into()), &settings);
         let applied = state
             .update(Msg::EditorSave, &settings)
             .expect("the snippet follows the new name");
-        assert_eq!(list_names(&path), ["DNS servers"]);
-        assert_eq!(applied.snippets.list[0].scope.host_lists, ["DNS servers"]);
+        assert_eq!(list_names(&path), ["DNS-servers"]);
+        assert_eq!(applied.snippets.list[0].scope.host_lists, ["DNS-servers"]);
         let mut expected = settings.clone();
         expected.snippets = applied.snippets.clone();
         assert_eq!(applied, expected, "only the snippets change");
         // A save without a new name changes no settings.
-        let _ = state.update(Msg::EditList("DNS servers".into()), &applied);
+        let _ = state.update(Msg::EditList("DNS-servers".into()), &applied);
         editor_hosts(&mut state, "ns1 ns2", &applied);
         assert_eq!(state.update(Msg::EditorSave, &applied), None);
         assert!(state.editor.is_none());
@@ -2356,7 +2352,7 @@ mod tests {
         assert!(state.lists.is_empty());
         let _ = state.update(Msg::NewList, &settings);
         // Nothing typed: no hosts.
-        let _ = state.update(Msg::EditorName("DNS live".into()), &settings);
+        let _ = state.update(Msg::EditorName("DNS-live".into()), &settings);
         let _ = state.update(Msg::EditorSave, &settings);
         assert_eq!(
             state.editor.as_ref().and_then(|e| e.error.as_deref()),
@@ -2383,7 +2379,7 @@ mod tests {
             .as_ref()
             .and_then(|e| e.error.as_deref())
             .is_some_and(|e| e.contains("name")));
-        let _ = state.update(Msg::EditorName(" DNS live ".into()), &settings);
+        let _ = state.update(Msg::EditorName(" DNS-live ".into()), &settings);
         let _ = state.update(Msg::EditorUserMode(UserMode::Other), &settings);
         let _ = state.update(Msg::EditorUser("-root".into()), &settings);
         let _ = state.update(Msg::EditorSave, &settings);
@@ -2397,12 +2393,12 @@ mod tests {
         let _ = state.update(Msg::EditorUser(" root ".into()), &settings);
         let _ = state.update(Msg::EditorSave, &settings);
         assert!(state.editor.is_none());
-        let want = list("DNS live", Some("root"), &["dns-live-01", "dns-live-02"]);
+        let want = list("DNS-live", Some("root"), &["dns-live-01", "dns-live-02"]);
         assert_eq!(crate::inventory_lists::load(&path).unwrap(), std::slice::from_ref(&want));
         assert_eq!(state.lists, [want]);
         // A second new list may not take the same name.
         let _ = state.update(Msg::NewList, &settings);
-        let _ = state.update(Msg::EditorName("DNS live".into()), &settings);
+        let _ = state.update(Msg::EditorName("DNS-live".into()), &settings);
         editor_hosts(&mut state, "other", &settings);
         let _ = state.update(Msg::EditorSave, &settings);
         assert!(state
@@ -2506,28 +2502,6 @@ mod tests {
                 .expect("a button")
         };
         assert!(position(Msg::DeleteCancel) < position(Msg::DeleteConfirm));
-    }
-
-    #[test]
-    fn lists_from_a_newer_patina_are_reported_when_the_page_opens() {
-        let dir = TempDir::new();
-        let path = dir.0.join("hosts.toml");
-        let settings = Settings::default();
-        let text = "version = 2\n\n[[list]]\nname = \"DNS\"\nhosts = [\"dns1\"]\n";
-        std::fs::write(&path, text).unwrap();
-        let mut state = state(&dir);
-        state.open(&settings);
-        assert_eq!(state.lists.len(), 1, "the lists are still shown");
-        assert_eq!(
-            state.lists_error,
-            Some(crate::formats::newer_notice(crate::formats::Kind::Hosts, 2))
-        );
-        // A current file says nothing.
-        std::fs::write(&path, text.replace("version = 2", "version = 1")).unwrap();
-        state.open(&settings);
-        assert_eq!(state.lists_error, None);
-        assert_eq!(lists::newer_notice("[[list]]\n"), None);
-        assert_eq!(lists::newer_notice("version = \"x\"\n"), None);
     }
 
     #[test]

@@ -113,6 +113,7 @@ impl App {
     /// Shows the host info the inventory holds now (after a change of the file on disk, a team
     /// library or the settings).
     pub(crate) fn host_info_reload(&mut self) {
+        let _ = self.inventory.refresh();
         let (entries, dropped) = self.inventory.info();
         if let Some(notice) = dropped_notice(dropped) {
             self.add_notice(notice);

@@ -508,8 +508,8 @@ mod tests {
                 text: "uptime".into(),
                 ..crate::snippets::Snippet::default()
             });
-        fs::write(
-            dir.join("other-hosts.toml"),
+        crate::inventory_lists::write_text(
+            &dir.join("other-hosts.toml"),
             "[[list]]\nname = \"web\"\nhosts = [\"web1\"]\n\n[[note]]\nhost = \"web1\"\ntext = \"front\"\n",
         )
         .unwrap();

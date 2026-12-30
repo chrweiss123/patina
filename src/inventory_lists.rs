@@ -103,3 +103,29 @@ pub fn set_notes(path: &Path, notes: Vec<HostNote>) -> Saved {
 pub fn set_connections(path: &Path, connections: Vec<HostConnection>) -> Saved {
     change(path, |app| app.set_connections(connections))
 }
+
+/// The host info entries of the file; `None` when the file cannot be read for sure (it is
+/// never written over then).
+pub fn load_info(path: &Path) -> Option<Vec<crate::host_info::Entry>> {
+    let app = InventoryApp::open(Some(path.to_owned()), None);
+    if app.store_error().is_some() {
+        return None;
+    }
+    let (entries, dropped) = app.info();
+    (dropped == 0).then_some(entries)
+}
+
+/// Replaces the host info entries.
+pub fn save_info(path: &Path, entries: &[crate::host_info::Entry]) -> Saved {
+    change(path, |app| app.set_info(entries))
+}
+
+/// Tests write their lists as 2.x wrote them (`hosts.toml` text); a text that does not read is
+/// written as it is, so the tests of a broken file keep one.
+#[cfg(test)]
+pub fn write_text(path: &Path, text: &str) -> Result<(), String> {
+    match crate::hosts::lists::parse_file(text) {
+        Ok(file) => save(path, &crate::hosts::lists::kept(file)).map(|_| ()),
+        Err(_) => std::fs::write(path, text).map_err(|e| e.to_string()),
+    }
+}
