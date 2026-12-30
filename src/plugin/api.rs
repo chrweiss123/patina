@@ -473,6 +473,108 @@ struct PaneInfo<'a> {
     host: Option<&'a str>,
 }
 
+/// `value` with every known secret value replaced by its placeholder in every string (also
+/// the names of objects); how many places. Numbers that spell a value count too.
+fn hide_in_json(value: &mut serde_json::Value) -> usize {
+    use crate::secrets::mask::{finds, redact_in_place, PLACEHOLDER};
+    use serde_json::Value;
+    match value {
+        Value::String(text) => redact_in_place(text),
+        Value::Number(number) => {
+            if finds(&number.to_string()).is_empty() {
+                0
+            } else {
+                *value = Value::String(PLACEHOLDER.to_owned());
+                1
+            }
+        }
+        Value::Array(items) => items.iter_mut().map(hide_in_json).sum(),
+        Value::Object(map) => {
+            let mut count = 0;
+            let mut hidden = serde_json::Map::new();
+            for (key, mut item) in std::mem::take(map) {
+                count += hide_in_json(&mut item);
+                let mut name = key;
+                count += redact_in_place(&mut name);
+                // Two names that became one keep the later value (the placeholder says all).
+                hidden.insert(name, item);
+            }
+            *map = hidden;
+            count
+        }
+        Value::Null | Value::Bool(_) => 0,
+    }
+}
+
+/// `channels` with every known secret value replaced by its placeholder in the data.
+pub fn channels_without_secrets(channels: &Channels) -> Channels {
+    channels
+        .iter()
+        .map(|(id, value)| {
+            let mut data = (*value.data).clone();
+            let hidden = if hide_in_json(&mut data) == 0 {
+                value.data.clone()
+            } else {
+                std::sync::Arc::new(data)
+            };
+            (
+                id.clone(),
+                channels::ChannelValue {
+                    data: hidden,
+                    ..value.clone()
+                },
+            )
+        })
+        .collect()
+}
+
+/// `call` with every value of the vault, and of the password managers read since, replaced by
+/// its placeholder in the texts that come from the user's panes, from channels and from servers
+/// (a plugin may be allowed to read the screen, a selection, a rule's text or a response, never
+/// a secret that stands in them). Nothing is copied while no value is looked for.
+pub fn without_secrets(call: &Call) -> std::borrow::Cow<'_, Call> {
+    use crate::secrets::mask::{active, redact_in_place};
+    if !active() {
+        return std::borrow::Cow::Borrowed(call);
+    }
+    let mut call = call.clone();
+    let hide = |text: &mut String| {
+        redact_in_place(text);
+    };
+    match &mut call {
+        Call::Command {
+            context: Some(context),
+            ..
+        } => {
+            hide(&mut context.screen);
+            context.selection.iter_mut().for_each(hide);
+        }
+        Call::Menu { selection, .. } => selection.iter_mut().for_each(hide),
+        Call::RuleEvent(event) => {
+            event.command.iter_mut().for_each(hide);
+            event.values.values_mut().for_each(hide);
+            if let Some(data) = &mut event.data {
+                let mut changed = (**data).clone();
+                if hide_in_json(&mut changed) > 0 {
+                    *data = std::sync::Arc::new(changed);
+                }
+            }
+        }
+        Call::Enrich { iocs } => iocs.iter_mut().for_each(|(_, value)| hide(value)),
+        Call::Fetched { responses, .. } => {
+            for response in responses {
+                if let Ok(reply) = &mut response.result {
+                    hide(&mut reply.body);
+                    hide(&mut reply.content_type);
+                    reply.location.iter_mut().for_each(hide);
+                }
+            }
+        }
+        _ => {}
+    }
+    std::borrow::Cow::Owned(call)
+}
+
 /// The request for `call` to a plugin of manifest API `api`, as JSON.
 #[cfg(test)]
 pub fn request_json(call: &Call, api: u32, lang: Lang) -> Vec<u8> {
@@ -499,6 +601,17 @@ pub fn request_json_git(
     settings: Option<&SettingsJson>,
     git: Option<&PaneGit>,
 ) -> Vec<u8> {
+    // Every request of every call goes through here: no value of the vault or of a password
+    // manager leaves in a text taken from a pane, a channel or a server's response.
+    let call = without_secrets(call);
+    let call: &Call = &call;
+    let hidden;
+    let channels = if crate::secrets::mask::active() {
+        hidden = channels_without_secrets(channels);
+        &hidden
+    } else {
+        channels
+    };
     let (command, context) = match call {
         Call::Command { id, context } => (Some(id.as_str()), context.as_ref()),
         // A sidebar's exchange carries the sidebar's id where a command's carries its own.
@@ -2534,5 +2647,86 @@ mod tests {
             ))
         );
         assert!(parse(&Call::Hosts, &" ".repeat(MAX_OUTPUT + 1)).is_err());
+    }
+
+    /// A plugin gets no secret in the channel data of a rule's event, in the channels a request
+    /// carries, or in a server's response: the request is built in one place for all of them.
+    #[test]
+    fn requests_carry_no_value_of_the_vault_or_the_managers_anywhere() {
+        use crate::secrets::{mask, SecretValue};
+        mask::tests::publish_values(&["Vault-Pass-77"]);
+        mask::learn(&[SecretValue::new(b"Keyring-Pass-88")]);
+        let data = std::sync::Arc::new(serde_json::json!({
+            "user": "bob",
+            "note": "pw is vault-PASS-77",
+            "list": ["x", {"Keyring-Pass-88": 1, "ok": "Keyring-Pass-88"}],
+            "pin": 123456,
+        }));
+        mask::tests::publish_values(&["Vault-Pass-77", "123456"]);
+        mask::learn(&[SecretValue::new(b"Keyring-Pass-88")]);
+        let event = Call::RuleEvent(Box::new(RuleEvent {
+            rule: "r".into(),
+            trigger: "channel",
+            channel: Some("c".into()),
+            data: Some(data.clone()),
+            ..RuleEvent::default()
+        }));
+        let fetched = Call::Fetched {
+            origin: FetchFor::Command,
+            command: Some("x".into()),
+            state: None,
+            responses: vec![Response {
+                id: "1".into(),
+                result: Ok(Reply {
+                    status: 200,
+                    content_type: "text/plain".into(),
+                    location: Some("https://a.example/?k=Keyring-Pass-88".into()),
+                    body: "echo Vault-Pass-77 and keyring-pass-88".into(),
+                }),
+            }],
+        };
+        let mut channels = Channels::new();
+        channels.insert("p.c".into(), channel((*data).clone(), 5));
+        for call in [&event, &fetched, &Call::Status] {
+            let with_channels = if matches!(call, Call::Fetched { .. }) {
+                &Channels::new()
+            } else {
+                &channels
+            };
+            let request = String::from_utf8(request_json_git(
+                call,
+                6,
+                Lang::En,
+                with_channels,
+                None,
+                None,
+            ))
+            .unwrap();
+            for secret in [
+                "Vault-Pass-77",
+                "ault-PASS-77",
+                "Keyring-Pass-88",
+                "eyring-pass-88",
+                "123456",
+            ] {
+                assert!(!request.contains(secret), "{secret} in {request}");
+            }
+            assert!(
+                request.contains("[SECRET]")
+                    || matches!(call, Call::Status) && request.contains("[SECRET]"),
+                "{request}"
+            );
+            assert!(!request.is_empty());
+        }
+        // What is not a secret stays; the original data is not changed.
+        let request =
+            String::from_utf8(request_json_git(&event, 6, Lang::En, &channels, None, None))
+                .unwrap();
+        assert!(request.contains("bob"), "{request}");
+        assert!(data["note"].as_str().unwrap().contains("vault-PASS-77"));
+        mask::publish(None);
+        let plain = String::from_utf8(request_json_git(&event, 6, Lang::En, &channels, None, None))
+            .unwrap();
+        assert!(plain.contains("Keyring-Pass-88") && plain.contains("123456"));
     }
 }
