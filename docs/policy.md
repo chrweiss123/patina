@@ -108,14 +108,12 @@ this list; a policy with `deny = ["net.*"]` refuses `net.fetch` and `net.token`.
 | `pane.git` | Read the git state of a pane |
 | `commands.invoke` | Run a command of Patina |
 | `clipboard.write` | Copy to the clipboard |
-| `clipboard.read` | Read the clipboard |
 | `clipboard.history` | Keep a clipboard history |
 | `notify.desktop` | Show desktop notifications |
 | `notify.toast` | Show messages in the window |
 | `store.use` | Keep its own data |
 | `net.fetch` | Reach a server on the network |
 | `net.token` | Send a stored token to a server |
-| `inventory.read` | Read the host inventory |
 | `inventory.provide` | Provide hosts to the inventory |
 | `snippets.read` | Read the snippets |
 | `rules.suggest` | Suggest rules |
@@ -127,8 +125,6 @@ this list; a policy with `deny = ["net.*"]` refuses `net.fetch` and `net.token`.
 | `plugin.fs` | Use the files of the computer |
 | `secrets.read` | Read a secret |
 | `secrets.list` | List the names of secrets |
-| `secrets.write` | Store a secret |
-| `secrets.export` | Export secrets |
 | `ai.chat` | Send requests to an AI provider |
 | `ai.agent.read` | Let the agent read |
 | `ai.agent.suggest` | Let the agent suggest commands |
