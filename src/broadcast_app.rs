@@ -317,19 +317,24 @@ impl App {
         self.pane_facts(tab, pane).live
     }
 
+    /// Whether `host` is a live host: it fits the live pattern or carries the tag `live`.
+    pub(crate) fn is_live_host(&self, host: &str) -> bool {
+        guard::is_live(host, &self.settings.broadcast.live_pattern)
+            || self.inventory.is_live_tagged(host)
+    }
+
     /// Whether `pane` looks live without asking its processes: it was opened for a live host,
     /// or its host or the host its prompt shows matches the live pattern.
     fn looks_live(&self, pane: &Pane) -> bool {
-        let pattern = &self.settings.broadcast.live_pattern;
         pane.live
             || pane
                 .host
                 .as_deref()
-                .is_some_and(|host| guard::is_live(host, pattern))
+                .is_some_and(|host| self.is_live_host(host))
             || pane
                 .prompt
                 .current()
-                .is_some_and(|identity| guard::is_live(&identity.host, pattern))
+                .is_some_and(|identity| self.is_live_host(&identity.host))
     }
 
     /// Whether the live host guard asks before a dangerous command reaches `pane`: whenever
@@ -344,20 +349,25 @@ impl App {
     /// a live host. Reads `/proc`: asked only when a dangerous command was found.
     fn runs_live_connection(&self, pane: &Pane) -> bool {
         pane.host.is_none()
-            && pane.foreground_connection().is_some_and(|seen| {
-                guard::is_live(&seen.host, &self.settings.broadcast.live_pattern)
-            })
+            && pane
+                .foreground_connection()
+                .is_some_and(|seen| self.is_live_host(&seen.host))
     }
 
     /// What the pattern filter of the selection knows about `pane` (of `tab`).
     pub(crate) fn pane_facts(&self, tab: &Tab, pane: &Pane) -> Facts {
-        let pattern = &self.settings.broadcast.live_pattern;
         let hosts = self.scope_target(tab, pane).hosts;
-        let live = pane.live || hosts.iter().any(|host| guard::is_live(host, pattern));
+        let live = pane.live || hosts.iter().any(|host| self.is_live_host(host));
+        let labels = hosts
+            .iter()
+            .filter_map(|host| self.inventory.labels_of(host))
+            .flat_map(|l| crate::broadcast_filter::labels_of(&l.tags, &l.groups))
+            .collect();
         Facts {
             name: pick_name(pane),
             hosts,
             live,
+            labels,
         }
     }
 
@@ -2685,5 +2695,22 @@ mod tests {
         let _ = app.update(Message::SettingsChanged(Box::new(settings)));
         assert!(!path.exists());
         assert_eq!(history(&app), ["w"]);
+    }
+
+    #[test]
+    fn a_host_with_the_tag_live_is_live_like_one_that_fits_the_pattern() {
+        let mut app = app();
+        app.settings.broadcast.live_pattern = "prod-*".into();
+        app.inventory
+            .add_manual(crate::inventory_store::StoredHost {
+                name: "db-x".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(app.is_live_host("prod-web") && !app.is_live_host("db-x"));
+        let tags = ["live".to_owned()].into();
+        app.inventory.set_tags("db-x", &tags).unwrap();
+        assert!(app.is_live_host("db-x") && app.is_live_host("root@DB-X."));
+        assert!(!app.is_live_host("db-y"));
     }
 }

@@ -562,7 +562,7 @@ impl App {
                     .and_then(panename::sanitize_name)
                     .or_else(|| panename::sanitize_name(&launch.title()));
                 pane.launched = true;
-                pane.live = guard::is_live(&launch.host, &self.settings.broadcast.live_pattern);
+                pane.live = self.is_live_host(&launch.host);
                 pane.note = self.note_for(Some(launch.host.as_str()));
                 pane.host = Some(launch.host.clone());
                 pane.status = connection::Status::Running;

@@ -724,6 +724,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
                         name: SAMPLE.into(),
                         hosts: vec!["bastion".into()],
                         live: false,
+                        labels: Vec::new(),
                     },
                     checked: true,
                 }],

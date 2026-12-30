@@ -8380,7 +8380,7 @@ impl App {
                 Some(shown) => format!("{shown}@{}", host.name),
                 None => host.name.clone(),
             };
-            let live = live || guard::is_live(&host.name, &self.settings.broadcast.live_pattern);
+            let live = live || self.is_live_host(&host.name);
             members.push(group::Member {
                 title,
                 program,
@@ -9012,13 +9012,15 @@ impl App {
     /// pattern may have changed. A pane that becomes live gets its label strip.
     fn reevaluate_live(&mut self) {
         let pattern = self.settings.broadcast.live_pattern.clone();
+        let tagged = self.inventory.live_names();
         let metrics = self.metrics;
         for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
             for (maximised, pane) in tab.panes_mut_flagged() {
                 let Some(host) = pane.host.as_deref() else {
                     continue;
                 };
-                let live = guard::is_live(host, &pattern);
+                let live = guard::is_live(host, &pattern)
+                    || tagged.contains(&hosts::comparable_host(host));
                 if live != pane.live {
                     pane.change_strip(maximised, metrics, |pane| pane.live = live);
                 }
@@ -9550,7 +9552,7 @@ impl App {
             .and_then(panename::sanitize_name)
             .or_else(|| panename::sanitize_name(&launch.title()));
         pane.launched = true;
-        pane.live = guard::is_live(&launch.host, &self.settings.broadcast.live_pattern);
+        pane.live = self.is_live_host(&launch.host);
         pane.note = self.note_for(Some(launch.host.as_str()));
         pane.info = self.host_info_card(Some(launch.host.as_str()));
         pane.host = Some(launch.host.clone());

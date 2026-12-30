@@ -326,6 +326,16 @@ impl InventoryApp {
         self.labels.get(&hosts::comparable_host(host))
     }
 
+    /// The names (and host names) of the hosts that carry the tag `live`, as `comparable_host`.
+    pub fn live_names(&self) -> HashSet<String> {
+        let mut names = HashSet::new();
+        for host in self.inv.by_tag(LIVE_TAG) {
+            names.insert(hosts::comparable_host(&host.name));
+            names.insert(hosts::comparable_host(&host.hostname));
+        }
+        names
+    }
+
     /// Whether the host carries the tag `live`.
     pub fn is_live_tagged(&self, host: &str) -> bool {
         self.labels_of(host)

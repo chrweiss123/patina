@@ -307,6 +307,7 @@ fn filter(text: &str) {
             name: name.to_owned(),
             hosts: host.iter().cloned().collect(),
             live: index % 2 == 1,
+            labels: vec!["tag:prod".to_owned(), "group:site".to_owned()],
         };
         let shouted = Facts {
             name: name.to_ascii_uppercase(),
@@ -316,6 +317,7 @@ fn filter(text: &str) {
                 .map(|host| host.to_ascii_uppercase())
                 .collect(),
             live: facts.live,
+            labels: facts.labels.clone(),
         };
         for pattern in &patterns {
             let found = broadcast_filter::matches(pattern, &facts);

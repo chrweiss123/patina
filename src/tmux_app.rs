@@ -703,7 +703,7 @@ impl App {
         session.set_remote(true);
         let mut new = Pane::new(id, session);
         new.editor = editor_app::PaneEditor::for_new_pane(self.settings.editor.enabled);
-        new.live = guard::is_live(&host, &self.settings.broadcast.live_pattern);
+        new.live = self.is_live_host(&host);
         new.note = self.note_for(Some(host.as_str()));
         new.host = Some(host);
         new.tmux = Some(PaneRef { link, pane });

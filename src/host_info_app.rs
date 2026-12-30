@@ -138,6 +138,8 @@ impl App {
                 self.add_notice(notice);
             }
             self.host_info_reload();
+            // A host may have got or lost the tag `live`.
+            self.reevaluate_live();
         }
     }
 
