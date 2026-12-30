@@ -445,3 +445,13 @@ fn relays_toml() {
 fn relay_invite() {
     run("relay_invite", patina_fuzz::relay_invite);
 }
+
+#[test]
+fn core_chord() {
+    run("core_chord", patina_fuzz::core_chord);
+}
+
+#[test]
+fn core_args() {
+    run("core_args", patina_fuzz::core_args);
+}

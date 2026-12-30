@@ -56,6 +56,8 @@ libloading = "0.8.9"
 # The end-to-end protocol of remote access and live sharing (link/), a library of the
 # workspace: used as a normal dependency, not compiled from source paths.
 patina-link = { path = "../link" }
+# The 3.0 crates, as normal dependencies.
+patina-commands = { path = "../crates/patina-commands" }
 # The invitation parser of the relay client (remote/paths/relays.rs), as in Patina.
 patina-relay = { path = "../relay", default-features = false }
 # The pairing code as a QR code and wiped secrets (remote/devices/), as in Patina.
@@ -567,6 +569,20 @@ bench = false
 [[bin]]
 name = "vault"
 path = "fuzz_targets/vault.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_chord"
+path = "fuzz_targets/core_chord.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_args"
+path = "fuzz_targets/core_args.rs"
 test = false
 doc = false
 bench = false
