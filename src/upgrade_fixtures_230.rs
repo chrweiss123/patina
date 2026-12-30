@@ -14,9 +14,9 @@ use super::*;
 use crate::session_state::{self, Layout, ViewSnap};
 use crate::test_dir::TempDir;
 
-/// The folders of 2.3.0 copied into a temporary home: (config folder `<config home>/patina`,
-/// data folder, state folder `<state home>/patina`).
-fn copied(temp: &TempDir) -> (PathBuf, PathBuf, PathBuf) {
+/// The folders of `version` (a folder of testdata/upgrade/) copied into a temporary home:
+/// (config folder `<config home>/patina`, data folder, state folder `<state home>/patina`).
+pub(super) fn copied(temp: &TempDir, version: &str) -> (PathBuf, PathBuf, PathBuf) {
     fn copy(from: &Path, to: &Path) {
         fs::create_dir_all(to).unwrap();
         for entry in fs::read_dir(from).unwrap() {
@@ -29,7 +29,9 @@ fn copied(temp: &TempDir) -> (PathBuf, PathBuf, PathBuf) {
             }
         }
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/upgrade/2.3.0");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("testdata/upgrade")
+        .join(version);
     let config = temp.0.join("config/patina");
     let data = temp.0.join("data");
     let state = temp.0.join("state/patina");
@@ -40,7 +42,7 @@ fn copied(temp: &TempDir) -> (PathBuf, PathBuf, PathBuf) {
 }
 
 /// Every file under `dir` with its bytes.
-fn files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+pub(super) fn files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
     let mut found = std::collections::BTreeMap::new();
     let mut todo = vec![dir.to_owned()];
     while let Some(folder) = todo.pop() {
@@ -59,7 +61,7 @@ fn files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
 #[test]
 fn the_settings_of_2_3_load_cleanly_and_keep_every_value() {
     let temp = TempDir::new();
-    let (config_dir, _, _) = copied(&temp);
+    let (config_dir, _, _) = copied(&temp, "2.3.0");
     let path = config_dir.join("config.toml");
     let old = fs::read_to_string(&path).unwrap();
     let report = config::load_from(&path);
@@ -103,7 +105,7 @@ fn the_alarm_list_of_2_3_is_listed_granted_and_loaded_as_before() {
     use crate::plugin::install::{self, Origin};
     use crate::plugin::{settings, store, Right};
     let temp = TempDir::new();
-    let (config_dir, data, _) = copied(&temp);
+    let (config_dir, data, _) = copied(&temp, "2.3.0");
     let before = files(&data);
     let (installed, problems) = install::list(&data);
     assert!(problems.is_empty(), "{problems:?}");
@@ -216,7 +218,7 @@ fn panes_of(snapshot: &session_state::Snapshot) -> Vec<Vec<Seen>> {
 #[test]
 fn the_session_of_2_3_keeps_its_panes_and_is_written_back_unchanged() {
     let temp = TempDir::new();
-    let (_, _, state) = copied(&temp);
+    let (_, _, state) = copied(&temp, "2.3.0");
     let file = state.join("session.json");
     let old = fs::read(&file).unwrap();
     let snapshot = session_state::load(&file).expect("the session is read");
@@ -259,7 +261,7 @@ fn the_session_of_2_3_keeps_its_panes_and_is_written_back_unchanged() {
 #[test]
 fn a_session_with_plugin_views_is_read_leniently() {
     let temp = TempDir::new();
-    let (_, _, state) = copied(&temp);
+    let (_, _, state) = copied(&temp, "2.3.0");
     let file = state.join("session.json");
     let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     let view = serde_json::json!({"plugin": "alarm-list", "panel": "alarms"});
@@ -298,7 +300,7 @@ fn a_session_with_plugin_views_is_read_leniently() {
 #[test]
 fn the_check_of_the_2_3_folders_finds_nothing_and_writes_nothing() {
     let temp = TempDir::new();
-    let (config_dir, data, _) = copied(&temp);
+    let (config_dir, data, _) = copied(&temp, "2.3.0");
     let before = files(&temp.0);
     let notices = crate::config_check::notices(&config_dir.join("config.toml"), Some(&data));
     assert!(notices.is_empty(), "{notices:?}");
