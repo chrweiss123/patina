@@ -109,6 +109,12 @@ qrcode = { version = "0.14.1", default-features = false }
 # The 3.0 shell (src/shell/): the layout tree it draws, the ids it uses and the design tokens.
 patina-ids = { path = "crates/patina-ids" }
 patina-layout = { path = "crates/patina-layout" }
+patina-commands = { path = "crates/patina-commands" }
+patina-docks = { path = "crates/patina-docks" }
+patina-modules = { path = "crates/patina-modules" }
+patina-settings = { path = "crates/patina-settings" }
+patina-when = { path = "crates/patina-when" }
+patina-fluent = { path = "crates/patina-fluent" }
 patina-tokens = { path = "crates/patina-tokens" }
 # Argon2id (RFC 9106) of Patina's own vault (secrets/kdf.rs) and Argon2d/Argon2id of KeePass
 # databases (secret_providers/kdbx/). RustCrypto, pure Rust, MIT OR Apache-2.0; no password-hash

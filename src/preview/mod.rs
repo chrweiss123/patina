@@ -22,6 +22,7 @@ pub mod csv;
 pub mod doc;
 pub mod json;
 pub mod markdown;
+pub mod module;
 pub mod source;
 pub mod text;
 pub mod tree;
