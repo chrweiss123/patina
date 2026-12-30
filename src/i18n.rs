@@ -81,6 +81,7 @@ mod de_password;
 mod de_picker;
 mod de_plugin_display;
 mod de_plugin_extend;
+mod de_plugin7;
 mod de_plugin_net;
 mod de_plugin_repos;
 mod de_plugin_ui;
@@ -130,7 +131,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 119] = [
+const TABLES: [&[(&str, &str)]; 120] = [
     de_agent::ENTRIES,
     de_agent_stop::ENTRIES,
     de_ai::ENTRIES,
@@ -190,6 +191,7 @@ const TABLES: [&[(&str, &str)]; 119] = [
     de_plugins::ENTRIES,
     de_groups::ENTRIES,
     de_transfer::ENTRIES,
+    de_plugin7::ENTRIES,
     de_plugin_net::ENTRIES,
     de_plugin_repos::ENTRIES,
     de_display::ENTRIES,
