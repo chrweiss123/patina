@@ -136,6 +136,28 @@ pub struct Settings {
     pub secrets: crate::secrets::SecretSettings,
     /// Connection checks of host panes (see `checks.rs`).
     pub checks: crate::checks::Settings,
+    /// The file preview pane (see `preview/`).
+    pub preview: PreviewSettings,
+}
+
+/// The file preview pane: the most it reads of a file, whether a log follows its end and
+/// whether long lines wrap (`[preview]`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviewSettings {
+    /// MiB read of a file (`crate::preview::MIB_RANGE`).
+    pub max_size_mib: u32,
+    pub follow: bool,
+    pub wrap: bool,
+}
+
+impl Default for PreviewSettings {
+    fn default() -> Self {
+        Self {
+            max_size_mib: crate::preview::MIB_RANGE.0,
+            follow: false,
+            wrap: false,
+        }
+    }
 }
 
 /// Plugins: the master switch. Which plugins are installed, enabled and allowed what lives
@@ -1634,6 +1656,7 @@ fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
                         | "sharing"
                         | "secrets"
                         | "checks"
+                        | "preview"
                 );
                 if skipping {
                     reader.dropped += 1;
@@ -2257,6 +2280,20 @@ impl Reader<'_> {
                 true
             }
             ("checks", _) => self.checks_pair(key, &name, value),
+            ("preview", "max_size_mib") => {
+                let (_, min, max) = crate::preview::MIB_RANGE;
+                self.out.preview.max_size_mib =
+                    self.int_in(&name, &value, (min, max), base.preview.max_size_mib);
+                true
+            }
+            ("preview", "follow") => {
+                self.out.preview.follow = self.boolean(&name, &value, base.preview.follow);
+                true
+            }
+            ("preview", "wrap") => {
+                self.out.preview.wrap = self.boolean(&name, &value, base.preview.wrap);
+                true
+            }
             ("recording", "folder") => {
                 self.out.recording.folder = self.text(&name, &value, &base.recording.folder);
                 true
@@ -3447,6 +3484,11 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!("lists = {}\n", quote(&checks.lists)));
     out.push_str(&format!("interval_minutes = {}\n", checks.interval_minutes));
     out.push_str(&format!("off = {}\n\n", array(&checks.off)));
+    let preview = &settings.preview;
+    out.push_str("[preview]\n");
+    out.push_str(&format!("max_size_mib = {}\n", preview.max_size_mib));
+    out.push_str(&format!("follow = {}\n", preview.follow));
+    out.push_str(&format!("wrap = {}\n\n", preview.wrap));
 
     let hidden: Vec<String> = settings
         .menu
@@ -4496,6 +4538,25 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_preview_section_is_read_clamped_and_written() {
+        use super::*;
+        let report = parse("[preview]\nmax_size_mib = 99\nfollow = true\nwrap = true\n");
+        let p = &report.settings.preview;
+        assert_eq!((p.max_size_mib, p.follow, p.wrap), (8, true, true));
+        assert_eq!(
+            parse("[preview]\nmax_size_mib = 0\n")
+                .settings
+                .preview
+                .max_size_mib,
+            1
+        );
+        assert_eq!(Settings::default().preview.max_size_mib, 8);
+        let again = parse(&serialize(&report.settings)).settings;
+        assert_eq!(again.preview, report.settings.preview);
+        assert!(!parse("[preview]\nbogus = 1\n").notices.is_empty());
+    }
+
     use super::*;
     use std::collections::BTreeSet;
 

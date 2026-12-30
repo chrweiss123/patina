@@ -55,6 +55,8 @@ pub enum Msg {
     /// Entry `index`: a folder (or link) is opened, a file previewed.
     Open(usize),
     ClosePreview,
+    /// The file `index` in a preview pane beside the terminal (see `preview_app.rs`).
+    PreviewInPane(usize),
     Download(usize),
     Upload(usize),
     /// `cd` to the highlighted folder (else the open one) into the focused pane's input.
@@ -287,6 +289,18 @@ impl State {
     }
 }
 
+impl App {
+    /// The browser's SFTP connection when it is connected to `launch`'s host (a preview pane
+    /// reads over it too).
+    pub(crate) fn files_session(&self, launch: &Launch) -> Option<Shared> {
+        let state = &self.w.files;
+        state
+            .connected_to(launch)
+            .then(|| state.remote.as_ref().map(|r| r.session.clone()))
+            .flatten()
+    }
+}
+
 fn same_host(a: &Launch, b: &Launch) -> bool {
     hosts::host_key(&a.host) == hosts::host_key(&b.host) && a.user == b.user
 }
@@ -302,13 +316,21 @@ fn same_place(a: &Option<Launch>, b: &Option<Launch>) -> bool {
 
 /// Starts the connection: `ssh … sftp`.
 #[cfg(not(test))]
-fn spawn(program: &str, args: &[String], _fake: Option<PathBuf>) -> Result<Session, String> {
+pub(crate) fn spawn(
+    program: &str,
+    args: &[String],
+    _fake: Option<PathBuf>,
+) -> Result<Session, String> {
     files::connect(program, args)
 }
 
 /// Tests: the fake server, never ssh.
 #[cfg(test)]
-fn spawn(_program: &str, _args: &[String], fake: Option<PathBuf>) -> Result<Session, String> {
+pub(crate) fn spawn(
+    _program: &str,
+    _args: &[String],
+    fake: Option<PathBuf>,
+) -> Result<Session, String> {
     let root = fake.ok_or("tests start no ssh")?;
     let (reader, writer) = crate::sftp::fake::start(&root);
     Session::over(reader, writer)
@@ -556,6 +578,18 @@ impl App {
             Msg::ClosePreview => {
                 self.w.files.preview = None;
                 Task::none()
+            }
+            Msg::PreviewInPane(index) => {
+                let state = &self.w.files;
+                let (Some(at), Some(entry)) = (&state.at, state.listing.entries.get(index)) else {
+                    return Task::none();
+                };
+                if entry.kind != Kind::File {
+                    return Task::none();
+                }
+                let path = files::join(&at.dir, &entry.name);
+                let launch = at.launch.clone();
+                return self.open_preview(&path, launch);
             }
             Msg::Download(index) => self.files_download(index),
             Msg::Upload(index) => self.files_upload(index),
@@ -1157,6 +1191,9 @@ impl App {
                 None => tr("Open a host to upload to it.").to_owned(),
             }
         };
+        if entry.is_some_and(|entry| entry.kind == Kind::File) {
+            buttons.push(action(tr("Preview in pane"), Msg::PreviewInPane(index)));
+        }
         if entry.is_some() {
             buttons.push(action(tr("Rename"), Msg::Rename(index)));
             buttons.push(action(tr("Delete"), Msg::Delete(index)));
@@ -1490,6 +1527,37 @@ mod tests {
     fn select(app: &mut App, name: &str) {
         let index = names(app).iter().position(|n| n == name).expect(name);
         app.w.files.selected = index;
+    }
+
+    #[test]
+    fn a_file_of_the_host_opens_in_a_preview_pane_over_the_browsers_connection() {
+        let host = TempDir::sub("files-preview-host");
+        let local = TempDir::sub("files-preview-local");
+        std::fs::write(host.join("notes.md"), b"# Hi\n").unwrap();
+        let mut app = app_with_host(host.path(), local.path());
+        shortcut(&mut app);
+        key(&mut app, Named::ArrowDown, Modifiers::empty());
+        key(&mut app, Named::Enter, Modifiers::empty());
+        run_jobs(&mut app);
+        select(&mut app, "notes.md");
+        let index = app.w.files.selected;
+        let panes = app.tab().panes.len();
+        ui(&mut app, Msg::PreviewInPane(index));
+        assert_eq!(app.tab().panes.len(), panes + 1);
+        let id = app.focused().id;
+        let preview = &app.previews[&id];
+        assert_eq!(preview.state.path, "/notes.md");
+        // The browser is connected to the host: its connection is used, no second one.
+        assert!(preview.has_connection());
+        // A folder is no preview.
+        let before = app.tab().panes.len();
+        std::fs::create_dir(host.join("dir")).unwrap();
+        ui(&mut app, Msg::Reload);
+        run_jobs(&mut app);
+        select(&mut app, "dir");
+        let index = app.w.files.selected;
+        ui(&mut app, Msg::PreviewInPane(index));
+        assert_eq!(app.tab().panes.len(), before);
     }
 
     #[test]

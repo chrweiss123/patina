@@ -679,11 +679,23 @@ impl<R: Read, W: Write> Client<R, W> {
         limit: u64,
         progress: &mut dyn FnMut(u64),
     ) -> Result<(u64, bool), Error> {
+        self.read_from(path, 0, out, limit, progress)
+    }
+
+    /// [`Self::read`] starting `start` bytes into the file (the count is of the bytes copied).
+    pub fn read_from(
+        &mut self,
+        path: &str,
+        start: u64,
+        out: &mut dyn Write,
+        limit: u64,
+        progress: &mut dyn FnMut(u64),
+    ) -> Result<(u64, bool), Error> {
         let mut body = string_body(path);
         put_u32(&mut body, OPEN_READ);
         put_attrs(&mut body, &Attrs::default());
         let handle = self.handle(OPEN, &body)?;
-        let result = self.read_handle(&handle, out, limit, progress);
+        let result = self.read_handle(&handle, start, out, limit, progress);
         if !matches!(result, Err(Error::Io(_) | Error::Malformed)) {
             self.close(&handle)?;
         }
@@ -693,6 +705,7 @@ impl<R: Read, W: Write> Client<R, W> {
     fn read_handle(
         &mut self,
         handle: &[u8],
+        start: u64,
         out: &mut dyn Write,
         limit: u64,
         progress: &mut dyn FnMut(u64),
@@ -703,7 +716,7 @@ impl<R: Read, W: Write> Client<R, W> {
             let want = (limit.saturating_add(1) - offset).min(u64::from(CHUNK)) as u32;
             let mut body = Vec::new();
             put_string(&mut body, handle);
-            put_u64(&mut body, offset);
+            put_u64(&mut body, start.saturating_add(offset));
             put_u32(&mut body, want);
             match self.request(READ, &body)? {
                 Response::Data { data, .. } => {

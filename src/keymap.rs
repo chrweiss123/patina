@@ -409,7 +409,17 @@ fn command_of(row: &Row) -> Option<Command> {
         owner: ModuleId::parse(row.owner).ok()?,
         title: MsgRef::new(&row.title_key()),
         category: row.category(),
-        args: Vec::new(),
+        // The one command of the table that takes an argument: the path `preview.open` shows.
+        args: if row.id == "preview.open" {
+            vec![patina_commands::ArgSpec::new(
+                "path",
+                MsgRef::new("cmd-preview-open-path"),
+                patina_commands::ArgKind::Text { max_len: 4096 },
+            )
+            .optional()]
+        } else {
+            Vec::new()
+        },
         when: When::parse(row.when).ok()?,
         right: Some(Right(row.right.to_owned())),
         repeats: row.repeats,

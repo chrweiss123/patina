@@ -12,7 +12,7 @@ run it? Then it runs.
   `broadcast.stop`). Ids of plugin commands are `plugin.<plugin>.<command>`.
 - **owner**: the module that offers it, `core` for the shell itself. The features that become
   modules in 3.0 (`ai`, `files`, `case`, `secrets`, `checks`, `soc`, `relay`, `broadcast`,
-  `agents`, `tunnels`, `blocks`, `filler`, `presentation`, `clipboard`) use their module id as
+  `agents`, `tunnels`, `blocks`, `filler`, `presentation`, `clipboard`, `preview`) use their module id as
   owner and as prefix. A module that is switched off leaves its commands out of the palette, the
   menus and the shortcuts, and they do not run.
 - **title**: the Fluent id `cmd-<id with dashes>`, shown in English or German.
@@ -72,7 +72,7 @@ Yes or no: `pane.is_ssh`, `selection`, `key.bare`, `pane.alt_screen`, `pane.prom
 
 Text: `pane.kind`, `pane.host`, `focus`, `os`.
 
-`module.<id>.enabled` is true for every module that is on (`ai`, `files`, `case`, `secrets`, `checks`, `soc`, `relay`, `broadcast`, `agents`, `tunnels`, `blocks`, `filler`, `presentation`, `clipboard`).
+`module.<id>.enabled` is true for every module that is on (`ai`, `files`, `case`, `secrets`, `checks`, `soc`, `relay`, `broadcast`, `agents`, `tunnels`, `blocks`, `filler`, `presentation`, `clipboard`, `preview`).
 A key that is not set is false (or empty text), so a typo in a `when` hides a command instead of
 showing it.
 
@@ -148,7 +148,7 @@ showing it.
 
 Commands that had no shortcut in 2.x (the palette and menu entries) are new ids: `terminal.reset`,
 `edit.copy.markdown`, `selection.compare.mark`, `scrollback.save`, `bookmark.show`, `tmux.connect`,
-`case.new`, `soc.decode`, `soc.iocs.find`, `broadcast.start.tab`, `ai.log`, `layout.save.tab`, `workspace.save`, `info.whats-new`,
+`case.new`, `soc.decode`, `soc.iocs.find`, `preview.open`, `preview.find`, `broadcast.start.tab`, `ai.log`, `layout.save.tab`, `workspace.save`, `info.whats-new`,
 `tab.pin.toggle`, `tab.close.others`, `relay.share.pane`, `blocks.copy-output`, …; all of them
 show up in the palette and in Settings → Keyboard shortcuts, where they can be given a chord.
 `[menu] hidden` uses the same ids (`pane.split.down`, `blocks.run-again`).

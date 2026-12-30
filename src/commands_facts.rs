@@ -132,6 +132,7 @@ pub const MODULES: &[&str] = &[
     "filler",
     "presentation",
     "clipboard",
+    "preview",
 ];
 
 /// Which modules are on, as the context keys, the palette and the key lookup need to know. The

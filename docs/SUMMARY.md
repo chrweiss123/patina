@@ -63,6 +63,7 @@
 - [Runbooks](runbooks.md)
 - [Team library](team-library.md)
 - [File browser](file-browser.md)
+- [File preview](file-preview.md)
 - [AI assistant](ai-assistant.md)
 - [Documentation from command blocks](ai-docs.md)
 - [AI agent](ai-agent.md)

@@ -95,6 +95,7 @@ mod de_plugins;
 mod de_policy;
 mod de_polish;
 mod de_present;
+mod de_preview;
 mod de_profiles;
 mod de_recording;
 mod de_relay_share;
@@ -230,6 +231,7 @@ const TABLES: [&[(&str, &str)]; 127] = [
     de_jobs::ENTRIES,
     de_coding_agents::ENTRIES,
     de_present::ENTRIES,
+    de_preview::ENTRIES,
     de_workspaces::ENTRIES,
     de_git::ENTRIES,
     de_follow::ENTRIES,

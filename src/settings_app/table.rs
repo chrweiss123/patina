@@ -162,6 +162,12 @@ pub(super) const SECTIONS: &[SectionDef] = &[
         order: 35,
     },
     SectionDef {
+        id: "preview",
+        owner: "preview",
+        title: "File preview",
+        order: 36,
+    },
+    SectionDef {
         id: "blocks",
         owner: "blocks",
         title: "Command blocks",
@@ -459,6 +465,14 @@ pub(super) const ROWS: &[Row] = &[
         .lock("settings.pin.clipboard-history")
         .group("Scrollback and selection")
         .help("Patina's own copies, kept only in memory for this long. Copies with a password or key are never kept."),
+    row("preview.max_size_mib", "preview", C::Terminal, "Most a preview reads of a file").words("preview vorschau size groesse mib")
+        .kind(K::Int(1, 8, 1))
+        .group("File preview")
+        .help("The first part of a file the preview pane shows, in MiB (a log: the last part). Never more than 8 MiB, 100000 lines."),
+    row("preview.follow", "preview", C::Terminal, "A preview of a log follows its end").words("preview vorschau log tail follow")
+        .group("File preview"),
+    row("preview.wrap", "preview", C::Terminal, "Preview wraps long lines").words("preview vorschau umbruch wrap")
+        .group("File preview"),
     row("terminal.files_follow", "files", C::Terminal, "File browser follows the pane's folder").words("osc 7 cwd folder ordner sftp dateibrowser")
         .group("Shell")
         .adv()

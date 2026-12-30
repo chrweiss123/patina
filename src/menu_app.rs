@@ -16,6 +16,7 @@ impl App {
             state.vpn = self.vpn_menu_entry(pane).map(|active| (pane, active));
             state.share = self.share_menu_entry(pane).map(|shared| (pane, shared));
             state.docs = self.docs_menu_entry(pane);
+            state.preview = self.preview_menu_entry(pane);
         }
         state.setup = menu::Setup {
             no_snippets: self.settings.snippets.list.is_empty()

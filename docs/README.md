@@ -50,6 +50,7 @@ for writing plugins.
 - [Connection types](connection-types.md): mosh and telnet (with its warning), per host or typed in the picker
 - [Serial consoles](serial-console.md): USB serial adapters and serial ports in a pane, without extra programs
 - [File browser](file-browser.md): local folders and ssh hosts over SFTP, preview, download, upload
+- [File preview](file-preview.md): Markdown, JSON, YAML, CSV, logs and PNG in a read-only pane, local or over ssh
 - [Drag and drop](drag-and-drop.md): a dropped file types its path into a local pane or uploads to an ssh host
 
 ## Broadcast

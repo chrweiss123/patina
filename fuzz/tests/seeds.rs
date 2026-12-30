@@ -222,6 +222,16 @@ fn ioc_list() {
 }
 
 #[test]
+fn preview_markdown() {
+    run("preview_markdown", patina_fuzz::preview_markdown);
+}
+
+#[test]
+fn preview_structured() {
+    run("preview_structured", patina_fuzz::preview_structured);
+}
+
+#[test]
 fn timestamp() {
     run("timestamp", patina_fuzz::timestamp);
 }
