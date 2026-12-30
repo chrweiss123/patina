@@ -61,7 +61,7 @@ fn check_host(host: &str, user: Option<&str>) {
 }
 
 /// The host list of the "Open hosts" dialog (`hosts::parse_list`), and the same text as the
-/// command line of a pane (`hosts::ssh_destination`, used to offer "reconnect").
+/// command line of a pane (`hosts::ssh_endpoint`, used to offer "reconnect").
 pub fn host_list(data: &[u8]) {
     let Some(text) = utf8(data) else {
         return;
@@ -104,8 +104,14 @@ pub fn host_list(data: &[u8]) {
     } else {
         text.split_whitespace().map(str::to_owned).collect()
     };
-    if let Some((host, user)) = hosts::ssh_destination(&argv) {
+    if let Some((host, user, port)) = hosts::ssh_endpoint(&argv) {
         check_host(&host, user.as_deref());
+        assert_ne!(port, Some(0), "port 0 accepted: {argv:?}");
+    }
+    // `host:port` splits into a host that passes on its own and a port of 1 to 65535.
+    if let Some((rest, port)) = hosts::split_port(text.trim()) {
+        assert_ne!(port, Some(0), "{text:?}");
+        assert!(rest.len() <= text.len());
     }
 }
 

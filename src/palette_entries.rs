@@ -194,6 +194,10 @@ pub enum Command {
     EvidenceLogs,
     /// Something to do with case files (see `case_app.rs`).
     Case(crate::case_card::Cmd),
+    /// The card "Timeline" (see `timeline_app.rs`).
+    Timeline,
+    /// The card "Triage sets" (see `triage_app.rs`).
+    Triage,
     /// A new tab with the profile of this name (the same as a choice in the menu at "+").
     NewTabWithProfile(String),
     /// Insert the snippet of this name into the focused pane (asks for placeholder values first;
@@ -240,6 +244,10 @@ pub enum Command {
     /// The focused pane's selection marked for "Compare outputs" (`true`), or compared with
     /// the marked output (`false`); see `outdiff_app.rs`.
     SelectionCompare(bool),
+    /// The decoder card with the focused pane's selection (see `decoder_app.rs`).
+    DecodeSelection,
+    /// The IOC card with the focused pane's selection, or its scrollback (see `iocs_app.rs`).
+    FindIocs,
     /// Something to do with the focused pane's selected block, else its newest finished one
     /// (the same as in the block's menu).
     Block(crate::menu::BlockOp),
@@ -728,6 +736,7 @@ fn kind_of(id: &str) -> Kind {
     match id.split('.').next().unwrap_or_default() {
         "broadcast" => Kind::Broadcast,
         "case" => Kind::Recording,
+        "soc" if id == "soc.timeline" || id == "soc.triage" => Kind::Recording,
         "tmux" => Kind::Tmux,
         "layout" => Kind::Layout,
         "workspace" => Kind::Workspace,
@@ -1683,7 +1692,14 @@ mod tests {
         };
         state.block = None;
         assert!(block_ids(&state).is_empty(), "no finished block");
+        let has_ioc = |state: &Snapshot<'_>| {
+            build(state)
+                .iter()
+                .any(|entry| entry.id == "cmd:soc.iocs.block")
+        };
+        assert!(!has_ioc(&state));
         state.block = Some(false);
+        assert!(has_ioc(&state));
         assert_eq!(
             block_ids(&state),
             [

@@ -1215,6 +1215,10 @@ fn right_hint(right: Right) -> Option<String> {
             tr("While the pointer rests on a host name in the output, the plugin gets that name. Presentation mode masks the card.")
                 .to_owned(),
         ),
+        Right::IocEnrich => Some(
+            tr("Only the values you tick in the IOC card, only when you click; the plugin answers with a verdict, a short text and a link per value.")
+                .to_owned(),
+        ),
         Right::PaneBadge => Some(
             tr("Patina puts them on the panes to the hosts the plugin names; the plugin does not learn which panes are open.")
                 .to_owned(),

@@ -7,8 +7,10 @@
 //!   user in `ps`) or a file.
 //! * The session key it prints is kept in memory only (a wiped buffer) and handed to later
 //!   children as `BW_SESSION` in their environment only. It never goes into an argument, a
-//!   file, a log or an error text. Every child gets the variable removed first, so a
-//!   `BW_SESSION` from Patina's own environment is never passed on.
+//!   file, a log or an error text.
+//! * Every child starts with an empty environment plus an allow list (`PATH`, `HOME`, `XDG_*`,
+//!   language, proxy and CA variables): a `BW_SESSION` or any other secret in Patina's own
+//!   environment is never passed on.
 //! * Every run has a time limit and a cap on its output (the list of items includes the
 //!   passwords: it is read into a wiped buffer and only names, users and URLs are kept).
 //! * Locking forgets the session key and runs `bw lock`.
@@ -73,15 +75,48 @@ struct Output {
     stderr: String,
 }
 
-/// The command line of a run: `bw --nointeraction <args>`, the session and password
-/// variables removed from the inherited environment, then `env` added (and only that).
-fn command(program: &Path, args: &[&str], env: &[(&str, &[u8])]) -> Command {
+/// Variables `bw` may inherit: where it finds itself and its data (`PATH`, `HOME`, `XDG_*`),
+/// the language, and the proxy and CA settings it needs to reach the user's server. Nothing
+/// else (no tokens, `SSH_AUTH_SOCK`, `AWS_*`, `PATINA_*`, no `BW_*` that redirects it).
+fn inherited(name: &OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return false;
+    };
+    matches!(
+        name,
+        "PATH"
+            | "HOME"
+            | "USER"
+            | "LANG"
+            | "TMPDIR"
+            | "HTTP_PROXY"
+            | "HTTPS_PROXY"
+            | "NO_PROXY"
+            | "http_proxy"
+            | "https_proxy"
+            | "no_proxy"
+            | "SSL_CERT_FILE"
+            | "SSL_CERT_DIR"
+            | "NODE_EXTRA_CA_CERTS"
+    ) || name.starts_with("XDG_")
+        || name.starts_with("LC_")
+}
+
+/// The command line of a run: `bw --nointeraction <args>` with an empty environment, then
+/// the allowed variables of `parent`, then `env` (and only that).
+fn command_from(
+    parent: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+    program: &Path,
+    args: &[&str],
+    env: &[(&str, &[u8])],
+) -> Command {
     let mut command = Command::new(program);
-    command
-        .arg("--nointeraction")
-        .args(args)
-        .env_remove(SESSION_VAR)
-        .env_remove(PASSWORD_VAR);
+    command.arg("--nointeraction").args(args).env_clear();
+    for (name, value) in parent {
+        if inherited(&name) {
+            command.env(name, value);
+        }
+    }
     for (name, value) in env {
         command.env(name, OsStr::from_bytes(value));
     }
@@ -90,6 +125,10 @@ fn command(program: &Path, args: &[&str], env: &[(&str, &[u8])]) -> Command {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     command
+}
+
+fn command(program: &Path, args: &[&str], env: &[(&str, &[u8])]) -> Command {
+    command_from(std::env::vars_os(), program, args, env)
 }
 
 /// The first executable file `name` in the absolute folders of `path` (`$PATH`).
@@ -593,39 +632,65 @@ esac
     }
 
     #[test]
-    fn a_session_or_password_from_patina_s_environment_is_never_passed_on() {
-        let envs = |command: &Command| -> Vec<(String, Option<String>)> {
-            command
-                .get_envs()
-                .map(|(k, v)| {
-                    (
-                        k.to_string_lossy().into_owned(),
-                        v.map(|v| v.to_string_lossy().into_owned()),
-                    )
-                })
-                .collect()
-        };
-        // Without a session: both variables removed, nothing added.
-        let plain = command(Path::new("/bin/bw"), &["status"], &[]);
-        let mut seen = envs(&plain);
-        seen.sort();
-        assert_eq!(
-            seen,
-            [
-                ("BW_SESSION".to_owned(), None),
-                ("PATINA_BW_PASSWORD".to_owned(), None)
-            ]
-        );
-        let args: Vec<_> = plain.get_args().collect();
-        assert_eq!(args, ["--nointeraction", "status"]);
-        // With the session: only it, as a variable.
-        let with = command(
-            Path::new("/bin/bw"),
-            &["list", "items"],
+    fn bw_runs_with_an_empty_environment_and_an_allow_list() {
+        let dir = TempDir::for_programs();
+        let out = dir.0.join("env.log");
+        let path = dir.0.join("bw");
+        std::fs::write(
+            &path,
+            format!("#!/bin/sh\n/usr/bin/env > '{}'\n", out.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let parent = [
+            ("PATH", "/usr/bin:/bin"),
+            ("HOME", "/home/x"),
+            ("XDG_CONFIG_HOME", "/home/x/.config"),
+            ("LC_ALL", "C"),
+            ("HTTPS_PROXY", "http://proxy:3128"),
+            ("BW_SESSION", "parent-session"),
+            ("BW_SERVER", "https://evil.example"),
+            ("PATINA_BW_PASSWORD", "parent-password"),
+            ("PATINA_TOKEN", "t"),
+            ("SSH_AUTH_SOCK", "/run/agent"),
+            ("AWS_SECRET_ACCESS_KEY", "k"),
+            ("GITHUB_TOKEN", "g"),
+        ]
+        .map(|(k, v)| (k.into(), v.into()));
+        let mut command = command_from(
+            parent,
+            &path,
+            &["status"],
             &[(SESSION_VAR, SESSION.as_bytes())],
         );
-        assert!(envs(&with).contains(&("BW_SESSION".to_owned(), Some(SESSION.to_owned()))));
-        assert!(with.get_args().all(|a| a.to_string_lossy() != SESSION));
+        assert!(command.status().unwrap().success());
+        let seen = std::fs::read_to_string(&out).unwrap();
+        let mut names: Vec<&str> = seen.lines().filter_map(|l| l.split('=').next()).collect();
+        names.sort_unstable();
+        // The shell adds PWD (and maybe SHLVL, _) itself.
+        names.retain(|n| !matches!(*n, "PWD" | "SHLVL" | "_" | "OLDPWD"));
+        assert_eq!(
+            names,
+            [
+                "BW_SESSION",
+                "HOME",
+                "HTTPS_PROXY",
+                "LC_ALL",
+                "PATH",
+                "XDG_CONFIG_HOME"
+            ]
+        );
+        assert!(seen.contains(&format!("BW_SESSION={SESSION}")));
+        // Without a session of its own, the parent's session is not passed on either.
+        let plain = command_from(
+            [("BW_SESSION".into(), "x".into())],
+            Path::new("/bin/bw"),
+            &["status"],
+            &[],
+        );
+        assert!(plain.get_envs().all(|(_, v)| v.is_none()));
+        let args: Vec<_> = plain.get_args().collect();
+        assert_eq!(args, ["--nointeraction", "status"]);
     }
 
     #[test]

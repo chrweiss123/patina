@@ -582,6 +582,14 @@ pub static ROWS: &[Row] = &[
     .owner("case"),
     row("case.check", "Check case file", None, Some("")).owner("case"),
     row("case.export", "Export case…", None, Some("")).owner("case"),
+    row("soc.timeline", "Timeline of all panes…", None, Some("")).owner("soc"),
+    row("soc.triage", "Run a triage set…", None, Some("")).owner("soc"),
+    row("soc.decode", "Decode selection", None, Some("selection"))
+        .owner("soc")
+        .when("selection"),
+    row("soc.iocs.find", "Find IOCs", None, Some("")).owner("soc"),
+    row("soc.iocs.copy", "Copy IOC", None, None).owner("soc"),
+    row("soc.iocs.copy-defanged", "Copy IOC defanged", None, None).owner("soc"),
     row(
         "broadcast.start.tab",
         "Broadcast to all panes in this tab",
@@ -824,6 +832,13 @@ pub static ROWS: &[Row] = &[
     )
     .owner("blocks"),
     row(
+        "soc.iocs.block",
+        "Command block: find IOCs in output",
+        None,
+        Some("pane.block"),
+    )
+    .owner("soc"),
+    row(
         "blocks.mark-compare",
         "Command block: mark for comparison",
         None,
@@ -901,6 +916,10 @@ pub fn fixed(id: &str) -> Option<Fixed> {
         "case.add.bookmarks" => Fixed::Case(Case::AddBookmarks),
         "case.check" => Fixed::Case(Case::Check),
         "case.export" => Fixed::Case(Case::Export),
+        "soc.timeline" => Fixed::Timeline,
+        "soc.triage" => Fixed::Triage,
+        "soc.decode" => Fixed::DecodeSelection,
+        "soc.iocs.find" => Fixed::FindIocs,
         "broadcast.start.tab" => Fixed::Broadcast(Broadcast::AllInTab),
         "broadcast.start.group" => Fixed::Broadcast(Broadcast::AllInGroup),
         "broadcast.stop" => Fixed::Broadcast(Broadcast::Stop),
@@ -951,6 +970,7 @@ pub fn fixed(id: &str) -> Option<Fixed> {
         "blocks.save-output" => Fixed::Block(BlockOp::SaveOutput),
         "blocks.select-output" => Fixed::Block(BlockOp::SelectOutput),
         "blocks.open-table" => Fixed::Block(BlockOp::OpenTable),
+        "soc.iocs.block" => Fixed::Block(BlockOp::FindIocs),
         "blocks.mark-compare" => Fixed::Block(BlockOp::MarkCompare),
         "blocks.compare-marked" => Fixed::Block(BlockOp::CompareMarked),
         "blocks.run-again" => Fixed::Block(BlockOp::RunAgain),
@@ -1049,6 +1069,8 @@ mod tests {
                     | "ai.level"
                     | "links.open"
                     | "links.copy"
+                    | "soc.iocs.copy"
+                    | "soc.iocs.copy-defanged"
                     | "vpn.pane"
                     | "plugins.commands"
             );

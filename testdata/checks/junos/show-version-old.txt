@@ -1,0 +1,8 @@
+fpc0:
+--------------------------------------------------------------------------
+Hostname: sw-old-1
+Model: ex2200-24t-4g
+JUNOS Base OS boot [12.3R12.4]
+JUNOS Base OS Software Suite [12.3R12.4]
+JUNOS Kernel Software Suite [12.3R12.4]
+JUNOS EX Software Release [12.3R12.4]

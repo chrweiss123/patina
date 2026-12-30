@@ -11,14 +11,8 @@ Patina is a private project. This roadmap shows direction, not dates.
 - 2.3 (2026-12-29): relay management (one-time admin code, roles, approval queue, blocks, invitations, features per member, a signed append-only log) and end-to-end encrypted sharing over the relay (folders, rights per folder, a Relay source in the team library), relay protocol 2; support for coding agents, a tool check, the file browser follows the pane's folder, compare outputs, clickable ftp/file/mailto links.
 - 2.3.1 (2026-12-29): plugin API 5 with a free layout of sidebars (rows, columns, grids, badges, chips, tiles, inputs, keyed lists of many thousand items, updates of only what changed), sidebars as wide as you drag them and as panes or tabs, plugin settings in two columns, SDK 0.8.
 - 2.4 (2026-12-30): Patina Secrets: an encrypted vault of your own (Argon2id, XChaCha20-Poly1305, optionally a YubiKey), read-only password managers (system keyring and KeePassXC, .kdbx files, Bitwarden), `patina secret get` and `patina run --env` for scripts with approval levels, a Secrets page in the settings.
-
-## 2.5
-
-- Connection checks for SoD/NOC (opt-in, read-only over a second ssh channel): Linux checks; network devices (Juniper, Cisco, Aruba, HPE, VyOS, UniFi) with vendor profiles as data files; a notice with an enhancement issue for devices not supported
-
-## 2.6
-
-- SOC tools: decoders, IOC enrichment, a timeline, triage sets
+- 2.5 (2026-12-30): connection checks for SoD/NOC: opt-in health badges in the pane header, read-only over the shared ssh connection, Linux checks and profiles for Junos, Cisco IOS/NX-OS, Aruba, HPE Comware, VyOS and UniFi as editable TOML data files, a prepared enhancement issue for devices not supported.
+- 2.6 (2026-12-30): SOC tools: a decoder card (Base64, hex, URL, gzip, JWT and more, chainable), IOC search with defang, export and plugin lookup (plugin API 6), IOC marks in the output, a timeline of all panes, read-only triage sets that run on approval and file their output into the case.
 
 ## 2.7
 

@@ -1,0 +1,13 @@
+-----------------------------------------------------------------------------
+ArubaOS-CX
+(c) Copyright 2017-2024 Hewlett Packard Enterprise Development LP
+-----------------------------------------------------------------------------
+Version      : FL.10.13.1000
+Build Date   : 2024-02-07 11:31:49 UTC
+Build ID     : ArubaOS-CX:FL.10.13.1000:0a1b2c3d4e5f:202402071053
+Build SHA    : 0a1b2c3d4e5f60718293a4b5c6d7e8f901234567
+Hot Patches  :
+Active Image : primary
+
+Service OS Version : FL.01.13.0003
+BIOS Version       : FL-01-0004

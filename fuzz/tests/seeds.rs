@@ -505,3 +505,13 @@ fn core_chord() {
 fn core_args() {
     run("core_args", patina_fuzz::core_args);
 }
+
+#[test]
+fn decoder() {
+    run("decoder", patina_fuzz::decoder);
+}
+
+#[test]
+fn ioc_search() {
+    run("ioc_search", patina_fuzz::ioc_search);
+}

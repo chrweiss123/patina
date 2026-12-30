@@ -8,6 +8,66 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [2.6.0] - 2026-12-30
+
+### Highlights
+
+- SOC tools: decode a selection step by step (Base64, hex, gzip, JWT and more), pull IOCs out of a pane, see all panes on one timeline, and run read-only triage sets on approval.
+- IOC marks: indicators in the visible output get a dotted line; a right click copies them, also defanged. Triage sets run only known read-only commands.
+
+### Added
+
+- Decoder card ("Decode selection" in the context menu and palette): Base64 (standard and URL-safe), hex, URL encoding, gzip/zlib/deflate, JWT (the signature is never verified, and the card says so), quoted-printable, HTML entities, ROT13, Unicode escapes and Unix timestamps; chainable, with an "Auto" suggestion, a hex dump for binary data and size limits against zip bombs.
+- IOC card ("Find IOCs" for the selection or scrollback, "Find IOCs in output" for a command block): IPv4/IPv6 addresses, domains, URLs, e-mail addresses and MD5/SHA-1/SHA-256/SHA-512 hashes, defanged input read too; filter by kind, defang, copy or save as a list, CSV or JSON.
+- Plugin API 6: the right `ioc.enrich` and the `enrich` call let a plugin give a verdict, a short text and a link for the IOCs the user ticks, only on the user's click. SDK 0.9.
+- IOC marks (Settings → Terminal → Log highlighting, `mark_iocs`, off by default): a dotted line under the IP addresses, domains, URLs, e-mail addresses and hashes of the visible output; a right click copies the value, also defanged. It never changes text colours, so it goes with log highlighting.
+- Timeline of all panes (palette): command blocks and running evidence logs of every pane by time, local time and UTC, filters by pane, host, kind and text, Enter jumps to the block, "Add to case" for ticked rows (rows already in the case file are marked), export as Markdown, CSV or JSON with the evidence log's redaction.
+- Triage sets (palette "Run a triage set…"): read-only command sets ("Linux first response", "Linux network view", "Linux persistence check", own sets in `triage/*.toml`), shown in full on an approval card, run one after the other in the chosen pane with timeout and Stop; the output goes into the evidence log and the open case file. A set needs a prompt marked by shell integration, and it does not start while text is typed at the prompt.
+- Fuzz targets `decoder` (every decoder, chains, round trips through every encoding) and `ioc_search` (IOC search, defang/refang, exports, row marks).
+- `ssh://host:port` links, quick connect and ssh command lines honour the port (`ssh -p`, validated 1–65535, also `[::1]:2222`); a bad port is refused.
+
+### Changed
+
+- Triage sets: the read-only check is an allow rule. Only known read-only programs (named bare or from the system folders) pass, with options that only read. Files under `/dev`, `/proc/kmsg`, `trace_pipe` and PCI configuration space are not read. No DNS lookups, pagers or endless follow modes; `systemctl`, `journalctl`, `loginctl`, `resolvectl` and `dpkg` need `--no-pager`, and `netstat`, `lsof` and `iptables -L` need `-n`. Sets with other commands are refused when loaded.
+
+### Fixed
+
+- IOC search: a defanged domain or e-mail address that starts with a scheme word (`fxp[.]example[.]com`) now reads back as itself, not as `ftp.example.com`.
+- Decoder: the HTML decoder no longer takes quadratic time on a text of `&`; a JWT's `alg` is shown as plain text (cut and cleaned); time claims beyond year 9999 are not shown as dates.
+- Tests no longer fail on a loaded machine: they wait for a state instead of a fixed time (plugin examples, password filler, extras, rules, sessions, relay revoke, timing checks count CPU time).
+- The password filler no longer keeps the entries of a locked vault or password manager on screen: a lock withdraws the offer, an unlock brings it back.
+
+### Security
+
+- Plugin answers to `enrich` are checked strictly (only the values that were sent, known verdicts, plain text, `https` links that pass the link checks, opened only on click). A link whose host has non-ASCII letters or `%` escapes asks first and shows the `xn--` form. In presentation mode IOC values are masked before they are defanged, also in copies of marked IOCs.
+- Triage sets no longer run a program of someone's choosing under a known name (`/tmp/x/cat`, `./ps`), and the gaps of the former denylist are closed (regression tests). A `grep` pattern may not hold `*`, `?` or `[`, `lsof` takes no `@host`, and `/net` is also refused behind `.` and `..` segments.
+- Values Patina reads from the system keyring, KeePass files and Bitwarden are masked like the vault's own: in presentation mode, the evidence log, exports, copies, the clipboard history and AI requests; matching ignores case, and a value cut by a long evidence-log line is hidden in both pieces. Plugins get no secret in screen text, rule event data, channels or fetched answers; the IOC card sends no secret value to a lookup plugin.
+- A vault file whose header asks for more than 1 GiB, 6 passes or 8 lanes of Argon2 is refused before any key work, with its own message (the ceiling was 4 GiB, 16 passes, 16 lanes).
+- The Bitwarden CLI runs with a cleaned environment (an allow list; `BW_SESSION` only from the provider), so no token or agent socket of the parent leaks into it.
+
+## [2.5.0] - 2026-12-30
+
+### Highlights
+
+- Connection checks: opt-in health badges in the pane header for Linux servers and Junos, Cisco IOS/NX-OS, Aruba, Comware, VyOS and UniFi devices, read-only over the shared ssh connection and from editable profiles.
+
+### Added
+
+- Connection checks (Settings → Hosts & Broadcast): opt in hosts by pattern or host lists/groups. Each pane gets a badge in the header and a card with each item (OK, warning, bad, unknown), "Run now" and an interval of 1 to 60 minutes. Each Linux check can be switched off for every Linux profile.
+- Check profiles: Patina recognises Linux hosts (Debian/Ubuntu, RHEL/Fedora, others), Juniper Junos, Cisco IOS/IOS XE and NX-OS, Aruba AOS-CX and AOS-S, HPE Comware, VyOS and UniFi by their software version. It reads failed units, load, file systems, last reboot and pending updates (package cache only), or interfaces, error counters, uptime and version.
+- Your own check profiles as small TOML files in `check-profiles/` next to the config file: add a device or replace a built-in profile. Only read-only commands from an allow list are accepted.
+- For a device or version no profile supports, the card shows the reason and a prepared GitHub issue "Support for <vendor> <version>" to review. Only "Open issue in browser" opens it, without host name, address, serial number, user or output.
+- Attack tests for the command rule, the floor, the ssh calls, the socket lookup, profile files, the issue text and hostile device output.
+
+### Security
+
+- Checks run only over Patina's shared ssh connection. The socket is named by `ssh -G` and used literally, `ssh -O check` comes first, and each command is a `ControlMaster=no` session with every login method off. A session that cannot use the master reaches neither the host nor a jump host and counts as no answer.
+- Every command passes two independent read-only rules (no shell syntax, only reading commands and arguments) and the live host protection right before it runs. Probes run one at a time, so a Linux host never gets `show`/`display`. A check without an answer shows as unknown, never as OK.
+- There are time and output limits per command and per run. Device output is stripped of control characters and shown masked in presentation mode.
+- Connection checks: an output that stops at a pager prompt (`--More--`, `---- More ----`, `(END)`, "Press any key") counts as no answer instead of being read as the whole output; a first page can no longer show "all fine".
+- Connection checks: the words after `ip … show`, the file system types of `df` and interface names must be plain names (no `=cmd`, `+x`, `..`), so no word reaches the remote login shell that it could treat specially.
+- Connection checks: the suggested issue no longer takes a version made of a dashed address (`ip-192-0-2-44`) or of host data glued to letters.
+
 ## [2.4.0] - 2026-12-30
 
 ### Highlights

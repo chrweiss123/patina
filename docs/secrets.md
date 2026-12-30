@@ -59,9 +59,11 @@ vault is unlocked).
   for scripts, never their values. The search finds names, users and places. **New secret**,
   **Edit** and **Delete** (after a question) change the vault at once; **Lock** locks it;
   **Change password** changes the password and, if you want, the security key.
-- **Show** reveals a value for 5 seconds; **Copy** puts it on the clipboard once. Neither
-  works on what presentation mode would show: while it is on, values stay hidden. Copies of
-  vault values never go into the clipboard history. The copy itself stays on the system
+- **Show** reveals a value for 5 seconds; **Copy** puts it on the clipboard once. While
+  presentation mode is on, Show stays closed (values stay hidden); Copy still copies the real
+  value, as you asked for it by name. Copies of vault values never go into the
+  clipboard history (with presentation mode on or off), and the evidence log writes such a
+  value as `[SECRET]` when it shows up in a pane. The copy itself stays on the system
   clipboard until something else is copied: locking the vault does not take it back, and every
   program of your desktop session can read the clipboard.
 - "Where used" takes places separated by commas. A place written as a host (`db01`,
@@ -251,20 +253,32 @@ While the vault is unlocked, its values count as secrets everywhere Patina masks
 
 Values shorter than 4 characters and values of blanks only are not looked for: they would mask
 ordinary text everywhere. The screen is searched line by line, so a value with a line break is
-found only in copies, exports and AI requests. A value split by the evidence log at its line
-limit (8 KiB) is not found. The matcher keeps its copy of the values in locked memory and is
+found only in copies, exports and AI requests. Upper and lower case do not matter (`Corp.Com`
+is found as `corp.com`; letters beyond ASCII only where their lower case takes as many bytes). A
+value cut by the evidence log at its line limit (8 KiB) is hidden in both pieces; so is the
+end of a long line that looks like the start of a value. The matcher keeps its copy of the values in locked memory and is
 dropped when the vault locks; from then on nothing is masked for the vault any more, as there
 is nothing in memory to look for.
 
-Only the vault's own values are looked for. The values of password managers (keyring, KeePass
-files, Bitwarden) are never shown, copied or kept by Patina itself, but a script that prints one
-into a pane shows it there, also in presentation mode.
+The values of the password managers (system keyring, KeePass files, Bitwarden) are looked for
+as well, from the moment Patina reads one: for a script that asked for it, or for the password
+filler (not before: Patina does not read what nobody asked for). They are kept in locked memory
+like the vault's own and go when the vault locks, which also locks the managers. So a script
+that prints such a value into a pane shows it masked in presentation mode, and the evidence log,
+exports, copies, the clipboard history and the AI assistant treat it like a value of the vault.
+A value read for the filler while the vault is locked is typed and not kept (nothing would
+bound how long it stays). Plugins get every text of a request with every known value
+replaced by `[SECRET]`: the screen, a selection, the command and its values, the data of a
+rule's event, the channels a request carries and the answers of servers delivered to the
+plugin. The IOC card never sends such a value to a lookup plugin.
 
 ## How it is protected
 
 - The key (256 bits) comes from your password through Argon2id (RFC 9106) with 512 MiB of
   memory and 3 passes (about 0.6 seconds on a current laptop; never less than 256 MiB and 3
-  passes), with a random salt. With a security key, its `hmac-secret` answer is mixed in
+  passes), with a random salt. A vault file that asks for more than twice that (1 GiB, 6 passes,
+  8 lanes) is refused before any work: a damaged or hostile file cannot make Patina allocate
+  gigabytes or compute for minutes. With a security key, its `hmac-secret` answer is mixed in
   (HKDF-SHA-512): neither the password nor the key alone opens the vault.
 - The file is encrypted and authenticated with XChaCha20-Poly1305, with a new random nonce for
   every write; the header is authenticated too. A wrong password and a changed file give the

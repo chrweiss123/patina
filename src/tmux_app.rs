@@ -20,7 +20,7 @@ use iced::futures::channel::mpsc::UnboundedReceiver;
 use iced::Task;
 
 use crate::connection::{self, Launch};
-use crate::hosts::{self, Connect};
+use crate::hosts;
 use crate::i18n::{fill, tr};
 use crate::palette_entries::TmuxInfo;
 use crate::session::{GridSize, PaneId, Session};
@@ -230,7 +230,7 @@ impl App {
             .focused()
             .launch
             .as_ref()
-            .filter(|launch| launch.connect == Connect::Ssh);
+            .filter(|launch| launch.connect.is_ssh());
         let host_phase = host
             .and_then(|launch| self.tmux_link_for(launch))
             .and_then(|id| self.tmux.links.get(&id))
@@ -268,7 +268,7 @@ impl App {
             );
             return Task::none();
         };
-        if launch.connect != Connect::Ssh {
+        if !launch.connect.is_ssh() {
             self.add_notice(tr("The tmux integration works with ssh hosts only.").to_owned());
             return Task::none();
         }
@@ -628,7 +628,7 @@ impl App {
         // The panes count against the pane limit while the tab is built.
         let unplaced = self.recovery.unplaced;
         let mut made = Vec::new();
-        let config = tmux_layout::configuration(&tree, &mut |pane| {
+        let config = tmux_layout::shape(&tree, &mut |pane| {
             let (columns, lines) = sizes.get(&pane).copied()?;
             let size = virtual_grid(columns, lines);
             let new = self.tmux_spawn(link, pane, size)?;
@@ -644,7 +644,7 @@ impl App {
             }
             return None;
         };
-        let panes = crate::pages::Panes::from_configuration(config, &|pane: &Pane| pane.id)?;
+        let panes = crate::pages::Panes::from_shape(config, &|pane: &Pane| pane.id)?;
         let mut tab = self.new_tab_of(panes);
         tab.tmux = Some(TabRef {
             link,
@@ -826,9 +826,9 @@ impl App {
                 }
                 Err(ApplyError::NoKeeper) => {
                     // Not one pane stays: a new grid of the fresh panes.
-                    let config = tmux_layout::configuration(&tree, &mut |pane| fresh.remove(&pane));
+                    let config = tmux_layout::shape(&tree, &mut |pane| fresh.remove(&pane));
                     let new = config.and_then(|config| {
-                        crate::pages::Panes::from_configuration(config, &|pane: &Pane| pane.id)
+                        crate::pages::Panes::from_shape(config, &|pane: &Pane| pane.id)
                     });
                     if let Some(mut new) = new {
                         new.set_tab(self.w.tabs[index].id);
@@ -1336,6 +1336,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::hosts::Connect;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};

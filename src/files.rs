@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex};
 use crate::connection::Launch;
 use crate::graphics::decode::{self, Rgba};
 use crate::graphics::Limits;
-use crate::hosts::{self, Connect};
+use crate::hosts;
 use crate::i18n::{fill, tr};
 use crate::sftp::{self, Client, MAX_LISTING};
 pub use crate::sftp::{Entry, Kind, Listing};
@@ -136,7 +136,7 @@ impl Shared {
 /// `ssh <sharing> -T -o BatchMode=yes … -s [-l user] -- host sftp`, built from
 /// `launch.command()` (host and user validated again). Only ssh hosts.
 pub fn argv(launch: &Launch, sharing: &[String]) -> Result<(String, Vec<String>), String> {
-    if launch.connect != Connect::Ssh {
+    if !launch.connect.is_ssh() {
         return Err(tr("The file browser works with ssh hosts only.").to_owned());
     }
     let (program, rest) = launch.command()?;
@@ -733,6 +733,7 @@ fn io_text(err: &io::Error) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::hosts::Connect;
     use std::os::unix::fs::MetadataExt;
 
     use super::*;

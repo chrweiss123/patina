@@ -542,7 +542,7 @@ fn host_row<'a>(state: &'a State, index: usize, item: &'a Row) -> Element<'a, Me
     let mut detail = item.sources.clone();
     // How the host is reached, when it is not ssh.
     match host.connect {
-        hosts::Connect::Ssh => {}
+        hosts::Connect::Ssh | hosts::Connect::SshPort(_) => {}
         hosts::Connect::Telnet(_) => detail = format!("{detail} · {}", tr("telnet, unencrypted")),
         other => detail = format!("{detail} · {}", other.kind()),
     }

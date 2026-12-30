@@ -581,8 +581,8 @@ mod tests {
         };
         let pane = app.spawn_disconnected(size, launch, None).unwrap();
         let far = pane.id;
-        let state = crate::pages::Panes::from_configuration(
-            group::grid_configuration(vec![pane]).unwrap(),
+        let state = crate::pages::Panes::from_shape(
+            group::grid_shape(vec![pane]).unwrap(),
             &|pane: &Pane| pane.id,
         )
         .unwrap();

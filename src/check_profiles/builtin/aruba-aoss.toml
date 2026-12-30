@@ -1,0 +1,43 @@
+# HPE Aruba Networking AOS-S (formerly ProCurve; 2530, 2930, 3810, 5400R).
+id = "aruba-aoss"
+vendor = "Aruba AOS-S"
+probe = "show version"
+detect = '^Image stamp:\s'
+version = '^\s+(?P<version>[A-Z]{1,2}\.[0-9]{2}\.[0-9]{2}\.[0-9]{4})\s*$'
+min_version = "16.0"
+max_version = "16"
+
+[[check]]
+key = "interfaces"
+label = "Interfaces"
+command = "show interfaces brief"
+rule = "count"
+# Enabled "Yes" but status Down.
+pattern = '^\s*(?P<name>[A-Z]?[0-9]+(/[0-9]+)?)\s+\S+\s+\|\s+\S+\s+Yes\s+Down\b'
+expect = 'Status and Counters - Port Status'
+
+[[check]]
+key = "interface-errors"
+label = "Interface errors"
+command = "show interfaces"
+rule = "each"
+pattern = '^\s*(?P<name>[A-Z]?[0-9]+(/[0-9]+)?)\s+[0-9,]+\s+[0-9,]+\s+(?P<value>[0-9,]+)\s'
+expect = 'Status and Counters - Port Counters'
+detail = "{name}: {value} errors"
+warn = 100
+bad = 10000
+
+[[check]]
+key = "uptime"
+label = "Uptime"
+command = "show system"
+rule = "info"
+pattern = '^\s*Up Time\s+:\s+(?P<value>[0-9]+ [a-z]+)'
+warn_match = '^[0-9]+ (hours?|mins?|minutes?|secs?|seconds?)$'
+
+[[check]]
+key = "version"
+label = "Version"
+command = "show version"
+rule = "info"
+pattern = '^\s+(?P<value>[A-Z]{1,2}\.[0-9]{2}\.[0-9]{2}\.[0-9]{4})\s*$'

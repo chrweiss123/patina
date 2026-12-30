@@ -1,0 +1,5 @@
+Filesystem     1024-blocks     Used Available Capacity Mounted on
+/dev/vda1         41152736 15123456  23919712      39% /
+/dev/vda15          126678    11840    114838      10% /boot/efi
+/dev/vdb1        103081248 91234567   6589452      94% /srv/data
+/dev/vdc1         20961280 20123456    837824      97% /var/log

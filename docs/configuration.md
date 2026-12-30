@@ -49,6 +49,7 @@ images = true              # kitty graphics and Sixel images (see Images)
 images_ssh = false         # ... also in panes of hosts and with ssh/tsh in the foreground
 kitty_keyboard = true      # programs may ask for the kitty keyboard protocol; false: classic keys only
 log_highlight = false      # colour IPs, hashes, URLs, timestamps, error words (see Log highlighting)
+mark_iocs = false          # dotted line under the IOCs "Find IOCs" takes (see docs/soc-tools.md)
 ioc_files = []             # IOC lists (.txt / .csv, absolute or ~/), at most 16; never exported
 git_info = true            # branch, changes, ahead/behind, last commit in local panes' header (read-only git)
 files_follow = true        # the open file browser shows the focused pane's folder (see File browser)
@@ -143,6 +144,12 @@ share_keep_seconds = 300   # 10 to 3600: an unused shared connection stays open 
 share_except = ""          # host patterns that never share, comma-separated; empty = none
 auto_check = false         # the host cockpit checks the first hosts by itself
 
+[checks]                   # connection checks of host panes; off unless hosts or lists are named
+hosts = ""                 # host name patterns, comma-separated
+lists = ""                 # host lists and groups, comma-separated
+interval_minutes = 5       # 1 to 60
+off = []                   # keys of checks that are switched off, e.g. ["updates"]
+
 [broadcast]
 groups_default = true
 live_pattern = "-live-"
@@ -189,6 +196,10 @@ hidden = []                # ids of context menu entries to leave out; see below
 | `hosts.share_keep_seconds`   | `300`           | How long an unused shared connection stays open after its last pane (10 to 3600 seconds, also after quitting) |
 | `hosts.share_except`         | `""`            | Host patterns that never share, as for [live hosts](live-hosts.md); `""` = every host shares |
 | `hosts.auto_check`           | `false`         | `true`: the [host cockpit](host-cockpit.md) checks the first 20 hosts it shows whenever it reads the hosts; `false`: a host is only checked when you ask |
+| `checks.hosts`               | `""`            | Host name patterns (`*`, `?`) whose panes get [connection checks](connection-checks.md); `""` = none |
+| `checks.lists`               | `""`            | Host lists and groups whose hosts and tabs get connection checks; `""` = none |
+| `checks.interval_minutes`    | `5`             | Minutes between two runs of a pane (1 to 60)         |
+| `checks.off`                 | `[]`            | Keys of the checks that are switched off (for every profile that has them) |
 | `editor.enabled`             | `false`         | `true`: new panes start with the [input editor](input-editor.md) (open panes switch when it changes); Ctrl+Shift+J toggles it per pane either way |
 | `editor.history`             | `"file"`        | `"file"`: the input history survives a restart; `"memory"`: this session only; `"off"`: none |
 | `editor.history_max`         | `1000`          | Commands kept per host (10 to 10000)                 |
@@ -281,12 +292,16 @@ and change nothing. `settings.open` cannot be hidden. The ids are the ids of the
 | `watch.open`            | Watch command or stop the watch          | pane          |
 | `ai.ask`                | Ask AI about the selection               | pane          |
 | `ai.level`              | AI level for this pane…                  | pane          |
+| `soc.decode` | Decode selection | pane |
+| `soc.iocs.find` | Find IOCs | pane |
 | `ai.agent`              | AI assistance for this pane              | pane          |
 | `vpn.pane`              | VPN for this pane or turn it off         | pane          |
 | `relay.share.pane`      | Share pane                               | pane          |
 | `hosts.docs.open`       | Open documentation                       | pane          |
 | `links.open`            | Open link                                | pane          |
 | `links.copy`            | Copy link                                | pane          |
+| `soc.iocs.copy` | Copy IOC (on a marked IOC) | pane |
+| `soc.iocs.copy-defanged` | Copy IOC defanged (on a marked IOC) | pane |
 | `blocks.copy-command`   | Copy command                             | command block |
 | `blocks.copy-output`    | Copy output                              | command block |
 | `blocks.copy-block`     | Copy command and output                  | command block |
@@ -296,6 +311,7 @@ and change nothing. `settings.open` cannot be hidden. The ids are the ids of the
 | `blocks.select-output`  | Select output                            | command block |
 | `blocks.save-output`    | Save output to a file                    | command block |
 | `blocks.open-table`     | Open as table                            | command block |
+| `soc.iocs.block` | Find IOCs in output | command block |
 | `blocks.mark-compare`   | Mark for comparison                      | command block |
 | `blocks.compare-marked` | Compare with marked output               | command block |
 | `blocks.run-again`      | Run again                                | command block |

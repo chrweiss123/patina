@@ -1,0 +1,19 @@
+Version:          VyOS 1.4.0
+Release train:    sagitta
+Release flavor:   generic
+
+Built by:         autobuild@vyos.net
+Built on:         Sat 17 Feb 2024 00:14 UTC
+Build UUID:       0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9
+Build commit ID:  0a1b2c3d4e5f60
+
+Architecture:     x86_64
+Boot via:         installed image
+System type:      KVM guest
+
+Hardware vendor:  QEMU
+Hardware model:   Standard PC (Q35 + ICH9, 2009)
+Hardware S/N:
+Hardware UUID:    00000000-0000-4000-8000-000000000000
+
+Copyright:        VyOS maintainers and contributors

@@ -127,7 +127,7 @@ showing it.
 
 Commands that had no shortcut in 2.x (the palette and menu entries) are new ids: `terminal.reset`,
 `edit.copy.markdown`, `selection.compare.mark`, `scrollback.save`, `bookmark.show`, `tmux.connect`,
-`case.new`, `broadcast.start.tab`, `ai.log`, `layout.save.tab`, `workspace.save`, `info.whats-new`,
+`case.new`, `soc.decode`, `soc.iocs.find`, `broadcast.start.tab`, `ai.log`, `layout.save.tab`, `workspace.save`, `info.whats-new`,
 `tab.pin.toggle`, `tab.close.others`, `relay.share.pane`, `blocks.copy-output`, …; all of them
 show up in the palette and in Settings → Keyboard shortcuts, where they can be given a chord.
 `[menu] hidden` uses the same ids (`pane.split.down`, `blocks.run-again`).
