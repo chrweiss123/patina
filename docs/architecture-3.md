@@ -72,6 +72,11 @@ All are `Clone, Eq, Ord, Hash, Debug, Serialize, Deserialize`; string ids valida
 `When` is the parsed expression (`pane.is_ssh && module.ai.enabled`, `focus == "terminal"`), `Context` the set of
 keys it reads (see `patina-commands` below); both live here so that commands, settings and dock points share them.
 
+Grammar: keys with dots and dashes, `"text"` and `true`/`false` literals, `==`, `!=`, `!`, `&&`, `||`, parentheses
+(`&&` binds tighter than `||`). A bare key is true for `true` and for non-empty text; an unknown key is `false` / empty
+text. Source at most 1024 bytes, nesting at most 32. `may_overlap` is false only if, along an `&&` chain (checked per
+`||` branch), both sides hold `key == literal` for the same key with different literals. `When` serialises as its source text.
+
 ## patina-tokens
 
 Colours are named, never written as numbers outside this crate.
@@ -100,6 +105,9 @@ impl Tokens {
 The GUI turns `Tokens` into iced values in one place (`src/tokens_iced.rs`). The existing
 colour schemes of the terminal stay as they are (they colour the terminal text, not the chrome).
 Plugins can only name a token (`"red"`, `"red_bg"`), never give RGB.
+Besides the fields above `ColorTokens` has `pane`, `pane_header`, `selected`, `border_strong` and the `*_bg`/`*_text`
+pairs for `accent`, `success`, `info`, `yellow`, `orange`, `red`, `purple`; all tokens are opaque. The dark set is read
+off the mockups, the light set keeps the roles; tests hold the contrast (text 4.5, muted text 3, text on a fill 4.5).
 
 ## patina-fluent
 
@@ -122,6 +130,9 @@ pub struct Args(/* name -> text | number */);
 - Fallback chain: the chosen language → `en` → the message id itself (never empty).
 - A test per module checks that `de` has every id of `en` (the central table counters of 2.x go away).
 - Fluent is the only translation mechanism; values are never built by string concatenation.
+- `Args` is a builder: `Args::new().text("name", "x").number("n", 2.0)`. An id may name an attribute (`save.tooltip`).
+  `add` refuses a bad file with `Vec<FtlError>` (message, line) and changes nothing; bidi isolation marks are off.
+- Hostile files: at most 128 KiB, 4096 entries, 64 `{`/`(` per entry; a result is cut at 64 KiB.
 
 ## patina-layout
 

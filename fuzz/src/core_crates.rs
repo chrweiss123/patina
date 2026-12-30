@@ -47,3 +47,65 @@ pub fn when_expr(data: &[u8]) {
         assert!(overlap || !(x && y), "{a_src:?} and {b_src:?} overlap");
     }
 }
+
+/// Fluent text (first byte: bit 0 picks the arguments, then the `.ftl` file): never panics, a
+/// refused file comes with 1 to 16 errors and changes nothing, an accepted one stays within
+/// the limits, every message it names is found, formats to a bounded text that is never
+/// empty, and leaves with its module.
+pub fn fluent_text(data: &[u8]) {
+    use patina_fluent::{Args, Catalog, Locale, MAX_FTL_BYTES, MAX_OUTPUT};
+    use patina_ids::ModuleId;
+    let Some((&flags, rest)) = data.split_first() else {
+        return;
+    };
+    let Ok(ftl) = std::str::from_utf8(rest) else {
+        return;
+    };
+    // The catalogue catches panics of the Fluent crates and refuses or ignores the message;
+    // libFuzzer's hook would abort on them first, so these (and only these) are silenced.
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let from_fluent = info
+                .location()
+                .is_some_and(|l| l.file().contains("fluent-"));
+            if !from_fluent {
+                previous(info);
+            }
+        }));
+    });
+    let (en, de, fr) = (Locale::new("en"), Locale::new("de"), Locale::new("fr"));
+    let module = ModuleId("fuzz".into());
+    let mut catalog = Catalog::new(en.clone());
+    match catalog.add(&module, &en, ftl) {
+        Err(errors) => {
+            assert!(!errors.is_empty() && errors.len() <= 16);
+            assert!(!catalog.has(&module, "a"));
+        }
+        Ok(()) => {
+            assert!(ftl.len() <= MAX_FTL_BYTES);
+            let args = if flags & 1 == 0 {
+                Args::new()
+            } else {
+                Args::new()
+                    .text("name", "x")
+                    .number("n", 2.0)
+                    .number("count", f64::NAN)
+            };
+            let ids = catalog.missing(&module, &fr);
+            for id in &ids {
+                assert!(catalog.has(&module, id), "{id}");
+                for locale in [&en, &de, &fr] {
+                    let text = catalog.tr(locale, &module, id, &args);
+                    assert!(!text.is_empty() && text.len() <= MAX_OUTPUT);
+                }
+            }
+            // The same file as the German one: nothing is missing, and it replaces the file.
+            catalog.add(&module, &de, ftl).unwrap();
+            assert!(catalog.missing(&module, &de).is_empty());
+        }
+    }
+    catalog.remove_module(&module);
+    assert_eq!(catalog.tr(&en, &module, "id", &Args::new()), "id");
+}

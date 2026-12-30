@@ -307,7 +307,7 @@ pub use blocks_marks::blocks;
 pub use broadcasting::{broadcast_filter, compare_output};
 pub use case_files::case_file;
 pub use confluence_pages::confluence_storage;
-pub use core_crates::when_expr;
+pub use core_crates::{fluent_text, when_expr};
 pub use dock_crates::{bar_layout, mark_pattern};
 pub use editor_input::editor_input;
 pub use evidence_files::{evidence_log, redact};

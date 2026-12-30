@@ -465,3 +465,8 @@ fn mark_pattern() {
 fn bar_layout() {
     run("bar_layout", patina_fuzz::bar_layout);
 }
+
+#[test]
+fn fluent_text() {
+    run("fluent_text", patina_fuzz::fluent_text);
+}
