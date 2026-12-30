@@ -349,6 +349,21 @@ impl Policy {
         )
     }
 
+    /// Whether the policy leaves `right` to a member of a relay or a paired device in `role`
+    /// (`admin`, `approver`, `member`; `own`, `trusted`, `guest`; `viewer`): the catalogue's
+    /// roles with the policy laid over them. A role can never ask, so only `Allow` counts.
+    pub fn role_allows(&self, role: &str, right: &str) -> bool {
+        let request = Request {
+            subject: Subject::Relay {
+                role: role.to_owned(),
+            },
+            right: NewRight(right.to_owned()),
+            resource: None,
+            why: None,
+        };
+        self.engine.0.decide(&request) == Decision::Allow
+    }
+
     /// Whether `right` can be used on some resource: not denied, not held by a ceiling of
     /// `deny`, and no list that allows nothing. For switches that have no resource (the
     /// settings page greys out what is out of reach for good).

@@ -1354,3 +1354,22 @@ fn a_relay_removed_while_its_job_runs_does_not_come_back() {
     assert!(!snap.busy);
     assert_eq!(snap.error, Some(LinkError::NoAccessKey.message()));
 }
+
+#[test]
+fn the_policy_takes_the_management_of_a_relay_away_from_every_role() {
+    let (_relay, admin) = activated();
+    let snap = admin.snapshot();
+    // Roles: what the catalogue gives them, nothing the log does not give.
+    crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+    assert!(snap.manages() && snap.admin() && snap.approves());
+    // The keys `[remote] enabled = false` makes: no relay right at all.
+    crate::policy::set_policy_for_test(crate::policy::Policy::rules("deny = [\"relay.*\"]"));
+    assert!(!snap.manages() && !snap.admin() && !snap.approves());
+    // One right: the admin may manage, but not remove or change roles.
+    crate::policy::set_policy_for_test(crate::policy::Policy::rules(
+        "deny = [\"relay.admin.settings\"]",
+    ));
+    assert!(snap.manages() && !snap.admin());
+    crate::policy::set_policy_for_test(crate::policy::Policy::rules("deny = [\"relay.approve\"]"));
+    assert!(!snap.manages() && !snap.approves());
+}

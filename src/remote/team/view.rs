@@ -138,7 +138,9 @@ impl Snapshot {
     pub fn manages(&self) -> bool {
         self.team
             && self.membership == Some(Membership::Active)
-            && matches!(self.role, Some(Role::Admin | Role::Approver))
+            && self
+                .role
+                .is_some_and(|role| role_may(role, "relay.approve"))
     }
 
     /// Whether the approval queue (with its "Approve" buttons) is shown: to those who manage,
@@ -147,12 +149,15 @@ impl Snapshot {
     pub fn approves(&self) -> bool {
         self.team
             && self.membership == Some(Membership::Active)
-            && (self.manages() || self.approver)
+            && (self.manages()
+                || (self.approver && crate::rights_app::would_allow("relay.approve", None)))
     }
 
     /// Admin only: roles, features, settings, invitations.
     pub fn admin(&self) -> bool {
-        self.manages() && self.role == Some(Role::Admin)
+        self.manages()
+            && self.role == Some(Role::Admin)
+            && role_may(Role::Admin, "relay.admin.settings")
     }
 
     /// Whether "Remove…" is offered for `id`: Admins only, never for this device and never
@@ -161,6 +166,7 @@ impl Snapshot {
         let active_admin = |m: &MemberRow| m.role == Role::Admin && m.status == Status::Active;
         let admins = self.members.iter().filter(|m| active_admin(m)).count();
         self.admin()
+            && role_may(Role::Admin, "relay.admin.remove")
             && self
                 .members
                 .iter()
@@ -279,6 +285,22 @@ pub fn forwarding_off_text() -> String {
             tr("Your relay admin has not enabled remote access or session sharing for this device."),
         )],
     )
+}
+
+/// The id of the role in the rights catalogue.
+fn role_id(role: Role) -> &'static str {
+    match role {
+        Role::Admin => "admin",
+        Role::Approver => "approver",
+        Role::Member => "member",
+    }
+}
+
+/// Whether the rights engine gives the relay role `right`. The relay's own log is the one that
+/// decides what a member may do; the engine only takes away (the policy closes the relay's
+/// management), so every use of this goes together with what the log says.
+fn role_may(role: Role, right: &str) -> bool {
+    crate::rights_app::role_allows(role_id(role), right)
 }
 
 /// The name of a role (translated).

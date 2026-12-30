@@ -334,6 +334,12 @@ pub fn would_allow(right: &str, resource: Option<&str>) -> bool {
     })
 }
 
+/// Whether a relay role or a device level (`admin`, `own`, `guest` …) has `right` under the
+/// policy in effect. Not logged: it is a question of what a window shows or a grant may hold.
+pub fn role_allows(role: &str, right: &str) -> bool {
+    policy::current().role_allows(role, right)
+}
+
 /// Whether `right` is open for some resource (not denied, no list that allows nothing): for
 /// switches that have no resource. Not logged.
 pub fn may_ever(right: &str) -> bool {

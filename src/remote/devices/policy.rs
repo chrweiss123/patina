@@ -23,6 +23,9 @@ pub struct DeviceRules {
     pub allowed: [bool; 3],
     pub max_guest_minutes: u64,
     pub require_security_key: bool,
+    /// The rights no device may have, whatever its level: those the policy closes
+    /// (`remote.view`, `remote.type`, `remote.sessions.*`, `remote.files`).
+    pub closed: Rights,
 }
 
 /// The levels from the highest down.
@@ -36,7 +39,12 @@ impl DeviceRules {
             *slot = policy.allows("remote.pair", Some(level_id(level)));
         }
         allowed[2] &= policy.max_guest_minutes > 0;
+        let closed = right_ids()
+            .into_iter()
+            .filter(|(_, id)| !policy.allows(id, None))
+            .fold(Rights::NONE, |all, (right, _)| all.union(right));
         Self {
+            closed,
             allowed,
             max_guest_minutes: policy.max_guest_minutes,
             require_security_key: policy.require_security_key,
@@ -84,7 +92,10 @@ impl DeviceRules {
         }
         Some(Grant {
             level,
-            rights: grant.rights.intersection(level.max_rights()),
+            rights: grant
+                .rights
+                .intersection(level.max_rights())
+                .without(self.closed),
             expires_at,
         })
     }
@@ -114,6 +125,17 @@ pub fn level_label(level: TrustLevel) -> &'static str {
         TrustLevel::Trusted => tr("Trusted"),
         TrustLevel::Guest => tr("Guest"),
     }
+}
+
+/// The five rights and their ids in the rights catalogue.
+fn right_ids() -> [(Rights, &'static str); 5] {
+    [
+        (Rights::VIEW, "remote.view"),
+        (Rights::TYPE, "remote.type"),
+        (Rights::EXISTING_SESSIONS, "remote.sessions.existing"),
+        (Rights::NEW_SESSIONS, "remote.sessions.new"),
+        (Rights::FILES, "remote.files"),
+    ]
 }
 
 /// The five rights in display order with their names.
@@ -149,6 +171,39 @@ mod tests {
         let parsed = crate::policy::parse(&format!("version = 3\n{text}"));
         assert_eq!(parsed.broken, None, "{text}");
         DeviceRules::of(&parsed.policy)
+    }
+
+    #[test]
+    fn a_closed_right_is_cut_from_every_level() {
+        assert_eq!(DeviceRules::unrestricted().closed, Rights::NONE);
+        let r = rules("[rights]\ndeny = [\"remote.type\", \"remote.files\"]\n");
+        assert_eq!(r.closed, Rights::TYPE.union(Rights::FILES));
+        let own = Grant {
+            level: TrustLevel::Own,
+            rights: Rights::ALL,
+            expires_at: None,
+        };
+        let kept = r.clamp(&own, 0).unwrap().rights;
+        assert!(kept.contains(Rights::VIEW) && kept.contains(Rights::NEW_SESSIONS));
+        assert!(!kept.contains(Rights::TYPE) && !kept.contains(Rights::FILES));
+        // Everything closed (`[remote] enabled = false`): nothing is left of any level.
+        let none = DeviceRules::of(&Policy::strictest());
+        assert_eq!(none.closed, Rights::ALL);
+        // The strictest policy (an unreadable file) also leaves no level to pair with.
+        assert!(!none.allowed.contains(&true));
+        // A level never gets what it did not have before.
+        let trusted = Grant {
+            level: TrustLevel::Trusted,
+            rights: Rights::ALL,
+            expires_at: None,
+        };
+        assert_eq!(
+            DeviceRules::unrestricted()
+                .clamp(&trusted, 0)
+                .unwrap()
+                .rights,
+            TrustLevel::Trusted.max_rights()
+        );
     }
 
     #[test]
