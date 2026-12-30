@@ -2883,6 +2883,7 @@ dependencies = [
  "patina-relay",
  "patina-rights",
  "patina-settings",
+ "patina-tokens",
  "patina-when",
  "png",
  "polling",

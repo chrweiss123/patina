@@ -3,7 +3,9 @@
 //! Rights page and in the policy docs. The German texts are in `i18n/de_rights.rs`; a test
 //! keeps both in step with the catalogue.
 
-use crate::i18n::tr;
+use patina_rights::Subject;
+
+use crate::i18n::{fill, tr};
 
 /// Title and its id of every built-in right.
 pub const TITLES: &[(&str, &str)] = &[
@@ -111,6 +113,18 @@ pub const TITLES: &[(&str, &str)] = &[
     ("relay.folder.write", "Write to a folder on the relay"),
     ("relay.folder.manage", "Manage a folder on the relay"),
 ];
+
+/// Who asks, as a person reads it.
+pub fn subject_label(subject: &Subject) -> String {
+    match subject {
+        Subject::User => tr("You").to_owned(),
+        Subject::Plugin(id) => id.to_string(),
+        Subject::Lua(id) => fill(tr("{name} (Lua)"), &[("name", id.as_str())]),
+        Subject::Ai { .. } => tr("The AI assistant").to_owned(),
+        Subject::Script { name } => name.clone(),
+        Subject::Relay { role } => role.clone(),
+    }
+}
 
 /// The title of a right in the language of the user; the id itself for a right without one
 /// (a right a module added).

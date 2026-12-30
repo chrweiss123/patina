@@ -24,7 +24,7 @@ use crate::icons::Glyph;
 use crate::overlay::{self, CardKind, Place};
 use crate::present_view::text;
 use crate::rights_app::{self, Answer, Asked};
-use crate::rights_titles;
+use crate::rights_titles::{self, subject_label};
 use crate::theme::{self, ButtonKind, PillKind};
 use crate::{App, Message};
 
@@ -53,18 +53,6 @@ pub struct View {
     pub level: Level,
     pub armed: bool,
     pub waiting: usize,
-}
-
-/// Who asks, as a person reads it.
-pub fn subject_label(subject: &Subject) -> String {
-    match subject {
-        Subject::User => tr("You").to_owned(),
-        Subject::Plugin(id) => id.to_string(),
-        Subject::Lua(id) => fill(tr("{name} (Lua)"), &[("name", id.as_str())]),
-        Subject::Ai { .. } => tr("The AI assistant").to_owned(),
-        Subject::Script { name } => name.clone(),
-        Subject::Relay { role } => role.clone(),
-    }
 }
 
 /// The button text of a scope.

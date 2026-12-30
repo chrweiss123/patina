@@ -13,6 +13,7 @@ use crate::layouts;
 use crate::plugin::repo::{self, RepoOrigin};
 use crate::plugin::Right;
 use crate::policy::{self, Policy};
+use crate::rights_store;
 use crate::schemes::CUSTOM_PREFIX;
 use crate::session_state::{self, Layout, Snapshot};
 use crate::snippet_scope;
@@ -299,6 +300,48 @@ const KEYS: [&str; 2] = [
     "RWT/fKNVi7jNb/HsXCeRgm5M8XryAjFTMSAqCjcu0zwDviHBu70pmE91",
     "RWTadeB+jkBUYx1X6c0FDGUvtauBTnarDKiH+r5moRWJM92n8B5EByTK",
 ];
+
+/// `rights.toml` (the answers kept "Always"): reading never fails and is deterministic; what is
+/// kept is a right of the catalogue, a valid subject and a clean resource, at most the limit; a
+/// file that cannot be used keeps nothing; what is written reads back unchanged; the engine takes
+/// no more than it was given and never panics on it; the notice holds no hidden characters.
+pub fn rights_toml(data: &[u8]) {
+    let Some(text) = utf8(data) else {
+        return;
+    };
+    let catalog = patina_rights::Catalog::builtin();
+    let read = rights_store::parse(text, &catalog);
+    assert_eq!(rights_store::parse(text, &catalog), read, "not deterministic");
+    assert!(read.records.len() <= rights_store::MAX_GRANTS);
+    if read.unusable {
+        assert!(read.records.is_empty(), "a file that cannot be used kept records");
+    }
+    for record in &read.records {
+        assert!(catalog.get(&record.key.right).is_some(), "unknown right kept");
+        assert_eq!(record.grant.scope, patina_rights::Scope::Always);
+        assert_eq!(
+            rights_store::parse_who(&rights_store::who_text(&record.key.who)),
+            Some(record.key.who.clone()),
+            "a subject that does not read back"
+        );
+        if let Some(resource) = &record.key.resource {
+            assert!(
+                !resource.is_empty() && !resource.chars().any(crate::cleantext::is_hidden),
+                "a resource with hidden characters: {resource:?}"
+            );
+        }
+    }
+    let again = rights_store::parse(&rights_store::serialize(&read.records), &catalog);
+    assert_eq!(again.records, read.records, "what is written does not read back");
+    assert!(again.dropped.is_empty() && !again.unusable);
+    let mut engine = patina_rights::Engine::new();
+    let skipped = engine.restore_grants(read.records.clone());
+    assert!(skipped <= read.records.len());
+    assert!(engine.persistent_grants().len() <= read.records.len());
+    if let Some(notice) = read.dropped.notice() {
+        assert!(!notice.chars().any(crate::cleantext::is_hidden), "{notice:?}");
+    }
+}
 
 /// `/etc/patina/policy.toml`: parsing is deterministic, the problems are short plain lines, a
 /// broken file gives the strictest settings, and a rule only ever takes something away.
