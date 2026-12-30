@@ -428,9 +428,9 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | yazi | 0.2.2 | Apache-2.0 OR MIT |
 | yoke | 0.8.4 | Unicode-3.0 |
 | yoke-derive | 0.8.4 | Unicode-3.0 |
-| zbus | 6.9.0 | MIT |
-| zbus_macros | 6.9.0 | MIT |
-| zbus_utils | 6.2.0 | MIT |
+| zbus | 6.10.0 | MIT |
+| zbus_macros | 6.11.0 | MIT |
+| zbus_utils | 6.2.1 | MIT |
 | zcheapstr | 1.4.0 | MIT |
 | zeno | 0.3.3 | Apache-2.0 OR MIT |
 | zerocopy | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT |
@@ -441,7 +441,9 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | zeroize_derive | 1.5.0 | Apache-2.0 OR MIT |
 | zmij | 1.0.23 | MIT |
 | zocket | 0.2.1 | MIT |
+| zocket | 0.3.0 | MIT |
 | zruntime | 0.2.5 | MIT |
+| zruntime | 0.3.1 | MIT |
 
 ## Plugin documentation (website)
 

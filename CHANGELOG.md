@@ -46,6 +46,7 @@ nothing is fetched from the network.
 
 ### Fixed
 
+- zbus 6.10 (RUSTSEC-2026-0740): a message on the D-Bus can no longer make Patina use up memory or end its connection to the bus.
 - The fuzz crate builds again with Patina Secrets; new fuzz target `vault`.
 
 ## [2.3.1] - 2026-12-29
