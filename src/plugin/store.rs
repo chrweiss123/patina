@@ -118,7 +118,7 @@ impl Entries {
         self.used = 0;
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, fuzzing))]
     /// What the entries cost together ([`cost`]).
     pub fn used(&self) -> usize {
         self.used

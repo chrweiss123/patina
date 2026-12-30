@@ -271,8 +271,8 @@ impl Manifest {
         files.into_iter().collect()
     }
 
-    #[cfg(test)]
-    /// The facts of the manifest, one per line (golden files, `patina --plugin-tool verify`).
+    #[cfg(any(test, fuzzing))]
+    /// The facts of the manifest, one per line (golden files of the tests and fuzz targets).
     pub fn summary(&self) -> String {
         let mut out = format!(
             "{} {} (api {API})\nname: {}\nauthors: {}\nlicense: {}\n",

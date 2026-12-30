@@ -529,7 +529,7 @@ fn marks_and_hover_cards_of_a_plugin_reach_the_terminal_text() {
         text: hit.text,
         at: iced::Point::new(10.0, 20.0),
     };
-    let plain = || iced::widget::text("x").into();
+    let plain = || crate::present_view::text("x").into();
     app.w.plugin_card = Some((1, mark));
     let _ = app.with_plugin_card(1, plain());
     let _ = app.with_plugin_card(2, plain());
