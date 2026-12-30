@@ -185,6 +185,29 @@ fn memory_growth_is_limited() {
 }
 
 #[test]
+fn several_memories_share_one_memory_budget() {
+    let rt = Runtime::start().unwrap();
+    // Two memories of 25 MiB each and the 1 MiB of the component's own, against 32 MiB: each
+    // one alone is under the limit, together they are not.
+    let (_, r) = load(
+        &rt,
+        "many",
+        component("(memory 400)\n(memory 400)\n", &[]),
+        Allowed::default(),
+        allow(),
+        small(),
+    );
+    assert!(
+        r.is_ok(),
+        "the component loads (the limit is per call): {r:?}"
+    );
+    assert_eq!(
+        rt.call(&pid("many"), Call::Init, WAIT),
+        Err(CallError::OutOfMemory)
+    );
+}
+
+#[test]
 fn a_component_over_the_size_limit_is_refused() {
     let rt = Runtime::start().unwrap();
     let big = vec![0u8; crate::limits::MAX_COMPONENT + 1];
