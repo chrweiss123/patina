@@ -30,6 +30,9 @@ impl Engine for AllowAll {
     }
     fn grant_session(&self, _: &patina_rights::Subject, _: &str, _: Option<&str>) {}
     fn revoke(&self, _: &patina_rights::Subject, _: &str, _: Option<&str>) {}
+    fn permits(&self, _: &patina_rights::Subject, _: &str) -> bool {
+        true
+    }
 }
 
 const WAIT: Duration = Duration::from_secs(60);

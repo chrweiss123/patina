@@ -24,6 +24,13 @@ impl Engine for Fixed {
             .cloned()
             .unwrap_or(Gate::Allow)
     }
+    fn permits(&self, _: &Subject, right: &str) -> bool {
+        self.answers
+            .lock()
+            .unwrap()
+            .get(right)
+            .is_none_or(|g| *g == Gate::Allow)
+    }
     fn grant_session(&self, _: &Subject, right: &str, resource: Option<&str>) {
         self.granted
             .lock()
@@ -231,6 +238,32 @@ mod with_the_real_engine {
         gate.set(&plugin, consent(&["net.fetch"]));
         let verdict = gate.check(&plugin, &right("net.fetch"), Some("api"));
         assert!(matches!(verdict, Gate::Deny(_)), "{verdict:?}");
+    }
+
+    #[test]
+    fn what_is_delivered_without_a_call_stops_when_the_policy_or_the_user_says_so() {
+        crate::policy::set_policy_for_test(Policy::unrestricted());
+        let (gate, plugin) = real();
+        gate.set(&plugin, consent(&["events.output", "pane.read", "log"]));
+        for right in ["events.output", "events.output.bytes", "pane.read", "log"] {
+            assert!(gate.granted(&plugin, right), "{right}");
+        }
+        assert!(!rights_app::asking(), "asking is for calls, not for delivery");
+        // The user takes the answer back on the Rights page.
+        rights_app::revoke(
+            &patina_rights::Who::Subject(Subject::Plugin(plugin.clone())),
+            &Right("pane.read".to_owned()),
+            None,
+        );
+        assert!(!gate.granted(&plugin, "pane.read"));
+        assert!(gate.granted(&plugin, "events.output"));
+        // The policy forbids a right the user granted at install.
+        crate::policy::set_policy_for_test(Policy::denying(&["events.output"]));
+        assert!(!gate.granted(&plugin, "events.output"));
+        assert!(!gate.granted(&plugin, "events.output.bytes"));
+        // What the consent never covered stays out.
+        crate::policy::set_policy_for_test(Policy::unrestricted());
+        assert!(!gate.granted(&plugin, "events.pane"));
     }
 
     #[test]
