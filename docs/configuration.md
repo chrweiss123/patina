@@ -49,6 +49,7 @@ images = true              # kitty graphics and Sixel images (see Images)
 images_ssh = false         # ... also in panes of hosts and with ssh/tsh in the foreground
 kitty_keyboard = true      # programs may ask for the kitty keyboard protocol; false: classic keys only
 log_highlight = false      # colour IPs, hashes, URLs, timestamps, error words (see Log highlighting)
+mark_iocs = false          # dotted line under the IOCs "Find IOCs" takes (see docs/soc-tools.md)
 ioc_files = []             # IOC lists (.txt / .csv, absolute or ~/), at most 16; never exported
 git_info = true            # branch, changes, ahead/behind, last commit in local panes' header (read-only git)
 files_follow = true        # the open file browser shows the focused pane's folder (see File browser)
@@ -283,6 +284,8 @@ and change nothing. `open_settings` cannot be hidden.
 | `docs`                | Open documentation                       | pane          |
 | `open_link`           | Open link                                | pane          |
 | `copy_link`           | Copy link                                | pane          |
+| `copy_ioc`            | Copy IOC (on a marked IOC)               | pane          |
+| `copy_ioc_defanged`   | Copy IOC defanged (on a marked IOC)      | pane          |
 | `block.copy_command`  | Copy command                             | command block |
 | `block.copy_output`   | Copy output                              | command block |
 | `block.copy_block`    | Copy command and output                  | command block |

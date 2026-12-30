@@ -339,6 +339,8 @@ pub enum Change {
     HighlightUserHost(bool),
     /// Log highlighting in panes whose profile has no value of its own.
     LogHighlight(bool),
+    /// IOC marks in the output.
+    MarkIocs(bool),
     /// Git info in the header row of local panes.
     GitInfo(bool),
     /// The file browser follows the focused pane's folder.
@@ -464,6 +466,7 @@ impl Change {
             Change::KittyKeyboard(value) => settings.terminal.kitty_keyboard = value,
             Change::HighlightUserHost(value) => settings.terminal.highlight_user_host = value,
             Change::LogHighlight(value) => settings.terminal.log_highlight = value,
+            Change::MarkIocs(value) => settings.terminal.mark_iocs = value,
             Change::GitInfo(value) => settings.terminal.git_info = value,
             Change::FilesFollow(value) => settings.terminal.files_follow = value,
             Change::CsvFormulaGuard(value) => settings.terminal.csv_formula_guard = value,

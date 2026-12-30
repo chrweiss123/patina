@@ -2277,6 +2277,14 @@ pub fn terminal<'a>(
                 switch(settings.terminal.log_highlight, Change::LogHighlight),
             ),
             setting(
+                tr("Mark IOCs in the output").to_owned(),
+                Some(
+                    tr("A dotted line under the IP addresses, domains, URLs, e-mail addresses and hashes that \"Find IOCs\" takes, in the visible output of every pane. It never changes the colours of the text, so it goes together with log highlighting. A right click on a marked value copies it, also defanged.")
+                        .to_owned(),
+                ),
+                switch(settings.terminal.mark_iocs, Change::MarkIocs),
+            ),
+            setting(
                 tr("Timestamps in UTC and local time").to_owned(),
                 Some(
                     tr("The pointer over a timestamp in the output (ISO 8601, syslog, web server logs, Unix time in seconds or milliseconds) shows it in UTC and in local time. A time without a zone is taken as local time and marked so.")

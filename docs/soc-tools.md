@@ -69,6 +69,27 @@ and how often it appears.
   all values.
 - In presentation mode the values are masked; a copy is masked too.
 
+A scheme word is turned back only before `://`, `[://]` or `[:]//`: `fxp[.]example[.]com`
+stays the domain `fxp.example.com`.
+
+### Marking IOCs in the output
+
+**Settings → Terminal → Log highlighting → Mark IOCs in the output** (`mark_iocs` in
+`[terminal]`, off by default) puts a dotted line under every value the IOC search takes in
+the visible output of each pane. A right click on a marked value adds **Copy IOC** and
+**Copy IOC defanged** to the menu; **Find IOCs** is there as always.
+
+- The mark never changes the colours of the text, so it goes together with
+  [log highlighting](configuration.md): log highlighting colours the text by what it is, the
+  dotted line (in the scheme's yellow) says the IOC search takes it. A cell that has a line
+  already (a program's underline, an entry of your IOC lists) keeps that line; a program's
+  link draws its link line over the dots.
+- Only the rows in view are scanned, each once until it changes (kept by its content, at
+  most 8,192 rows), at most 256 new rows each time a pane is drawn and the first 1,024
+  columns of a row. Defanged values in the output are not marked (the IOC card reads them).
+- In presentation mode masked text stays masked, and a copy is masked before it is
+  defanged.
+
 ### Looking up IOCs with a plugin
 
 A plugin with the right **IOC lookup** (`ioc.enrich`, plugin API 6) adds a **Look up with

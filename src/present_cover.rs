@@ -536,7 +536,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             use crate::triage::{self, Loaded, Problem, Refused};
             use crate::triage_card::{Run, Stage, State, Status, Target};
             let text = format!(
-                "name = \"{SAMPLE}\"\ndescription = \"{SAMPLE}\"\ncommands = [\"ls /home/alice\", \"ping 10.20.30.40\"]"
+                "name = \"{SAMPLE}\"\ndescription = \"{SAMPLE}\"\ncommands = [\"ls /home/alice\", \"ss -tn dst 10.20.30.40\"]"
             );
             let set = triage::parse("sample", &text, false, &[]).expect("set");
             let loaded = Loaded {

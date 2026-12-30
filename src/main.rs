@@ -86,6 +86,7 @@ mod hyperlinks;
 mod i18n;
 mod icons;
 mod instance;
+mod ioc_marks;
 mod iocs;
 mod iocs_app;
 mod iocs_card;
@@ -950,6 +951,8 @@ struct Win {
     link_confirm: Option<linkcard::Pending>,
     /// The link under the right click while the context menu is open (see `linkmenu.rs`).
     link_menu: Option<linkmenu::Target>,
+    /// The marked IOC under the right click while the context menu is open (`ioc_marks.rs`).
+    ioc_mark_menu: Option<ioc_marks::Target>,
     /// A snippet for other panes waiting for the answer to "insert anyway?".
     snippet_scope_confirm: Option<snippet_scope::Pending>,
     /// The open palette lists the snippets for other panes too (dimmed); off at every opening.
@@ -1145,6 +1148,8 @@ struct App {
     notices: Vec<String>,
     /// Log highlighting: the IOC lists and the cache of row spans (see `loghl_app.rs`).
     loghl: loghl_app::State,
+    /// IOC marks in the output: the cache of row marks (see `ioc_marks.rs`).
+    ioc_marks: ioc_marks::State,
     /// The notices that came from the config file (the ones of its last read are in `notices` too):
     /// a reload replaces only these, so notices of other sources (themes, snippets, backups, save errors) stay.
     config_notices: Vec<String>,
@@ -2022,6 +2027,7 @@ impl App {
             settings,
             notices,
             loghl: Default::default(),
+            ioc_marks: Default::default(),
             config_notices: Vec::new(),
             crash_hint: logging::state_dir().and_then(|dir| crashlog::pending(&dir)),
             recovery: recovery_app::State::default(),
@@ -4328,6 +4334,8 @@ impl App {
             menu::Message::Docs(pane) => self.host_docs(pane),
             menu::Message::OpenLink(pane) => self.menu_open_link(pane),
             menu::Message::CopyLink(pane) => self.menu_copy_link(pane),
+            menu::Message::CopyIoc(pane) => self.menu_copy_ioc(pane, false),
+            menu::Message::CopyIocDefanged(pane) => self.menu_copy_ioc(pane, true),
             menu::Message::DisconnectShared(pane) => {
                 self.sharing_message(sshmux_app::Msg::Disconnect(pane))
             }
@@ -5374,6 +5382,7 @@ impl App {
         self.reevaluate_live();
         self.apply_user_host();
         self.apply_log_highlight();
+        self.apply_ioc_marks();
         self.sweep_recordings_if_due(Instant::now());
         // A profile may have got another scheme (its panes are drawn from a cache).
         self.note_system_scheme();
@@ -6154,8 +6163,20 @@ impl App {
                 let scrollback = blocks_app::scrollback_entries(pane, viewer, click);
                 let mut state = Self::pane_menu(pane, position, block, copy_extras, scrollback);
                 let link = linkmenu::at_click(pane, position, pane.metrics(metrics));
+                // The fields, not `App::ioc_marker`: the pane is borrowed from the window.
+                let mark = self.settings.terminal.mark_iocs.then(|| {
+                    ioc_marks::at_click(
+                        &self.ioc_marks.marker,
+                        pane,
+                        position,
+                        pane.metrics(metrics),
+                    )
+                });
+                let mark = mark.flatten();
                 state.link = link.as_ref().map(|_| id);
                 self.w.link_menu = link;
+                state.ioc_mark = mark.as_ref().map(|_| id);
+                self.w.ioc_mark_menu = mark;
                 self.finish_menu(id, &mut state);
                 self.w.menu = Some(state);
                 self.w.profile_menu = None;
@@ -6465,6 +6486,7 @@ impl App {
             selected_block: pane.blocks.selected,
             ligatures: self.settings.appearance.ligatures,
             loghl: self.log_highlighter(pane),
+            ioc_marks: self.ioc_marker(pane),
             present: self.present_masker(),
             time_hover: self.settings.terminal.time_hover,
             host_watch: self.plugins_watch_hosts(),

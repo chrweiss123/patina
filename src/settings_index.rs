@@ -287,6 +287,13 @@ pub const ENTRIES: &[Entry] = &[
     row(
         Terminal,
         Some("Log highlighting"),
+        "Mark IOCs in the output",
+    )
+    .key("terminal.mark_iocs")
+    .keywords(&["ioc", "indicator", "soc", "defang", "markieren"]),
+    row(
+        Terminal,
+        Some("Log highlighting"),
         "Timestamps in UTC and local time",
     )
     .key("terminal.time_hover")

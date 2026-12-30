@@ -83,6 +83,10 @@ pub enum Message {
     OpenLink(PaneId),
     /// "Copy link": the target of the link under the right click into the clipboard.
     CopyLink(PaneId),
+    /// "Copy IOC": the marked IOC under the right click into the clipboard (`ioc_marks.rs`).
+    CopyIoc(PaneId),
+    /// "Copy IOC defanged": the same, defanged.
+    CopyIocDefanged(PaneId),
     /// A plugin's entry (API 4): an index into the entries the app keeps for the open menu
     /// (`App::finish_menu`).
     Plugin(u8),
@@ -237,6 +241,9 @@ pub struct State {
     /// The clicked pane, when the right click was on a link ("Open link", "Copy link"; the
     /// link itself waits in the app, see `linkmenu.rs`).
     pub link: Option<PaneId>,
+    /// The clicked pane, when the right click was on a marked IOC ("Copy IOC", "Copy IOC
+    /// defanged"; the value waits in the app, see `ioc_marks.rs`).
+    pub ioc_mark: Option<PaneId>,
     /// What is set up, for the entries left out without it.
     pub setup: Setup,
     /// The entries the user hid (Settings → Extras → Context menu).
@@ -271,6 +278,7 @@ impl State {
             share: None,
             docs: None,
             link: None,
+            ioc_mark: None,
             setup: Setup::default(),
             hidden: Hidden::NONE,
             plugin_entries: 0,
@@ -594,6 +602,20 @@ pub const ENTRIES: &[EntryDef] = &[
         Some("Only on a link"),
     ),
     def(
+        "copy_ioc",
+        "Copy IOC",
+        Place::Pane,
+        Elsewhere::Click,
+        Some("Only on a marked IOC"),
+    ),
+    def(
+        "copy_ioc_defanged",
+        "Copy IOC defanged",
+        Place::Pane,
+        Elsewhere::Click,
+        Some("Only on a marked IOC"),
+    ),
+    def(
         "block.copy_command",
         "Copy command",
         Place::Block,
@@ -776,6 +798,8 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::Docs(_) => Some("docs"),
         Message::OpenLink(_) => Some("open_link"),
         Message::CopyLink(_) => Some("copy_link"),
+        Message::CopyIoc(_) => Some("copy_ioc"),
+        Message::CopyIocDefanged(_) => Some("copy_ioc_defanged"),
         Message::Plugin(_) => None,
     }
 }
@@ -819,6 +843,19 @@ pub fn extras(state: &State) -> Vec<Extra> {
             label: "Copy link",
             glyph: Glyph::Copy,
             message: Message::CopyLink(pane),
+        });
+    }
+    // Then the marked IOC under the pointer ("Find IOCs" stays among the regular entries).
+    if let (Some(pane), false) = (state.ioc_mark, state.block_only) {
+        extras.push(Extra {
+            label: "Copy IOC",
+            glyph: Glyph::Copy,
+            message: Message::CopyIoc(pane),
+        });
+        extras.push(Extra {
+            label: "Copy IOC defanged",
+            glyph: Glyph::Copy,
+            message: Message::CopyIocDefanged(pane),
         });
     }
     if let Some(block) = state.block {
@@ -2063,6 +2100,8 @@ mod tests {
             Message::Vpn(1),
             Message::OpenLink(1),
             Message::CopyLink(1),
+            Message::CopyIoc(1),
+            Message::CopyIocDefanged(1),
         ]);
         for message in messages {
             let id = extra_id(&message).expect("an id");
