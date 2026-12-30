@@ -145,18 +145,30 @@ pub fn text_width(label: &str, size: f32, font: iced::Font) -> f32 {
     P::with_text(t).min_bounds().width.ceil()
 }
 
+/// How a label is drawn.
+#[derive(Clone, Copy)]
+pub struct Ink {
+    pub size: f32,
+    pub font: iced::Font,
+    pub color: Color,
+    pub centred: bool,
+}
+
 /// Draws `label` in the box `at`, left aligned (or centred) and centred vertically, clipped to
 /// `clip`.
 pub fn draw_label(
     renderer: &mut iced::Renderer,
     label: &str,
     at: iced::Rectangle,
-    size: f32,
-    font: iced::Font,
-    c: Color,
-    centred: bool,
+    ink: Ink,
     clip: iced::Rectangle,
 ) {
+    let Ink {
+        size,
+        font,
+        color: c,
+        centred,
+    } = ink;
     use iced::advanced::text::{self, Renderer as _};
     renderer.fill_text(
         text::Text {

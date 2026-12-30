@@ -17,7 +17,7 @@ use iced::{Background, Border, Element, Event, Length, Padding, Point, Rectangle
 use patina_tokens::Tokens;
 
 use super::drag::{DragTracker, Step};
-use super::style::{color, draw_label, text_width, with_alpha};
+use super::style::{color, draw_label, text_width, with_alpha, Ink};
 use super::Payload;
 use crate::fonts::{UI_FONT, UI_MEDIUM};
 
@@ -559,10 +559,12 @@ impl<M> TabStrip<'_, M> {
             renderer,
             &tab.title,
             Rectangle::new(Point::new(x, rect.y), Size::new(tw + 1.0, rect.height)),
-            t.font.ui_size,
-            self.font(active),
-            color(ink),
-            false,
+            Ink {
+                size: t.font.ui_size,
+                font: self.font(active),
+                color: color(ink),
+                centred: false,
+            },
             clip,
         );
         x += tw + t.space.xs;
@@ -584,10 +586,12 @@ impl<M> TabStrip<'_, M> {
                 renderer,
                 b,
                 r,
-                t.font.small,
-                UI_MEDIUM,
-                color(c.accent_text),
-                true,
+                Ink {
+                    size: t.font.small,
+                    font: UI_MEDIUM,
+                    color: color(c.accent_text),
+                    centred: true,
+                },
                 clip,
             );
             x += bw + t.space.xs;
@@ -611,10 +615,12 @@ impl<M> TabStrip<'_, M> {
                 renderer,
                 "×",
                 r,
-                t.font.ui_size + 2.0,
-                UI_FONT,
-                color(c.text_muted),
-                true,
+                Ink {
+                    size: t.font.ui_size + 2.0,
+                    font: UI_FONT,
+                    color: color(c.text_muted),
+                    centred: true,
+                },
                 clip,
             );
         }

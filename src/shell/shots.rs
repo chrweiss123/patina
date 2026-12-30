@@ -138,16 +138,13 @@ const SW: [&str; 6] = [
     "netops@sw-core-02> _",
 ];
 
+type Items<'a> = Vec<Element<'a, ShellMsg>>;
+
 fn pane<'a>(d: &'a Demo, leaf: &'a Leaf) -> Element<'a, ShellMsg> {
     let t = &d.t;
     let first = leaf.id == PaneId(1);
     let focused = d.win.pages[0].focus == leaf.id;
-    let (left, right, footer, body): (
-        Vec<Element<'a, ShellMsg>>,
-        Vec<Element<'a, ShellMsg>>,
-        Vec<Element<'a, ShellMsg>>,
-        _,
-    ) = if first {
+    let (left, right, footer, body): (Items<'a>, Items<'a>, Items<'a>, _) = if first {
         (
             vec![
                 dot(t.color.success),
