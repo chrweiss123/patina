@@ -24,6 +24,7 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use patina_rights::{
     Audit, Decision, Engine, Grant, GrantError, GrantRecord, Level, Prompt, Reason, Request,
@@ -54,6 +55,22 @@ pub enum Verdict {
     Asked(u64),
 }
 
+/// How long a question must have been in front before an answer that allows something counts: a
+/// key or a click already on its way when the card came up cannot approve. A refusal always
+/// counts.
+pub const ARM_DELAY: Duration = Duration::from_millis(600);
+
+/// Why an answer did not become a grant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AnswerError {
+    /// The question is gone (its subject went away, or it was answered).
+    Gone,
+    /// The card came up a moment ago: nothing is allowed yet. The question stays.
+    NotArmed,
+    /// The engine refused the grant (a scope it did not offer, a locked right).
+    Refused(GrantError),
+}
+
 /// What the user chose on the card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -71,6 +88,9 @@ struct Service {
     next_id: u64,
     store: Option<PathBuf>,
     notices: Vec<String>,
+    /// The question in front and since when (see [`ARM_DELAY`]).
+    shown: Option<(u64, Instant)>,
+    arm_delay: Duration,
 }
 
 impl Service {
@@ -99,7 +119,25 @@ impl Service {
             next_id: 1,
             store,
             notices,
+            shown: None,
+            arm_delay: if cfg!(test) { Duration::ZERO } else { ARM_DELAY },
         }
+    }
+
+    /// The question in front, the number of the others and whether an answer that allows counts.
+    fn front(&mut self) -> Option<(Asked, usize, bool)> {
+        let asked = self.queue.front()?.clone();
+        let since = match self.shown {
+            Some((id, since)) if id == asked.id => since,
+            _ => {
+                let since = Instant::now();
+                self.shown = Some((asked.id, since));
+                since
+            }
+        };
+        let armed = since.elapsed() >= self.arm_delay;
+        let more = self.queue.len() - 1;
+        Some((asked, more, armed))
     }
 
     /// The decision for `r`, logged; a question that has to go to the user is queued.
@@ -135,34 +173,44 @@ impl Service {
     }
 
     /// Turns the user's answer to question `id` into a grant. The question is gone afterwards,
-    /// also when the grant is refused.
-    fn answer(&mut self, id: u64, answer: Answer) -> Result<(), GrantError> {
+    /// also when the grant is refused; it stays when the card is not armed yet.
+    fn answer(&mut self, id: u64, answer: Answer) -> Result<(), AnswerError> {
         let at = self
             .queue
             .iter()
             .position(|asked| asked.id == id)
-            .ok_or(GrantError::UnknownRight)?;
+            .ok_or(AnswerError::Gone)?;
+        if matches!(answer, Answer::Allow(_)) {
+            let armed = self.arm_delay.is_zero()
+                || matches!(self.shown, Some((shown, since))
+                    if shown == id && since.elapsed() >= self.arm_delay);
+            if !armed {
+                return Err(AnswerError::NotArmed);
+            }
+        }
         let Some(asked) = self.queue.remove(at) else {
-            return Err(GrantError::UnknownRight);
+            return Err(AnswerError::Gone);
         };
         let prompt = asked.prompt;
         let (level, scope) = match answer {
             Answer::Allow(scope) if prompt.scopes.contains(&scope) => (Level::Allow, scope),
-            Answer::Allow(_) => return Err(GrantError::BadScope),
+            Answer::Allow(_) => return Err(AnswerError::Refused(GrantError::BadScope)),
             // "Ask each time": nothing lasts, so nothing is remembered.
             Answer::Deny if prompt.level == Level::AskEach => return Ok(()),
             Answer::Deny => (Level::Deny, Scope::Session),
         };
-        self.engine.grant_with(
-            Who::Subject(prompt.subject),
-            &prompt.right,
-            prompt.resource,
-            Grant {
-                level,
-                scope,
-                until: None,
-            },
-        )?;
+        self.engine
+            .grant_with(
+                Who::Subject(prompt.subject),
+                &prompt.right,
+                prompt.resource,
+                Grant {
+                    level,
+                    scope,
+                    until: None,
+                },
+            )
+            .map_err(AnswerError::Refused)?;
         if scope == Scope::Always {
             self.save();
         }
@@ -228,6 +276,12 @@ pub fn init() {
     with_service(|_| ());
 }
 
+/// Tests: how long a question must be in front before an answer that allows counts.
+#[cfg(test)]
+pub fn set_arm_delay_for_test(delay: Duration) {
+    with_service(|service| service.arm_delay = delay);
+}
+
 /// Tests: a new service as after a restart, with the answers stored in `store`.
 #[cfg(test)]
 pub fn set_store_for_test(store: Option<PathBuf>) {
@@ -288,14 +342,19 @@ pub fn request(request: &Request) -> Verdict {
     with_service(|service| service.request(request, now()))
 }
 
-/// The question the card shows now (the oldest one) and how many more wait.
-pub fn front() -> Option<(Asked, usize)> {
+/// The question the card shows now (the oldest one), how many more wait, and whether an answer
+/// that allows counts yet (see [`ARM_DELAY`]).
+pub fn front() -> Option<(Asked, usize, bool)> {
+    with_service(Service::front)
+}
+
+/// The window was focused: the click that did it must not approve, so the arming starts again.
+pub fn window_focused() {
     with_service(|service| {
-        service
-            .queue
-            .front()
-            .map(|asked| (asked.clone(), service.queue.len() - 1))
-    })
+        if let Some((_, since)) = &mut service.shown {
+            *since = Instant::now();
+        }
+    });
 }
 
 /// Whether any question waits.
@@ -304,7 +363,7 @@ pub fn asking() -> bool {
 }
 
 /// The user's answer to question `id`.
-pub fn answer(id: u64, answer: Answer) -> Result<(), GrantError> {
+pub fn answer(id: u64, answer: Answer) -> Result<(), AnswerError> {
     with_service(|service| service.answer(id, answer))
 }
 

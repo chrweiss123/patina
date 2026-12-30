@@ -120,6 +120,8 @@ pub enum Key {
     RemoteConfirm,
     /// The approval card of a script's request for secrets.
     SecretAccess,
+    /// The question card of the rights engine.
+    RightsPrompt,
     /// The question before a snippet goes to panes it is not meant for.
     SnippetScopeConfirm,
     /// The question before protected tabs are closed.

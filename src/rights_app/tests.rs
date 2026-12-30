@@ -302,7 +302,7 @@ fn a_question_is_answered_once_for_the_session_or_for_good() {
     let Verdict::Asked(id) = request(&net) else {
         panic!("not asked")
     };
-    let (front, more) = front().unwrap();
+    let (front, more, _) = front().unwrap();
     assert_eq!((front.id, more), (id, 0));
     assert_eq!(front.prompt.subject, who);
     assert_eq!(front.prompt.scopes, [Scope::Once, Scope::Session, Scope::Always]);
@@ -357,7 +357,7 @@ fn only_the_scopes_the_engine_offered_can_be_chosen() {
         panic!()
     };
     // `pane.send` asks every time: "Always" is not on offer, and a forged answer is refused.
-    assert_eq!(answer(id, Answer::Allow(Scope::Always)), Err(GrantError::BadScope));
+    assert_eq!(answer(id, Answer::Allow(Scope::Always)), Err(AnswerError::Refused(GrantError::BadScope)));
     assert!(grants().is_empty());
     assert!(!asking(), "the question is gone, nothing was granted");
     assert!(matches!(request(&send), Verdict::Asked(_)));
@@ -369,7 +369,7 @@ fn only_the_scopes_the_engine_offered_can_be_chosen() {
         panic!()
     };
     assert_eq!(front().unwrap().0.prompt.scopes, [Scope::Once, Scope::Session]);
-    assert_eq!(answer(id, Answer::Allow(Scope::Always)), Err(GrantError::BadScope));
+    assert_eq!(answer(id, Answer::Allow(Scope::Always)), Err(AnswerError::Refused(GrantError::BadScope)));
 }
 
 #[test]
@@ -407,13 +407,13 @@ fn questions_wait_in_order_and_end_with_their_subject() {
             other => panic!("{other:?}"),
         })
         .collect();
-    assert_eq!(front().map(|(asked, more)| (asked.id, more)), Some((ids[0], 2)));
+    assert_eq!(front().map(|(asked, more, _)| (asked.id, more)), Some((ids[0], 2)));
     subject_gone(&plugin("a"));
-    assert_eq!(front().map(|(asked, more)| (asked.id, more)), Some((ids[1], 1)));
+    assert_eq!(front().map(|(asked, more, _)| (asked.id, more)), Some((ids[1], 1)));
     cancel_questions_of(&plugin("c"));
-    assert_eq!(front().map(|(_, more)| more), Some(0));
+    assert_eq!(front().map(|(_, more, _)| more), Some(0));
     // An answer to a question that is gone changes nothing.
-    assert!(answer(ids[0], Answer::Allow(Scope::Session)).is_err());
+    assert_eq!(answer(ids[0], Answer::Allow(Scope::Session)), Err(AnswerError::Gone));
     assert!(grants().is_empty());
 }
 
@@ -606,4 +606,28 @@ fn every_refusal_has_a_text() {
     ] {
         assert!(!reason_text(reason).is_empty());
     }
+}
+
+#[test]
+fn an_answer_that_allows_waits_for_the_card_to_be_armed() {
+    policy::set_policy_for_test(Policy::unrestricted());
+    set_arm_delay_for_test(Duration::from_secs(3600));
+    let net = ask(plugin("a"), "net.fetch", Some("h.example:443"));
+    let Verdict::Asked(id) = request(&net) else {
+        panic!()
+    };
+    // A key or click that was on its way when the card came up: nothing is granted, the question
+    // stays, and a refusal always counts.
+    assert_eq!(front().map(|(_, _, armed)| armed), Some(false));
+    assert_eq!(answer(id, Answer::Allow(Scope::Once)), Err(AnswerError::NotArmed));
+    assert!(asking() && grants().is_empty());
+    assert_eq!(request(&net), Verdict::Asked(id));
+    // Focusing the window starts the delay again.
+    set_arm_delay_for_test(Duration::ZERO);
+    assert_eq!(front().map(|(_, _, armed)| armed), Some(true));
+    set_arm_delay_for_test(Duration::from_secs(3600));
+    window_focused();
+    assert_eq!(answer(id, Answer::Allow(Scope::Once)), Err(AnswerError::NotArmed));
+    answer(id, Answer::Deny).unwrap();
+    assert!(!asking());
 }

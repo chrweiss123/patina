@@ -115,4 +115,108 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Plugin store size", "Größe des Plugin-Speichers"),
     ("{mib} MiB", "{mib} MiB"),
     // __UI__
+    (
+        "{count} saved answers in rights.toml were not taken over (unknown right, malformed or too many).",
+        "{count} gespeicherte Antworten aus rights.toml wurden nicht übernommen (unbekanntes Recht, fehlerhaft oder zu viele).",
+    ),
+    (
+        "Unknown rights: {list}.",
+        "Unbekannte Rechte: {list}.",
+    ),
+    (
+        "rights.toml could not be read; it was kept as rights.toml.broken. Patina uses the default answers.",
+        "rights.toml konnte nicht gelesen werden; sie wurde als rights.toml.broken aufgehoben. Patina nimmt die Standardantworten.",
+    ),
+    (
+        "{count} saved answers were not taken over: the system policy or the kind of the asker does not allow them.",
+        "{count} gespeicherte Antworten wurden nicht übernommen: Die Systemrichtlinie oder die Art des Fragenden erlaubt sie nicht.",
+    ),
+    (
+        "The answers could not be saved to rights.toml.",
+        "Die Antworten konnten nicht in rights.toml gespeichert werden.",
+    ),
+    (
+        "This right does not exist.",
+        "Dieses Recht gibt es nicht.",
+    ),
+    (
+        "The system policy does not allow this.",
+        "Die Systemrichtlinie erlaubt das nicht.",
+    ),
+    (
+        "The system policy allows this only for other targets.",
+        "Die Systemrichtlinie erlaubt das nur für andere Ziele.",
+    ),
+    (
+        "The system policy does not allow this target.",
+        "Die Systemrichtlinie erlaubt dieses Ziel nicht.",
+    ),
+    (
+        "You refused this.",
+        "Du hast das abgelehnt.",
+    ),
+    (
+        "Nothing allows this.",
+        "Nichts erlaubt das.",
+    ),
+    (
+        "This needs your approval, which it cannot ask for.",
+        "Das braucht deine Freigabe, nach der es nicht fragen kann.",
+    ),
+    (
+        "You",
+        "Du",
+    ),
+    (
+        "{name} (Lua)",
+        "{name} (Lua)",
+    ),
+    (
+        "The AI assistant",
+        "Der KI-Assistent",
+    ),
+    (
+        "Once",
+        "Einmal",
+    ),
+    (
+        "This session",
+        "Diese Sitzung",
+    ),
+    (
+        "Always",
+        "Immer",
+    ),
+    (
+        "{subject} asks for permission",
+        "{subject} bittet um Erlaubnis",
+    ),
+    (
+        "A powerful right, asked for at every use. Allow only what you expect. Enter denies.",
+        "Ein mächtiges Recht, bei jeder Nutzung erfragt. Erlaube nur, was du erwartest. Enter lehnt ab.",
+    ),
+    (
+        "Asked for at every use. Enter denies.",
+        "Wird bei jeder Nutzung erfragt. Enter lehnt ab.",
+    ),
+    (
+        "A powerful right: it can change things or send data away. Allow only what you expect. Enter denies.",
+        "Ein mächtiges Recht: Es kann etwas verändern oder Daten wegschicken. Erlaube nur, was du erwartest. Enter lehnt ab.",
+    ),
+    (
+        "You can take an answer back later in Settings → Rights. Enter denies.",
+        "Eine Antwort lässt sich später unter Einstellungen → Rechte zurücknehmen. Enter lehnt ab.",
+    ),
+    (
+        "On: {value}",
+        "Bei: {value}",
+    ),
+    (
+        "It says: {value}",
+        "Es sagt: {value}",
+    ),
+    (
+        "{count} more questions are waiting.",
+        "{count} weitere Fragen warten.",
+    ),
 ];

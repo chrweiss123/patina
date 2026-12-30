@@ -29,6 +29,8 @@ pub(crate) enum Modal {
     RemoteConfirm,
     /// The approval card of a script's request for secrets.
     SecretAccess,
+    /// The question card of the rights engine (a plugin, the AI or a script asks).
+    RightsPrompt,
     /// The question before a snippet goes to panes it is not meant for.
     SnippetScope,
     /// The "What's new" card.
@@ -81,7 +83,7 @@ pub(crate) enum Modal {
 
 impl Modal {
     /// The order in which a pressed key looks for an open one (the first open one gets it).
-    pub(crate) const KEY_ORDER: [Modal; 31] = [
+    pub(crate) const KEY_ORDER: [Modal; 32] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -89,6 +91,7 @@ impl Modal {
         Modal::LinkConfirm,
         Modal::RemoteConfirm,
         Modal::SecretAccess,
+        Modal::RightsPrompt,
         Modal::SnippetScope,
         Modal::WhatsNew,
         Modal::Failures,
@@ -117,7 +120,7 @@ impl Modal {
 
     /// The same for a key a text field captured: the fields of the picker and the pane choice
     /// come before click mode.
-    pub(crate) const FIELD_ORDER: [Modal; 31] = [
+    pub(crate) const FIELD_ORDER: [Modal; 32] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -125,6 +128,7 @@ impl Modal {
         Modal::LinkConfirm,
         Modal::RemoteConfirm,
         Modal::SecretAccess,
+        Modal::RightsPrompt,
         Modal::SnippetScope,
         Modal::WhatsNew,
         Modal::Failures,
@@ -182,6 +186,7 @@ impl Modal {
             Modal::LinkConfirm => anim::Key::LinkConfirm,
             Modal::RemoteConfirm => anim::Key::RemoteConfirm,
             Modal::SecretAccess => anim::Key::SecretAccess,
+            Modal::RightsPrompt => anim::Key::RightsPrompt,
             Modal::SnippetScope => anim::Key::SnippetScopeConfirm,
             Modal::WhatsNew => anim::Key::WhatsNew,
             Modal::Failures => anim::Key::Failures,
@@ -222,6 +227,7 @@ impl App {
             Modal::LinkConfirm => w.link_confirm.is_some(),
             Modal::RemoteConfirm => self.remote_devices.asked.is_some(),
             Modal::SecretAccess => self.secret_access.is_open(),
+            Modal::RightsPrompt => self.rights_asking(),
             Modal::SnippetScope => w.snippet_scope_confirm.is_some(),
             Modal::WhatsNew => w.whats_new.is_some(),
             Modal::Failures => w.failures.is_some(),
@@ -303,6 +309,7 @@ impl App {
             Modal::LinkConfirm => self.link_confirmation_key(key, modifiers),
             Modal::RemoteConfirm => self.remote_confirm_key(key, modifiers),
             Modal::SecretAccess => self.secret_access_key(key, modifiers, captured),
+            Modal::RightsPrompt => self.rights_key(key, modifiers),
             Modal::SnippetScope => self.snippet_scope_key(key, modifiers),
             // Esc and Enter close it, the arrow keys scroll it.
             Modal::WhatsNew => self.whats_new_key(key, modifiers),

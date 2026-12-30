@@ -365,6 +365,28 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             crate::secret_access::tests::show_card(app, SAMPLE, variant == 1);
             true
         }),
+        // A plugin asking for the network (0) and the AI asking to type into a pane (1).
+        Modal::RightsPrompt => (variant < 2).then(|| {
+            use patina_rights::{Request, Subject};
+            crate::rights_app::end_session();
+            let (subject, right) = if variant == 0 {
+                (
+                    Subject::Plugin(patina_ids::PluginId("alarm-list".to_owned())),
+                    "net.fetch",
+                )
+            } else {
+                (
+                    Subject::Ai {
+                        agent: "agent".to_owned(),
+                    },
+                    "ai.agent.confirm",
+                )
+            };
+            let mut request = Request::new(subject, right);
+            request.resource = Some(SAMPLE.to_owned());
+            crate::rights_app::request(&request);
+            true
+        }),
         Modal::SnippetScope => {
             app.w.snippet_scope_confirm = Some(snippet_scope::Pending {
                 name: "connect alice".into(),
