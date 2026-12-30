@@ -306,6 +306,16 @@ pub(crate) fn emoji_font(text: &str, cells: u8) -> Option<Font> {
     }
 }
 
+/// A mark of a plugin under the pointer: whose card to show, for which text, and where (the
+/// lower left corner of the mark in the canvas).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginMark {
+    pub owner: String,
+    pub card: String,
+    pub text: String,
+    pub at: Point,
+}
+
 /// Messages from the view to the application.
 #[derive(Debug, Clone)]
 pub enum ViewEvent {
@@ -350,6 +360,8 @@ pub enum ViewEvent {
     /// The pointer moved onto another command block whose command runs or ran (`None`: off
     /// any): its header shows (see `block_header.rs`).
     BlockHover(Option<BlockId>),
+    /// The pointer moved onto a mark of a plugin that has a hover card, or off it (`None`).
+    PluginMark(Option<PluginMark>),
     /// The pointer came into the pane (only with "Focus follows the mouse").
     PointerEntered,
     /// Ctrl+mouse wheel over the pane (only with "Zoom panes with Ctrl+mouse wheel"): whole
@@ -433,6 +445,8 @@ pub struct TerminalView<'a> {
     pub loghl: Option<&'a crate::loghl::Highlighter>,
     /// IOC marks (`None`: off; see `ioc_marks.rs`).
     pub ioc_marks: Option<&'a crate::ioc_marks::Marker>,
+    /// The marks of plugins (`None`: no plugin has mark rules; see `plugin_marks.rs`).
+    pub plugin_marks: Option<&'a crate::plugin_marks::Marker>,
     /// Presentation mode is on: what it finds is drawn masked (see `present.rs`).
     pub present: Option<&'a crate::present::Masker>,
     /// A timestamp under the pointer shows in UTC and local time ("terminal.time_hover").
@@ -468,6 +482,8 @@ pub struct ViewState {
     hover: Option<(usize, usize)>,
     /// Screen row and first column of the timestamp under the pointer (redrawn when it changes).
     hover_stamp: Option<(usize, usize)>,
+    /// The mark of a plugin under the pointer, as last published (`ViewEvent::PluginMark`).
+    hover_plugin: Option<PluginMark>,
     /// What the terminal looked like the last time it was read for a mouse event (see `TerminalView::report_mouse`).
     modes: Option<Modes>,
     /// The pointer is inside the pane (followed only with "Focus follows the mouse").
@@ -656,10 +672,12 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 // program's link up to date (redraw only while one is or was under it), and
                 // the command block whose header shows.
                 // (While the terminal is busy the pointer does not wait for it: the hover stays as it was.)
-                let (over, block, stamp) = match cursor.position_in(bounds) {
-                    // Over the block's header (a layer above the canvas): it stays.
-                    None if cursor.is_levitating() => (None, state.hover_block, None),
-                    None => (None, None, None),
+                let (over, block, stamp, plugin) = match cursor.position_in(bounds) {
+                    // Over the block's header or a card (a layer above the canvas): it stays.
+                    None if cursor.is_levitating() => {
+                        (None, state.hover_block, None, state.hover_plugin.clone())
+                    }
+                    None => (None, None, None, None),
                     Some(position) => match self.term.try_lock_unfair() {
                         Some(term) => {
                             let owns = self.owns_mouse_in(Modes::of(&*term), state);
@@ -670,6 +688,9 @@ impl Program<ViewEvent> for TerminalView<'_> {
                                     .then(|| self.stamp_under_in(&term, position))
                                     .flatten()
                                     .map(|(row, range, _)| (row, range.start)),
+                                (!owns)
+                                    .then(|| self.plugin_mark_under_in(&term, position))
+                                    .flatten(),
                             )
                         }
                         None => return self.link_keys(state).then(Action::request_redraw),
@@ -681,6 +702,10 @@ impl Program<ViewEvent> for TerminalView<'_> {
                     state.hover_block = block;
                     return Some(Action::publish(ViewEvent::BlockHover(block)));
                 }
+                if plugin != state.hover_plugin {
+                    state.hover_plugin = plugin.clone();
+                    return Some(Action::publish(ViewEvent::PluginMark(plugin)));
+                }
                 if changed || self.link_keys(state) {
                     return Some(Action::request_redraw());
                 }
@@ -688,6 +713,10 @@ impl Program<ViewEvent> for TerminalView<'_> {
             mouse::Event::CursorLeft if state.hover_block.is_some() => {
                 state.hover_block = None;
                 return Some(Action::publish(ViewEvent::BlockHover(None)));
+            }
+            mouse::Event::CursorLeft if state.hover_plugin.is_some() && !cursor.is_levitating() => {
+                state.hover_plugin = None;
+                return Some(Action::publish(ViewEvent::PluginMark(None)));
             }
             mouse::Event::ButtonPressed(mouse::Button::Middle) if cursor.is_over(bounds) => {
                 return Some(Action::publish(ViewEvent::PastePrimary).and_capture());
@@ -826,6 +855,9 @@ impl Program<ViewEvent> for TerminalView<'_> {
             let ioc_marks = self
                 .ioc_marks
                 .map_or_else(Vec::new, |marker| marker.rows(&*term));
+            let plugin_marks = self
+                .plugin_marks
+                .map_or_else(Vec::new, |marker| marker.rows(&*term));
             let masked = self
                 .present
                 .map_or_else(Vec::new, |masker| masker.rows(&term));
@@ -842,6 +874,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 &tints,
                 &lit,
                 &ioc_marks,
+                &plugin_marks,
                 self.palette,
                 self.images,
                 self.dim,
@@ -1279,6 +1312,33 @@ impl TerminalView<'_> {
             &crate::clock::local_offset,
         )?;
         Some((row, range, stamp))
+    }
+
+    /// The mark of a plugin with a hover card under a position in the canvas.
+    fn plugin_mark_under_in(&self, term: &Term<Listener>, position: Point) -> Option<PluginMark> {
+        let marker = self.plugin_marks?;
+        let (row, column) = self.screen_cell(term, position)?;
+        let line = row as i32 - term.grid().display_offset() as i32;
+        let hit = marker.hit_at(term, line, column)?;
+        // Not in presentation mode where the text is masked.
+        if self.present.is_some_and(|masker| {
+            masker
+                .rows(term)
+                .get(row)
+                .is_some_and(|cells| cells.iter().any(|c| c.contains(&column)))
+        }) {
+            return None;
+        }
+        let first = marker.first_column(term, line, column)?;
+        Some(PluginMark {
+            owner: hit.owner,
+            card: hit.hover?,
+            text: hit.text,
+            at: Point::new(
+                first as f32 * self.metrics.width,
+                (row + 1) as f32 * self.metrics.height,
+            ),
+        })
     }
 
     /// [`Self::stamp_under_in`], except in presentation mode a timestamp whose text is masked
@@ -1845,6 +1905,26 @@ fn paint_durations(
     clippy::too_many_arguments,
     reason = "the drawing inputs of one frame; called from a single place"
 )]
+/// The colour of a plugin's mark: the scheme's colour of the token, readable on the background.
+fn plugin_mark_color(
+    palette: &colors::Palette,
+    tone: crate::plugin_marks::Tone,
+    text: Rgb,
+    background: Rgb,
+) -> Rgb {
+    use crate::plugin_marks::Tone;
+    let base = match tone {
+        Tone::Text => return text,
+        Tone::Muted => palette.ansi[8],
+        Tone::Red => palette.ansi[1],
+        Tone::Green => palette.ansi[2],
+        Tone::Yellow => palette.ansi[3],
+        Tone::Blue => palette.ansi[4],
+        Tone::Purple => palette.ansi[5],
+    };
+    colors::readable_on(to_iced(base), background, 3.0)
+}
+
 fn paint(
     frame: &mut Frame,
     size: Size,
@@ -1858,6 +1938,7 @@ fn paint(
     tints: &[userhost::Tint],
     lit: &[Vec<crate::loghl::Span>],
     ioc_marks: &[Vec<crate::ioc_marks::Mark>],
+    plugin_marks: &[Vec<crate::plugin_marks::Mark>],
     palette: &colors::Palette,
     images: &graphics::Shared,
     dim: f32,
@@ -2035,8 +2116,22 @@ fn paint(
                 && ioc_marks
                     .get(row as usize)
                     .is_some_and(|marks| crate::ioc_marks::marked(marks, col));
-            if let Some(color) = mark_color.filter(|_| marked) {
-                painter.dotted(frame, col, metrics.height - LINE_THICKNESS - 1.0, color);
+            let dy = metrics.height - LINE_THICKNESS - 1.0;
+            let plugin = (!flags.contains(Flags::HIDDEN))
+                .then(|| {
+                    plugin_marks
+                        .get(row as usize)
+                        .and_then(|marks| crate::plugin_marks::look_at(marks, col))
+                })
+                .flatten();
+            if let Some(look) = plugin {
+                let color = plugin_mark_color(palette, look.tone, fg, default_bg);
+                match look.line {
+                    crate::plugin_marks::Line::Solid => painter.line(frame, col, dy, color),
+                    _ => painter.dotted(frame, col, dy, color),
+                }
+            } else if let Some(color) = mark_color.filter(|_| marked) {
+                painter.dotted(frame, col, dy, color);
             }
             link_runs.cell(row, col, cell);
         }
@@ -2726,6 +2821,7 @@ mod tests {
             ligatures: false,
             loghl: None,
             ioc_marks: None,
+            plugin_marks: None,
             present: None,
             time_hover: true,
             // A plugin watching host names (API 4) goes with the Ctrl+click extra here.
@@ -2802,6 +2898,7 @@ mod tests {
             ligatures: false,
             loghl: Some(lit),
             ioc_marks: None,
+            plugin_marks: None,
             present: None,
             time_hover: true,
         };
@@ -3081,6 +3178,7 @@ mod tests {
             ligatures,
             loghl: None,
             ioc_marks: None,
+            plugin_marks: None,
             present: None,
             time_hover: true,
         };
@@ -3176,6 +3274,7 @@ mod tests {
             ligatures: false,
             loghl: None,
             ioc_marks: None,
+            plugin_marks: None,
             present: None,
             time_hover: true,
         };
@@ -3273,6 +3372,7 @@ mod tests {
             ligatures: false,
             loghl: None,
             ioc_marks: None,
+            plugin_marks: None,
             present: None,
             time_hover: true,
         };
@@ -3684,6 +3784,7 @@ mod tests {
             ligatures: false,
             loghl: None,
             ioc_marks: None,
+            plugin_marks: None,
             present,
             time_hover,
         };

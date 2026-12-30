@@ -98,6 +98,10 @@ impl App {
         let task = self.plugin_message_inner(message);
         self.plugin_sync_bars();
         self.plugin_page_refresh();
+        if self.plugins.marks_seen != self.plugins.generation {
+            self.plugins.marks_seen = self.plugins.generation;
+            self.clear_pane_caches();
+        }
         task
     }
 
@@ -121,6 +125,21 @@ impl App {
                 None => Task::none(),
             },
             Msg::Page(msg) => self.plugin_page_message(msg),
+            Msg::Card {
+                plugin,
+                command,
+                text,
+            } => {
+                self.w.plugin_card = None;
+                // The marked text is output of the terminal: it goes to the command only with
+                // the right to read panes.
+                let args = if self.plugin_may(&plugin, "pane.read") {
+                    vec![("match".to_owned(), text)]
+                } else {
+                    Vec::new()
+                };
+                self.run_plugin_command_with(&plugin, &command, args)
+            }
         }
     }
 
@@ -420,6 +439,15 @@ impl App {
     /// Runs the command `command` of the plugin `plugin` (the palette, a shortcut, a menu entry,
     /// a button): the plugin's `on-command`, off the UI thread.
     pub(crate) fn run_plugin_command(&mut self, plugin: &str, command: &str) -> Task<Message> {
+        self.run_plugin_command_with(plugin, command, Vec::new())
+    }
+
+    fn run_plugin_command_with(
+        &mut self,
+        plugin: &str,
+        command: &str,
+        args: Vec<(String, String)>,
+    ) -> Task<Message> {
         let known = self.plugins.find(plugin).is_some_and(|p| p.running())
             && self.plugins.active.commands.iter().any(|c| {
                 c.owner.as_str() == format!("plugin.{plugin}")
@@ -437,7 +465,7 @@ impl App {
             PluginId(plugin.to_owned()),
             Call::Command {
                 id: command.to_owned(),
-                args: Vec::new(),
+                args,
             },
             Why::Command,
         )])

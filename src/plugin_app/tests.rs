@@ -490,3 +490,50 @@ end"#;
         Some(crate::plugin::manifest::SettingValue::Text("de".into()))
     );
 }
+
+const MARKS: &str = r#"
+function init()
+  patina.docks.register{
+    marks = {{id = "tkt", pattern = "TKT-[0-9]+", color = "danger", underline = "solid", hover = "card"}},
+    hovers = {{id = "card", title = "t", body = {"t"}, buttons = {{label = "t", command = "open"}}}},
+    commands = {{id = "open", title = "t"}},
+  }
+end
+"#;
+
+#[test]
+fn marks_and_hover_cards_of_a_plugin_reach_the_terminal_text() {
+    use crate::search::tests::{feed, term_with_history};
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let rights = &["dock.mark", "dock.hover", "dock.command"];
+    let docks = "mark = [\"tkt\"]\nhover = [\"card\"]\ncommand = [\"open\"]";
+    let bytes = package(&manifest("marks", rights, docks), MARKS);
+    install(&mut app, &data, &bytes, rights).expect("installed");
+    assert!(app.plugins.marks().is_none(), "nothing runs yet");
+    start(&mut app, "marks").expect("runs");
+    let marker = app.plugins.marks().expect("a rule");
+    let mut term = term_with_history(3, 40, 50, "");
+    feed(&mut term, "ok\r\nsee TKT-42 now");
+    let hit = marker.hit_at(&term, 1, 5).expect("a mark");
+    assert_eq!(
+        (hit.owner.as_str(), hit.hover.as_deref(), hit.text.as_str()),
+        ("plugin.marks", Some("card"), "TKT-42")
+    );
+    assert_eq!(marker.rows(&term)[1].len(), 1);
+
+    // The card is shown only for the pointer's mark, in its pane, while the plugin runs.
+    let mark = crate::view::PluginMark {
+        owner: hit.owner,
+        card: "card".into(),
+        text: hit.text,
+        at: iced::Point::new(10.0, 20.0),
+    };
+    let plain = || iced::widget::text("x").into();
+    app.w.plugin_card = Some((1, mark));
+    let _ = app.with_plugin_card(1, plain());
+    let _ = app.with_plugin_card(2, plain());
+    // Switching the plugin off takes its marks away.
+    app.plugins.stop("marks");
+    assert!(app.plugins.marks().is_none());
+}

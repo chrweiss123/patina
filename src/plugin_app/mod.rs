@@ -147,6 +147,12 @@ pub(crate) enum Msg {
     InputDue { key: TreeKey, seq: u64 },
     /// The close button of a plugin's pane.
     ClosePane(u64),
+    /// A button of a hover card: the command of the plugin; `text` is the marked text.
+    Card {
+        plugin: String,
+        command: String,
+        text: String,
+    },
     /// The Plugins page of the settings.
     Page(page::Msg),
 }
@@ -261,6 +267,10 @@ pub struct Plugins {
     pub generation: u64,
     /// The generation the settings page was built for (`u64::MAX`: none yet).
     pub page_seen: u64,
+    /// The generation the terminal marks were built for.
+    pub marks_seen: u64,
+    /// The mark rules of the running plugins (`None`: there are none).
+    marker: Option<crate::plugin_marks::Marker>,
     /// Events for one plugin only (the user's rules hand them over), delivered on the next tick.
     direct: Vec<(PluginId, wit::Event)>,
     /// How much a plugin may type into panes, by plugin.
@@ -307,6 +317,8 @@ impl Plugins {
             seen: None,
             generation: 0,
             page_seen: u64::MAX,
+            marks_seen: 0,
+            marker: None,
             direct: Vec::new(),
             sends: BTreeMap::new(),
         }
@@ -340,6 +352,11 @@ impl Plugins {
     /// The text of a message of the plugin, in the language of the app (the id itself if the
     /// plugin has no such message).
     pub fn text(&self, plugin: &str, id: &str) -> String {
+        self.text_with(plugin, id, patina_fluent::Args::new())
+    }
+
+    /// [`Self::text`] with arguments.
+    pub fn text_with(&self, plugin: &str, id: &str, args: patina_fluent::Args) -> String {
         let locale = match crate::i18n::language() {
             crate::i18n::Lang::De => Locale::new("de"),
             crate::i18n::Lang::En => Locale::new("en"),
@@ -348,7 +365,7 @@ impl Plugins {
             &locale,
             &ModuleId(format!("plugin.{plugin}")),
             id,
-            &patina_fluent::Args::new(),
+            &args,
         ))
     }
 
@@ -585,6 +602,29 @@ impl Plugins {
         self.active = self.registry.active();
         let _ = self.registry.refresh();
         self.generation += 1;
+        self.marker = Some(crate::plugin_marks::Marker::new(
+            self.active.marks.iter().map(|m| crate::plugin_marks::Spec {
+                owner: m.owner.0.clone(),
+                id: m.value.id.clone(),
+                pattern: m.value.pattern.as_str().to_owned(),
+                color: m.value.style.color.clone(),
+                line: match m.value.style.underline {
+                    patina_docks::Underline::Dotted => crate::plugin_marks::Line::Dotted,
+                    patina_docks::Underline::Solid => crate::plugin_marks::Line::Solid,
+                    patina_docks::Underline::None if m.value.style.fill.is_some() => {
+                        crate::plugin_marks::Line::Solid
+                    }
+                    patina_docks::Underline::None => crate::plugin_marks::Line::None,
+                },
+                hover: m.value.hover.clone(),
+            }),
+        ))
+        .filter(|m| !m.is_empty());
+    }
+
+    /// The marks of the plugins in the terminal text.
+    pub fn marks(&self) -> Option<&crate::plugin_marks::Marker> {
+        self.marker.as_ref()
     }
 
     /// Takes the requests of plugins waiting for the UI thread.

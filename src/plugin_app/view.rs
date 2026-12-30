@@ -493,3 +493,79 @@ impl App {
         })
     }
 }
+
+impl App {
+    /// `content` of pane `pane` with the hover card of the plugin's mark under the pointer: below
+    /// the mark, with the plugin's texts and buttons (a button runs a command of the plugin).
+    pub(crate) fn with_plugin_card<'a>(
+        &self,
+        pane: crate::PaneId,
+        content: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        let Some((_, mark)) = self.w.plugin_card.as_ref().filter(|(id, _)| *id == pane) else {
+            return content;
+        };
+        let Some(plugin) = mark.owner.strip_prefix("plugin.") else {
+            return content;
+        };
+        let Some(card) = self
+            .plugins
+            .active
+            .hovers
+            .iter()
+            .find(|h| h.owner.as_str() == mark.owner && h.value.id == mark.card)
+            .filter(|_| self.plugins.find(plugin).is_some_and(|p| p.running()))
+        else {
+            return content;
+        };
+        let say = |id: &str| {
+            let args = patina_fluent::Args::new().text("match", mark.text.clone());
+            crate::cleantext::one_line(&self.plugins.text_with(plugin, id, args))
+        };
+        let mut body = iced::widget::column![crate::overlay::title_sized(
+            say(card.value.title.as_str()),
+            dim::font_heading()
+        )]
+        .spacing(dim::space_xs());
+        for line in &card.value.body {
+            body = body.push(crate::overlay::hint(say(line.text.as_str())));
+        }
+        if !card.value.buttons.is_empty() {
+            let buttons =
+                iced::widget::row(card.value.buttons.iter().filter_map(|(label, command)| {
+                    let local =
+                        super::convert::local(&PluginId(plugin.to_owned()), command.as_str())?;
+                    Some(crate::overlay::compact_action(
+                        say(label.as_str()),
+                        theme::ButtonKind::Secondary,
+                        Some(Message::Plugin(Msg::Card {
+                            plugin: plugin.to_owned(),
+                            command: local.to_owned(),
+                            text: mark.text.clone(),
+                        })),
+                    ))
+                }))
+                .spacing(dim::space_s());
+            body = body.push(buttons);
+        }
+        let card = crate::overlay::card(
+            container(body)
+                .padding(dim::space_m())
+                .max_width(dim::scaled(360.0)),
+            crate::overlay::CardKind::Floating,
+            1.0,
+        );
+        let overlay = container(card)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(iced::Padding {
+                top: mark.at.y + crate::pane_padding_y() + dim::space_xs(),
+                left: mark.at.x + crate::pane_padding_x(),
+                right: 0.0,
+                bottom: 0.0,
+            })
+            .align_x(iced::alignment::Horizontal::Left)
+            .align_y(iced::alignment::Vertical::Top);
+        iced::widget::stack![content, overlay].into()
+    }
+}

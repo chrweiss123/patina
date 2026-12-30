@@ -153,6 +153,7 @@ mod persist_sock;
 mod picker;
 mod plugin;
 mod plugin_app;
+mod plugin_marks;
 mod plugin_net;
 mod plugin_ui;
 mod policy;
@@ -952,6 +953,8 @@ struct Win {
     /// The items of plugins in the top bar as the bar draws them (kept up to date by
     /// `plugin_sync_bars`).
     plugin_top: Vec<plugin_app::view::BarView>,
+    /// The hover card of a plugin's mark under the pointer: the pane and the mark.
+    plugin_card: Option<(PaneId, view::PluginMark)>,
     /// The terminal pane that had the focus last (plugin answers type there while a plugin
     /// view has the focus, see `plugin_view_app.rs`).
     terminal_focus: Option<PaneId>,
@@ -6097,6 +6100,10 @@ impl App {
                 self.block_hovered(id, block);
                 return Task::none();
             }
+            ViewEvent::PluginMark(mark) => {
+                self.w.plugin_card = mark.map(|mark| (id, mark));
+                return Task::none();
+            }
             ViewEvent::CopyMatch(text) => {
                 let end = self.update_view(id, ViewEvent::Select(Selecting::End));
                 return Task::batch([end, self.copy_log_match(text)]);
@@ -6264,6 +6271,7 @@ impl App {
             ViewEvent::PointerEntered
             | ViewEvent::Zoom(_)
             | ViewEvent::BlockHover(_)
+            | ViewEvent::PluginMark(_)
             | ViewEvent::CopyMatch(_) => {}
         }
         Task::none()
@@ -6546,6 +6554,7 @@ impl App {
             ligatures: self.settings.appearance.ligatures,
             loghl: self.log_highlighter(pane),
             ioc_marks: self.ioc_marker(pane),
+            plugin_marks: self.plugins.marks(),
             present: self.present_masker(),
             time_hover: self.settings.terminal.time_hover,
         };
@@ -6766,6 +6775,7 @@ impl App {
             None => body,
         };
         let content = self.with_drop_overlay(ctx, pane, content);
+        let content = self.with_plugin_card(id, content);
         // Click mode of the broadcast selection: the click chooses the pane.
         let content: Element<'_, Message> = match &self.pick_click {
             Some(clicks) => {

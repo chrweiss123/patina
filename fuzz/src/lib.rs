@@ -122,6 +122,7 @@ mod patina {
     pub mod plugin;
     #[path = "../fuzz/src/plugin_app_stub.rs"]
     pub mod plugin_app;
+    pub mod plugin_marks;
     pub mod plugin_net;
     pub mod policy;
     pub mod portal;
