@@ -117,6 +117,7 @@
 - [Building from source](building.md)
 - [Architecture of 3.0](architecture-3.md)
 - [Modules and dock points](modules.md)
+- [Customise the window](customize.md)
 - [Rights of 3.0](rights.md)
 - [The layout tree](layout-tree.md)
 - [The shell widgets](shell-widgets.md)

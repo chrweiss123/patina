@@ -1,0 +1,3 @@
+version = 1
+top = ["core:search"]
+removed = ["core:search", "core:meter", "core:meter"]

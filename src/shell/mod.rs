@@ -46,6 +46,8 @@ pub enum Payload {
     Pane(PaneId),
     /// A view of a dock (by its tab).
     View(ViewId),
+    /// A bar item in customise mode (`owner:item`); the drop is customise mode's own.
+    Item(String),
 }
 
 /// Everything the shell widgets tell the app. Positions are in window coordinates.

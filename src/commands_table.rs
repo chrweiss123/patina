@@ -592,6 +592,7 @@ pub static ROWS: &[Row] = &[
         Some("workspace.active"),
     ),
     row("info.whats-new", "What's new", None, Some("")),
+    row("ui.customize", "Customise the window", None, Some("")),
     row("hosts.failures", "Failed connections", None, Some("")),
     row("tab.pin.toggle", "Pin or unpin tab", None, Some("")),
     row(
@@ -685,6 +686,7 @@ pub fn fixed(id: &str) -> Option<Fixed> {
         "workspace.save" => Fixed::SaveAsWorkspace,
         "workspace.leave" => Fixed::LeaveWorkspace,
         "info.whats-new" => Fixed::WhatsNew,
+        "ui.customize" => Fixed::Customize,
         "hosts.failures" => Fixed::Failures,
         "tab.pin.toggle" => Fixed::TabChoice(TabChoice::TogglePin),
         "tab.protect.toggle" => Fixed::TabChoice(TabChoice::ToggleProtect),

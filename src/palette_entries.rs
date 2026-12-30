@@ -167,6 +167,8 @@ pub enum Command {
     ShowPane(PaneId),
     /// The "What's new" card (the latest releases).
     WhatsNew,
+    /// Customise mode of the window (`customize/`).
+    Customize,
     /// The overview of failed host connections (all of them).
     Failures,
     /// Start the SSH tunnel of this name (again, after a failure); a click like the list's.
