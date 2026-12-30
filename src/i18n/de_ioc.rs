@@ -10,4 +10,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // Kinds and formats
     ("E-mail", "E-Mail"),
     ("Plain list", "Einfache Liste"),
+    (
+        "Look up indicators of compromise you choose",
+        "Von dir gewählte Indicators of Compromise nachschlagen",
+    ),
 ];
