@@ -201,7 +201,7 @@ hidden = []                # ids of context menu entries to leave out; see below
 
 - `version` is the format version (currently `1`); see [Files and formats](formats.md).
 - `[keys]` maps a command id (last column of the [shortcut table](shortcuts.md); the key is quoted because
-  it has dots; a malformed id is left out with a notice, an unknown one is reported and ignored) to a chord
+  it has dots; an id that is no command is reported with a notice and ignored) to a chord
   such as `"ctrl+shift+t"`, `"ctrl+pageup"`, `"alt+left"`, `"ctrl+comma"`;
   an empty value (`""`) means no shortcut. Case-insensitive. Modifiers: `ctrl`, `shift`, `alt`. Keys: letters, digits,
   `comma`, `period`, `plus`, `minus`, `slash`, `backslash`, `semicolon`,

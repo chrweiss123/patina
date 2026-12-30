@@ -3029,19 +3029,15 @@ impl Reader<'_> {
         }
     }
 
-    /// An entry of `[keys]`: command id → chord. The id must be well formed (lower-case words
-    /// joined by dots, as the registry has them: `tab.new`; an id this version does not know is
-    /// kept and reported by the keymap); the chord itself is checked by the keymap; an empty
-    /// chord means "no shortcut".
+    /// An entry of `[keys]`: command id → chord. The id is kept as it is (short, no control
+    /// characters); the keymap reports an id that is no command and a chord it cannot use, and
+    /// the settings never write them back (`Keymap::overrides` holds only known commands). An
+    /// empty chord means "no shortcut".
     fn shortcut(&mut self, action: &str, name: &str, value: Value) {
         self.recognized += 1;
         let usable = |text: &str| text.chars().count() <= 64 && !text.chars().any(char::is_control);
         match value {
-            Value::Str(chord)
-                if usable(&chord)
-                    && usable(action)
-                    && patina_ids::CommandId::parse(action).is_ok() =>
-            {
+            Value::Str(chord) if usable(&chord) && !action.is_empty() && usable(action) => {
                 if self.out.keys.len() < MAX_KEY_ENTRIES {
                     self.out.keys.insert(action.to_owned(), chord);
                 } else {
@@ -3472,12 +3468,7 @@ pub fn serialize(settings: &Settings) -> String {
 
     if !settings.keys.is_empty() {
         out.push_str("\n[keys]\n");
-        // What the reader would refuse is not written.
-        for (action, chord) in settings
-            .keys
-            .iter()
-            .filter(|(action, _)| patina_ids::CommandId::parse(action).is_ok())
-        {
+        for (action, chord) in &settings.keys {
             let action = if is_bare_key(action) {
                 action.clone()
             } else {
@@ -4423,7 +4414,7 @@ mod tests {
             .insert("new-tab".to_owned(), "ctrl+alt+t".to_owned());
         settings
             .keys
-            .insert("tab.close".to_owned(), "ctrl+shift+\\".to_owned());
+            .insert("weird id \"stuff\"".to_owned(), "ctrl+shift+\\".to_owned());
         settings.hosts = Hosts {
             ssh_config: false,
             lists: false,
@@ -5772,17 +5763,6 @@ mod tests {
         let report = parse("[keys]\n\"\" = \"ctrl+t\"\n");
         assert!(report.settings.keys.is_empty());
         assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
-    }
-
-    #[test]
-    fn the_key_of_a_shortcut_must_be_a_command_id() {
-        let text = "[keys]\n\"tab.new\" = \"ctrl+alt+n\"\n\"Tab.New\" = \"ctrl+alt+m\"\n\
-                    \"a b\" = \"ctrl+alt+x\"\n\"a..b\" = \"ctrl+alt+y\"\n\"x.y\\u0001\" = \"ctrl+alt+z\"\n\
-                    \"future.command\" = \"ctrl+alt+f\"\n";
-        let report = parse(text);
-        let keys: Vec<&str> = report.settings.keys.keys().map(String::as_str).collect();
-        assert_eq!(keys, ["future.command", "tab.new"], "{:?}", report.notices);
-        assert_eq!(report.notices.len(), 4, "{:?}", report.notices);
     }
 
     #[test]
