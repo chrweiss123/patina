@@ -3551,6 +3551,7 @@ dependencies = [
  "patina-ids",
  "patina-rights",
  "patina-settings",
+ "patina-when",
  "serde",
 ]
 
