@@ -806,6 +806,79 @@ fn the_script_level_and_the_access_log_on_the_page() {
 }
 
 #[test]
+fn a_vault_lock_locks_only_what_patina_unlocked() {
+    let mut sources = Sources::default();
+    let open = FakeProvider::new("bitwarden", &[("r1", "web01", "", "")], true);
+    let theirs = FakeProvider::new("kdbx:1", &[], false);
+    for (kind, provider) in [
+        (SourceKind::Bitwarden, open.clone() as Arc<dyn Provider>),
+        (SourceKind::Kdbx, theirs.clone()),
+    ] {
+        let mut source = Source::new(kind, None, provider.clone());
+        let looked = look(provider.as_ref(), 0, None);
+        source.view.state = Some(looked.state);
+        sources.list.push(source);
+    }
+    assert!(sources.any_open());
+    let to_lock = sources.lock_all();
+    assert_eq!(
+        to_lock.iter().map(|p| p.id()).collect::<Vec<_>>(),
+        ["bitwarden"],
+        "a `bw lock` would also end the user's own session"
+    );
+    assert_eq!(sources.epoch, 1);
+    assert!(!sources.any_open());
+    assert!(sources.list.iter().all(|s| s.view.state.is_none()));
+}
+
+#[test]
+fn the_command_line_takes_entry_names() {
+    use crate::secret_access::cli::{parse, Cli};
+    let args = |list: &[&str]| -> Vec<std::ffi::OsString> { list.iter().map(Into::into).collect() };
+    assert_eq!(
+        parse(&args(&[
+            "secret",
+            "get",
+            "kdbx:work/Servers/db01 <primary>"
+        ])),
+        Ok(Cli::Get(name("kdbx:work/Servers/db01 <primary>")))
+    );
+    let Ok(Cli::Run { env, .. }) = parse(&args(&[
+        "run",
+        "--env",
+        "PGPASSWORD=secret:kdbx:work/Servers/db01",
+        "--env",
+        "TOKEN=secret:bw:api",
+        "--env",
+        "LOWER=secret:bw:API",
+        "--",
+        "psql",
+    ])) else {
+        panic!("parsed");
+    };
+    assert_eq!(env[0].1, name("kdbx:work/Servers/db01"));
+    assert_eq!(
+        env[2].1,
+        name("bw:API"),
+        "entry names are exact, other cases are others"
+    );
+    for bad in ["bw: padded", "vault:x", "bw:line\nbreak", "kdbx:"] {
+        assert!(parse(&args(&["secret", "get", bad])).is_err(), "{bad:?}");
+    }
+    // Two vault names that differ only in case stay a usage error.
+    assert!(parse(&args(&[
+        "run",
+        "--env",
+        "A=secret:db",
+        "--env",
+        "B=secret:DB",
+        "--",
+        "x"
+    ]))
+    .is_err());
+}
+
+#[test]
 fn settings_items_of_keepass_files_are_checked() {
     assert_eq!(
         KdbxFile::from_config("/home/ops/a.kdbx"),

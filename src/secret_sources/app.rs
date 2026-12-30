@@ -183,25 +183,26 @@ impl App {
     /// After every message: a locked vault locks the sources; an unlocked one has its sources
     /// (as the settings name them) looked at once, and the page its access log.
     pub(crate) fn secret_sources_sync(&mut self) -> Task<Message> {
+        let mut tasks = Vec::new();
         if !self.secrets.is_unlocked() {
-            if !self.secret_sources.any_open() {
-                return Task::none();
+            if self.secret_sources.any_open() {
+                let providers = self.secret_sources.lock_all();
+                if let Some(page) = self.sources_page() {
+                    page.locked();
+                }
+                lock_in_background(providers);
             }
-            let providers = self.secret_sources.lock_all();
-            if let Some(page) = self.sources_page() {
-                page.locked();
+        } else {
+            tasks = self.secret_sources_follow_settings();
+            let epoch = self.secret_sources.epoch;
+            for source in &mut self.secret_sources.list {
+                if source.view.state.is_none() && !source.view.busy {
+                    source.view.busy = true;
+                    tasks.push(look_task(source.provider(), epoch, None));
+                }
             }
-            lock_in_background(providers);
-            return Task::none();
         }
-        let mut tasks = self.secret_sources_follow_settings();
-        let epoch = self.secret_sources.epoch;
-        for source in &mut self.secret_sources.list {
-            if source.view.state.is_none() && !source.view.busy {
-                source.view.busy = true;
-                tasks.push(look_task(source.provider(), epoch, None));
-            }
-        }
+        // The log of the "Scripts" section (shown locked and unlocked).
         if self.secrets_page_shown()
             && self
                 .secret_sources
@@ -352,13 +353,11 @@ impl App {
                 view.listed(kind, &label, listing);
             }
             Some(Err(failure)) => {
-                view.state = Some(if failure == ProviderError::Locked {
-                    ProviderState::Locked
-                } else {
-                    state
-                });
+                // A key that no longer opens the file was forgotten: locked again.
+                let locked = matches!(failure, ProviderError::Locked | ProviderError::WrongKey);
+                view.state = Some(if locked { ProviderState::Locked } else { state });
                 view.listed(kind, &label, Listing::default());
-                if failure != ProviderError::Locked && view.error.is_none() {
+                if !matches!(failure, ProviderError::Locked) && view.error.is_none() {
                     view.error = Some(failure.message());
                 }
             }

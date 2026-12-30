@@ -337,15 +337,22 @@ impl Sources {
             .any(|source| source.view.state.is_some() || !source.view.entries.is_empty())
     }
 
-    /// The vault locked: every listing goes now, and the providers to lock (KeePass keys
-    /// forgotten, `bw lock`) for a background thread. Results of steps still running are
-    /// dropped when they come.
+    /// The vault locked: every listing goes now, and the providers Patina unlocked are to be
+    /// locked (KeePass keys forgotten, `bw lock`) on a background thread. Only those: `bw lock`
+    /// would also end a session the user opened in a terminal. Results of steps still running
+    /// are dropped when they come (an unlock among them is undone then).
     pub fn lock_all(&mut self) -> Vec<Arc<dyn Provider>> {
         self.epoch += 1;
+        let open = self
+            .list
+            .iter()
+            .filter(|source| source.unlocked())
+            .map(Source::provider)
+            .collect();
         for source in &mut self.list {
             source.view.forget();
         }
-        self.list.iter().map(Source::provider).collect()
+        open
     }
 }
 
