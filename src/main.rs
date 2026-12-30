@@ -35,6 +35,9 @@ mod cockpit;
 mod cockpit_app;
 mod colors;
 mod comfort_app;
+mod commands_app;
+mod commands_facts;
+mod commands_table;
 mod compare;
 mod compare_app;
 mod compare_card;
@@ -1165,8 +1168,12 @@ struct App {
     last_saved: Option<session_state::Snapshot>,
     /// Last session save error that was logged (logs a repeated error only once).
     session_error: Option<String>,
-    /// Current assignment of the app shortcuts.
+    /// The commands and the shortcuts that run them (see `commands_app.rs`).
     keymap: Keymap,
+    /// Which modules are on (a placeholder that says "all" until the module registry lands).
+    modules: commands_facts::ModulesApp,
+    /// Tasks of commands that ran through the `Executor` (plugins, scripts), for `update`.
+    command_tasks: Vec<Task<Message>>,
     /// The user's settings (see `config.rs`); changes go through `Message::SettingsChanged`.
     settings: config::Settings,
     /// Config file to save to and watch; no path disables both (tests).
@@ -2091,6 +2098,8 @@ impl App {
             last_saved: None,
             session_error: None,
             keymap: Keymap::default(),
+            modules: commands_facts::ModulesApp::all_on(),
+            command_tasks: Vec::new(),
             config_file: WatchedFile::new(config_path),
             snippets_file: WatchedFile::new(snippets_path),
             rules_file: WatchedFile::new(rules_path),
@@ -2569,6 +2578,7 @@ impl App {
     ) -> Vec<String> {
         let (keymap, notices) = Keymap::from_overrides(overrides);
         self.keymap = keymap;
+        self.modules.apply(&mut self.keymap);
         self.sync_plugin_keys();
         notices
     }
@@ -3385,7 +3395,7 @@ impl App {
         let secrets = self.secrets_sync();
         self.present_sync();
         self.render_check();
-        Task::batch([task, secrets])
+        Task::batch([task, secrets, self.take_command_tasks()])
     }
 
     /// Handles a message for the acting window `self.w`; afterwards keeps its tab strip and
@@ -3796,15 +3806,15 @@ impl App {
         // The repeats are dropped, not typed: the first press did not reach the shell either.
         if repeat
             && self
-                .key_action(&key, modifiers, text.as_deref())
-                .is_some_and(|action| !action.repeats())
+                .key_command(&key, modifiers, text.as_deref())
+                .is_some_and(|(id, _)| !self.command_repeats(&id))
         {
             return Task::none();
         }
         if debug_keys() {
             eprintln!(
                 "patina: key {key:?} -> {:?}",
-                self.key_action(&key, modifiers, text.as_deref())
+                self.key_command(&key, modifiers, text.as_deref())
             );
         }
         let keypad = keys::keypad_final(physical_key, location, &key);
@@ -3878,7 +3888,7 @@ impl App {
         // select all; the terminal's copy and select all still apply.
         if renaming || searching {
             if let Some(action @ (Action::Copy | Action::SelectAll)) =
-                self.keymap.action_for(&key, modifiers, text.as_deref())
+                self.key_action(&key, modifiers, text.as_deref())
             {
                 return self.run_action(action);
             }
@@ -4497,8 +4507,9 @@ impl App {
         }
     }
 
-    /// Carries out an app action, from a shortcut or the context menu.
-    fn run_action(&mut self, action: Action) -> Task<Message> {
+    /// The code behind the 65 commands that have an `Action` (see `commands_app.rs`: a command
+    /// reaches it only after `Registry::authorize`).
+    fn run_action_handler(&mut self, action: Action) -> Task<Message> {
         match action {
             Action::Search => return self.open_search(),
             Action::SearchAllPanes => return self.toggle_all_search(),
@@ -4662,21 +4673,6 @@ impl App {
         }
     }
 
-    /// The action of a key press: the Menu key always opens the context menu (it is no chord
-    /// of the keymap), any other key does what the keymap gives it.
-    fn key_action(&self, key: &Key, modifiers: Modifiers, text: Option<&str>) -> Option<Action> {
-        if matches!(key, Key::Named(Named::ContextMenu)) {
-            return Some(Action::ContextMenu);
-        }
-        // Ctrl+Shift+? arrives as the Help key (see `keyhelp::is_help_chord`).
-        if matches!(key, Key::Named(Named::Help)) {
-            return Some(Action::ShowShortcuts);
-        }
-        self.keymap
-            .action_for(key, modifiers, text)
-            .filter(|action| self.comfort_key_applies(*action, modifiers))
-    }
-
     /// While an input field is open (the name field of a tab or of the focused pane, its
     /// search bar, the broadcast input line that has the keys), the task that gives it the
     /// keyboard focus back; `None` without one.
@@ -4765,36 +4761,6 @@ impl App {
                     self.send_input_to(&full, &legacy, origin);
                 }
                 Task::none()
-            }
-        }
-    }
-
-    /// Word editing shortcuts are for the shell's line editor. Full-screen
-    /// programs (alternate screen: vim, less, mc) get the key's normal xterm
-    /// encoding instead, e.g. `CSI 1;5D` for Ctrl+Left.
-    ///
-    /// Jumping between prompts needs marks from the shell integration and a pane that
-    /// is not in a full-screen program; otherwise the keys go to the program as usual.
-    fn shortcut_applies(&self, action: Action) -> bool {
-        if let Some(applies) = self.comfort_applies(action) {
-            return applies;
-        }
-        match action {
-            Action::PrevPrompt | Action::NextPrompt => self.focused().session.can_jump_prompts(),
-            Action::PrevFailedPrompt | Action::NextFailedPrompt => {
-                self.focused().session.has_failed_blocks()
-            }
-            Action::ToggleEvidenceLog => self.evidence_shortcut_applies(),
-            // Otherwise the key reaches the program.
-            Action::PauseAutomatic => self.automatic_active(),
-            Action::InsertPassword => self.password_shortcut_applies(),
-            _ => {
-                action.shell_bytes().is_none()
-                    || !self
-                        .focused()
-                        .session
-                        .mode()
-                        .contains(alacritty_terminal::term::TermMode::ALT_SCREEN)
             }
         }
     }
@@ -5186,7 +5152,7 @@ impl App {
                 return task;
             }
         }
-        match self.keymap.action_for(key, modifiers, text) {
+        match self.key_action(key, modifiers, text) {
             Some(Action::OpenSettings) => return self.close_settings(),
             Some(action @ (Action::ZoomIn | Action::ZoomOut | Action::ZoomReset)) => {
                 return self.run_action(action)
@@ -5339,19 +5305,15 @@ impl App {
             return task;
         }
         // A paste while an input field is open is dropped in `Message::Paste`.
-        if let Some(action) = self
-            .key_action(key, modifiers, text)
-            .filter(|a| self.shortcut_applies(*a))
-        {
-            if action.shell_bytes().is_some() {
+        // The shortcut of a command (a plugin's too: they are bindings of the keymap).
+        if let Some((id, args)) = self.key_command(key, modifiers, text) {
+            let word = Action::from_id(id.as_str()).filter(|a| a.shell_bytes().is_some());
+            if let Some(action) = word {
                 return self.type_word_key(action, key, modifiers, text, keypad, stroke);
             }
-            return self.run_action(action);
-        }
-        // The shortcut of a plugin command (API 4), only while no input field is open.
-        if self.open_field().is_none() {
-            if let Some(task) = self.plugin_shortcut_key(key, modifiers, text) {
-                return task;
+            // A plugin's shortcut works only while no input field is open.
+            if !id.as_str().starts_with(keymap::PLUGIN_PREFIX) || self.open_field().is_none() {
+                return self.run_key_command(&id, &args);
             }
         }
         // While an input field is open, nothing reaches the shell. If the field lost
@@ -9761,7 +9723,7 @@ impl App {
         text: Option<&str>,
         captured: bool,
     ) -> Task<Message> {
-        let action = self.keymap.action_for(key, modifiers, text);
+        let action = self.key_action(key, modifiers, text);
         let Some(picker) = self.w.picker.as_mut() else {
             return Task::none();
         };
@@ -9902,7 +9864,9 @@ impl App {
             .first()
             .and_then(|row| self.remote_shells_picked(row))
         {
-            Some(device) => self.run_command(palette_entries::Command::RemoteShells(device)),
+            Some(device) => {
+                self.run_palette_command(palette_entries::Command::RemoteShells(device))
+            }
             None => Task::none(),
         };
         if hosts.is_empty() {
@@ -10106,6 +10070,8 @@ impl App {
             editor_history: self.palette_editor_history(),
             shared_connection: self.palette_shared_connection(),
             host_docs: self.docs_menu_entry(self.focused().id).is_some(),
+            ssh_host: self.command_ssh_host(),
+            modules: self.modules.clone(),
             watch: self.palette_watch(),
             remote_devices: self.remote_shells_devices(),
             tab: palette_entries::TabState {
@@ -10170,7 +10136,7 @@ impl App {
         let action = if matches!(key, Key::Named(Named::Help)) {
             Some(Action::ShowShortcuts)
         } else {
-            self.keymap.action_for(key, modifiers, text)
+            self.key_action(key, modifiers, text)
         };
         let Some(state) = self.w.palette.as_mut() else {
             return Task::none();
@@ -10275,15 +10241,16 @@ impl App {
         if !palette_entries::skips_recent(&id) {
             self.palette_mru.touch(&id);
         }
-        self.run_command(command)
+        self.run_palette_command(command)
     }
 
     /// Carries out a palette command through the code of the feature it stands for,
     /// so confirmations, the live warning and the host checks apply as always.
-    fn run_command(&mut self, command: palette_entries::Command) -> Task<Message> {
+    fn run_palette_command(&mut self, command: palette_entries::Command) -> Task<Message> {
         use palette_entries::Command;
         match command {
             Command::Action(action) => self.run_action(action),
+            Command::Run(id) => self.run_user_command(&id),
             command @ (Command::Noop
             | Command::Reopen(_)
             | Command::SaveScrollback
@@ -10374,10 +10341,6 @@ impl App {
                 }
                 None => Task::none(),
             },
-            Command::ToggleRecording => {
-                let id = self.focused().id;
-                self.toggle_recording(id)
-            }
             Command::EvidenceLogs => self.open_evidence_logs(),
             Command::Case(cmd) => self.case_command(cmd),
             Command::Timeline => self.open_timeline(),
@@ -12257,15 +12220,15 @@ mod tests {
     fn ctrl_page_keys_switch_tabs_cyclically_and_stay_away_from_the_shell() {
         let keymap = Keymap::default();
         assert_eq!(
-            keymap.action_for(&Key::Named(Named::PageUp), Modifiers::CTRL, None),
+            keymap.action_for_chord(&Key::Named(Named::PageUp), Modifiers::CTRL, None),
             Some(Action::PrevTab)
         );
         assert_eq!(
-            keymap.action_for(&Key::Named(Named::PageDown), Modifiers::CTRL, None),
+            keymap.action_for_chord(&Key::Named(Named::PageDown), Modifiers::CTRL, None),
             Some(Action::NextTab)
         );
         assert!(keymap
-            .action_for(&Key::Named(Named::PageUp), Modifiers::empty(), None)
+            .action_for_chord(&Key::Named(Named::PageUp), Modifiers::empty(), None)
             .is_none());
 
         let mut app = app();
@@ -13505,7 +13468,7 @@ mod tests {
     #[test]
     fn settings_shortcut_works_with_a_changed_keymap() {
         let mut app = app();
-        let overrides = [("open_settings".to_owned(), "ctrl+alt+p".to_owned())]
+        let overrides = [("settings.open".to_owned(), "ctrl+alt+p".to_owned())]
             .into_iter()
             .collect();
         let mut settings = app.settings.clone();
@@ -13522,7 +13485,7 @@ mod tests {
         assert!(app.notices.is_empty());
         // An invalid override falls back to the default and tells the user.
         let mut settings = app.settings.clone();
-        settings.keys = [("open_settings".to_owned(), "ctrl+q+z".to_owned())]
+        settings.keys = [("settings.open".to_owned(), "ctrl+q+z".to_owned())]
             .into_iter()
             .collect();
         let _ = app.update(Message::settings_changed(settings));
@@ -13990,7 +13953,7 @@ mod tests {
         // A host list opens the "Open hosts" dialog (nothing connects before "Open"); the
         // palette itself is closed. (Tests have no host list file: the empty dialog opens.)
         let tabs = app.w.tabs.len();
-        let _ = app.run_command(palette_entries::Command::OpenHostList("DNS live".into()));
+        let _ = app.run_palette_command(palette_entries::Command::OpenHostList("DNS live".into()));
         assert!(app.w.host_dialog.is_some());
         assert_eq!(app.w.tabs.len(), tabs);
         assert!(app.w.palette.is_none());
@@ -14612,7 +14575,7 @@ mod tests {
         let mut settings = config::Settings::default();
         settings
             .keys
-            .insert("open_settings".into(), "ctrl+alt+p".into());
+            .insert("settings.open".into(), "ctrl+alt+p".into());
         config::save_to(&path, &settings).unwrap();
         let mut app = app_with_config(&dir);
         assert_eq!(
@@ -20234,15 +20197,24 @@ mod tests {
         let find = |app: &App| {
             palette_entries::build(&app.palette_snapshot())
                 .into_iter()
-                .filter(|entry| entry.command == palette_entries::Command::ToggleRecording)
+                .filter(|entry| {
+                    entry.command
+                        == palette_entries::Command::Action(
+                            crate::keymap::Action::ToggleEvidenceLog,
+                        )
+                })
                 .map(|entry| entry.title)
                 .collect::<Vec<_>>()
         };
         assert_eq!(find(&app), ["Start evidence log"]);
-        let _ = app.run_command(palette_entries::Command::ToggleRecording);
+        let _ = app.run_palette_command(palette_entries::Command::Action(
+            crate::keymap::Action::ToggleEvidenceLog,
+        ));
         assert!(app.focused().session.is_recording());
         assert_eq!(find(&app), ["Stop evidence log"]);
-        let _ = app.run_command(palette_entries::Command::ToggleRecording);
+        let _ = app.run_palette_command(palette_entries::Command::Action(
+            crate::keymap::Action::ToggleEvidenceLog,
+        ));
         assert!(!app.focused().session.is_recording());
         assert_eq!(find(&app), ["Start evidence log"]);
         // Through the palette's own list, in German too.
@@ -20250,7 +20222,10 @@ mod tests {
         let entries = palette_entries::build(&app.palette_snapshot());
         let entry = entries
             .iter()
-            .find(|entry| entry.command == palette_entries::Command::ToggleRecording)
+            .find(|entry| {
+                entry.command
+                    == palette_entries::Command::Action(crate::keymap::Action::ToggleEvidenceLog)
+            })
             .unwrap();
         assert_eq!(entry.title, "Nachweis-Protokoll starten");
         i18n::set_language(i18n::Lang::En);
@@ -21067,7 +21042,7 @@ mod tests {
                 ),
             ]
         );
-        let _ = app.run_command(palette_entries::Command::NewTabWithProfile("Work".into()));
+        let _ = app.run_palette_command(palette_entries::Command::NewTabWithProfile("Work".into()));
         assert_eq!(app.w.tabs.len(), 2);
         assert_eq!(app.focused().profile.as_deref(), Some("Work"));
     }
@@ -21283,7 +21258,8 @@ mod tests {
         let mut app = app();
         for scheme in schemes::BUILT_IN {
             let setting = config::SchemeSetting::from_scheme(scheme);
-            let _ = app.run_command(palette_entries::Command::SetScheme(setting.id().to_owned()));
+            let _ = app
+                .run_palette_command(palette_entries::Command::SetScheme(setting.id().to_owned()));
             assert_eq!(app.settings.appearance.scheme, setting, "{}", scheme.id());
             assert_eq!(colors::scheme(), scheme);
             assert_eq!(theme::tokens().window, scheme.tokens().window);
@@ -21298,7 +21274,7 @@ mod tests {
             assert_eq!(other.settings.appearance, app.settings.appearance);
         }
         // "System" is not mapped to one of the new schemes: it picks Patina Dark or Light.
-        let _ = app.run_command(palette_entries::Command::SetScheme("system".into()));
+        let _ = app.run_palette_command(palette_entries::Command::SetScheme("system".into()));
         assert_eq!(
             app.settings.appearance.scheme,
             config::SchemeSetting::System
@@ -21308,7 +21284,8 @@ mod tests {
         );
         // An id that does not exist changes nothing.
         let before = app.settings.clone();
-        let _ = app.run_command(palette_entries::Command::SetScheme("no-such-scheme".into()));
+        let _ =
+            app.run_palette_command(palette_entries::Command::SetScheme("no-such-scheme".into()));
         assert_eq!(app.settings, before);
     }
 
@@ -21489,7 +21466,8 @@ mod tests {
         assert!(entries.iter().any(
             |entry| entry.id == "scheme:custom:second" && entry.title == "Color scheme: Second"
         ));
-        let _ = app.run_command(palette_entries::Command::SetScheme("custom:second".into()));
+        let _ =
+            app.run_palette_command(palette_entries::Command::SetScheme("custom:second".into()));
         assert_eq!(colors::scheme().id(), "custom:second");
         schemes::set_custom(Vec::new());
         let _ = std::fs::remove_dir_all(&dir);
@@ -21540,7 +21518,7 @@ mod tests {
     }
 
     fn insert(app: &mut App, name: &str) -> Task<Message> {
-        app.run_command(palette_entries::Command::InsertSnippet(name.to_owned()))
+        app.run_palette_command(palette_entries::Command::InsertSnippet(name.to_owned()))
     }
 
     #[test]
@@ -22485,7 +22463,7 @@ mod tests {
             [Action::OpenSnippets],
             "no other action has the chord"
         );
-        assert_eq!(Action::from_id("open_snippets"), Some(Action::OpenSnippets));
+        assert_eq!(Action::from_id("snippets.open"), Some(Action::OpenSnippets));
     }
 
     fn layout_of(name: &str, cwd: &str, tabs: &[&str]) -> layouts::SavedLayout {
@@ -22563,7 +22541,7 @@ mod tests {
         assert!(entries
             .iter()
             .any(|entry| entry.command == palette_entries::Command::OpenLayout("Ops".into())));
-        let _ = app.run_command(palette_entries::Command::OpenLayout("Ops".into()));
+        let _ = app.run_palette_command(palette_entries::Command::OpenLayout("Ops".into()));
         assert_eq!(app.w.tabs.len(), 2);
         assert_eq!(app.w.active, 1);
         assert_eq!(app.w.tabs[1].name.as_deref(), Some("api"));
@@ -22595,7 +22573,7 @@ mod tests {
         assert_eq!(app.w.active, 2);
 
         // A layout that is gone says so and opens nothing.
-        let _ = app.run_command(palette_entries::Command::OpenLayout("Gone".into()));
+        let _ = app.run_palette_command(palette_entries::Command::OpenLayout("Gone".into()));
         assert_eq!(app.w.tabs.len(), 3);
         assert!(app.notices.iter().any(|notice| notice.contains("Gone")));
 
@@ -22642,7 +22620,7 @@ mod tests {
         assert_eq!(pins, [true, true, false, false]);
         assert!(saved.tabs[1].options.protected);
         // Saving the window as a layout keeps the options too.
-        let _ = app.run_command(palette_entries::Command::SaveWindowAsLayout);
+        let _ = app.run_palette_command(palette_entries::Command::SaveWindowAsLayout);
         let window = app.settings.layouts.get("Window").unwrap();
         let options: Vec<&session_state::TabOptions> =
             window.tabs.iter().map(|tab| &tab.options).collect();
@@ -22657,7 +22635,7 @@ mod tests {
         let _ = app.run_action(Action::SplitBeside);
         app.new_tab();
         assert_eq!(app.w.tabs.len(), 2);
-        let _ = app.run_command(palette_entries::Command::SaveWindowAsLayout);
+        let _ = app.run_palette_command(palette_entries::Command::SaveWindowAsLayout);
         let list = &app.settings.layouts.list;
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].name, "Window");
@@ -22673,7 +22651,7 @@ mod tests {
         let _ = app.close_settings();
 
         app.select_tab(0);
-        let _ = app.run_command(palette_entries::Command::SaveTabAsLayout);
+        let _ = app.run_palette_command(palette_entries::Command::SaveTabAsLayout);
         let list = &app.settings.layouts.list;
         assert_eq!(list.len(), 2);
         assert_eq!((list[1].tabs.len(), list[1].pane_count()), (1, 2));
@@ -22690,7 +22668,7 @@ mod tests {
             app.settings.layouts.list[1].name, "window",
             "taken (case-insensitive)"
         );
-        let _ = app.run_command(palette_entries::Command::SaveTabAsLayout);
+        let _ = app.run_palette_command(palette_entries::Command::SaveTabAsLayout);
         let _ = app.settings_message(settings_ui::Message::Layouts(settings_layouts::Msg::Name(
             "Two panes".into(),
         )));
@@ -22932,7 +22910,7 @@ mod tests {
             App::with_settings(sh(), Some(file.clone()), settings(OnStart::Session, ""));
         app.new_tab();
         app.w.tabs[1].name = Some("Second".into());
-        let _ = app.run_command(palette_entries::Command::SaveWindowAsLayout);
+        let _ = app.run_palette_command(palette_entries::Command::SaveWindowAsLayout);
         let _ = app.close_settings();
         let index = app.settings.layouts.list.len() - 1;
         let mut changed = app.settings.clone();

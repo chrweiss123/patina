@@ -29,5 +29,5 @@ pub use keymap::{
 };
 pub use registry::{
     Caller, Command, Executor, NoRights, Outcome, Registry, RegistryError, RightCheck, RunError,
-    MAX_COMMANDS, MAX_COMMANDS_PER_OWNER,
+    CORE_OWNER, MAX_COMMANDS, MAX_COMMANDS_PER_OWNER,
 };

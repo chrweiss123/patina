@@ -202,6 +202,8 @@ pub struct Registry { /* ... */ }
 impl Registry {
     pub fn register(&mut self, c: Command) -> Result<(), RegistryError>;   // id unique
     pub fn remove_owner(&mut self, owner: &ModuleId);
+    // An id starts with its owner (`ai.ask` is owned by `ai`). The owner `core` (CORE_OWNER) is the
+    // shell itself: it may register any id except one under `plugin.`.
     pub fn set_owner_enabled(&mut self, owner: &ModuleId, on: bool);        // off: known, but neither offered nor run
     pub fn owners(&self) -> BTreeSet<ModuleId>;
     pub fn visible(&self, ctx: &Context) -> Vec<&Command>;                 // menus and palette use this

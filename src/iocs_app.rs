@@ -474,7 +474,7 @@ mod tests {
             .any(|message| message == menu::Message::FindIocs(id)));
         assert!(palette_entries::build(&app.palette_snapshot())
             .iter()
-            .any(|entry| entry.id == "iocs:find"));
+            .any(|entry| entry.id == "cmd:soc.iocs.find"));
     }
 
     #[test]

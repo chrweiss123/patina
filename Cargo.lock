@@ -3528,6 +3528,7 @@ dependencies = [
  "log",
  "memchr",
  "minisign-verify",
+ "patina-commands",
  "patina-docks",
  "patina-ids",
  "patina-inventory",

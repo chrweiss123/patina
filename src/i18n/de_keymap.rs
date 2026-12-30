@@ -37,8 +37,32 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Diese Kombination ist ein Terminal-Steuerzeichen und kann nicht verwendet werden.",
     ),
     (
-        "Already used by \"{action}\".",
-        "Bereits belegt durch \"{action}\".",
+        "Also used by {others}; your shortcut wins.",
+        "Auch belegt durch {others}; Ihr Kürzel hat Vorrang.",
+    ),
+    (
+        "Same shortcut as {others}.",
+        "Gleiches Kürzel wie {others}.",
+    ),
+    (
+        "This key cannot be written as a shortcut.",
+        "Diese Taste lässt sich nicht als Kürzel schreiben.",
+    ),
+    ("There are too many shortcuts.", "Es gibt zu viele Kürzel."),
+    ("shortcut is too long", "Kürzel ist zu lang"),
+    (
+        "Shortcut \"{shortcut}\" of \"{id}\" is also used by \"{other}\"; \"{id}\" wins.",
+        "Kürzel \"{shortcut}\" von \"{id}\" ist auch von \"{other}\" belegt; \"{id}\" hat Vorrang.",
+    ),
+    (
+        "Exclude or include this pane in the broadcast",
+        "Diesen Pane vom Broadcast ausnehmen oder wieder einbeziehen",
+    ),
+    ("Leave workspace", "Arbeitsbereich verlassen"),
+    ("Pin or unpin tab", "Tab anheften oder lösen"),
+    (
+        "Protect or unprotect tab",
+        "Tab schützen oder Schutz aufheben",
     ),
     // Notices about the [keys] section of the config file.
     (

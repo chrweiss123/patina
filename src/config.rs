@@ -177,14 +177,14 @@ fn choice_id_like(text: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
-/// Whether `id` is a well-formed id of a context menu entry: 1 to 48 of `a-z`, `0-9`, `_` and
-/// `.`, starting with a letter.
+/// Whether `id` is a well-formed id of a context menu entry (the id of its command): 1 to 48 of
+/// `a-z`, `0-9`, `_`, `-` and `.`, starting with a letter.
 pub fn menu_id_ok(id: &str) -> bool {
     id.len() <= MAX_MENU_ID_CHARS
         && id.chars().next().is_some_and(|c| c.is_ascii_lowercase())
         && id
             .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '.'))
 }
 
 /// Recording the output of a pane to a file (see `recorder.rs`).
@@ -3139,7 +3139,9 @@ impl Reader<'_> {
         }
     }
 
-    /// An entry of `[keys]`: action ID → chord. The chord itself is checked by the keymap; an
+    /// An entry of `[keys]`: command id → chord. The id is kept as it is (short, no control
+    /// characters); the keymap reports an id that is no command and a chord it cannot use, and
+    /// the settings never write them back (`Keymap::overrides` holds only known commands). An
     /// empty chord means "no shortcut".
     fn shortcut(&mut self, action: &str, name: &str, value: Value) {
         self.recognized += 1;
@@ -6074,9 +6076,9 @@ mod tests {
         assert_eq!(long.clamped().menu.hidden.len(), MAX_MENU_HIDDEN);
         // Exported with the settings (no device key) and read over another base.
         let mut settings = Settings::default();
-        settings.menu.hidden = vec!["split_below".into(), "block.copy_command".into()];
+        settings.menu.hidden = vec!["pane.split.down".into(), "blocks.copy-command".into()];
         let portable = serialize_portable(&settings);
-        assert!(portable.contains("\"split_below\""), "{portable}");
+        assert!(portable.contains("\"pane.split.down\""), "{portable}");
         assert_eq!(
             parse_over(&portable, &Settings::default()).settings.menu,
             settings.menu
@@ -6087,8 +6089,9 @@ mod tests {
     fn menu_ids_are_short_lowercase_words() {
         for good in [
             "copy",
-            "block.run_again",
+            "blocks.run-again",
             "a",
+            "copy-x",
             "x9_.y",
             "a".repeat(48).as_str(),
         ] {
@@ -6101,7 +6104,7 @@ mod tests {
             "_copy",
             ".copy",
             "co py",
-            "copy-x",
+            "copy x",
             "kopie\u{e4}",
             "a".repeat(49).as_str(),
         ] {

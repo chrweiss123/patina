@@ -446,7 +446,7 @@ impl crate::App {
         modifiers: Modifiers,
         text: Option<&str>,
     ) -> Task<Message> {
-        let action = self.keymap.action_for(key, modifiers, text);
+        let action = self.key_action(key, modifiers, text);
         let Some(state) = self.w.jobs.as_mut() else {
             return Task::none();
         };

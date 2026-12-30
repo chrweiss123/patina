@@ -176,7 +176,7 @@ pub fn entries(keymap: &Keymap) -> Vec<PaletteEntry> {
                     chord.map(|chord| chord.to_string()).as_deref(),
                 )),
                 hint,
-                shortcut: chord.map(|chord| chord.display_localized()),
+                shortcut: chord.map(|chord| crate::keymap::chord_label(&chord)),
                 command: command_of(action),
             }
         })
@@ -208,12 +208,6 @@ pub fn is_help_chord(modified_key: &Key, modifiers: Modifiers) -> bool {
         && matches!(modified_key, Key::Character(c) if c.as_str() == "?")
 }
 
-/// Whether the shortcut-overview chord gives way to a full-screen program: F1 (or Shift+F1)
-/// is the help key of mc, htop and vim; a chord with Ctrl or Alt is Patina's.
-pub fn yields_to_programs(modifiers: Modifiers) -> bool {
-    !modifiers.control() && !modifiers.alt()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,11 +234,11 @@ mod tests {
             assert!(entry.shortcut.is_some(), "{action:?}");
             assert_eq!(entry.hint, None, "{action:?} has its default");
         }
-        let bookmark = row(&entries, "shortcut:toggle_bookmark");
+        let bookmark = row(&entries, "shortcut:bookmark.toggle");
         assert_eq!(bookmark.shortcut.as_deref(), Some("Ctrl+Shift+K"));
         assert_eq!(bookmark.command, Command::Action(Action::ToggleBookmark));
         assert_eq!(
-            row(&entries, "shortcut:show_shortcuts").shortcut.as_deref(),
+            row(&entries, "shortcut:shortcuts.show").shortcut.as_deref(),
             Some("F1")
         );
         // Keys that only make sense as keys do nothing on Enter.
@@ -277,17 +271,17 @@ mod tests {
     fn own_and_removed_shortcuts_are_marked() {
         set_language(Lang::En);
         let overrides = BTreeMap::from([
-            ("copy".to_owned(), "ctrl+alt+c".to_owned()),
-            ("toggle_bookmark".to_owned(), String::new()),
+            ("edit.copy".to_owned(), "ctrl+alt+c".to_owned()),
+            ("bookmark.toggle".to_owned(), String::new()),
         ]);
         let (keymap, notices) = Keymap::from_overrides(&overrides);
         assert!(notices.is_empty(), "{notices:?}");
         let entries = entries(&keymap);
-        let copy = row(&entries, "shortcut:copy");
+        let copy = row(&entries, "shortcut:edit.copy");
         assert_eq!(copy.shortcut.as_deref(), Some("Ctrl+Alt+C"));
         assert_eq!(copy.hint.as_deref(), Some("Own shortcut"));
         assert!(!copy.dimmed);
-        let removed = row(&entries, "shortcut:toggle_bookmark");
+        let removed = row(&entries, "shortcut:bookmark.toggle");
         assert_eq!(removed.shortcut, None);
         assert_eq!(removed.hint.as_deref(), Some("No shortcut"));
         assert!(removed.dimmed);
@@ -315,9 +309,9 @@ mod tests {
             Kind::Shortcut,
         );
         state.set_query("ctrl+shift+k".into());
-        assert_eq!(first(&state), "shortcut:toggle_bookmark");
+        assert_eq!(first(&state), "shortcut:bookmark.toggle");
         state.set_query("lesezeichen setzen".into());
-        assert_eq!(first(&state), "shortcut:toggle_bookmark");
+        assert_eq!(first(&state), "shortcut:bookmark.toggle");
         set_language(Lang::De);
         let mut state = State::open_with_kind(
             entries(&Keymap::default()),
@@ -327,22 +321,22 @@ mod tests {
         );
         let entries_de = entries(&Keymap::default());
         assert_eq!(
-            row(&entries_de, "shortcut:toggle_bookmark")
+            row(&entries_de, "shortcut:bookmark.toggle")
                 .shortcut
                 .as_deref(),
             Some("Strg+Umschalt+K")
         );
         assert_eq!(
-            row(&entries_de, "shortcut:toggle_bookmark").title,
+            row(&entries_de, "shortcut:bookmark.toggle").title,
             "Lesezeichen setzen oder entfernen"
         );
         state.set_query("strg+umschalt+k".into());
-        assert_eq!(first(&state), "shortcut:toggle_bookmark");
+        assert_eq!(first(&state), "shortcut:bookmark.toggle");
         state.set_query("toggle bookmark".into());
-        assert_eq!(first(&state), "shortcut:toggle_bookmark");
+        assert_eq!(first(&state), "shortcut:bookmark.toggle");
         // The English key text, as the handbook writes it, finds the row in German too.
         state.set_query("ctrl+shift+k".into());
-        assert_eq!(first(&state), "shortcut:toggle_bookmark");
+        assert_eq!(first(&state), "shortcut:bookmark.toggle");
         state.set_query("ctrl+r".into());
         assert!(
             (0..)
@@ -384,13 +378,5 @@ mod tests {
         for base in ["/", "ß", ","] {
             assert!(!is_help_chord(&Key::Character(base.into()), cs), "{base}");
         }
-    }
-
-    #[test]
-    fn f1_yields_to_full_screen_programs_only_without_ctrl_or_alt() {
-        assert!(yields_to_programs(Modifiers::empty()));
-        assert!(yields_to_programs(Modifiers::SHIFT));
-        assert!(!yields_to_programs(Modifiers::CTRL));
-        assert!(!yields_to_programs(Modifiers::ALT));
     }
 }

@@ -972,7 +972,7 @@ fn a_hosts_history_is_deleted_from_the_settings_or_the_palette() {
     assert_eq!(shown(&app), [(HOST.to_owned(), 1)]);
     // The palette names the focused pane's host and deletes its history.
     assert_eq!(app.palette_editor_history().as_deref(), Some(HOST));
-    let _ = app.run_command(crate::palette_entries::Command::ClearEditorHistory);
+    let _ = app.run_palette_command(crate::palette_entries::Command::ClearEditorHistory);
     assert!(kept(&app, HOST).is_empty());
     assert_eq!(app.palette_editor_history(), None);
     assert!(shown(&app).is_empty());
@@ -1163,10 +1163,8 @@ fn a_shortcut_that_does_nothing_here_never_reaches_the_shell() {
     assert!(!app.focused().session.has_failed_blocks());
     let key_up = Key::Named(Named::ArrowUp);
     let shift_alt = Modifiers::SHIFT | Modifiers::ALT;
-    assert_eq!(
-        app.key_action(&key_up, shift_alt, None),
-        Some(crate::keymap::Action::PrevFailedPrompt)
-    );
+    assert!(!app.shortcut_applies(crate::keymap::Action::PrevFailedPrompt));
+    assert_eq!(app.key_action(&key_up, shift_alt, None), None);
     key(&mut app, key_up, shift_alt, None);
     no_echo(&app, pane, "[1;4A");
     assert_eq!(gate(&app, pane), Gate::Active);

@@ -205,7 +205,7 @@ mod tests {
             .iter()
             .all(|entry| entry.kind != Kind::Clipboard));
         // "Clear" empties it.
-        let _ = app.run_command(Command::ClearClips);
+        let _ = app.run_palette_command(Command::ClearClips);
         assert!(app.clips.borrow().is_empty());
         let _ = app.run_action(Action::ClipboardHistory);
         assert!(app.w.palette.is_none());
@@ -226,7 +226,7 @@ mod tests {
         assert_eq!(texts(&app), ["ping 10.20.30.40"]);
         let id = app.clips.borrow().entries().next().unwrap().id;
         app.present.copies.borrow_mut().clear();
-        let _ = app.run_command(Command::PickClip(id));
+        let _ = app.run_palette_command(Command::PickClip(id));
         let copies = app.present.copies.borrow();
         assert_eq!(copies.len(), 1);
         assert!(!copies[0].contains("10.20.30.40"), "{copies:?}");
@@ -267,7 +267,7 @@ mod tests {
             .borrow_mut()
             .push("uname -a", std::time::Instant::now(), wall);
         let id = app.clips.borrow().entries().next().unwrap().id;
-        let _ = app.run_command(Command::PickClip(id));
+        let _ = app.run_palette_command(Command::PickClip(id));
         assert!(app.present.copies.borrow().is_empty());
         assert!(app.clips.borrow().is_empty());
     }

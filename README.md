@@ -243,7 +243,8 @@ A short tour: [First steps](docs/getting-started.md). More in
   [Rules](docs/rules.md)
 - **Everyday tools:** command palette, snippets with placeholders, profiles,
   bookmarks and search in all panes –
-  [Command palette](docs/command-palette.md), [Snippets](docs/snippets.md),
+  [Command palette](docs/command-palette.md), [Commands](docs/commands.md),
+  [Snippets](docs/snippets.md),
   [Profiles](docs/profiles.md),
   [Bookmarks](docs/recording.md#bookmarks-and-the-scrollback)
 - **Looks:** seven colour schemes and your own, transparency, bundled fonts,

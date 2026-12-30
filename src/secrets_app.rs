@@ -891,19 +891,19 @@ mod tests {
         app.settings.terminal.clipboard_history_minutes = 30;
         let _ = app.close_settings();
         // No vault yet: the page opens instead.
-        let _ = app.run_command(Command::Secrets(Cmd::List));
+        let _ = app.run_palette_command(Command::Secrets(Cmd::List));
         assert!(app.settings_dialog.is_some());
         assert_eq!(page(&app).shown.phase, Phase::NoVault);
         create(&mut app, "correct horse battery");
         save(&mut app, "db", "Sapote-31", "admin", "admin@db.example.com");
         let _ = app.close_settings();
         let entries = palette_entries::build(&app.palette_snapshot());
-        assert!(entries.iter().any(|e| e.id == "secrets:show"));
+        assert!(entries.iter().any(|e| e.id == "cmd:secrets.details"));
         assert!(
             !entries.iter().any(|e| e.id.starts_with("secret:")),
             "names only in the list"
         );
-        let _ = app.run_command(Command::Secrets(Cmd::List));
+        let _ = app.run_palette_command(Command::Secrets(Cmd::List));
         let palette = app.w.palette.as_ref().expect("the list");
         assert_eq!(palette.rows().len(), 1);
         assert_eq!(palette.entry_at(0).unwrap().title, "db");
@@ -941,7 +941,7 @@ mod tests {
         ));
         assert!(!app.is_open(Modal::SecretCard));
         // A lock closes an open card.
-        let _ = app.run_command(Command::Secrets(Cmd::Show("db".into())));
+        let _ = app.run_palette_command(Command::Secrets(Cmd::Show("db".into())));
         card_msg(&mut app, crate::secret_card::Msg::Reveal);
         app.secrets.lock();
         let _ = app.update(Message::Secrets(Msg::RevealTick));

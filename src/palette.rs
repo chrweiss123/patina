@@ -624,6 +624,8 @@ mod tests {
             editor_history: None,
             shared_connection: None,
             host_docs: false,
+            ssh_host: None,
+            modules: Default::default(),
             watch: None,
             remote_devices: Vec::new(),
             several_windows: false,
@@ -669,10 +671,10 @@ mod tests {
     #[test]
     fn recently_used_entries_come_first_newest_first_and_only_once() {
         let mut mru = Mru::default();
-        mru.touch("action:paste");
+        mru.touch("cmd:edit.paste");
         mru.touch("settings:Appearance");
-        mru.touch("action:paste");
-        assert_eq!(mru.ids(), ["action:paste", "settings:Appearance"]);
+        mru.touch("cmd:edit.paste");
+        assert_eq!(mru.ids(), ["cmd:edit.paste", "settings:Appearance"]);
         let state = State::new(entries(), &mru, MAX_VISIBLE_ROWS);
         assert_eq!(command(&state, 0), Command::Action(Action::Paste));
         assert_eq!(
@@ -685,7 +687,7 @@ mod tests {
             state
                 .rows()
                 .iter()
-                .filter(|row| state.entries[row.entry].id == "action:paste")
+                .filter(|row| state.entries[row.entry].id == "cmd:edit.paste")
                 .count(),
             1
         );
@@ -767,7 +769,7 @@ mod tests {
     fn recent_entries_rank_a_little_higher_for_equal_matches() {
         let mut mru = Mru::default();
         // "Previous tab" and "Next tab" match "tab" about equally; the recent one wins the tie-ish.
-        mru.touch("action:prev_tab");
+        mru.touch("cmd:tab.prev");
         let mut state = State::new(entries(), &mru, MAX_VISIBLE_ROWS);
         state.set_query("tab".into());
         let first = titles(&state)
@@ -1042,6 +1044,8 @@ mod tests {
             editor_history: None,
             shared_connection: None,
             host_docs: false,
+            ssh_host: None,
+            modules: Default::default(),
             watch: None,
             remote_devices: Vec::new(),
             several_windows: false,
@@ -1175,6 +1179,8 @@ mod tests {
             editor_history: None,
             shared_connection: None,
             host_docs: false,
+            ssh_host: None,
+            modules: Default::default(),
             watch: None,
             remote_devices: Vec::new(),
             several_windows: false,

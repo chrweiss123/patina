@@ -1484,7 +1484,7 @@ mod tests {
     fn all_windows_are_saved_as_one_layout_and_open_again() {
         let (mut app, first, second) = two_windows();
         let _ = app.run_action(crate::keymap::Action::NewTab);
-        let _ = app.run_command(crate::palette_entries::Command::SaveAllWindowsAsLayout);
+        let _ = app.run_palette_command(crate::palette_entries::Command::SaveAllWindowsAsLayout);
         let layout = app.settings.layouts.list.last().cloned().unwrap();
         assert_eq!(layout.name, "Windows");
         assert_eq!(layout.windows, [1, 2]);

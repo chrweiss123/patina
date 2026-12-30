@@ -805,11 +805,7 @@ pub(crate) mod tests {
         // The titles of the palette are among those checked.
         let palette = join_call_lines(include_str!("palette_entries.rs"));
         let titles = literal_arguments(&palette, "bilingual_entry(", 2);
-        for title in [
-            "Open layout: {name}",
-            "Open host list: {name}",
-            "What's new",
-        ] {
+        for title in ["Open layout: {name}", "Open host list: {name}"] {
             assert!(titles.contains(&title), "{title}: {titles:?}");
         }
     }
@@ -899,12 +895,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn every_action_label_has_a_german_translation() {
-        for action in crate::keymap::Action::ALL {
-            let label = action.english_label();
+    fn every_command_title_has_a_german_translation() {
+        for row in crate::commands_table::ROWS {
             assert!(
-                has_german(label),
-                "missing German text for {action:?}: {label}"
+                has_german(row.english),
+                "missing German text for {}: {}",
+                row.id,
+                row.english
             );
         }
     }

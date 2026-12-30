@@ -19,6 +19,7 @@ on:
       - '!*.md'
       - 'CHANGELOG.md'
       - 'docs/colour-schemes.md'
+      - 'docs/commands.md'
       - 'docs/compatibility.md'
       - 'docs/configuration.md'
       - 'docs/formats.md'

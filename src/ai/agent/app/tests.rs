@@ -495,7 +495,7 @@ fn the_pane_of_a_run_is_ai_active_until_it_stops() {
     let pane = app.focused().id;
     assert!(app.ai_active(pane).is_none());
     // The palette entry opens the panel too.
-    let _ = app.run_command(crate::palette_entries::Command::AiAgent);
+    let _ = app.run_palette_command(crate::palette_entries::Command::AiAgent);
     assert!(app.w.sidebar.shows(Panel::Agent));
     ui(&mut app, Msg::Input("check".into()));
     ui(&mut app, Msg::Submit);
