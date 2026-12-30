@@ -631,7 +631,7 @@ fn the_request_log_has_no_content_and_is_private() {
     assert_eq!(mode(&path), 0o600);
     assert_eq!(mode(&state), 0o700);
     // The palette's "AI request log" shows it in the panel.
-    let _ = app.run_palette_command(crate::palette_entries::Command::AiLog);
+    let _ = app.run_user_command("ai.log");
     assert!(app.w.ai.show_log);
     let _ = app.view();
 }
@@ -1135,4 +1135,38 @@ fn answers_show_as_markdown_and_suspicious_attachments_get_a_notice() {
     assert!(shown.iter().any(|text| text == "item one"), "{shown:?}");
     // The command keeps its button.
     assert!(shown.iter().any(|text| text == tr("Put into input")));
+}
+
+#[test]
+fn switching_the_module_off_cancels_the_request_and_forgets_the_chat() {
+    let server = Server::start();
+    let state = TempDir::new();
+    let mut app = app_with(
+        provider(Kind::Ollama, &server.url(), true),
+        &state.join("s"),
+    );
+    shortcut(&mut app);
+    ui(&mut app, Msg::AttachOutput);
+    ask(&mut app, "what?");
+    let flag = app.w.ai.cancel.clone().expect("a request is under way");
+    assert!(!flag.load(Ordering::Relaxed));
+    assert!(app.w.sidebar.shows(sidebar::Panel::Ai));
+
+    let _ = app.switch_module("ai", false);
+    assert!(flag.load(Ordering::Relaxed), "the request is cancelled");
+    assert!(app.w.ai.cancel.is_none());
+    assert!(app.w.ai.chat.turns.is_empty() && app.w.ai.chat.pending.is_empty());
+    assert!(!app.w.sidebar.shows(sidebar::Panel::Ai), "the panel closes");
+    // What the cancelled request still sends is dropped, nothing new goes out, and the gate
+    // refuses a request any feature would start anyway.
+    run_jobs(&mut app);
+    assert!(app.w.ai.chat.turns.is_empty());
+    ui(&mut app, Msg::Question("again".into()));
+    ui(&mut app, Msg::Send);
+    assert!(app.ai.jobs.is_empty());
+    let request = gate::Request::chat(app.ai.config.providers[0].clone(), Vec::new());
+    let refused = app.ai_request(request, Arc::new(|_| Message::Housekeeping)).err();
+    assert_eq!(refused, Some(Refused::Policy));
+    // The stored settings stay: the providers and their approval.
+    assert!(app.ai.config.enabled && app.ai.config.providers[0].is_approved());
 }

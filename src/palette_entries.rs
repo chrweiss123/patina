@@ -270,12 +270,6 @@ pub enum Command {
     Watch,
     /// Stop the focused pane's watch.
     StopWatch,
-    /// The AI assistant's request log (in its sidebar panel, see `ai/chat_app.rs`).
-    AiLog,
-    /// The card that writes documentation from the focused pane's blocks (`ai/docs_app.rs`).
-    AiDocs,
-    /// "AI agent": its panel.
-    AiAgent,
     /// The semantic search's panel, or the question whether to delete its index (see
     /// `semsearch_app.rs`).
     Search(crate::semsearch::Cmd),
@@ -2794,7 +2788,9 @@ mod tests {
     #[test]
     fn every_context_menu_entry_stays_reachable_when_hidden() {
         use crate::menu::{Elsewhere, ENTRIES};
-        let keymap = Keymap::default();
+        // With the commands the modules bring (the entries of some modules lead to them).
+        let mut keymap = Keymap::default();
+        crate::modules::ModulesApp::open(None).apply(&mut keymap);
         let snapshot = everything_on(&keymap);
         assert!(snapshot.comfort.scrollback && snapshot.comfort.viewer.is_some());
         let ids: Vec<String> = build(&snapshot).into_iter().map(|entry| entry.id).collect();

@@ -123,8 +123,6 @@ pub enum Action {
     SwitchWorkspace,
     /// Show or hide the host cockpit in the sidebar (see `cockpit_app.rs`).
     ToggleHostCockpit,
-    /// Show or hide the AI assistant in the sidebar (see `ai/chat_app.rs`).
-    ToggleAi,
     /// Insert the saved password offered for the focused pane's password prompt (see
     /// `password_app.rs`).
     InsertPassword,
@@ -195,7 +193,6 @@ impl Action {
         Action::JobOverview,
         Action::SwitchWorkspace,
         Action::ToggleHostCockpit,
-        Action::ToggleAi,
         Action::InsertPassword,
         Action::TogglePluginPanel,
     ];

@@ -218,7 +218,7 @@ fn nothing_is_sent_while_the_assistant_is_off() {
     let (mut app, _) = app_with(&server, dir.path());
     finished_block(&app, "uptime", "up 3 days\r\n", 0);
     app.ai.config.enabled = false;
-    let _ = app.run_palette_command(crate::palette_entries::Command::AiDocs);
+    let _ = app.run_user_command("ai.docs");
     assert!(app.is_open(Modal::Docs));
     assert!(card(&app).entries[0].chosen, "the newest block is ticked");
     let _ = app.view();
@@ -789,4 +789,24 @@ fn overwrite_never_writes_into_a_pipe_swapped_in() {
     let mut got = Vec::new();
     let _ = std::io::Read::read_to_end(&mut reader, &mut got);
     assert!(got.is_empty(), "{} bytes went into the pipe", got.len());
+}
+
+#[test]
+fn switching_the_module_off_cancels_the_request_and_closes_the_card() {
+    let server = Server::start();
+    server.set_reply("# Partial answer that is long enough to come in pieces\n");
+    let dir = TempDir::new();
+    let (mut app, _) = app_with(&server, dir.path());
+    finished_block(&app, "ls", "a\r\n", 0);
+    ui(&mut app, Msg::Open(None));
+    ui(&mut app, Msg::Generate);
+    let flag = card(&app).cancel.clone().expect("a request is under way");
+
+    let _ = app.switch_module("ai", false);
+    assert!(flag.load(Ordering::Relaxed), "the request is cancelled");
+    assert!(app.w.docs.is_none(), "the card is gone");
+    run_jobs(&mut app);
+    assert!(app.w.docs.is_none(), "its answer is dropped");
+    ui(&mut app, Msg::Open(None));
+    assert!(app.w.docs.is_none(), "it does not open while the module is off");
 }

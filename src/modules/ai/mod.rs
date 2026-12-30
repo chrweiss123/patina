@@ -80,6 +80,9 @@ use std::sync::{Arc, Mutex};
 
 use crate::plugin::secret::{SecretError, SecretStore, TokenState};
 
+/// The module's id, owner of its commands.
+pub(crate) const ID: &str = "ai";
+
 /// The assistant's state that belongs to the whole program (the chats belong to the windows,
 /// see [`chat_app::State`]).
 pub struct Ai {
@@ -235,3 +238,6 @@ fn new_store() -> Arc<dyn SecretStore> {
 fn new_store() -> Arc<dyn SecretStore> {
     Arc::new(crate::plugin::secret::MemoryStore::default())
 }
+
+#[cfg(test)]
+mod tests;

@@ -495,7 +495,7 @@ fn the_pane_of_a_run_is_ai_active_until_it_stops() {
     let pane = app.focused().id;
     assert!(app.ai_active(pane).is_none());
     // The palette entry opens the panel too.
-    let _ = app.run_palette_command(crate::palette_entries::Command::AiAgent);
+    let _ = app.run_user_command("ai.agent");
     assert!(app.w.sidebar.shows(Panel::Agent));
     ui(&mut app, Msg::Input("check".into()));
     ui(&mut app, Msg::Submit);
@@ -1370,4 +1370,38 @@ fn only_the_end_of_its_own_block_gives_a_command_its_output() {
         let _ = app.update(Message::CommandFinished { pane, info });
     }
     assert_eq!(state_of(&app, uptime), ProposalState::Ran { output: None });
+}
+
+#[test]
+fn switching_the_module_off_stops_the_run_and_sends_nothing_more() {
+    let server = Server::start();
+    server.set_reply(PROPOSING);
+    let state = TempDir::new();
+    let mut app = app_with(&server, &state.join("s"));
+    start(&mut app, "look at the disk");
+    // The folder is listed first, then the request goes out.
+    run_io(&mut app);
+    let flag = app.w.agent.cancel.clone().expect("a request is under way");
+    assert!(app.w.agent.run.is_some());
+    assert!(app.w.sidebar.shows(Panel::Agent));
+
+    let _ = app.switch_module("ai", false);
+    assert!(flag.load(Ordering::Relaxed), "the request is cancelled");
+    assert!(app.w.agent.run.is_none(), "the run is dropped");
+    assert!(!app.w.sidebar.shows(Panel::Agent));
+    assert!(!app.agent_autonomous_any());
+    // The answer of the cancelled request is dropped and nothing new starts.
+    run_once(&mut app);
+    assert!(app.w.agent.run.is_none());
+    ui(&mut app, Msg::Open);
+    assert!(!app.w.sidebar.shows(Panel::Agent), "the panel does not open");
+    let command = crate::palette_entries::build(&app.palette_snapshot())
+        .into_iter()
+        .any(|entry| entry.id == "cmd:ai.agent");
+    assert!(!command);
+    // On again: the command is back, the run is not.
+    let _ = app.switch_module("ai", true);
+    let _ = app.run_user_command("ai.agent");
+    assert!(app.w.sidebar.shows(Panel::Agent));
+    assert!(app.w.agent.run.is_none());
 }

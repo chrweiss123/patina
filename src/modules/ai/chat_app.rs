@@ -191,10 +191,16 @@ impl App {
     // Requests (the API for every feature that asks a provider)
     // ---------------------------------------------------------------------------------------
 
+    /// Whether the module is on. Off, nothing is sent: the gate refuses (as the policy would),
+    /// the commands are gone and the answers still on their way are dropped.
+    pub(crate) fn ai_enabled(&self) -> bool {
+        self.modules.is_enabled(super::ID)
+    }
+
     /// The gate's context: the policy and the settings as they are now.
     pub(crate) fn ai_gate_context(&self) -> gate::Context<'_> {
         gate::Context {
-            policy_allows: crate::rights_app::ai_allowed(),
+            policy_allows: crate::rights_app::ai_allowed() && self.ai_enabled(),
             agent_allowed: crate::rights_app::ai_agent_allowed(),
             config: &self.ai.config,
             rules: self.ai_rules(),
@@ -503,6 +509,9 @@ impl App {
     }
 
     pub(crate) fn ai_message(&mut self, message: Msg) -> Task<Message> {
+        if !self.ai_enabled() {
+            return Task::none();
+        }
         match message {
             Msg::AttachOutput => {
                 let id = self.focused().id;
@@ -673,6 +682,19 @@ impl App {
     }
 
     /// Stops the request under way; what came so far stays, marked as cancelled.
+    /// The module was switched off: the request under way is cancelled, whatever it still sends
+    /// is dropped and the conversation (what was attached from the panes) is forgotten.
+    pub(crate) fn ai_forget_chat(&mut self) {
+        self.ai_cancel();
+        let state = &mut self.w.ai;
+        state.chat = context::Conversation::default();
+        state.question.clear();
+        state.notice = None;
+        state.used = None;
+        state.show_log = false;
+        state.level_pane = None;
+    }
+
     fn ai_cancel(&mut self) {
         let state = &mut self.w.ai;
         if let Some(cancel) = state.cancel.take() {

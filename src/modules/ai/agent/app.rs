@@ -186,6 +186,9 @@ impl App {
     }
 
     pub(crate) fn agent_message(&mut self, message: Msg) -> Task<Message> {
+        if !self.ai_enabled() {
+            return Task::none();
+        }
         match message {
             Msg::Open => {
                 // Only the context menu names a pane; opened otherwise, "This pane" is the
@@ -758,7 +761,7 @@ impl App {
 
     /// Stops the run: the request under way, every pending step, an open approval dialog of
     /// the agent, and the agent's command that still runs in the pane ([`App::agent_end`]).
-    fn agent_stop(&mut self) -> Task<Message> {
+    pub(crate) fn agent_stop(&mut self) -> Task<Message> {
         let state = &mut self.w.agent;
         state.end_autonomous();
         if let Some(cancel) = state.cancel.take() {

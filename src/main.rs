@@ -4577,7 +4577,6 @@ impl App {
             Action::PauseAutomatic => return self.toggle_automatic_pause(),
             Action::ToggleRunbooks => return self.toggle_sidebar(sidebar::Panel::Runbooks),
             Action::ToggleHostCockpit => return self.toggle_sidebar(sidebar::Panel::Hosts),
-            Action::ToggleAi => return self.toggle_sidebar(sidebar::Panel::Ai),
             Action::InsertPassword => return self.password_shortcut(),
             Action::TogglePluginPanel => return self.plugin_panel_shortcut(),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
@@ -10294,10 +10293,7 @@ impl App {
             command @ (Command::PickClip(_) | Command::ClearClips) => {
                 self.run_clip_command(command)
             }
-            Command::AiLog => self.ai_show_log(),
             Command::Secrets(command) => self.secrets_command(command),
-            Command::AiDocs => self.docs_message(modules::ai::docs_card::Msg::Open(None)),
-            Command::AiAgent => self.agent_message(modules::ai::agent::app::Msg::Open),
             Command::Search(cmd) => self.search_command(cmd),
             Command::Failures => self.open_failures(None),
             Command::Tunnels => self.open_tunnel_list(None),

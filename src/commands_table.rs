@@ -96,7 +96,7 @@ impl Row {
 
 /// How many rows are typed `Action`s (the rows of `Action::ALL`). A module that has moved to
 /// `src/modules/<name>/` takes its rows and its `Action` variants with it.
-pub const ACTIONS: usize = 62;
+pub const ACTIONS: usize = 61;
 
 /// All commands, the 2.x shortcuts first.
 pub static ROWS: &[Row] = &[
@@ -417,14 +417,6 @@ pub static ROWS: &[Row] = &[
         Some(""),
     ),
     row(
-        "ai.toggle",
-        "Show or hide the AI assistant",
-        Some("ctrl+shift+alt+a"),
-        Some(""),
-    )
-    .owner("ai")
-    .right("ai.chat"),
-    row(
         "filler.insert",
         "Insert the saved password",
         Some("ctrl+shift+alt+k"),
@@ -664,20 +656,6 @@ pub static ROWS: &[Row] = &[
     )
     .owner("broadcast")
     .when("pane.broadcast_member"),
-    row("ai.log", "AI request log", None, Some(""))
-        .owner("ai")
-        .right("ai.chat"),
-    row(
-        "ai.docs",
-        "Create documentation from blocks…",
-        None,
-        Some(""),
-    )
-    .owner("ai")
-    .right("ai.chat"),
-    row("ai.agent", "AI agent", None, Some(""))
-        .owner("ai")
-        .right("ai.agent.suggest"),
     row("ai.ask", "Ask AI about the selection", None, None)
         .owner("ai")
         .right("ai.chat"),
@@ -687,13 +665,21 @@ pub static ROWS: &[Row] = &[
     row("secrets.details", "Secret details…", None, Some(""))
         .owner("secrets")
         .right("secrets.list"),
-    row("search.semantic.open", "Semantic search…", None, Some("")),
+    // The semantic search asks the AI gate for every embedding: it goes with the `ai` module.
+    row(
+        "search.semantic.open",
+        "Semantic search…",
+        None,
+        Some("module.ai.enabled"),
+    )
+    .when("module.ai.enabled"),
     row(
         "search.semantic.delete",
         "Delete search index…",
         None,
-        Some(""),
-    ),
+        Some("module.ai.enabled"),
+    )
+    .when("module.ai.enabled"),
     row("tunnels.list", "SSH tunnels…", None, Some("tunnels.any"))
         .owner("tunnels")
         .right("tunnel.start"),
@@ -894,9 +880,10 @@ pub static ROWS: &[Row] = &[
         "blocks.ask-ai",
         "Command block: ask AI",
         None,
-        Some("pane.block"),
+        Some("pane.block && module.ai.enabled"),
     )
     .owner("blocks")
+    .when("module.ai.enabled")
     .right("ai.chat"),
 ];
 
@@ -952,9 +939,6 @@ pub fn fixed(id: &str) -> Option<Fixed> {
         "broadcast.result" => Fixed::Broadcast(Broadcast::ShowResult),
         "broadcast.copy-hosts" => Fixed::Broadcast(Broadcast::CopyHosts),
         "broadcast.pane.toggle" => Fixed::ToggleBroadcastPane,
-        "ai.log" => Fixed::AiLog,
-        "ai.docs" => Fixed::AiDocs,
-        "ai.agent" => Fixed::AiAgent,
         "secrets.details" => Fixed::Secrets(crate::secrets_app::Cmd::List),
         "search.semantic.open" => Fixed::Search(crate::semsearch::Cmd::Open),
         "search.semantic.delete" => Fixed::Search(crate::semsearch::Cmd::DeleteIndex),

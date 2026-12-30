@@ -284,6 +284,11 @@ impl App {
     }
 
     pub(crate) fn search_message(&mut self, message: Msg) -> Task<Message> {
+        // The search works through the AI gate: with the `ai` module off it does nothing, and the
+        // answers still on their way are dropped.
+        if !self.ai_enabled() {
+            return Task::none();
+        }
         match message {
             Msg::Show => return self.search_show(),
             Msg::Query(query) => {
@@ -541,7 +546,7 @@ impl App {
     }
 
     /// Ends the update under way (`why`: it failed); what is indexed so far is saved.
-    fn search_stop(&mut self, why: Option<String>) -> Task<Message> {
+    pub(crate) fn search_stop(&mut self, why: Option<String>) -> Task<Message> {
         let Some(mut run) = self.semsearch.run.take() else {
             return Task::none();
         };

@@ -104,6 +104,9 @@ impl App {
     }
 
     pub(crate) fn docs_message(&mut self, message: Msg) -> Task<Message> {
+        if !self.ai_enabled() {
+            return Task::none();
+        }
         if let Msg::Open(target) = message {
             return self.docs_open(target);
         }

@@ -558,7 +558,7 @@ mod tests {
     fn a_wide_folder_is_listed_with_few_open_descriptors() {
         // Alone: the lowered limit of open files holds for the whole process.
         if !crate::test_env::alone(
-            "ai::agent::folder::tests::a_wide_folder_is_listed_with_few_open_descriptors",
+            "modules::ai::agent::folder::tests::a_wide_folder_is_listed_with_few_open_descriptors",
         ) {
             return;
         }

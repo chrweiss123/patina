@@ -23,8 +23,8 @@ impl App {
                 && self.plugin_snippets().is_empty(),
             no_rules: self.settings.rules.list.is_empty(),
             plugin_commands: !self.plugin_palette_commands().is_empty(),
-            ai: self.ai.ready(),
-            ai_levels: self.ai.ready() && self.ai_level_rules().on(),
+            ai: self.ai_enabled() && self.ai.ready(),
+            ai_levels: self.ai_enabled() && self.ai.ready() && self.ai_level_rules().on(),
         };
         state.block_table = state
             .block

@@ -186,6 +186,7 @@ impl Category {
     /// The module that owns the page: switched off, the page is gone (`core`: always there).
     pub const fn owner(self) -> &'static str {
         match self {
+            Category::Ai => "ai",
             Category::Tunnels | Category::Vpn => "tunnels",
             Category::Remote => "relay",
             _ => "core",
@@ -1715,8 +1716,8 @@ impl State {
                     Some(tr("Presentation mode")),
                     crate::modules::presentation::settings::settings_rows(settings, keymap),
                 )];
-                // Without an AI provider the levels have nothing to apply to.
-                if self.ready(terms::Feature::AiProvider) {
+                // Without an AI provider (or the module) the levels have nothing to apply to.
+                if self.on.is_enabled("ai") && self.ready(terms::Feature::AiProvider) {
                     sections.extend(crate::modules::ai::settings::levels_sections(&self.ai));
                 }
                 settings_pages::page(sections)
