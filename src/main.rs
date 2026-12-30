@@ -168,6 +168,7 @@ mod plugin_panel_app;
 mod plugin_rt;
 mod plugin_sidebar_width;
 mod plugin_tool;
+mod plugin_ui;
 mod plugin_view_app;
 mod policy;
 mod portal;
