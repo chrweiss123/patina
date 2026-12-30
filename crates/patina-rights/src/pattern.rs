@@ -116,6 +116,21 @@ pub fn resource_matches(pattern: &str, resource: &str) -> bool {
     }
 }
 
+/// [`resource_matches`] for a `never` list: an entry without a port also covers the same name
+/// with any port, so `evil.example` blocks `evil.example:8443` as well (a list that forbids
+/// must not be passed by adding a port).
+pub fn forbidden_matches(pattern: &str, resource: &str) -> bool {
+    resource_matches(pattern, resource)
+        || resource
+            .rsplit_once(':')
+            .filter(|(host, port)| {
+                !host.is_empty()
+                    && (1..=5).contains(&port.len())
+                    && port.bytes().all(|b| b.is_ascii_digit())
+            })
+            .is_some_and(|(host, _)| resource_matches(pattern, host))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,6 +181,19 @@ mod tests {
         assert_eq!(RightPattern::deserialize(d).unwrap(), p("dock.*"));
         let d: StrDeserializer<'_, Error> = "dock.*.x".into_deserializer();
         assert!(RightPattern::deserialize(d).is_err());
+    }
+
+    #[test]
+    fn a_forbidden_name_stays_forbidden_with_a_port() {
+        assert!(forbidden_matches("evil.example", "evil.example:8443"));
+        assert!(forbidden_matches("EVIL.example", "evil.example:443"));
+        assert!(forbidden_matches("*.evil.example", "a.evil.example:443"));
+        assert!(forbidden_matches("evil.example:443", "evil.example:443"));
+        assert!(!forbidden_matches("evil.example:443", "evil.example:8443"));
+        assert!(!forbidden_matches("*.evil.example", "evil.example:443"));
+        assert!(!forbidden_matches("evil.example", "notevil.example:443"));
+        assert!(!forbidden_matches("evil.example", "evil.example.org:443"));
+        assert!(forbidden_matches("[::1]", "[::1]:443"));
     }
 
     #[test]

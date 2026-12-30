@@ -77,7 +77,9 @@ pub use catalog::{Catalog, CatalogError, Entry};
 pub use engine::{Engine, Grant, GrantError, GrantKey, GrantRecord, DEFAULT_LOG_LIMIT};
 pub use model::*;
 pub use patina_ids::Right;
-pub use pattern::{resource_matches, valid_resource_pattern, PatternError, RightPattern};
+pub use pattern::{
+    forbidden_matches, resource_matches, valid_resource_pattern, PatternError, RightPattern,
+};
 
 /// The plugin rights of Patina 2.x (API 3 to 5) and what they are called now. A right that
 /// maps to two says both are needed for what the old one did; the install review shows the
