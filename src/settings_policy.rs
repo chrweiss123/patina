@@ -73,7 +73,7 @@ pub fn content(status: &Status, policy: &Policy) -> Content {
 fn value_row<'a>(label: String, value: String) -> Element<'a, Message> {
     column![text(label).size(dim::font_ui()), muted(value)]
         .spacing(dim::space_xxs())
-        .padding([dim::scaled(10.0), 0.0])
+        .padding([dim::space_m(), 0.0])
         .width(Length::Fill)
         .into()
 }

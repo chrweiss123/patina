@@ -387,7 +387,7 @@ fn gated_input<'a>(
         .on_input_maybe(enabled.then_some(on_input))
         .on_submit(Msg::Open)
         .size(dim::font_ui())
-        .padding(dim::scaled(10.0))
+        .padding(dim::space_m())
         .width(Length::Fill)
         .style(overlay::input_style(dim::radius_button()));
     let mut slot = Spec::text(id.clone());
@@ -959,7 +959,7 @@ impl State {
         .spacing(dim::space_xl())
         .align_y(iced::Alignment::Center);
         container(line)
-            .padding([dim::scaled(14.0), dim::scaled(22.0)])
+            .padding([dim::space_l(), dim::scaled(22.0)])
             .width(Length::Fill)
             .style(overlay::footer_style(CardKind::Dialog.radius()))
             .into()

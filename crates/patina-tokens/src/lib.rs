@@ -35,6 +35,11 @@ impl Rgba {
         }
     }
 
+    /// `0xRRGGBB` (alpha is dropped): for code that holds colours as numbers.
+    pub const fn rgb(self) -> u32 {
+        ((self.r as u32) << 16) | ((self.g as u32) << 8) | self.b as u32
+    }
+
     /// `#rrggbb`, or `#rrggbbaa` when not opaque.
     pub fn to_hex(self) -> String {
         if self.a == 255 {
@@ -86,6 +91,8 @@ color_tokens! {
     // `selected` a picked row or tab.
     bg, surface, surface_raised, pane, pane_header, selected, border, border_strong,
     text, text_muted, accent, on_accent,
+    // Dimming layer behind an overlay and the colour of drop shadows (the GUI sets the alpha).
+    scrim, shadow,
     // Status and severity colours (mockup 1: Notfall purple, Alarm red, Kritisch orange,
     // Fehler yellow, Warnung info blue), each with a fill and the text colour on that fill.
     success, info, yellow, orange, red, purple,
@@ -95,11 +102,13 @@ color_tokens! {
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Space {
+    pub xxs: f32,
     pub xs: f32,
     pub s: f32,
     pub m: f32,
     pub l: f32,
     pub xl: f32,
+    pub xxl: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -107,6 +116,8 @@ pub struct Radius {
     pub s: f32,
     pub m: f32,
     pub l: f32,
+    /// Panes, cards and dialogs.
+    pub xl: f32,
     pub pill: f32,
 }
 
@@ -129,16 +140,19 @@ pub struct Tokens {
 }
 
 const SPACE: Space = Space {
+    xxs: 2.0,
     xs: 4.0,
     s: 6.0,
     m: 10.0,
     l: 14.0,
     xl: 20.0,
+    xxl: 28.0,
 };
 const RADIUS: Radius = Radius {
     s: 4.0,
     m: 6.0,
     l: 8.0,
+    xl: 12.0,
     pill: 999.0,
 };
 const FONT: Font = Font {
@@ -149,8 +163,10 @@ const FONT: Font = Font {
 };
 
 impl Tokens {
-    pub fn dark() -> Self {
-        let c = Rgba::hex;
+    pub const fn dark() -> Self {
+        const fn c(rgb: u32) -> Rgba {
+            Rgba::hex(rgb)
+        }
         Tokens {
             mode: Mode::Dark,
             color: ColorTokens {
@@ -166,6 +182,8 @@ impl Tokens {
                 text_muted: c(0x8b97ae),
                 accent: c(0x6ea0ff),
                 on_accent: c(0x0b1220),
+                scrim: c(0x040810),
+                shadow: c(0x000000),
                 success: c(0x4fc3a1),
                 info: c(0x4c8dff),
                 yellow: c(0xe9c64a),
@@ -193,8 +211,10 @@ impl Tokens {
         }
     }
 
-    pub fn light() -> Self {
-        let c = Rgba::hex;
+    pub const fn light() -> Self {
+        const fn c(rgb: u32) -> Rgba {
+            Rgba::hex(rgb)
+        }
         Tokens {
             mode: Mode::Light,
             color: ColorTokens {
@@ -210,6 +230,8 @@ impl Tokens {
                 text_muted: c(0x4d5b75),
                 accent: c(0x2556c8),
                 on_accent: c(0xffffff),
+                scrim: c(0x101a2c),
+                shadow: c(0x000000),
                 success: c(0x17795c),
                 info: c(0x2a5fc4),
                 yellow: c(0x8a6700),
@@ -237,7 +259,7 @@ impl Tokens {
         }
     }
 
-    pub fn for_mode(mode: Mode) -> Self {
+    pub const fn for_mode(mode: Mode) -> Self {
         match mode {
             Mode::Dark => Self::dark(),
             Mode::Light => Self::light(),
@@ -250,26 +272,29 @@ impl Tokens {
         self.color.named(name)
     }
 
-    /// `"xs"`, `"s"`, `"m"`, `"l"`, `"xl"`.
+    /// `"xxs"`, `"xs"`, `"s"`, `"m"`, `"l"`, `"xl"`, `"xxl"`.
     pub fn space_named(&self, name: &str) -> Option<f32> {
         let s = &self.space;
         Some(match name {
+            "xxs" => s.xxs,
             "xs" => s.xs,
             "s" => s.s,
             "m" => s.m,
             "l" => s.l,
             "xl" => s.xl,
+            "xxl" => s.xxl,
             _ => return None,
         })
     }
 
-    /// `"s"`, `"m"`, `"l"`, `"pill"`.
+    /// `"s"`, `"m"`, `"l"`, `"xl"`, `"pill"`.
     pub fn radius_named(&self, name: &str) -> Option<f32> {
         let r = &self.radius;
         Some(match name {
             "s" => r.s,
             "m" => r.m,
             "l" => r.l,
+            "xl" => r.xl,
             "pill" => r.pill,
             _ => return None,
         })
@@ -355,7 +380,7 @@ mod tests {
     #[test]
     fn every_name_resolves_and_is_opaque() {
         for t in both() {
-            assert_eq!(ColorTokens::NAMES.len(), 32);
+            assert_eq!(ColorTokens::NAMES.len(), 34);
             for name in ColorTokens::NAMES {
                 let col = t.color_named(name).unwrap_or_else(|| panic!("{name}"));
                 assert_eq!(col.a, 255, "{name}");
@@ -367,7 +392,7 @@ mod tests {
         assert_eq!(t.color_named("#ff0000"), None);
         assert_eq!(t.color_named(""), None);
         assert_eq!(t.space_named("m"), Some(10.0));
-        assert_eq!(t.space_named("xxl"), None);
+        assert_eq!(t.space_named("xxxl"), None);
         assert_eq!(t.radius_named("pill"), Some(999.0));
     }
 
@@ -382,6 +407,7 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), ColorTokens::NAMES.len());
         assert_eq!(Tokens::for_mode(Mode::Light), l);
+        assert_eq!(Tokens::dark().color.pane.rgb(), 0x0d1526);
     }
 
     #[test]

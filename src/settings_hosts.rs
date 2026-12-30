@@ -1688,7 +1688,7 @@ fn list_user_control<'a>(editor: &'a ListEditor, own: Option<&str>) -> Element<'
         .on_input_maybe(other.then_some(|text| msg(Msg::EditorUser(text))))
         .on_submit(Message::FieldSubmitted)
         .size(dim::font_ui())
-        .padding([dim::scaled(10.0), dim::space_l()])
+        .padding([dim::space_m(), dim::space_l()])
         .width(Length::Fixed(dim::scaled(LIST_USER_WIDTH)))
         .style(overlay::input_style(dim::radius_button_large()));
     let mut slot = Spec::text("list-user".into());

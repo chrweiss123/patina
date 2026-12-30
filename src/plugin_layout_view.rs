@@ -1793,7 +1793,7 @@ fn badge_view<'a, M: 'a>(label: &'a str, color: Color, width: Length) -> Element
         .font(fonts::UI_MEDIUM)
         .wrapping(text::Wrapping::None);
     container(label)
-        .padding([dim::space_xs(), dim::scaled(10.0)])
+        .padding([dim::space_xs(), dim::space_m()])
         .width(width)
         .align_x(Alignment::Center)
         .clip(true)
@@ -1840,7 +1840,7 @@ fn chip_view<'a, M: Clone + 'a, H>(
         );
     }
     button(content)
-        .padding([dim::space_xs(), dim::scaled(10.0)])
+        .padding([dim::space_xs(), dim::space_m()])
         .width(width)
         .clip(true)
         .on_press_maybe(id.map(|id| cx.send(LayoutMsg::Click(cx.slot(id)))))
@@ -1953,7 +1953,7 @@ fn tile_view<'a, M: Clone + 'a, H>(
     .spacing(dim::space_xxs());
     let strong = color_text(color);
     let card = container(body)
-        .padding([dim::space_s(), dim::space_m()])
+        .padding(dim::space_s())
         .width(width)
         .clip(true)
         .style(move |_| {

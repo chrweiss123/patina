@@ -2,49 +2,14 @@
 //! The one place where design tokens become iced values, plus the small look-alike parts the
 //! shell and its tests share (chips and buttons of the mockups).
 
-use iced::widget::{button, container, text};
+use crate::present_view::text;
+use iced::widget::{button, container};
 use iced::{border, Background, Border, Color, Element, Length, Padding};
 use patina_tokens::{Rgba, Tokens};
 
 use crate::fonts::{UI_FONT, UI_MEDIUM};
 
-pub fn color(c: Rgba) -> Color {
-    Color::from_rgba8(c.r, c.g, c.b, f32::from(c.a) / 255.0)
-}
-
-/// `c` with the given opacity (for overlays).
-pub fn with_alpha(c: Rgba, a: f32) -> Color {
-    Color { a, ..color(c) }
-}
-
-/// The colour family of a chip or badge.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tone {
-    Neutral,
-    Accent,
-    Success,
-    Info,
-    Yellow,
-    Orange,
-    Red,
-    Purple,
-}
-
-/// Fill and text colour of a tone.
-pub fn tone(t: &Tokens, tone: Tone) -> (Color, Color) {
-    let c = &t.color;
-    let (bg, fg) = match tone {
-        Tone::Neutral => (c.surface_raised, c.text),
-        Tone::Accent => (c.accent_bg, c.accent_text),
-        Tone::Success => (c.success_bg, c.success_text),
-        Tone::Info => (c.info_bg, c.info_text),
-        Tone::Yellow => (c.yellow_bg, c.yellow_text),
-        Tone::Orange => (c.orange_bg, c.orange_text),
-        Tone::Red => (c.red_bg, c.red_text),
-        Tone::Purple => (c.purple_bg, c.purple_text),
-    };
-    (color(bg), color(fg))
-}
+pub use crate::tokens_iced::{color, tone, with_alpha, Tone};
 
 /// A field or badge of a header: a rounded fill with a short text.
 pub fn chip<'a, M: 'a>(

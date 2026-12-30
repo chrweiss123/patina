@@ -68,7 +68,8 @@ pub fn color_pill(color: crate::plugin::ui::Color) -> PillKind {
     use crate::plugin::ui::Color;
     match color {
         Color::Default | Color::Dim => PillKind::Neutral,
-        Color::Accent | Color::Success => PillKind::Verdigris,
+        Color::Accent => PillKind::Verdigris,
+        Color::Success => PillKind::Success,
         Color::Warning => PillKind::Copper,
         Color::Danger => PillKind::Live,
         Color::Info => PillKind::Info,
@@ -141,7 +142,7 @@ pub fn card_color(card: &crate::plugin::extend::Card) -> iced::Color {
 /// The theme's colours for a header element's level.
 pub fn tone_kind(tone: Tone) -> PillKind {
     match tone {
-        Tone::Ok => PillKind::Verdigris,
+        Tone::Ok => PillKind::Success,
         Tone::Info => PillKind::Info,
         Tone::Warning => PillKind::Copper,
         Tone::Error => PillKind::Live,

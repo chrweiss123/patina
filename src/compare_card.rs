@@ -129,7 +129,7 @@ fn toggle<'a>(on: bool, label: &'a str, message: Msg) -> Element<'a, Msg> {
         .spacing(dim::space_s())
         .align_y(iced::Alignment::Center),
     )
-    .padding([dim::scaled(4.0), dim::space_s()])
+    .padding([dim::space_xs(), dim::space_s()])
     .on_press(message)
     .style(theme::button_style_with_radius(
         ButtonKind::Ghost,
@@ -393,7 +393,7 @@ fn panel<'a>(
         }),
         overlay::divider(),
         container(buttons)
-            .padding([dim::scaled(10.0), dim::space_xl()])
+            .padding([dim::space_m(), dim::space_xl()])
             .width(Length::Fill)
             .style(overlay::footer_style(CardKind::Panel.radius())),
     ];
