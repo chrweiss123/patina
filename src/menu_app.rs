@@ -16,6 +16,7 @@ impl App {
             state.vpn = self.vpn_menu_entry(pane).map(|active| (pane, active));
             state.share = self.share_menu_entry(pane).map(|shared| (pane, shared));
             state.docs = self.docs_menu_entry(pane);
+            state.preview = self.preview_menu_entry(pane);
         }
         state.setup = menu::Setup {
             no_snippets: self.settings.snippets.list.is_empty(),
@@ -32,6 +33,7 @@ impl App {
             .is_some_and(|block| self.offers_output_compare(block));
         state.hidden = menu::Hidden::from_ids(self.settings.menu.hidden.iter().map(String::as_str));
         self.finish_plugin_menu(pane, state);
+        self.finish_module_menu(state);
     }
 }
 
@@ -155,7 +157,7 @@ mod tests {
     fn hidden_entries_leave_the_menus_but_keep_their_shortcuts_and_palette_entries() {
         let mut app = quiet_app();
         let block = finished_block(&app);
-        app.settings.menu.hidden = vec!["split_below".into(), "block.copy_command".into()];
+        app.settings.menu.hidden = vec!["pane.split.down".into(), "blocks.copy-command".into()];
         let id = app.focused().id;
         let target = menu::BlockRef { pane: id, block };
         for state in [right_click(&mut app, Some(block)), keyboard_menu(&mut app)] {
@@ -182,8 +184,11 @@ mod tests {
             .into_iter()
             .map(|entry| entry.id)
             .collect();
-        assert!(ids.iter().any(|id| id == "action:split_below"), "{ids:?}");
-        assert!(ids.iter().any(|id| id == "block:copy_command"), "{ids:?}");
+        assert!(ids.iter().any(|id| id == "cmd:pane.split.down"), "{ids:?}");
+        assert!(
+            ids.iter().any(|id| id == "cmd:blocks.copy-command"),
+            "{ids:?}"
+        );
         // Ctrl+Shift+O still splits.
         let panes = app.tab().panes.len();
         let _ = app.update(crate::test_env::key_press(
@@ -238,7 +243,7 @@ mod tests {
         let _ = app.update(Message::Menu(on));
         assert!(app.focused().editor.is_none());
         // Hidden in the settings: gone from the menu, the shortcut stays.
-        app.settings.menu.hidden = vec!["input_editor".to_owned()];
+        app.settings.menu.hidden = vec!["editor.toggle".to_owned()];
         let state = right_click(&mut app, None);
         assert!(!rows(&app, &state).contains(&on));
     }

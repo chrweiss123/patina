@@ -87,4 +87,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Signed with the key {key}", "Signiert mit dem Schlüssel {key}"),
     ("Remove “{plugin}”?", "„{plugin}“ entfernen?"),
     ("Plugin pane: {plugin}", "Plugin-Pane: {plugin}"),
+    ("Address", "Adresse"),
+    ("Switch off", "Ausschalten"),
+    ("Loading…", "Wird geladen …"),
 ];

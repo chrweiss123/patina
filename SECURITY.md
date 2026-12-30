@@ -776,6 +776,19 @@ every key.
   replaced itself, never followed. "cd here" only types the command; it never
   presses Enter. The parser is covered by the fuzz target `sftp_replies`.
 
+- **File preview (3.0).** The preview pane ([docs](docs/file-preview.md)) only
+  reads. A file of this computer is opened as a regular file only (`O_NOFOLLOW`,
+  `O_NONBLOCK`; devices, pipes, sockets and procfs are refused; a link is
+  followed only for a path the user typed or chose). A file on a host is read
+  over the file browser's SFTP code with the size checked first and the path
+  never in a shell string. At most 8 MiB, 100 000 lines and 4000 characters
+  per line are read; JSON, YAML, CSV and Markdown readers have fixed limits on
+  depth, values, rows and cell size, and YAML anchors, aliases and tags are
+  never expanded. A Markdown link goes through the link checks, a remote image
+  is never fetched, and pictures are decoded as PNG only with pixel limits.
+  Host names and pictures are masked in presentation mode. The readers are
+  covered by the fuzz targets `preview_markdown` and `preview_structured`.
+
 ## AI assistant (2.0)
 
 - **AI assistant.** The assistant is off until you switch it on and approve a

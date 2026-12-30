@@ -403,7 +403,18 @@ impl App {
             dialog.plugins.rows = rows;
             dialog.plugins.problems = problems;
             if rebuild {
-                for error in dialog.set_active(&self.plugins.active, &texts, &self.settings) {
+                // The pages of the modules and those of the plugins, in one schema.
+                let (mut active, mut all_texts, set) = (
+                    self.modules.active(),
+                    Vec::<(String, String)>::new(),
+                    self.modules.set(),
+                );
+                all_texts.extend(self.modules.setting_texts(&active));
+                active
+                    .settings
+                    .extend(self.plugins.active.settings.iter().cloned());
+                all_texts.extend(texts);
+                for error in dialog.set_active(&active, &all_texts, &self.settings, &set) {
                     log::warn!("plugin settings: {error:?}");
                 }
                 for (key, value) in values {

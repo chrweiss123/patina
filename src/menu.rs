@@ -71,6 +71,8 @@ pub enum Message {
     /// "Find IOCs": the IOC card with the pane's selection, or its scrollback without one (see
     /// `iocs_app.rs`).
     FindIocs(PaneId),
+    /// "Preview file": the selection, a file path, in a preview pane (see `modules/preview/app.rs`).
+    PreviewFile(PaneId),
     /// "AI level for this pane…": the AI panel with the pane's classification level.
     AiLevel(PaneId),
     /// "AI assistance for this pane": the AI agent's panel for this pane.
@@ -90,6 +92,9 @@ pub enum Message {
     /// A plugin's entry (API 4): an index into the entries the app keeps for the open menu
     /// (`App::finish_menu`).
     Plugin(u8),
+    /// A menu entry a module brought (`dock.menu`): an index into the entries the app keeps for
+    /// the open menu (`App::finish_module_menu`); it runs the entry's command.
+    Module(u8),
 }
 
 /// The entries for a pane's scrollback (saving, opening, bookmarks); only while no full-screen
@@ -142,22 +147,22 @@ impl BlockOp {
     /// Its id in [`ENTRIES`] (and in `[menu] hidden`).
     pub fn id(self) -> &'static str {
         match self {
-            BlockOp::CopyCommand => "block.copy_command",
-            BlockOp::CopyOutput => "block.copy_output",
-            BlockOp::SelectOutput => "block.select_output",
-            BlockOp::CopyBlock => "block.copy_block",
-            BlockOp::CopyMarkdown => "block.copy_markdown",
-            BlockOp::CopyEvidence => "block.copy_evidence",
-            BlockOp::AddToCase => "block.add_to_case",
-            BlockOp::SaveOutput => "block.save_output",
-            BlockOp::RunAgain => "block.run_again",
-            BlockOp::CreateRule => "block.create_rule",
-            BlockOp::OpenTable => "block.open_table",
-            BlockOp::MarkCompare => "block.mark_compare",
-            BlockOp::CompareMarked => "block.compare",
-            BlockOp::AskAi => "block.ask_ai",
-            BlockOp::Docs => "block.docs",
-            BlockOp::FindIocs => "block.find_iocs",
+            BlockOp::CopyCommand => "blocks.copy-command",
+            BlockOp::CopyOutput => "blocks.copy-output",
+            BlockOp::SelectOutput => "blocks.select-output",
+            BlockOp::CopyBlock => "blocks.copy-block",
+            BlockOp::CopyMarkdown => "blocks.copy-markdown",
+            BlockOp::CopyEvidence => "blocks.copy-evidence",
+            BlockOp::AddToCase => "blocks.add-to-case",
+            BlockOp::SaveOutput => "blocks.save-output",
+            BlockOp::RunAgain => "blocks.run-again",
+            BlockOp::CreateRule => "blocks.create-rule",
+            BlockOp::OpenTable => "blocks.open-table",
+            BlockOp::MarkCompare => "blocks.mark-compare",
+            BlockOp::CompareMarked => "blocks.compare-marked",
+            BlockOp::AskAi => "blocks.ask-ai",
+            BlockOp::Docs => "ai.docs",
+            BlockOp::FindIocs => "soc.iocs.block",
         }
     }
 }
@@ -229,6 +234,8 @@ pub struct State {
     pub shared: Option<PaneId>,
     /// The clicked pane, for "Reset terminal".
     pub reset: Option<PaneId>,
+    /// The clicked pane, when its selection reads as the path of a file ("Preview file").
+    pub preview: Option<PaneId>,
     /// The clicked pane and whether it has a running watch ("Watch command…" / "Stop watch").
     pub watch: Option<(PaneId, bool)>,
     /// The clicked pane and whether it has a VPN ("Turn off VPN for this pane"); without one
@@ -250,6 +257,8 @@ pub struct State {
     pub hidden: Hidden,
     /// How many entries of plugins the menu has (API 4; their labels come from the app).
     pub plugin_entries: u8,
+    /// How many entries modules brought (their labels come from the app).
+    pub module_entries: u8,
 }
 
 impl State {
@@ -273,6 +282,7 @@ impl State {
             tunnels: None,
             shared: None,
             reset: None,
+            preview: None,
             watch: None,
             vpn: None,
             share: None,
@@ -282,6 +292,7 @@ impl State {
             setup: Setup::default(),
             hidden: Hidden::NONE,
             plugin_entries: 0,
+            module_entries: 0,
         }
     }
 }
@@ -325,8 +336,7 @@ pub enum Elsewhere {
 /// One entry of the context menus, for hiding it and for the list in the settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EntryDef {
-    /// Stable id stored in `[menu] hidden`: regular entries use `Action::id()`, block entries
-    /// "block.<op>".
+    /// The id of the command (`pane.split.down`, `blocks.copy-output`), stored in `[menu] hidden`.
     pub id: &'static str,
     /// The English label in the settings list (a `tr()` key); a neutral one for an entry whose
     /// label flips.
@@ -370,77 +380,77 @@ const fn def(
 /// hidden entry stays reachable then cover it with no further change.
 pub const ENTRIES: &[EntryDef] = &[
     def(
-        "copy",
+        "edit.copy",
         "Copy",
         Place::Pane,
         Elsewhere::Shortcut(Action::Copy),
         None,
     ),
     def(
-        "paste",
+        "edit.paste",
         "Paste",
         Place::Pane,
         Elsewhere::Shortcut(Action::Paste),
         None,
     ),
     def(
-        "select_all",
+        "edit.select-all",
         "Select all",
         Place::Pane,
         Elsewhere::Shortcut(Action::SelectAll),
         None,
     ),
     def(
-        "search",
+        "search.pane",
         "Search",
         Place::Pane,
         Elsewhere::Shortcut(Action::Search),
         None,
     ),
     def(
-        "split_below",
+        "pane.split.down",
         "Split below",
         Place::Pane,
         Elsewhere::Shortcut(Action::SplitBelow),
         None,
     ),
     def(
-        "split_beside",
+        "pane.split.right",
         "Split beside",
         Place::Pane,
         Elsewhere::Shortcut(Action::SplitBeside),
         None,
     ),
     def(
-        "rename_pane",
+        "pane.rename",
         "Rename pane",
         Place::Pane,
         Elsewhere::Shortcut(Action::RenamePane),
         None,
     ),
     def(
-        "close_pane",
+        "pane.close",
         "Close pane",
         Place::Pane,
         Elsewhere::Shortcut(Action::ClosePane),
         None,
     ),
     def(
-        "open_host_list",
+        "hosts.open",
         "Open host list…",
         Place::Pane,
         Elsewhere::Shortcut(Action::OpenHostList),
         None,
     ),
     def(
-        "open_snippets",
+        "snippets.open",
         "Snippets…",
         Place::Pane,
         Elsewhere::Shortcut(Action::OpenSnippets),
         Some("Only with snippets"),
     ),
     EntryDef {
-        id: "open_settings",
+        id: "settings.open",
         label: "Settings",
         place: Place::Pane,
         elsewhere: Elsewhere::Shortcut(Action::OpenSettings),
@@ -448,283 +458,290 @@ pub const ENTRIES: &[EntryDef] = &[
         hideable: false,
     },
     def(
-        "copy_markdown",
+        "edit.copy.markdown",
         "Copy selection as Markdown",
         Place::Pane,
-        Elsewhere::Palette("copy:markdown"),
+        Elsewhere::Palette("cmd:edit.copy.markdown"),
         Some("Only when “Copy as Markdown” is on (Extras)"),
     ),
     def(
-        "broadcast_pane",
+        "broadcast.pane.toggle",
         "Exclude from or include in broadcast",
         Place::Pane,
-        Elsewhere::Palette("broadcast:pane"),
+        Elsewhere::Palette("cmd:broadcast.pane.toggle"),
         Some("Only during a broadcast"),
     ),
     def(
-        "input_editor",
+        "editor.toggle",
         "Turn the input editor on or off",
         Place::Pane,
         Elsewhere::Shortcut(Action::ToggleEditor),
         Some("Not in SSH tunnel consoles"),
     ),
     def(
-        "recording",
+        "case.evidence.toggle",
         "Start or stop the evidence log",
         Place::Pane,
         Elsewhere::Shortcut(Action::ToggleEvidenceLog),
         Some("Only while a program runs and evidence logs are allowed"),
     ),
     def(
-        "scrollback_save",
+        "scrollback.save",
         "Save scrollback to a file",
         Place::Pane,
-        Elsewhere::Palette("scrollback:save"),
+        Elsewhere::Palette("cmd:scrollback.save"),
         None,
     ),
     def(
-        "scrollback_view",
+        "scrollback.view",
         "Open scrollback in a new pane",
         Place::Pane,
-        Elsewhere::Palette("scrollback:view"),
+        Elsewhere::Palette("cmd:scrollback.view"),
         None,
     ),
     def(
-        "reset_terminal",
+        "terminal.reset",
         "Reset terminal",
         Place::Pane,
-        Elsewhere::Palette("terminal:reset"),
+        Elsewhere::Palette("cmd:terminal.reset"),
         None,
     ),
     def(
-        "bookmark",
+        "bookmark.toggle",
         "Toggle bookmark",
         Place::Pane,
         Elsewhere::Shortcut(Action::ToggleBookmark),
         None,
     ),
     def(
-        "tunnels",
+        "tunnels.list",
         "SSH tunnels…",
         Place::Pane,
-        Elsewhere::Palette("tunnels"),
+        Elsewhere::Palette("cmd:tunnels.list"),
         Some("Only with SSH tunnels set up"),
     ),
     def(
-        "disconnect_shared",
+        "ssh.shared.disconnect",
         "Disconnect shared connection",
         Place::Pane,
-        Elsewhere::Palette("pane:disconnect-shared"),
+        Elsewhere::Palette("cmd:ssh.shared.disconnect"),
         Some("Only for panes with a shared ssh connection"),
     ),
     def(
-        "plugin_commands",
+        "plugins.commands",
         "Plugin commands…",
         Place::Pane,
         Elsewhere::Palette("plugin:"),
         Some("Only while a plugin offers commands"),
     ),
     def(
-        "watch",
+        "watch.open",
         "Watch command or stop the watch",
         Place::Pane,
-        Elsewhere::Palette("watch:"),
+        Elsewhere::Palette("cmd:watch."),
         Some("Only while a program runs"),
     ),
     def(
-        "ask_ai",
+        "ai.ask",
         "Ask AI about the selection",
         Place::Pane,
         Elsewhere::Shortcut(Action::ToggleAi),
         Some("Only with a selection and the AI assistant set up"),
     ),
     def(
-        "decode_selection",
+        "soc.decode",
         "Decode selection",
         Place::Pane,
-        Elsewhere::Palette("selection:decode"),
+        Elsewhere::Palette("cmd:soc.decode"),
         Some("Only with a selection"),
     ),
     def(
-        "find_iocs",
+        "preview.selection",
+        "Preview file",
+        Place::Pane,
+        Elsewhere::Palette("cmd:preview.selection"),
+        Some("Only with a selection that reads as the path of a file"),
+    ),
+    def(
+        "soc.iocs.find",
         "Find IOCs",
         Place::Pane,
-        Elsewhere::Palette("iocs:find"),
+        Elsewhere::Palette("cmd:soc.iocs.find"),
         None,
     ),
     def(
-        "ai_assist",
+        "ai.agent",
         "AI assistance for this pane",
         Place::Pane,
-        Elsewhere::Palette("ai:agent"),
+        Elsewhere::Palette("cmd:ai.agent"),
         Some("Only with the AI assistant set up"),
     ),
     def(
-        "ai_level",
+        "ai.level",
         "AI level for this pane…",
         Place::Pane,
         Elsewhere::Shortcut(Action::ToggleAi),
         Some("Only with AI classification levels on"),
     ),
     def(
-        "vpn",
+        "vpn.pane",
         "VPN for this pane or turn it off",
         Place::Pane,
         Elsewhere::Palette("vpn:"),
         Some("Only with VPN profiles, in a local shell"),
     ),
     def(
-        "share",
+        "relay.share.pane",
         "Share pane",
         Place::Pane,
-        Elsewhere::Palette("share:pane"),
+        Elsewhere::Palette("cmd:relay.share.pane"),
         Some("Only while the system policy allows sharing"),
     ),
     def(
-        "docs",
+        "hosts.docs.open",
         "Open documentation",
         Place::Pane,
-        Elsewhere::Palette("host:docs"),
+        Elsewhere::Palette("cmd:hosts.docs.open"),
         Some("Only when the host info of the pane has links"),
     ),
     def(
-        "open_link",
+        "links.open",
         "Open link",
         Place::Pane,
         Elsewhere::Click,
         Some("Only on a link"),
     ),
     def(
-        "copy_link",
+        "links.copy",
         "Copy link",
         Place::Pane,
         Elsewhere::Click,
         Some("Only on a link"),
     ),
     def(
-        "copy_ioc",
+        "soc.iocs.copy",
         "Copy IOC",
         Place::Pane,
         Elsewhere::Click,
         Some("Only on a marked IOC"),
     ),
     def(
-        "copy_ioc_defanged",
+        "soc.iocs.copy-defanged",
         "Copy IOC defanged",
         Place::Pane,
         Elsewhere::Click,
         Some("Only on a marked IOC"),
     ),
     def(
-        "block.copy_command",
+        "blocks.copy-command",
         "Copy command",
         Place::Block,
-        Elsewhere::Palette("block:copy_command"),
+        Elsewhere::Palette("cmd:blocks.copy-command"),
         None,
     ),
     def(
-        "block.copy_output",
+        "blocks.copy-output",
         "Copy output",
         Place::Block,
-        Elsewhere::Palette("block:copy_output"),
+        Elsewhere::Palette("cmd:blocks.copy-output"),
         None,
     ),
     def(
-        "block.copy_block",
+        "blocks.copy-block",
         "Copy command and output",
         Place::Block,
-        Elsewhere::Palette("block:copy_block"),
+        Elsewhere::Palette("cmd:blocks.copy-block"),
         Some("Only when “Copy without prompts” is on (Extras)"),
     ),
     def(
-        "block.copy_markdown",
+        "blocks.copy-markdown",
         "Copy as Markdown",
         Place::Block,
-        Elsewhere::Palette("block:copy_markdown"),
+        Elsewhere::Palette("cmd:blocks.copy-markdown"),
         None,
     ),
     def(
-        "block.copy_evidence",
+        "blocks.copy-evidence",
         "Copy block as evidence",
         Place::Block,
-        Elsewhere::Palette("block:copy_evidence"),
+        Elsewhere::Palette("cmd:blocks.copy-evidence"),
         None,
     ),
     def(
-        "block.add_to_case",
+        "blocks.add-to-case",
         "Add to case",
         Place::Block,
-        Elsewhere::Palette("block:add_to_case"),
+        Elsewhere::Palette("cmd:blocks.add-to-case"),
         None,
     ),
     def(
-        "block.select_output",
+        "blocks.select-output",
         "Select output",
         Place::Block,
-        Elsewhere::Palette("block:select_output"),
+        Elsewhere::Palette("cmd:blocks.select-output"),
         None,
     ),
     def(
-        "block.save_output",
+        "blocks.save-output",
         "Save output to a file",
         Place::Block,
-        Elsewhere::Palette("block:save_output"),
+        Elsewhere::Palette("cmd:blocks.save-output"),
         None,
     ),
     def(
-        "block.open_table",
+        "blocks.open-table",
         "Open as table",
         Place::Block,
-        Elsewhere::Palette("block:open_table"),
+        Elsewhere::Palette("cmd:blocks.open-table"),
         Some("Only when the output is CSV or JSON"),
     ),
     def(
-        "block.find_iocs",
+        "soc.iocs.block",
         "Find IOCs in output",
         Place::Block,
-        Elsewhere::Palette("block:find_iocs"),
+        Elsewhere::Palette("cmd:soc.iocs.block"),
         None,
     ),
     def(
-        "block.mark_compare",
+        "blocks.mark-compare",
         "Mark for comparison",
         Place::Block,
-        Elsewhere::Palette("block:mark_compare"),
+        Elsewhere::Palette("cmd:blocks.mark-compare"),
         None,
     ),
     def(
-        "block.compare",
+        "blocks.compare-marked",
         "Compare with marked output",
         Place::Block,
-        Elsewhere::Palette("block:compare_marked"),
+        Elsewhere::Palette("cmd:blocks.compare-marked"),
         Some("Only when another output is marked"),
     ),
     def(
-        "block.run_again",
+        "blocks.run-again",
         "Run again",
         Place::Block,
-        Elsewhere::Palette("block:run_again"),
+        Elsewhere::Palette("cmd:blocks.run-again"),
         None,
     ),
     def(
-        "block.create_rule",
+        "blocks.create-rule",
         "Create rule from this block",
         Place::Block,
-        Elsewhere::Palette("block:create_rule"),
+        Elsewhere::Palette("cmd:blocks.create-rule"),
         Some("Only with rules"),
     ),
     def(
-        "block.ask_ai",
+        "blocks.ask-ai",
         "Ask AI about this block",
         Place::Block,
-        Elsewhere::Palette("block:ask_ai"),
+        Elsewhere::Palette("cmd:blocks.ask-ai"),
         Some("Only with the AI assistant set up"),
     ),
     def(
-        "block.docs",
+        "ai.docs",
         "Create documentation from blocks…",
         Place::Block,
-        Elsewhere::Palette("ai:docs"),
+        Elsewhere::Palette("cmd:ai.docs"),
         Some("Only with the AI assistant set up"),
     ),
 ];
@@ -745,7 +762,7 @@ pub struct Hidden(u64);
 impl Hidden {
     pub const NONE: Hidden = Hidden(0);
 
-    /// Known hideable ids set their bit; unknown ids and "open_settings" are ignored.
+    /// Known hideable ids set their bit; unknown ids and "settings.open" are ignored.
     pub fn from_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> Hidden {
         let mut bits = 0u64;
         for id in ids {
@@ -775,32 +792,33 @@ impl Hidden {
 pub fn extra_id(message: &Message) -> Option<&'static str> {
     match message {
         Message::Close | Message::Choose(_) => None,
-        Message::ToggleBroadcastPane(_) => Some("broadcast_pane"),
-        Message::ToggleRecording(_) => Some("recording"),
-        Message::ToggleEditor(_) => Some("input_editor"),
+        Message::ToggleBroadcastPane(_) => Some("broadcast.pane.toggle"),
+        Message::ToggleRecording(_) => Some("case.evidence.toggle"),
+        Message::ToggleEditor(_) => Some("editor.toggle"),
         Message::Block(op, _) => Some(op.id()),
-        Message::CopyMarkdown(_) => Some("copy_markdown"),
-        Message::SaveScrollback(_) => Some("scrollback_save"),
-        Message::ViewScrollback(_) => Some("scrollback_view"),
-        Message::ToggleBookmark(..) => Some("bookmark"),
-        Message::Tunnels(_) => Some("tunnels"),
-        Message::DisconnectShared(_) => Some("disconnect_shared"),
-        Message::PluginCommands => Some("plugin_commands"),
-        Message::ResetTerminal(_) => Some("reset_terminal"),
-        Message::Watch(_) => Some("watch"),
-        Message::AskAi(_) => Some("ask_ai"),
-        Message::Decode(_) => Some("decode_selection"),
-        Message::FindIocs(_) => Some("find_iocs"),
-        Message::AiLevel(_) => Some("ai_level"),
-        Message::AiAssist(_) => Some("ai_assist"),
-        Message::Vpn(_) => Some("vpn"),
-        Message::Share(_) => Some("share"),
-        Message::Docs(_) => Some("docs"),
-        Message::OpenLink(_) => Some("open_link"),
-        Message::CopyLink(_) => Some("copy_link"),
-        Message::CopyIoc(_) => Some("copy_ioc"),
-        Message::CopyIocDefanged(_) => Some("copy_ioc_defanged"),
-        Message::Plugin(_) => None,
+        Message::CopyMarkdown(_) => Some("edit.copy.markdown"),
+        Message::SaveScrollback(_) => Some("scrollback.save"),
+        Message::ViewScrollback(_) => Some("scrollback.view"),
+        Message::ToggleBookmark(..) => Some("bookmark.toggle"),
+        Message::Tunnels(_) => Some("tunnels.list"),
+        Message::DisconnectShared(_) => Some("ssh.shared.disconnect"),
+        Message::PluginCommands => Some("plugins.commands"),
+        Message::ResetTerminal(_) => Some("terminal.reset"),
+        Message::Watch(_) => Some("watch.open"),
+        Message::AskAi(_) => Some("ai.ask"),
+        Message::Decode(_) => Some("soc.decode"),
+        Message::FindIocs(_) => Some("soc.iocs.find"),
+        Message::PreviewFile(_) => Some("preview.selection"),
+        Message::AiLevel(_) => Some("ai.level"),
+        Message::AiAssist(_) => Some("ai.agent"),
+        Message::Vpn(_) => Some("vpn.pane"),
+        Message::Share(_) => Some("relay.share.pane"),
+        Message::Docs(_) => Some("hosts.docs.open"),
+        Message::OpenLink(_) => Some("links.open"),
+        Message::CopyLink(_) => Some("links.copy"),
+        Message::CopyIoc(_) => Some("soc.iocs.copy"),
+        Message::CopyIocDefanged(_) => Some("soc.iocs.copy-defanged"),
+        Message::Plugin(_) | Message::Module(_) => None,
     }
 }
 
@@ -976,6 +994,14 @@ pub fn extras(state: &State) -> Vec<Extra> {
             message: Message::Decode(pane),
         });
     }
+    // The selection as the path of a file, shown in a preview pane.
+    if let Some(pane) = state.preview.filter(|_| !state.block_only) {
+        extras.push(Extra {
+            label: "Preview file",
+            glyph: Glyph::Search,
+            message: Message::PreviewFile(pane),
+        });
+    }
     // The indicators of compromise in the selection or the scrollback (over a block the
     // block's own entry searches its output).
     if let (Some(pane), false, None) = (state.reset, state.block_only, state.block) {
@@ -1122,6 +1148,13 @@ pub fn extras(state: &State) -> Vec<Extra> {
             label: "",
             glyph: Glyph::Bolt,
             message: Message::Plugin(index),
+        }));
+    }
+    if !state.block_only {
+        extras.extend((0..state.module_entries).map(|index| Extra {
+            label: "",
+            glyph: Glyph::List,
+            message: Message::Module(index),
         }));
     }
     if state.setup.plugin_commands && !state.block_only {
@@ -1317,13 +1350,15 @@ pub fn edge_highlight<T>(choices: &[Option<T>], last: bool) -> Option<usize> {
 
 /// The menu as an overlay over the whole window; a click outside closes it.
 /// `anim` is the appearance progress of the card (0..1); `highlight` the row the keyboard is on;
-/// `plugins` the labels of the plugins' entries (`Message::Plugin`).
+/// `plugins` the labels of the plugins' entries (`Message::Plugin`), `modules` those of the
+/// entries modules brought (`Message::Module`).
 pub fn overlay<'a>(
     state: State,
     keymap: &Keymap,
     anim: f32,
     highlight: Option<usize>,
     plugins: Vec<String>,
+    modules: Vec<String>,
 ) -> Element<'a, Message> {
     let items = state_items(&state, keymap);
     let extras = extras(&state);
@@ -1333,7 +1368,7 @@ pub fn overlay<'a>(
         size,
         edge_gap(),
         Message::Close,
-        move || menu_widget(&items, &extras, &plugins, size, anim, highlight),
+        move || menu_widget(&items, &extras, &plugins, &modules, size, anim, highlight),
     )
 }
 
@@ -1342,6 +1377,7 @@ fn menu_widget<'a>(
     items: &[Item],
     extras: &[Extra],
     plugins: &[String],
+    modules: &[String],
     size: Size,
     anim: f32,
     highlight: Option<usize>,
@@ -1366,6 +1402,7 @@ fn menu_widget<'a>(
             rows.push(extra_widget(
                 extra,
                 plugins,
+                modules,
                 highlight == Some(row_index - 1),
             ));
         }
@@ -1475,9 +1512,19 @@ fn entry_widget<'a>(entry: Entry, highlighted: bool) -> Element<'a, Message> {
     )
 }
 
-fn extra_widget<'a>(extra: &Extra, plugins: &[String], highlighted: bool) -> Element<'a, Message> {
-    if let Message::Plugin(index) = extra.message {
-        let label = plugins.get(usize::from(index)).cloned().unwrap_or_default();
+fn extra_widget<'a>(
+    extra: &Extra,
+    plugins: &[String],
+    modules: &[String],
+    highlighted: bool,
+) -> Element<'a, Message> {
+    if let Message::Plugin(index) | Message::Module(index) = extra.message {
+        let labels = if matches!(extra.message, Message::Plugin(_)) {
+            plugins
+        } else {
+            modules
+        };
+        let label = labels.get(usize::from(index)).cloned().unwrap_or_default();
         return row_widget_text(
             extra.glyph,
             label,
@@ -1566,9 +1613,16 @@ mod tests {
     fn the_menu_builds_with_a_highlight() {
         let keymap = Keymap::default();
         for highlight in [None, Some(0), Some(3), Some(9)] {
-            let _ = overlay(state(false), &keymap, 1.0, highlight, Vec::new());
+            let _ = overlay(
+                state(false),
+                &keymap,
+                1.0,
+                highlight,
+                Vec::new(),
+                Vec::new(),
+            );
             let items = items(true, &keymap);
-            let _ = menu_widget(&items, &[], &[], size_of(&items, &[]), 1.0, highlight);
+            let _ = menu_widget(&items, &[], &[], &[], size_of(&items, &[]), 1.0, highlight);
         }
     }
 
@@ -1737,7 +1791,7 @@ mod tests {
         let off = extras(&state(Some((5, true)), Some((5, false))));
         let labels: Vec<_> = off.iter().map(|extra| extra.label).collect();
         assert_eq!(labels[0], "Turn off the input editor", "{labels:?}");
-        assert_eq!(extra_id(&off[0].message), Some("input_editor"));
+        assert_eq!(extra_id(&off[0].message), Some("editor.toggle"));
         assert!(off[1..]
             .iter()
             .any(|extra| extra.message == Message::ToggleRecording(5)));
@@ -1751,10 +1805,10 @@ mod tests {
             .all(|extra| !matches!(extra.message, Message::ToggleEditor(_))));
         // Hidden with the others: the entry has its own id.
         let hidden = State {
-            hidden: Hidden::from_ids(["input_editor"]),
+            hidden: Hidden::from_ids(["editor.toggle"]),
             ..state(Some((5, false)), None)
         };
-        assert!(hidden.hidden.hides("input_editor"));
+        assert!(hidden.hidden.hides("editor.toggle"));
         for label in [
             "Turn on the input editor",
             "Turn off the input editor",
@@ -2040,7 +2094,7 @@ mod tests {
             assert!(crate::config::menu_id_ok(entry.id), "{}", entry.id);
             assert_eq!(
                 entry.hideable,
-                entry.id != "open_settings",
+                entry.id != "settings.open",
                 "only Settings stays: {}",
                 entry.id
             );
@@ -2049,9 +2103,18 @@ mod tests {
             if let Some(only) = entry.only {
                 assert_ne!(tr_in(Lang::De, only), only, "{}", entry.id);
             }
-            if entry.id.starts_with("block.") {
+            if entry.id.starts_with("blocks.") {
                 assert_eq!(entry.place, Place::Block, "{}", entry.id);
             }
+            // Every entry is a command of the registry.
+            assert!(
+                Keymap::default()
+                    .ids()
+                    .iter()
+                    .any(|id| id.as_str() == entry.id),
+                "{} is no command",
+                entry.id
+            );
         }
         // The list of hideable ids in the documentation names every one.
         let docs = include_str!("../docs/configuration.md");
@@ -2116,32 +2179,36 @@ mod tests {
         let find = |id: &str| ENTRIES.iter().find(|entry| entry.id == id).expect(id);
         // Left out in tunnel consoles, and with no program or a policy against evidence logs.
         assert_eq!(
-            find("input_editor").only,
+            find("editor.toggle").only,
             Some("Not in SSH tunnel consoles")
         );
         assert_eq!(
-            find("recording").only,
+            find("case.evidence.toggle").only,
             Some("Only while a program runs and evidence logs are allowed")
         );
         assert_eq!(
-            find("recording").elsewhere,
+            find("case.evidence.toggle").elsewhere,
             Elsewhere::Shortcut(Action::ToggleEvidenceLog)
         );
-        assert!(is_hideable("recording"));
-        assert!(!is_hideable("open_settings"));
+        assert!(is_hideable("case.evidence.toggle"));
+        assert!(!is_hideable("settings.open"));
         assert!(!is_hideable("future.thing"));
     }
 
     #[test]
     fn hidden_ids_set_bits_for_known_hideable_entries_only() {
-        let hidden =
-            Hidden::from_ids(["split_below", "block.run_again", "no.such", "open_settings"]);
-        assert!(hidden.hides("split_below"));
-        assert!(hidden.hides("block.run_again"));
-        assert!(!hidden.hides("split_beside"));
+        let hidden = Hidden::from_ids([
+            "pane.split.down",
+            "blocks.run-again",
+            "no.such",
+            "settings.open",
+        ]);
+        assert!(hidden.hides("pane.split.down"));
+        assert!(hidden.hides("blocks.run-again"));
+        assert!(!hidden.hides("pane.split.right"));
         assert!(!hidden.hides("no.such"));
-        assert!(!hidden.hides("open_settings"), "Settings cannot be hidden");
-        assert_eq!(Hidden::from_ids(["open_settings", "x"]), Hidden::NONE);
+        assert!(!hidden.hides("settings.open"), "Settings cannot be hidden");
+        assert_eq!(Hidden::from_ids(["settings.open", "x"]), Hidden::NONE);
         assert_eq!(Hidden::default(), Hidden::NONE);
         let all = Hidden::from_ids(ENTRIES.iter().map(|entry| entry.id));
         assert!(ENTRIES
@@ -2154,7 +2221,7 @@ mod tests {
         let keymap = Keymap::default();
         let full = state(true);
         let hidden = State {
-            hidden: Hidden::from_ids(["split_below", "split_beside"]),
+            hidden: Hidden::from_ids(["pane.split.down", "pane.split.right"]),
             ..full
         };
         assert_eq!(
@@ -2197,7 +2264,7 @@ mod tests {
             choices(&all, &keymap),
             [Some(Message::Choose(Action::OpenSettings))]
         );
-        let _ = overlay(all, &keymap, 1.0, Some(0), Vec::new());
+        let _ = overlay(all, &keymap, 1.0, Some(0), Vec::new(), Vec::new());
     }
 
     #[test]
@@ -2261,7 +2328,7 @@ mod tests {
             .all(|extra| extra.message != Message::PluginCommands));
         // Hidden extras go through their ids.
         let hidden = State {
-            hidden: Hidden::from_ids(["tunnels", "block.copy_command"]),
+            hidden: Hidden::from_ids(["tunnels.list", "blocks.copy-command"]),
             block: Some(target),
             ..plugins
         };
@@ -2327,10 +2394,10 @@ mod tests {
             .iter()
             .all(|extra| !matches!(extra.message, Message::DisconnectShared(_))));
         let hidden = State {
-            hidden: Hidden::from_ids(["disconnect_shared"]),
+            hidden: Hidden::from_ids(["ssh.shared.disconnect"]),
             ..shared
         };
         assert_eq!(extras(&hidden).len(), 1);
-        assert!(is_hideable("disconnect_shared"));
+        assert!(is_hideable("ssh.shared.disconnect"));
     }
 }

@@ -220,8 +220,13 @@ impl App {
         }
         // The shortcut of a plugin command.
         if self.open_field().is_none() {
-            if let Some(task) = self.plugin_shortcut_key(key, modifiers, text) {
-                return Some(task);
+            let target = self.key_command(key, modifiers, text).and_then(|(id, _)| {
+                let rest = id.as_str().strip_prefix(crate::keymap::PLUGIN_PREFIX)?;
+                let (plugin, command) = rest.split_once('.')?;
+                Some((plugin.to_owned(), command.to_owned()))
+            });
+            if let Some((plugin, command)) = target {
+                return Some(self.run_plugin_command(&plugin, &command));
             }
         }
         Some(Task::none())

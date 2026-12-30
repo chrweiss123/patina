@@ -139,7 +139,7 @@ impl App {
     }
 
     /// Puts terminal text into the clipboard (every copy of terminal text goes this way):
-    /// masked while the mode is on. The clipboard history keeps it (see `cliphistory_app.rs`).
+    /// masked while the mode is on. The clipboard history keeps it (see `modules/clipboard/app.rs`).
     pub(crate) fn copy_to_clipboard(&self, text: String) -> Task<Message> {
         self.write_clipboard(text, true)
     }
@@ -179,7 +179,7 @@ impl App {
             // An open palette's titles were cut unmasked, and a cut name or address is no
             // longer recognised by the view's masking.
             self.w.palette = None;
-            self.present.listed = listed_names(&crate::hosts::lists::saved());
+            self.present.listed = listed_names(&crate::inventory_lists::saved());
             // The aliases and users of `~/.ssh/config` (read here, never with `ssh -G`).
             let (hosts, users) = &mut self.present.listed;
             let config =

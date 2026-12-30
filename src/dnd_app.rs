@@ -387,6 +387,10 @@ impl App {
             self.show_toast(tr("Close the open dialog first; the drop was ignored.").to_owned());
             return Task::none();
         }
+        // A preview pane shows the file instead (nothing is uploaded or typed).
+        if self.previews.contains_key(&id) {
+            return self.preview_drop(id, &paths);
+        }
         let Some((_, pane)) = self.tab_and_pane(id) else {
             return Task::none();
         };

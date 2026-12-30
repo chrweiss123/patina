@@ -11,8 +11,8 @@
 //! same code as the shortcut, menu or button of that feature (so the live warning,
 //! the confirmations and the host checks apply unchanged).
 
+use crate::commands_facts::{Facts, ModuleSet};
 use crate::config::SchemeSetting;
-use crate::group::GroupAction;
 use crate::i18n::{self, fill, tr, tr_in};
 use crate::keymap::{Action, Keymap};
 use crate::session::PaneId;
@@ -20,6 +20,7 @@ use crate::session_state::TabColor;
 use crate::settings_ui::Category;
 use crate::tabmenu::{Choice, HostActions};
 use crate::titlebar::TabId;
+use patina_when::{Context, When};
 
 /// Longest title, hint or list name shown, in characters.
 const MAX_SHOWN_CHARS: usize = 80;
@@ -71,7 +72,7 @@ pub enum Kind {
     Info,
     /// A row of the shortcut overview (F1); only listed there, never in the full palette.
     Shortcut,
-    /// A copy of the clipboard history; only listed there (see `cliphistory_app.rs`).
+    /// A copy of the clipboard history; only listed there (see `modules/clipboard/app.rs`).
     Clipboard,
     /// A coding agent running in a pane (see `agents_app.rs`).
     Agent,
@@ -128,8 +129,10 @@ impl Kind {
 /// What running an entry does. Each variant is an existing feature of the app.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
-    /// Anything the keyboard shortcuts can do.
+    /// A command that has a shortcut of 2.x (the typed handle of its command id).
     Action(Action),
+    /// Any other command of the registry, by id (`terminal.reset`, a plugin's command).
+    Run(String),
     /// Nothing (a fixed key in the shortcut overview): the palette stays open.
     Noop,
     /// Open the closed tab or pane with this number again (see `reopen::History`).
@@ -146,7 +149,7 @@ pub enum Command {
     ClearBookmarks,
     /// The palette with only the focused pane's bookmarks.
     ShowBookmarks,
-    /// Copy the clipboard history's entry with this number again (see `cliphistory_app.rs`).
+    /// Copy the clipboard history's entry with this number again (see `modules/clipboard/app.rs`).
     PickClip(u64),
     /// Forget every entry of the clipboard history.
     ClearClips,
@@ -187,8 +190,6 @@ pub enum Command {
     TmuxNewWindow,
     /// Detach from the tmux of the visible tab (the session keeps running on the host).
     TmuxDetach,
-    /// Starts or stops recording the output of the focused pane (the menu's entry does the same).
-    ToggleRecording,
     /// The card "Evidence logs" (list, search, export).
     EvidenceLogs,
     /// Something to do with case files (see `case_app.rs`).
@@ -503,6 +504,10 @@ pub struct Snapshot<'a> {
     pub shared_connection: Option<String>,
     /// The focused pane's host info has documentation links.
     pub host_docs: bool,
+    /// The focused pane runs ssh to this host (`pane.is_ssh`, `pane.host`).
+    pub ssh_host: Option<String>,
+    /// Which modules are on.
+    pub modules: ModuleSet,
     /// The focused pane can have a watch: `Some(true)` while it has a running one.
     pub watch: Option<bool>,
     /// The paired devices whose kept shells can be asked for (not blocked), with their names.
@@ -611,125 +616,86 @@ pub fn plain(raw: &str) -> String {
     crate::cleantext::one_line_max(raw, MAX_SHOWN_CHARS)
 }
 
-/// Why an action is not offered right now, as a rule on the snapshot.
-///
-/// Actions that cannot do anything now are hidden rather than shown disabled: a
-/// dead line in a list that is searched by typing only gets in the way.
-/// * word editing (`Ctrl+Backspace`, ...) are key presses for the shell's line editor,
-///   not commands: never offered;
-/// * the palette itself: never offered (it is open); neither is the context menu;
-/// * prompt jumps need command marks; Copy needs a selection that is not only blank;
-/// * next/previous/move tab need a second tab; focus moves need a second pane;
-/// * maximising needs a second pane (or a maximised one, to bring the others back);
-/// * moving a pane needs a second pane that is not hidden by a maximised one;
-/// * focusing the bars needs a bar.
-pub fn action_offered(action: Action, snapshot: &Snapshot<'_>) -> bool {
-    match action {
-        Action::DeleteWordLeft
-        | Action::DeleteWordRight
-        | Action::WordLeft
-        | Action::WordRight
-        | Action::CommandPalette => false,
-        // The snippets are listed themselves; "Snippets…" is the shortcut and menu way to this list.
-        Action::OpenSnippets => false,
-        // The palette is a menu itself: the context menu is for the keyboard at the cursor.
-        Action::ContextMenu => false,
-        Action::PrevPrompt | Action::NextPrompt => snapshot.can_jump_prompts,
-        Action::PrevFailedPrompt | Action::NextFailedPrompt => snapshot.can_jump_failed,
-        Action::Copy => snapshot.has_selection,
-        Action::NextTab | Action::PrevTab | Action::MoveTabLeft | Action::MoveTabRight => {
-            snapshot.tabs.len() > 1
+impl Snapshot<'_> {
+    /// The facts the `when` and `palette` expressions of the commands read (the keys are listed
+    /// in `commands_facts::KEYS`). The palette hides what cannot do anything now rather than
+    /// showing it greyed out: a dead line in a list that is searched by typing only gets in the way.
+    pub fn context(&self) -> Context {
+        let mut facts = Facts::new();
+        facts
+            .set("selection", self.has_selection)
+            .set("pane.is_ssh", self.ssh_host.is_some())
+            .set("pane.alt_screen", !self.comfort.scrollback)
+            .set("pane.prompt_marks", self.can_jump_prompts)
+            .set("pane.failed_blocks", self.can_jump_failed)
+            .set("pane.recordable", self.recording.is_some())
+            // Offered always: at another place than a password prompt it says so itself.
+            .set("pane.password_prompt", true)
+            .set("pane.bookmarks", !self.comfort.bookmarks.is_empty())
+            .set("pane.zoomed", self.pane_zoomed)
+            .set("pane.viewer", self.comfort.viewer.is_some())
+            .set("pane.shared_connection", self.shared_connection.is_some())
+            .set("pane.host_docs", self.host_docs)
+            .set("pane.watchable", self.watch == Some(false))
+            .set("pane.watching", self.watch == Some(true))
+            .set("pane.editor_history", self.editor_history.is_some())
+            .set("pane.block", self.block.is_some())
+            .set("pane.block_rerun", self.block == Some(true))
+            .set("pane.block_table", self.block_table)
+            .set("tabs.several", self.tabs.len() > 1)
+            .set("panes.several", self.several_panes)
+            .set("panes.maximised", self.maximised)
+            .set("windows.several", self.several_windows)
+            .set("bars", self.bars)
+            .set("closed.any", !self.comfort.closed.is_empty())
+            .set("automatic", self.automatic)
+            .set(
+                "tmux.can_connect",
+                self.tmux.as_ref().is_some_and(|t| t.connect.is_some()),
+            )
+            .set(
+                "tmux.can_reconnect",
+                self.tmux.as_ref().is_some_and(|t| t.reconnect),
+            )
+            .set(
+                "tmux.attached",
+                self.tmux.as_ref().is_some_and(|t| t.attached_tab),
+            )
+            .set("broadcast.on", self.broadcast.on)
+            .set(
+                "pane.broadcast_member",
+                self.broadcast.focused_excluded.is_some(),
+            )
+            .set("broadcast.grouped", self.broadcast.grouped)
+            .set("broadcast.result", self.broadcast.result)
+            .set("tunnels.any", !self.tunnels.is_empty())
+            .set("workspace.active", self.workspaces.active.is_some())
+            .set("tab.hosts_copy", self.tab.hosts.copy)
+            .set("tab.hosts_any", self.tab.hosts.group)
+            .set(
+                "tab.hosts_stopped",
+                self.tab.hosts.group && self.tab.hosts.stopped,
+            )
+            .set(
+                "tab.hosts_running",
+                self.tab.hosts.group && self.tab.hosts.running,
+            )
+            .set("tab.has_right", self.tab.right)
+            .set("setting.copy_markdown", self.copy_markdown)
+            .set("setting.copy_whole_block", self.copy_whole_block);
+        if let Some(host) = &self.ssh_host {
+            facts.text("pane.host", host);
         }
-        Action::FocusLeft | Action::FocusRight | Action::FocusUp | Action::FocusDown => {
-            snapshot.several_panes
-        }
-        Action::MaximizePane => snapshot.several_panes || snapshot.maximised,
-        Action::MovePaneLeft
-        | Action::MovePaneRight
-        | Action::MovePaneUp
-        | Action::MovePaneDown => snapshot.several_panes && !snapshot.maximised,
-        Action::FocusBars => snapshot.bars,
-        Action::ReopenClosed => !snapshot.comfort.closed.is_empty(),
-        Action::PrevBookmark | Action::NextBookmark => !snapshot.comfort.bookmarks.is_empty(),
-        Action::ToggleBookmark => snapshot.comfort.scrollback,
-        Action::PauseAutomatic => snapshot.automatic,
-        // The recording entry is the palette's way (it shows the shortcut).
-        Action::ToggleEvidenceLog => false,
-        _ => true,
+        facts.context(&self.modules)
     }
 }
 
 /// All entries, in the order of their kinds.
 pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     let mut entries = Vec::new();
-    actions(snapshot, &mut entries);
-    copy_markdown(snapshot, &mut entries);
-    selection_compare(snapshot, &mut entries);
-    decode_selection(snapshot, &mut entries);
-    entries.push(bilingual_entry(
-        "iocs:find".to_owned(),
-        Kind::Action,
-        "Find IOCs",
-        None,
-        None,
-        Command::FindIocs,
-    ));
-    block_entries(snapshot, &mut entries);
-    reset_pane_zoom(snapshot, &mut entries);
-    tab_choices(snapshot, &mut entries);
-    scrollback(snapshot, &mut entries);
-    for (id, english, command) in [
-        ("terminal:reset", "Reset terminal", Command::ResetTerminal),
-        ("ai:log", "AI request log", Command::AiLog),
-        (
-            "ai:docs",
-            "Create documentation from blocks…",
-            Command::AiDocs,
-        ),
-        ("ai:agent", "AI agent", Command::AiAgent),
-        (
-            "secrets:show",
-            "Secret details…",
-            Command::Secrets(crate::secrets_app::Cmd::List),
-        ),
-        (
-            "search:open",
-            "Semantic search…",
-            Command::Search(crate::semsearch::Cmd::Open),
-        ),
-        (
-            "search:delete",
-            "Delete search index…",
-            Command::Search(crate::semsearch::Cmd::DeleteIndex),
-        ),
-    ] {
-        entries.push(bilingual_entry(
-            id.to_owned(),
-            Kind::Action,
-            english,
-            None,
-            None,
-            command,
-        ));
-    }
-    remote(&mut entries);
-    broadcast(snapshot, &mut entries);
-    recording(snapshot, &mut entries);
-    shared_connection(snapshot, &mut entries);
-    if snapshot.host_docs {
-        entries.push(bilingual_entry(
-            "host:docs".to_owned(),
-            Kind::Action,
-            "Open documentation",
-            None,
-            Some(tr("Opens the documentation links of the host").to_owned()),
-            Command::HostDocs,
-        ));
-    }
-    watch(snapshot, &mut entries);
-    evidence_logs(&mut entries);
-    case_entries(&mut entries);
-    soc_entries(&mut entries);
+    commands(snapshot, &mut entries);
+    tab_colors(snapshot, &mut entries);
+    broadcast_extras(snapshot, &mut entries);
     profiles(snapshot, &mut entries);
     snippets(snapshot, &mut entries);
     plugin_commands(snapshot, &mut entries);
@@ -738,212 +704,192 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     tunnels(snapshot, &mut entries);
     remote_shells(snapshot, &mut entries);
     vpn(snapshot, &mut entries);
-    tmux(snapshot, &mut entries);
     tabs(snapshot, &mut entries);
     crate::agents::palette_entries(&snapshot.agents, &mut entries);
     reopen(snapshot, &mut entries);
     bookmarks(snapshot, &mut entries);
-    editor_history(snapshot, &mut entries);
     settings_pages(&mut entries);
     schemes(snapshot, &mut entries);
     host_lists(snapshot, &mut entries);
     info(&mut entries);
+    // The producers run by feature; the list goes by kind (stable: the order within a kind stays).
+    entries.sort_by_key(|entry| entry.kind);
     entries
 }
 
-fn actions(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+/// The kind (the tag and the place in the list) of the entry of a command.
+fn kind_of(id: &str) -> Kind {
+    if id == "case.evidence.toggle" {
+        return Kind::Recording;
+    }
+    if Action::from_id(id).is_some() {
+        return Kind::Action;
+    }
+    match id.split('.').next().unwrap_or_default() {
+        "broadcast" => Kind::Broadcast,
+        "case" => Kind::Recording,
+        "soc" if id == "soc.timeline" || id == "soc.triage" => Kind::Recording,
+        "tmux" => Kind::Tmux,
+        "layout" => Kind::Layout,
+        "workspace" => Kind::Workspace,
+        "tunnels" => Kind::Tunnel,
+        "info" | "hosts" if id == "info.whats-new" || id == "hosts.failures" => Kind::Info,
+        "bookmark" if id == "bookmark.show" || id == "bookmark.clear" => Kind::Bookmark,
+        _ => Kind::Action,
+    }
+}
+
+/// The title of a command's entry when it depends on the state (the registry's own title is the
+/// neutral one): the English text and the value of its one placeholder.
+fn title_now(
+    id: &str,
+    snapshot: &Snapshot<'_>,
+) -> Option<(&'static str, Option<(&'static str, String)>)> {
+    Some(match id {
+        "tab.pin.toggle" => (
+            if snapshot.tab.pinned {
+                "Unpin tab"
+            } else {
+                "Pin tab"
+            },
+            None,
+        ),
+        "tab.protect.toggle" => (
+            if snapshot.tab.protected {
+                "Unprotect tab"
+            } else {
+                "Protect tab"
+            },
+            None,
+        ),
+        "broadcast.pane.toggle" => (
+            if snapshot.broadcast.focused_excluded == Some(true) {
+                "Include this pane in broadcast"
+            } else {
+                "Exclude this pane from broadcast"
+            },
+            None,
+        ),
+        "case.evidence.toggle" => (
+            if snapshot.recording == Some(true) {
+                "Stop evidence log"
+            } else {
+                "Start evidence log"
+            },
+            None,
+        ),
+        "watch.open" if snapshot.watch == Some(true) => ("Show watch", None),
+        "workspace.leave" => (
+            "Leave workspace “{name}”",
+            Some(("name", plain(snapshot.workspaces.active.as_deref()?))),
+        ),
+        _ => return None,
+    })
+}
+
+/// The second line of a command's entry, if it has one.
+fn hint_of(id: &str, snapshot: &Snapshot<'_>) -> Option<String> {
+    match id {
+        "tmux.connect" => snapshot
+            .tmux
+            .as_ref()
+            .and_then(|tmux| tmux.connect.as_deref())
+            .map(plain)
+            .filter(|hint| !hint.is_empty()),
+        "scrollback.view" => snapshot.comfort.viewer.as_deref().map(plain),
+        "ssh.shared.disconnect" => snapshot.shared_connection.as_deref().map(|host| {
+            fill(
+                tr("Ends the ssh connection the panes to {host} share"),
+                &[("host", &plain(host))],
+            )
+        }),
+        "hosts.docs.open" => Some(tr("Opens the documentation links of the host").to_owned()),
+        "watch.open" if snapshot.watch == Some(false) => {
+            Some(tr("Runs a command again and again and highlights what changed").to_owned())
+        }
+        "editor.history.clear" => snapshot.editor_history.as_deref().map(plain),
+        _ => None,
+    }
+}
+
+/// The entries of the commands of the registry that are offered here: the command is known, its
+/// module is on, its `when` and its `palette` expression hold for the snapshot. Each shows the
+/// chord the keymap has now. The commands of plugins have their own producer.
+fn commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     let other = i18n::other_language();
-    for action in Action::ALL
-        .into_iter()
-        .filter(|action| action_offered(*action, snapshot))
-    {
+    let ctx = snapshot.context();
+    let registry = snapshot.keymap.registry();
+    for id in snapshot.keymap.ids() {
+        let Some(row) = crate::commands_table::row_of(id.as_str()) else {
+            module_command(snapshot, id, &ctx, out);
+            continue;
+        };
+        let offered = row
+            .palette
+            .and_then(|expr| When::parse(expr).ok())
+            .is_some_and(|when| when.eval(&ctx));
+        if !offered || registry.resolve(id, &ctx).is_err() {
+            continue;
+        }
+        let (english, value) = match title_now(row.id, snapshot) {
+            Some((english, value)) => (english, value),
+            None => (row.english, None),
+        };
+        let title = |language| match &value {
+            Some((key, value)) => fill(tr_in(language, english), &[(key, value)]),
+            None => tr_in(language, english).to_owned(),
+        };
+        let command = match Action::from_id(row.id) {
+            Some(action) => Command::Action(action),
+            None => Command::Run(row.id.to_owned()),
+        };
         out.push(PaletteEntry {
             dimmed: false,
-            id: format!("action:{}", action.id()),
-            kind: Kind::Action,
-            title: action.label().to_owned(),
-            alt_title: Some(tr_in(other, action.english_label()).to_owned()),
-            hint: None,
-            shortcut: Some(snapshot.keymap.shortcut_label(action)).filter(|key| !key.is_empty()),
-            command: Command::Action(action),
+            id: format!("cmd:{}", row.id),
+            kind: kind_of(row.id),
+            title: title(i18n::language()),
+            alt_title: Some(title(other)),
+            hint: hint_of(row.id, snapshot),
+            shortcut: Some(snapshot.keymap.label_of(row.id)).filter(|key| !key.is_empty()),
+            command,
         });
     }
 }
 
-/// "Copy selection as Markdown" while the extra is on and something is selected.
-fn copy_markdown(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
-    if !(snapshot.copy_markdown && snapshot.has_selection) {
+/// The entry of a command a module brought itself (not in the command table): offered wherever
+/// the registry lets it run; its title is the module's own text in both languages.
+fn module_command(
+    snapshot: &Snapshot<'_>,
+    id: &patina_ids::CommandId,
+    ctx: &Context,
+    out: &mut Vec<PaletteEntry>,
+) {
+    let keymap = snapshot.keymap;
+    if keymap.registry().resolve(id, ctx).is_err() {
         return;
     }
-    out.push(bilingual_entry(
-        "copy:markdown".to_owned(),
-        Kind::Action,
-        "Copy selection as Markdown",
-        None,
-        None,
-        Command::CopyAsMarkdown,
-    ));
-}
-
-/// "Decode selection" (SOC tools), while something is selected.
-fn decode_selection(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
-    if snapshot.has_selection {
-        out.push(bilingual_entry(
-            "selection:decode".to_owned(),
-            Kind::Action,
-            "Decode selection",
-            None,
-            None,
-            Command::DecodeSelection,
-        ));
-    }
-}
-
-/// "Compare outputs" with the selection, while something is selected.
-fn selection_compare(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
-    if !snapshot.has_selection {
-        return;
-    }
-    for (id, english, mark) in [
-        ("mark", "Mark selection for comparison", true),
-        ("compare", "Compare selection with marked output", false),
-    ] {
-        out.push(bilingual_entry(
-            format!("selection-compare:{id}"),
-            Kind::Action,
-            english,
-            None,
-            None,
-            Command::SelectionCompare(mark),
-        ));
-    }
-}
-
-/// The entries for the focused pane's selected (else newest finished) command block.
-fn block_entries(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
-    use crate::menu::BlockOp;
-    let Some(rerun) = snapshot.block else {
+    let (Some(title), Some(alt_title)) = (
+        keymap.module_title(id.as_str(), i18n::language()),
+        keymap.module_title(id.as_str(), i18n::other_language()),
+    ) else {
         return;
     };
-    for (id, english, op, shown) in [
-        (
-            "copy_output",
-            "Command block: copy output",
-            BlockOp::CopyOutput,
-            true,
-        ),
-        (
-            "copy_command",
-            "Command block: copy command",
-            BlockOp::CopyCommand,
-            true,
-        ),
-        (
-            "copy_block",
-            "Command block: copy command and output",
-            BlockOp::CopyBlock,
-            snapshot.copy_whole_block,
-        ),
-        (
-            "copy_markdown",
-            "Command block: copy as Markdown",
-            BlockOp::CopyMarkdown,
-            true,
-        ),
-        (
-            "copy_evidence",
-            "Command block: copy as evidence",
-            BlockOp::CopyEvidence,
-            true,
-        ),
-        (
-            "add_to_case",
-            "Command block: add to case",
-            BlockOp::AddToCase,
-            true,
-        ),
-        (
-            "save_output",
-            "Command block: save output to a file",
-            BlockOp::SaveOutput,
-            true,
-        ),
-        (
-            "select_output",
-            "Command block: select output",
-            BlockOp::SelectOutput,
-            true,
-        ),
-        (
-            "open_table",
-            "Command block: open as table",
-            BlockOp::OpenTable,
-            snapshot.block_table,
-        ),
-        (
-            "find_iocs",
-            "Command block: find IOCs in output",
-            BlockOp::FindIocs,
-            true,
-        ),
-        (
-            "mark_compare",
-            "Command block: mark for comparison",
-            BlockOp::MarkCompare,
-            true,
-        ),
-        (
-            "compare_marked",
-            "Command block: compare with marked output",
-            BlockOp::CompareMarked,
-            true,
-        ),
-        (
-            "run_again",
-            "Command block: run again",
-            BlockOp::RunAgain,
-            rerun,
-        ),
-        (
-            "create_rule",
-            "Command block: create rule",
-            BlockOp::CreateRule,
-            true,
-        ),
-        ("ask_ai", "Command block: ask AI", BlockOp::AskAi, true),
-    ] {
-        if shown {
-            out.push(bilingual_entry(
-                format!("block:{id}"),
-                Kind::Action,
-                english,
-                None,
-                None,
-                Command::Block(op),
-            ));
-        }
-    }
-}
-
-/// "Reset pane zoom" while the focused pane has a text size of its own.
-fn reset_pane_zoom(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
-    if !snapshot.pane_zoomed {
-        return;
-    }
-    out.push(bilingual_entry(
-        "pane:reset-zoom".to_owned(),
-        Kind::Action,
-        "Reset pane zoom",
-        None,
-        None,
-        Command::ResetPaneZoom,
-    ));
+    out.push(PaletteEntry {
+        dimmed: false,
+        id: format!("cmd:{id}"),
+        kind: kind_of(id.as_str()),
+        title,
+        alt_title: Some(alt_title),
+        hint: None,
+        shortcut: Some(keymap.label_of(id.as_str())).filter(|key| !key.is_empty()),
+        command: Command::Run(id.as_str().to_owned()),
+    });
 }
 
 /// What the menu of the visible tab offers besides renaming and closing (those are actions
 /// with shortcuts): pin or unpin, protect or not, duplicate, a colour, close the others or
 /// those to the right.
-fn tab_choices(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+fn tab_colors(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     let other = i18n::other_language();
     let state = snapshot.tab;
     let mut push = |id: String, english: &'static str, name: Option<&'static str>, choice| {
@@ -965,52 +911,6 @@ fn tab_choices(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             command: Command::TabChoice(choice),
         });
     };
-    let pin = if state.pinned { "Unpin tab" } else { "Pin tab" };
-    push("tab-option:pin".into(), pin, None, Choice::TogglePin);
-    let protect = if state.protected {
-        "Unprotect tab"
-    } else {
-        "Protect tab"
-    };
-    push(
-        "tab-option:protect".into(),
-        protect,
-        None,
-        Choice::ToggleProtect,
-    );
-    push(
-        "tab-option:duplicate".into(),
-        "Duplicate tab",
-        None,
-        Choice::Duplicate,
-    );
-    if state.hosts.copy {
-        push(
-            "tab-option:copy-hosts".into(),
-            "Copy host names",
-            None,
-            Choice::CopyHosts,
-        );
-    }
-    // The tab menu's enabled group actions; the failed connections have an entry elsewhere.
-    for (choice, _) in crate::tabmenu::group_rows(&state.hosts)
-        .into_iter()
-        .filter(|(_, enabled)| *enabled)
-    {
-        let (id, label) = match choice {
-            Choice::Group(GroupAction::ReconnectAll) => {
-                ("tab-option:reconnect-all", "Reconnect all")
-            }
-            Choice::Group(GroupAction::ReconnectEnded) => {
-                ("tab-option:reconnect-ended", "Reconnect ended connections")
-            }
-            Choice::Group(GroupAction::DisconnectAll) => {
-                ("tab-option:disconnect-all", "Disconnect all")
-            }
-            _ => continue,
-        };
-        push(id.into(), label, None, choice);
-    }
     for color in TabColor::ALL
         .into_iter()
         .filter(|color| state.color != Some(*color))
@@ -1030,173 +930,11 @@ fn tab_choices(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             Choice::Color(None),
         );
     }
-    if snapshot.tabs.len() > 1 {
-        push(
-            "tab-option:new-window".into(),
-            "Move tab to new window",
-            None,
-            Choice::MoveToNewWindow,
-        );
-        push(
-            "tab-option:close-others".into(),
-            "Close other tabs",
-            None,
-            Choice::CloseOthers,
-        );
-    }
-    if state.right {
-        push(
-            "tab-option:close-right".into(),
-            "Close tabs to the right",
-            None,
-            Choice::CloseRight,
-        );
-    }
-}
-
-/// "Start evidence log" or "Stop evidence log", depending on the focused pane, with the
-/// shortcut of `Action::ToggleEvidenceLog`.
-fn recording(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
-    let Some(active) = snapshot.recording else {
-        return;
-    };
-    let english = if active {
-        "Stop evidence log"
-    } else {
-        "Start evidence log"
-    };
-    let mut entry = bilingual_entry(
-        "recording:toggle".to_owned(),
-        Kind::Recording,
-        english,
-        None,
-        None,
-        Command::ToggleRecording,
-    );
-    entry.shortcut = Some(snapshot.keymap.shortcut_label(Action::ToggleEvidenceLog))
-        .filter(|key| !key.is_empty());
-    out.push(entry);
-}
-
-/// "Evidence logs…": the list of the logs, always (the files are the user's own, also when the
-/// system policy allows no new ones).
-fn evidence_logs(out: &mut Vec<PaletteEntry>) {
-    out.push(bilingual_entry(
-        "recording:logs".to_owned(),
-        Kind::Recording,
-        "Evidence logs…",
-        None,
-        None,
-        Command::EvidenceLogs,
-    ));
-}
-
-/// The case file entries, always: without an open case they open the list of case files
-/// (and say so), so the palette needs to know nothing about the case.
-fn case_entries(out: &mut Vec<PaletteEntry>) {
-    use crate::case_card::Cmd;
-    for (id, english, cmd) in [
-        ("case:new", "New case…", Cmd::New),
-        ("case:open", "Open case…", Cmd::Open),
-        ("case:pane", "Add pane to case", Cmd::AddPane),
-        ("case:note", "Add note to case", Cmd::AddNote),
-        ("case:bookmarks", "Add bookmarks to case", Cmd::AddBookmarks),
-        ("case:check", "Check case file", Cmd::Check),
-        ("case:export", "Export case…", Cmd::Export),
-    ] {
-        out.push(bilingual_entry(
-            id.to_owned(),
-            Kind::Recording,
-            english,
-            None,
-            None,
-            Command::Case(cmd),
-        ));
-    }
-}
-
-/// The SOC tools: the timeline of all panes and the triage sets, always.
-fn soc_entries(out: &mut Vec<PaletteEntry>) {
-    for (id, english, command) in [
-        ("soc:timeline", "Timeline of all panes…", Command::Timeline),
-        ("soc:triage", "Run a triage set…", Command::Triage),
-    ] {
-        out.push(bilingual_entry(
-            id.to_owned(),
-            Kind::Recording,
-            english,
-            None,
-            None,
-            command,
-        ));
-    }
 }
 
 /// The broadcast menu's choices: start a broadcast for the tab (or its group) while it has none,
 /// stop it while it has one.
-fn broadcast(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
-    use crate::broadcast_menu::Choice;
-    let state = snapshot.broadcast;
-    let mut offered: Vec<(&str, &'static str, Choice)> = Vec::new();
-    if state.on {
-        offered.push(("broadcast:stop", "Stop broadcast", Choice::Stop));
-    } else {
-        offered.push((
-            "broadcast:tab",
-            "Broadcast to all panes in this tab",
-            Choice::AllInTab,
-        ));
-        if state.grouped {
-            offered.push((
-                "broadcast:group",
-                "Broadcast to all panes of the group",
-                Choice::AllInGroup,
-            ));
-        }
-    }
-    // With a broadcast on, the card opens pre-checked with its members.
-    offered.push(("broadcast:pick", "Broadcast: choose panes…", Choice::Pick));
-    offered.push(("broadcast:click", "Broadcast: click panes…", Choice::Click));
-    if state.on && state.result {
-        offered.push((
-            "broadcast:result",
-            "Broadcast: show last result",
-            Choice::ShowResult,
-        ));
-    }
-    if state.on {
-        offered.push((
-            "broadcast:copy-hosts",
-            "Broadcast: copy host names",
-            Choice::CopyHosts,
-        ));
-    }
-    for (id, english, choice) in offered {
-        out.push(bilingual_entry(
-            id.to_owned(),
-            Kind::Broadcast,
-            english,
-            None,
-            None,
-            Command::Broadcast(choice),
-        ));
-    }
-    // The focused pane's entry of its context menu.
-    if let Some(excluded) = state.focused_excluded {
-        let english = if excluded {
-            "Include this pane in broadcast"
-        } else {
-            "Exclude this pane from broadcast"
-        };
-        out.push(bilingual_entry(
-            "broadcast:pane".to_owned(),
-            Kind::Broadcast,
-            english,
-            None,
-            None,
-            Command::ToggleBroadcastPane,
-        ));
-    }
+fn broadcast_extras(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     for selection in &snapshot.saved_selections {
         out.push(bilingual_entry(
             format!("broadcast:sel:{}", selection.name),
@@ -1421,35 +1159,6 @@ fn layouts(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             Command::OpenLayout(layout.name.clone()),
         ));
     }
-    for (id, english, command) in [
-        (
-            "layout:save-tab",
-            "Save tab as layout…",
-            Command::SaveTabAsLayout,
-        ),
-        (
-            "layout:save-window",
-            "Save window as layout…",
-            Command::SaveWindowAsLayout,
-        ),
-        (
-            "layout:save-windows",
-            "Save all windows as layout…",
-            Command::SaveAllWindowsAsLayout,
-        ),
-    ] {
-        if command == Command::SaveAllWindowsAsLayout && !snapshot.several_windows {
-            continue;
-        }
-        out.push(bilingual_entry(
-            id.to_owned(),
-            Kind::Layout,
-            english,
-            None,
-            None,
-            command,
-        ));
-    }
 }
 
 /// "Switch to workspace: <name>" per workspace (the active one marked), "Leave workspace “<name>”"
@@ -1475,24 +1184,6 @@ fn workspaces(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             Command::SwitchWorkspace(name.clone()),
         ));
     }
-    if let Some(active) = active {
-        out.push(bilingual_entry(
-            "workspace:leave".to_owned(),
-            Kind::Workspace,
-            "Leave workspace “{name}”",
-            Some(("name", &plain(active))),
-            None,
-            Command::LeaveWorkspace,
-        ));
-    }
-    out.push(bilingual_entry(
-        "workspace:save".to_owned(),
-        Kind::Workspace,
-        "Save current as workspace…",
-        None,
-        None,
-        Command::SaveAsWorkspace,
-    ));
 }
 
 /// "VPN for this pane: “x”" per profile the pane may start, or "Turn off VPN for this pane".
@@ -1527,20 +1218,6 @@ fn vpn(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     }
 }
 
-/// "Share pane…", "Show remote access" and the emergency stop (see `remote/share/app.rs`).
-fn remote(out: &mut Vec<PaletteEntry>) {
-    for (id, english, msg) in crate::remote::share::command::palette_entries() {
-        out.push(bilingual_entry(
-            id.to_owned(),
-            Kind::Action,
-            english,
-            None,
-            None,
-            Command::Remote(msg),
-        ));
-    }
-}
-
 /// Per paired device: "Kept shells on “x”…" (its list on the "Remote access" page).
 fn remote_shells(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     for (fingerprint, name) in &snapshot.remote_devices {
@@ -1564,14 +1241,6 @@ fn tunnels(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     if snapshot.tunnels.is_empty() {
         return;
     }
-    out.push(bilingual_entry(
-        "tunnels".to_owned(),
-        Kind::Tunnel,
-        "SSH tunnels…",
-        None,
-        None,
-        Command::Tunnels,
-    ));
     for tunnel in snapshot.tunnels.iter().take(crate::tunnels::MAX_TUNNELS) {
         let name = plain(&tunnel.name);
         if name.is_empty() {
@@ -1602,52 +1271,6 @@ fn tunnels(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             Some(("name", &name)),
             Some(plain(&tunnel.summary)).filter(|hint| !hint.is_empty()),
             command,
-        ));
-    }
-}
-
-/// "Connect with tmux" (with the host as the hint), "Reconnect tmux", and in the tab of an
-/// attached tmux connection "New tmux window" and "Detach from tmux".
-fn tmux(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
-    let Some(info) = &snapshot.tmux else {
-        return;
-    };
-    if let Some(host) = &info.connect {
-        out.push(bilingual_entry(
-            "tmux:connect".to_owned(),
-            Kind::Tmux,
-            "Connect with tmux",
-            None,
-            Some(plain(host)).filter(|hint| !hint.is_empty()),
-            Command::TmuxConnect,
-        ));
-    }
-    if info.reconnect {
-        out.push(bilingual_entry(
-            "tmux:reconnect".to_owned(),
-            Kind::Tmux,
-            "Reconnect tmux",
-            None,
-            None,
-            Command::TmuxReconnect,
-        ));
-    }
-    if info.attached_tab {
-        out.push(bilingual_entry(
-            "tmux:new_window".to_owned(),
-            Kind::Tmux,
-            "New tmux window",
-            None,
-            None,
-            Command::TmuxNewWindow,
-        ));
-        out.push(bilingual_entry(
-            "tmux:detach".to_owned(),
-            Kind::Tmux,
-            "Detach from tmux",
-            None,
-            None,
-            Command::TmuxDetach,
         ));
     }
 }
@@ -1745,22 +1368,6 @@ fn schemes(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
 
 /// "What's new", the failed connections and the tool check: always offered.
 fn info(out: &mut Vec<PaletteEntry>) {
-    out.push(bilingual_entry(
-        "info:whats_new".to_owned(),
-        Kind::Info,
-        "What's new",
-        None,
-        None,
-        Command::WhatsNew,
-    ));
-    out.push(bilingual_entry(
-        "info:failed_connections".to_owned(),
-        Kind::Info,
-        "Failed connections",
-        None,
-        None,
-        Command::Failures,
-    ));
     // The tool check is a section of the System page; choosing the page checks again.
     out.push(bilingual_entry(
         "info:tool_check".to_owned(),
@@ -1798,32 +1405,6 @@ pub(crate) fn bilingual_entry(
     }
 }
 
-/// "Save scrollback to a file" and "Open scrollback in a new pane" while the focused pane has
-/// no full-screen program.
-fn scrollback(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
-    if !snapshot.comfort.scrollback {
-        return;
-    }
-    out.push(bilingual_entry(
-        "scrollback:save".to_owned(),
-        Kind::Action,
-        "Save scrollback to a file",
-        None,
-        None,
-        Command::SaveScrollback,
-    ));
-    if let Some(viewer) = &snapshot.comfort.viewer {
-        out.push(bilingual_entry(
-            "scrollback:view".to_owned(),
-            Kind::Action,
-            "Open scrollback in a new pane",
-            None,
-            Some(plain(viewer)),
-            Command::ViewScrollback,
-        ));
-    }
-}
-
 /// "Reopen: <name>" for each of the last closed tabs and panes, newest first.
 fn reopen(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     for closed in &snapshot.comfort.closed {
@@ -1855,90 +1436,6 @@ fn bookmarks(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             Command::JumpBookmark(mark.id),
         ));
     }
-    out.push(bilingual_entry(
-        "bookmarks:show".to_owned(),
-        Kind::Bookmark,
-        "Show bookmarks",
-        None,
-        None,
-        Command::ShowBookmarks,
-    ));
-    out.push(bilingual_entry(
-        "bookmarks:clear".to_owned(),
-        Kind::Bookmark,
-        "Remove all bookmarks",
-        None,
-        None,
-        Command::ClearBookmarks,
-    ));
-}
-
-/// "Delete the input history of this host" while the focused pane's host has one.
-fn editor_history(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
-    let Some(host) = &snapshot.editor_history else {
-        return;
-    };
-    out.push(bilingual_entry(
-        "editor:clear-history".to_owned(),
-        Kind::Action,
-        "Delete the input history of this host",
-        None,
-        Some(plain(host)),
-        Command::ClearEditorHistory,
-    ));
-}
-
-/// "Disconnect shared connection" while the focused pane was started with one.
-fn shared_connection(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
-    let Some(host) = &snapshot.shared_connection else {
-        return;
-    };
-    out.push(bilingual_entry(
-        "pane:disconnect-shared".to_owned(),
-        Kind::Action,
-        "Disconnect shared connection",
-        None,
-        Some(fill(
-            tr("Ends the ssh connection the panes to {host} share"),
-            &[("host", &plain(host))],
-        )),
-        Command::DisconnectShared,
-    ));
-}
-
-/// "Watch command…", or "Show watch" and "Stop watch" while the focused pane has a running
-/// watch.
-fn watch(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
-    let Some(active) = snapshot.watch else {
-        return;
-    };
-    if !active {
-        out.push(bilingual_entry(
-            "watch:start".to_owned(),
-            Kind::Action,
-            "Watch command…",
-            None,
-            Some(tr("Runs a command again and again and highlights what changed").to_owned()),
-            Command::Watch,
-        ));
-        return;
-    }
-    out.push(bilingual_entry(
-        "watch:show".to_owned(),
-        Kind::Action,
-        "Show watch",
-        None,
-        None,
-        Command::Watch,
-    ));
-    out.push(bilingual_entry(
-        "watch:stop".to_owned(),
-        Kind::Action,
-        "Stop watch",
-        None,
-        None,
-        Command::StopWatch,
-    ));
 }
 
 impl PaletteEntry {
@@ -1965,6 +1462,10 @@ impl PaletteEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn run(id: &str) -> Command {
+        Command::Run(id.to_owned())
+    }
 
     fn snapshot(keymap: &Keymap) -> Snapshot<'_> {
         Snapshot {
@@ -2068,6 +1569,8 @@ mod tests {
             editor_history: None,
             shared_connection: None,
             host_docs: false,
+            ssh_host: None,
+            modules: Default::default(),
             watch: None,
             remote_devices: Vec::new(),
         }
@@ -2080,29 +1583,26 @@ mod tests {
         let has = |entries: &[PaletteEntry], id: &str| entries.iter().any(|entry| entry.id == id);
         let entries = build(&state);
         for id in [
-            "tab-option:pin",
-            "tab-option:protect",
-            "tab-option:duplicate",
+            "cmd:tab.pin.toggle",
+            "cmd:tab.protect.toggle",
+            "cmd:tab.duplicate",
             "tab-option:color:copper",
-            "tab-option:close-others",
-            "action:rename_tab",
-            "action:close_tab",
+            "cmd:tab.close.others",
+            "cmd:tab.rename",
+            "cmd:tab.close",
         ] {
             assert!(has(&entries, id), "{id}");
         }
-        assert!(!has(&entries, "tab-option:close-right"));
+        assert!(!has(&entries, "cmd:tab.close.right"));
         assert!(!has(&entries, "tab-option:color:none"));
-        assert!(
-            !has(&entries, "tab-option:copy-hosts"),
-            "no pane with a host"
-        );
+        assert!(!has(&entries, "cmd:tab.copy-hosts"), "no pane with a host");
         let pin = entries
             .iter()
-            .find(|entry| entry.id == "tab-option:pin")
+            .find(|entry| entry.id == "cmd:tab.pin.toggle")
             .unwrap();
         assert_eq!(pin.title, "Pin tab");
-        assert_eq!(pin.command, Command::TabChoice(Choice::TogglePin));
-        assert!(!has(&entries, "tab-option:reconnect-all"), "no host panes");
+        assert_eq!(pin.command, run("tab.pin.toggle"));
+        assert!(!has(&entries, "cmd:tab.reconnect.all"), "no host panes");
         state.tab = TabState {
             pinned: true,
             protected: true,
@@ -2123,18 +1623,18 @@ mod tests {
                 .title
                 .clone()
         };
-        assert_eq!(title("tab-option:pin"), "Unpin tab");
-        assert_eq!(title("tab-option:protect"), "Unprotect tab");
+        assert_eq!(title("cmd:tab.pin.toggle"), "Unpin tab");
+        assert_eq!(title("cmd:tab.protect.toggle"), "Unprotect tab");
         assert_eq!(title("tab-option:color:none"), "Tab colour: none");
         assert_eq!(title("tab-option:color:blue"), "Tab colour: Blue");
         assert!(
             !has(&entries, "tab-option:color:copper"),
             "the colour in use"
         );
-        assert!(!has(&entries, "tab-option:close-others"), "a single tab");
-        assert!(has(&entries, "tab-option:close-right"));
-        assert_eq!(title("tab-option:copy-hosts"), "Copy host names");
-        assert!(!has(&entries, "tab-option:reconnect-all"));
+        assert!(!has(&entries, "cmd:tab.close.others"), "a single tab");
+        assert!(has(&entries, "cmd:tab.close.right"));
+        assert_eq!(title("cmd:tab.copy-hosts"), "Copy host names");
+        assert!(!has(&entries, "cmd:tab.reconnect.all"));
         // A tab with host panes offers the group actions that do something now.
         state.tab.hosts.group = true;
         state.tab.hosts.running = true;
@@ -2146,21 +1646,19 @@ mod tests {
                 .map(|entry| entry.command.clone())
         };
         assert_eq!(
-            command("tab-option:reconnect-all"),
-            Some(Command::TabChoice(Choice::Group(GroupAction::ReconnectAll)))
+            command("cmd:tab.reconnect.all"),
+            Some(run("tab.reconnect.all"))
         );
         assert_eq!(
-            command("tab-option:disconnect-all"),
-            Some(Command::TabChoice(Choice::Group(
-                GroupAction::DisconnectAll
-            )))
+            command("cmd:tab.disconnect.all"),
+            Some(run("tab.disconnect.all"))
         );
-        assert_eq!(command("tab-option:reconnect-ended"), None, "nothing ended");
+        assert_eq!(command("cmd:tab.reconnect.ended"), None, "nothing ended");
         state.tab.hosts.running = false;
         state.tab.hosts.stopped = true;
         let entries = build(&state);
-        assert!(has(&entries, "tab-option:reconnect-ended"));
-        assert!(!has(&entries, "tab-option:disconnect-all"), "nothing runs");
+        assert!(has(&entries, "cmd:tab.reconnect.ended"));
+        assert!(!has(&entries, "cmd:tab.disconnect.all"), "nothing runs");
     }
 
     #[test]
@@ -2171,7 +1669,7 @@ mod tests {
         let ids = |state: &Snapshot<'_>| -> Vec<String> {
             build(state)
                 .into_iter()
-                .filter(|entry| entry.id.starts_with("selection-compare:"))
+                .filter(|entry| entry.id.starts_with("cmd:selection.compare."))
                 .map(|entry| entry.id)
                 .collect()
         };
@@ -2179,49 +1677,54 @@ mod tests {
         state.has_selection = true;
         assert_eq!(
             ids(&state),
-            ["selection-compare:mark", "selection-compare:compare"]
+            ["cmd:selection.compare.mark", "cmd:selection.compare.run"]
         );
     }
 
     #[test]
     fn block_entries_follow_the_focused_panes_block() {
-        use crate::menu::BlockOp;
         let keymap = Keymap::default();
         let mut state = snapshot(&keymap);
         let block_ids = |state: &Snapshot<'_>| -> Vec<String> {
             build(state)
                 .into_iter()
-                .filter(|entry| entry.id.starts_with("block:"))
+                .filter(|entry| entry.id.starts_with("cmd:blocks."))
                 .map(|entry| entry.id)
                 .collect()
         };
         state.block = None;
         assert!(block_ids(&state).is_empty(), "no finished block");
+        let has_ioc = |state: &Snapshot<'_>| {
+            build(state)
+                .iter()
+                .any(|entry| entry.id == "cmd:soc.iocs.block")
+        };
+        assert!(!has_ioc(&state));
         state.block = Some(false);
+        assert!(has_ioc(&state));
         assert_eq!(
             block_ids(&state),
             [
-                "block:copy_output",
-                "block:copy_command",
-                "block:copy_markdown",
-                "block:copy_evidence",
-                "block:add_to_case",
-                "block:save_output",
-                "block:select_output",
-                "block:find_iocs",
-                "block:mark_compare",
-                "block:compare_marked",
-                "block:create_rule",
-                "block:ask_ai"
+                "cmd:blocks.copy-output",
+                "cmd:blocks.copy-command",
+                "cmd:blocks.copy-markdown",
+                "cmd:blocks.copy-evidence",
+                "cmd:blocks.add-to-case",
+                "cmd:blocks.save-output",
+                "cmd:blocks.select-output",
+                "cmd:blocks.mark-compare",
+                "cmd:blocks.compare-marked",
+                "cmd:blocks.create-rule",
+                "cmd:blocks.ask-ai"
             ]
         );
         state.block = Some(true);
         let entries = build(&state);
         let run = entries
             .iter()
-            .find(|entry| entry.id == "block:run_again")
+            .find(|entry| entry.id == "cmd:blocks.run-again")
             .expect("offered while the shell waits");
-        assert_eq!(run.command, Command::Block(BlockOp::RunAgain));
+        assert_eq!(run.command, Command::Run("blocks.run-again".to_owned()));
         assert_eq!(run.title, tr("Command block: run again"));
         // Every title has a translation (searched in the other language).
         for english in [
@@ -2259,7 +1762,6 @@ mod tests {
                     | Action::CommandPalette
                     | Action::OpenSnippets
                     | Action::ContextMenu
-                    | Action::ToggleEvidenceLog
             );
             assert_eq!(offered, expected, "{action:?}");
         }
@@ -2268,7 +1770,7 @@ mod tests {
             .iter()
             .filter(|entry| matches!(entry.command, Command::Action(_)))
             .count();
-        assert_eq!(actions, Action::ALL.len() - 8);
+        assert_eq!(actions, Action::ALL.len() - 7);
     }
 
     #[test]
@@ -2414,7 +1916,7 @@ mod tests {
         let find = |entries: &[PaletteEntry]| {
             entries
                 .iter()
-                .find(|entry| entry.command == Command::ClearEditorHistory)
+                .find(|entry| entry.command == run("editor.history.clear"))
                 .cloned()
         };
         assert_eq!(find(&build(&snapshot(&keymap))), None);
@@ -2425,7 +1927,7 @@ mod tests {
         let entry = find(&entries).expect("offered");
         assert_eq!(entry.title, "Delete the input history of this host");
         assert_eq!(entry.hint.as_deref(), Some("web01"));
-        assert_eq!(entry.id, "editor:clear-history");
+        assert_eq!(entry.id, "cmd:editor.history.clear");
     }
 
     #[test]
@@ -2434,12 +1936,13 @@ mod tests {
         let find = |entries: &[PaletteEntry]| {
             entries
                 .iter()
-                .find(|entry| entry.command == Command::DisconnectShared)
+                .find(|entry| entry.command == run("ssh.shared.disconnect"))
                 .cloned()
         };
         assert_eq!(find(&build(&snapshot(&keymap))), None);
         let entries = build(&Snapshot {
             shared_connection: Some("root@web01".to_owned()),
+            ssh_host: Some("web01".to_owned()),
             ..snapshot(&keymap)
         });
         let entry = find(&entries).expect("offered");
@@ -2448,7 +1951,7 @@ mod tests {
             entry.hint.as_deref(),
             Some("Ends the ssh connection the panes to root@web01 share")
         );
-        assert_eq!(entry.id, "pane:disconnect-shared");
+        assert_eq!(entry.id, "cmd:ssh.shared.disconnect");
         assert_eq!(entry.kind, Kind::Action);
     }
 
@@ -2521,7 +2024,6 @@ mod tests {
 
     #[test]
     fn broadcast_is_offered_as_start_or_stop_depending_on_the_tab() {
-        use crate::broadcast_menu::Choice;
         let keymap = Keymap::default();
         let offered = |on: bool, grouped: bool| {
             build(&Snapshot {
@@ -2538,46 +2040,27 @@ mod tests {
             .map(|entry| (entry.id, entry.title, entry.command))
             .collect::<Vec<_>>()
         };
-        let pick = (
-            "broadcast:pick".to_owned(),
-            "Broadcast: choose panes…".to_owned(),
-            Command::Broadcast(Choice::Pick),
-        );
-        let click = (
-            "broadcast:click".to_owned(),
-            "Broadcast: click panes…".to_owned(),
-            Command::Broadcast(Choice::Click),
-        );
+        let item = |id: &str, title: &str| (format!("cmd:{id}"), title.to_owned(), run(id));
+        let pick = item("broadcast.pick", "Broadcast: choose panes…");
+        let click = item("broadcast.click", "Broadcast: click panes…");
         assert_eq!(
             offered(false, false),
             [
-                (
-                    "broadcast:tab".to_owned(),
-                    "Broadcast to all panes in this tab".to_owned(),
-                    Command::Broadcast(Choice::AllInTab)
-                ),
+                item("broadcast.start.tab", "Broadcast to all panes in this tab"),
                 pick.clone(),
                 click.clone()
             ]
         );
         let grouped = offered(false, true);
         assert_eq!(grouped.len(), 4);
-        assert_eq!(grouped[1].2, Command::Broadcast(Choice::AllInGroup));
+        assert_eq!(grouped[1].2, run("broadcast.start.group"));
         assert_eq!(
             offered(true, true),
             [
-                (
-                    "broadcast:stop".to_owned(),
-                    "Stop broadcast".to_owned(),
-                    Command::Broadcast(Choice::Stop)
-                ),
+                item("broadcast.stop", "Stop broadcast"),
                 pick,
                 click,
-                (
-                    "broadcast:copy-hosts".to_owned(),
-                    "Broadcast: copy host names".to_owned(),
-                    Command::Broadcast(Choice::CopyHosts)
-                ),
+                item("broadcast.copy-hosts", "Broadcast: copy host names"),
             ]
         );
         assert_eq!(Kind::Broadcast.tag(), Some("Broadcast"));
@@ -2593,10 +2076,10 @@ mod tests {
         });
         let result = entries
             .iter()
-            .find(|entry| entry.id == "broadcast:result")
+            .find(|entry| entry.id == "cmd:broadcast.result")
             .expect("the result's entry");
         assert_eq!(result.title, "Broadcast: show last result");
-        assert_eq!(result.command, Command::Broadcast(Choice::ShowResult));
+        assert_eq!(result.command, run("broadcast.result"));
         // One entry per saved selection, with its summary.
         let entries = build(&Snapshot {
             saved_selections: vec![SelectionInfo {
@@ -2631,7 +2114,10 @@ mod tests {
         assert!(entry.id.starts_with(HISTORY_ID_PREFIX));
         assert_eq!(entry.title, "Broadcast history: systemctl status nginx");
         assert_eq!(entry.hint.as_deref(), Some("19:49 · 6 hosts"));
-        assert_eq!(entry.command, Command::Broadcast(Choice::Recall(7)));
+        assert_eq!(
+            entry.command,
+            Command::Broadcast(crate::broadcast_menu::Choice::Recall(7))
+        );
     }
 
     #[test]
@@ -2644,7 +2130,7 @@ mod tests {
             });
             entries
                 .into_iter()
-                .filter(|entry| entry.command == Command::ToggleRecording)
+                .filter(|entry| entry.command == Command::Action(Action::ToggleEvidenceLog))
                 .collect::<Vec<_>>()
         };
         let start = find(Some(false));
@@ -2674,9 +2160,12 @@ mod tests {
         );
         assert_eq!(start[0].shortcut.as_deref(), Some(shortcut.as_str()));
         let all = build(&snapshot(&keymap));
-        assert!(!all
-            .iter()
-            .any(|entry| entry.command == Command::Action(Action::ToggleEvidenceLog)));
+        assert_eq!(
+            all.iter()
+                .filter(|entry| entry.command == Command::Action(Action::ToggleEvidenceLog))
+                .count(),
+            1
+        );
     }
 
     fn scoped(name: &str, misses: &[&str], panes: usize) -> SnippetInfo {
@@ -2872,11 +2361,11 @@ mod tests {
         };
         let found = rows(&snapshot(&keymap));
         let ids: Vec<&str> = found.iter().map(|entry| entry.id.as_str()).collect();
-        assert_eq!(ids, ["workspace:switch:Lab", "workspace:save"]);
-        assert_eq!(found[0].title, "Switch to workspace: Lab");
-        assert_eq!(found[0].command, Command::SwitchWorkspace("Lab".into()));
-        assert_eq!(found[1].command, Command::SaveAsWorkspace);
-        assert!(found[0].secondary_texts().contains(&"Workspace"));
+        assert_eq!(ids, ["cmd:workspace.save", "workspace:switch:Lab"]);
+        assert_eq!(found[1].title, "Switch to workspace: Lab");
+        assert_eq!(found[1].command, Command::SwitchWorkspace("Lab".into()));
+        assert_eq!(found[0].command, run("workspace.save"));
+        assert!(found[1].secondary_texts().contains(&"Workspace"));
         // The active one is marked and can be left.
         let active = Snapshot {
             workspaces: WorkspacesInfo {
@@ -2889,14 +2378,14 @@ mod tests {
             ..snapshot(&keymap)
         };
         let found = rows(&active);
-        assert_eq!(found[0].hint.as_deref(), Some("empty · active"));
-        assert_eq!(found[1].title, "Switch to workspace: bx");
+        assert_eq!(found[2].hint.as_deref(), Some("empty · active"));
+        assert_eq!(found[3].title, "Switch to workspace: bx");
         assert_eq!(
-            found[1].command,
+            found[3].command,
             Command::SwitchWorkspace("b\u{202e}x".into())
         );
-        assert_eq!(found[2].title, "Leave workspace “lab”");
-        assert_eq!(found[2].command, Command::LeaveWorkspace);
+        assert_eq!(found[1].title, "Leave workspace “lab”");
+        assert_eq!(found[1].command, run("workspace.leave"));
         // The shortcut opens the list of workspaces; it is an action with its chord.
         let entries = build(&snapshot(&keymap));
         let switch = entries
@@ -2919,21 +2408,27 @@ mod tests {
                 .iter()
                 .map(|entry| entry.id.as_str())
                 .collect::<Vec<_>>(),
-            ["layout:open:Ops", "layout:save-tab", "layout:save-window"]
+            [
+                "cmd:layout.save.tab",
+                "cmd:layout.save.window",
+                "layout:open:Ops"
+            ]
         );
-        assert_eq!(found[0].title, "Open layout: Ops");
-        assert_eq!(found[0].hint.as_deref(), Some("2 tabs, 3 panes"));
-        assert_eq!(found[0].command, Command::OpenLayout("Ops".into()));
-        assert_eq!(found[1].command, Command::SaveTabAsLayout);
-        assert_eq!(found[2].command, Command::SaveWindowAsLayout);
-        assert!(found[0].secondary_texts().contains(&"Saved layout"));
+        assert_eq!(found[2].title, "Open layout: Ops");
+        assert_eq!(found[2].hint.as_deref(), Some("2 tabs, 3 panes"));
+        assert_eq!(found[2].command, Command::OpenLayout("Ops".into()));
+        assert_eq!(found[0].command, run("layout.save.tab"));
+        assert_eq!(found[1].command, run("layout.save.window"));
+        assert!(found[2].secondary_texts().contains(&"Saved layout"));
         // With several windows, all of them can be saved as one layout.
         let several = build(&Snapshot {
             several_windows: true,
             ..snapshot(&keymap)
         });
-        assert!(several.iter().any(|entry| entry.id == "layout:save-windows"
-            && entry.command == Command::SaveAllWindowsAsLayout));
+        assert!(several
+            .iter()
+            .any(|entry| entry.id == "cmd:layout.save.windows"
+                && entry.command == run("layout.save.windows")));
         // After the snippets, before the tabs.
         let order: Vec<Kind> = entries.iter().map(|entry| entry.kind).collect();
         let first = order.iter().position(|kind| *kind == Kind::Layout).unwrap();
@@ -3257,6 +2752,8 @@ mod tests {
             }],
             shared_connection: Some("root@web01".into()),
             host_docs: true,
+            ssh_host: Some("web01".to_owned()),
+            modules: Default::default(),
             watch: Some(false),
             ..snapshot(keymap)
         }
@@ -3281,7 +2778,7 @@ mod tests {
                 }
                 // The link itself, with the link keys.
                 Elsewhere::Click => {}
-                Elsewhere::Palette(id) if id.ends_with(':') => {
+                Elsewhere::Palette(id) if id.ends_with(':') || id.ends_with('.') => {
                     assert!(
                         ids.iter().any(|found| found.starts_with(id)),
                         "{}: {id} in {ids:?}",
@@ -3301,7 +2798,6 @@ mod tests {
 
     #[test]
     fn the_block_and_broadcast_gaps_of_the_menu_are_in_the_palette() {
-        use crate::menu::BlockOp;
         let keymap = Keymap::default();
         let find = |snapshot: &Snapshot<'_>, id: &str| {
             build(snapshot).into_iter().find(|entry| entry.id == id)
@@ -3309,24 +2805,24 @@ mod tests {
         // "Copy command and output" only with "Copy without prompts".
         let mut state = snapshot(&keymap);
         state.block = Some(false);
-        assert!(find(&state, "block:copy_block").is_none());
+        assert!(find(&state, "cmd:blocks.copy-block").is_none());
         state.copy_whole_block = true;
-        let entry = find(&state, "block:copy_block").expect("offered");
-        assert_eq!(entry.command, Command::Block(BlockOp::CopyBlock));
+        let entry = find(&state, "cmd:blocks.copy-block").expect("offered");
+        assert_eq!(entry.command, run("blocks.copy-block"));
         assert_eq!(entry.title, "Command block: copy command and output");
         // The focused pane's broadcast entry flips, and is there only for a member.
-        assert!(find(&state, "broadcast:pane").is_none());
+        assert!(find(&state, "cmd:broadcast.pane.toggle").is_none());
         state.broadcast = BroadcastState {
             on: true,
             focused_excluded: Some(false),
             ..BroadcastState::default()
         };
-        let exclude = find(&state, "broadcast:pane").expect("a member");
+        let exclude = find(&state, "cmd:broadcast.pane.toggle").expect("a member");
         assert_eq!(exclude.title, "Exclude this pane from broadcast");
-        assert_eq!(exclude.command, Command::ToggleBroadcastPane);
+        assert_eq!(exclude.command, run("broadcast.pane.toggle"));
         assert_eq!(exclude.kind, Kind::Broadcast);
         state.broadcast.focused_excluded = Some(true);
-        let include = find(&state, "broadcast:pane").expect("excluded");
+        let include = find(&state, "cmd:broadcast.pane.toggle").expect("excluded");
         assert_eq!(include.title, "Include this pane in broadcast");
         for text in [
             "Command block: copy command and output",
@@ -3350,16 +2846,17 @@ mod tests {
         // Forbidden by the policy (or nothing to offer): no entry.
         assert!(ids(&snapshot(&keymap)).is_empty());
         let mut state = snapshot(&keymap);
+        state.ssh_host = Some("web01".to_owned());
         state.tmux = Some(TmuxInfo::default());
         assert!(ids(&state).is_empty());
         state.tmux = Some(TmuxInfo {
             connect: Some("admin@web01".to_owned()),
             ..TmuxInfo::default()
         });
-        assert_eq!(ids(&state), ["tmux:connect"]);
+        assert_eq!(ids(&state), ["cmd:tmux.connect"]);
         let connect = build(&state)
             .into_iter()
-            .find(|entry| entry.command == Command::TmuxConnect)
+            .find(|entry| entry.command == run("tmux.connect"))
             .expect("offered");
         assert_eq!(connect.title, "Connect with tmux");
         assert_eq!(connect.hint.as_deref(), Some("admin@web01"));
@@ -3370,13 +2867,13 @@ mod tests {
             reconnect: true,
             attached_tab: false,
         });
-        assert_eq!(ids(&state), ["tmux:reconnect"]);
+        assert_eq!(ids(&state), ["cmd:tmux.reconnect"]);
         state.tmux = Some(TmuxInfo {
             connect: None,
             reconnect: false,
             attached_tab: true,
         });
-        assert_eq!(ids(&state), ["tmux:new_window", "tmux:detach"]);
+        assert_eq!(ids(&state), ["cmd:tmux.window.new", "cmd:tmux.detach"]);
         for text in [
             "Connect with tmux",
             "Reconnect tmux",

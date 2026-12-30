@@ -53,9 +53,10 @@ mod patina {
     pub mod check_profiles;
     pub mod checks;
     pub mod cleantext;
-    pub mod cliphistory;
     pub mod clock;
     pub mod colors;
+    pub mod commands_facts;
+    pub mod commands_table;
     pub mod compare;
     pub mod config;
     pub mod connection;
@@ -86,6 +87,10 @@ mod patina {
     pub mod i18n;
     pub mod icons;
     pub mod instance;
+    pub mod inventory_app;
+    pub mod inventory_import;
+    pub mod inventory_lists;
+    pub mod inventory_store;
     pub mod ioc_marks;
     pub mod iocs;
     pub mod kbd_guard;
@@ -129,6 +134,25 @@ mod patina {
     pub mod present;
     pub mod present_settings;
     pub mod present_view;
+    pub mod modules {
+        pub mod clipboard {
+            #[path = "history.rs"]
+            pub mod history;
+        }
+        #[path = "page.rs"]
+        pub mod page;
+        pub mod store;
+        pub mod preview {
+            pub mod csv;
+            pub mod doc;
+            pub mod json;
+            pub mod markdown;
+            pub mod text;
+            pub mod tree;
+            pub mod yaml;
+            pub use doc::*;
+        }
+    }
     pub mod profile_menu;
     pub mod profiles;
     pub mod progress;
@@ -213,6 +237,7 @@ mod patina {
     pub mod settings_editor;
     pub mod settings_extras;
     pub mod settings_hosts;
+    pub mod settings_inventory;
     pub mod settings_keys;
     pub mod settings_layouts;
     pub mod settings_library;
@@ -295,6 +320,7 @@ mod library_files;
 mod link;
 mod plugin7_files;
 mod plugin_stores;
+mod preview_files;
 mod readings;
 mod relay_paths;
 mod rule_files;
@@ -329,8 +355,8 @@ pub use editor_input::editor_input;
 pub use evidence_files::{evidence_log, redact};
 pub use export::export_file;
 pub use files::{
-    config_toml, hosts_toml, layouts_toml, policy_toml, rights_toml, run_marker, session_json,
-    snippets_toml, theme_file,
+    config_toml, hosts_toml, inventory_json, layouts_toml, modules_toml, policy_toml, rights_toml,
+    run_marker, session_json, snippets_toml, theme_file,
 };
 pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
@@ -341,6 +367,7 @@ pub use layout_json::layout_json;
 pub use library_files::{host_info, library_conflict, library_manifest};
 pub use link::{link_handshake, link_pairing, link_protocol};
 pub use plugin7_files::{plugin7_archive, plugin7_manifest};
+pub use preview_files::{preview_markdown, preview_structured};
 /// Lua scripts of the plugin host (crates/patina-plugin-host/src/lua/fuzz.rs).
 pub fn lua_script_load(data: &[u8]) {
     patina_plugin_host::lua::fuzz::script(data);

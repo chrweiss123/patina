@@ -12,14 +12,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // Menu entries and shortcuts
     ("{plugin}: {entry}", "{plugin}: {entry}"),
     (
-        "Taken by “{holder}”: this command has no shortcut.",
-        "Belegt durch „{holder}“: Dieser Befehl hat kein Tastenkürzel.",
-    ),
-    (
-        "Already used by a plugin command.",
-        "Bereits von einem Plugin-Befehl belegt.",
-    ),
-    (
         "Invalid shortcut for \"{id}\"; using the default.",
         "Ungültiges Tastenkürzel für „{id}“; der Standard wird verwendet.",
     ),

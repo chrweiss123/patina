@@ -29,7 +29,9 @@
 //!
 //! Plain Rust (the fuzz crate compiles it).
 
+#[cfg(test)]
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::sync::{Mutex, PoisonError};
 
 use crate::cleantext::{is_hidden, same_name};
@@ -38,6 +40,7 @@ use crate::formats::{self, Check, Kind as Format};
 use crate::hosts::lists::HostList;
 use crate::snippet_scope::{self, Scope, Target};
 
+#[cfg(test)]
 /// The file beside the config file.
 pub const FILE: &str = "host-info.toml";
 /// Largest file read.
@@ -66,7 +69,7 @@ pub enum Level {
 }
 
 impl Level {
-    fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Level::Info => "info",
             Level::Warning => "warning",
@@ -105,7 +108,7 @@ impl Link {
         }
     }
 
-    fn raw(&self) -> String {
+    pub(crate) fn raw(&self) -> String {
         if self.label.is_empty() {
             self.url.clone()
         } else {
@@ -137,7 +140,7 @@ pub struct Parsed {
 
 /// The text kept of a note: line breaks and tabs, no other control or invisible character,
 /// no `\r`, nothing blank at either end.
-fn clean_text(raw: &str) -> String {
+pub(crate) fn clean_text(raw: &str) -> String {
     raw.chars()
         .filter(|&c| c == '\n' || c == '\t' || !is_hidden(c))
         .collect::<String>()
@@ -147,7 +150,7 @@ fn clean_text(raw: &str) -> String {
 
 impl Entry {
     /// Whether the entry keeps every rule (the reader drops it otherwise).
-    fn usable(&self) -> bool {
+    pub(crate) fn usable(&self) -> bool {
         let scope_ok = self.scope.profiles.is_empty()
             && !self.scope.local
             && !(self.scope.hosts.is_empty() && self.scope.host_lists.is_empty())
@@ -417,14 +420,17 @@ pub fn serialize(entries: &[Entry]) -> String {
     out
 }
 
+#[cfg(test)]
 /// Reads the file at `path`: `Ok(None)` when there is none.
 pub fn load(path: &Path) -> std::io::Result<Option<Parsed>> {
     Ok(config::read_bounded(path, MAX_FILE_BYTES)?.map(|text| parse(&text)))
 }
 
+#[cfg(test)]
 /// Backups of the file written by this process (see `config::save_protected`).
 static BACKUPS: Mutex<config::Backups> = Mutex::new(config::Backups::new());
 
+#[cfg(test)]
 /// Writes `entries` to `path` (atomic, mode 600). A file with comments of the user's own (the
 /// rewrite drops them) is first copied to `host-info.toml.bak`: `Ok(Some(backup))` then.
 pub fn save(path: &Path, entries: &[Entry]) -> Result<Option<PathBuf>, config::SaveError> {

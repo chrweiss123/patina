@@ -281,7 +281,18 @@ impl App {
                     .filter(|launch| launch.connect.is_ssh())
                     .filter(|_| pane.status.is_running() && !settings.is_off())
                     .filter(|launch| {
-                        checks::opted_in(&settings, &launch.host, group.as_deref(), &lists)
+                        let labels = self
+                            .inventory
+                            .labels_of(&launch.host)
+                            .map(|l| crate::broadcast_filter::labels_of(&l.tags, &l.groups))
+                            .unwrap_or_default();
+                        checks::opted_in_with(
+                            &settings,
+                            &launch.host,
+                            group.as_deref(),
+                            &lists,
+                            &labels,
+                        )
                     });
                 let Some(launch) = launch else {
                     if pane.checks.shows() || pane.checks.running.is_some() {
@@ -352,7 +363,7 @@ impl App {
                 return lists.clone();
             }
         }
-        let lists = crate::hosts::lists::saved();
+        let lists = self.inventory.host_lists().to_vec();
         self.checks.lists = Some((now, lists.clone()));
         lists
     }

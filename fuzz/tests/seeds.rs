@@ -222,6 +222,16 @@ fn ioc_list() {
 }
 
 #[test]
+fn preview_markdown() {
+    run("preview_markdown", patina_fuzz::preview_markdown);
+}
+
+#[test]
+fn preview_structured() {
+    run("preview_structured", patina_fuzz::preview_structured);
+}
+
+#[test]
 fn timestamp() {
     run("timestamp", patina_fuzz::timestamp);
 }
@@ -334,6 +344,11 @@ fn library_conflict() {
 #[test]
 fn policy() {
     run("policy", patina_fuzz::policy_toml);
+}
+
+#[test]
+fn modules_toml() {
+    run("modules_toml", patina_fuzz::modules_toml);
 }
 
 #[test]

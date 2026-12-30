@@ -9,7 +9,7 @@ SSH tunnels, Workspaces, VPN profiles (without keys)), check the file name (sugg
 `~/patina-export-<date>.patina-export`) and press "Export". The result is one
 `.patina-export` file: a tar archive with plain text inside
 (`patina-export.toml` first, then `config.toml`, `snippets.toml`,
-`rules.toml`, `layouts.toml`, `hosts.toml`, `broadcast-selections.json`, `themes/<name>.toml`,
+`rules.toml`, `layouts.toml`, `hosts.toml` (the host lists, notes and connection types of the inventory, in the format of 2.x), `broadcast-selections.json`, `themes/<name>.toml`,
 `tunnels.toml`,
 `workspaces.toml` and `vpn.toml`). It is
 written with mode 600, never over an existing file and never through a link;
@@ -67,7 +67,7 @@ again.
 
 In both modes the settings of this computer keep their values, and host lists
 marked "Only on this device" stay, with their notes. An area the file holds
-but this computer cannot take (an unreadable `hosts.toml` or
+but this computer cannot take (an unreadable `inventory.json` or
 `broadcast-selections.json`, no folder for it)
 is shown as "Unusable" with the reason.
 

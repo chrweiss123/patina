@@ -9,15 +9,15 @@ use std::sync::Arc;
 
 use iced::Task;
 
-use crate::hosts::lists::{self, Notes};
+use crate::hosts::lists::Notes;
 use crate::windows::all_tabs_mut;
 use crate::{App, Message};
 
 /// The notes of `hosts.toml`; none without the file or when it cannot be read (the host
 /// picker and the settings page report such a file).
 pub fn read() -> Notes {
-    lists::default_path()
-        .and_then(|path| lists::load_file(&path).ok())
+    crate::inventory_lists::default_path()
+        .and_then(|path| crate::inventory_lists::load_file(&path).ok())
         .map(|file| Notes::new(&file.notes))
         .unwrap_or_default()
 }

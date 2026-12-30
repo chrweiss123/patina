@@ -747,7 +747,7 @@ mod tests {
         let _ = app.update(press(Named::Escape));
         assert!(app.w.failures.is_none());
         // The palette's entry lists all of them; Enter closes it.
-        let _ = app.run_command(crate::palette_entries::Command::Failures);
+        let _ = app.run_palette_command(crate::palette_entries::Command::Failures);
         assert_eq!(
             app.w.failures.as_ref().map(failures::State::filter),
             Some(None)
@@ -769,7 +769,7 @@ mod tests {
         assert_ne!(app.tab().id, group_tab);
         // The overview of a second window shows the pane in the first.
         let second = app.open_window_for_test();
-        let _ = app.run_command(crate::palette_entries::Command::Failures);
+        let _ = app.run_palette_command(crate::palette_entries::Command::Failures);
         assert!(app.w.failures.is_some());
         let _ = app.update(Message::Failures(failures::Msg::GoTo(ids[1])));
         assert!(app.win(second).unwrap().failures.is_none(), "closed");
@@ -779,7 +779,7 @@ mod tests {
         assert_eq!(app.w.key, second, "the update ends where it began");
         // A pane that is gone: nothing happens.
         app.failures.record(gone_failure(999));
-        let _ = app.run_command(crate::palette_entries::Command::Failures);
+        let _ = app.run_palette_command(crate::palette_entries::Command::Failures);
         let _ = app.update(Message::Failures(failures::Msg::GoTo(999)));
         assert!(app.w.failures.is_some());
     }

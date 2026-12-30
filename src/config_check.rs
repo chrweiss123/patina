@@ -27,16 +27,15 @@ pub fn notices(config: &Path, data: Option<&Path>) -> Vec<String> {
     side!(crate::tunnels::file);
     side!(crate::workspaces);
     side!(crate::layouts);
-    let hosts = config.with_file_name("hosts.toml");
-    match crate::hosts::lists::load_file(&hosts) {
-        Ok(_) => notices.extend(crate::hosts::lists::newer_notice_at(&hosts)),
-        Err(error) => notices.push(error),
-    }
+    // The inventory: its own notices (entries left out, an unreadable file) and the host info.
+    let mut inventory = crate::inventory_app::InventoryApp::open(
+        Some(config.with_file_name(crate::inventory_store::FILE)),
+        None,
+    );
+    notices.extend(inventory.take_notices());
+    notices.extend(crate::host_info_app::dropped_notice(inventory.info().1));
     let selections = config.with_file_name(crate::broadcast_saved::FILE_NAME);
     notices.extend(crate::broadcast_saved::Store::open(Some(selections)).1);
-    let info = config.with_file_name(crate::host_info::FILE);
-    let (_, dropped) = crate::host_info_app::read(Some(&info));
-    notices.extend(crate::host_info_app::dropped_notice(dropped));
     match crate::serial::load(&config.with_file_name(crate::serial::FILE_NAME)) {
         Ok(parsed) if parsed.dropped > 0 || parsed.newer => notices.push(
             tr("serial.toml: some lines could not be read and would be lost on the next save.")

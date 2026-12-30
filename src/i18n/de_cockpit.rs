@@ -27,22 +27,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Tags…", "Tags …"),
     ("Tags, separated by spaces", "Tags, durch Leerzeichen getrennt"),
     (
-        "{file}: 1 line could not be read.",
-        "{file}: 1 Zeile konnte nicht gelesen werden.",
-    ),
-    (
-        "{file}: {count} lines could not be read.",
-        "{file}: {count} Zeilen konnten nicht gelesen werden.",
-    ),
-    (
-        "{file} has lines Patina cannot read; correct or remove them first.",
-        "{file} enthält Zeilen, die Patina nicht lesen kann; korrigiere oder entferne sie zuerst.",
-    ),
-    (
-        "At most {count} hosts can have tags.",
-        "Höchstens {count} Hosts können Tags haben.",
-    ),
-    (
         "Teleport hosts are reached through the proxy only.",
         "Teleport-Hosts sind nur über den Proxy erreichbar.",
     ),

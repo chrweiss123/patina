@@ -168,7 +168,8 @@ A short tour: [First steps](docs/getting-started.md). More in
   windows, a dropdown window, saved layouts and the session restored at start
   – [Windows](docs/windows.md), [Saved layouts](docs/layouts.md),
   [Session](docs/session.md)
-- **Hosts:** quick picker, host lists pasted from anywhere, host notes –
+- **Hosts:** one inventory (`~/.ssh/config` with its includes, typed-in hosts, plugins) with
+  tags and groups, quick picker, host lists pasted from anywhere, host notes –
   [Hosts](docs/hosts.md); host info (2.1) with Markdown notes, levels and
   documentation links per host, pattern or group – [Host info](docs/host-info.md)
 - **Broadcast:** to chosen panes across tabs and windows, saved selections,
@@ -193,6 +194,8 @@ A short tour: [First steps](docs/getting-started.md). More in
   [Git info](docs/git-info.md), a
   [file browser](docs/file-browser.md) over SFTP that follows the pane's folder (2.3) and a
   [host cockpit](docs/host-cockpit.md)
+- **File preview** (3.0): Markdown, JSON, YAML, CSV, logs and PNG in a read-only pane, for
+  files of this computer and of ssh hosts – [File preview](docs/file-preview.md)
 - **Clipboard history** (2.1): Patina's own recent copies, in memory only,
   without secrets – [Clipboard history](docs/clipboard-history.md)
 - **Team library** (2.0): snippets, runbooks, host lists, rules and host info shared
@@ -244,17 +247,21 @@ A short tour: [First steps](docs/getting-started.md). More in
   [Rules](docs/rules.md)
 - **Everyday tools:** command palette, snippets with placeholders, profiles,
   bookmarks and search in all panes –
-  [Command palette](docs/command-palette.md), [Snippets](docs/snippets.md),
+  [Command palette](docs/command-palette.md), [Commands](docs/commands.md),
+  [Snippets](docs/snippets.md),
   [Profiles](docs/profiles.md),
   [Bookmarks](docs/recording.md#bookmarks-and-the-scrollback)
 - **Looks:** seven colour schemes and your own, transparency, bundled fonts,
   images (kitty graphics, Sixel), a performance meter –
   [Colour schemes](docs/colour-schemes.md), [Images](docs/images.md),
   [Performance meter](docs/performance-meter.md), [Font](docs/fonts.md)
-- **Plugins:** sidebar views, pane types with a terminal inside, pane
-  headers and footers, marks and hover cards, menu entries, commands, bars and
-  settings pages; sandboxed, signed, installed from a file or a repository –
+- **Plugins:** sidebar views, pane types, pane headers and footers, marks and hover
+  cards, menu entries, commands, bars and settings pages; sandboxed, signed, installed from a
+  file –
   [Plugins](docs/plugins.md), [Plugin sidebars](docs/plugin-sidebars.md)
+- **Modules** (3.0): every built-in feature is a module you can switch off in Settings → Modules.
+  A module that is off is gone from menus, palette, shortcuts and settings and does nothing;
+  its data stays – [Modules](docs/modules.md)
 - **Extras** you can switch on, such as PuTTY mode or clickable host names –
   [Extras](docs/extras.md)
 - **A tidy interface:** a context menu you can trim, settings with a search

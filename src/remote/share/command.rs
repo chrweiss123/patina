@@ -34,19 +34,3 @@ pub enum Msg {
     EmergencyStop,
     ShowPanel,
 }
-
-/// The palette's entries of live sharing (only while the policy allows sharing; the
-/// emergency stop always).
-pub fn palette_entries() -> Vec<(&'static str, &'static str, Msg)> {
-    let mut out = Vec::new();
-    if crate::remote::share::policy::SharePolicy::current().sharing {
-        out.push(("share:pane", "Share pane…", Msg::Open(None)));
-    }
-    out.push(("remote:panel", "Show remote access", Msg::ShowPanel));
-    out.push((
-        "remote:stop",
-        "Emergency stop: end all remote connections and shares",
-        Msg::EmergencyStop,
-    ));
-    out
-}

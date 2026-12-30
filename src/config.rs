@@ -136,6 +136,28 @@ pub struct Settings {
     pub secrets: crate::secrets::SecretSettings,
     /// Connection checks of host panes (see `checks.rs`).
     pub checks: crate::checks::Settings,
+    /// The file preview pane (see `preview/`).
+    pub preview: PreviewSettings,
+}
+
+/// The file preview pane: the most it reads of a file, whether a log follows its end and
+/// whether long lines wrap (`[preview]`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviewSettings {
+    /// MiB read of a file (`crate::modules::preview::MIB_RANGE`).
+    pub max_size_mib: u32,
+    pub follow: bool,
+    pub wrap: bool,
+}
+
+impl Default for PreviewSettings {
+    fn default() -> Self {
+        Self {
+            max_size_mib: crate::modules::preview::MIB_RANGE.0,
+            follow: false,
+            wrap: false,
+        }
+    }
 }
 
 /// Plugins: the master switch. Which plugins are installed, enabled and allowed what lives
@@ -177,14 +199,14 @@ fn choice_id_like(text: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
-/// Whether `id` is a well-formed id of a context menu entry: 1 to 48 of `a-z`, `0-9`, `_` and
-/// `.`, starting with a letter.
+/// Whether `id` is a well-formed id of a context menu entry (the id of its command): 1 to 48 of
+/// `a-z`, `0-9`, `_`, `-` and `.`, starting with a letter.
 pub fn menu_id_ok(id: &str) -> bool {
     id.len() <= MAX_MENU_ID_CHARS
         && id.chars().next().is_some_and(|c| c.is_ascii_lowercase())
         && id
             .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '.'))
 }
 
 /// Recording the output of a pane to a file (see `recorder.rs`).
@@ -691,7 +713,7 @@ pub struct Terminal {
     /// The keys held for clicking a link (see `links.rs`), or off.
     pub link_modifier: LinkModifier,
     /// Minutes Patina keeps its copies in the clipboard history (0: no history, see
-    /// `cliphistory.rs`). Clamped to `0..=MAX_CLIPBOARD_HISTORY_MINUTES`.
+    /// `modules/clipboard/history.rs`). Clamped to `0..=MAX_CLIPBOARD_HISTORY_MINUTES`.
     pub clipboard_history_minutes: u32,
     /// The prompt's `user@host` in bold colour in the terminal and in the pane's header row
     /// (see `userhost.rs`).
@@ -1634,6 +1656,7 @@ fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
                         | "sharing"
                         | "secrets"
                         | "checks"
+                        | "preview"
                 );
                 if skipping {
                     reader.dropped += 1;
@@ -2257,6 +2280,20 @@ impl Reader<'_> {
                 true
             }
             ("checks", _) => self.checks_pair(key, &name, value),
+            ("preview", "max_size_mib") => {
+                let (_, min, max) = crate::modules::preview::MIB_RANGE;
+                self.out.preview.max_size_mib =
+                    self.int_in(&name, &value, (min, max), base.preview.max_size_mib);
+                true
+            }
+            ("preview", "follow") => {
+                self.out.preview.follow = self.boolean(&name, &value, base.preview.follow);
+                true
+            }
+            ("preview", "wrap") => {
+                self.out.preview.wrap = self.boolean(&name, &value, base.preview.wrap);
+                true
+            }
             ("recording", "folder") => {
                 self.out.recording.folder = self.text(&name, &value, &base.recording.folder);
                 true
@@ -3139,7 +3176,9 @@ impl Reader<'_> {
         }
     }
 
-    /// An entry of `[keys]`: action ID → chord. The chord itself is checked by the keymap; an
+    /// An entry of `[keys]`: command id → chord. The id is kept as it is (short, no control
+    /// characters); the keymap reports an id that is no command and a chord it cannot use, and
+    /// the settings never write them back (`Keymap::overrides` holds only known commands). An
     /// empty chord means "no shortcut".
     fn shortcut(&mut self, action: &str, name: &str, value: Value) {
         self.recognized += 1;
@@ -3445,6 +3484,11 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!("lists = {}\n", quote(&checks.lists)));
     out.push_str(&format!("interval_minutes = {}\n", checks.interval_minutes));
     out.push_str(&format!("off = {}\n\n", array(&checks.off)));
+    let preview = &settings.preview;
+    out.push_str("[preview]\n");
+    out.push_str(&format!("max_size_mib = {}\n", preview.max_size_mib));
+    out.push_str(&format!("follow = {}\n", preview.follow));
+    out.push_str(&format!("wrap = {}\n\n", preview.wrap));
 
     let hidden: Vec<String> = settings
         .menu
@@ -4494,6 +4538,25 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_preview_section_is_read_clamped_and_written() {
+        use super::*;
+        let report = parse("[preview]\nmax_size_mib = 99\nfollow = true\nwrap = true\n");
+        let p = &report.settings.preview;
+        assert_eq!((p.max_size_mib, p.follow, p.wrap), (8, true, true));
+        assert_eq!(
+            parse("[preview]\nmax_size_mib = 0\n")
+                .settings
+                .preview
+                .max_size_mib,
+            1
+        );
+        assert_eq!(Settings::default().preview.max_size_mib, 8);
+        let again = parse(&serialize(&report.settings)).settings;
+        assert_eq!(again.preview, report.settings.preview);
+        assert!(!parse("[preview]\nbogus = 1\n").notices.is_empty());
+    }
+
     use super::*;
     use std::collections::BTreeSet;
 
@@ -6074,9 +6137,9 @@ mod tests {
         assert_eq!(long.clamped().menu.hidden.len(), MAX_MENU_HIDDEN);
         // Exported with the settings (no device key) and read over another base.
         let mut settings = Settings::default();
-        settings.menu.hidden = vec!["split_below".into(), "block.copy_command".into()];
+        settings.menu.hidden = vec!["pane.split.down".into(), "blocks.copy-command".into()];
         let portable = serialize_portable(&settings);
-        assert!(portable.contains("\"split_below\""), "{portable}");
+        assert!(portable.contains("\"pane.split.down\""), "{portable}");
         assert_eq!(
             parse_over(&portable, &Settings::default()).settings.menu,
             settings.menu
@@ -6087,8 +6150,9 @@ mod tests {
     fn menu_ids_are_short_lowercase_words() {
         for good in [
             "copy",
-            "block.run_again",
+            "blocks.run-again",
             "a",
+            "copy-x",
             "x9_.y",
             "a".repeat(48).as_str(),
         ] {
@@ -6101,7 +6165,7 @@ mod tests {
             "_copy",
             ".copy",
             "co py",
-            "copy-x",
+            "copy x",
             "kopie\u{e4}",
             "a".repeat(49).as_str(),
         ] {

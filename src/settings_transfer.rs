@@ -17,7 +17,6 @@ use std::sync::Arc;
 use iced::widget::{column, row};
 use iced::{Alignment, Element, Length};
 
-use crate::hosts::lists;
 use crate::i18n::{count_text, fill, tr};
 use crate::overlay;
 use crate::settings_pages::{
@@ -150,7 +149,7 @@ impl State {
         self.path_error = None;
         self.import_error = None;
         self.device_only = hosts_file
-            .and_then(|path| lists::load_file(path).ok())
+            .and_then(|path| crate::inventory_lists::load_file(path).ok())
             .map_or(0, |file| {
                 file.lists.iter().filter(|list| list.device_only).count()
             });
@@ -671,7 +670,7 @@ mod tests {
     fn device_only_lists_are_counted() {
         let dir = TempDir::new();
         let path = dir.0.join("hosts.toml");
-        std::fs::write(
+        crate::inventory_lists::write_text(
             &path,
             "[[list]]\nname = \"a\"\nhosts = [\"h\"]\n\n[[list]]\nname = \"b\"\ndevice_only = true\nhosts = [\"p\"]\n",
         )

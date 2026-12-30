@@ -607,6 +607,17 @@ fn ids() -> Vec<String> {
         "action",
         names(&crate::keymap::Action::ALL, crate::keymap::Action::id),
     );
+    // The shortcuts of the features that moved into a module (`src/modules/`) are not typed
+    // `Action`s any more; their ids are the commands the module brings.
+    add(
+        ids_,
+        "action",
+        crate::modules::BUILTINS
+            .iter()
+            .flat_map(|module| (module.contributes)().bindings)
+            .map(|binding| binding.command.as_str().to_owned())
+            .collect(),
+    );
     add(
         ids_,
         "menu",

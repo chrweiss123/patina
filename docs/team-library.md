@@ -89,7 +89,7 @@ that a publish sends.
 patina-library.toml           format = 1, name = "…", description = "…"
 snippets/<name>.toml          one snippet each, as in snippets.toml
 runbooks/<name>.md            one runbook each
-hosts/<name>.toml             one host list each, as in hosts.toml
+hosts/<name>.toml             one host list each (a group of the inventory)
 rules/<name>.toml             one rule each, as in rules.toml (enabled = false)
 host-info/<name>.toml         one host info entry each, as in host-info.toml
 plugin-data/<plugin>/<key>.txt  one value of a plugin's store

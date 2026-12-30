@@ -226,6 +226,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "inventory_json"
+path = "fuzz_targets/inventory_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "host_list"
 path = "fuzz_targets/host_list.rs"
 test = false
@@ -625,8 +632,29 @@ doc = false
 bench = false
 
 [[bin]]
+name = "preview_markdown"
+path = "fuzz_targets/preview_markdown.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "preview_structured"
+path = "fuzz_targets/preview_structured.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ioc_search"
 path = "fuzz_targets/ioc_search.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "modules_toml"
+path = "fuzz_targets/modules_toml.rs"
 test = false
 doc = false
 bench = false

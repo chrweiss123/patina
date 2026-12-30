@@ -19,7 +19,7 @@ mod titles;
 
 #[cfg(test)]
 pub use bridge::apply;
-pub use schema::{core_schema, is_core_section};
+pub use schema::{core_schema, core_schema_for, is_core_section};
 pub use titles::Catalog;
 
 #[cfg(test)]

@@ -77,8 +77,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Check these hosts", "Diese Hosts prüfen"),
     (
-        "Host name patterns separated by commas, e.g. web-*. Empty: none.",
-        "Hostnamen-Muster, durch Kommas getrennt, z. B. web-*. Leer: keine.",
+        "Host name patterns or tag:name, group:name, separated by commas, e.g. web-*. Empty: none.",
+        "Hostnamen-Muster oder tag:name, group:name, durch Kommas getrennt, z. B. web-*. Leer: keine.",
     ),
     ("e.g. web-*, db01", "z. B. web-*, db01"),
     (

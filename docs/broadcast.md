@@ -72,7 +72,10 @@ one of its panes does not join it.
 - The filter field takes patterns separated by commas or spaces, such as
   `*-live-*, dns-*`. A pattern with `*` or `?` must match a whole host name or
   the whole pane name; one without them matches anywhere in either, as for
-  the [live pattern](live-hosts.md). Case does not matter.
+  the [live pattern](live-hosts.md). Case does not matter. `tag:prod` and
+  `group:berlin` take the panes of the hosts that have that tag or are in
+  that group of the [host inventory](hosts.md#the-host-inventory); a saved
+  selection keeps them like any pattern.
 - "All panes", "Only live" and "Without live" narrow the list further; "All",
   "None" and "Invert" change only the panes the filters show.
 - Up / Down move, Tab checks or unchecks a pane and moves on, Enter applies,

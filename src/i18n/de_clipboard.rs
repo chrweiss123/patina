@@ -4,7 +4,6 @@
 
 pub const ENTRIES: &[(&str, &str)] = &[
     ("Clipboard history", "Zwischenablage-Verlauf"),
-    ("Clipboard history…", "Zwischenablage-Verlauf …"),
     ("Clear clipboard history", "Zwischenablage-Verlauf leeren"),
     ("Clipboard history cleared.", "Zwischenablage-Verlauf geleert."),
     (

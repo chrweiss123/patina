@@ -29,7 +29,7 @@ use crate::tmux_cm::{Command as TmuxCommand, PaneLine};
 use crate::tmux_layout::{self, ApplyError, Cell};
 use crate::tmux_link::{self, End, Link, LinkEvent, PanePort, WindowInfo};
 use crate::windows::WinKey;
-use crate::{editor_app, guard, App, Message, Pane};
+use crate::{editor_app, App, Message, Pane};
 
 /// Names a tmux connection while Patina runs.
 pub(crate) type LinkId = u64;
@@ -703,7 +703,7 @@ impl App {
         session.set_remote(true);
         let mut new = Pane::new(id, session);
         new.editor = editor_app::PaneEditor::for_new_pane(self.settings.editor.enabled);
-        new.live = guard::is_live(&host, &self.settings.broadcast.live_pattern);
+        new.live = self.is_live_host(&host);
         new.note = self.note_for(Some(host.as_str()));
         new.host = Some(host);
         new.tmux = Some(PaneRef { link, pane });
@@ -1532,7 +1532,7 @@ touch "$D/stop"
     fn connected(dir: &Path) -> App {
         two_windows(dir);
         let mut app = host_app(fake_tmux(dir));
-        let _ = app.run_command(Command::TmuxConnect);
+        let _ = app.run_palette_command(Command::TmuxConnect);
         pump_until(&mut app, "the tabs", |app| tmux_tabs(app).len() == 2);
         let ids: Vec<PaneId> = app
             .w
@@ -1575,7 +1575,7 @@ touch "$D/stop"
         );
         let mut app = host_app(ssh);
         let tabs = app.w.tabs.len();
-        let _ = app.run_command(Command::TmuxConnect);
+        let _ = app.run_palette_command(Command::TmuxConnect);
         pump_until(&mut app, "the end of the link", |app| {
             app.tmux.links.is_empty()
         });
@@ -1666,7 +1666,7 @@ touch "$D/stop"
             format!("@1 0 {shell} editor\n@3 1 {more} new"),
         )
         .unwrap();
-        let _ = app.run_command(Command::TmuxNewWindow);
+        let _ = app.run_palette_command(Command::TmuxNewWindow);
         wait(|| commands(&dir).contains("new-window\n"), "new-window");
         push(&dir, "%window-add @3\n");
         pump_until(&mut app, "the new window", |app| {
@@ -1680,7 +1680,7 @@ touch "$D/stop"
         two_windows(&dir);
         let mut app = host_app(fake_tmux(&dir));
         app.settings.broadcast.live_pattern = "web*".to_owned();
-        let _ = app.run_command(Command::TmuxConnect);
+        let _ = app.run_palette_command(Command::TmuxConnect);
         pump_until(&mut app, "the tabs", |app| tmux_tabs(app).len() == 2);
         assert!(app.focused().live, "web01 is a live host");
         // A dangerous command is held back at Enter: tmux gets the text, not the Enter.
@@ -1690,13 +1690,14 @@ touch "$D/stop"
         wait(|| keys_of(&dir, 1).len() == 23, "the typed text");
         std::thread::sleep(Duration::from_millis(200));
         assert!(!keys_of(&dir, 1).contains(&"0d".to_owned()));
-        let _ = app.update(Message::Guard(guard::Msg::Cancel));
+        let _ = app.update(Message::Guard(crate::guard::Msg::Cancel));
         // A broadcast over the tab types into both tmux panes.
         app.settings.broadcast.live_pattern = String::new();
         for (_, pane) in app.tab_mut().panes.iter_mut() {
             pane.live = false;
         }
-        let _ = app.run_command(Command::Broadcast(crate::broadcast_menu::Choice::AllInTab));
+        let _ =
+            app.run_palette_command(Command::Broadcast(crate::broadcast_menu::Choice::AllInTab));
         type_text(&mut app, "x");
         wait(
             || {
@@ -1757,7 +1758,7 @@ touch "$D/stop"
         assert!(app.focused().status.is_running());
         assert_eq!(keys_of(&dir, 1).len(), typed, "R was no input");
         // Closing the tab of an ended connection closes it.
-        let _ = app.run_command(Command::TmuxDetach);
+        let _ = app.run_palette_command(Command::TmuxDetach);
         pump_until(&mut app, "the detach", |app| {
             !app.focused().status.is_running()
         });
@@ -1817,7 +1818,7 @@ touch "$D/stop"
             xdg_documents_dir: Some(dir.join("docs")),
         };
         let id = app.focused().id;
-        let _ = app.run_command(Command::ToggleRecording);
+        let _ = app.run_palette_command(Command::Action(crate::keymap::Action::ToggleEvidenceLog));
         let path = app
             .pane_by_id(id)
             .and_then(|pane| pane.recording.as_ref())
@@ -1827,7 +1828,7 @@ touch "$D/stop"
         pump_until(&mut app, "the output", |app| {
             screen_has(app, id, "evidence-ok")
         });
-        let _ = app.run_command(Command::ToggleRecording);
+        let _ = app.run_palette_command(Command::Action(crate::keymap::Action::ToggleEvidenceLog));
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("evidence-ok"), "{text}");
     }
@@ -1845,7 +1846,7 @@ touch "$D/stop"
             xdg_documents_dir: Some(dir.join("docs")),
         };
         app.settings.recording.auto_hosts = "web01".to_owned();
-        let _ = app.run_command(Command::TmuxConnect);
+        let _ = app.run_palette_command(Command::TmuxConnect);
         pump_until(&mut app, "the tabs", |app| tmux_tabs(app).len() == 2);
         let id = app
             .w
@@ -1880,7 +1881,7 @@ touch "$D/stop"
         let mut app = host_app(script(&dir, "exit 0\n"));
         policy::set_policy_for_test(Policy::denying(&["tmux.connect"]));
         assert_eq!(app.tmux_palette(), None);
-        let _ = app.run_command(Command::TmuxConnect);
+        let _ = app.run_palette_command(Command::TmuxConnect);
         assert!(app.tmux.links.is_empty());
         assert_eq!(
             app.notices.last().map(String::as_str),
@@ -1893,13 +1894,13 @@ touch "$D/stop"
             Some(None),
             "not offered for tsh"
         );
-        let _ = app.run_command(Command::TmuxConnect);
+        let _ = app.run_palette_command(Command::TmuxConnect);
         assert_eq!(
             app.notices.last().map(String::as_str),
             Some("The tmux integration works with ssh hosts only.")
         );
         app.focused_mut().launch = None;
-        let _ = app.run_command(Command::TmuxConnect);
+        let _ = app.run_palette_command(Command::TmuxConnect);
         assert_eq!(
             app.notices.last().map(String::as_str),
             Some("Connect with tmux works from a pane opened for an ssh host.")
@@ -1936,7 +1937,7 @@ touch "$D/stop"
             let host = app.focused().id;
             app.focused_mut().shared = true;
             app.settings.hosts.share_connections = share_link;
-            let _ = app.run_command(Command::TmuxConnect);
+            let _ = app.run_palette_command(Command::TmuxConnect);
             pump_until(&mut app, "the tabs", |app| tmux_tabs(app).len() == 2);
             app.settings.hosts.share_connections = true;
             let _ = app.update(Message::Sharing(crate::sshmux_app::Msg::Disconnect(host)));
@@ -1987,7 +1988,7 @@ touch "$D/stop"
         app.mux.dir_limit = Some(4096);
         let connect = |app: &mut App| -> Vec<String> {
             let _ = std::fs::remove_file(dir.join("args"));
-            let _ = app.run_command(Command::TmuxConnect);
+            let _ = app.run_palette_command(Command::TmuxConnect);
             pump_until(app, "the end of the link", |app| app.tmux.links.is_empty());
             std::fs::read_to_string(dir.join("args"))
                 .unwrap()
@@ -2016,7 +2017,7 @@ touch "$D/stop"
         app.focused_mut().shared = true;
         app.suspect_shared_connections();
         let _ = std::fs::remove_file(dir.join("args"));
-        let _ = app.run_command(Command::TmuxConnect);
+        let _ = app.run_palette_command(Command::TmuxConnect);
         let id = *app.tmux.links.keys().next().expect("the link");
         assert!(app.waits_for_stop(crate::sshmux_app::Waiter::Link(id)));
         assert!(app.tmux_link(id).is_none(), "not started yet");
@@ -2092,7 +2093,7 @@ touch "$D/stop"
         let dir = TempDir::for_programs();
         let mut app = connected(&dir);
         std::fs::write(dir.join("quit"), "").unwrap();
-        let _ = app.run_command(Command::TmuxNewWindow);
+        let _ = app.run_palette_command(Command::TmuxNewWindow);
         pump_until(&mut app, "the end of the link", |app| {
             !app.focused().status.is_running()
         });

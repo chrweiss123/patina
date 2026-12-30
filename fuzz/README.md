@@ -6,7 +6,7 @@ stable (`tests/seeds.rs`, job "Fuzz targets over their seeds" in
 `.github/workflows/checks.yml`). The full CI (`.github/workflows/ci.yml`, four shard jobs)
 fuzzes each about two minutes, the nightly run (`nightly.yml`) fifteen minutes.
 
-Targets (74):
+Targets (78):
 
 - `terminal`: Program output through the PTY tap, the keyboard-mode stack guard and the OSC 133 scanner into the terminal (OSC 52 off, kitty keyboard modes on; the only bytes added are the pops right after a push past the limit), with images (kitty graphics, Sixel) placed on the grid, then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
 - `blocks`: Command blocks from OSC 133 marks and from guesses without marks, on a small terminal that scrolls, is resized and cleared (steps as bytes `0xF0..=0xFB`, see `src/blocks_marks.rs`): the blocks stay ordered and consistent, what is drawn, the header and the jumps stay in the viewport and on the right blocks, the texts keep their caps, and the scanner finds the same marks however the stream is cut
@@ -24,6 +24,8 @@ Targets (74):
 - `chord`: Shortcut texts and the keymap built from them
 - `prompt`: The `user@host` of shell prompts (one text left of the cursor per line): only exact, valid names, only prompts that end at the cursor
 - `ioc_list`: IOC lists of log highlighting (first byte: bit 0 picks CSV, the rest the room for entries; then the file): entries stay within the room and the length limits and never hold white space, control or hidden characters; each line as a terminal row: the IOC and detector matches are ordered, without overlaps and inside the row, IPv6 matches read as addresses, hashes are hex words of 32, 40 or 64 digits
+- `preview_markdown`: Markdown files of the file preview (any bytes): the blocks and inline parts stay within the node limit, nothing nests deeper than the limit, every image path is relative, and the work stays bounded
+- `preview_structured`: JSON, YAML, CSV and whole files of the file preview (first byte picks the reader, the second the file name): trees stay within the depth, value and scalar limits, tables within the row, column and cell limits, a YAML anchor, alias or tag is never read
 - `timestamp`: Timestamps in terminal text (first byte: "now" and the local offset; each line a row): Unix times are whole runs of 10 or 13 digits naming 2001 to 2100; the timestamp under a column holds it, lies inside the row and parses alone to the same moment, after 1970 and before the year 10000
 - `tzif`: TZif files of the time zone database, or (not starting with `TZif`) the POSIX TZ rule of a minimal one: at any time an offset within 26 hours and a short printable abbreviation
 - `instance`: Requests of a later start on the single-instance socket: only the two commands with an absolute folder and a plain token; what is accepted reads back the same
@@ -56,6 +58,7 @@ Targets (74):
 - `redact`: The redaction of exports (first byte: the categories, then own patterns up to a NUL, then text lines): without a category nothing changes, and with tokens and passwords or IP addresses ticked a password, a token and an address added to a line never survive
 - `text_tools`: Any text as a line of terminal output and as pasted text: host names found in it are valid for ssh, ordered, in bounds and never inside a URL; cleaning up a paste is done after one round; a Markdown fence is longer than every backtick run inside
 - `export_file`: `.patina-export` files (Settings → Export & Import): only the allowed member names, sizes and counts, a description that matches the content, written back to the same content
+- `modules_toml`: `modules.toml` (the modules switched on or off): reading never fails, only valid module ids with a yes/no are kept and at most 512, a file that cannot be used keeps nothing, and what is written reads back unchanged with nothing dropped
 - `rights_toml`: `rights.toml` (the answers kept "Always"): reading never fails, a record is kept only with a right of the catalogue, a valid subject and a clean resource, a file that cannot be used keeps nothing, what is written reads back unchanged, and the engine takes no more than it was given
 - `policy`: The system policy `/etc/patina/policy.toml` (also its plugin repository and tunnel tables): parsing is deterministic, problems are short plain lines, a broken file gives the strictest settings, and the strictest settings never allow what a parsed policy does not
 - `tmux_control`: The tmux control-mode stream from a host (first byte: how the stream is cut): the same events however it is cut, lines, reply blocks and names within their caps, tmux's output escaping reads back; every layout string that parses gives a grid with exactly its panes, also when it is applied onto the grid of another layout (or nothing changes); command lines built from the input are one line of fixed words, numbers and hex digits; the lines of the input inside a reply block never end it early (only the `%end`/`%error` with its `%begin`'s time, number and flags does)

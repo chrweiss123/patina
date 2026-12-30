@@ -8,7 +8,7 @@ their tags, a search, a reachability check and Connect.
 The same hosts as the [host picker](hosts.md), from the sources switched on in
 **Settings → Hosts & Broadcast**:
 
-- your own host lists,
+- your typed-in hosts and host lists, the [inventory](hosts.md#the-host-inventory),
 - `~/.ssh/config` (only read, never written),
 - the hosts you opened before,
 - Teleport (`tsh ls`, when you are logged in),
@@ -22,8 +22,10 @@ A host that comes from several sources is one row; the row names all its sources
 1. Press **Ctrl+Shift+Alt+H** or choose **Show or hide the host cockpit** in the command
    palette. The sidebar opens and takes the keyboard.
 2. Type to search. Every word must be found in the host name, the user, the source or a tag.
-   A word starting with `#` searches the tags only: `#prod web` finds hosts tagged `prod…`
-   whose name, user or source contains `web`.
+   A word starting with `#` (or `tag:`) searches the tags only: `#prod web` finds hosts tagged
+   `prod…` whose name, user or source contains `web`; `group:berlin` finds the hosts of that
+   group. With "Check the first hosts shown" on, these searches also choose which hosts are
+   checked.
 3. **Up/Down** (and Page Up/Down, Home, End) choose a host; a click does too.
 4. **Enter** or **Connect** opens the host in a new pane beside the focused one, exactly as
    the host picker does.
@@ -40,21 +42,9 @@ Tags are separated by spaces or commas. A tag has at most 32 letters, digits, `-
 `.`; a leading `#` is dropped and upper case becomes lower case. A host has at most 16 tags.
 Save an empty field to remove a host's tags.
 
-Patina keeps the tags in its own file next to the config file:
-
-```
-~/.config/patina/host-tags.txt      ($XDG_CONFIG_HOME/patina/host-tags.txt)
-```
-
-One host per line, then its tags:
-
-```
-web01.example.org prod web
-db1 prod db
-```
-
-You can edit it by hand. Lines Patina cannot read are reported in the cockpit, and Patina does
-not overwrite the file until you correct or remove them.
+The tags are the host's tags in the [host inventory](hosts.md#the-host-inventory), kept in
+`inventory.json` next to the config file. A host that has none yet (one from the history) becomes
+a typed-in host when you give it tags.
 
 ## Reachability check
 

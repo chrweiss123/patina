@@ -261,7 +261,7 @@ fn auto_host(pane: &Pane, pattern: &str) -> Option<String> {
 /// Recording the output of panes: the evidence log.
 impl App {
     /// Whether the pane's output could be recorded: its process runs.
-    fn pane_recordable(pane: &Pane) -> bool {
+    pub(crate) fn pane_recordable(pane: &Pane) -> bool {
         // Never the console of an SSH tunnel (it is hidden and dropped without a stop).
         pane.session.can_record() && pane.status.is_running() && !pane.is_tunnel()
     }
@@ -270,12 +270,6 @@ impl App {
     /// policy allows evidence logs.
     pub(crate) fn can_record(pane: &Pane) -> bool {
         crate::rights_app::would_allow("evidence.record", None) && Self::pane_recordable(pane)
-    }
-
-    /// Whether Ctrl+Shift+Alt+L is taken: the focused pane could be recorded (with the policy
-    /// against it the key says so instead of reaching the program).
-    pub(crate) fn evidence_shortcut_applies(&self) -> bool {
-        Self::pane_recordable(self.focused())
     }
 
     /// Ctrl+Shift+Alt+L: starts or stops the focused pane's evidence log.
@@ -1232,7 +1226,9 @@ mod tests {
     fn start_entries(app: &App) -> Vec<String> {
         palette_entries::build(&app.palette_snapshot())
             .into_iter()
-            .filter(|entry| entry.command == Command::ToggleRecording)
+            .filter(|entry| {
+                entry.command == Command::Action(crate::keymap::Action::ToggleEvidenceLog)
+            })
             .map(|entry| entry.title)
             .collect()
     }
@@ -1288,7 +1284,7 @@ mod tests {
         let dir = crate::test_dir::TempDir::sub("evidence-secret");
         let mut app = app_in(&dir);
         let id = app.focused().id;
-        let _ = app.run_command(Command::ToggleRecording);
+        let _ = app.run_palette_command(Command::Action(crate::keymap::Action::ToggleEvidenceLog));
         let path = log_path(&app, id);
         // A program that echoes what is typed (the worst case), and one that does not.
         type_text(
@@ -1309,7 +1305,7 @@ mod tests {
         type_text(&mut app, "hunter2-silent");
         enter(&mut app);
         assert!(wait_for_line(&app, |line| line == "after-silent"));
-        let _ = app.run_command(Command::ToggleRecording);
+        let _ = app.run_palette_command(Command::Action(crate::keymap::Action::ToggleEvidenceLog));
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("hunter2"), "{text}");
         assert!(text.contains("Password:"), "{text}");
@@ -1363,15 +1359,17 @@ mod tests {
         // The logs already written stay at hand.
         assert!(palette_entries::build(&app.palette_snapshot())
             .iter()
-            .any(|entry| entry.command == Command::EvidenceLogs));
+            .any(|entry| entry.command == Command::Run("case.evidence.logs".to_owned())));
         shortcut(&mut app);
         assert!(!app.focused().session.is_recording());
+        // The command check says so before the command runs; the shortcut is no way round it.
         assert!(
-            app.notices
-                .iter()
-                .any(|notice| notice == "Evidence logs are turned off by the system policy."),
+            app.w
+                .toast
+                .as_ref()
+                .is_some_and(|toast| toast.text.starts_with("The system policy does not allow")),
             "{:?}",
-            app.notices
+            app.w.toast.as_ref().map(|toast| toast.text.clone())
         );
         app.settings.recording.auto_hosts = "*".into();
         app.focused_mut().host = Some("db-live-1".into());
@@ -1518,7 +1516,7 @@ mod tests {
         let path = secret_log_in(&folder);
         app.settings.recording.folder = folder.to_string_lossy().into_owned();
         app.settings.recording.redact = vec![Category::Secret, Category::Host];
-        let _ = app.run_command(Command::EvidenceLogs);
+        let _ = app.run_palette_command(Command::EvidenceLogs);
         ui(&mut app, Msg::Export(path.clone()));
         let log = store::read_log(&path)
             .map(Arc::new)
@@ -1605,7 +1603,7 @@ mod tests {
         app.settings.recording.folder = folder.to_string_lossy().into_owned();
         app.settings.recording.redact = vec![Category::Secret];
         let settings = app.settings.clone();
-        let _ = app.run_command(Command::EvidenceLogs);
+        let _ = app.run_palette_command(Command::EvidenceLogs);
         ui(&mut app, Msg::Export(path.clone()));
         let log = store::read_log(&path)
             .map(Arc::new)
@@ -1746,7 +1744,7 @@ mod tests {
         app.settings.recording.folder = folder.to_string_lossy().into_owned();
         app.settings.recording.redact = vec![Category::Secret];
 
-        let _ = app.run_command(Command::EvidenceLogs);
+        let _ = app.run_palette_command(Command::EvidenceLogs);
         let card = app.w.evidence_logs.as_ref().expect("the card opens");
         assert_eq!(card.listing, Listing::Loading);
         assert!(card.folder.ends_with("logs"), "{}", card.folder);

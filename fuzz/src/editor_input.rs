@@ -233,7 +233,7 @@ fn key_mapping(bytes: &[u8]) {
             last_line: bit(5) || bit(6),
             has_selection: byte & 1 == 1,
         };
-        let action = keymap.action_for(&key, modifiers, text.as_deref());
+        let action = keymap.action_for_chord(&key, modifiers, text.as_deref());
         let _ = keys::outcome(&key, modifiers, text.as_deref(), ctx, action);
     }
 }

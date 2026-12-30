@@ -8,6 +8,11 @@ use patina_when::{Context, When};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+/// The owner of the commands of the shell itself (`pane.split.right`, `tab.new`): it may register
+/// any id outside the name space of the plugins (`plugin.`). Only the app registers under it; a
+/// plugin's commands always carry the plugin's own owner.
+pub const CORE_OWNER: &str = "core";
+
 /// The most commands of all owners, and of one owner.
 pub const MAX_COMMANDS: usize = 8192;
 pub const MAX_COMMANDS_PER_OWNER: usize = 512;
@@ -187,6 +192,7 @@ impl Registry {
 
     /// Adds a command. The id must be unique and inside the owner's name space (`ai.ask` for
     /// `ai`, `plugin.alarm-list.refresh` for `plugin.alarm-list`); the id itself counts as inside.
+    /// The owner [`CORE_OWNER`] may take any id outside `plugin.`.
     pub fn register(&mut self, c: Command) -> Result<(), RegistryError> {
         if !valid_id(c.id.as_str()) || !valid_id(c.owner.as_str()) {
             return Err(RegistryError::BadId(c.id.0.chars().take(64).collect()));
@@ -195,7 +201,8 @@ impl Registry {
             || c.id
                 .as_str()
                 .strip_prefix(c.owner.as_str())
-                .is_some_and(|rest| rest.starts_with('.'));
+                .is_some_and(|rest| rest.starts_with('.'))
+            || (c.owner.as_str() == CORE_OWNER && !c.id.as_str().starts_with("plugin."));
         if !own {
             return Err(RegistryError::NotOwned(c.id, c.owner));
         }
@@ -332,6 +339,22 @@ mod tests {
         }
         r
     }
+    #[test]
+    fn the_core_owner_takes_shell_ids_but_never_a_plugin_name_space() {
+        let mut r = Registry::new();
+        r.register(cmd("pane.split.right", CORE_OWNER)).unwrap();
+        r.register(cmd("tab.new", CORE_OWNER)).unwrap();
+        assert!(matches!(
+            r.register(cmd("plugin.alarm-list.refresh", CORE_OWNER)),
+            Err(RegistryError::NotOwned(..))
+        ));
+        // A plugin is not core by naming itself so.
+        assert!(matches!(
+            r.register(cmd("tab.close", "plugin.core")),
+            Err(RegistryError::NotOwned(..))
+        ));
+    }
+
     #[test]
     fn ids_are_unique_and_inside_the_owner_name_space() {
         let mut r = reg(&[("ai.ask", "ai")]);

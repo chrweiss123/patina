@@ -674,7 +674,7 @@ impl App {
                 let key = self
                     .keymap
                     .chord(Action::InsertPassword)
-                    .map(|chord| chord.display_localized());
+                    .map(|chord| crate::keymap::chord_label(&chord));
                 let message = match (&key, masked) {
                     (Some(key), false) => fill(
                         tr("Saved password for {who} available ({key} inserts it)"),
@@ -1207,7 +1207,9 @@ mod tests {
         let handle = app.w.locate(first).unwrap().1;
         app.set_focus(handle);
         let _ = app.start_ring(&ids, false);
-        let _ = app.run_command(crate::palette_entries::Command::ToggleRecording);
+        let _ = app.run_palette_command(crate::palette_entries::Command::Action(
+            crate::keymap::Action::ToggleEvidenceLog,
+        ));
         assert!(app.focused().session.is_recording(), "{:?}", app.notices);
         let log = app.focused().recording.as_ref().unwrap().path.clone();
         // Typed while broadcasting: both panes run the program; only the focused one gets
@@ -1223,7 +1225,9 @@ mod tests {
         hand_over(&mut app, &store, &offered[0], true);
         assert_eq!(phase(&app), Some(Phase::Inserted(true)));
         wait_for_line(&app, |line| line == hex(SECRET));
-        let _ = app.run_command(crate::palette_entries::Command::ToggleRecording);
+        let _ = app.run_palette_command(crate::palette_entries::Command::Action(
+            crate::keymap::Action::ToggleEvidenceLog,
+        ));
         std::thread::sleep(Duration::from_millis(200));
         let other = app.any_pane(second).unwrap();
         assert!(!other.session.visible_text().contains(&hex(SECRET)));

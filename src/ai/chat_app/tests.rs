@@ -631,7 +631,7 @@ fn the_request_log_has_no_content_and_is_private() {
     assert_eq!(mode(&path), 0o600);
     assert_eq!(mode(&state), 0o700);
     // The palette's "AI request log" shows it in the panel.
-    let _ = app.run_command(crate::palette_entries::Command::AiLog);
+    let _ = app.run_palette_command(crate::palette_entries::Command::AiLog);
     assert!(app.w.ai.show_log);
     let _ = app.view();
 }

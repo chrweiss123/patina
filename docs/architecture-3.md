@@ -202,6 +202,8 @@ pub struct Registry { /* ... */ }
 impl Registry {
     pub fn register(&mut self, c: Command) -> Result<(), RegistryError>;   // id unique
     pub fn remove_owner(&mut self, owner: &ModuleId);
+    // An id starts with its owner (`ai.ask` is owned by `ai`). The owner `core` (CORE_OWNER) is the
+    // shell itself: it may register any id except one under `plugin.`.
     pub fn set_owner_enabled(&mut self, owner: &ModuleId, on: bool);        // off: known, but neither offered nor run
     pub fn owners(&self) -> BTreeSet<ModuleId>;
     pub fn visible(&self, ctx: &Context) -> Vec<&Command>;                 // menus and palette use this
@@ -521,6 +523,12 @@ to the dock points. Planned modules: `ai` (assistant and agent), `files` (file t
 `relay` (share, admin), `broadcast`, `agents` (coding agents), `tunnels` (tunnel and VPN per pane),
 `blocks` (command blocks), `filler` (password filler), `presentation`, `clipboard` (history),
 `preview` (file preview, new). Switched off, a module does nothing and shows nothing.
+
+State (P32, M0): `src/modules/mod.rs` (`Builtin`, `BUILTINS`), `app.rs` (`ModulesApp`: registry, catalogues,
+`modules.toml`, `apply` into the keymap), `page.rs` (the Modules page), `switch.rs` (the switch in the app: hooks,
+toasts, menu entries), `store.rs` (the file). `clipboard` and `preview` are the modules that have moved; the other
+thirteen are `Builtin::new` lines that own their rows of the command table. `command_rights.rs` is the
+`RightCheck` over `rights_app` (the user is never asked, the policy still wins).
 
 ## Customise mode
 

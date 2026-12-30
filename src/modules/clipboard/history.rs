@@ -4,7 +4,7 @@
 //! (expired, cleared, pushed out or at the end). A copy that holds a secret (what the
 //! redaction finds as one: passwords, tokens, keys) is never kept.
 //!
-//! The app side (`cliphistory_app.rs`) offers every copy, expires the entries and lists them.
+//! The app side (`app.rs`) offers every copy, expires the entries and lists them.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};

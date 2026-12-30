@@ -10,11 +10,41 @@ plus one more: a plugin gets a dock point only when you have granted it the righ
 
 ## Switch a module off
 
-Open **Settings → Modules** and turn the module off.
+Open **Settings → Modules**. Every module is listed with its name, a short help, what it needs,
+what it adds and a switch. The built-in modules come first, plugins follow.
 
-- A module that others need cannot go off alone. Patina lists the dependants and switches them off
-  with it. To switch one on again, switch on what it needs first.
+- Turning a module off takes effect at once, with the window open. Its commands do not run any
+  more (a shortcut of it reaches the program again, the command palette and the menus do not list
+  it, a plugin or script that calls it is refused), its settings page section is gone and its
+  background work stops (for example the clipboard history stops remembering copies). Its data and
+  its settings values stay, so turning it on again brings everything back.
+- A module that others need cannot go off alone. Before it goes, the page asks and names the
+  modules that go with it ("Switching off “Clipboard history” also switches off: …"). A toast
+  tells afterwards what was switched off.
+- To switch a module on, the modules it needs must be on first. Patina never switches a module on
+  by itself; it tells you which one to switch on ("Switch on first: …").
 - A plugin shows which dock points it asked for and which it was refused.
+
+### modules.toml
+
+Your choice is kept in `modules.toml`, beside `config.toml`. It lists only the modules whose state
+differs from what the module brings (built-in modules are on by default, plugins are off), so a
+module that is new in a later version starts as it should.
+
+```toml
+version = 1
+
+[modules]
+"clipboard" = false
+"plugin.alarm-list" = true
+```
+
+The file is not trusted. It may be at most 64 KiB and hold 512 entries. An entry with a bad id or
+a value that is not `true` or `false` is dropped and counted in a start-up notice; a module named
+twice is off. A file with bad syntax, of another `version` or with too many entries is not read at
+all: it is renamed to `modules.toml.broken`, Patina starts with the defaults and says so. A module
+that you switched on but whose needs are off stays off, with a notice. The file is written
+atomically with mode 600. The line of a plugin that is not installed (yet) is kept.
 
 ## What a module adds
 
@@ -50,6 +80,98 @@ A contribution that breaks one of these is refused when the module is added.
   rights check of whoever runs it.
 - **Limits** (per module): 16 views, 16 pane types, 64 bar items, 32 mark rules, 64 hover cards
   (16 lines and 4 buttons each), 32 menu entries, 256 commands, 256 bindings, 16 settings sections.
+
+## Add a built-in module in 10 lines
+
+A built-in module is a folder `src/modules/<name>/`:
+
+1. `locales/en.ftl` and `locales/de.ftl`: `module-title`, `module-summary`, `module-adds`, then one
+   `cmd-<command id with dashes>` per command and one `menu-<id>` per menu entry. Every message of
+   the English file must be in the German one (a test checks it); the texts are Fluent.
+2. `module.rs`: `pub(crate) const MODULE: Builtin = Builtin { id, needs, default_on, en, de,
+   contributes, on_enable, on_disable, run };`. For a module with no code of its own yet,
+   `Builtin::new(id, needs, default_on, include_str!("locales/en.ftl"), include_str!("locales/de.ftl"))`
+   is enough.
+3. `mod.rs`: `mod module; pub(super) use module::MODULE;` plus the module's code.
+4. One line in `BUILTINS` and one `mod <name>;` in `src/modules/mod.rs`, and the id in
+   `MODULES` (`src/commands_facts.rs`, it feeds the `module.<id>.enabled` context key).
+5. `contributes()` returns the module's commands (`command(owner, id, right, when, repeats)`),
+   default shortcuts (`binding(id, chord)`), menu entries, bar items, settings sections and rights.
+   Ids must start with the module id; the registry refuses the module otherwise.
+6. `run(app, id)` runs a command of the module that has no other handler; return `None` for any
+   id that is not yours. `on_disable(app)` stops the background work and drops what only lives in
+   memory; `on_enable(app)` starts it.
+7. Anything that does work in the background asks `app.modules.is_enabled("<id>")` first.
+8. Test: switch it off with `app.switch_module("<id>", false)` and check the palette
+   (`palette_entries::build`), the shortcut (`key_command`), the menu (`module_entries`) and the
+   settings schema; then on again. `src/modules/tests.rs` does this for `clipboard`.
+9. The texts of the page come from the manifest; nothing else is needed for the Modules page.
+10. Update the table below, the README and the changelog.
+
+The `clipboard` module (`src/modules/clipboard/`) is the worked example (`preview` is the second): its command, shortcut,
+pane-menu entry, capture and settings section live in its folder.
+
+A module that has not moved yet is a `Builtin::new` line. Its commands are still rows of
+`src/commands_table.rs` with the module as `owner`; the manifest picks them up from there, so such
+a module can already be switched off. To move a feature into its folder:
+
+- Move its table rows into `contributes()`. A row among the first `ACTIONS` rows is a typed
+  shortcut: also remove its `Action` variant, its `Action::ALL` entry and its handler arm in
+  `main.rs`, and count `ACTIONS` down (`src/keymap/tests.rs` keeps the 2.x table that must still
+  come out the same). Run the command from `Builtin.run` instead.
+- Move the entry of the context menu into `menu:` (an entry that is a plain command, with its
+  title as `menu-<id>`). Entries of the pane menu whose command is owned by a module that is off
+  are hidden by the app.
+- Move the settings rows into a manifest section of the module. The 2.x rows stay in the core
+  table with the module as the section owner: the page is hidden while the module is off, the
+  values stay in `settings.toml`.
+- Move the code of the feature (`src/<feature>.rs`, `src/<feature>_app.rs`) into the folder with
+  `git mv`, and fix the `mod` lines in `main.rs` and, for pure files, in `fuzz/src/lib.rs`.
+- Make every background job check `is_enabled`, and stop what runs in `on_disable`.
+
+A module's rights are in the catalogue of `patina-rights`; the module uses its own prefix. A
+command names the right a plugin, script or the AI needs to run it (`right`); the user needs none.
+
+## Built-in modules
+
+The id prefixes are those of [Commands](commands.md). "Commands" are the ids in the command table
+(`src/commands_table.rs`), "Settings" the sections of the settings window, "Rights" the prefixes of
+the rights catalogue (see [Rights](rights.md)). `core` is the shell itself (tabs, panes, search,
+editor, hosts, snippets, themes, the Modules page) and cannot be switched off.
+
+| Module | Commands | Settings | Rights | State |
+|---|---|---|---|---|
+| `ai` | `ai.*` (`toggle`, `ask`, `log`, `docs`, `level`, `agent`) | AI assistant | `ai.chat`, `ai.agent.*` (the agent rights go with `agents`) | switchable |
+| `files` | `files.*` | File browser | `fs.*`, `library.*` | switchable |
+| `case` | `case.*` (evidence log, case file, export) | Evidence log | `evidence.record` | switchable |
+| `secrets` | `secrets.*` | Secrets | `secrets.*` | switchable |
+| `checks` | `checks.*` (none yet) | Connection checks | none of its own | switchable |
+| `soc` | `soc.*` (timeline, triage, decode, IOCs) | SOC tools | `ioc.*` | switchable |
+| `relay` | `relay.*` | Remote access | `relay.*`, `remote.*`, `share.*`, `ssh.share` | switchable |
+| `broadcast` | `broadcast.*` | Broadcast | none of its own | switchable |
+| `agents` | `agents.*` (none yet) | Coding agents | `ai.agent.*` | switchable |
+| `tunnels` | `tunnels.*`, `vpn.*` | Tunnels, VPN | `tunnel.*`, `vpn.*` | switchable |
+| `blocks` | `blocks.*` | Command blocks | none of its own | switchable |
+| `filler` | `filler.*` (password filler) | none | `secrets.read` | switchable |
+| `presentation` | `presentation.*` | Presentation mode | none of its own | switchable |
+| `clipboard` | `clipboard.*` | Clipboard history | `clipboard.history` | moved |
+| `preview` | `preview.*` (`open`, `selection`, `reload`, `find`, `copy`, `source`, `wrap`, `follow`) | File preview | none of its own | moved |
+
+*Switchable* means the module is in the registry, owns its table rows and settings sections and
+can be switched off on the Modules page. *Moved* means its code, texts and manifest live in its
+folder. The agent that moves a module takes its prefixes from this table; two modules never own
+the same prefix. `preview` (the file preview pane, `src/modules/preview/`) is the second module that
+has moved: its commands stay rows of the command table with the module as owner, its settings
+section is owned by it, and its pane type is in its manifest. Switched off, its open previews are
+dropped from memory and their panes show the placeholder of an unknown pane type.
+
+## Notes for the plugin wiring
+
+A plugin module is added with `ModulesApp::registry_mut().add(manifest)` and its texts with
+`catalog_mut()`; after that `App::modules_changed()` re-applies commands, shortcuts, menus and the
+page. The choices in `modules.toml` are applied when the module is added (`apply_choices`). The
+entries a module adds to the pane menu are sent to `Message::Module`, the same path as the
+built-in ones.
 
 ## Mark patterns
 

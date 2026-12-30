@@ -72,6 +72,7 @@ mod de_loghl;
 mod de_menu_settings;
 mod de_meter;
 mod de_misc;
+mod de_modules;
 mod de_notice;
 mod de_outdiff;
 mod de_palette;
@@ -90,6 +91,7 @@ mod de_plugins;
 mod de_policy;
 mod de_polish;
 mod de_present;
+mod de_preview;
 mod de_profiles;
 mod de_recording;
 mod de_relay_share;
@@ -131,7 +133,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 120] = [
+const TABLES: [&[(&str, &str)]; 122] = [
     de_agent::ENTRIES,
     de_agent_stop::ENTRIES,
     de_ai::ENTRIES,
@@ -220,6 +222,7 @@ const TABLES: [&[(&str, &str)]; 120] = [
     de_jobs::ENTRIES,
     de_coding_agents::ENTRIES,
     de_present::ENTRIES,
+    de_preview::ENTRIES,
     de_workspaces::ENTRIES,
     de_git::ENTRIES,
     de_follow::ENTRIES,
@@ -243,6 +246,7 @@ const TABLES: [&[(&str, &str)]; 120] = [
     de_trust::ENTRIES,
     de_panels::ENTRIES,
     de_misc::ENTRIES,
+    de_modules::ENTRIES,
     de_secrets_ui::ENTRIES,
     de_secrets_vault::ENTRIES,
     de_secret_access::ENTRIES,
@@ -793,11 +797,7 @@ pub(crate) mod tests {
         // The titles of the palette are among those checked.
         let palette = join_call_lines(include_str!("palette_entries.rs"));
         let titles = literal_arguments(&palette, "bilingual_entry(", 2);
-        for title in [
-            "Open layout: {name}",
-            "Open host list: {name}",
-            "What's new",
-        ] {
+        for title in ["Open layout: {name}", "Open host list: {name}"] {
             assert!(titles.contains(&title), "{title}: {titles:?}");
         }
     }
@@ -887,12 +887,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn every_action_label_has_a_german_translation() {
-        for action in crate::keymap::Action::ALL {
-            let label = action.english_label();
+    fn every_command_title_has_a_german_translation() {
+        for row in crate::commands_table::ROWS {
             assert!(
-                has_german(label),
-                "missing German text for {action:?}: {label}"
+                has_german(row.english),
+                "missing German text for {}: {}",
+                row.id,
+                row.english
             );
         }
     }

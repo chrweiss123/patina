@@ -55,7 +55,7 @@ impl State {
     /// The real files.
     pub(crate) fn new() -> Self {
         Self {
-            hosts: hosts::lists::default_path(),
+            hosts: crate::inventory_lists::default_path(),
             backups: crate::logging::state_dir().map(|dir| dir.join("backups")),
             ..Self::default()
         }
@@ -401,8 +401,8 @@ mod tests {
                 text: "uptime".into(),
                 ..crate::snippets::Snippet::default()
             });
-        fs::write(
-            dir.join("other-hosts.toml"),
+        crate::inventory_lists::write_text(
+            &dir.join("other-hosts.toml"),
             "[[list]]\nname = \"web\"\nhosts = [\"web1\"]\n\n[[note]]\nhost = \"web1\"\ntext = \"front\"\n",
         )
         .unwrap();
@@ -460,7 +460,7 @@ mod tests {
             .collect();
         assert_eq!(names, ["Uptime"]);
         // The host lists were written, their notes show.
-        let hosts = hosts::lists::load_file(&dir.0.join("hosts.toml")).unwrap();
+        let hosts = crate::inventory_lists::load_file(&dir.0.join("hosts.toml")).unwrap();
         assert_eq!(hosts.lists[0].name, "web");
         assert_eq!(app.host_notes.get("web1"), Some("front"));
         // The backup holds what was there before and reads back.

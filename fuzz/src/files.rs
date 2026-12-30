@@ -8,6 +8,7 @@ use crate::config;
 use crate::hosts::lists;
 use crate::keymap::Keymap;
 use crate::layouts;
+use crate::modules::store as modules_store;
 use crate::plugin::repo;
 use crate::plugin::sources::{self, RepoOrigin};
 use crate::policy::{self, Policy};
@@ -126,6 +127,33 @@ pub fn session_json(data: &[u8]) {
             .iter()
             .any(|leaf| leaf.id == restored.focus));
     }
+}
+
+/// `inventory.json` (the hosts, labels, groups, facts and host info): what is kept is within the
+/// limits, every kept host is usable, and what is written reads back to the same value.
+pub fn inventory_json(data: &[u8]) {
+    use crate::inventory_store as store;
+    let Some(text) = utf8(data) else {
+        return;
+    };
+    let Ok((stored, _dropped)) = store::parse(text) else {
+        return;
+    };
+    assert!(stored.hosts.len() <= store::MAX_HOSTS);
+    assert!(stored.groups.len() <= store::MAX_GROUPS);
+    assert!(stored.info.len() <= store::MAX_INFO);
+    for host in &stored.hosts {
+        assert!(host.to_host().is_some(), "a kept host is usable: {host:?}");
+    }
+    let Ok(written) = store::serialize(&stored) else {
+        return;
+    };
+    let (again, dropped) = store::parse(&written).expect("what is written reads back");
+    assert_eq!(
+        dropped, 0,
+        "nothing of what was written is left out:\n{written}"
+    );
+    assert_eq!(again, stored, "the written file reads back:\n{written}");
 }
 
 /// `hosts.toml` (the host lists and notes): parse, write, parse again; the notes as Patina
@@ -522,4 +550,38 @@ pub fn policy_toml(data: &[u8]) {
             }
         }
     }
+}
+
+/// `modules.toml` (the modules switched on or off): reading never fails, only valid module ids with
+/// a yes/no are kept and at most `MAX_ENTRIES`, a file that cannot be used keeps nothing, and what
+/// is written reads back unchanged with nothing dropped.
+pub fn modules_toml(data: &[u8]) {
+    let Some(text) = utf8(data) else {
+        return;
+    };
+    let read = modules_store::parse(text);
+    assert_eq!(modules_store::parse(text), read, "not deterministic");
+    assert!(read.choices.len() <= modules_store::MAX_ENTRIES);
+    if read.unusable {
+        assert!(
+            read.choices.is_empty(),
+            "a file that cannot be used kept choices"
+        );
+    }
+    for id in read.choices.keys() {
+        assert!(
+            id.len() <= 96 && patina_ids::valid_id(id),
+            "invalid module id kept: {id:?}"
+        );
+    }
+    let again = modules_store::parse(&modules_store::serialize(&read.choices));
+    assert_eq!(
+        again.choices, read.choices,
+        "what is written does not read back"
+    );
+    assert_eq!(
+        again.dropped, 0,
+        "what is written has entries that are dropped"
+    );
+    assert!(!again.unusable);
 }

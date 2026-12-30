@@ -426,7 +426,7 @@ mod tests {
         assert!(entries
             .iter()
             .any(|entry| entry.command == Command::RemoteShells(pc_fp)));
-        let _ = app.run_command(Command::RemoteShells(pc_fp));
+        let _ = app.run_palette_command(Command::RemoteShells(pc_fp));
         let page = shown(&app).expect("the list on the page");
         assert_eq!(page.device, pc_fp);
         assert!(page.problem.is_some_and(|p| p.contains("not running")));

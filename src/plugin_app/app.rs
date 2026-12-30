@@ -516,63 +516,43 @@ impl App {
         )
     }
 
-    /// The commands with default shortcuts, for the keymap (after plugins loaded or stopped).
+    /// The commands of the plugins with their default shortcuts, for the keymap (after plugins
+    /// loaded or stopped).
     pub(crate) fn sync_plugin_keys(&mut self) {
         let commands = self.plugin_key_commands();
-        if self.keymap.plugin_commands() != commands.as_slice() {
-            self.keymap.set_plugin_commands(commands);
-        }
+        self.keymap.sync_plugin_commands(commands);
     }
 
     fn plugin_key_commands(&self) -> Vec<crate::keymap::PluginCommand> {
         self.plugins
             .active
-            .bindings
+            .commands
             .iter()
-            .filter_map(|b| {
-                let id = b.value.command.as_str().to_owned();
-                let owner = b.owner.as_str().strip_prefix("plugin.")?;
-                let command = self
+            .filter_map(|c| {
+                let owner = c.owner.as_str().strip_prefix("plugin.")?;
+                let id = PluginId(owner.to_owned());
+                let command = super::convert::local(&id, c.value.id.as_str())?;
+                let default = self
                     .plugins
                     .active
-                    .commands
+                    .bindings
                     .iter()
-                    .find(|c| c.value.id == b.value.command)?;
-                let chord = crate::keymap::Chord::parse(&b.value.chord.to_string()).ok()?;
+                    .find(|b| b.owner == c.owner && b.value.command == c.value.id)
+                    .and_then(|b| crate::keymap::Chord::parse(&b.value.chord.to_string()).ok());
                 Some(crate::keymap::PluginCommand {
-                    label: fill(
+                    plugin: owner.to_owned(),
+                    command: command.to_owned(),
+                    title: fill(
                         tr("{plugin}: {entry}"),
                         &[
                             ("plugin", &self.plugin_title(owner)),
-                            (
-                                "entry",
-                                &self.plugins.text(owner, command.value.title.as_str()),
-                            ),
+                            ("entry", &self.plugins.text(owner, c.value.title.as_str())),
                         ],
                     ),
-                    id,
-                    default: chord,
+                    default,
                 })
             })
             .collect()
-    }
-
-    /// A key that is the shortcut of a plugin command.
-    pub(crate) fn plugin_shortcut_key(
-        &mut self,
-        key: &iced::keyboard::Key,
-        modifiers: iced::keyboard::Modifiers,
-        text: Option<&str>,
-    ) -> Option<Task<Message>> {
-        let id = self.keymap.plugin_for(key, modifiers, text)?.to_owned();
-        let rest = id.strip_prefix(crate::keymap::PLUGIN_PREFIX)?;
-        let plugin = self.plugins.list.iter().find(|p| {
-            rest.strip_prefix(p.id())
-                .is_some_and(|r| r.starts_with('.'))
-        })?;
-        let command = rest[plugin.id().len() + 1..].to_owned();
-        let plugin = plugin.id().to_owned();
-        Some(self.run_plugin_command(&plugin, &command))
     }
 
     /// Tells the plugins what happened (they get it if they asked for it and may have it).
