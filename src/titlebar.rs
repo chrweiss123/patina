@@ -2062,9 +2062,9 @@ mod tests {
             - dim::space_m();
         for label in ["Broadcast · 3 of 4", "Broadcast · 12 von 12"] {
             assert!(
-                text_width(label, 13.0) * 1.05 <= room,
+                text_width(label, dim::font_ui()) * 1.05 <= room,
                 "{label} needs {} of {room}",
-                text_width(label, 13.0)
+                text_width(label, dim::font_ui())
             );
         }
     }

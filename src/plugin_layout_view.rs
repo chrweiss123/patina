@@ -1953,7 +1953,7 @@ fn tile_view<'a, M: Clone + 'a, H>(
     .spacing(dim::space_xxs());
     let strong = color_text(color);
     let card = container(body)
-        .padding([dim::space_s(), dim::space_m()])
+        .padding(dim::space_s())
         .width(width)
         .clip(true)
         .style(move |_| {
