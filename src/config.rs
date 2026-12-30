@@ -135,7 +135,7 @@ pub struct Settings {
     /// Patina Secrets: when the vault locks itself (see `secrets/`).
     pub secrets: crate::secrets::SecretSettings,
     /// Connection checks of host panes (see `checks.rs`).
-    pub checks: crate::checks::Settings,
+    pub checks: crate::modules::checks::engine::Settings,
     /// The file preview pane (see `preview/`).
     pub preview: PreviewSettings,
 }
@@ -2475,7 +2475,7 @@ impl Reader<'_> {
 
     /// A key of `[checks]`; false if it is not known.
     fn checks_pair(&mut self, key: &str, name: &str, value: Value) -> bool {
-        use crate::checks::{key_ok, INTERVAL_MINUTES, MAX_OFF, MAX_SCOPE_CHARS};
+        use crate::modules::checks::engine::{key_ok, INTERVAL_MINUTES, MAX_OFF, MAX_SCOPE_CHARS};
         let all = self.base;
         let base = &all.checks;
         match key {

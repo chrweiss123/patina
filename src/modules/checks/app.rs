@@ -21,10 +21,10 @@ use std::time::{Duration, Instant};
 use iced::widget::{button, column, container, row};
 use iced::{Element, Length, Subscription, Task};
 
-use crate::check_profiles::Profiles;
-use crate::checks::{self, Cancel, Job, Level, Outcome, Shown};
 use crate::i18n::{count_text, fill, tr};
 use crate::icons::{self, Glyph};
+use crate::modules::checks::engine::{self as checks, Cancel, Job, Level, Outcome, Shown};
+use crate::modules::checks::profiles::Profiles;
 use crate::overlay::{self, CardKind};
 use crate::session::PaneId;
 use crate::theme::{self, dim, ButtonKind, PillKind};
@@ -159,6 +159,9 @@ fn ticks() -> impl iced::futures::Stream<Item = Message> {
 impl App {
     /// The timer: only while a host or a list is opted in.
     pub(crate) fn checks_subscription(&self) -> Subscription<Message> {
+        if !self.modules.is_enabled(super::ID) {
+            return Subscription::none();
+        }
         if self.checks_subscription_on() || self.checks_shown() {
             Subscription::run(ticks)
         } else {
@@ -172,6 +175,10 @@ impl App {
     }
 
     pub(crate) fn checks_message(&mut self, msg: Msg) -> Task<Message> {
+        // Switched off: a late answer, a tick or a click on an old badge does nothing.
+        if !self.modules.is_enabled(super::ID) {
+            return Task::none();
+        }
         match msg {
             Msg::Tick => self.checks_tick(Instant::now()),
             Msg::Done { pane, run, outcome } => {
@@ -259,6 +266,9 @@ impl App {
 
     /// The runs due at `now` (marked as running), and every pane's badge brought up to date.
     pub(crate) fn checks_due(&mut self, now: Instant) -> Vec<(PaneId, u64, Job)> {
+        if !self.modules.is_enabled(super::ID) {
+            return Vec::new();
+        }
         let settings = self.settings.checks.clone();
         if settings.is_off() && !self.checks_shown() {
             return Vec::new();
@@ -337,6 +347,20 @@ impl App {
             }
         }
         jobs
+    }
+
+    /// The module was switched off: every run under way ends, the badges and cards go and the
+    /// host lists read for it are dropped. The settings and the user's own profiles stay.
+    pub(crate) fn checks_stop_all(&mut self) {
+        let metrics = self.metrics;
+        for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
+            for (maximised, pane) in tab.panes_mut_flagged() {
+                if pane.checks.shows() || pane.checks.running.is_some() || pane.checks.card {
+                    pane.change_strip(maximised, metrics, |pane| pane.checks.reset());
+                }
+            }
+        }
+        self.checks.lists = None;
     }
 
     /// The checks of the Linux profiles, for the switches in the settings: those of the loaded

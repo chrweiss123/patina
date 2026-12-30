@@ -21,8 +21,6 @@ mod de_blocks;
 mod de_broadcast;
 mod de_broadcast_menu;
 mod de_case;
-mod de_check_profiles;
-mod de_checks;
 mod de_clicklinks;
 mod de_clipboard;
 mod de_cockpit;
@@ -264,8 +262,8 @@ const TABLES: [&[(&str, &str)]; 128] = [
     de_secret_access::ENTRIES,
     de_secret_providers::ENTRIES,
     de_secret_sources::ENTRIES,
-    de_checks::ENTRIES,
-    de_check_profiles::ENTRIES,
+    crate::modules::checks::de_checks::ENTRIES,
+    crate::modules::checks::de_check_profiles::ENTRIES,
     de_timeline::ENTRIES,
     de_triage::ENTRIES,
 ];

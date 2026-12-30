@@ -27,7 +27,7 @@ mod app;
 mod blocks;
 mod broadcast;
 mod case;
-mod checks;
+pub(crate) mod checks;
 pub(crate) mod clipboard;
 mod files;
 mod filler;

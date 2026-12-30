@@ -439,7 +439,7 @@ fn tokens_and_names_from_the_device_do_not_reach_the_suggested_issue() {
             ),
         ] {
             let shown = shown_unsupported(
-                &check_profiles::Unsupported {
+                &profiles::Unsupported {
                     vendor: Some(vendor),
                     version: Some(version),
                     reason,

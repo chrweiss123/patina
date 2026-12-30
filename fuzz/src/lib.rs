@@ -49,8 +49,6 @@ mod patina {
     pub mod case;
     pub mod case_card;
     pub mod changelog;
-    pub mod check_profiles;
-    pub mod checks;
     pub mod cleantext;
     pub mod clock;
     pub mod colors;
@@ -134,6 +132,13 @@ mod patina {
     pub mod present_settings;
     pub mod present_view;
     pub mod modules {
+        pub mod checks {
+            pub mod de_check_profiles;
+            pub mod de_checks;
+            pub mod engine;
+            pub mod profiles;
+            pub mod settings;
+        }
         pub mod clipboard {
             #[path = "history.rs"]
             pub mod history;
@@ -231,7 +236,6 @@ mod patina {
     pub mod settings_ai;
     pub mod settings_ai_levels;
     pub mod settings_app;
-    pub mod settings_checks;
     pub mod settings_conn;
     pub mod settings_editor;
     pub mod settings_extras;

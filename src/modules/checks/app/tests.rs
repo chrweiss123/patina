@@ -543,3 +543,60 @@ fn the_switches_cover_the_checks_of_every_linux_profile() {
         built_in
     );
 }
+
+/// Whether the settings window has the section of the connection checks.
+fn settings_has_checks_section(app: &mut App) -> bool {
+    app.open_settings();
+    let dialog = app.settings_dialog.as_ref().expect("the settings open");
+    dialog.schema.sections.iter().any(|s| s.id == "checks")
+}
+
+#[test]
+fn switching_the_module_off_stops_the_checks_and_keeps_the_settings() {
+    let setup = Setup::new();
+    let mut app = setup.app();
+    let id = open(&mut app, "web01.example.com");
+    let jobs = app.checks_due(Instant::now());
+    assert_eq!(jobs.len(), 1);
+    let cancel = jobs[0].2.cancel.clone();
+    let _ = app.checks_message(Msg::Toggle(id));
+    assert!(app.any_pane(id).unwrap().checks.card);
+    assert!(settings_has_checks_section(&mut app));
+
+    let _ = app.switch_module("checks", false);
+    // The run under way ends, the badge and the card are gone.
+    assert!(cancel.is_cancelled());
+    assert!(app.any_pane(id).unwrap().checks.running.is_none());
+    assert_eq!(view(&app, id), View::None);
+    assert!(!app.any_pane(id).unwrap().checks.card);
+    // Nothing is started again, a late answer and a tick change nothing.
+    assert!(app
+        .checks_due(Instant::now() + Duration::from_secs(3600))
+        .is_empty());
+    let (pane, run, _) = &jobs[0];
+    let _ = app.checks_message(Msg::Done {
+        pane: *pane,
+        run: *run,
+        outcome: Outcome::NoShared,
+    });
+    let _ = app.checks_message(Msg::Tick);
+    assert_eq!(view(&app, id), View::None);
+    // The page is gone, the values stay.
+    assert!(!settings_has_checks_section(&mut app));
+    assert_eq!(app.settings.checks.hosts, "web*.example.com");
+
+    // On again: the checks run for the opted-in host as before.
+    let _ = app.switch_module("checks", true);
+    assert!(settings_has_checks_section(&mut app));
+    assert_eq!(run_due(&mut app, Instant::now()), 1);
+    assert!(matches!(view(&app, id), View::Done(..)));
+}
+
+#[test]
+fn the_texts_of_the_module_come_in_german() {
+    let modules = crate::modules::ModulesApp::open(None);
+    let id = patina_ids::ModuleId("checks".to_owned());
+    let title = |lang| modules.text(lang, &id, &patina_ids::MsgRef::new("module-title"));
+    assert_eq!(title(crate::i18n::Lang::En), "Connection checks");
+    assert_eq!(title(crate::i18n::Lang::De), "Verbindungsprüfungen");
+}

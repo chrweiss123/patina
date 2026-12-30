@@ -61,7 +61,7 @@ fn the_checks_settings_of_2_5_load_cleanly_and_keep_every_value() {
 /// byte for byte.
 #[test]
 fn the_host_lists_of_2_5_opt_hosts_in_and_are_written_back_unchanged() {
-    use crate::checks::opted_in;
+    use crate::modules::checks::engine::opted_in;
     let temp = TempDir::new();
     let (config_dir, _, _) = copied(&temp, VERSION);
     let settings =
@@ -108,7 +108,7 @@ fn the_own_check_profiles_of_2_5_load_without_a_warning() {
     let before = files(&config_dir.join("check-profiles"));
     assert_eq!(before.len(), 2);
     let (profiles, warnings) =
-        crate::check_profiles::Profiles::load(Some(&config_dir.join("check-profiles")));
+        crate::modules::checks::profiles::Profiles::load(Some(&config_dir.join("check-profiles")));
     assert!(warnings.is_empty(), "{warnings:?}");
     let ids = profiles.ids();
     for id in ["examplenet-switch", "linux", "linux-debian", "junos"] {

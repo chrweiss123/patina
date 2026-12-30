@@ -880,7 +880,7 @@ fn what_the_device_prints_around_a_version_never_reaches_the_issue() {
 fn damaged_and_huge_profile_files_never_panic_and_stay_fast() {
     let valid = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("src/check_profiles/builtin/linux.toml"),
+            .join("src/modules/checks/profiles/builtin/linux.toml"),
     )
     .unwrap();
     let started = std::time::Instant::now();

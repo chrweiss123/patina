@@ -122,42 +122,36 @@ pub enum Detected {
 const BUILT_IN: &[(&str, &str)] = &[
     (
         "unifi-switch",
-        include_str!("check_profiles/builtin/unifi-switch.toml"),
+        include_str!("profiles/builtin/unifi-switch.toml"),
     ),
-    ("vyos", include_str!("check_profiles/builtin/vyos.toml")),
+    ("vyos", include_str!("profiles/builtin/vyos.toml")),
     (
         "unifi-gateway",
-        include_str!("check_profiles/builtin/unifi-gateway.toml"),
+        include_str!("profiles/builtin/unifi-gateway.toml"),
     ),
     (
         "linux-debian",
-        include_str!("check_profiles/builtin/linux-debian.toml"),
+        include_str!("profiles/builtin/linux-debian.toml"),
     ),
     (
         "linux-rhel",
-        include_str!("check_profiles/builtin/linux-rhel.toml"),
+        include_str!("profiles/builtin/linux-rhel.toml"),
     ),
-    ("linux", include_str!("check_profiles/builtin/linux.toml")),
-    ("junos", include_str!("check_profiles/builtin/junos.toml")),
+    ("linux", include_str!("profiles/builtin/linux.toml")),
+    ("junos", include_str!("profiles/builtin/junos.toml")),
     (
         "cisco-nxos",
-        include_str!("check_profiles/builtin/cisco-nxos.toml"),
+        include_str!("profiles/builtin/cisco-nxos.toml"),
     ),
-    (
-        "cisco-ios",
-        include_str!("check_profiles/builtin/cisco-ios.toml"),
-    ),
-    (
-        "aruba-cx",
-        include_str!("check_profiles/builtin/aruba-cx.toml"),
-    ),
+    ("cisco-ios", include_str!("profiles/builtin/cisco-ios.toml")),
+    ("aruba-cx", include_str!("profiles/builtin/aruba-cx.toml")),
     (
         "aruba-aoss",
-        include_str!("check_profiles/builtin/aruba-aoss.toml"),
+        include_str!("profiles/builtin/aruba-aoss.toml"),
     ),
     (
         "hpe-comware",
-        include_str!("check_profiles/builtin/hpe-comware.toml"),
+        include_str!("profiles/builtin/hpe-comware.toml"),
     ),
 ];
 
@@ -194,7 +188,7 @@ pub struct Profiles {
 }
 
 // The runner shows every check of a profile.
-const _: () = assert!(format::MAX_CHECKS <= crate::checks::MAX_ITEMS);
+const _: () = assert!(format::MAX_CHECKS <= crate::modules::checks::engine::MAX_ITEMS);
 
 // The runner shares the profiles with its worker threads.
 const _: () = {

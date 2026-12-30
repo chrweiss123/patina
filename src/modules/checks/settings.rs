@@ -6,9 +6,11 @@
 
 use iced::{Element, Length};
 
-use crate::checks::{Settings as ChecksSettings, INTERVAL_MINUTES, MAX_SCOPE_CHARS};
 use crate::config::Settings;
 use crate::i18n::{fill, tr};
+use crate::modules::checks::engine::{
+    Settings as ChecksSettings, INTERVAL_MINUTES, MAX_SCOPE_CHARS,
+};
 use crate::settings_pages::{
     error_hint, field, muted, section, setting, stepper, stepper_value, switch,
 };

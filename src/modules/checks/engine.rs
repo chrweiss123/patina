@@ -20,7 +20,7 @@
 //! - Host and user come only from `Launch::command` (validated again); the program is started
 //!   without a shell on this computer, the command is one argument for the remote side.
 //! - Every command comes from a profile, and right before it runs it must pass the profile's
-//!   allow rules (`check_profiles::validate_command`) and the live protection: a command that
+//!   allow rules (`profiles::validate_command`) and the live protection: a command that
 //!   `guard::dangerous` names (the built-in list and the user's own) is never run.
 //! - Each command has a time limit, a run has one in all, the output is read up to a cap (a
 //!   larger one counts as no answer), at most one run per pane at a time, and a run ends when
@@ -36,11 +36,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
-use crate::check_profiles::{self, CommandOutput, Detected, Profiles, Status};
 use crate::cleantext::{one_line_max, same_name};
 use crate::connection::Launch;
 use crate::hosts::lists::HostList;
 use crate::i18n::tr;
+use crate::modules::checks::profiles::{self, CommandOutput, Detected, Profiles, Status};
 
 /// `[checks] interval_minutes`: default, smallest, largest.
 pub const INTERVAL_MINUTES: (u32, u32, u32) = (5, 1, 60);
@@ -359,14 +359,14 @@ pub enum Refusal {
 const MAX_COMMAND_CHARS: usize = 512;
 
 /// Whether `command` may run, checked right before it runs: the framework's own floor
-/// ([`floor`]), the profiles' command rule (`check_profiles::validate_command`, the same one a
+/// ([`floor`]), the profiles' command rule (`profiles::validate_command`, the same one a
 /// profile file is checked with when it is loaded), then the live protection with the built-in
 /// rules and the user's own `rules` (a command either list names is never run).
 pub fn allowed(command: &str, rules: &[String]) -> Result<(), Refusal> {
     if let Some(why) = floor(command) {
         return Err(Refusal::NotAllowed(why.to_owned()));
     }
-    check_profiles::validate_command(command).map_err(Refusal::NotAllowed)?;
+    profiles::validate_command(command).map_err(Refusal::NotAllowed)?;
     let builtin = crate::config::default_confirm_commands();
     if let Some(rule) = crate::guard::dangerous(command, &builtin)
         .or_else(|| crate::guard::dangerous(command, rules))
@@ -377,11 +377,11 @@ pub fn allowed(command: &str, rules: &[String]) -> Result<(), Refusal> {
 }
 
 /// The first words a check command may start with: the read-only verbs of
-/// `check_profiles::validate_command` (which then decides about every argument).
+/// `profiles::validate_command` (which then decides about every argument).
 const VERBS: [&str; 16] = [
     "show",
     "display",
-    check_profiles::VYATTA_WRAPPER,
+    profiles::VYATTA_WRAPPER,
     "cat",
     "systemctl",
     "df",
@@ -440,7 +440,7 @@ const FLOOR_FORBIDDEN: [&str; 38] = [
     "system-view",
 ];
 
-/// The floor every command must pass besides `check_profiles::validate_command`, kept apart
+/// The floor every command must pass besides `profiles::validate_command`, kept apart
 /// from it on purpose: the remote side hands the command to a shell or a device's command line,
 /// so a mistake in the profile rule must not be enough to run something else. One line of
 /// printable ASCII without any shell syntax (no chaining, pipes, substitution, redirection,
@@ -487,9 +487,7 @@ fn floor_args(verb: &str, args: &[&str]) -> bool {
     match verb {
         // A device's command line: words only, no options (`display -write` is ImageMagick).
         "show" | "display" => !args.is_empty() && options().next().is_none(),
-        check_profiles::VYATTA_WRAPPER => {
-            args.first() == Some(&"show") && options().next().is_none()
-        }
+        profiles::VYATTA_WRAPPER => args.first() == Some(&"show") && options().next().is_none(),
         "cat" => !args.is_empty() && args.iter().all(|path| READABLE_FILES.contains(path)),
         "systemctl" => {
             words().all(|w| matches!(*w, "list-units" | "is-system-running"))
@@ -770,7 +768,7 @@ pub struct ShownUnsupported {
     pub issue_body: String,
 }
 
-/// An item's state (`check_profiles::Status`, kept here so the app needs nothing else).
+/// An item's state (`profiles::Status`, kept here so the app needs nothing else).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
     Ok,
@@ -865,11 +863,8 @@ pub fn private_words(launch: &Launch) -> Vec<String> {
     words
 }
 
-fn shown_unsupported(
-    unsupported: &check_profiles::Unsupported,
-    private: &[String],
-) -> ShownUnsupported {
-    let (title, body) = check_profiles::enhancement_issue(unsupported);
+fn shown_unsupported(unsupported: &profiles::Unsupported, private: &[String]) -> ShownUnsupported {
+    let (title, body) = profiles::enhancement_issue(unsupported);
     let (title, body) = (scrub(&title, private), scrub(&body, private));
     // Whatever else of the device's text came along (its own name, addresses, users, e-mail
     // addresses, tokens) is masked as presentation mode masks it.
@@ -1008,7 +1003,7 @@ impl Job {
         for command in self.profiles.commands(&id, &enabled) {
             // A probe's answer of a moment ago is used again (`show version` and the like),
             // unless it came without an exit code from a command of a shell (see `run_one`).
-            let cli = check_profiles::cli_command(&command);
+            let cli = profiles::cli_command(&command);
             if let Some((_, output)) = probed
                 .iter()
                 .find(|(probe, output)| *probe == command && (cli || output.exit.is_some()))
@@ -1599,11 +1594,7 @@ mod tests {
         assert!(commands.len() > 20, "{commands:?}");
         for command in &commands {
             assert_eq!(floor(command), None, "{command}");
-            assert_eq!(
-                check_profiles::validate_command(command),
-                Ok(()),
-                "{command}"
-            );
+            assert_eq!(profiles::validate_command(command), Ok(()), "{command}");
             // Nor does the built-in live protection call any of them dangerous.
             assert_eq!(allowed(command, &[]), Ok(()), "{command}");
         }
@@ -1675,7 +1666,7 @@ mod tests {
         // An address's first number is no name of its own.
         assert_eq!(private_words(&launch("192.0.2.7", None)), ["192.0.2.7"]);
         let shown = shown_unsupported(
-            &check_profiles::Unsupported {
+            &profiles::Unsupported {
                 vendor: Some("sw01 AcmeOS".to_owned()),
                 version: Some("9.1".to_owned()),
                 reason: "netops@sw01 said hello".to_owned(),
@@ -1687,7 +1678,7 @@ mod tests {
         assert!(!shown.issue_body.to_lowercase().contains("netops"));
         // Other names and addresses from the device are masked too.
         let shown = shown_unsupported(
-            &check_profiles::Unsupported {
+            &profiles::Unsupported {
                 vendor: Some("AcmeOS".to_owned()),
                 version: Some("9.1".to_owned()),
                 reason: "core-sw7.dc1.example.net 192.0.2.44 admin@example.org".to_owned(),
@@ -2040,7 +2031,7 @@ mod tests {
     fn device_text_is_cleaned_and_cut_for_the_card() {
         let long = format!("\u{1b}[2J{}\u{202E}", "x".repeat(5000));
         let shown = shown_unsupported(
-            &check_profiles::Unsupported {
+            &profiles::Unsupported {
                 vendor: Some(long.clone()),
                 version: Some("1\n2\r\u{7}".to_owned()),
                 reason: long.clone(),

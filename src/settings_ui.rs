@@ -342,8 +342,8 @@ pub enum Change {
     HostsKeepEnded(bool),
     // Shared ssh connections
     HostsShare(bool),
-    /// A `[checks]` setting (see `settings_checks.rs`).
-    Checks(crate::settings_checks::ChecksChange),
+    /// A `[checks]` setting (see `modules/checks/settings.rs`).
+    Checks(crate::modules::checks::settings::ChecksChange),
     /// The keep time of an unused shared connection, in seconds.
     HostsShareKeep(u32),
     /// The host patterns that never share.

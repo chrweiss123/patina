@@ -9,9 +9,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use super::*;
-use crate::check_profiles::{cli_command, Report};
-use crate::checks_app::{badge, View};
 use crate::connection::Launch;
+use crate::modules::checks::app::{badge, View};
+use crate::modules::checks::profiles::{cli_command, Report};
 use crate::test_dir::TempDir;
 use crate::theme::PillKind;
 
@@ -759,7 +759,7 @@ fn a_hostile_own_profile_cannot_send_more_than_the_rules_allow() {
     let shown = run(job(&ssh, &profiles, &[], &[]));
     for command in sent(&dir) {
         assert!(
-            floor(&command).is_none() && check_profiles::validate_command(&command).is_ok(),
+            floor(&command).is_none() && profiles::validate_command(&command).is_ok(),
             "{command}"
         );
         assert!(!command.contains("reboot") && !command.contains("shadow"));
