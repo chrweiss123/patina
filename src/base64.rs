@@ -28,7 +28,7 @@ pub fn encode(bytes: &[u8]) -> String {
 /// missing padding); `None` when the text is not exactly that.
 pub fn decode(text: &str) -> Option<Vec<u8>> {
     let bytes = text.as_bytes();
-    if bytes.len() % 4 != 0 {
+    if !bytes.len().is_multiple_of(4) {
         return None;
     }
     let value = |b: u8| BASE64.iter().position(|c| *c == b).map(|v| v as u32);
