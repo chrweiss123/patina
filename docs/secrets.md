@@ -34,10 +34,15 @@ Keep a second way in: a vault tied to a security key does not open when the key 
 ## Locking
 
 The vault locks itself after 10 minutes without use (`lock_after_minutes` in the
-[`[secrets]` section](configuration.md), 1 to 720) and at once when the screen locks. Time
+[`[secrets]` section](configuration.md), 1 to 720) and within seconds when the screen locks. Time
 asleep counts as unused time. Reading a secret from a script does not count as use, so a
 script cannot keep the vault open. Locking wipes the key and every decrypted value from
 memory.
+
+Patina learns of a screen lock from the desktop over D-Bus (logind's `Lock`, or the screen
+saver's `ActiveChanged`, as GNOME, KDE and Xfce send them). A screen locker that tells neither
+(for example a bare `swaylock` or `i3lock`) is not noticed; then only the idle time locks the
+vault, so choose it short.
 
 ## The Secrets page
 
@@ -56,7 +61,9 @@ vault is unlocked).
   **Change password** changes the password and, if you want, the security key.
 - **Show** reveals a value for 5 seconds; **Copy** puts it on the clipboard once. Neither
   works on what presentation mode would show: while it is on, values stay hidden. Copies of
-  vault values never go into the clipboard history.
+  vault values never go into the clipboard history. The copy itself stays on the system
+  clipboard until something else is copied: locking the vault does not take it back, and every
+  program of your desktop session can read the clipboard.
 - "Where used" takes places separated by commas. A place written as a host (`db01`,
   `admin@db01.example.com`, `ssh://admin@db01:22`) is what the password filler matches.
 
@@ -185,9 +192,9 @@ read the whole password manager while it is unlocked. Its value is read after yo
   the vault password first; nothing is ever free while locked.
 - **confirm**: a card in Patina names the secrets and the program that asks (its path, process
   id, command line, folder and the program that started it), with **Deny** and **Allow once**.
-  "Allow once" works only a moment after the card appears, so a key press meant for something
-  else cannot approve; Enter and Escape deny. Without an answer the request is denied after
-  60 seconds.
+  "Allow once" works only a moment after the card appears (and a moment after Tab moved to
+  it), so keys meant for something else cannot approve; Enter and Escape deny. Without an
+  answer the request is denied after 60 seconds.
 - **confirm and touch**: the card, then a touch of the vault's security key. Without a
   security key set up, such a request is denied.
 - **blocked**: always denied for scripts.
@@ -210,7 +217,9 @@ decide, but they are not proof, because any program of your user can name itself
 For the same reason every program of your user can ask; the approval is the protection, so keep
 "confirm" for what matters. A value that `run` put into a program's environment can be read by
 other processes of your user (`/proc/<pid>/environ`) as long as that program runs, and it is
-inherited by the programs it starts.
+inherited by the programs it starts. Names are not secret: while the vault is unlocked, a
+program can learn whether a secret of a given name exists ("not found" needs no approval; a
+name that exists brings up the card).
 
 ## The password filler
 

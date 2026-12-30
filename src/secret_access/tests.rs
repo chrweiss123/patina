@@ -435,6 +435,88 @@ fn confirm_and_touch_needs_the_key() {
     assert!(matches!(rx.try_recv().unwrap().answer, Answer::Locked));
 }
 
+/// Attack (race): the card the user is about to approve is withdrawn and another request
+/// takes its place. The click meant for the old card, and a click right after the swap, never
+/// approve the new one.
+#[test]
+fn a_click_for_a_withdrawn_card_never_approves_the_next() {
+    let source = FakeSource::new(&[("s", Approval::Confirm, b"v")], false);
+    let now = Instant::now();
+    let mut broker = Broker::default();
+    let (first, first_rx) = incoming(&["s"]);
+    let gone = first.gone.clone();
+    broker.arrive(first, now, Approval::Confirm, Some(&source));
+    let (second, second_rx) = incoming(&["s"]);
+    broker.arrive(second, now, Approval::Confirm, Some(&source));
+    let first_id = broker.front().unwrap().id;
+    let armed = now + ARM_DELAY * 2;
+    assert!(broker.armed(armed));
+    // The first requester hangs up just before the click lands.
+    gone.store(true, Ordering::Relaxed);
+    broker.tick(armed, Approval::Confirm, Some(&source));
+    let second_id = broker.front().unwrap().id;
+    assert_ne!(first_id, second_id);
+    assert!(broker
+        .allow(first_id, armed, Approval::Confirm, Some(&source))
+        .is_none());
+    assert!(broker
+        .allow(
+            second_id,
+            armed + ARM_DELAY / 2,
+            Approval::Confirm,
+            Some(&source)
+        )
+        .is_none());
+    assert!(first_rx.try_recv().is_err());
+    assert!(
+        second_rx.try_recv().is_err(),
+        "approved by a click meant for another card"
+    );
+    // Only a click after the new card's own delay counts.
+    assert!(broker
+        .allow(
+            second_id,
+            armed + ARM_DELAY,
+            Approval::Confirm,
+            Some(&source)
+        )
+        .is_none());
+    assert_eq!(values(second_rx.try_recv().unwrap()), vec![b"v".to_vec()]);
+}
+
+/// Attack: a touch result arrives for a request that never started a touch (still asking,
+/// or only "confirm"). It must not stand in for the approval.
+#[test]
+fn a_touch_that_was_not_asked_for_never_approves() {
+    let source = FakeSource::new(
+        &[
+            ("t", Approval::ConfirmTouch, b"v"),
+            ("c", Approval::Confirm, b"w"),
+        ],
+        true,
+    );
+    let now = Instant::now();
+    let armed = now + ARM_DELAY;
+    for secret in ["t", "c"] {
+        let mut broker = Broker::default();
+        let (request, rx) = incoming(&[secret]);
+        broker.arrive(request, now, Approval::Confirm, Some(&source));
+        let id = broker.front().unwrap().id;
+        broker.touched(id, Ok(()), armed, Approval::Confirm, Some(&source));
+        assert!(
+            rx.try_recv().is_err(),
+            "{secret}: approved by a stray touch"
+        );
+        assert_eq!(broker.front().unwrap().phase, Phase::Ask);
+        // A touch for "confirm + touch" starts only from its own "Allow".
+        if secret == "t" {
+            let job = broker.allow(id, armed, Approval::Confirm, Some(&source));
+            assert!(job.is_some());
+            assert!(rx.try_recv().is_err());
+        }
+    }
+}
+
 #[test]
 fn a_changed_vault_or_level_while_the_card_asks() {
     let now = Instant::now();
@@ -1242,12 +1324,14 @@ fn allow_by_keyboard_or_click_needs_the_delay_then_gives_the_value() {
         rx.try_recv().unwrap().answer,
         Answer::Denied(Denied::User)
     ));
-    // Armed: Tab to it and Enter allow.
+    // Armed: Tab to it, then (after the moment the focus move disarms it) Enter allows.
     let rx = ask(&mut app, &["db"]);
     std::thread::sleep(ARM_DELAY + Duration::from_millis(50));
     let _ = app.secret_access_message(Msg::Tick);
     let _ = app.secret_access_card(1.0, app.w.confirm_focus.shown());
     key(&mut app, named(Named::Tab));
+    std::thread::sleep(ARM_DELAY + Duration::from_millis(50));
+    let _ = app.secret_access_message(Msg::Tick);
     let _ = app.secret_access_card(1.0, app.w.confirm_focus.shown());
     key(&mut app, named(Named::Enter));
     let reply = rx.try_recv().expect("allowed");
@@ -1262,6 +1346,34 @@ fn allow_by_keyboard_or_click_needs_the_delay_then_gives_the_value() {
         values(rx.try_recv().unwrap()),
         vec![b"value of db".to_vec()]
     );
+}
+
+/// Attack: the card comes up unnoticed while the user types in the terminal, and stays longer
+/// than the arming delay. A Tab (shell completion) and the Space or Enter right after it
+/// never approve: the focus move to "Allow once" disarms it for another moment.
+#[test]
+fn keys_typed_in_one_go_never_approve() {
+    use iced::keyboard::key::Named;
+    let (mut app, _dir, _) = app_with(&[("db", Approval::Confirm)], true);
+    for second in [Named::Space, Named::Enter] {
+        let rx = ask(&mut app, &["db"]);
+        std::thread::sleep(ARM_DELAY + Duration::from_millis(50));
+        let _ = app.secret_access_message(Msg::Tick);
+        let _ = app.secret_access_card(1.0, app.w.confirm_focus.shown());
+        assert!(app.secret_access.broker().armed(Instant::now()));
+        key(&mut app, named(Named::Tab));
+        key(&mut app, named(second));
+        assert!(rx.try_recv().is_err(), "Tab and {second:?} approved");
+        // A deliberate press after the moment does.
+        std::thread::sleep(ARM_DELAY + Duration::from_millis(50));
+        let _ = app.secret_access_message(Msg::Tick);
+        let _ = app.secret_access_card(1.0, app.w.confirm_focus.shown());
+        key(&mut app, named(second));
+        assert_eq!(
+            values(rx.try_recv().expect("allowed")),
+            vec![b"value of db".to_vec()]
+        );
+    }
 }
 
 #[test]

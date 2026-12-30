@@ -188,7 +188,26 @@ impl<B: ServiceBus> SecretProvider for SecretServiceProvider<B> {
     fn value(&self, entry: &EntryRef) -> Result<Secret, ProviderError> {
         let path = checked_path(entry.as_str())?;
         // Only items below a collection, never a collection itself.
-        if !path[COLLECTIONS.len()..].contains('/') {
+        let Some((collection, _)) = path.rsplit_once('/') else {
+            return Err(ProviderError::NotFound);
+        };
+        if collection.len() < COLLECTIONS.len() {
+            return Err(ProviderError::NotFound);
+        }
+        // Only what the listing shows: an item of a collection the keyring lists, never one of
+        // Patina's own (a plugin's token), whoever made up the reference.
+        let known = self.bus.collections()?;
+        match known.iter().find(|c| c.path == collection) {
+            None => return Err(ProviderError::NotFound),
+            Some(c) if c.locked => return Err(ProviderError::Locked),
+            Some(_) => {}
+        }
+        let items = self.bus.items(collection)?;
+        let item = items
+            .iter()
+            .find(|item| item.path == path)
+            .ok_or(ProviderError::NotFound)?;
+        if own_item(item) {
             return Err(ProviderError::NotFound);
         }
         self.bus.secret(path)
@@ -498,6 +517,33 @@ mod tests {
             provider.unlock(&EntryRef::new("/org/freedesktop/x")).err(),
             Some(ProviderError::NotFound)
         );
+        assert!(bus.unlocks.lock().unwrap().is_empty());
+    }
+
+    /// Attack: a made-up reference to Patina's own item (a plugin's token) or to an item
+    /// outside the listed collections is refused; the bus never hands out its secret.
+    #[test]
+    fn a_made_up_reference_never_reads_patina_s_own_items() {
+        let bus = FakeBus::sample();
+        let provider = SecretServiceProvider::new(&bus);
+        for bad in [
+            format!("{LOGIN}/2"),
+            format!("{LOGIN}/99"),
+            "/org/freedesktop/secrets/collection/other/1".to_owned(),
+        ] {
+            assert_eq!(
+                provider.value(&EntryRef::new(bad.clone())).err(),
+                Some(ProviderError::NotFound),
+                "{bad}"
+            );
+        }
+        assert!(bus.secrets_read.lock().unwrap().is_empty());
+        // A locked collection's item: refused at once, nothing listed or unlocked.
+        assert_eq!(
+            provider.value(&EntryRef::new(format!("{KPXC}/aa11"))).err(),
+            Some(ProviderError::Locked)
+        );
+        assert!(bus.secrets_read.lock().unwrap().is_empty());
         assert!(bus.unlocks.lock().unwrap().is_empty());
     }
 

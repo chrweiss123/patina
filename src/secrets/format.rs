@@ -399,8 +399,12 @@ pub fn decode_entries(plaintext: &LockedBytes) -> Option<BTreeMap<SecretName, En
         let user = match r.u8()? {
             0 => None,
             1 => {
+                // Patina writes no empty user name ("0" instead): one encoding per vault.
                 let len = usize::from(r.u16()?);
-                Some(text(r.take(len)?, MAX_USER, true)?).filter(|user| !user.is_empty())
+                if len == 0 {
+                    return None;
+                }
+                Some(text(r.take(len)?, MAX_USER, true)?)
             }
             _ => return None,
         };
@@ -558,6 +562,43 @@ mod tests {
         let mut huge = plain.clone();
         huge.as_mut_slice()[..4].copy_from_slice(&u32::MAX.to_be_bytes());
         assert!(decode_entries(&huge).is_none());
+        // An empty user name written as present: never written by Patina, refused (one
+        // encoding per vault, so what decodes encodes back the same).
+        let mut empty_user = LockedBytes::zeroed(PAD);
+        let mut w = Writer {
+            out: empty_user.as_mut_slice(),
+            at: 0,
+        };
+        w.put(&1u32.to_be_bytes());
+        w.put(&[1, b'a']);
+        w.put(&1u32.to_be_bytes());
+        w.put(b"v");
+        w.put(&[1, 0, 0]);
+        w.put(&0u32.to_be_bytes());
+        w.put(&[0]);
+        w.put(&[0; 16]);
+        w.put(&[0, 0]);
+        assert!(decode_entries(&empty_user).is_none());
+        // The same with no user: fine, and it encodes back to the same bytes.
+        let mut no_user = LockedBytes::zeroed(PAD);
+        let mut w = Writer {
+            out: no_user.as_mut_slice(),
+            at: 0,
+        };
+        w.put(&1u32.to_be_bytes());
+        w.put(&[1, b'a']);
+        w.put(&1u32.to_be_bytes());
+        w.put(b"v");
+        w.put(&[0]);
+        w.put(&0u32.to_be_bytes());
+        w.put(&[0]);
+        w.put(&[0; 16]);
+        w.put(&[0, 0]);
+        let entries = decode_entries(&no_user).unwrap();
+        assert_eq!(
+            encode_entries(&entries).unwrap().as_slice(),
+            no_user.as_slice()
+        );
     }
 
     #[test]

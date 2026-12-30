@@ -81,6 +81,16 @@ fn policy() -> Policy {
     kdf::tests::TEST_POLICY
 }
 
+/// The parser of the vault file and the decoder of its entries for the fuzz target `vault`
+/// (fuzz/src/vault_files.rs).
+#[cfg(fuzzing)]
+pub mod fuzzing {
+    pub use super::format::{decode_entries, encode_entries, open, parse, MAX_PLAINTEXT};
+    pub use super::kdf::{KdfParams, Policy};
+    pub use super::memory::LockedBytes;
+    pub use super::model::MAX_ENTRIES;
+}
+
 /// The shortest vault password (characters).
 pub const MIN_PASSWORD_CHARS: usize = 8;
 
@@ -289,6 +299,21 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
+/// The lock of the vault's writers: `<vault>.lock` next to the file (the folder is made sure
+/// of first, as for the write), held while a write checks and replaces the file.
+fn writer_lock(path: &Path) -> Result<std::fs::File, Error> {
+    let (Some(dir), Some(file)) = (
+        path.parent().filter(|dir| !dir.as_os_str().is_empty()),
+        path.file_name(),
+    ) else {
+        return Err(Error::Io(io::ErrorKind::InvalidInput));
+    };
+    crate::logging::make_state_dir(dir)?;
+    let mut name = file.to_owned();
+    name.push(".lock");
+    crate::instance::lock(&dir.join(name)).map_err(|_| Error::Io(io::ErrorKind::WouldBlock))
+}
+
 /// The keys derived from the password (and security key) for one header.
 fn derive(
     password: &Password,
@@ -433,6 +458,9 @@ impl Vault {
     /// Writes the vault with a fresh nonce, unless the file changed since this vault last
     /// read or wrote it.
     fn save(&mut self) -> Result<(), Error> {
+        // One writer at a time (another Patina): the check below and the write under one lock,
+        // so two writers can never both pass the check and one lose the other's change.
+        let _lock = writer_lock(&self.path)?;
         let current = match read_file(&self.path) {
             Ok(bytes) => Some(sha256(&bytes)),
             Err(Error::NoVault) => None,
@@ -729,6 +757,8 @@ pub struct Secrets {
     vault: Option<Vault>,
     last_use: BootTime,
     screen: Option<Box<dyn ScreenLock>>,
+    /// An unlock is on its way ([`Secrets::begin_unlock`]): a screen lock meanwhile counts.
+    unlocking: bool,
     /// The vault may have changed since the masking got its values ([`Secrets::sync_mask`]).
     mask_stale: bool,
 }
@@ -741,6 +771,7 @@ impl Secrets {
             vault: None,
             last_use: BootTime::now(),
             screen: None,
+            unlocking: false,
             mask_stale: false,
         }
     }
@@ -758,20 +789,55 @@ impl Secrets {
         self.vault.is_some()
     }
 
-    /// Takes a vault that was just made or unlocked; starts watching the screen lock.
-    pub fn opened(&mut self, vault: Vault) {
-        #[cfg(not(test))]
+    /// An unlock starts (Argon2 and the security key run on a thread): the screen lock is
+    /// watched from now on, and a lock before [`Secrets::opened`] keeps the vault locked.
+    pub fn begin_unlock(&mut self) {
+        self.watch_screen();
+        // A lock of the screen before this unlock does not count for it, but it locks a vault
+        // that is open (the regular check has not seen it yet).
+        if self
+            .screen
+            .as_mut()
+            .is_some_and(|screen| screen.locked_since_last())
+        {
+            self.lock();
+        }
+        self.unlocking = true;
+    }
+
+    fn watch_screen(&mut self) {
+        #[cfg(not(any(test, fuzzing)))]
         if self.screen.is_none() {
             self.screen = Some(lock::system_screen_lock());
         }
-        // A lock of the screen before this unlock does not count.
-        if let Some(screen) = self.screen.as_mut() {
-            let _ = screen.locked_since_last();
+    }
+
+    /// Takes a vault that was just made or unlocked; starts watching the screen lock. After
+    /// [`Secrets::begin_unlock`], a screen lock while the unlock ran wins: the vault is wiped
+    /// and stays locked (false).
+    pub fn opened(&mut self, vault: Vault) -> bool {
+        self.watch_screen();
+        let locked = self
+            .screen
+            .as_mut()
+            .is_some_and(|screen| screen.locked_since_last());
+        // While the unlock ran, or while a vault was open (not seen yet by the regular check):
+        // the screen lock wins.
+        let during = std::mem::take(&mut self.unlocking) || self.vault.is_some();
+        if locked && during {
+            log::info!(
+                "secrets: the screen was locked while the vault was unlocked; it stays locked"
+            );
+            drop(vault);
+            self.lock();
+            return false;
         }
+        // Without `begin_unlock`, a lock of the screen before this unlock does not count.
         self.vault = Some(vault);
         mask::publish(self.vault.as_ref());
         self.mask_stale = false;
         self.touch();
+        true
     }
 
     /// The open vault, for reading (does not count as use).

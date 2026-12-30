@@ -89,7 +89,8 @@ downloads are written anew each time and are no data formats.
 ## Secrets vault
 
 `secrets/vault` in the data folder (folder 700, file 600, written to a temporary file, flushed
-and renamed into place, never through a link) holds the secrets of Patina Secrets. Everything
+and renamed into place, never through a link; writers take turns through the empty lock file
+`secrets/vault.lock`) holds the secrets of Patina Secrets. Everything
 but the header is encrypted; numbers are big-endian.
 
 | Part | Bytes | Content |

@@ -274,11 +274,7 @@ impl Fido2 for Fido2Cli {
         let file = dir.0.join("param");
         crate::config::write_new(&file, input.as_bytes()).map_err(|_| FidoError::NotConfirmed)?;
         let file_arg = file.to_string_lossy().into_owned();
-        let mut pin_line = Zeroizing::new(Vec::new());
-        if let Some(pin) = pin {
-            pin_line.extend_from_slice(pin.as_bytes());
-            pin_line.push(b'\n');
-        }
+        let pin_line = pin_line(pin);
         let args = ["-M", "-h", "-i", &file_arg, device, "es256"];
         let out = run(&self.cred, &args, Some(&dir.0), &pin_line, TOUCH_TIMEOUT)?;
         if !out.ok {
@@ -387,9 +383,7 @@ fn run(
     };
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let mut bytes = Zeroizing::new(Vec::new());
-        let result = (&mut stdout).take(MAX_OUTPUT + 1).read_to_end(&mut bytes);
-        let _ = tx.send(result.map(|_| bytes));
+        let _ = tx.send(read_output(&mut stdout));
     });
     let deadline = Instant::now() + timeout;
     let stdout = loop {
@@ -421,6 +415,25 @@ fn run(
             }
         }
     }
+}
+
+/// The PIN and a line break for a tool's stdin, reserved at once: the PIN never moves to a
+/// bigger buffer (which would leave an unwiped copy behind).
+fn pin_line(pin: Option<&Password>) -> Zeroizing<Vec<u8>> {
+    let mut line = Zeroizing::new(Vec::with_capacity(pin.map_or(0, |pin| pin.len() + 1)));
+    if let Some(pin) = pin {
+        line.extend_from_slice(pin.as_bytes());
+        line.push(b'\n');
+    }
+    line
+}
+
+/// A tool's output up to one byte over [`MAX_OUTPUT`] (to tell), into a buffer of that size
+/// reserved at once: the output (the `hmac-secret` answer) never moves to a bigger buffer.
+fn read_output(out: &mut impl Read) -> std::io::Result<Zeroizing<Vec<u8>>> {
+    let mut bytes = Zeroizing::new(Vec::with_capacity(MAX_OUTPUT as usize + 1));
+    out.take(MAX_OUTPUT + 1).read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 fn encode_base64(bytes: &[u8]) -> String {
@@ -1007,6 +1020,139 @@ pub(crate) mod tests {
             tools.cli().touch(&key.credential()).err(),
             Some(FidoError::Invalid)
         );
+    }
+
+    /// Attack: device names from `fido2-token -L` that are options, paths elsewhere or
+    /// garbage never become an argument of `fido2-assert`.
+    #[test]
+    fn hostile_device_names_never_reach_the_tool() {
+        let key = SoftKey::new();
+        for devices in [
+            "-h: evil\n",
+            "--output=/tmp/x: evil\n",
+            "/dev/hidraw3 -o /tmp/x: evil\n",
+            "/dev/hidraw3/../sda: evil\n",
+            "/dev/hidraw99999: evil\n",
+            " /dev/hidraw3: evil\n",
+            "/dev/hidraw3\n",
+            "",
+        ] {
+            let tools = FakeTools::new(devices);
+            tools.set(
+                "fido2-assert.out",
+                &key.assert_output(&CHALLENGE, FLAG_UP, None),
+            );
+            assert_eq!(
+                tools.cli().touch(&key.credential()).err(),
+                Some(FidoError::NoKey),
+                "{devices:?}"
+            );
+            assert_eq!(tools.read("fido2-assert.args"), "", "{devices:?}");
+        }
+    }
+
+    /// Attack: the tools get nothing of Patina's environment (no `BW_SESSION`, no
+    /// `LD_PRELOAD`, no `HOME`) and no terminal to read a PIN from (a session of their own).
+    #[test]
+    fn the_tools_run_without_environment_or_terminal() {
+        let tools = FakeTools::new(ONE_KEY);
+        let key = SoftKey::new();
+        tools.set(
+            "fido2-assert.out",
+            &key.assert_output(&CHALLENGE, FLAG_UP, None),
+        );
+        let d = tools.dir.0.display();
+        let script = format!(
+            "#!/bin/sh\nenv > '{d}/env'\ncat /proc/$$/stat > '{d}/stat'\necho $$ > '{d}/pid'\n\
+             cat > /dev/null\ncat '{d}/fido2-assert.out'\n"
+        );
+        let path = tools.path(ASSERT);
+        std::fs::remove_file(&path).unwrap();
+        crate::config::write_new(&path, script.as_bytes()).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        tools.cli().touch(&key.credential()).unwrap();
+        let env = tools.read("env");
+        for name in ["HOME=", "XDG_", "BW_SESSION", "LD_PRELOAD", "USER="] {
+            assert!(!env.contains(name), "{name} in {env:?}");
+        }
+        // /proc/<pid>/stat: pid (comm) state ppid pgrp session tty_nr ...
+        let stat = tools.read("stat");
+        let after = stat.rsplit_once(')').expect("a stat line").1;
+        let fields: Vec<&str> = after.split_whitespace().collect();
+        let pid = tools.read("pid").trim().to_owned();
+        assert_eq!(fields[3], pid, "a session of its own: {stat}");
+        assert_eq!(fields[4], "0", "no controlling terminal: {stat}");
+    }
+
+    /// Attack: a tool that floods its output is cut off at the cap; nothing it printed is
+    /// taken.
+    #[test]
+    fn a_flooding_tool_is_cut_off() {
+        let flood = format!("/dev/hidraw3: {}\n", "x".repeat(MAX_OUTPUT as usize + 10));
+        let tools = FakeTools::new(&flood);
+        let key = SoftKey::new();
+        assert_eq!(
+            tools.cli().touch(&key.credential()).err(),
+            Some(FidoError::Invalid)
+        );
+        assert_eq!(tools.read("fido2-assert.args"), "");
+        // An answer over the cap from the assert tool: refused as well.
+        let tools = FakeTools::new(ONE_KEY);
+        let mut answer = key.assert_output(&CHALLENGE, FLAG_UP, None);
+        answer.push_str(&"A".repeat(MAX_OUTPUT as usize));
+        tools.set("fido2-assert.out", &answer);
+        assert_eq!(
+            tools.cli().touch(&key.credential()).err(),
+            Some(FidoError::Invalid)
+        );
+    }
+
+    /// Attack: a recorded answer (to an earlier challenge) is replayed; the fresh challenge
+    /// makes it fail even though its signature is genuine.
+    #[test]
+    fn a_replayed_touch_does_not_verify() {
+        let tools = FakeTools::new(ONE_KEY);
+        let key = SoftKey::new();
+        let old = [0x11; 32];
+        tools.set("fido2-assert.out", &key.assert_output(&old, FLAG_UP, None));
+        assert_eq!(
+            tools.cli().touch(&key.credential()).err(),
+            Some(FidoError::Invalid)
+        );
+        // The echo forged to the fresh challenge, the signature still over the old one.
+        let replay = key.assert_output(&old, FLAG_UP, None);
+        let forged = replay.replacen(&encode_base64(&old), &encode_base64(&CHALLENGE), 1);
+        tools.set("fido2-assert.out", &forged);
+        assert_eq!(
+            tools.cli().touch(&key.credential()).err(),
+            Some(FidoError::Invalid)
+        );
+    }
+
+    /// The PIN and the tool's output (the `hmac-secret` answer) stay in the one buffer they
+    /// got: nothing is left behind in a buffer given up when it grew.
+    #[test]
+    fn pin_and_tool_output_never_move() {
+        let pin = Password::new(b"12345678901234567890");
+        let line = pin_line(Some(&pin));
+        assert_eq!(line.as_slice(), b"12345678901234567890\n");
+        assert_eq!(line.capacity(), 21);
+        assert!(pin_line(None).is_empty());
+        /// A reader that hands out its bytes a few at a time.
+        struct Trickle(Vec<u8>, usize);
+        impl Read for Trickle {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let n = buf.len().min(7).min(self.0.len() - self.1);
+                buf[..n].copy_from_slice(&self.0[self.1..self.1 + n]);
+                self.1 += n;
+                Ok(n)
+            }
+        }
+        for len in [0, 100, 5000, MAX_OUTPUT as usize, MAX_OUTPUT as usize + 50] {
+            let out = read_output(&mut Trickle(vec![b'a'; len], 0)).unwrap();
+            assert_eq!(out.len(), len.min(MAX_OUTPUT as usize + 1));
+            assert_eq!(out.capacity(), MAX_OUTPUT as usize + 1, "{len}");
+        }
     }
 
     #[test]

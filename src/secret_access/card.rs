@@ -3,7 +3,8 @@
 //! says), and the answer. "Deny" is the default: Enter, Escape and a click beside the card
 //! deny. "Allow once" is usable only a moment after the card asks (a key press already on its
 //! way cannot approve), then by a click, or by Tab to it and Enter or Space. While the vault
-//! is locked the card asks for the vault password first.
+//! is locked the card asks for the vault password first. Tab to "Allow once" disarms it for the
+//! same moment again, so keys typed in one go never approve.
 
 use iced::widget::{column, row};
 use iced::{Element, Length};
@@ -17,6 +18,9 @@ use crate::overlay::{self, CardKind, Place};
 use crate::present_view::{secret_input, text};
 use crate::secrets::Approval;
 use crate::theme::{self, ButtonKind, PillKind};
+
+/// The keyboard focus slot of "Allow once" (after "Deny", slot 0).
+pub const ALLOW_SLOT: usize = 1;
 
 /// What the card shows; every text already passed through the presentation masking.
 pub struct View<'a> {

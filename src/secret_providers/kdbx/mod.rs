@@ -75,7 +75,7 @@ pub fn composite_key(
 /// holds the plaintext once decrypted in place).
 fn read_file(path: &Path) -> Result<Zeroizing<Vec<u8>>, ProviderError> {
     let missing = |_| ProviderError::Unavailable("The database file cannot be read.");
-    let file = std::fs::File::open(path).map_err(missing)?;
+    let file = keyfile::open_regular(path).map_err(missing)?;
     let meta = file.metadata().map_err(missing)?;
     if !meta.is_file() {
         return Err(ProviderError::Unavailable(

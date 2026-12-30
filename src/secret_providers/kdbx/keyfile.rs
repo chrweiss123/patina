@@ -25,9 +25,23 @@ const SMALL: u64 = 1 << 20;
 /// The largest key file hashed (KeePass has no limit; this only bounds the time).
 pub const MAX_KEY_FILE: u64 = 1 << 30;
 
+/// Opens `path` for reading if it is a regular file: never waits on a FIFO (`O_NONBLOCK`, which
+/// changes nothing for a regular file) and never streams a device such as `/dev/zero`.
+pub fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    }
+    Ok(file)
+}
+
 /// The 32-byte key of a key file.
 pub fn load(path: &Path) -> Result<Zeroizing<[u8; 32]>, ProviderError> {
-    let mut file = std::fs::File::open(path)
+    let mut file = open_regular(path)
         .map_err(|_| ProviderError::Unavailable("The key file cannot be read."))?;
     let size = file
         .metadata()
@@ -49,7 +63,7 @@ pub fn load(path: &Path) -> Result<Zeroizing<[u8; 32]>, ProviderError> {
         }
     }
     // Large: only ever hashed, streamed from the start.
-    let mut file = std::fs::File::open(path)
+    let mut file = open_regular(path)
         .map_err(|_| ProviderError::Unavailable("The key file cannot be read."))?;
     let mut context = digest::Context::new(&digest::SHA256);
     let mut buffer = Zeroizing::new(vec![0u8; 64 * 1024]);
@@ -131,7 +145,7 @@ fn xml_key(bytes: &[u8]) -> Result<Option<Zeroizing<[u8; 32]>>, ProviderError> {
     } = parsed;
     if version.starts_with("1.0") {
         let mut decoded = Zeroizing::new(Vec::new());
-        if !base64::decode_into(data.as_bytes(), &mut decoded, 64) {
+        if !base64::decode_into(data.trim().as_bytes(), &mut decoded, 64) {
             return Ok(None);
         }
         return Ok(<[u8; 32]>::try_from(decoded.as_slice())
@@ -139,7 +153,7 @@ fn xml_key(bytes: &[u8]) -> Result<Option<Zeroizing<[u8; 32]>>, ProviderError> {
             .map(Zeroizing::new));
     }
     if version.starts_with("2.0") {
-        let Some(key) = hex32(data.as_bytes()) else {
+        let Some(key) = hex32(data.trim().as_bytes()) else {
             return Ok(None);
         };
         // The check value is optional (KeePass checks it when it is there).
@@ -209,8 +223,11 @@ fn parse_xml(bytes: &[u8]) -> Option<XmlKey> {
                     if target.len() + text.len() > 4096 {
                         return None;
                     }
-                    // Reserved once: the key's text never moves to a new buffer.
-                    target.reserve_exact(4096);
+                    // Reserved once: the key's text never moves to a new buffer (the text
+                    // may come in parts, for example around a comment).
+                    if target.capacity() < 4096 {
+                        target.reserve_exact(4096 - target.len());
+                    }
                     target.push_str(text);
                 }
             }
@@ -221,7 +238,7 @@ fn parse_xml(bytes: &[u8]) -> Option<XmlKey> {
     }
     (seen_data && !version.is_empty()).then_some(XmlKey {
         version: version.trim().to_owned(),
-        data: Zeroizing::new(data.trim().to_owned()),
+        data,
         hash,
     })
 }
@@ -311,6 +328,17 @@ mod tests {
         }
     }
 
+    /// Attack: the key's text in parts (split by a comment). It still reads, and its first
+    /// part is never left behind in a buffer that was given up when the text grew.
+    #[test]
+    fn a_key_in_parts_stays_in_one_buffer() {
+        let file = v2(&KEY, &check(&KEY)).replacen("\n\t\t\t", "\n<!-- part -->\t\t\t", 2);
+        assert!(file.contains("<!-- part -->"));
+        assert_eq!(*key_of(file.as_bytes()).unwrap(), KEY);
+        let parsed = parse_xml(file.as_bytes()).unwrap();
+        assert_eq!(parsed.data.capacity(), 4096);
+    }
+
     #[test]
     fn files_on_disk_small_and_large() {
         let dir = crate::test_dir::TempDir::new();
@@ -331,5 +359,33 @@ mod tests {
             load(&dir.0.join("missing")),
             Err(ProviderError::Unavailable(_))
         ));
+    }
+
+    /// Attack: a FIFO or a device in place of the key file (or the database). Refused at
+    /// once: nothing waits for a writer that never comes, nothing streams `/dev/zero`.
+    #[test]
+    fn a_fifo_or_device_is_no_key_file() {
+        let dir = crate::test_dir::TempDir::new();
+        let fifo = dir.0.join("key.fifo");
+        let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a valid C string for the duration of the call.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let started = std::time::Instant::now();
+        for path in [
+            fifo.as_path(),
+            Path::new("/dev/zero"),
+            Path::new("/dev/null"),
+        ] {
+            assert!(
+                matches!(load(path), Err(ProviderError::Unavailable(_))),
+                "{}",
+                path.display()
+            );
+            assert!(matches!(
+                super::super::read_file(path),
+                Err(ProviderError::Unavailable(_))
+            ));
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 }

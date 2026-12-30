@@ -276,6 +276,8 @@ impl App {
         let Some(password) = self.secrets_page().map(|page| page.take_unlock()) else {
             return Task::none();
         };
+        // A screen lock while it runs keeps the vault locked (see `Secrets::opened`).
+        self.secrets.begin_unlock();
         Task::perform(
             updater::blocking(move || unlock_job(&path, &password, security_key().as_ref())),
             |result| {
@@ -414,7 +416,15 @@ impl App {
     pub(crate) fn secrets_opened(&mut self, created: bool, result: Result<Vault, Error>) {
         match result {
             Ok(vault) => {
-                self.secrets.opened(vault);
+                if !self.secrets.opened(vault) {
+                    // The screen was locked while it ran.
+                    self.secrets_finished(
+                        tr("The screen was locked meanwhile: unlock the vault again."),
+                        true,
+                    );
+                    self.secrets_page_refresh();
+                    return;
+                }
                 self.secrets_forget_clips();
                 let text = if created {
                     tr("The vault is created and unlocked.")

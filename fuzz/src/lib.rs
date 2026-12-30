@@ -50,6 +50,7 @@ mod patina {
     pub mod case_card;
     pub mod changelog;
     pub mod cleantext;
+    pub mod cliphistory;
     pub mod clock;
     pub mod colors;
     pub mod compare;
@@ -172,6 +173,11 @@ mod patina {
     // The KDBX reader and the providers that need no keyring (`secret_service` is left out
     // under `cfg(fuzzing)`: it needs the D-Bus keyring).
     pub mod secret_providers;
+    // The vault (without the screen lock's D-Bus listener under `cfg(fuzzing)`), its settings
+    // page and a stand-in for its application side (`secrets_app.rs` needs `main.rs`).
+    pub mod secrets;
+    #[path = "../fuzz/src/secrets_app_stub.rs"]
+    pub mod secrets_app;
     pub mod selection_text;
     pub mod semsearch;
     pub mod serial;
@@ -195,6 +201,7 @@ mod patina {
     pub mod settings_profiles;
     pub mod settings_rules;
     pub mod settings_search;
+    pub mod settings_secrets;
     pub mod settings_selections;
     pub mod settings_snippets;
     pub mod settings_tools;
@@ -278,6 +285,7 @@ mod team;
 mod times;
 mod tmux;
 mod tunnel_files;
+mod vault_files;
 mod wireguard;
 mod workspace_file;
 
@@ -323,5 +331,6 @@ pub use team::{team_entry, team_wire};
 pub use times::{timestamp, tzif};
 pub use tmux::tmux_control;
 pub use tunnel_files::tunnels_toml;
+pub use vault_files::vault;
 pub use wireguard::wireguard_conf;
 pub use workspace_file::workspace_file;
