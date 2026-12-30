@@ -64,10 +64,10 @@ fn reading_commands_pass() {
         "ls -la /tmp ~/.ssh",
         "find /tmp -mtime -2 -ls",
         "iptables -L -n -v",
-        "iptables -t nat -S",
+        "iptables -S",
         "/usr/bin/id",
         "date",
-        "hostname -f",
+        "hostname -s",
         "ip -6 route",
         "ip -s -f inet addr",
         "ip --brief addr",
@@ -77,11 +77,11 @@ fn reading_commands_pass() {
         "grep -n sshd /var/log/auth.log",
         "grep -c -i failed /var/log/secure /var/log/auth.log",
         "lsof -i -n -P",
-        "lsof -i:22",
+        "lsof -n -i:22",
         "rpm -qa",
-        "rpm -Va",
-        "dpkg -l",
-        "dpkg -S /usr/bin/ssh",
+        "rpm -Va --noscripts",
+        "dpkg -l --no-pager",
+        "dpkg -S /usr/bin/ssh --no-pager",
         "getent passwd",
         "nft list ruleset",
         "nft -a list table inet filter",
@@ -112,7 +112,15 @@ fn reading_commands_pass() {
         "who -a",
         "id ops",
         "getfacl /etc/shadow",
-        "resolvectl dns eth0",
+        "ss -tn dst 192.0.2.7",
+        "ss -tn dst 192.0.2.0/24 dport = :22",
+        "ss -tn src 2001:db8::1",
+        "df -h /var",
+        "cat /etc/cron.d/*",
+        "systemctl status user@1000.service --no-pager",
+        "who am i",
+        "smartctl -l error /dev/nvme0",
+        "resolvectl dns eth0 --no-pager",
         "smartctl -a /dev/sda",
         "ls -la /etc/cron.d/*",
         "cat ~/.ssh/id_*.pub",
@@ -501,6 +509,107 @@ fn bypasses_of_the_old_denylist_are_refused() {
         check("cat /proc/kcore"),
         Err(Refusal::Path("/proc/kcore".into()))
     );
+    // Found by the second review: optional values, response files, settings through a
+    // log name, a value counted as an operand, DNS, kernel modules, utmp files, decompressors.
+    for command in [
+        "grep x --color /dev/watchdog /etc/hostname",
+        "grep --color /proc/kmsg x /etc/hostname",
+        "strings -n @/dev/watchdog /etc/hostname",
+        "strings @/proc/kmsg",
+        "smartctl -l scterc,70,70 /dev/sda",
+        "smartctl -l scterc,0,0 /dev/sda",
+        "smartctl --log=scttempint,1,p /dev/sda",
+        "smartctl -l sataphy,reset /dev/sda",
+        "vmstat -S M 1",
+        "rpm -Va",
+        "rpm -V openssh-server",
+        "rpm -qa --noscripts",
+        "lsof -n -i@x.attacker.example",
+        "ss -t dst x.attacker.example",
+        "ss -t dst cafe.de",
+        "ss -t dst 192.0.2.7:ssh.attacker.example",
+        "who watchdog",
+        "who am watchdog",
+        "users watchdog",
+        "hostname -f",
+        "hostname --fqdn",
+        "hostname -A",
+        "who --lookup",
+        "last -d",
+        "last --dns",
+        "ss -r",
+        "ss --resolve",
+        "ss -S",
+        "ss -d",
+        "ss -tw",
+        "file -p /etc/passwd",
+        "file -z /tmp/x.gz",
+        "lsusb -v",
+        "iptables -t nat -L -n",
+        "iptables -t raw -S",
+        "journalctl -D /var/log/journal --no-pager",
+        "journalctl -n /dev/watchdog --no-pager",
+        "journalctl --since /dev/watchdog --no-pager",
+        "ls /net/attacker.example",
+        "stat /net/attacker.example/x",
+        "lsns -p @/dev/watchdog",
+    ] {
+        assert!(
+            matches!(check(command), Err(Refusal::Argument(..))),
+            "{command}: {:?}",
+            check(command)
+        );
+    }
+    for command in [
+        "df /dev/watchdog",
+        "cat /etc/.[.]/dev/watchdog",
+        "cat /etc/.[.]/proc/kmsg",
+        "head -c 1 ~/.[.]/.[.]/dev/watchdog",
+        "cat ~/dev/watchdog",
+        "cat ~/proc/kmsg",
+        "cat /etc/.*",
+        "cat /etc/*/passwd",
+        "cat /sys/bus/pci/devices/0000:00:1f.3/config",
+        "cat /sys/class/net/eth0/device/config",
+        "cat /sys/bus/pci/devices/0000:00:1f.3/resource0",
+        "cat /sys/bus/pci/devices/0000:00:1f.3/rom",
+        "cat /proc/bus/pci/00/1f.3",
+        "cat /sys/kernel/debug/kmemleak",
+        "cat /sys/kernel/tracing/trace",
+        "cat /run/initctl",
+        "cat /net/attacker.example/x",
+    ] {
+        assert!(
+            matches!(check(command), Err(Refusal::Path(_) | Refusal::Pattern)),
+            "{command}: {:?}",
+            check(command)
+        );
+    }
+    for (command, program) in [
+        ("netstat -tulp", "netstat"),
+        ("lsof -i", "lsof"),
+        ("lsof -iTCP:domain", "lsof"),
+        ("iptables -L", "iptables"),
+        ("iptables -L -v --line-numbers", "iptables"),
+    ] {
+        assert_eq!(
+            check(command),
+            Err(Refusal::Numeric(program.into())),
+            "{command}"
+        );
+    }
+    for (command, program) in [
+        ("dpkg -l", "dpkg"),
+        ("dpkg-query -s openssh-server", "dpkg-query"),
+        ("resolvectl status", "resolvectl"),
+        ("resolvectl", "resolvectl"),
+    ] {
+        assert_eq!(
+            check(command),
+            Err(Refusal::Pager(program.into())),
+            "{command}"
+        );
+    }
     // Characters beyond the allowed ones.
     for command in ["^who^rm", "ls %1^", "date +%F^"] {
         assert_eq!(check(command), Err(Refusal::ShellChar('^')), "{command}");

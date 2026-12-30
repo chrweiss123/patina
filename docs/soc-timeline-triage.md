@@ -84,12 +84,18 @@ Every command must pass an allow rule, not a list of bad commands:
   `rpm -q`/`-V`, `dpkg -l`/`-L`/`-S`/`-s`/`-V`, `smartctl` (health of a disk) and a few more.
 - Every option and operand has a shape the program only reads with: no option that writes a
   file, follows forever (`tail -f`, `journalctl -f`), clears something (`dmesg -c`), runs a
-  program (`find -exec`) or reaches another host (`systemctl -H`), no `--`. `systemctl`,
-  `journalctl` and `loginctl` need `--no-pager` (a pager would wait for a key).
-- Files whose contents are read (`cat`, `head`, `grep` …) only from `/` or `~/`, never with
-  `..`, never under `/dev` (opening `/dev/watchdog` arms the watchdog), and not
-  `/proc/kmsg`, `trace_pipe` (reading them takes the messages away from the system's logger)
-  or the links `/proc/<pid>/root`, `cwd`, `fd`, `map_files`, `exe` (nor `/proc/kcore`).
+  program (`find -exec`, `rpm -V` without `--noscripts`), loads kernel modules
+  (`iptables -t nat`: use `nft list ruleset`), reaches another host (`systemctl -H`) or asks
+  the DNS (`hostname -f`, a host name in an `ss` filter); no `--`, no word starting with `@`,
+  long options with a value only as `--name=value`. `systemctl`, `journalctl`, `loginctl`,
+  `resolvectl` and `dpkg` need `--no-pager` (a pager would wait for a key); `netstat`,
+  `lsof` and `iptables -L` need `-n`.
+- Files that are opened or read (`cat`, `head`, `grep`, `df` …) only from `/` or `~/`, never
+  with `.` or `..`, never under `/dev` (opening `/dev/watchdog` arms the watchdog) or `/net`,
+  a file pattern only in the last part (`/etc/cron.d/*`), and not `/proc/kmsg`, `trace_pipe`
+  (reading them takes the messages away from the system's logger), `/proc/kcore`, PCI
+  configuration space, `/sys/kernel/debug` or the links `/proc/<pid>/root`, `cwd`, `fd`,
+  `map_files`, `exe`.
 - `sudo` only where the set allows it and without options (what follows passes the same
   rule), and nothing the [live host guard](live-hosts.md) calls dangerous (your list and the
   built-in one).

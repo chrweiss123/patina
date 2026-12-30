@@ -39,6 +39,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{program} gehört nicht zu den nur lesenden Programmen, die ein Triage-Set ausführen darf",
     ),
     (
+        "{program} needs -n (without it every address is looked up in the DNS)",
+        "{program} braucht -n (ohne wird jede Adresse im DNS nachgeschlagen)",
+    ),
+    (
         "{program} needs --no-pager (a pager would wait for a key)",
         "{program} braucht --no-pager (ein Pager würde auf eine Taste warten)",
     ),

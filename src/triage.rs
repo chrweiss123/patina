@@ -134,6 +134,8 @@ pub enum Refusal {
     Path(String),
     /// A program that starts a pager without `--no-pager`.
     Pager(String),
+    /// A program that asks the resolver for every address without `-n`.
+    Numeric(String),
     /// The live host guard calls it dangerous (the rule).
     Dangerous(String),
 }
@@ -170,6 +172,10 @@ impl Refusal {
             Refusal::Argument(program, word) => fill(
                 tr("{program}: the argument {word} is not allowed in a triage set"),
                 &[("program", program), ("word", word)],
+            ),
+            Refusal::Numeric(program) => fill(
+                tr("{program} needs -n (without it every address is looked up in the DNS)"),
+                &[("program", program)],
             ),
             Refusal::Pager(program) => fill(
                 tr("{program} needs --no-pager (a pager would wait for a key)"),

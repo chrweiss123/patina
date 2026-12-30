@@ -11,14 +11,20 @@
 //!   of somebody's choosing under a known name.
 //! - Options: per program, the short letters without a value (clusters such as `-la` too),
 //!   the short letters that take a value (attached or as the next word), the long options
-//!   with and without a value. `--` is refused (it would let a later word start with `-`).
-//!   No option that writes a file, follows forever, runs a program or reaches another host.
+//!   without a value and those with one, only as `--name=value` (an optional value is never
+//!   taken from the next word by the program). An option's value is never a path or
+//!   `@FILE`, and no word starts with `@` (a response file to binutils). `--` is refused (it
+//!   would let a later word start with `-`). No option that writes a file, follows forever,
+//!   runs a program, loads kernel modules, reaches another host or asks the resolver; tools
+//!   that look up every address need `-n`, those that start a pager `--no-pager`.
 //! - Operands: none, plain names (users, units, process ids), paths whose contents are not
-//!   read (`ls`, `stat`, `find`), or paths whose contents are read ([`content_path`]): only
-//!   from `/` or `~/`, never `..`, never under `/dev`, and no `/proc` or `/sys` file that
-//!   changes something when it is read (`/proc/kmsg` and `trace_pipe` take the messages
-//!   away from the system's own logger) or that leads elsewhere (`/proc/<pid>/root`, `cwd`,
-//!   `fd`, `map_files`). Opening a device can act on it: `/dev/watchdog` arms the watchdog.
+//!   read (`ls`, `stat`, `find`; never under `/net`, the automounter's hosts), or paths that
+//!   are opened or read ([`content_path`]): only from `/` or `~/`, never `.` or `..`, never
+//!   under `/dev` (opening `/dev/watchdog` arms the watchdog), a file pattern only in the
+//!   last part, and no `/proc` or `/sys` file that changes something when it is read
+//!   (`/proc/kmsg` and `trace_pipe` take the messages away from the system's own logger, PCI
+//!   configuration space can upset devices) or that leads elsewhere (`/proc/<pid>/root`,
+//!   `cwd`, `fd`, `map_files`).
 //! - Programs with a grammar of their own (`systemctl`, `journalctl`, `ip`, `find`,
 //!   `iptables`, `nft`, `crontab`, `date`, `grep`, `getent`, `rpm`, `dpkg`, `smartctl`, …)
 //!   have their own small checks.
@@ -38,6 +44,8 @@ enum Operands {
     Listed(usize),
     /// Paths whose contents are read: see [`content_path`]. At least one.
     Content(usize),
+    /// Paths that are opened (like [`Operands::Content`]), none needed.
+    Opened(usize),
 }
 
 /// The options and operands one program may have.
@@ -75,19 +83,10 @@ fn simple(name: &str) -> Option<Spec> {
             long: &["--pretty", "--since"],
             ..spec("ps", None)
         },
-        // An operand would set the name.
+        // An operand would set the name; `-f`, `-d`, `-i`, `-a`, `-A` ask the resolver.
         "hostname" => Spec {
-            long: &[
-                "--fqdn",
-                "--long",
-                "--short",
-                "--domain",
-                "--ip-address",
-                "--all-ip-addresses",
-                "--all-fqdns",
-                "--alias",
-            ],
-            ..spec("fsdiIAa", None)
+            long: &["--short", "--all-ip-addresses"],
+            ..spec("sI", None)
         },
         "id" => Spec {
             long: &[
@@ -101,7 +100,9 @@ fn simple(name: &str) -> Option<Spec> {
             ],
             ..spec("gGnruzZa", Names(1))
         },
-        "groups" | "users" => spec("", Names(4)),
+        "groups" => spec("", Names(4)),
+        // An operand would be a utmp file to read (relative to the working folder).
+        "users" => spec("", None),
         "who" => Spec {
             long: &[
                 "--all",
@@ -116,8 +117,8 @@ fn simple(name: &str) -> Option<Spec> {
                 "--time",
                 "--users",
                 "--ips",
-                "--lookup",
             ],
+            // One operand is a utmp file to read; `am i` is checked in `check`.
             ..spec("abdHlmpqrstTuw", Names(2))
         },
         "w" => Spec {
@@ -135,7 +136,6 @@ fn simple(name: &str) -> Option<Spec> {
             valued: "ntsp",
             long: &[
                 "--fulltimes",
-                "--dns",
                 "--ip",
                 "--nohostname",
                 "--system",
@@ -149,7 +149,7 @@ fn simple(name: &str) -> Option<Spec> {
                 "--time-format",
             ],
             digits: true,
-            ..spec("adFiRwx", Names(8))
+            ..spec("aFiRwx", Names(8))
         },
         // `-C` clears and `-S` sets the records.
         "lastlog" => Spec {
@@ -193,7 +193,8 @@ fn simple(name: &str) -> Option<Spec> {
                 "--total",
             ],
             long_valued: &["--type", "--exclude-type", "--output"],
-            ..spec("ahHiklPTv", Listed(8))
+            // df opens its operands (to trigger an automount).
+            ..spec("ahHiklPTv", Opened(8))
         },
         "du" => Spec {
             valued: "d",
@@ -252,10 +253,10 @@ fn simple(name: &str) -> Option<Spec> {
             ..spec("AabDflnrsuUkJ", Listed(2))
         },
         "lscpu" => spec("aebcxyJ", None),
-        // `-D FILE` opens a device file.
+        // `-D FILE` and `-v` open device files.
         "lsusb" => Spec {
             valued: "sd",
-            ..spec("vt", None)
+            ..spec("t", None)
         },
         // `-q`/`-Q` ask a DNS server, `-x` reads configuration space.
         "lspci" => Spec {
@@ -289,7 +290,6 @@ fn simple(name: &str) -> Option<Spec> {
             valued: "fA",
             long: &[
                 "--numeric",
-                "--resolve",
                 "--all",
                 "--listening",
                 "--options",
@@ -301,21 +301,21 @@ fn simple(name: &str) -> Option<Spec> {
                 "--tcp",
                 "--udp",
                 "--unix",
-                "--raw",
                 "--ipv4",
                 "--ipv6",
-                "--packet",
                 "--no-header",
                 "--oneline",
                 "--threads",
             ],
             long_valued: &["--family", "--query"],
-            ..spec("hHOnraloempiTsZzb460tudwxSM", Names(12))
+            // `-r` asks the resolver; `-S`, `-d`, `-w`, `-0`, `-M` would load the kernel
+            // modules of their protocols. The filter words are checked in `ss_word`.
+            ..spec("hHOnaloempiTsZzb46tux", Listed(12))
         },
         // `-b` takes an optional boot (`-b -1`); `-f` follows forever; the operands are
         // matches (`_COMM=sshd`) or a program's path.
         "journalctl" => Spec {
-            valued: "nupStUoFtDM",
+            valued: "nupStUoFtM",
             long: &[
                 "--no-pager",
                 "--no-hostname",
@@ -347,7 +347,6 @@ fn simple(name: &str) -> Option<Spec> {
                 "--boot",
                 "--field",
                 "--facility",
-                "--directory",
                 "--cursor",
                 "--after-cursor",
                 "--output-fields",
@@ -444,7 +443,9 @@ fn simple(name: &str) -> Option<Spec> {
                 "--mime",
                 "--keep-going",
             ],
-            ..spec("bLhikNpzZ0", Content(8))
+            // `-p` sets the access times back (and so changes the files' ctime), `-z`/`-Z`
+            // may run decompressors.
+            ..spec("bLhikN0", Content(8))
         },
         // `-R` would open every file below, device files too.
         "lsattr" => spec("Vadlpv", Content(8)),
@@ -495,11 +496,17 @@ fn simple(name: &str) -> Option<Spec> {
             ],
             ..spec("afmsdDtw", Names(2))
         },
-        "lsns" | "lsipc" => Spec {
-            valued: "ot",
+        "lsns" => Spec {
+            valued: "otp",
             long: &["--json", "--list", "--noheadings", "--raw"],
-            long_valued: &["--output", "--type"],
-            ..spec("Jlnrup", Names(1))
+            long_valued: &["--output", "--type", "--task"],
+            ..spec("Jlnru", Names(1))
+        },
+        "lsipc" => Spec {
+            valued: "o",
+            long: &["--json", "--list", "--noheadings", "--raw", "--time"],
+            long_valued: &["--output"],
+            ..spec("Jlnrtmqsbge", None)
         },
         _ => return Option::None,
     })
@@ -527,6 +534,10 @@ const SYSTEMCTL_READS: &[&str] = &[
 pub(super) fn check(first: &str, args: &[&str]) -> Result<(), Refusal> {
     let name = program(first).ok_or_else(|| Refusal::Unknown(first.to_owned()))?;
     let arg = |word: &str| Refusal::Argument(name.to_owned(), word.to_owned());
+    // `@FILE` is a response file to several programs (binutils): read before anything else.
+    if let Some(word) = args.iter().find(|word| word.starts_with('@')) {
+        return Err(arg(word));
+    }
     match name {
         "ls" => ls(args).map_err(arg),
         "ps" => ps(args).map_err(arg),
@@ -552,9 +563,33 @@ pub(super) fn check(first: &str, args: &[&str]) -> Result<(), Refusal> {
             with_spec(name, &spec, args)
         }
     }?;
-    // `vmstat DELAY` without a count never ends.
-    if name == "vmstat" && args.iter().filter(|word| !word.starts_with('-')).count() == 1 {
-        return Err(Refusal::Argument(name.to_owned(), String::new()));
+    let operands = || {
+        simple(name)
+            .and_then(|spec| options(name, &spec, args).ok())
+            .unwrap_or_default()
+    };
+    match name {
+        // `vmstat DELAY` without a count never ends.
+        "vmstat" if operands().len() == 1 => return Err(arg("")),
+        // One operand is a utmp file to read, two are `am i`.
+        "who" if !matches!(operands().as_slice(), [] | ["am", "i" | "I"]) => {
+            return Err(arg(operands().first().copied().unwrap_or_default()))
+        }
+        // A host name in the filter would be asked from the resolver.
+        "ss" => {
+            if let Some(word) = operands().into_iter().find(|word| !ss_word(word)) {
+                return Err(arg(word));
+            }
+        }
+        // Without numbers the host names of every address are asked from the resolver.
+        "netstat" | "lsof" if !numeric(args) => return Err(Refusal::Numeric(name.to_owned())),
+        "iptables" | "ip6tables" | "iptables-legacy" | "ip6tables-legacy" | "iptables-nft"
+        | "ip6tables-nft"
+            if args.iter().any(|word| IPTABLES_LISTS.contains(word)) && !numeric(args) =>
+        {
+            return Err(Refusal::Numeric(name.to_owned()))
+        }
+        _ => {}
     }
     // A pager would wait for a key until the command's time is up.
     if PAGED.contains(&name) && !args.contains(&"--no-pager") {
@@ -564,7 +599,93 @@ pub(super) fn check(first: &str, args: &[&str]) -> Result<(), Refusal> {
 }
 
 /// The programs that start a pager unless told not to: `--no-pager` is required.
-const PAGED: &[&str] = &["systemctl", "journalctl", "loginctl"];
+const PAGED: &[&str] = &[
+    "systemctl",
+    "journalctl",
+    "loginctl",
+    "resolvectl",
+    "dpkg",
+    "dpkg-query",
+];
+
+/// Whether `-n` (also in a cluster of flags) or `--numeric` is among `args` (lsof's `-i…`
+/// selections are no cluster).
+fn numeric(args: &[&str]) -> bool {
+    args.iter().any(|word| {
+        *word == "--numeric"
+            || (word.starts_with('-')
+                && !word.starts_with("--")
+                && !word.starts_with("-i")
+                && word.contains('n'))
+    })
+}
+
+/// A word of an `ss` filter: a keyword, a number, an address or prefix (also with a port), or
+/// a port (`:22`, `:ssh`); never a host name.
+fn ss_word(word: &str) -> bool {
+    const KEYWORDS: &[&str] = &[
+        "state",
+        "exclude",
+        "all",
+        "connected",
+        "synchronized",
+        "bucket",
+        "big",
+        "established",
+        "syn-sent",
+        "syn-recv",
+        "fin-wait-1",
+        "fin-wait-2",
+        "time-wait",
+        "closed",
+        "close-wait",
+        "last-ack",
+        "listening",
+        "closing",
+        "dst",
+        "src",
+        "dport",
+        "sport",
+        "and",
+        "or",
+        "not",
+        "eq",
+        "neq",
+        "ne",
+        "gt",
+        "lt",
+        "ge",
+        "le",
+        "=",
+        "==",
+    ];
+    let address = |text: &str| {
+        let text = text.split_once('/').map_or(text, |(address, bits)| {
+            if bits.bytes().all(|b| b.is_ascii_digit()) && !bits.is_empty() {
+                address
+            } else {
+                "-"
+            }
+        });
+        let text = text.trim_start_matches('[').trim_end_matches(']');
+        text.parse::<std::net::IpAddr>().is_ok()
+    };
+    if KEYWORDS.contains(&word) || word.bytes().all(|b| b.is_ascii_digit()) || address(word) {
+        return true;
+    }
+    if let Some(port) = word.strip_prefix(':') {
+        return !port.is_empty() && port.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    }
+    // `192.0.2.7:22`, `[2001:db8::1]:22`.
+    word.rsplit_once(':').is_some_and(|(host, port)| {
+        address(host) && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
+/// The forms of `iptables -L` that `iptables` takes.
+const IPTABLES_LISTS: &[&str] = &[
+    "-L", "--list", "-nvL", "-vnL", "-nL", "-vL", "-Ln", "-Lnv", "-Lvn",
+];
 
 /// The program's name: a bare name, or one from the system folders. `None` for any other
 /// path (`./ps`, `/tmp/x/cat`, `~/bin/ls`).
@@ -583,22 +704,50 @@ fn value_ok(value: &str) -> bool {
     !value.is_empty() && !value.starts_with('-') && value.len() <= 128
 }
 
+/// The value of an option (attached or the next word): a plain word, and never a path (no
+/// value of an allowed option names a file to read; a program whose option takes an optional
+/// value would read the next word as an operand instead) or a response file (`@FILE`).
+fn option_value_ok(value: &str) -> bool {
+    value_ok(value) && !value.starts_with(['/', '~', '@'])
+}
+
 /// A plain name: no path, no option.
 fn name_ok(word: &str) -> bool {
     value_ok(word) && !word.contains('/') && !word.starts_with('~')
 }
 
-/// A path that is looked at, not read: never an option, `~` only as `~/`.
+/// A path that is looked at, not read: never an option, `~` only as `~/`, not under `/net`
+/// (the automounter's map of hosts: looking there asks the resolver and mounts the host).
 fn listed_ok(word: &str) -> bool {
-    value_ok(word) && (!word.starts_with('~') || word == "~" || word.starts_with("~/"))
+    value_ok(word)
+        && (!word.starts_with('~') || word == "~" || word.starts_with("~/"))
+        && word.trim_start_matches('/').split('/').next() != Some("net")
 }
 
-/// `/proc` and `/sys` entries that lead elsewhere (or, `kcore`, never end).
-const PROC_LINKS: &[&str] = &["root", "cwd", "fd", "map_files", "exe", "kcore"];
+/// `/proc` and `/sys` entries that lead elsewhere, never end (`kcore`), take messages away
+/// from the system's logger when read (`kmsg`) or read device
+/// registers (PCI configuration space, option ROMs, VPD, EEPROMs, resource windows).
+const PROC_LINKS: &[&str] = &[
+    "root",
+    "cwd",
+    "fd",
+    "map_files",
+    "exe",
+    "kcore",
+    "kmsg",
+    "config",
+    "rom",
+    "vpd",
+    "eeprom",
+];
 
-/// Whether the contents of `word` may be read: from `/` or `~/`, no `..`, not under
-/// `/dev`; under `/proc` and `/sys` no file pattern, no link into another root or file
-/// table and none of the files whose reading takes messages away from the system's logger.
+/// Whether the contents of `word` may be read (or the file opened): from `/` or `~/` (also
+/// when the home folder is `/`, the same rules), no `.` or `..`, not under `/dev` or `/net`,
+/// no `initctl` (init's FIFO: reading takes its requests away); a file pattern only in the
+/// last part, which does not start with `.` or `[` (`.[.]` matches `..` in older shells; `*`
+/// and `?` never match a leading dot); under `/proc` and `/sys` no pattern, none of
+/// [`PROC_LINKS`], no `trace_pipe`, no `resource…` file, nothing of `/sys/kernel/debug`,
+/// `/sys/kernel/tracing` or `/proc/bus/pci`.
 pub(super) fn content_path(word: &str) -> bool {
     let rest = if let Some(rest) = word.strip_prefix("~/") {
         rest
@@ -608,27 +757,31 @@ pub(super) fn content_path(word: &str) -> bool {
         return false;
     };
     let parts: Vec<&str> = rest.split('/').filter(|part| !part.is_empty()).collect();
-    if parts.iter().any(|part| *part == ".." || *part == ".") {
-        return false;
-    }
-    if word.starts_with("~/") {
-        return true;
-    }
     let pattern = |part: &str| part.contains(['*', '?', '[']);
-    let Some(top) = parts.first() else {
+    let Some((last, folders)) = parts.split_last() else {
         return false;
     };
-    // The first folder decides where the path leads: it must be written out.
-    if pattern(top) || *top == "dev" {
+    if parts.iter().any(|part| *part == ".." || *part == ".")
+        || folders.iter().any(|part| pattern(part))
+        || (pattern(last) && last.starts_with(['.', '[']))
+    {
         return false;
     }
-    if matches!(*top, "proc" | "sys") {
-        if word.contains(['*', '?', '[']) {
-            return false;
-        }
-        if parts
-            .iter()
-            .any(|part| PROC_LINKS.contains(part) || *part == "kmsg" || part.contains("trace_pipe"))
+    let top = parts[0];
+    if matches!(top, "dev" | "net") || parts.contains(&"initctl") {
+        return false;
+    }
+    if matches!(top, "proc" | "sys") {
+        let under = |a: &str, b: &str| parts.get(1) == Some(&a) && parts.get(2) == Some(&b);
+        if pattern(last)
+            || under("kernel", "debug")
+            || under("kernel", "tracing")
+            || under("bus", "pci")
+            || parts.iter().any(|part| {
+                PROC_LINKS.contains(part)
+                    || part.contains("trace_pipe")
+                    || part.starts_with("resource")
+            })
         {
             return false;
         }
@@ -663,11 +816,9 @@ fn options<'a>(name: &str, spec: &Spec, args: &[&'a str]) -> Result<Vec<&'a str>
             if !spec.long_valued.contains(&option.as_str()) {
                 return Err(arg(word));
             }
-            let value = match value {
-                Some(value) => value,
-                None => rest.next().copied().unwrap_or_default(),
-            };
-            if !value_ok(value) {
+            // Only `--name=value`: several of these take an optional value (`grep --color`),
+            // which the program would never take from the next word.
+            if !value.is_some_and(option_value_ok) {
                 return Err(arg(word));
             }
             continue;
@@ -689,7 +840,7 @@ fn options<'a>(name: &str, spec: &Spec, args: &[&'a str]) -> Result<Vec<&'a str>
                 } else {
                     attached
                 };
-                if !value_ok(value) {
+                if !option_value_ok(value) {
                     return Err(arg(word));
                 }
                 break;
@@ -714,12 +865,15 @@ fn operands_ok(name: &str, kind: Operands, operands: &[&str]) -> Result<(), Refu
             }
             (max, |word| value_ok(word) && content_path(word))
         }
+        Operands::Opened(max) => (max, |word| value_ok(word) && content_path(word)),
     };
     if let Some(word) = operands.get(max) {
         return Err(arg(word));
     }
     match operands.iter().find(|word| !check(word)) {
-        Some(word) if matches!(kind, Operands::Content(_)) && value_ok(word) => {
+        Some(word)
+            if matches!(kind, Operands::Content(_) | Operands::Opened(_)) && value_ok(word) =>
+        {
             Err(Refusal::Path(word.to_string()))
         }
         Some(word) => Err(arg(word)),
@@ -1011,12 +1165,14 @@ fn iptables<'a>(args: &[&'a str]) -> Result<(), &'a str> {
     let mut names = 0;
     while let Some(word) = rest.next() {
         match *word {
-            "-L" | "--list" | "-S" | "--list-rules" => listed = true,
-            "-nvL" | "-vnL" | "-nL" | "-vL" | "-Ln" | "-Lnv" | "-Lvn" => listed = true,
+            "-S" | "--list-rules" => listed = true,
+            _ if IPTABLES_LISTS.contains(word) => listed = true,
             "-n" | "--numeric" | "-v" | "--verbose" | "-x" | "--exact" | "--line-numbers"
             | "-nv" | "-vn" => {}
+            // Listing another table loads its kernel module (`iptable_nat` starts connection
+            // tracking): `nft list ruleset` shows them all without that.
             "-t" | "--table" => match rest.next() {
-                Some(&("filter" | "nat" | "mangle" | "raw" | "security")) => {}
+                Some(&"filter") => {}
                 Some(table) => return Err(table),
                 None => return Err(word),
             },
@@ -1165,9 +1321,10 @@ fn lsof(args: &[&str]) -> Result<(), Refusal> {
                 rest.next().is_some_and(|value| listed_ok(value))
             }
             "+L1" | "-i" | "-i4" | "-i6" => true,
+            // No `@HOST`: a name would be asked from the resolver.
             _ if word.starts_with("-i") => word[2..]
                 .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b':' | b'@' | b'-')),
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'-')),
             _ if word.starts_with('-') => {
                 word.len() > 1 && word[1..].chars().all(|c| "abnNlPRtUwXKV".contains(c))
             }
@@ -1185,8 +1342,15 @@ fn lsof(args: &[&str]) -> Result<(), Refusal> {
 /// `rpm` queries and verifies (`-qa`, `-qi NAME`, `-qf PATH`, `-Va`).
 fn rpm<'a>(args: &[&'a str]) -> Result<(), &'a str> {
     let mut mode = false;
+    // `-V` runs each package's `%verifyscript` unless told not to.
+    let verify = args.iter().any(|word| word.starts_with("-V"));
+    if verify && !args.contains(&"--noscripts") {
+        return Err("");
+    }
     for word in args {
-        let ok = if let Some(letters) = word.strip_prefix("-q") {
+        let ok = if *word == "--noscripts" {
+            verify
+        } else if let Some(letters) = word.strip_prefix("-q") {
             mode = true;
             letters.chars().all(|c| "ailfcdsR".contains(c))
         } else if let Some(letters) = word.strip_prefix("-V") {
@@ -1209,7 +1373,12 @@ fn rpm<'a>(args: &[&'a str]) -> Result<(), &'a str> {
 
 /// `dpkg`/`dpkg-query` listing, showing, searching and verifying packages.
 fn dpkg<'a>(args: &[&'a str]) -> Result<(), &'a str> {
-    match args {
+    let args: Vec<&'a str> = args
+        .iter()
+        .copied()
+        .filter(|word| *word != "--no-pager")
+        .collect();
+    match args.as_slice() {
         [mode, rest @ ..]
             if matches!(
                 *mode,
@@ -1244,8 +1413,10 @@ fn smartctl<'a>(args: &[&'a str]) -> Result<(), &'a str> {
         let ok = match *word {
             "-a" | "--all" | "-x" | "--xall" | "-i" | "--info" | "-H" | "--health" | "-A"
             | "--attributes" | "-c" | "--capabilities" => true,
-            "-l" | "-d" => rest.next().is_some_and(|value| name_ok(value)),
-            _ if word.starts_with("--log=") => name_ok(&word[6..]),
+            "-d" => rest.next().is_some_and(|value| name_ok(value)),
+            // Only logs to read: `scterc,…`, `scttempint,…` and others with values set things.
+            "-l" => rest.next().is_some_and(|value| SMART_LOGS.contains(value)),
+            _ if word.starts_with("--log=") => SMART_LOGS.contains(&&word[6..]),
             _ if word.starts_with('-') => false,
             _ => {
                 disk = true;
@@ -1262,6 +1433,21 @@ fn smartctl<'a>(args: &[&'a str]) -> Result<(), &'a str> {
         Err("")
     }
 }
+
+/// The logs `smartctl -l` may show.
+const SMART_LOGS: &[&str] = &[
+    "error",
+    "xerror",
+    "selftest",
+    "xselftest",
+    "devstat",
+    "scttemp",
+    "scttempsts",
+    "scttemphist",
+    "ssd",
+    "sataphy",
+    "background",
+];
 
 /// A disk: `/dev/sdX`, `/dev/hdX`, `/dev/vdX`, `/dev/xvdX`, `/dev/nvmeN…`.
 fn disk_device(word: &str) -> bool {
