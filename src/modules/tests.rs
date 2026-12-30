@@ -110,12 +110,10 @@ fn the_builtin_modules_are_the_planned_ones_and_all_register_with_their_texts() 
             }
         }
         // The two languages have the same messages.
-        for tag in ["de"] {
-            let missing = modules
-                .catalog
-                .missing(&id, &patina_fluent::Locale::new(tag));
-            assert!(missing.is_empty(), "{id}: {missing:?} missing in {tag}");
-        }
+        let missing = modules
+            .catalog
+            .missing(&id, &patina_fluent::Locale::new("de"));
+        assert!(missing.is_empty(), "{id}: {missing:?} missing in de");
         assert!(
             builtin.needs.iter().all(|n| ids.contains(n)),
             "{id} needs a module that does not exist"
