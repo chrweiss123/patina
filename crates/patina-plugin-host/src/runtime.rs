@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::time::Duration;
@@ -78,8 +78,8 @@ pub struct Runtime {
     jobs: SyncSender<Job>,
     ticks: u64,
     engine: Engine,
-    /// A component is being compiled (on its helper thread); one at a time.
-    compiling: Arc<AtomicBool>,
+    /// Compiles that ran past their limit and still run; none starts meanwhile.
+    abandoned: Arc<AtomicUsize>,
 }
 
 impl Runtime {
@@ -117,7 +117,7 @@ impl Runtime {
             jobs,
             ticks,
             engine,
-            compiling: Arc::new(AtomicBool::new(false)),
+            abandoned: Arc::default(),
         })
     }
 
@@ -185,39 +185,14 @@ impl Runtime {
         )
     }
 
-    /// Runs `compile` on a thread of its own and waits `limit` for it. Compiling cannot be
-    /// interrupted, so a compile that runs past the limit is left to end by itself, but it never
-    /// holds the worker, and no second one starts until it has ended.
+    /// Runs `compile` on a thread of its own (see [`wasm::bounded`]): it never holds the worker.
     pub(crate) fn compile_bounded(
         &self,
         limit: Duration,
         compile: impl FnOnce(&Engine) -> Result<Component, LoadError> + Send + 'static,
     ) -> Result<Component, LoadError> {
-        if self.compiling.swap(true, Ordering::SeqCst) {
-            return Err(LoadError::CompileBusy);
-        }
-        let (tx, rx) = mpsc::sync_channel(1);
-        let (engine, flag) = (self.engine.clone(), self.compiling.clone());
-        let started = std::thread::Builder::new()
-            .name("patina-compile".into())
-            .stack_size(THREAD_STACK)
-            .spawn(move || {
-                let r = catch_unwind(AssertUnwindSafe(|| compile(&engine)))
-                    .unwrap_or_else(|_| Err(LoadError::Invalid("compiling crashed".to_owned())));
-                flag.store(false, Ordering::SeqCst);
-                let _ = tx.send(r);
-            });
-        if let Err(e) = started {
-            self.compiling.store(false, Ordering::SeqCst);
-            return Err(LoadError::Invalid(e.to_string()));
-        }
-        match rx.recv_timeout(limit) {
-            Ok(r) => r,
-            Err(mpsc::RecvTimeoutError::Timeout) => Err(LoadError::CompileTooLong),
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                Err(LoadError::Invalid("compiling crashed".to_owned()))
-            }
-        }
+        let engine = self.engine.clone();
+        wasm::bounded(limit, &self.abandoned, move || compile(&engine))
     }
 
     /// Loads a Lua plugin; it fails when a file is not valid Lua source text.

@@ -759,15 +759,15 @@ pub fn load_images(fs: Fs, dir: String, paths: Vec<String>) -> Task<Msg> {
 }
 
 /// Whether `full` is still inside `dir` once every link on the way is resolved (a folder that is
-/// a link to somewhere else does not lead out). On a remote host the server resolves the path;
-/// only the names are checked there (see [`markdown::local`]).
+/// a link to somewhere else does not lead out). A remote host resolves the path itself and
+/// Patina cannot see the links on the way, so no image is ever read from a remote host.
 fn stays_inside(fs: &Fs, dir: &str, full: &str) -> bool {
     match fs {
         Fs::Local => match (std::fs::canonicalize(dir), std::fs::canonicalize(full)) {
             (Ok(dir), Ok(full)) => full.starts_with(dir),
             _ => false,
         },
-        Fs::Remote(_) => true,
+        Fs::Remote(_) => false,
     }
 }
 
