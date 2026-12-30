@@ -14,6 +14,8 @@ pub mod app;
 mod bar_tests;
 mod dashed;
 #[cfg(test)]
+mod dock_shots;
+#[cfg(test)]
 mod dock_tests;
 pub mod docks;
 mod drop_bar;

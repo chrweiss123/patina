@@ -246,14 +246,13 @@ impl App {
             let msg = Message::Sidebar(sidebar::Msg::Show(v.id.clone()));
             crate::overlay::compact_action(v.title, kind, Some(msg))
         });
+        // Many views: the tabs wrap to more lines, so the open one is never out of sight.
         Some(
-            iced::widget::scrollable(row(tabs).spacing(dim::space_xs()))
-                .direction(iced::widget::scrollable::Direction::Horizontal(
-                    iced::widget::scrollable::Scrollbar::new()
-                        .width(2)
-                        .scroller_width(2),
-                ))
+            row(tabs)
+                .spacing(dim::space_xs())
                 .width(Length::Fill)
+                .wrap()
+                .vertical_spacing(dim::space_xs())
                 .into(),
         )
     }

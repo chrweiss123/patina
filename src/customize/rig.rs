@@ -208,7 +208,7 @@ function init()
               style = {color = "warning", underline = "dotted"}, applies = ""}},
     hovers = {{id = "alarm-card", title = "card-alarm", body = {"card-alarm-line"},
                buttons = {{label = "btn-ack", command = "ack"}}}},
-    menu = {{id = "ack-selection", title = "menu-ack", command = "ack", applies = "selection",
+    menu = {{id = "ack-selection", title = "menu-ack", command = "ack", applies = "",
              group = "selection"}},
     settings = {{id = "general", title = "settings-general",
                  settings = {{key = "interval", title = "setting-interval",
