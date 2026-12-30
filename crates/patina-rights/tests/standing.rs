@@ -52,10 +52,16 @@ fn a_level_laid_over_decides_like_a_grant_and_leaves_nothing_behind() {
     );
     // The entry's own level is more specific than the global one.
     let both = [level(Level::Allow, None), level(Level::Deny, Some("db"))];
-    assert_eq!(engine.decide_with(&ask("db"), &both), Decision::Deny(Reason::Denied));
+    assert_eq!(
+        engine.decide_with(&ask("db"), &both),
+        Decision::Deny(Reason::Denied)
+    );
     assert_eq!(engine.decide_with(&ask("web"), &both), Decision::Allow);
     // `check_with` logs, and the engine holds no grant afterwards.
-    assert_eq!(engine.check_with(&ask("db"), 5, &both), Decision::Deny(Reason::Denied));
+    assert_eq!(
+        engine.check_with(&ask("db"), 5, &both),
+        Decision::Deny(Reason::Denied)
+    );
     assert_eq!(engine.log().len(), 1);
     assert_eq!(engine.log()[0].outcome, Outcome::Deny(Reason::Denied));
     assert_eq!(
@@ -96,7 +102,10 @@ fn a_level_laid_over_keeps_what_the_engine_held_under_the_same_key() {
 fn the_policy_and_the_catalogue_win_over_a_level_laid_over() {
     let mut engine = Engine::new();
     engine.load_policy(Policy {
-        only: vec![(RightPattern::parse("secrets.read").unwrap(), vec!["db".to_owned()])],
+        only: vec![(
+            RightPattern::parse("secrets.read").unwrap(),
+            vec!["db".to_owned()],
+        )],
         ..Policy::default()
     });
     let open = [level(Level::Allow, None)];
@@ -127,7 +136,10 @@ fn the_policy_and_the_catalogue_win_over_a_level_laid_over() {
             until: None,
         },
     };
-    let request = Request::new(Subject::Plugin(patina_ids::PluginId("p".to_owned())), "exec.run");
+    let request = Request::new(
+        Subject::Plugin(patina_ids::PluginId("p".to_owned())),
+        "exec.run",
+    );
     assert_eq!(
         Engine::new().decide_with(&request, &[plugin_level]),
         Decision::Deny(Reason::Default)

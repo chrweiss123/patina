@@ -692,11 +692,7 @@ pub fn secret_run(
         Decision::Allow => SecretRun::Card,
         // A script cannot be asked by the engine: this is where the card asks.
         Decision::Deny(patina_rights::Reason::NotAskable(_)) | Decision::Ask(_) if !approved => {
-            if level == Approval::Free {
-                SecretRun::Refused
-            } else {
-                SecretRun::Card
-            }
+            SecretRun::Card
         }
         _ => SecretRun::Refused,
     }
