@@ -48,6 +48,14 @@ pub enum Done {
     Looked(Looked),
     /// `bw` was looked for in `$PATH`.
     Bitwarden(Option<PathBuf>),
+    /// The value of a filler choice was read (blocks): handed to the filler only if the vault
+    /// has not locked since (`epoch` is the one it was asked in).
+    Filled {
+        epoch: u64,
+        serial: u64,
+        send: bool,
+        result: Result<crate::password_app::SecretBox, String>,
+    },
     /// The newest lines of the access log.
     Log(Vec<Record>),
 }
@@ -103,6 +111,19 @@ pub(super) fn fill_job(
     crate::password_app::checked_secret(password::Secret::new(secret.expose().to_vec()))
 }
 
+/// [`fill_job`] for the entry the offer's `name` led to, once the source's fresh listing says
+/// the name still leads to it (an entry renamed since the page listed it is not typed).
+pub(super) fn fill_named(
+    provider: &dyn Provider,
+    place: (SourceKind, &str),
+    name: &SecretRef,
+    entry: &crate::secret_providers::EntryRef,
+) -> Result<crate::password_app::SecretBox, String> {
+    let secret =
+        super::read_named(provider, place, name, entry).map_err(|error| error.message())?;
+    crate::password_app::checked_secret(password::Secret::new(secret.expose().to_vec()))
+}
+
 /// Locks `providers` on a thread of its own (nothing waits for it; failures are logged).
 fn lock_in_background(providers: Vec<Arc<dyn Provider>>) {
     let spawned = std::thread::Builder::new()
@@ -135,12 +156,24 @@ fn decision_text(decision: Decision) -> &'static str {
 /// for a KeePass file also a bare host or `user@host` (a web address is no reason to offer a
 /// password at an SSH prompt). Bitwarden fills in a bare host as a web address, so there the
 /// scheme has to say it.
-fn login_url(url: &str, bare: bool) -> bool {
-    match url.split_once("://") {
-        None => bare && !url.is_empty(),
-        Some((scheme, _)) => {
-            scheme.eq_ignore_ascii_case("ssh") || scheme.eq_ignore_ascii_case("sftp")
+pub(super) fn login_url(url: &str, bare: bool) -> bool {
+    let rest = match url.split_once("://") {
+        None if bare && !url.is_empty() => url,
+        None => return false,
+        Some((scheme, rest))
+            if scheme.eq_ignore_ascii_case("ssh") || scheme.eq_ignore_ascii_case("sftp") =>
+        {
+            rest
         }
+        Some(_) => return false,
+    };
+    // The part before the host must be a clean user name (`user@host`): a backslash, a second
+    // `@`, a password (`user:secret@`) or a look-alike (`evil.example\@good.example`) makes the
+    // address mean one host to one reader and another to the next, so it is not offered.
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    match authority.split_once('@') {
+        Some((user, host)) => crate::hosts::launch::validate_user(user) && !host.contains('@'),
+        None => !authority.contains('\\'),
     }
 }
 
@@ -321,12 +354,38 @@ impl App {
                 }
             }
             Done::Bitwarden(None) => {}
+            Done::Filled {
+                epoch,
+                serial,
+                send,
+                result,
+            } => {
+                let result = self.filled(epoch, result);
+                self.password_fetched(serial, send, result);
+            }
             Done::Log(records) => {
                 self.secret_sources.log = records;
             }
         }
         self.secret_sources_page_refresh();
         Task::none()
+    }
+
+    /// The filler's value as it came from its thread: kept only while the vault is still the
+    /// one it was read under. A screen lock the regular check has not seen yet wins over it;
+    /// a vault locked meanwhile types nothing (the value is dropped, and wiped with it).
+    pub(super) fn filled(
+        &mut self,
+        epoch: u64,
+        result: Result<crate::password_app::SecretBox, String>,
+    ) -> Result<crate::password_app::SecretBox, String> {
+        self.secrets_tick();
+        if epoch == self.secret_sources.epoch && self.secrets.is_unlocked() {
+            result
+        } else {
+            drop(result);
+            Err(tr("The vault is locked.").to_owned())
+        }
     }
 
     fn secret_sources_looked(&mut self, looked: Looked) {
@@ -450,7 +509,8 @@ impl App {
             .map(|record| LogRow {
                 time: crate::logging::iso_time(record.time),
                 decision: decision_text(record.decision).to_owned(),
-                names: record.names.clone(),
+                // The file keeps every name of a request; a line of the page is cut (with '…').
+                names: crate::cleantext::one_line_max(&record.names, 600),
                 program: format!("{} ({})", record.exe, record.pid),
             })
             .collect();
@@ -743,20 +803,30 @@ impl App {
         let name = id
             .strip_prefix(FILLER_ID)
             .and_then(|name| SecretRef::new(name).ok());
-        let resolved = name.map(|name| self.secret_sources.resolve(&name));
-        let (provider, entry) = match resolved {
+        let resolved = name.as_ref().map(|name| self.secret_sources.resolve(name));
+        let (provider, entry, kind, label) = match resolved {
             Some(Resolved::Entry(index, entry)) => {
-                (self.secret_sources.list[index].provider(), entry)
+                let source = &self.secret_sources.list[index];
+                (source.provider(), entry, source.kind, source.label.clone())
             }
             Some(Resolved::Locked) => return fail(&ProviderError::Locked.message()),
             _ => return fail(&ProviderError::NotFound.message()),
         };
+        let Some(name) = name else {
+            return fail(&ProviderError::NotFound.message());
+        };
         self.secrets.touch();
+        let epoch = self.secret_sources.epoch;
         Task::perform(
-            updater::blocking(move || fill_job(provider.as_ref(), &entry)),
+            updater::blocking(move || fill_named(provider.as_ref(), (kind, &label), &name, &entry)),
             move |result| {
                 let result = result.and_then(|inner| inner);
-                Message::Password(FillMsg::Fetched(serial, send, result))
+                done(Done::Filled {
+                    epoch,
+                    serial,
+                    send,
+                    result,
+                })
             },
         )
     }

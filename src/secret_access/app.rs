@@ -122,6 +122,9 @@ impl App {
     }
 
     pub(crate) fn secret_access_message(&mut self, msg: Msg) -> Task<Message> {
+        // A screen lock or the idle time that the regular check has not seen yet locks the
+        // vault first: nothing is decided or delivered for a script behind a locked screen.
+        self.secrets_tick();
         let now = Instant::now();
         let global = self.script_level();
         // Without a vault there is nothing to find (and nothing to unlock).
@@ -133,6 +136,7 @@ impl App {
             .map(|vault| crate::secret_sources::Lookup {
                 vault,
                 sources: &self.secret_sources,
+                locks: self.secrets.lock_count(),
             });
         let source: Option<&dyn Source> = if no_vault {
             Some(&NoVault)
@@ -187,6 +191,7 @@ impl App {
                                 .map(|vault| crate::secret_sources::Lookup {
                                     vault,
                                     sources: &self.secret_sources,
+                                    locks: self.secrets.lock_count(),
                                 });
                         let source = lookup.as_ref().map(|lookup| lookup as &dyn Source);
                         self.secret_access.broker.tick(now, global, source);
