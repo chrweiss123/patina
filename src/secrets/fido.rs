@@ -267,11 +267,7 @@ impl Fido2 for Fido2Cli {
         let file = dir.0.join("param");
         crate::config::write_new(&file, input.as_bytes()).map_err(|_| FidoError::NotConfirmed)?;
         let file_arg = file.to_string_lossy().into_owned();
-        let mut pin_line = Zeroizing::new(Vec::new());
-        if let Some(pin) = pin {
-            pin_line.extend_from_slice(pin.as_bytes());
-            pin_line.push(b'\n');
-        }
+        let pin_line = pin_line(pin);
         let args = ["-M", "-h", "-i", &file_arg, device, "es256"];
         let out = run(&self.cred, &args, Some(&dir.0), &pin_line, TOUCH_TIMEOUT)?;
         if !out.ok {
@@ -380,9 +376,7 @@ fn run(
     };
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let mut bytes = Zeroizing::new(Vec::new());
-        let result = (&mut stdout).take(MAX_OUTPUT + 1).read_to_end(&mut bytes);
-        let _ = tx.send(result.map(|_| bytes));
+        let _ = tx.send(read_output(&mut stdout));
     });
     let deadline = Instant::now() + timeout;
     let stdout = loop {
@@ -414,6 +408,25 @@ fn run(
             }
         }
     }
+}
+
+/// The PIN and a line break for a tool's stdin, reserved at once: the PIN never moves to a
+/// bigger buffer (which would leave an unwiped copy behind).
+fn pin_line(pin: Option<&Password>) -> Zeroizing<Vec<u8>> {
+    let mut line = Zeroizing::new(Vec::with_capacity(pin.map_or(0, |pin| pin.len() + 1)));
+    if let Some(pin) = pin {
+        line.extend_from_slice(pin.as_bytes());
+        line.push(b'\n');
+    }
+    line
+}
+
+/// A tool's output up to one byte over [`MAX_OUTPUT`] (to tell), into a buffer of that size
+/// reserved at once: the output (the `hmac-secret` answer) never moves to a bigger buffer.
+fn read_output(out: &mut impl Read) -> std::io::Result<Zeroizing<Vec<u8>>> {
+    let mut bytes = Zeroizing::new(Vec::with_capacity(MAX_OUTPUT as usize + 1));
+    out.take(MAX_OUTPUT + 1).read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 fn encode_base64(bytes: &[u8]) -> String {
@@ -1107,6 +1120,32 @@ pub(crate) mod tests {
             tools.cli().touch(&key.credential()).err(),
             Some(FidoError::Invalid)
         );
+    }
+
+    /// The PIN and the tool's output (the `hmac-secret` answer) stay in the one buffer they
+    /// got: nothing is left behind in a buffer given up when it grew.
+    #[test]
+    fn pin_and_tool_output_never_move() {
+        let pin = Password::new(b"12345678901234567890");
+        let line = pin_line(Some(&pin));
+        assert_eq!(line.as_slice(), b"12345678901234567890\n");
+        assert_eq!(line.capacity(), 21);
+        assert!(pin_line(None).is_empty());
+        /// A reader that hands out its bytes a few at a time.
+        struct Trickle(Vec<u8>, usize);
+        impl Read for Trickle {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let n = buf.len().min(7).min(self.0.len() - self.1);
+                buf[..n].copy_from_slice(&self.0[self.1..self.1 + n]);
+                self.1 += n;
+                Ok(n)
+            }
+        }
+        for len in [0, 100, 5000, MAX_OUTPUT as usize, MAX_OUTPUT as usize + 50] {
+            let out = read_output(&mut Trickle(vec![b'a'; len], 0)).unwrap();
+            assert_eq!(out.len(), len.min(MAX_OUTPUT as usize + 1));
+            assert_eq!(out.capacity(), MAX_OUTPUT as usize + 1, "{len}");
+        }
     }
 
     #[test]
