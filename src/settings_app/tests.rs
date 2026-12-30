@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use super::file;
 use super::table::{K, ROWS};
 use super::*;
 use crate::config::{self, Settings};
@@ -102,4 +103,73 @@ fn every_text_of_the_table_is_translated() {
     missing.dedup();
     assert!(missing.is_empty(), "no German for: {missing:#?}");
     let _ = (K::Bool,);
+}
+
+#[test]
+fn a_settings_file_is_laid_over_the_settings_and_bad_values_keep_the_current_one() {
+    use super::file::{overlay, Read_};
+    let mut current = Settings::default();
+    current.appearance.font_size = 20.0;
+    let text = "[appearance]\nfont_size = 22\n[terminal]\nscrollback_lines = 123\n[general]\ncheck_updates = false\nanimations = 5\n";
+    let report = overlay(
+        config::LoadReport::default(),
+        &current,
+        Read_::Text(text.into()),
+    );
+    assert_eq!(report.settings.appearance.font_size, 22.0);
+    assert_eq!(report.settings.terminal.scrollback_lines, 123);
+    assert!(!report.settings.general.check_updates);
+    // `animations = 5` is no bool: the current value (the default here) stays, and it is said.
+    assert!(report.settings.general.animations);
+    assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+}
+
+#[test]
+fn the_file_holds_only_changed_values_keeps_unknown_keys_and_round_trips() {
+    use super::file;
+    let mut settings = Settings::default();
+    assert_eq!(file::text_for(&settings, None).trim(), "");
+    settings.extras.visual_bell = true;
+    settings.hosts.per_tab = 30;
+    let text = file::text_for(&settings, Some("[future]\nthing = 3\n[plugin.alarm]\nlimit = 9\n"));
+    assert!(text.contains("visual_bell = true") && text.contains("per_tab = 30"), "{text}");
+    assert!(text.contains("thing = 3") && text.contains("limit = 9"), "unknown keys stay: {text}");
+    assert!(!text.contains("animations"), "defaults are not written: {text}");
+    let back = file::overlay(
+        config::LoadReport::default(),
+        &Settings::default(),
+        file::Read_::Text(text),
+    );
+    assert_eq!(back.settings.hosts.per_tab, 30);
+    assert!(back.settings.extras.visual_bell);
+    // The unknown `[future]` key is reported, the plugin value is not.
+    assert_eq!(back.notices.len(), 1, "{:?}", back.notices);
+}
+
+#[test]
+fn the_config_text_has_no_plain_values_and_no_empty_tables() {
+    let text = file::without_plain(&config::serialize(&Settings::default()));
+    for (key, _) in config::entries(&text) {
+        assert!(!is_plain(&key), "{key}");
+    }
+    assert!(!text.contains("[extras]") && !text.contains("[broadcast]"), "{text}");
+    assert!(text.contains("version = 1"));
+}
+
+#[test]
+fn a_file_of_garbage_is_unusable_and_a_big_one_is_refused() {
+    use super::file::{overlay, Read_};
+    let mut current = Settings::default();
+    current.hosts.per_tab = 7;
+    let report = overlay(
+        config::LoadReport::default(),
+        &current,
+        Read_::Text("[[[\n???\n".into()),
+    );
+    assert_eq!(report.settings.hosts.per_tab, 7);
+    assert_eq!(report.notices.len(), 1);
+    let dir = crate::test_dir::TempDir::new();
+    let path = dir.0.join("settings.toml");
+    std::fs::write(&path, vec![b'#'; patina_settings::MAX_INPUT + 1]).unwrap();
+    assert!(matches!(file::read(&path), Some(Read_::Unusable(_))));
 }

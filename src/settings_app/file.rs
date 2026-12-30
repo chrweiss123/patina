@@ -67,6 +67,17 @@ pub fn overlay(mut report: LoadReport, current: &Settings, own: Read_) -> LoadRe
     };
     let schema = core_schema();
     let (store, issues) = Store::from_toml(&schema, &text);
+    // Nothing but garbage: the settings stay as they are, like a config file nobody can read.
+    if !issues.is_empty()
+        && issues.iter().all(|i| matches!(i.kind, IssueKind::Syntax(_)))
+        && store.to_toml().trim().is_empty()
+    {
+        report.notices.push(
+            tr("The settings file could not be understood; the settings stay as they are.")
+                .to_owned(),
+        );
+        return keep_current(report, current);
+    }
     let refused: Vec<&str> = issues
         .iter()
         .filter(|i| matches!(i.kind, IssueKind::Invalid(_)))
@@ -90,11 +101,22 @@ pub fn overlay(mut report: LoadReport, current: &Settings, own: Read_) -> LoadRe
     report
 }
 
+/// `report` with the plain values of `current` (there is no settings file).
+pub fn keep_current(mut report: LoadReport, current: &Settings) -> LoadReport {
+    let kept = bridge::plain_values(current);
+    report.settings = bridge::apply(&report.settings, kept.iter().map(|(k, v)| (k.as_str(), v)));
+    report
+}
+
 fn notices(issues: &[Issue]) -> Vec<String> {
-    // Unknown keys are kept on purpose (a module that is off, a newer Patina): no notice.
+    // Unknown keys are kept (never lost) but a typo in a table name is worth a notice. The
+    // values of plugins (`plugin.<id>.<key>`) belong to the plugin layer.
     let shown: Vec<&Issue> = issues
         .iter()
-        .filter(|i| !matches!(i.kind, IssueKind::UnknownKey))
+        .filter(|i| {
+            !(matches!(i.kind, IssueKind::UnknownKey)
+                && i.key.as_deref().is_some_and(|k| k.starts_with("plugin.")))
+        })
         .collect();
     let mut out: Vec<String> = shown
         .iter()

@@ -13230,8 +13230,8 @@ mod tests {
         std::fs::write(&path, original).unwrap();
         let mut app = app_with_config(&dir);
         assert!(
-            !app.settings.general.check_updates,
-            "the understood part is used"
+            app.settings.general.check_updates,
+            "plain values are read from settings.toml only"
         );
         let _ = app.update(Message::NoticesDismiss);
         ctrl(&mut app, "+", false);
@@ -13246,7 +13246,7 @@ mod tests {
         let saved = config::load_from(&path);
         assert!(saved.notices.is_empty(), "{:?}", saved.notices);
         assert_eq!(saved.settings.appearance.font_size, DEFAULT_FONT_SIZE + 1.0);
-        assert!(!saved.settings.general.check_updates);
+        assert!(saved.settings.general.check_updates);
         // Later saves leave the backup alone.
         ctrl(&mut app, "+", false);
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), original);
@@ -14506,7 +14506,7 @@ mod tests {
     #[test]
     fn outside_changes_are_reloaded_but_not_our_own() {
         let dir = temp_dir("reload");
-        let path = dir.join("patina").join("config.toml");
+        let path = dir.join("patina").join("settings.toml");
         let mut app = app_with_config(&dir);
         ctrl(&mut app, "+", false);
         let stamp = app.config_file.stamp;
@@ -14549,7 +14549,7 @@ mod tests {
     #[test]
     fn a_reload_with_problems_never_deletes_the_broadcast_history_file() {
         let dir = temp_dir("historyreload");
-        let path = dir.join("patina").join("config.toml");
+        let path = dir.join("patina").join("settings.toml");
         let history = dir.join("state").join(broadcast_history::FILE_NAME);
         let mut app = app_with_config(&dir);
         app.broadcast_history =
@@ -14590,7 +14590,7 @@ mod tests {
     #[test]
     fn a_save_does_not_overwrite_an_unseen_hand_edit() {
         let dir = temp_dir("save-edit");
-        let path = dir.join("patina").join("config.toml");
+        let path = dir.join("patina").join("settings.toml");
         let mut app = app_with_config(&dir);
         ctrl(&mut app, "+", false);
         let zoomed = app.settings.appearance.font_size;
@@ -14625,8 +14625,10 @@ mod tests {
         let saved = config::load_from(&path).settings;
         assert_eq!(saved.appearance.font_size, 15.0);
         assert_eq!(saved.terminal.scrollback_lines, 321);
-        // A deleted file is written again without any fuss.
+        // A deleted settings file counts as a change of the files: the next change reloads once
+        // (the running values stay), the one after writes the file again.
         std::fs::remove_file(&path).unwrap();
+        ctrl(&mut app, "+", false);
         ctrl(&mut app, "+", false);
         assert!(path.exists());
         let _ = std::fs::remove_dir_all(&dir);
@@ -18306,7 +18308,7 @@ mod tests {
         let _ = app.update(Message::Settings(settings_ui::Message::Hosts(
             settings_hosts::Msg::PatternInput("flushed-*".into()),
         )));
-        let file = dir.join("patina").join("config.toml");
+        let file = dir.join("patina").join("settings.toml");
         assert!(!file.exists(), "the edit waits for its pause");
         let _ = app.update(Message::CloseRequested);
         let saved = std::fs::read_to_string(&file).expect("written at quit");
@@ -21180,7 +21182,12 @@ mod tests {
         std::fs::write(&theme_file, "name = \"Mine\"\nextends = \"graphite\"\n").unwrap();
         std::fs::write(
             &config_file,
-            "version = 1\n[appearance]\nscheme = \"custom:mine\"\n[[profile]]\nname = \"Mine profile\"\nscheme = \"custom:mine\"\n",
+            "version = 1\n[[profile]]\nname = \"Mine profile\"\nscheme = \"custom:mine\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            config_file.with_file_name("settings.toml"),
+            "[appearance]\nscheme = \"custom:mine\"\n",
         )
         .unwrap();
         // Like startup: the scheme files first, then the settings that refer to them.
@@ -22129,7 +22136,7 @@ mod tests {
         assert!(app.notices.is_empty(), "{:?}", app.notices);
         // A reload of config.toml leaves the rules alone.
         std::fs::write(
-            folder.join("config.toml"),
+            folder.join("settings.toml"),
             "[appearance]\nfont_size = 16.0\n",
         )
         .unwrap();
@@ -22232,7 +22239,7 @@ mod tests {
 
         // A reload of config.toml leaves the snippets alone.
         std::fs::write(
-            folder.join("config.toml"),
+            folder.join("settings.toml"),
             "[appearance]\nfont_size = 16.0\n",
         )
         .unwrap();

@@ -1228,7 +1228,8 @@ pub fn reload_from(path: &Path, current: &Settings) -> Reload {
             current,
             own,
         )),
-        (Reload::Loaded(report), None) => Reload::Loaded(report),
+        // No settings.toml (any more): the running plain values stay until the next save.
+        (Reload::Loaded(report), None) => Reload::Loaded(file::keep_current(report, current)),
         (Reload::Loaded(report), Some(own)) => Reload::Loaded(file::overlay(report, current, own)),
     }
 }
@@ -1269,21 +1270,24 @@ fn reload_config(path: &Path, current: &Settings) -> Reload {
 pub type Stamp = (SystemTime, u64);
 
 pub fn stamp_of(path: &Path) -> Option<Stamp> {
+    // The config file's state includes `settings.toml` beside it (see `settings_app::file`).
+    if path.file_name().is_some_and(|name| name == "config.toml") {
+        let own = single_stamp(&crate::settings_app::file::path_beside(path));
+        return match (single_stamp(path), own) {
+            (Some(a), Some(b)) => Some((a.0.max(b.0), a.1.wrapping_mul(1_000_003) ^ b.1)),
+            (a, b) => a.or(b),
+        };
+    }
+    single_stamp(path)
+}
+
+fn single_stamp(path: &Path) -> Option<Stamp> {
     let meta = fs::metadata(path).ok()?;
     // A folder (the colour scheme files) is stamped by what is in it.
     if meta.is_dir() {
         return crate::themefile::dir_stamp(path);
     }
-    let stamp = (meta.modified().ok()?, meta.len());
-    // The config file's state includes `settings.toml` beside it (see `settings_app::file`).
-    if path.file_name().is_some_and(|name| name == "config.toml") {
-        if let Ok(own) = fs::metadata(crate::settings_app::file::path_beside(path)) {
-            if let Ok(time) = own.modified() {
-                return Some((stamp.0.max(time), stamp.1.wrapping_mul(1_000_003) ^ own.len()));
-            }
-        }
-    }
-    Some(stamp)
+    Some((meta.modified().ok()?, meta.len()))
 }
 
 /// Emits a unit value when one of the files at `paths` has changed (or appeared or
@@ -6669,7 +6673,11 @@ mod tests {
         assert_eq!(report.notices.len(), 3);
 
         // A missing key means the default (the user removed the line).
-        fs::write(&path, "[general]\nrestore_session = false\n").unwrap();
+        fs::write(
+            path.with_file_name("settings.toml"),
+            "[general]\nrestore_session = false\n",
+        )
+        .unwrap();
         let Reload::Loaded(report) = reload_from(&path, &current) else {
             panic!("expected a loaded file")
         };

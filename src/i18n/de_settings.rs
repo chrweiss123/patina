@@ -159,4 +159,5 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("The settings file could not be read: {error}", "Die Einstellungsdatei konnte nicht gelesen werden: {error}"),
     ("The settings file: {problem}", "Die Einstellungsdatei: {problem}"),
     ("The settings file: {count} more problems.", "Die Einstellungsdatei: {count} weitere Probleme."),
+    ("The settings file could not be understood; the settings stay as they are.", "Die Einstellungsdatei konnte nicht verstanden werden; die Einstellungen bleiben, wie sie sind."),
 ];
