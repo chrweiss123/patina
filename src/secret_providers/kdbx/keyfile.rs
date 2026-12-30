@@ -25,9 +25,23 @@ const SMALL: u64 = 1 << 20;
 /// The largest key file hashed (KeePass has no limit; this only bounds the time).
 pub const MAX_KEY_FILE: u64 = 1 << 30;
 
+/// Opens `path` for reading if it is a regular file: never waits on a FIFO (`O_NONBLOCK`, which
+/// changes nothing for a regular file) and never streams a device such as `/dev/zero`.
+pub fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    }
+    Ok(file)
+}
+
 /// The 32-byte key of a key file.
 pub fn load(path: &Path) -> Result<Zeroizing<[u8; 32]>, ProviderError> {
-    let mut file = std::fs::File::open(path)
+    let mut file = open_regular(path)
         .map_err(|_| ProviderError::Unavailable("The key file cannot be read."))?;
     let size = file
         .metadata()
@@ -49,7 +63,7 @@ pub fn load(path: &Path) -> Result<Zeroizing<[u8; 32]>, ProviderError> {
         }
     }
     // Large: only ever hashed, streamed from the start.
-    let mut file = std::fs::File::open(path)
+    let mut file = open_regular(path)
         .map_err(|_| ProviderError::Unavailable("The key file cannot be read."))?;
     let mut context = digest::Context::new(&digest::SHA256);
     let mut buffer = Zeroizing::new(vec![0u8; 64 * 1024]);
@@ -345,5 +359,33 @@ mod tests {
             load(&dir.0.join("missing")),
             Err(ProviderError::Unavailable(_))
         ));
+    }
+
+    /// Attack: a FIFO or a device in place of the key file (or the database). Refused at
+    /// once: nothing waits for a writer that never comes, nothing streams `/dev/zero`.
+    #[test]
+    fn a_fifo_or_device_is_no_key_file() {
+        let dir = crate::test_dir::TempDir::new();
+        let fifo = dir.0.join("key.fifo");
+        let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a valid C string for the duration of the call.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let started = std::time::Instant::now();
+        for path in [
+            fifo.as_path(),
+            Path::new("/dev/zero"),
+            Path::new("/dev/null"),
+        ] {
+            assert!(
+                matches!(load(path), Err(ProviderError::Unavailable(_))),
+                "{}",
+                path.display()
+            );
+            assert!(matches!(
+                super::super::read_file(path),
+                Err(ProviderError::Unavailable(_))
+            ));
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 }
