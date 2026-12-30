@@ -640,7 +640,7 @@ fn window_probe() {
     let Some(dir) = std::env::var_os("PATINA_SCREENS_DIR") else {
         return;
     };
-    let mut app = app();
+    let app = app();
     let _ = app.view();
     let size = iced::Size::new(1440.0, 900.0);
     let pixels = render(app.view(), size, 1.0);
@@ -751,6 +751,110 @@ fn shots() {
             2880,
             1800,
             &format!("{name}-details"),
+        );
+    }
+}
+
+#[test]
+fn a_place_is_kept_per_view_within_the_limit_and_a_built_in_panel_takes_only_an_edge() {
+    let mut rig = Rig::new();
+    assert!(
+        rig.update(Msg::Place("plugin.x.v".into(), Place::Pane))
+            .changed
+    );
+    assert!(
+        !rig.update(Msg::Place("plugin.x.v".into(), Place::Pane))
+            .changed,
+        "the same place again changes nothing"
+    );
+    assert!(
+        rig.update(Msg::Place("plugin.x.v".into(), Place::Tab))
+            .changed
+    );
+    assert_eq!(rig.stored.docks["plugin.x.v"], Place::Tab);
+    // A built-in panel is a sidebar: the edges only.
+    assert!(
+        !rig.update(Msg::Place("hosts.cockpit".into(), Place::Pane))
+            .changed
+    );
+    assert!(
+        !rig.update(Msg::Place("hosts.cockpit".into(), Place::Tab))
+            .changed
+    );
+    assert!(
+        rig.update(Msg::Place("hosts.cockpit".into(), Place::Left))
+            .changed
+    );
+    // The file holds so many views; a view that is in already may still change its place.
+    for n in rig.stored.docks.len()..bars_store::MAX_DOCKS {
+        let _ = rig.update(Msg::Place(format!("plugin.y.v{n}"), Place::Left));
+    }
+    assert_eq!(rig.stored.docks.len(), bars_store::MAX_DOCKS);
+    assert!(
+        !rig.update(Msg::Place("plugin.z.v".into(), Place::Left))
+            .changed
+    );
+    assert!(
+        rig.update(Msg::Place("plugin.x.v".into(), Place::Right))
+            .changed
+    );
+    assert!(!rig.stored.docks.contains_key("plugin.z.v"));
+}
+
+#[test]
+fn the_pane_menu_has_an_entry_that_opens_the_mode() {
+    let mut app = app();
+    let pane = app.focused().id;
+    let _ = app.update(crate::Message::View(
+        pane,
+        crate::view::ViewEvent::ContextMenu {
+            position: Point::new(10.0, 20.0),
+            block: None,
+        },
+    ));
+    let state = app.w.menu.take().expect("the menu opens");
+    assert!(state.module_entries >= 1);
+    let at = app
+        .w
+        .menu_modules
+        .iter()
+        .position(|e| e.command.as_str() == "ui.customize")
+        .expect("the entry");
+    assert_eq!(app.w.menu_modules[at].label, "Customise the window");
+    assert!(app.w.customize.is_none());
+    let _ = app.run_module_menu(at as u8);
+    assert!(app.w.customize.is_some(), "it opens the mode");
+}
+
+#[test]
+fn the_chips_carry_the_role_of_their_item_and_the_modules_a_short_text() {
+    let mut app = app();
+    let _ = app.run_user_command("ui.customize");
+    let state = app.w.customize.as_ref().expect("the mode is on");
+    let tone = |owner: &str, item: &str| {
+        state
+            .entries
+            .iter()
+            .find(|e| e.r.owner.as_str() == owner && e.r.item == item)
+            .unwrap_or_else(|| panic!("{owner}:{item}"))
+            .tone
+            .clone()
+    };
+    assert_eq!(tone("core", "host-badges").as_deref(), Some("orange"));
+    assert_eq!(tone("core", "pane-size"), None);
+    for e in &state.entries {
+        if let Some(t) = &e.tone {
+            assert!(TONES.contains(&t.as_str()), "{t} is a token role");
+        }
+    }
+    // One line each; the long text is behind the chevron.
+    for row in &state.modules.rows {
+        let short = row.short[0].as_str();
+        assert!(!short.is_empty() && !short.contains('\n'), "{}", row.id);
+        assert!(
+            short.len() <= row.summary[0].len(),
+            "{}: shorter than the summary",
+            row.id
         );
     }
 }

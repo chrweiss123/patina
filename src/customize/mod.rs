@@ -10,7 +10,11 @@
 //! is the drop target, `app.rs` joins it to the window.
 
 pub mod app;
+#[cfg(test)]
+mod bar_tests;
 mod dashed;
+#[cfg(test)]
+mod dock_tests;
 pub mod docks;
 mod drop_bar;
 pub mod items;

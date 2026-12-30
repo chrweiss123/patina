@@ -1354,6 +1354,36 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_sidebar_view_in_a_pane_is_told_from_a_pane_type_and_odd_names_are_refused() {
+        let pane_type = ViewSnap {
+            plugin: "alarms".into(),
+            panel: "board".into(),
+            view: false,
+        };
+        let view = ViewSnap {
+            view: true,
+            ..pane_type.clone()
+        };
+        let text = |v: &ViewSnap| serde_json::to_string(v).unwrap();
+        assert!(
+            !text(&pane_type).contains("view"),
+            "files stay as they were"
+        );
+        assert!(text(&view).contains("\"view\":true"));
+        for v in [&pane_type, &view] {
+            let back: ViewSnap = serde_json::from_str(&text(v)).unwrap();
+            assert_eq!(&back, v);
+        }
+        let old: ViewSnap = serde_json::from_str(r#"{"plugin":"a","panel":"b"}"#).unwrap();
+        assert!(!old.view && old.is_valid());
+        assert!(!ViewSnap {
+            plugin: "../x".into(),
+            ..view
+        }
+        .is_valid());
+    }
+
     use super::testing::{self, upgrade, Layout, SplitAxis};
     use super::*;
     use std::os::unix::fs::PermissionsExt;

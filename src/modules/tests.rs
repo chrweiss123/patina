@@ -455,6 +455,7 @@ fn german_texts_of_a_module_come_from_its_own_catalogue() {
     );
     let _ = right_click(&mut app);
     assert_eq!(app.w.menu_modules[0].label, "Zwischenablage-Verlauf …");
+    assert_eq!(app.w.menu_modules[1].label, "Fenster anpassen");
     let _ = app.switch_module("clipboard", false);
     assert_eq!(
         app.w.toast.as_ref().unwrap().text,

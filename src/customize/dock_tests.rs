@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The docks of customise mode on the real app: where a view stands, the tabs of a dock, the
+//! width handle, a plugin view as a pane or a tab, and what is stored. Temporary data folders
+//! only; no network, no keyring.
+
+use super::rig;
+use super::*;
+use crate::bars_store::{self, Place, Side};
+use crate::sidebar::{self, Panel};
+use crate::test_dir::TempDir;
+
+fn app() -> crate::App {
+    crate::test_env::app()
+}
+
+/// An app with the alarm demo plugin running.
+fn with_plugin() -> (crate::App, TempDir) {
+    let data = TempDir::sub("patina");
+    let mut app = app();
+    rig::install_and_start(&mut app, &data, &rig::ALARMS);
+    (app, data)
+}
+
+fn place(app: &mut crate::App, view: &str, place: Place) {
+    let _ = app.update(crate::Message::Customize(Msg::Place(
+        view.to_owned(),
+        place,
+    )));
+}
+
+#[test]
+fn a_built_in_panel_stands_where_the_user_put_it() {
+    let mut app = app();
+    let _ = app.run_user_command("ui.customize");
+    let _ = app.toggle_sidebar(Panel::Hosts);
+    assert_eq!(app.sidebar_side(&app.w), Side::Right, "as it always was");
+    place(&mut app, "hosts.cockpit", Place::Left);
+    assert_eq!(app.sidebar_side(&app.w), Side::Left);
+    assert_eq!(app.bars.place_of("hosts.cockpit"), Some(Place::Left));
+    // A panel is a sidebar: not a pane, not a tab. The place stays.
+    place(&mut app, "hosts.cockpit", Place::Pane);
+    place(&mut app, "hosts.cockpit", Place::Tab);
+    assert_eq!(app.bars.place_of("hosts.cockpit"), Some(Place::Left));
+    let _ = app.view();
+}
+
+#[test]
+fn the_handle_sets_the_width_and_it_is_stored_within_the_limits() {
+    let mut app = app();
+    let _ = app.toggle_sidebar(Panel::Hosts);
+    app.w.window_width = 3000.0;
+    let start = app.sidebar_width(&app.w);
+    assert_eq!(start, sidebar::WIDTH);
+    // The right dock grows to the left.
+    let drag = |app: &mut crate::App, delta: i32| {
+        let _ = app.update(crate::Message::Sidebar(sidebar::Msg::Resize(
+            Side::Right,
+            delta,
+        )));
+    };
+    drag(&mut app, -100);
+    assert_eq!(app.sidebar_width(&app.w), start + 100.0);
+    drag(&mut app, -100_000);
+    assert_eq!(app.sidebar_width(&app.w), bars_store::MAX_WIDTH as f32);
+    drag(&mut app, 100_000);
+    assert_eq!(app.sidebar_width(&app.w), bars_store::MIN_WIDTH as f32);
+    // Let go: it is in the file now; a double click gives the usual width back.
+    drag(&mut app, -160);
+    let _ = app.update(crate::Message::Sidebar(sidebar::Msg::Resized));
+    assert_eq!(app.bars.stored.width[Side::Right.index()], Some(400));
+    let text = bars_store::serialize(&app.bars.stored);
+    assert!(
+        text.contains("[dock_width]") && text.contains("right = 400"),
+        "{text}"
+    );
+    let _ = app.update(crate::Message::Sidebar(sidebar::Msg::ResetWidth(
+        Side::Right,
+    )));
+    assert_eq!(app.bars.stored.width, [None, None]);
+    assert_eq!(app.sidebar_width(&app.w), start);
+    let _ = app.view();
+}
+
+#[test]
+fn two_views_in_one_dock_get_tabs_and_a_click_on_a_tab_shows_that_view() {
+    let mut app = app();
+    let _ = app.run_user_command("ui.customize");
+    let _ = app.toggle_sidebar(Panel::Hosts);
+    let views: Vec<String> = app
+        .dock_views(Side::Right)
+        .into_iter()
+        .map(|v| v.id)
+        .collect();
+    assert!(views.len() >= 3, "{views:?}");
+    assert!(app.dock_tabs(&app.w).is_some());
+    // The left dock holds none yet; the views past the first two move there.
+    assert!(app.dock_views(Side::Left).is_empty());
+    for v in views.iter().skip(2) {
+        place(&mut app, v, Place::Left);
+    }
+    assert_eq!(app.dock_views(Side::Left).len(), views.len() - 2);
+    assert_eq!(app.dock_views(Side::Right).len(), 2);
+    // A click on the tab of the other view of the dock shows that view and only it.
+    let other = views
+        .iter()
+        .find(|v| docks::builtin_view(v).is_some_and(|b| !app.w.sidebar.shows(b.panel)))
+        .expect("another view")
+        .clone();
+    let panel = docks::builtin_view(&other).unwrap().panel;
+    let _ = app.update(crate::Message::Sidebar(sidebar::Msg::Show(other.clone())));
+    assert!(app.w.sidebar.shows(panel));
+    // A view of the other dock is not a tab of this one: nothing happens.
+    let away = views[2].clone();
+    let _ = app.update(crate::Message::Sidebar(sidebar::Msg::Show(away)));
+    assert!(app.w.sidebar.shows(panel));
+    let _ = app.view();
+}
+
+#[test]
+fn a_plugin_view_can_stand_left_or_right_and_is_a_tab_of_the_dock() {
+    let (mut app, _data) = with_plugin();
+    let global = "plugin.alarms.alarms";
+    let _ = app.run_user_command("ui.customize");
+    assert_eq!(
+        app.dock_views(Side::Right)
+            .iter()
+            .map(|v| v.id.as_str())
+            .filter(|id| *id == global)
+            .count(),
+        1,
+        "it asks for the right dock"
+    );
+    place(&mut app, global, Place::Left);
+    assert!(app.dock_views(Side::Left).iter().any(|v| v.id == global));
+    assert!(!app.dock_views(Side::Right).iter().any(|v| v.id == global));
+    // Opened, it stands at the left.
+    let _ = app.toggle_plugin_panel("alarms", "alarms");
+    assert!(app.w.sidebar.shows(Panel::Plugin));
+    assert_eq!(app.sidebar_side(&app.w), Side::Left);
+    rig::fetch_trees(&mut app);
+    let _ = app.view();
+}
+
+#[test]
+fn a_plugin_view_made_a_pane_or_a_tab_opens_as_that_and_not_in_the_sidebar() {
+    let (mut app, _data) = with_plugin();
+    let global = "plugin.alarms.alarms";
+    let _ = app.run_user_command("ui.customize");
+    let panes = |app: &crate::App| {
+        app.w
+            .tabs
+            .iter()
+            .flat_map(|t| t.panes.iter())
+            .filter(|(_, p)| p.plugin_view.as_ref().is_some_and(|o| o.view))
+            .count()
+    };
+    assert_eq!(panes(&app), 0);
+    place(&mut app, global, Place::Pane);
+    let _ = app.toggle_plugin_panel("alarms", "alarms");
+    assert_eq!(panes(&app), 1, "a leaf of the layout tree");
+    assert!(
+        !app.w.sidebar.shows(Panel::Plugin),
+        "the sidebar stays shut"
+    );
+    let tabs = app.w.tabs.len();
+    place(&mut app, global, Place::Tab);
+    let _ = app.toggle_plugin_panel("alarms", "alarms");
+    assert_eq!(panes(&app), 2);
+    assert_eq!(app.w.tabs.len(), tabs + 1, "a tab of its own");
+    // It draws the plugin's tree like the sidebar does, with no head of its own in the strip.
+    rig::fetch_trees(&mut app);
+    let _ = app.view();
+    // It is not in a dock any more.
+    assert!(!app.dock_views(Side::Right).iter().any(|v| v.id == global));
+    assert!(!app.dock_views(Side::Left).iter().any(|v| v.id == global));
+}
