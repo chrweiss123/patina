@@ -23,13 +23,12 @@ use iced::keyboard::{Key, Modifiers};
 use iced::Task;
 
 use crate::focus::{self, Scope};
-use crate::i18n::{fill, tr};
 use crate::modules::broadcast::ring::Origin;
 use crate::modules::case::evidence_app;
 use crate::modules::case::file::{self as case, Draft, Kind};
+use crate::modules::soc::triage::{self, Set};
+use crate::modules::soc::triage_card::{self, Msg, Run, Stage, Status, Target};
 use crate::session::PaneId;
-use crate::triage::{self, Set};
-use crate::triage_card::{self, Msg, Run, Stage, Status, Target};
 use crate::updater;
 use crate::{App, Message};
 
@@ -96,6 +95,9 @@ impl App {
     /// Opens the card (palette): the sets are read (the built-in ones and the folder's);
     /// refused files are named on the card and in a notice.
     pub(crate) fn open_triage(&mut self) -> Task<Message> {
+        if !self.modules.is_enabled(super::ID) {
+            return Task::none();
+        }
         if self
             .w
             .triage
@@ -185,7 +187,11 @@ impl App {
             }
             Msg::Run if card.stage == Stage::Approve => self.triage_start(),
             Msg::Stop if card.running() => {
-                self.triage_end(Status::Stopped, tr("Stopped.").to_owned(), true);
+                self.triage_end(
+                    Status::Stopped,
+                    crate::modules::mt("soc", "stopped").to_owned(),
+                    true,
+                );
                 Task::none()
             }
             _ => Task::none(),
@@ -218,25 +224,30 @@ impl App {
         let context = pane.map(evidence_app::pane_context).unwrap_or_default();
         let host = context.host.clone().unwrap_or_default();
         let problem = match (&refused, pane) {
-            (Some((number, refusal)), _) => Some(fill(
-                tr("Not started: command {number}: {reason}"),
-                &[("number", &number.to_string()), ("reason", &refusal.message())],
+            (Some((number, refusal)), _) => Some(crate::modules::mta(
+                "soc",
+                "not-started-command-number-reason",
+                &[
+                    ("number", &number.to_string()),
+                    ("reason", &refusal.message()),
+                ],
             )),
-            (None, None) => Some(tr("Not started: the pane is gone.").to_owned()),
+            (None, None) => {
+                Some(crate::modules::mt("soc", "not-started-the-pane-is-gone").to_owned())
+            }
             (None, Some(pane)) if pane.session.open_prompt_block().is_none() => Some(
-                tr("Not started: Patina sees no prompt in this pane, so it cannot tell when a command ends (shell integration or a user@host prompt is needed).")
-                    .to_owned(),
+                crate::modules::mt("soc", "not-started-patina-sees-no-prompt-in-this").to_owned(),
             ),
             // What is typed at the prompt would be the start of the first command (`rm -rf `
             // + `ls -la` is another command than either): the line must be empty, as far as
             // Patina can tell (it follows what it sends to the pane, see `guard::LineBuffer`).
             (None, Some(pane)) if !pane.line.line().is_empty() || pane.line.uncertain() => Some(
-                tr("Not started: the prompt is not empty. Clear the line (Ctrl+U) and open the card again.")
-                    .to_owned(),
+                crate::modules::mt("soc", "not-started-the-prompt-is-not-empty-clear").to_owned(),
             ),
             // The card showed another host: the user approved the set for that one.
-            (None, Some(_)) if host != target.host => Some(fill(
-                tr("Not started: the pane is on {host} now, not on the host the card showed. Open the card again."),
+            (None, Some(_)) if host != target.host => Some(crate::modules::mta(
+                "soc",
+                "not-started-the-pane-is-on-host-now-not-on",
                 &[("host", &crate::cleantext::one_line_max(&host, 80))],
             )),
             (None, Some(_)) => None,
@@ -335,8 +346,9 @@ impl App {
         if matches!(prompt, Some(Some(_))) && host != approved_host {
             self.triage_end(
                 Status::Skipped,
-                fill(
-                    tr("The pane is on {host} now: the set stopped."),
+                crate::modules::mta(
+                    "soc",
+                    "the-pane-is-on-host-now-the-set-stopped",
                     &[("host", &crate::cleantext::one_line_max(&host, 80))],
                 ),
                 false,
@@ -345,7 +357,11 @@ impl App {
         }
         let block = match prompt {
             None => {
-                self.triage_end(Status::Stopped, tr("The pane is gone.").to_owned(), false);
+                self.triage_end(
+                    Status::Stopped,
+                    crate::modules::mt("soc", "the-pane-is-gone").to_owned(),
+                    false,
+                );
                 return Task::none();
             }
             Some(None) => {
@@ -355,7 +371,8 @@ impl App {
                 if current.waits == 0 {
                     self.triage_end(
                         Status::Skipped,
-                        tr("No prompt came back after the last command.").to_owned(),
+                        crate::modules::mt("soc", "no-prompt-came-back-after-the-last-command")
+                            .to_owned(),
                         false,
                     );
                     return Task::none();
@@ -369,8 +386,9 @@ impl App {
         if let Err(refusal) = triage::check_command(&command, sudo, &confirm) {
             self.triage_end(
                 Status::Skipped,
-                fill(
-                    tr("Command {number} was refused: {reason}"),
+                crate::modules::mta(
+                    "soc",
+                    "command-number-was-refused-reason",
                     &[
                         ("number", &(index + 1).to_string()),
                         ("reason", &refusal.message()),
@@ -392,7 +410,7 @@ impl App {
         ) {
             self.triage_end(
                 Status::Skipped,
-                tr("The command could not be sent (a question is open).").to_owned(),
+                crate::modules::mt("soc", "the-command-could-not-be-sent-a-question-is").to_owned(),
                 false,
             );
             return Task::none();
@@ -510,8 +528,9 @@ impl App {
         let seconds = current.set.timeout.as_secs().to_string();
         self.triage_end(
             Status::TimedOut,
-            fill(
-                tr("Command {number} took longer than {seconds} s and was stopped."),
+            crate::modules::mta(
+                "soc",
+                "command-number-took-longer-than-seconds-s",
                 &[("number", &(index + 1).to_string()), ("seconds", &seconds)],
             ),
             true,
@@ -542,7 +561,7 @@ impl App {
 
     /// Ends the run early: the running command gets `status` (and Ctrl+C when `interrupt`),
     /// the rest are not run; `why` is shown and noted in the log.
-    fn triage_end(&mut self, status: Status, why: String, interrupt: bool) {
+    pub(super) fn triage_end(&mut self, status: Status, why: String, interrupt: bool) {
         let Some(run) = self.w.triage.as_mut().and_then(|card| card.run.as_mut()) else {
             return;
         };

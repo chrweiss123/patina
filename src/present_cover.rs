@@ -498,8 +498,8 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             single(true)
         }
         Modal::Decoder => {
-            use crate::decoder::Decoder;
-            use crate::decoder_card::{Msg, State};
+            use crate::modules::soc::decoder::Decoder;
+            use crate::modules::soc::decoder_card::{Msg, State};
             use crate::plugin::file::encode_base64;
             let (input, decoder) = match variant {
                 // The sample in base64, decoded.
@@ -529,7 +529,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             Some(true)
         }
         Modal::Iocs => {
-            use crate::iocs_card::{Enricher, Msg, State};
+            use crate::modules::soc::iocs_card::{Enricher, Msg, State};
             use crate::plugin::enrich::{Enrichment, Verdict};
             if variant > 2 {
                 return None;
@@ -539,7 +539,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             if variant > 0 {
                 state.apply(&Msg::Scanned(
                     1,
-                    std::sync::Arc::new(crate::iocs::find(SAMPLE)),
+                    std::sync::Arc::new(crate::modules::soc::iocs::find(SAMPLE)),
                 ));
                 state.apply(&Msg::Defang(variant == 2));
                 state.apply(&Msg::TickAll(true));
@@ -566,7 +566,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
         }
         Modal::Case => open_case(app, variant),
         Modal::Timeline => {
-            use crate::timeline::{Event, Kind, Source};
+            use crate::modules::soc::timeline::{Event, Kind, Source};
             if variant > 0 {
                 return None;
             }
@@ -592,8 +592,8 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             Some(true)
         }
         Modal::Triage => {
-            use crate::triage::{self, Loaded, Problem, Refused};
-            use crate::triage_card::{Run, Stage, State, Status, Target};
+            use crate::modules::soc::triage::{self, Loaded, Problem, Refused};
+            use crate::modules::soc::triage_card::{Run, Stage, State, Status, Target};
             let text = format!(
                 "name = \"{SAMPLE}\"\ndescription = \"{SAMPLE}\"\ncommands = [\"ls /home/alice\", \"ss -tn dst 10.20.30.40\"]"
             );

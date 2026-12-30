@@ -74,7 +74,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("30 days", "30 Tage"),
     ("Custom period", "Eigener Zeitraum"),
     ("Choose at least one block.", "Mindestens einen Block auswählen."),
-    ("Command block: copy as evidence", "Befehlsblock: als Nachweis kopieren"),
     ("Copied as evidence ({count} places redacted).", "Als Nachweis kopiert ({count} Stellen geschwärzt)."),
     ("Copied as evidence (1 place redacted).", "Als Nachweis kopiert (1 Stelle geschwärzt)."),
     ("Copied as evidence.", "Als Nachweis kopiert."),

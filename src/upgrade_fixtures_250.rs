@@ -135,9 +135,9 @@ fn the_own_check_profiles_of_2_5_load_without_a_warning() {
 fn the_triage_sets_of_2_6_need_nothing_of_a_2_5_folder() {
     let temp = TempDir::new();
     let (config_dir, _, _) = copied(&temp, VERSION);
-    let folder = crate::triage::folder_beside(&config_dir.join("config.toml"));
+    let folder = crate::modules::soc::triage::folder_beside(&config_dir.join("config.toml"));
     assert!(!folder.exists());
-    let loaded = crate::triage::load(Some(&folder), &[]);
+    let loaded = crate::modules::soc::triage::load(Some(&folder), &[]);
     assert!(loaded.refused.is_empty(), "{:?}", loaded.refused);
     assert!(loaded.sets.len() >= 3 && loaded.sets.iter().all(|set| set.builtin));
     assert!(!folder.exists());

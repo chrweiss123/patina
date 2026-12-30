@@ -503,12 +503,6 @@ pub static ROWS: &[Row] = &[
         Some("tmux.attached"),
     )
     .right("tmux.connect"),
-    row("soc.timeline", "Timeline of all panes…", None, Some("")).owner("soc"),
-    row("soc.triage", "Run a triage set…", None, Some("")).owner("soc"),
-    row("soc.decode", "Decode selection", None, Some("selection"))
-        .owner("soc")
-        .when("selection"),
-    row("soc.iocs.find", "Find IOCs", None, Some("")).owner("soc"),
     row("preview.open", "Open preview…", None, Some("")).owner("preview"),
     row("preview.selection", "Preview file", None, Some("selection"))
         .owner("preview")
@@ -551,8 +545,6 @@ pub static ROWS: &[Row] = &[
     )
     .owner("preview")
     .when(PREVIEW),
-    row("soc.iocs.copy", "Copy IOC", None, None).owner("soc"),
-    row("soc.iocs.copy-defanged", "Copy IOC defanged", None, None).owner("soc"),
     row("ai.ask", "Ask AI about the selection", None, None)
         .owner("ai")
         .right("ai.chat"),
@@ -654,113 +646,6 @@ pub static ROWS: &[Row] = &[
     row("plugins.commands", "Plugin commands…", None, None),
     row("links.open", "Open link", None, None),
     row("links.copy", "Copy link", None, None),
-    row(
-        "blocks.copy-output",
-        "Command block: copy output",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.copy-command",
-        "Command block: copy command",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.copy-block",
-        "Command block: copy command and output",
-        None,
-        Some("pane.block && setting.copy_whole_block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.copy-markdown",
-        "Command block: copy as Markdown",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.copy-evidence",
-        "Command block: copy as evidence",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.add-to-case",
-        "Command block: add to case",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.save-output",
-        "Command block: save output to a file",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.select-output",
-        "Command block: select output",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.open-table",
-        "Command block: open as table",
-        None,
-        Some("pane.block_table"),
-    )
-    .owner("blocks"),
-    row(
-        "soc.iocs.block",
-        "Command block: find IOCs in output",
-        None,
-        Some("pane.block"),
-    )
-    .owner("soc"),
-    row(
-        "blocks.mark-compare",
-        "Command block: mark for comparison",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.compare-marked",
-        "Command block: compare with marked output",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.run-again",
-        "Command block: run again",
-        None,
-        Some("pane.block_rerun"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.create-rule",
-        "Command block: create rule",
-        None,
-        Some("pane.block"),
-    )
-    .owner("blocks"),
-    row(
-        "blocks.ask-ai",
-        "Command block: ask AI",
-        None,
-        Some("pane.block && module.ai.enabled"),
-    )
-    .owner("blocks")
-    .when("module.ai.enabled")
-    .right("ai.chat"),
 ];
 
 /// The row of a command id.
@@ -772,7 +657,6 @@ pub fn row_of(id: &str) -> Option<&'static Row> {
 /// that has no palette handler of its own (the `Action` rows, and the menu-only rows, which the
 /// context menu runs itself).
 pub fn fixed(id: &str) -> Option<Fixed> {
-    use crate::menu::BlockOp;
     use crate::tabmenu::Choice as TabChoice;
     Some(match id {
         "terminal.reset" => Fixed::ResetTerminal,
@@ -793,10 +677,6 @@ pub fn fixed(id: &str) -> Option<Fixed> {
         "tmux.reconnect" => Fixed::TmuxReconnect,
         "tmux.window.new" => Fixed::TmuxNewWindow,
         "tmux.detach" => Fixed::TmuxDetach,
-        "soc.timeline" => Fixed::Timeline,
-        "soc.triage" => Fixed::Triage,
-        "soc.decode" => Fixed::DecodeSelection,
-        "soc.iocs.find" => Fixed::FindIocs,
         "search.semantic.open" => Fixed::Search(crate::semsearch::Cmd::Open),
         "search.semantic.delete" => Fixed::Search(crate::semsearch::Cmd::DeleteIndex),
         "layout.save.tab" => Fixed::SaveTabAsLayout,
@@ -822,21 +702,6 @@ pub fn fixed(id: &str) -> Option<Fixed> {
         "tab.window.new" => Fixed::TabChoice(TabChoice::MoveToNewWindow),
         "tab.close.others" => Fixed::TabChoice(TabChoice::CloseOthers),
         "tab.close.right" => Fixed::TabChoice(TabChoice::CloseRight),
-        "blocks.copy-output" => Fixed::Block(BlockOp::CopyOutput),
-        "blocks.copy-command" => Fixed::Block(BlockOp::CopyCommand),
-        "blocks.copy-block" => Fixed::Block(BlockOp::CopyBlock),
-        "blocks.copy-markdown" => Fixed::Block(BlockOp::CopyMarkdown),
-        "blocks.copy-evidence" => Fixed::Block(BlockOp::CopyEvidence),
-        "blocks.add-to-case" => Fixed::Block(BlockOp::AddToCase),
-        "blocks.save-output" => Fixed::Block(BlockOp::SaveOutput),
-        "blocks.select-output" => Fixed::Block(BlockOp::SelectOutput),
-        "blocks.open-table" => Fixed::Block(BlockOp::OpenTable),
-        "soc.iocs.block" => Fixed::Block(BlockOp::FindIocs),
-        "blocks.mark-compare" => Fixed::Block(BlockOp::MarkCompare),
-        "blocks.compare-marked" => Fixed::Block(BlockOp::CompareMarked),
-        "blocks.run-again" => Fixed::Block(BlockOp::RunAgain),
-        "blocks.create-rule" => Fixed::Block(BlockOp::CreateRule),
-        "blocks.ask-ai" => Fixed::Block(BlockOp::AskAi),
         _ => return None,
     })
 }
@@ -926,13 +791,7 @@ mod tests {
             let typed = crate::keymap::Action::from_id(row.id).is_some();
             let menu_only = matches!(
                 row.id,
-                "ai.ask"
-                    | "ai.level"
-                    | "links.open"
-                    | "links.copy"
-                    | "soc.iocs.copy"
-                    | "soc.iocs.copy-defanged"
-                    | "plugins.commands"
+                "ai.ask" | "ai.level" | "links.open" | "links.copy" | "plugins.commands"
             );
             assert!(
                 typed || menu_only || row.owner == "preview" || fixed(row.id).is_some(),

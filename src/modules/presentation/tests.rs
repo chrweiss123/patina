@@ -72,11 +72,9 @@ fn switching_the_module_off_while_the_mode_is_on_ends_the_mode_and_says_so() {
     let _ = app.run_user_command("presentation.toggle");
     assert!(app.present.on);
     assert!(app.present_masker().is_some());
-    assert_eq!(
-        app.present_text("alice@db1.example.org".to_owned())
-            .contains("alice"),
-        false
-    );
+    assert!(!app
+        .present_text("alice@db1.example.org".to_owned())
+        .contains("alice"));
     app.present.menu = Some((app.w.key, iced::Point::ORIGIN));
 
     let _ = app.switch_module("presentation", false);

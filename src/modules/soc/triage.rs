@@ -144,49 +144,58 @@ impl Refusal {
     /// The reason in the current language.
     pub fn message(&self) -> String {
         match self {
-            Refusal::Empty => tr("the command is empty").to_owned(),
-            Refusal::TooLong => tr("the command is too long").to_owned(),
+            Refusal::Empty => crate::modules::mt("soc", "the-command-is-empty").to_owned(),
+            Refusal::TooLong => crate::modules::mt("soc", "the-command-is-too-long").to_owned(),
             Refusal::NotPrintable => {
-                tr("the command holds characters other than printable ASCII").to_owned()
+                crate::modules::mt("soc", "the-command-holds-characters-other-than").to_owned()
             }
-            Refusal::ShellChar(c) => fill(
-                tr("the shell character {char} is not allowed"),
+            Refusal::ShellChar(c) => crate::modules::mta(
+                "soc",
+                "the-shell-character-char-is-not-allowed",
                 &[("char", &c.to_string())],
             ),
             Refusal::Assignment => {
-                tr("a variable assignment in front of the command is not allowed").to_owned()
+                crate::modules::mt("soc", "a-variable-assignment-in-front-of-the").to_owned()
             }
             Refusal::Pattern => {
-                tr("a file pattern (* ? [) is only allowed in a path that starts with / or ~/")
-                    .to_owned()
+                crate::modules::mt("soc", "a-file-pattern-is-only-allowed-in-a-path").to_owned()
             }
-            Refusal::Sudo => tr("sudo is not allowed here (or has options)").to_owned(),
-            Refusal::Unknown(word) => fill(
-                tr("{program} is not one of the read-only programs a triage set may run"),
+            Refusal::Sudo => {
+                crate::modules::mt("soc", "sudo-is-not-allowed-here-or-has-options").to_owned()
+            }
+            Refusal::Unknown(word) => crate::modules::mta(
+                "soc",
+                "program-is-not-one-of-the-read-only",
                 &[("program", word)],
             ),
-            Refusal::Argument(program, word) if word.is_empty() => fill(
-                tr("{program}: an argument is missing or the arguments are not allowed"),
+            Refusal::Argument(program, word) if word.is_empty() => crate::modules::mta(
+                "soc",
+                "program-an-argument-is-missing-or-the",
                 &[("program", program)],
             ),
-            Refusal::Argument(program, word) => fill(
-                tr("{program}: the argument {word} is not allowed in a triage set"),
+            Refusal::Argument(program, word) => crate::modules::mta(
+                "soc",
+                "program-the-argument-word-is-not-allowed-in",
                 &[("program", program), ("word", word)],
             ),
-            Refusal::Numeric(program) => fill(
-                tr("{program} needs -n (without it every address is looked up in the DNS)"),
+            Refusal::Numeric(program) => crate::modules::mta(
+                "soc",
+                "program-needs-n-without-it-every-address-is",
                 &[("program", program)],
             ),
-            Refusal::Pager(program) => fill(
-                tr("{program} needs --no-pager (a pager would wait for a key)"),
+            Refusal::Pager(program) => crate::modules::mta(
+                "soc",
+                "program-needs-no-pager-a-pager-would-wait",
                 &[("program", program)],
             ),
-            Refusal::Path(path) => fill(
-                tr("the contents of {path} may not be read (device files, .., /proc links and log buffers are refused)"),
+            Refusal::Path(path) => crate::modules::mta(
+                "soc",
+                "the-contents-of-path-may-not-be-read-device",
                 &[("path", path)],
             ),
-            Refusal::Dangerous(rule) => fill(
-                tr("the live host guard calls it dangerous ({rule})"),
+            Refusal::Dangerous(rule) => crate::modules::mta(
+                "soc",
+                "the-live-host-guard-calls-it-dangerous-rule",
                 &[("rule", rule)],
             ),
         }
@@ -294,23 +303,31 @@ impl Problem {
     pub fn message(&self) -> String {
         let key = |template: &'static str, key: &str| fill(tr(template), &[("key", key)]);
         match self {
-            Problem::Unreadable => tr("the file cannot be read").to_owned(),
-            Problem::NotRegular => tr("it is no regular file").to_owned(),
-            Problem::TooLarge => tr("the file is larger than 32 KB").to_owned(),
-            Problem::NotUtf8 => tr("the file is not UTF-8 text").to_owned(),
-            Problem::Syntax(line) => fill(
-                tr("line {line} is not understood"),
+            Problem::Unreadable => crate::modules::mt("soc", "the-file-cannot-be-read").to_owned(),
+            Problem::NotRegular => crate::modules::mt("soc", "it-is-no-regular-file").to_owned(),
+            Problem::TooLarge => {
+                crate::modules::mt("soc", "the-file-is-larger-than-32-kb").to_owned()
+            }
+            Problem::NotUtf8 => crate::modules::mt("soc", "the-file-is-not-utf-8-text").to_owned(),
+            Problem::Syntax(line) => crate::modules::mta(
+                "soc",
+                "line-line-is-not-understood",
                 &[("line", &line.to_string())],
             ),
             Problem::UnknownKey(name) => key("unknown key {key}", name),
             Problem::WrongType(name) => key("{key} has the wrong type or range", name),
             Problem::DuplicateKey(name) => key("{key} is given twice", name),
-            Problem::NoName => tr("the set has no name").to_owned(),
-            Problem::NoCommands => tr("the set has no commands").to_owned(),
-            Problem::TooManyCommands => tr("the set has more than 100 commands").to_owned(),
-            Problem::SameName => tr("a set with this name exists already").to_owned(),
-            Problem::Command(number, refusal) => fill(
-                tr("command {number}: {reason}"),
+            Problem::NoName => crate::modules::mt("soc", "the-set-has-no-name").to_owned(),
+            Problem::NoCommands => crate::modules::mt("soc", "the-set-has-no-commands").to_owned(),
+            Problem::TooManyCommands => {
+                crate::modules::mt("soc", "the-set-has-more-than-100-commands").to_owned()
+            }
+            Problem::SameName => {
+                crate::modules::mt("soc", "a-set-with-this-name-exists-already").to_owned()
+            }
+            Problem::Command(number, refusal) => crate::modules::mta(
+                "soc",
+                "command-number-reason",
                 &[
                     ("number", &number.to_string()),
                     ("reason", &refusal.message()),
@@ -332,8 +349,9 @@ impl Refused {
     /// "Triage set web.toml was not loaded: …".
     pub fn message(&self) -> String {
         let reasons: Vec<String> = self.problems.iter().take(3).map(Problem::message).collect();
-        fill(
-            tr("Triage set {file} was not loaded: {reasons}"),
+        crate::modules::mta(
+            "soc",
+            "triage-set-file-was-not-loaded-reasons",
             &[("file", &self.file), ("reasons", &reasons.join("; "))],
         )
     }

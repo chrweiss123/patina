@@ -127,3 +127,17 @@ nothing twice (also in nested shells) and only act when
 in every pane). They do not use bash-preexec. The bash script needs bash 4.4
 or newer; with bash 5.1 or newer its marks survive a `source ~/.bashrc` that
 sets `PS1`, `PS0` and `PROMPT_COMMAND` anew.
+
+## As a module
+
+Command blocks are the module `blocks` ([Modules](modules.md)). The header with its buttons, the commands
+`blocks.copy-output`, `blocks.copy-command`, `blocks.copy-block`, `blocks.copy-markdown`,
+`blocks.copy-evidence`, `blocks.add-to-case`, `blocks.save-output`, `blocks.select-output`,
+`blocks.open-table`, `blocks.mark-compare`, `blocks.compare-marked`, `blocks.run-again`,
+`blocks.create-rule` and `blocks.ask-ai`, the block menu and the entries for a block in the context menu, and
+the settings section are the module's.
+
+Switched off, all of that is gone: no header over a block, no menu on the exit marker, no entry in the
+palette or the context menu, and no command acts on a block. Recognising the blocks stays on, because the
+notices for long commands, the jump between prompts (Ctrl+Shift+Up and Down), the evidence log, the rules and
+the SOC tools use them. Your settings stay, and switching the module on again brings everything back.

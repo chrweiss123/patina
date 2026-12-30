@@ -442,7 +442,7 @@ pub struct TerminalView<'a> {
     /// Log highlighting (`None`: off for this pane; see `loghl/`).
     pub loghl: Option<&'a crate::loghl::Highlighter>,
     /// IOC marks (`None`: off; see `ioc_marks.rs`).
-    pub ioc_marks: Option<&'a crate::ioc_marks::Marker>,
+    pub ioc_marks: Option<&'a crate::modules::soc::ioc_marks::Marker>,
     /// Presentation mode is on: what it finds is drawn masked (see `present.rs`).
     pub present: Option<&'a crate::present::Masker>,
     /// A timestamp under the pointer shows in UTC and local time ("terminal.time_hover").
@@ -2073,7 +2073,7 @@ fn paint(
     plan: &blocks::Plan,
     tints: &[userhost::Tint],
     lit: &[Vec<crate::loghl::Span>],
-    ioc_marks: &[Vec<crate::ioc_marks::Mark>],
+    ioc_marks: &[Vec<crate::modules::soc::ioc_marks::Mark>],
     palette: &colors::Palette,
     images: &graphics::Shared,
     dim: f32,
@@ -2250,7 +2250,7 @@ fn paint(
             let marked = !flags.contains(Flags::HIDDEN)
                 && ioc_marks
                     .get(row as usize)
-                    .is_some_and(|marks| crate::ioc_marks::marked(marks, col));
+                    .is_some_and(|marks| crate::modules::soc::ioc_marks::marked(marks, col));
             if let Some(color) = mark_color.filter(|_| marked) {
                 painter.dotted(frame, col, metrics.height - LINE_THICKNESS - 1.0, color);
             }

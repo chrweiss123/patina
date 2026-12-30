@@ -5,8 +5,8 @@
 
 use super::*;
 use crate::modules::case::file::store;
+use crate::modules::soc::timeline::Kind;
 use crate::session::Shell;
-use crate::timeline::Kind;
 
 fn app() -> App {
     let shell = Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);

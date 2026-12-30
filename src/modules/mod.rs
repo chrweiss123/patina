@@ -8,9 +8,8 @@
 //! choice in `modules.toml` and feeds what they add into the command registry, the shortcuts,
 //! the menus, the palette and the settings.
 //!
-//! A module that has not moved yet is a [`Builtin::new`] with only its id and texts: its commands
-//! are still the rows of `commands_table.rs` owned by it, so it can already be switched off. Moving
-//! the rest into the folder is the module's own job (the `clipboard` module is the example).
+//! Every built-in module lives in its folder (the `clipboard` module is the example). A row of
+//! `commands_table.rs` that has a module as owner (a menu-only entry) is switched off with it.
 
 use patina_commands::{Binding, Command};
 use patina_docks::Contributions;
@@ -24,7 +23,7 @@ use iced::Task;
 pub(crate) mod agents;
 pub(crate) mod ai;
 mod app;
-mod blocks;
+pub(crate) mod blocks;
 pub(crate) mod broadcast;
 pub(crate) mod case;
 pub(crate) mod checks;
@@ -36,7 +35,7 @@ pub(crate) mod presentation;
 pub(crate) mod preview;
 pub(crate) mod relay;
 pub(crate) mod secrets;
-mod soc;
+pub(crate) mod soc;
 pub mod store;
 mod switch;
 mod text;
@@ -76,34 +75,7 @@ pub(crate) struct Builtin {
     pub run: fn(&mut App, &str) -> Option<Task<Message>>,
 }
 
-fn nothing() -> Contributions {
-    Contributions::default()
-}
-
-fn idle(_: &mut App) {}
-
 impl Builtin {
-    /// A module with no code of its own yet.
-    pub(crate) const fn new(
-        id: &'static str,
-        needs: &'static [&'static str],
-        default_on: bool,
-        en: &'static str,
-        de: &'static str,
-    ) -> Builtin {
-        Builtin {
-            id,
-            needs,
-            default_on,
-            en,
-            de,
-            contributes: nothing,
-            on_enable: idle,
-            on_disable: idle,
-            run: |_, _| None,
-        }
-    }
-
     pub(crate) fn module_id(&self) -> ModuleId {
         ModuleId(self.id.to_owned())
     }

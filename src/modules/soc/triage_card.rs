@@ -18,12 +18,11 @@ use iced::{Element, Length, Task};
 
 use crate::focus::{self, Effect, Scope, Spec};
 use crate::fonts;
-use crate::i18n::{count_text, fill, tr};
 use crate::icons::Glyph;
+use crate::modules::soc::triage::{Loaded, Set};
 use crate::overlay::{self, CardKind, Place};
 use crate::session::PaneId;
 use crate::theme::{self, dim, ButtonKind, PillKind};
-use crate::triage::{Loaded, Set};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Msg {
@@ -255,17 +254,20 @@ fn list_view(state: &State, height: f32) -> Element<'_, Msg> {
         .align_y(iced::Alignment::Center);
         head = head.push(overlay::tag(
             if set.builtin {
-                tr("built-in")
+                crate::modules::mt("soc", "built-in")
             } else {
-                tr("own")
+                crate::modules::mt("soc", "own")
             },
             PillKind::Neutral,
         ));
         if set.sudo {
-            head = head.push(overlay::tag(tr("sudo"), PillKind::Copper));
+            head = head.push(overlay::tag(
+                crate::modules::mt("soc", "sudo"),
+                PillKind::Copper,
+            ));
         }
         head = head.push(small(
-            count_text(set.commands.len(), "1 command", "{count} commands"),
+            crate::modules::mtn("soc", "count-commands", set.commands.len()),
             t.text_weak,
         ));
         let body = column![head, small(set.description.clone(), t.text_tertiary)]
@@ -289,9 +291,10 @@ fn list_view(state: &State, height: f32) -> Element<'_, Msg> {
     )
     .max_height(height);
     let mut content = column![
-        overlay::title_sized(tr("Triage sets"), dim::font_title()),
-        overlay::hint(tr(
-            "Read-only command sets. Each command runs only after you have seen the whole set and chosen Run."
+        overlay::title_sized(crate::modules::mt("soc", "triage-sets"), dim::font_title()),
+        overlay::hint(crate::modules::mt(
+            "soc",
+            "read-only-command-sets-each-command-runs"
         )),
         list,
     ]
@@ -300,11 +303,15 @@ fn list_view(state: &State, height: f32) -> Element<'_, Msg> {
         content = content.push(overlay::hint_colored(refused.message(), t.copper_text));
     }
     let footer = row![
-        overlay::key_hint("Esc", tr("close")),
+        overlay::key_hint("Esc", crate::modules::mt("soc", "close")),
         space::horizontal(),
-        big(tr("Close"), ButtonKind::Secondary, Some(Msg::Close)),
         big(
-            tr("Review…"),
+            crate::modules::mt("soc", "close-2"),
+            ButtonKind::Secondary,
+            Some(Msg::Close)
+        ),
+        big(
+            crate::modules::mt("soc", "review"),
             ButtonKind::Primary,
             state.set().is_some().then_some(Msg::Approve)
         ),
@@ -322,17 +329,19 @@ fn commands<'a>(set: &'a Set, run: Option<&'a Run>, height: f32) -> Element<'a, 
         let status = run.and_then(|run| run.steps.get(index));
         let (mark, color) = match status {
             None | Some(Status::Waiting) => (String::new(), t.text_weak),
-            Some(Status::Running) => (tr("running…").to_owned(), t.text),
+            Some(Status::Running) => (crate::modules::mt("soc", "running").to_owned(), t.text),
             Some(Status::Done {
                 exit, bytes, cut, ..
             }) => {
                 let mut mark = match exit {
-                    Some(code) => fill(tr("exit {code}"), &[("code", &code.to_string())]),
-                    None => tr("done").to_owned(),
+                    Some(code) => {
+                        crate::modules::mta("soc", "exit-code", &[("code", &code.to_string())])
+                    }
+                    None => crate::modules::mt("soc", "done").to_owned(),
                 };
                 mark += &format!(" · {}", crate::modules::ai::docs::size_text(*bytes));
                 if *cut {
-                    mark += &format!(" · {}", tr("cut"));
+                    mark += &format!(" · {}", crate::modules::mt("soc", "cut"));
                 }
                 let color = if exit.is_some_and(|code| code != 0) {
                     t.copper_text
@@ -341,9 +350,15 @@ fn commands<'a>(set: &'a Set, run: Option<&'a Run>, height: f32) -> Element<'a, 
                 };
                 (mark, color)
             }
-            Some(Status::TimedOut) => (tr("timed out").to_owned(), t.copper_text),
-            Some(Status::Stopped) => (tr("stopped").to_owned(), t.copper_text),
-            Some(Status::Skipped) => (tr("not run").to_owned(), t.text_weak),
+            Some(Status::TimedOut) => (
+                crate::modules::mt("soc", "timed-out").to_owned(),
+                t.copper_text,
+            ),
+            Some(Status::Stopped) => (
+                crate::modules::mt("soc", "stopped-2").to_owned(),
+                t.copper_text,
+            ),
+            Some(Status::Skipped) => (crate::modules::mt("soc", "not-run").to_owned(), t.text_weak),
         };
         rows = rows.push(
             row![
@@ -409,7 +424,7 @@ fn pane_choice(state: &State) -> Element<'_, Msg> {
         Spec::adjust(back, forward),
         dim::radius_button(),
     );
-    overlay::labeled(tr("Pane"), choice)
+    overlay::labeled(crate::modules::mt("soc", "pane"), choice)
 }
 
 fn approve_view(state: &State, height: f32) -> Element<'_, Msg> {
@@ -417,15 +432,15 @@ fn approve_view(state: &State, height: f32) -> Element<'_, Msg> {
     let Some(set) = state.set() else {
         return column![].into();
     };
-    let title = fill(tr("Run \"{name}\"?"), &[("name", &set.name)]);
+    let title = crate::modules::mta("soc", "run-name", &[("name", &set.name)]);
     let header = row![
         overlay::icon_tile(Glyph::Prompt, PillKind::Verdigris),
         column![
             overlay::title_sized(title, dim::scaled(17.0)),
-            overlay::hint(count_text(
-                set.commands.len(),
-                "1 read-only command, one after the other",
-                "{count} read-only commands, one after the other"
+            overlay::hint(crate::modules::mtn(
+                "soc",
+                "count-read-only-commands-one-after-the-other",
+                set.commands.len()
             )),
         ]
         .spacing(dim::space_xxs())
@@ -437,41 +452,46 @@ fn approve_view(state: &State, height: f32) -> Element<'_, Msg> {
     if let Some(target) = state.chosen_target() {
         if target.live {
             notes.push(overlay::hint_colored(
-                tr("The pane is on a live host."),
+                crate::modules::mt("soc", "the-pane-is-on-a-live-host"),
                 t.copper_text,
             ));
         }
         notes.push(overlay::hint(if target.recording {
-            tr("The output goes into the pane's running evidence log.").to_owned()
+            crate::modules::mt("soc", "the-output-goes-into-the-pane-s-running").to_owned()
         } else if state.can_record {
-            tr("An evidence log is started for the pane; the output goes into it.").to_owned()
+            crate::modules::mt("soc", "an-evidence-log-is-started-for-the-pane-the").to_owned()
         } else {
-            tr("The system policy allows no evidence log: the output is not logged.").to_owned()
+            crate::modules::mt("soc", "the-system-policy-allows-no-evidence-log").to_owned()
         }));
     }
     if set.sudo {
         notes.push(overlay::hint_colored(
-            tr("This set runs commands with sudo."),
+            crate::modules::mt("soc", "this-set-runs-commands-with-sudo"),
             t.copper_text,
         ));
     }
     notes.push(overlay::hint(match &state.case {
-        Some(case) => fill(
-            tr("Each command with its output goes into the case file \"{case}\"."),
+        Some(case) => crate::modules::mta(
+            "soc",
+            "each-command-with-its-output-goes-into-the",
             &[("case", case)],
         ),
-        None => tr("No case file is open: the output only goes into the evidence log.").to_owned(),
+        None => crate::modules::mt("soc", "no-case-file-is-open-the-output-only-goes").to_owned(),
     }));
-    notes.push(overlay::hint(fill(
-        tr("Each command may take {seconds} s; it is stopped (Ctrl+C) after that and the set ends."),
+    notes.push(overlay::hint(crate::modules::mta(
+        "soc",
+        "each-command-may-take-seconds-s-it-is",
         &[("seconds", &set.timeout.as_secs().to_string())],
     )));
-    notes.push(overlay::hint(tr("Ctrl+Enter runs, Esc goes back.")));
+    notes.push(overlay::hint(crate::modules::mt(
+        "soc",
+        "ctrl-enter-runs-esc-goes-back",
+    )));
     let mut content = column![
         header,
         pane_choice(state),
         column![
-            overlay::section_label(tr("Commands")),
+            overlay::section_label(crate::modules::mt("soc", "commands")),
             commands(set, None, height)
         ]
         .spacing(dim::space_s()),
@@ -485,10 +505,18 @@ fn approve_view(state: &State, height: f32) -> Element<'_, Msg> {
     content
         .push(
             row![
-                big(tr("Back"), ButtonKind::Ghost, Some(Msg::Back)),
+                big(
+                    crate::modules::mt("soc", "back"),
+                    ButtonKind::Ghost,
+                    Some(Msg::Back)
+                ),
                 space::horizontal(),
-                big(tr("Cancel"), ButtonKind::Secondary, Some(Msg::Close)),
-                big(tr("Run"), ButtonKind::Primary, run),
+                big(
+                    crate::modules::mt("soc", "cancel"),
+                    ButtonKind::Secondary,
+                    Some(Msg::Close)
+                ),
+                big(crate::modules::mt("soc", "run"), ButtonKind::Primary, run),
             ]
             .spacing(dim::space_m()),
         )
@@ -501,9 +529,9 @@ fn run_view(state: &State, height: f32) -> Element<'_, Msg> {
         return column![].into();
     };
     let title = if state.stage == Stage::Running {
-        fill(tr("Running \"{name}\""), &[("name", &run.set.name)])
+        crate::modules::mta("soc", "running-name", &[("name", &run.set.name)])
     } else {
-        fill(tr("\"{name}\" ended"), &[("name", &run.set.name)])
+        crate::modules::mta("soc", "name-ended", &[("name", &run.set.name)])
     };
     let place = if run.target.host.is_empty() {
         run.target.label.clone()
@@ -512,8 +540,9 @@ fn run_view(state: &State, height: f32) -> Element<'_, Msg> {
     };
     let mut summary = vec![
         place,
-        fill(
-            tr("{done} of {total} commands ran"),
+        crate::modules::mta(
+            "soc",
+            "done-of-total-commands-ran",
             &[
                 ("done", &run.finished().to_string()),
                 ("total", &run.steps.len().to_string()),
@@ -521,10 +550,10 @@ fn run_view(state: &State, height: f32) -> Element<'_, Msg> {
         ),
     ];
     if run.to_case > 0 {
-        summary.push(count_text(
+        summary.push(crate::modules::mtn(
+            "soc",
+            "count-entries-for-the-case-file",
             run.to_case,
-            "1 entry for the case file",
-            "{count} entries for the case file",
         ));
     }
     let mut content = column![
@@ -541,15 +570,23 @@ fn run_view(state: &State, height: f32) -> Element<'_, Msg> {
     }
     let buttons = if state.stage == Stage::Running {
         row![
-            overlay::key_hint("Esc", tr("stop")),
+            overlay::key_hint("Esc", crate::modules::mt("soc", "stop")),
             space::horizontal(),
-            big(tr("Stop"), ButtonKind::Copper, Some(Msg::Stop)),
+            big(
+                crate::modules::mt("soc", "stop-2"),
+                ButtonKind::Copper,
+                Some(Msg::Stop)
+            ),
         ]
     } else {
         row![
-            overlay::key_hint("Esc", tr("close")),
+            overlay::key_hint("Esc", crate::modules::mt("soc", "close")),
             space::horizontal(),
-            big(tr("Close"), ButtonKind::Primary, Some(Msg::Close)),
+            big(
+                crate::modules::mt("soc", "close-2"),
+                ButtonKind::Primary,
+                Some(Msg::Close)
+            ),
         ]
     };
     content

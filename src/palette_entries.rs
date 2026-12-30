@@ -185,10 +185,6 @@ pub enum Command {
     TmuxNewWindow,
     /// Detach from the tmux of the visible tab (the session keeps running on the host).
     TmuxDetach,
-    /// The card "Timeline" (see `timeline_app.rs`).
-    Timeline,
-    /// The card "Triage sets" (see `triage_app.rs`).
-    Triage,
     /// A new tab with the profile of this name (the same as a choice in the menu at "+").
     NewTabWithProfile(String),
     /// Insert the snippet of this name into the focused pane (asks for placeholder values first;
@@ -235,13 +231,6 @@ pub enum Command {
     /// The focused pane's selection marked for "Compare outputs" (`true`), or compared with
     /// the marked output (`false`); see `outdiff_app.rs`.
     SelectionCompare(bool),
-    /// The decoder card with the focused pane's selection (see `decoder_app.rs`).
-    DecodeSelection,
-    /// The IOC card with the focused pane's selection, or its scrollback (see `iocs_app.rs`).
-    FindIocs,
-    /// Something to do with the focused pane's selected block, else its newest finished one
-    /// (the same as in the block's menu).
-    Block(crate::menu::BlockOp),
     /// The focused pane goes back to the window's text size ("Zoom panes with Ctrl+mouse wheel").
     ResetPaneZoom,
     /// A choice of the broadcast menu (start a broadcast for the tab or the group, stop it).
@@ -871,16 +860,7 @@ fn module_command(
     if listed_elsewhere {
         return;
     }
-    // A title that follows the state: the broadcast's "Exclude / Include this pane", or a title
-    // that flips (the evidence log) and is an English text of the tables.
-    let broadcast = |lang| {
-        crate::modules::broadcast::palette_title(
-            id.as_str(),
-            snapshot.broadcast.focused_excluded,
-            lang,
-        )
-        .map(str::to_owned)
-    };
+    // A title that flips with the state (the evidence log) is an English text of the tables.
     let flipped = title_now(id.as_str(), snapshot)
         .filter(|(_, value)| value.is_none())
         .map(|(english, _)| {
@@ -889,15 +869,18 @@ fn module_command(
                 tr_in(i18n::other_language(), english).to_owned(),
             )
         });
-    let Some((title, alt_title)) = broadcast(i18n::language())
-        .zip(broadcast(i18n::other_language()))
-        .or(flipped)
-        .or_else(|| {
-            Some((
-                keymap.module_title(id.as_str(), i18n::language())?,
-                keymap.module_title(id.as_str(), i18n::other_language())?,
-            ))
-        })
+    // A title that follows the state (the broadcast's "Exclude / Include this pane").
+    let now = |lang| {
+        crate::modules::broadcast::palette_title(
+            id.as_str(),
+            snapshot.broadcast.focused_excluded,
+            lang,
+        )
+        .map(str::to_owned)
+        .or_else(|| keymap.module_title(id.as_str(), lang))
+    };
+    let Some((title, alt_title)) =
+        flipped.or_else(|| Some((now(i18n::language())?, now(i18n::other_language())?)))
     else {
         return;
     };
@@ -1776,19 +1759,25 @@ mod tests {
             .find(|entry| entry.id == "cmd:blocks.run-again")
             .expect("offered while the shell waits");
         assert_eq!(run.command, Command::Run("blocks.run-again".to_owned()));
-        assert_eq!(run.title, tr("Command block: run again"));
+        assert_eq!(
+            run.title,
+            crate::modules::mt("blocks", "cmd-blocks-run-again")
+        );
         // Every title has a translation (searched in the other language).
-        for english in [
-            "Command block: copy output",
-            "Command block: copy command",
-            "Command block: copy as Markdown",
-            "Command block: save output to a file",
-            "Command block: select output",
-            "Command block: run again",
-            "Command block: create rule",
-            "Command block: ask AI",
+        for id in [
+            "cmd-blocks-copy-output",
+            "cmd-blocks-copy-command",
+            "cmd-blocks-copy-markdown",
+            "cmd-blocks-save-output",
+            "cmd-blocks-select-output",
+            "cmd-blocks-run-again",
+            "cmd-blocks-create-rule",
+            "cmd-blocks-ask-ai",
         ] {
-            assert_ne!(tr_in(i18n::Lang::De, english), english);
+            assert_ne!(
+                crate::modules::mt_in(i18n::Lang::De, "blocks", id),
+                crate::modules::mt_in(i18n::Lang::En, "blocks", id)
+            );
         }
     }
 
@@ -2875,7 +2864,6 @@ mod tests {
         let include = find(&state, "cmd:broadcast.pane.toggle").expect("excluded");
         assert_eq!(include.title, "Include this pane in broadcast");
         for text in [
-            "Command block: copy command and output",
             "Exclude this pane from broadcast",
             "Include this pane in broadcast",
         ] {

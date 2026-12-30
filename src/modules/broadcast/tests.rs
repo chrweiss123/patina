@@ -4,7 +4,6 @@
 //! ends in every window, while the data (saved selections, history, settings) stays.
 
 use super::ring::Origin;
-use super::*;
 use crate::i18n::{self, Lang};
 use crate::modules::probe::*;
 use crate::pages::Axis;
