@@ -641,15 +641,17 @@ fn apply_commands_reports_what_it_cannot_take_and_applies_the_rest() {
 fn schema_of_refuses_a_key_two_modules_share() {
     let a = full();
     let other = ModuleId("alarm.more".into()); // owns the names below `alarm.more`
-    let mut b = Contributions::default();
-    b.settings = vec![
-        Section::new("alarm.more.main", "alarm.more", "t", 1).item(Item::new(
-            "alarm.main.limit", // the key of the first module
-            "t",
-            Kind::Bool,
-            Value::Bool(false),
-        )),
-    ];
+    let b = Contributions {
+        settings: vec![
+            Section::new("alarm.more.main", "alarm.more", "t", 1).item(Item::new(
+                "alarm.main.limit", // the key of the first module
+                "t",
+                Kind::Bool,
+                Value::Bool(false),
+            )),
+        ],
+        ..Default::default()
+    };
     // the module itself would not pass validation (the key is not its own) ...
     assert!(b.validate(&other).is_err());
     // ... and if it got in by another way, the schema still refuses the clash
