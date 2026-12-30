@@ -23,9 +23,16 @@ Patina is a private project. This roadmap shows direction, not dates.
 
 - SOC tools: decoders, IOC enrichment, a timeline, triage sets
 
-## 2.7 and later
+## 2.7
 
 - Change mode, BMC access (IPMI SOL), optional session handover
+
+## 2.8
+
+- File preview in a pane (Markdown, images, JSON/YAML/CSV, logs; local and over the file tree via ssh, read only): the first built-in pane type of the modular core
+
+## Later
+
 - Ticket systems, containers, script automation, accessibility, a theme editor, a canvas, session replay, log queries
 
 ## 3.0
