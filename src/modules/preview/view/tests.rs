@@ -299,3 +299,24 @@ fn the_path_field_opens_another_file_and_an_empty_pane_starts_in_it() {
         Some(Msg::PathCancel)
     ));
 }
+
+#[test]
+fn an_image_never_comes_from_outside_the_folder_of_the_document() {
+    use crate::test_dir::TempDir;
+    use std::os::unix::fs::symlink;
+    let root = TempDir::new();
+    let doc = root.path().join("doc");
+    let other = root.path().join("other");
+    std::fs::create_dir_all(doc.join("img")).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(doc.join("img/a.png"), png()).unwrap();
+    std::fs::write(other.join("b.png"), png()).unwrap();
+    // A folder in the document's folder that is a link to somewhere else.
+    symlink(&other, doc.join("out")).unwrap();
+    let dir = doc.to_str().unwrap();
+    let inside = |p: &str| stays_inside(&Fs::Local, dir, &format!("{dir}/{p}"));
+    assert!(inside("img/a.png"));
+    assert!(!inside("out/b.png"), "a link in the middle leads out");
+    assert!(!inside("../other/b.png"));
+    assert!(!inside("img/missing.png"));
+}
