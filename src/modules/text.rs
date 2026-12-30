@@ -22,8 +22,8 @@ fn catalog() -> &'static Catalog {
         let mut catalog = Catalog::new(Locale::new("en"));
         for builtin in BUILTINS {
             for (tag, ftl) in [("en", builtin.en), ("de", builtin.de)] {
-                // A bad file is reported by `ModulesApp::open`; here the module just has no text.
-                let _ = catalog.add(&builtin.module_id(), &Locale::new(tag), ftl);
+                // Parsed when first asked for; a bad file would give no text (a test sees to the files).
+                let _ = catalog.add_static(&builtin.module_id(), &Locale::new(tag), ftl);
             }
         }
         catalog

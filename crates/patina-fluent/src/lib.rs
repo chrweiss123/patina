@@ -23,6 +23,7 @@ use patina_ids::ModuleId;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::OnceLock;
 use unic_langid::LanguageIdentifier;
 
 /// Largest accepted `.ftl` file in bytes.
@@ -160,10 +161,32 @@ impl Entry {
     }
 }
 
+/// A file in the catalogue: parsed, or (built-in files) kept as text until it is first asked for.
+enum Slot {
+    Ready(Entry),
+    Lazy {
+        ftl: &'static str,
+        langid: LanguageIdentifier,
+        /// `None`: the file is refused (a built-in one never is, a test sees to that).
+        entry: OnceLock<Option<Entry>>,
+    },
+}
+
+impl Slot {
+    fn entry(&self) -> Option<&Entry> {
+        match self {
+            Slot::Ready(entry) => Some(entry),
+            Slot::Lazy { ftl, langid, entry } => {
+                entry.get_or_init(|| build(langid, ftl).ok()).as_ref()
+            }
+        }
+    }
+}
+
 /// The catalogues of all modules and plugins, by language.
 pub struct Catalog {
     fallback: Locale,
-    entries: BTreeMap<(ModuleId, String), Entry>,
+    entries: BTreeMap<(ModuleId, String), Slot>,
 }
 
 impl Catalog {
@@ -185,68 +208,32 @@ impl Catalog {
         let Some(langid) = locale.langid() else {
             return Err(refuse("not a language tag", None));
         };
-        if ftl.len() > MAX_FTL_BYTES {
-            return Err(refuse(
-                format!("file larger than {MAX_FTL_BYTES} bytes"),
-                None,
-            ));
-        }
-        scan(ftl)?;
-        check_escapes(ftl)?;
-        // Backstop: a panic of the parser (see `check_escapes`) must only refuse the file.
-        let parsed = catch_unwind(AssertUnwindSafe(|| FluentResource::try_new(ftl.to_owned())))
-            .map_err(|_| refuse("the Fluent parser failed on this file", None))?;
-        let resource = match parsed {
-            Ok(r) => r,
-            Err((_, errors)) => {
-                return Err(errors
-                    .iter()
-                    .take(MAX_ERRORS)
-                    .map(|e| FtlError {
-                        message: e.to_string(),
-                        line: Some(line_of(ftl, e.pos.start)),
-                    })
-                    .collect())
-            }
-        };
-        if resource.entries().count() > MAX_ENTRIES {
-            return Err(refuse(format!("more than {MAX_ENTRIES} entries"), None));
-        }
-        let mut bundle = FluentBundle::new_concurrent(vec![langid.clone()]);
-        bundle.set_use_isolating(false);
-        // NUMBER(); a failure here only means the function is missing.
-        let _ = bundle.add_builtins();
-        if let Err(errors) = bundle.add_resource(resource) {
-            return Err(errors
-                .iter()
-                .take(MAX_ERRORS)
-                .map(|e| FtlError {
-                    message: e.to_string(),
-                    line: None,
-                })
-                .collect());
-        }
-        let mut ids: Vec<String> = message_ids(ftl)
-            .into_iter()
-            .filter(|id| bundle.get_message(id).is_some_and(|m| m.value().is_some()))
-            .map(str::to_owned)
-            .collect();
-        ids.sort_unstable();
-        ids.dedup();
-        let entry = Entry { bundle, ids };
-        // fluent-bundle 0.16 panics (`unreachable!`) when some cyclic or over-long messages
-        // with selects are formatted (found by the fuzz target). Format every message once
-        // without arguments: a file that does so is refused, see also `Entry::format`.
-        let no_args = FluentArgs::new();
-        if let Some(id) = entry
-            .ids
-            .iter()
-            .find(|id| entry.format(id, &no_args).is_none())
-        {
-            return Err(refuse(format!("message `{id}` cannot be formatted"), None));
-        }
+        let entry = build(&langid, ftl)?;
         self.entries
-            .insert((module.clone(), langid.to_string()), entry);
+            .insert((module.clone(), langid.to_string()), Slot::Ready(entry));
+        Ok(())
+    }
+
+    /// Adds the file of a built-in module, parsed when it is first asked for: most files are
+    /// never asked for (the language the user does not read, modules that are off). Only the tag
+    /// is checked here. A file that cannot be parsed then gives no text (the id shows), so a
+    /// built-in file needs a test that every id of it is found.
+    pub fn add_static(
+        &mut self,
+        module: &ModuleId,
+        locale: &Locale,
+        ftl: &'static str,
+    ) -> Result<(), Vec<FtlError>> {
+        let Some(langid) = locale.langid() else {
+            return Err(refuse("not a language tag", None));
+        };
+        let key = (module.clone(), langid.to_string());
+        let slot = Slot::Lazy {
+            ftl,
+            langid,
+            entry: OnceLock::new(),
+        };
+        self.entries.insert(key, slot);
         Ok(())
     }
 
@@ -275,7 +262,7 @@ impl Catalog {
     pub fn has(&self, module: &ModuleId, id: &str) -> bool {
         self.entries
             .iter()
-            .any(|((m, _), e)| m == module && e.has(id))
+            .any(|((m, _), slot)| m == module && slot.entry().is_some_and(|e| e.has(id)))
     }
 
     /// Ids of the fallback language that `locale` lacks, sorted. Everything, if the module has
@@ -299,7 +286,9 @@ impl Catalog {
     }
 
     fn entry(&self, module: &ModuleId, tag: &str) -> Option<&Entry> {
-        self.entries.get(&(module.clone(), tag.to_owned()))
+        self.entries
+            .get(&(module.clone(), tag.to_owned()))
+            .and_then(Slot::entry)
     }
 
     /// The tags to try, best first, without repeats.
@@ -322,6 +311,71 @@ impl Catalog {
         });
         out
     }
+}
+
+/// The checked and parsed file `ftl` in the language `langid`.
+fn build(langid: &LanguageIdentifier, ftl: &str) -> Result<Entry, Vec<FtlError>> {
+    if ftl.len() > MAX_FTL_BYTES {
+        return Err(refuse(
+            format!("file larger than {MAX_FTL_BYTES} bytes"),
+            None,
+        ));
+    }
+    scan(ftl)?;
+    check_escapes(ftl)?;
+    // Backstop: a panic of the parser (see `check_escapes`) must only refuse the file.
+    let parsed = catch_unwind(AssertUnwindSafe(|| FluentResource::try_new(ftl.to_owned())))
+        .map_err(|_| refuse("the Fluent parser failed on this file", None))?;
+    let resource = match parsed {
+        Ok(r) => r,
+        Err((_, errors)) => {
+            return Err(errors
+                .iter()
+                .take(MAX_ERRORS)
+                .map(|e| FtlError {
+                    message: e.to_string(),
+                    line: Some(line_of(ftl, e.pos.start)),
+                })
+                .collect())
+        }
+    };
+    if resource.entries().count() > MAX_ENTRIES {
+        return Err(refuse(format!("more than {MAX_ENTRIES} entries"), None));
+    }
+    let mut bundle = FluentBundle::new_concurrent(vec![langid.clone()]);
+    bundle.set_use_isolating(false);
+    // NUMBER(); a failure here only means the function is missing.
+    let _ = bundle.add_builtins();
+    if let Err(errors) = bundle.add_resource(resource) {
+        return Err(errors
+            .iter()
+            .take(MAX_ERRORS)
+            .map(|e| FtlError {
+                message: e.to_string(),
+                line: None,
+            })
+            .collect());
+    }
+    let mut ids: Vec<String> = message_ids(ftl)
+        .into_iter()
+        .filter(|id| bundle.get_message(id).is_some_and(|m| m.value().is_some()))
+        .map(str::to_owned)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let entry = Entry { bundle, ids };
+    // fluent-bundle 0.16 panics (`unreachable!`) when some cyclic or over-long messages
+    // with selects are formatted (found by the fuzz target). Format every message once
+    // without arguments: a file that does so is refused, see also `Entry::format`.
+    let no_args = FluentArgs::new();
+    if let Some(id) = entry
+        .ids
+        .iter()
+        .find(|id| entry.format(id, &no_args).is_none())
+    {
+        return Err(refuse(format!("message `{id}` cannot be formatted"), None));
+    }
+    Ok(entry)
 }
 
 fn line_of(text: &str, byte: usize) -> usize {
@@ -466,6 +520,76 @@ about = Über { -brand }
 
     fn tr(c: &Catalog, l: &Locale, id: &str, args: &Args) -> String {
         c.tr(l, &m("files"), id, args)
+    }
+
+    #[test]
+    fn a_static_file_gives_the_same_texts_as_an_added_one() {
+        let mut lazy = Catalog::new(en());
+        lazy.add_static(&m("files"), &en(), EN).unwrap();
+        lazy.add_static(&m("files"), &de(), DE).unwrap();
+        let eager = catalog();
+        let args = Args::new().text("name", "Anna").number("n", 2.0);
+        for id in [
+            "hello",
+            "files",
+            "only-en",
+            "save",
+            "save.tooltip",
+            "about",
+            "nothing",
+        ] {
+            for l in [en(), de()] {
+                assert_eq!(
+                    tr(&lazy, &l, id, &args),
+                    tr(&eager, &l, id, &args),
+                    "{id} {l:?}"
+                );
+            }
+        }
+        assert!(lazy.has(&m("files"), "only-en"));
+        assert_eq!(
+            lazy.missing(&m("files"), &de()),
+            eager.missing(&m("files"), &de())
+        );
+    }
+
+    #[test]
+    fn a_static_file_is_parsed_only_when_it_is_asked_for() {
+        let mut c = Catalog::new(en());
+        c.add_static(&m("files"), &en(), EN).unwrap();
+        c.add_static(&m("files"), &de(), DE).unwrap();
+        let parsed = |c: &Catalog| {
+            c.entries
+                .values()
+                .filter(|slot| match slot {
+                    Slot::Ready(_) => true,
+                    Slot::Lazy { entry, .. } => entry.get().is_some(),
+                })
+                .count()
+        };
+        assert_eq!(parsed(&c), 0);
+        // English asked for: German stays text.
+        assert_eq!(tr(&c, &en(), "save", &Args::new()), "Save");
+        assert_eq!(parsed(&c), 1);
+        assert_eq!(tr(&c, &de(), "save", &Args::new()), "Speichern");
+        assert_eq!(parsed(&c), 2);
+    }
+
+    #[test]
+    fn a_bad_static_file_gives_the_id_and_a_bad_tag_is_refused_at_once() {
+        let mut c = Catalog::new(en());
+        c.add_static(
+            &m("files"),
+            &en(),
+            "broken = { $x
+",
+        )
+        .unwrap();
+        assert_eq!(tr(&c, &en(), "broken", &Args::new()), "broken");
+        assert!(!c.has(&m("files"), "broken"));
+        assert!(c
+            .add_static(&m("files"), &Locale::new("not a tag!"), EN)
+            .is_err());
     }
 
     #[test]

@@ -135,6 +135,33 @@ fn the_builtin_modules_are_the_planned_ones_and_all_register_with_their_texts() 
     }
 }
 
+/// The files of the modules are parsed when first asked for (`Catalog::add_static`), which hides
+/// a file that does not parse: here every one is added at once, and must be accepted.
+#[test]
+fn every_builtin_file_parses_and_is_the_same_as_its_lazy_texts() {
+    let modules = ModulesApp::open(None);
+    for builtin in BUILTINS {
+        let id = builtin.module_id();
+        let mut eager = patina_fluent::Catalog::new(patina_fluent::Locale::new("en"));
+        for (tag, ftl) in [("en", builtin.en), ("de", builtin.de)] {
+            if let Err(errors) = eager.add(&id, &patina_fluent::Locale::new(tag), ftl) {
+                panic!("{id}: {tag}.ftl: {errors:?}");
+            }
+        }
+        for msg in ["module-title", "module-summary"] {
+            for tag in ["en", "de"] {
+                let locale = patina_fluent::Locale::new(tag);
+                let args = patina_fluent::Args::new();
+                assert_eq!(
+                    modules.catalog.tr(&locale, &id, msg, &args),
+                    eager.tr(&locale, &id, msg, &args),
+                    "{id} {tag} {msg}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn the_keymap_of_the_modules_that_are_on_has_every_command_of_the_table_and_the_modules_own() {
     let modules = ModulesApp::open(None);
