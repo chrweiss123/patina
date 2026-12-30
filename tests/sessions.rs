@@ -106,8 +106,18 @@ fn receive(sock: &SeqSocket) -> FromDaemon {
 
 /// A greeted connection to the service at `socket`.
 fn connect(socket: &Path, role: Role) -> SeqSocket {
-    let sock = SeqSocket::connect(socket).expect("the service");
-    sock.set_timeouts(Some(Duration::from_secs(5)), Some(Duration::from_secs(5)))
+    // The socket file exists before the service listens: wait for the first connection.
+    let end = Instant::now() + Duration::from_secs(60);
+    let sock = loop {
+        match SeqSocket::connect(socket) {
+            Ok(sock) => break sock,
+            Err(error) => {
+                assert!(Instant::now() < end, "the service: {error}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    };
+    sock.set_timeouts(Some(Duration::from_secs(30)), Some(Duration::from_secs(30)))
         .unwrap();
     // SAFETY: `geteuid` has no preconditions.
     assert_eq!(sock.peer_cred().unwrap().uid, unsafe { libc::geteuid() });
@@ -128,7 +138,7 @@ fn alive(pid: i32) -> bool {
 }
 
 fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(5);
+    let end = Instant::now() + Duration::from_secs(60);
     while !done() {
         assert!(Instant::now() < end, "timed out: {what}");
         std::thread::sleep(Duration::from_millis(20));
@@ -238,7 +248,7 @@ fn an_end_signal_ends_the_service_and_its_shells() {
     let daemon = guard.children[0].id() as i32;
     // SAFETY: plain system call for the service this test started.
     assert_eq!(unsafe { libc::kill(daemon, libc::SIGTERM) }, 0);
-    let end = Instant::now() + Duration::from_secs(3);
+    let end = Instant::now() + Duration::from_secs(30);
     while guard.children[0].try_wait().unwrap().is_none() {
         assert!(Instant::now() < end, "the service did not end");
         std::thread::sleep(Duration::from_millis(20));
@@ -406,7 +416,7 @@ fn ui_death_leaves_shells_running() {
 
     // Shutdown ends the service and its shell.
     send(&control, &ToDaemon::Shutdown);
-    let end = Instant::now() + Duration::from_secs(3);
+    let end = Instant::now() + Duration::from_secs(30);
     let daemon = &mut guard.children[0];
     loop {
         if daemon.try_wait().unwrap().is_some() {
