@@ -252,6 +252,9 @@ pub struct Plugins {
     pub data_dir: Option<PathBuf>,
     /// `plugin-repos.toml` (`None`: no config folder; the repositories cannot be changed).
     pub repos_file: Option<PathBuf>,
+    /// When the repositories are looked at next for the daily look (only those the user chose it
+    /// for, and only after a day since the last one: see `repos::daily_check`).
+    pub daily_next: std::time::Instant,
     /// The safe mode (`--no-plugins`): nothing is loaded.
     pub safe_mode: bool,
     /// The switch "Plugins" in the settings is off.
@@ -322,6 +325,7 @@ impl Plugins {
         Plugins {
             data_dir,
             repos_file: repos::path(),
+            daily_next: std::time::Instant::now() + std::time::Duration::from_secs(120),
             safe_mode,
             off: false,
             list: Vec::new(),

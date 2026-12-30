@@ -560,8 +560,11 @@ fn a_package_from_a_repository_opens_the_review_and_installs_nothing() {
         policy: true,
         blocked: None,
         enabled: true,
+        daily: false,
+        trusted: false,
+        trust_allowed: true,
     }];
-    let _ = app.plugin_page_message(Page::Repos(Ok((rows, None))));
+    let _ = app.plugin_page_message(Page::Repos(Ok((rows.into(), None))));
     fn page(app: &App) -> &crate::settings_plugins::State {
         &app.settings_dialog.as_ref().expect("the dialog").plugins
     }
@@ -580,7 +583,10 @@ fn a_package_from_a_repository_opens_the_review_and_installs_nothing() {
     // A package that was downloaded and checked goes to the review, with its repository.
     let bytes = package(&manifest("demo", DEMO_RIGHTS, DEMO_DOCKS), DEMO);
     let review = install::inspect(&bytes, data.path()).expect("a review");
-    let _ = app.plugin_page_message(Page::Downloaded(Ok((Box::new(review), "Corp".into()))));
+    let _ = app.plugin_page_message(Page::Downloaded(Ok(super::repos::Got::Review(
+        Box::new(review),
+        "Corp".into(),
+    ))));
     assert_eq!(
         page(&app).review().map(|r| r.package.manifest.id.as_str()),
         Some("demo")

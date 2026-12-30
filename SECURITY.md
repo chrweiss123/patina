@@ -143,9 +143,17 @@ forbid them.
   SHA-256 of its entry, a valid archive, the signer the entry names, and a
   manifest that says the same as the entry (name, version, texts, rights).
   It then goes through the same review as a file; nothing is written to the
-  plugin folder before you press Install. Patina has no trusted sources: every
-  install and update shows the review (`plugin.trust.*` in the policy have no
-  effect yet).
+  plugin folder before you press Install. A **trusted source** is the only way
+  past the review, and it is off until the user switches it on: a repository
+  (bound to its address and pinned fingerprint) or a signing key, both only for
+  packages fetched from a repository and only where the policy allows it
+  (`plugin.trust.repo`, `plugin.trust.key`; looked at again at every install).
+  Even then the review opens for a package that asks for a risky right (one the
+  review marks, or one that reads panes) or a server that is new, for a changed
+  or missing signature, and for every file the user loads; an update that asks
+  for nothing new keeps the consent as it is, rights the user took back
+  included. The daily look at a list is a choice per repository, off by
+  default, and downloads and installs nothing.
 - **Policy.** `[[plugin_repo]]` tables (with `key` the 64-digit fingerprint)
   give every user repositories they cannot remove; `plugin.repo.use` and
   `plugin.repo.add` in the rights rules forbid or limit them. Both are checked

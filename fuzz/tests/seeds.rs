@@ -322,6 +322,11 @@ fn export_file() {
 }
 
 #[test]
+fn plugin_repos() {
+    run("plugin_repos", patina_fuzz::plugin_repos);
+}
+
+#[test]
 fn plugin_store() {
     run("plugin_store", patina_fuzz::plugin_store);
 }

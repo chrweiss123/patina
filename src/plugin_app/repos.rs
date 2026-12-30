@@ -10,6 +10,7 @@
 //! is used); a package is checked against its entry (`repo::check_download`) before it goes on
 //! to the install review. Nothing is written to the plugin folder here.
 
+use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
@@ -22,10 +23,11 @@ use crate::plugin::net::{self, FetchError, Fetcher, Method, Plan, Transfer};
 use crate::plugin::repo::{self, IndexEntry, Offer, RepoError};
 use crate::plugin::sign;
 use crate::plugin::sources::{
-    self, RepoDef, RepoFile, RepoOrigin, RepoUrl, RepoView, MAX_USER_REPOS, POLICY_PREFIX,
+    self, Origin, RepoDef, RepoFile, RepoOrigin, RepoUrl, RepoView, Via, MAX_USER_REPOS,
+    POLICY_PREFIX,
 };
 use crate::policy::Policy;
-use crate::settings_plugins::{Listing, RepoRow};
+use crate::settings_plugins::{KeyRow, Listing, RepoData, RepoFlag, RepoRow};
 
 /// The file beside the config file.
 pub const FILE: &str = "plugin-repos.toml";
@@ -78,25 +80,42 @@ fn write(path: &Path, file: &RepoFile) -> Result<(), String> {
     })
 }
 
-/// The repositories as the page shows them: the policy's first, then the user's.
-pub fn rows(file: &RepoFile, policy: &Policy) -> Vec<RepoRow> {
-    sources::effective_repos(file, policy)
+/// The repositories as the page shows them: the policy's first, then the user's; and the signing
+/// keys that are trusted.
+pub fn rows(file: &RepoFile, policy: &Policy) -> RepoData {
+    let rows = sources::effective_repos(file, policy)
         .into_iter()
-        .map(|RepoView { def, blocked }| RepoRow {
-            policy: def.origin == RepoOrigin::Policy,
-            id: def.id,
-            name: def.name,
-            url: def.url.as_str().to_owned(),
-            key: def.key,
-            blocked,
-            enabled: def.enabled,
+        .map(|RepoView { def, blocked }| {
+            let (url, key) = (def.url.as_str(), def.key.as_str());
+            RepoRow {
+                policy: def.origin == RepoOrigin::Policy,
+                daily: file.daily_on(url, key),
+                trusted: sources::repo_trusted(&file.trusted, policy, url, key),
+                trust_allowed: policy.repo_trust_allowed(url),
+                id: def.id.clone(),
+                name: def.name.clone(),
+                url: url.to_owned(),
+                key: def.key.clone(),
+                blocked,
+                enabled: def.enabled,
+            }
         })
-        .collect()
+        .collect();
+    let keys = file
+        .trusted
+        .keys
+        .iter()
+        .map(|k| KeyRow {
+            key: k.key.clone(),
+            label: k.label.clone(),
+        })
+        .collect();
+    RepoData { rows, keys }
 }
 
 /// The repositories for the page when it opens. A file that cannot be read still shows the
 /// policy's repositories, with the reason.
-pub fn load(path: Option<&Path>, policy: &Policy) -> (Vec<RepoRow>, Option<String>) {
+pub fn load(path: Option<&Path>, policy: &Policy) -> (RepoData, Option<String>) {
     match path.map(read) {
         Some(Err(why)) => (rows(&RepoFile::default(), policy), Some(why)),
         Some(Ok(file)) => (rows(&file, policy), None),
@@ -112,7 +131,7 @@ pub fn add(
     url: &str,
     key: &str,
     now: u64,
-) -> Result<Vec<RepoRow>, String> {
+) -> Result<RepoData, String> {
     let url = RepoUrl::parse(url)
         .map_err(|_| tr("The address is not valid (https://, a name, no query).").to_owned())?;
     if !sources::key_ok(key) {
@@ -148,7 +167,7 @@ pub fn add(
 }
 
 /// Removes a repository of the user's; one the policy sets stays.
-pub fn remove(path: &Path, policy: &Policy, id: &str) -> Result<Vec<RepoRow>, String> {
+pub fn remove(path: &Path, policy: &Policy, id: &str) -> Result<RepoData, String> {
     if id.starts_with(POLICY_PREFIX) {
         return Err(
             tr("This repository is set by the system policy and cannot be removed.").to_owned(),
@@ -164,6 +183,99 @@ pub fn remove(path: &Path, policy: &Policy, id: &str) -> Result<Vec<RepoRow>, St
     let gone = file.repos.remove(at);
     file.seen
         .retain(|seen| seen.url != gone.url.as_str() || seen.key != gone.key);
+    // What the user chose for it goes with it: a repository added again starts from nothing.
+    file.set_daily(gone.url.as_str(), &gone.key, false);
+    file.trusted
+        .set_repo(gone.url.as_str(), &gone.key, false, 0);
+    write(path, &file)?;
+    Ok(rows(&file, policy))
+}
+
+/// Switches a choice of the repository `id` on or off. Turning on is checked against the policy
+/// again; turning off always works. Bound to the pinned key: the choice is stored with the
+/// address and the key, so a repository that comes back with another key has none.
+pub fn set_flag(
+    path: &Path,
+    policy: &Policy,
+    id: &str,
+    flag: RepoFlag,
+    on: bool,
+    now: u64,
+) -> Result<RepoData, String> {
+    let _changing = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut file = read(path)?;
+    let view = sources::effective_repos(&file, policy)
+        .into_iter()
+        .find(|view| view.def.id == id)
+        .ok_or_else(|| tr("There is no such repository.").to_owned())?;
+    let (url, key) = (view.def.url.as_str().to_owned(), view.def.key.clone());
+    match flag {
+        RepoFlag::Enabled => {
+            let repo = file.repos.iter_mut().find(|r| r.id == id).ok_or_else(|| {
+                tr("This repository is set by the system policy and cannot be changed.").to_owned()
+            })?;
+            repo.enabled = on;
+        }
+        RepoFlag::Daily => {
+            if on {
+                if let Some(why) = view.blocked {
+                    return Err(why);
+                }
+                if !view.def.enabled {
+                    return Err(tr("This repository is switched off.").to_owned());
+                }
+            }
+            file.set_daily(&url, &key, on);
+        }
+        RepoFlag::Trusted => {
+            if on && !policy.repo_trust_allowed(&url) {
+                return Err(
+                    tr("The system policy does not allow trusting this repository.").to_owned(),
+                );
+            }
+            if on && view.blocked.is_some() {
+                return Err(view.blocked.unwrap_or_default());
+            }
+            if on
+                && !file.trusted.set_repo(&url, &key, true, now)
+                && !file.trusted.has_repo(&url, &key)
+            {
+                return Err(tr("There are too many trusted sources.").to_owned());
+            }
+            if !on {
+                file.trusted.set_repo(&url, &key, false, now);
+            }
+        }
+    }
+    write(path, &file)?;
+    Ok(rows(&file, policy))
+}
+
+/// Trusts the signing key `key` (as the review showed it, `label`: its author) from now on.
+pub fn trust_key(
+    path: &Path,
+    policy: &Policy,
+    key: &str,
+    label: &str,
+    now: u64,
+) -> Result<RepoData, String> {
+    if !policy.key_trust_allowed(key) {
+        return Err(tr("The system policy does not allow trusting this key.").to_owned());
+    }
+    let _changing = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut file = read(path)?;
+    if !file.trusted.has_key(key) && !file.trusted.set_key(key, label, true, now) {
+        return Err(tr("There are too many trusted sources.").to_owned());
+    }
+    write(path, &file)?;
+    Ok(rows(&file, policy))
+}
+
+/// Stops trusting the signing key `key`.
+pub fn forget_key(path: &Path, policy: &Policy, key: &str) -> Result<RepoData, String> {
+    let _changing = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut file = read(path)?;
+    file.trusted.set_key(key, "", false, 0);
     write(path, &file)?;
     Ok(rows(&file, policy))
 }
@@ -379,6 +491,165 @@ pub fn review(
         return Err(tr("The installed version is newer than the one the list offers.").to_owned());
     }
     Ok(review)
+}
+
+/// What asking for a package ends in.
+#[derive(Clone, Debug)]
+pub enum Got {
+    /// The package is read for the review (and the name of the repository).
+    Review(Box<Review>, String),
+    /// A trusted source: it was installed without the review (the plugin and where from).
+    Installed { id: String, via: String },
+}
+
+/// The trusted source of `review` and what it may be given without the review, if it may skip
+/// it: the repository `id` (or the key the package is signed with) is trusted by the user and
+/// allowed by the policy, nothing shows a danger, and nothing new that is risky is asked for.
+/// Looks at the file and the policy now, not at an old state.
+fn trusted(
+    path: &Path,
+    policy: &Policy,
+    id: &str,
+    review: &Review,
+) -> Option<(Via, Option<(BTreeSet<String>, BTreeSet<String>)>)> {
+    let file = read(path).ok()?;
+    let views = sources::effective_repos(&file, policy);
+    let origin = Origin::Repo { id: id.to_owned() };
+    let via = sources::via(&file.trusted, policy, &views, &origin, review)?;
+    if matches!(review.need, install::Need::Keep) {
+        // Nothing new is asked for: the consent of the installed version stays as it is.
+        return Some((via, None));
+    }
+    let catalog = patina_rights::Catalog::builtin();
+    // The names of plugin.toml are not the names of the rights engine (`store` is `store.use`);
+    // `None`: the right is the plugin's own business and the consent alone decides.
+    let entry = |right: &str| {
+        crate::rights_gate::engine_right(right)
+            .map(|name| (catalog.get(&patina_ids::Right(name.clone())).cloned(), name))
+    };
+    let allowed = |right: &str, target: Option<&str>| match entry(right) {
+        None => true,
+        Some((None, _)) => false,
+        Some((Some(_), name)) => match target {
+            // A server is `host` or `host:port` (443 when there is no port).
+            Some(target) if name == "net.fetch" => {
+                let (host, port) = target
+                    .rsplit_once(':')
+                    .and_then(|(host, port)| Some((host, port.parse::<u16>().ok()?)))
+                    .unwrap_or((target, 443));
+                policy.network_target_allowed(host, port)
+            }
+            target => policy.allows(&name, target),
+        },
+    };
+    let (rights, targets) = sources::trusted_grants(review, review.previous.as_ref(), allowed);
+    // A right the catalogue does not know, or one the review marks, is for the user to decide.
+    let risky = |right: &str| match entry(right) {
+        None => false,
+        Some((None, _)) => true,
+        Some((Some(e), _)) => e.powerful || e.reads_panes,
+    };
+    sources::quiet_trust(review, &rights, &targets, risky).then_some((via, Some((rights, targets))))
+}
+
+/// Downloads the package of `entry` and either reads it for the review, or, from a trusted
+/// source (see [`trusted`]), installs it at once. Nothing else installs without the review.
+pub fn fetch_package(
+    client: &dyn Fetcher,
+    path: &Path,
+    policy: &Policy,
+    id: &str,
+    entry: &IndexEntry,
+    data_dir: &Path,
+    now: u64,
+) -> Result<Got, String> {
+    let name = {
+        let file = read(path)?;
+        usable(&file, policy, id)?.name
+    };
+    let review = review(client, path, policy, id, entry, data_dir)?;
+    let Some((via, grants)) = trusted(path, policy, id, &review) else {
+        return Ok(Got::Review(Box::new(review), name));
+    };
+    let (rights, targets) = match &grants {
+        Some((rights, targets)) => (Some(rights), Some(targets)),
+        None => (None, None),
+    };
+    let installed = install::commit(&review, rights, targets, false, data_dir, now)
+        .map_err(|e| e.to_string())?;
+    log::info!(
+        "plugins: {} {} installed without the review from the trusted source {}",
+        installed.id(),
+        review.package.manifest.version,
+        via.log_id()
+    );
+    Ok(Got::Installed {
+        id: installed.id().to_owned(),
+        via: via.shown(),
+    })
+}
+
+/// A newer plugin that a list offers (the daily look).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub repo: String,
+    pub plugin: String,
+    pub version: String,
+}
+
+/// Looks at the lists of the repositories the user switched the daily look on for, when a day
+/// has passed since the last one, and says which installed plugins they offer a newer version
+/// of (`installed`: plugin id to version). The only contact without a click, and only for a
+/// repository the user chose it for, the policy allows and that is switched on. Nothing is
+/// downloaded or installed. The time is noted before the request, so a failing server is asked
+/// once a day, not at every start.
+pub fn daily_check(
+    client: &dyn Fetcher,
+    path: &Path,
+    policy: &Policy,
+    installed: &std::collections::BTreeMap<String, String>,
+    now: u64,
+) -> Vec<Found> {
+    let due: Vec<(String, String, String)> = match read(path) {
+        Ok(file) => sources::effective_repos(&file, policy)
+            .into_iter()
+            .filter(|view| view.blocked.is_none() && view.def.enabled)
+            .filter(|view| {
+                file.checked(view.def.url.as_str(), &view.def.key)
+                    .is_some_and(|at| at > now || now - at >= sources::DAILY_EVERY)
+            })
+            .map(|view| (view.def.id, view.def.url.as_str().to_owned(), view.def.key))
+            .collect(),
+        Err(_) => return Vec::new(),
+    };
+    let mut found = Vec::new();
+    for (id, url, key) in due {
+        {
+            let _changing = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
+            let Ok(mut file) = read(path) else {
+                return found;
+            };
+            if !file.note_checked(&url, &key, now) || write(path, &file).is_err() {
+                continue;
+            }
+        }
+        match fetch_list(client, path, policy, &id) {
+            Ok(listing) => {
+                for entry in listing.entries {
+                    let have = installed.get(&entry.id).map(String::as_str);
+                    if have.is_some() && matches!(repo::offer(&entry, have), Offer::Update { .. }) {
+                        found.push(Found {
+                            repo: listing.name.clone(),
+                            plugin: entry.name,
+                            version: entry.version,
+                        });
+                    }
+                }
+            }
+            Err(why) => log::info!("plugins: the daily look at a repository failed: {why}"),
+        }
+    }
+    found
 }
 
 #[cfg(test)]

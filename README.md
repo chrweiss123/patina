@@ -295,7 +295,7 @@ Patina has no account and no telemetry. It goes on the network only for the
 update check (signed packages from GitHub, can be switched off), for plugin
 requests to the servers you approved at install, for plugin repositories (none
 is built in; only those you or your administrator added, and only when you press
-Fetch, Install or Update), for
+Fetch, Install or Update, or once a day for a repository you switched that on for), for
 team libraries over git and wiki uploads (only on your click, only to the
 addresses you entered), for the AI providers you set up (off by default), for remote access, live sharing,
 relay management and sharing over a relay (only through the relays you registered or your administrator preset, and the direct path on

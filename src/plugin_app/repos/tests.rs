@@ -32,14 +32,35 @@ struct Site {
 impl Site {
     fn new() -> Site {
         let plugin_key = key();
+        let package = fixtures::signed_bytes(&plugin_key);
+        Site::with(package, plugin_key)
+    }
+
+    /// A repository that offers `package` (signed with `plugin_key`).
+    fn with(package: Vec<u8>, plugin_key: SigningKey) -> Site {
         let site = Site {
             server: Server::start(Leaf::Trusted),
             repo_key: key(),
-            package: fixtures::signed_bytes(&plugin_key),
+            package,
             plugin_key,
         };
         site.publish(1000);
         site
+    }
+
+    /// A repository that offers `demo` with these rights (none of them risky) in this version.
+    fn quiet(version: &str, rights: &[&str]) -> Site {
+        let plugin_key = key();
+        let manifest = fixtures::manifest(version, rights, &[]);
+        let package = fixtures::small(&manifest, Some(&plugin_key));
+        Site::with(package, plugin_key)
+    }
+
+    /// Offers another version of the plugin (the list is newer, too).
+    fn offer(&mut self, version: &str, rights: &[&str], generated: u64) {
+        let manifest = fixtures::manifest(version, rights, &[]);
+        self.package = fixtures::small(&manifest, Some(&self.plugin_key));
+        self.publish(generated);
     }
 
     fn client(&self) -> Net {
@@ -532,4 +553,239 @@ fn without_a_config_folder_the_repositories_are_the_policys_only() {
     ));
     let (rows, warning) = load(None, &policy);
     assert_eq!((rows.len(), warning), (1, None));
+}
+
+fn granted_of(data: &std::path::Path) -> std::collections::BTreeSet<String> {
+    let (list, problems) = install::list(data);
+    assert!(problems.is_empty(), "{problems:?}");
+    list.iter()
+        .find(|p| p.id() == "demo")
+        .map(|p| p.consent.granted.clone())
+        .unwrap_or_default()
+}
+
+fn is_review(got: &Got) -> bool {
+    matches!(got, Got::Review(..))
+}
+
+#[test]
+fn a_trusted_repository_installs_without_the_review_only_what_is_quiet() {
+    let site = Site::quiet("1.0.0", &["store", "events.pane"]);
+    let (_dir, path, id) = with_repo(&site);
+    let data = TempDir::new();
+    let client = site.client();
+    let entry = fetch_list(&client, &path, &open(), &id).unwrap().entries[0].clone();
+    let get = |policy: &Policy| {
+        fetch_package(&client, &path, policy, &id, &entry, data.path(), 9).unwrap()
+    };
+
+    // Nothing is trusted until the user says so: the review opens.
+    assert!(is_review(&get(&open())));
+    assert!(!install::plugins_dir(data.path()).exists());
+    let rows = load(Some(&path), &open()).0;
+    assert!(!rows[0].trusted && rows[0].trust_allowed);
+
+    // The user trusts the repository; the policy can take that away again at any time.
+    let rows = set_flag(&path, &open(), &id, RepoFlag::Trusted, true, 7).unwrap();
+    assert!(rows[0].trusted);
+    let denied = policy_of("[rights]\ndeny = [\"plugin.trust.*\"]\n");
+    assert!(is_review(&get(&denied)));
+    assert!(!load(Some(&path), &denied).0[0].trusted);
+    assert!(!install::plugins_dir(data.path()).exists());
+    match get(&open()) {
+        Got::Installed { id, via } => assert_eq!((id.as_str(), via.as_str()), ("demo", "Test")),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        granted_of(data.path()),
+        ["events.pane".to_owned(), "store".to_owned()].into()
+    );
+}
+
+#[test]
+fn trust_never_hands_out_a_risky_right_unseen_neither_new_nor_in_an_update() {
+    // A right the review marks (reads what panes show, or powerful) opens the review.
+    for risky in ["pane.read", "pane.send"] {
+        let site = Site::quiet("1.0.0", &["store", risky]);
+        let (_dir, path, id) = with_repo(&site);
+        let data = TempDir::new();
+        let client = site.client();
+        set_flag(&path, &open(), &id, RepoFlag::Trusted, true, 7).unwrap();
+        let entry = fetch_list(&client, &path, &open(), &id).unwrap().entries[0].clone();
+        let got = fetch_package(&client, &path, &open(), &id, &entry, data.path(), 9).unwrap();
+        assert!(is_review(&got), "{risky}");
+        assert!(!install::plugins_dir(data.path()).exists());
+    }
+
+    // An update: what the user has granted stays (no review); a new quiet right is granted;
+    // a new risky one opens the review.
+    let mut site = Site::quiet("1.0.0", &["store"]);
+    let (_dir, path, id) = with_repo(&site);
+    let data = TempDir::new();
+    let client = site.client();
+    set_flag(&path, &open(), &id, RepoFlag::Trusted, true, 7).unwrap();
+    let entry = fetch_list(&client, &path, &open(), &id).unwrap().entries[0].clone();
+    assert!(matches!(
+        fetch_package(&client, &path, &open(), &id, &entry, data.path(), 9).unwrap(),
+        Got::Installed { .. }
+    ));
+    // The user takes `store` back.
+    install::set_consent(
+        data.path(),
+        "demo",
+        &Default::default(),
+        &Default::default(),
+    )
+    .unwrap();
+    site.offer("1.1.0", &["store"], 2000);
+    let entry = fetch_list(&client, &path, &open(), &id).unwrap().entries[0].clone();
+    assert!(matches!(
+        fetch_package(&client, &path, &open(), &id, &entry, data.path(), 10).unwrap(),
+        Got::Installed { .. }
+    ));
+    assert!(
+        granted_of(data.path()).is_empty(),
+        "a right the user took back stays taken back"
+    );
+    site.offer("1.2.0", &["store", "events.pane"], 3000);
+    let entry = fetch_list(&client, &path, &open(), &id).unwrap().entries[0].clone();
+    assert!(matches!(
+        fetch_package(&client, &path, &open(), &id, &entry, data.path(), 11).unwrap(),
+        Got::Installed { .. }
+    ));
+    assert_eq!(granted_of(data.path()), ["events.pane".to_owned()].into());
+    site.offer("1.3.0", &["store", "events.pane", "pane.read"], 4000);
+    let entry = fetch_list(&client, &path, &open(), &id).unwrap().entries[0].clone();
+    let got = fetch_package(&client, &path, &open(), &id, &entry, data.path(), 12).unwrap();
+    assert!(is_review(&got));
+    assert_eq!(
+        install::list(data.path()).0[0].package.manifest.version,
+        "1.2.0",
+        "the review has not installed anything"
+    );
+}
+
+#[test]
+fn a_trusted_key_counts_for_packages_of_repositories_and_is_bound_to_the_key() {
+    let site = Site::quiet("1.0.0", &["store"]);
+    let (_dir, path, id) = with_repo(&site);
+    let data = TempDir::new();
+    let client = site.client();
+    let entry = fetch_list(&client, &path, &open(), &id).unwrap().entries[0].clone();
+    let signer = sign::fingerprint(&site.plugin_key.verifying_key());
+    let other = "b".repeat(64);
+    // Another key does not make this one trusted.
+    trust_key(&path, &open(), &other, "Someone", 3).unwrap();
+    assert!(is_review(
+        &fetch_package(&client, &path, &open(), &id, &entry, data.path(), 9).unwrap()
+    ));
+    // The policy can forbid it, by key.
+    let only = policy_of(&format!(
+        "[rights]\nonly = [\"plugin.trust.key={other}\"]\n"
+    ));
+    assert!(trust_key(&path, &only, &signer, "Jane", 4).is_err());
+    let data_keys = trust_key(&path, &open(), &signer, "Jane", 4).unwrap().keys;
+    assert_eq!(data_keys.len(), 2);
+    let got = fetch_package(&client, &path, &open(), &id, &entry, data.path(), 9).unwrap();
+    assert!(matches!(got, Got::Installed { .. }), "{got:?}");
+    // Forgotten, it is not trusted any more.
+    let keys = forget_key(&path, &open(), &signer).unwrap().keys;
+    assert_eq!(keys.len(), 1);
+    let data2 = TempDir::new();
+    assert!(is_review(
+        &fetch_package(&client, &path, &open(), &id, &entry, data2.path(), 9).unwrap()
+    ));
+}
+
+#[test]
+fn a_repository_that_comes_back_with_another_key_is_not_trusted_and_not_looked_at() {
+    let site = Site::quiet("1.0.0", &["store"]);
+    let (_dir, path, id) = with_repo(&site);
+    set_flag(&path, &open(), &id, RepoFlag::Trusted, true, 7).unwrap();
+    set_flag(&path, &open(), &id, RepoFlag::Daily, true, 7).unwrap();
+    // Removed, the choices go with it; added again with another key there are none.
+    remove(&path, &open(), &id).unwrap();
+    let file = read(&path).unwrap();
+    assert!(file.trusted.repos.is_empty() && file.daily.is_empty());
+    let rows = add(&path, &open(), "Test", &site.url(), &"c".repeat(64), 8).unwrap();
+    assert!(!rows[0].trusted && !rows[0].daily);
+    // By hand in the file: the key is part of the choice.
+    let mut file = read(&path).unwrap();
+    file.trusted.set_repo(&site.url(), &site.pin(), true, 1);
+    file.set_daily(&site.url(), &site.pin(), true);
+    write(&path, &file).unwrap();
+    let rows = load(Some(&path), &open()).0;
+    assert!(!rows[0].trusted && !rows[0].daily);
+}
+
+#[test]
+fn the_daily_look_happens_only_where_the_user_chose_it_and_once_a_day() {
+    let site = Site::quiet("1.1.0", &["store"]);
+    let (_dir, path, id) = with_repo(&site);
+    let client = site.client();
+    let installed: std::collections::BTreeMap<_, _> =
+        [("demo".to_owned(), "1.0.0".to_owned())].into();
+    let day = sources::DAILY_EVERY;
+    let start = 10 * day;
+    // Not chosen: no request, ever.
+    assert!(daily_check(&client, &path, &open(), &installed, start).is_empty());
+    assert_eq!(site.requests(), 0);
+    let rows = set_flag(&path, &open(), &id, RepoFlag::Daily, true, 1).unwrap();
+    assert!(rows[0].daily);
+    // A switched-off repository is not looked at either.
+    set_flag(&path, &open(), &id, RepoFlag::Enabled, false, 1).unwrap();
+    assert!(daily_check(&client, &path, &open(), &installed, start).is_empty());
+    assert_eq!(site.requests(), 0);
+    set_flag(&path, &open(), &id, RepoFlag::Enabled, true, 1).unwrap();
+    // The policy holds the repositories off: no request.
+    let none = policy_of("[rights]\ndeny = [\"plugin.repo.use\"]\n");
+    assert!(daily_check(&client, &path, &none, &installed, start).is_empty());
+    assert_eq!(site.requests(), 0);
+
+    // Chosen: the list is read, a newer version of an installed plugin is reported, nothing
+    // is downloaded or installed.
+    let found = daily_check(&client, &path, &open(), &installed, start);
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].plugin.as_str(), found[0].version.as_str()),
+        ("Demo", "1.1.0")
+    );
+    let seen = site.requests();
+    assert!(seen > 0);
+    assert!(!site
+        .server
+        .seen()
+        .iter()
+        .any(|r| r.path.contains(".patina-plugin")));
+    // A day has not passed: nothing. A day has: again. A plugin that is up to date or not
+    // installed is not reported.
+    assert!(daily_check(&client, &path, &open(), &installed, start + day - 1).is_empty());
+    assert_eq!(site.requests(), seen);
+    let current: std::collections::BTreeMap<_, _> =
+        [("demo".to_owned(), "1.1.0".to_owned())].into();
+    assert!(daily_check(&client, &path, &open(), &current, start + day).is_empty());
+    assert!(site.requests() > seen);
+    let again = site.requests();
+    assert!(daily_check(
+        &client,
+        &path,
+        &open(),
+        &Default::default(),
+        start + 2 * day
+    )
+    .is_empty());
+    assert!(site.requests() > again);
+    // A clock that went back does not stop the look for good.
+    let later = site.requests();
+    daily_check(&client, &path, &open(), &installed, start);
+    assert!(site.requests() > later);
+}
+
+#[test]
+fn the_old_switch_for_all_repositories_switches_nothing_on() {
+    // `check_daily` of the first plugin-repos.toml was read and never used. The daily look is
+    // the user's choice per repository: an old file is not taken for one.
+    let file = sources::parse_repo_file("check_daily = true\n");
+    assert!(file.daily.is_empty());
+    assert!(!sources::serialize_repo_file(&file).contains("check_daily"));
 }

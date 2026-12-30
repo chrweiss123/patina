@@ -278,8 +278,11 @@ key = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
 `[[plugin_repo]]` tables list repositories every user gets; users cannot remove or change them
 (Settings marks them as set by the policy). `plugin.repo.use` and `plugin.repo.add` are checked
 before every request; a repository the policy does not allow stays in the list, greyed out with the
-reason. Trusted sources (installing without the review) do not exist yet: every install shows the
-review, and `plugin.trust.*` has no effect.
+reason. Users may mark a repository or a signing key as a trusted source (Settings → Plugins):
+its plugins then install and update without the review, unless they ask for something new that is
+risky. `plugin.trust.repo` and `plugin.trust.key` decide whether they may (`deny` them to switch
+trusting off, or `only` them to name the repositories and keys that may be trusted); a policy that
+takes the right away makes a trusted source an ordinary one again at once.
 Each has `name`, `url` (HTTPS) and `key` (the fingerprint of the repository's key, 64 hex digits). At most 16; an address given twice is left out.
 
 ```toml

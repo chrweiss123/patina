@@ -197,6 +197,10 @@ impl App {
         }
         calls.extend(self.plugin_code_marks_due(now));
         tasks.push(self.plugin_calls(calls));
+        if now >= self.plugins.daily_next {
+            self.plugins.daily_next = now + Duration::from_secs(6 * 60 * 60);
+            tasks.push(self.plugin_daily_check());
+        }
         Task::batch(tasks)
     }
 
