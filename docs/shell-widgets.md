@@ -24,3 +24,13 @@ message for a keyboard command. Colours, spacing and radii come from `patina-tok
 
 Offscreen pictures of all of it (made-up content, three window sizes):
 `PATINA_SCREENS_DIR=<dir> cargo test --bin patina shell:: -- --ignored shots`.
+
+## In the app
+
+A tab is a `patina_layout::Page` (`src/pages.rs`). The window draws it with `tree::node_view`: a
+divider drag or a double click arrives as `ShellMsg::Resize` or `Equalize` and changes the weights
+of the page (a tmux tab keeps the sizes tmux gave it). A zoomed pane fills the area alone.
+
+`Leaf.kind` says what a pane is. `terminal` is the only kind drawn today. A leaf of another kind
+(a module that is off, a plugin that is gone) shows "Pane type not available", keeps its place,
+can be focused, zoomed and closed, and is saved again with its kind and state.

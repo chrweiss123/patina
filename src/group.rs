@@ -7,7 +7,7 @@
 //! all, reconnect the ended ones) and their question are described here too; `group_app.rs`
 //! carries them out.
 
-use iced::widget::pane_grid::{Axis, Configuration};
+use crate::pages::{Axis, Shape};
 use iced::Element;
 
 use crate::focus::{self, Scope};
@@ -113,16 +113,16 @@ pub fn row_sizes(n: usize) -> Vec<usize> {
     balanced(n, rows)
 }
 
-/// A pane grid configuration with the items in an even grid (row by row):
+/// A tree of panes with the items in an even grid (row by row):
 /// rows of equal height, and in each row cells of equal width. Splits are
 /// balanced, so the tree stays shallow even for many panes.
-pub fn grid_configuration<T>(items: Vec<T>) -> Option<Configuration<T>> {
+pub fn grid_shape<T>(items: Vec<T>) -> Option<Shape<T>> {
     let mut items = items.into_iter();
-    let rows: Vec<Configuration<T>> = row_sizes(items.len())
+    let rows: Vec<Shape<T>> = row_sizes(items.len())
         .into_iter()
         .filter_map(|size| {
             even_split(
-                items.by_ref().take(size).map(Configuration::Pane).collect(),
+                items.by_ref().take(size).map(Shape::Pane).collect(),
                 Axis::Vertical,
             )
         })
@@ -132,14 +132,14 @@ pub fn grid_configuration<T>(items: Vec<T>) -> Option<Configuration<T>> {
 }
 
 /// Splits `parts` along `axis` so that every part gets the same share.
-fn even_split<T>(mut parts: Vec<Configuration<T>>, axis: Axis) -> Option<Configuration<T>> {
+fn even_split<T>(mut parts: Vec<Shape<T>>, axis: Axis) -> Option<Shape<T>> {
     match parts.len() {
         0 => None,
         1 => parts.pop(),
         len => {
             let second = parts.split_off(len / 2);
             let ratio = (len / 2) as f32 / len as f32;
-            Some(Configuration::Split {
+            Some(Shape::Split {
                 axis,
                 ratio,
                 a: Box::new(even_split(parts, axis)?),
@@ -351,15 +351,10 @@ mod tests {
     }
 
     /// Fractions of the whole area each leaf gets, as (width, height), in leaf order.
-    fn shares(
-        config: &Configuration<usize>,
-        width: f32,
-        height: f32,
-        out: &mut Vec<(usize, f32, f32)>,
-    ) {
+    fn shares(config: &Shape<usize>, width: f32, height: f32, out: &mut Vec<(usize, f32, f32)>) {
         match config {
-            Configuration::Pane(item) => out.push((*item, width, height)),
-            Configuration::Split { axis, ratio, a, b } => match axis {
+            Shape::Pane(item) => out.push((*item, width, height)),
+            Shape::Split { axis, ratio, a, b } => match axis {
                 Axis::Vertical => {
                     shares(a, width * ratio, height, out);
                     shares(b, width * (1.0 - ratio), height, out);
@@ -372,18 +367,18 @@ mod tests {
         }
     }
 
-    fn depth<T>(config: &Configuration<T>) -> usize {
+    fn depth<T>(config: &Shape<T>) -> usize {
         match config {
-            Configuration::Pane(_) => 0,
-            Configuration::Split { a, b, .. } => 1 + depth(a).max(depth(b)),
+            Shape::Pane(_) => 0,
+            Shape::Split { a, b, .. } => 1 + depth(a).max(depth(b)),
         }
     }
 
     #[test]
     fn grid_cells_are_equal() {
-        assert!(grid_configuration(Vec::<usize>::new()).is_none());
+        assert!(grid_shape(Vec::<usize>::new()).is_none());
         for n in [1, 2, 3, 4, 6, 9, 12, 16, 20] {
-            let config = grid_configuration((0..n).collect()).unwrap();
+            let config = grid_shape((0..n).collect()).unwrap();
             let mut out = Vec::new();
             shares(&config, 1.0, 1.0, &mut out);
             assert_eq!(
@@ -409,7 +404,7 @@ mod tests {
             }
         }
         // Balanced splits: shallow even for many panes; ratios stay within what a restore accepts.
-        let config = grid_configuration((0..200).collect::<Vec<usize>>()).unwrap();
+        let config = grid_shape((0..200).collect::<Vec<usize>>()).unwrap();
         assert!(depth(&config) <= 10, "{}", depth(&config));
     }
 
