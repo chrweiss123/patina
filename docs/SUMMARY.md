@@ -118,6 +118,7 @@
 - [Architecture of 3.0](architecture-3.md)
 - [Modules and dock points](modules.md)
 - [Rights of 3.0](rights.md)
+- [Security review of 3.0](security-review-3.md)
 - [The layout tree](layout-tree.md)
 - [The shell widgets](shell-widgets.md)
 

@@ -848,3 +848,46 @@ fn the_audit_log_names_what_the_agent_did_and_nothing_it_was_told() {
         .iter()
         .any(|row| row.outcome == patina_rights::Outcome::Allow));
 }
+
+#[test]
+fn the_grants_of_a_plugin_whose_folder_is_gone_do_not_wait_for_the_next_plugin_of_that_name() {
+    rights("");
+    let right = NewRight("pane.read".to_owned());
+    for name in ["kept", "gone"] {
+        with(|engine| engine.grant(&plugin(name), &right, Level::Allow, Scope::Always)).unwrap();
+        with(|engine| {
+            engine.grant(
+                &Subject::Lua(PluginId(name.to_owned())),
+                &right,
+                Level::Allow,
+                Scope::Always,
+            )
+        })
+        .unwrap();
+    }
+    forget_plugins_not_installed(&["kept".to_owned()].into_iter().collect());
+    let left: Vec<Subject> = with(|engine| {
+        engine
+            .persistent_grants()
+            .into_iter()
+            .filter_map(|r| match r.key.who {
+                patina_rights::Who::Subject(s) => Some(s),
+                _ => None,
+            })
+            .collect()
+    });
+    assert_eq!(
+        left.len(),
+        2,
+        "only the plugin that is still there keeps its grants: {left:?}"
+    );
+    assert!(left.iter().all(|s| matches!(s,
+        Subject::Plugin(id) | Subject::Lua(id) if id.0 == "kept")));
+    assert!(
+        matches!(
+            request(&ask(plugin("gone"), "pane.read", None)),
+            Verdict::Asked(_)
+        ),
+        "the next plugin of that name has to ask"
+    );
+}

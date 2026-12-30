@@ -185,6 +185,54 @@ fn memory_growth_is_limited() {
 }
 
 #[test]
+fn a_timed_call_tells_how_long_the_plugin_ran_and_not_how_long_it_waited() {
+    let rt = Runtime::start().unwrap();
+    let spin = "(loop $l (br $l)) (i32.const 0)";
+    load(
+        &rt,
+        "spin",
+        component("", &[("init", spin)]),
+        Allowed::default(),
+        allow(),
+        small(),
+    )
+    .1
+    .unwrap();
+    let (r, took) = rt.call_timed(&pid("spin"), Call::Init, WAIT);
+    assert_eq!(r, Err(CallError::OutOfFuel));
+    assert!(
+        took > Duration::ZERO && took < Duration::from_secs(30),
+        "{took:?}"
+    );
+    let (r, took) = rt.call_timed(&pid("nobody"), Call::Init, WAIT);
+    assert_eq!(r, Err(CallError::NoPlugin));
+    assert!(took < Duration::from_secs(1));
+}
+
+#[test]
+fn several_memories_share_one_memory_budget() {
+    let rt = Runtime::start().unwrap();
+    // Two memories of 25 MiB each and the 1 MiB of the component's own, against 32 MiB: each
+    // one alone is under the limit, together they are not.
+    let (_, r) = load(
+        &rt,
+        "many",
+        component("(memory 400)\n(memory 400)\n", &[]),
+        Allowed::default(),
+        allow(),
+        small(),
+    );
+    assert!(
+        r.is_ok(),
+        "the component loads (the limit is per call): {r:?}"
+    );
+    assert_eq!(
+        rt.call(&pid("many"), Call::Init, WAIT),
+        Err(CallError::OutOfMemory)
+    );
+}
+
+#[test]
 fn a_component_over_the_size_limit_is_refused() {
     let rt = Runtime::start().unwrap();
     let big = vec![0u8; crate::limits::MAX_COMPONENT + 1];

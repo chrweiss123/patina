@@ -3,7 +3,7 @@
 
 use crate::catalog::{Catalog, Entry};
 use crate::model::*;
-use crate::pattern::resource_matches;
+use crate::pattern::{forbidden_matches, resource_matches};
 use patina_ids::Right;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -179,7 +179,7 @@ impl Engine {
         let res = r.resource.as_deref();
         for (p, list) in &pol.never {
             if p.matches(&r.right)
-                && res.is_some_and(|x| list.iter().any(|e| resource_matches(e, x)))
+                && res.is_some_and(|x| list.iter().any(|e| forbidden_matches(e, x)))
             {
                 return deny(Reason::ResourceForbidden);
             }

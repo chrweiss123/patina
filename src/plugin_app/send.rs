@@ -89,38 +89,33 @@ impl App {
                 "the pane cannot take text now",
             ));
         }
+        // The right was asked without the text, and an answer for one use does not name it: the
+        // text always goes to the user, whole and with the plugin's name, before a key is typed.
         // The targets can be in any window: the question names all of them.
-        let live = targets
+        let hosts = targets
             .iter()
-            .any(|id| self.any_pane(*id).is_some_and(|p| self.guard_live(p)));
-        if live || targets.len() > 1 || body.contains('\n') {
-            let hosts = targets
-                .iter()
-                .filter_map(|id| self.any_pane(*id))
-                .map(Self::pane_label)
-                .collect();
-            self.w.menu = None;
-            self.w.profile_menu = None;
-            self.w.pending_run = Some(guard::PendingRun {
-                origin,
-                bytes: body.as_bytes().to_vec(),
-                targets,
-                warning: guard::LiveWarning {
-                    line: first_line(body),
-                    rule: String::new(),
-                    hosts,
-                    uncertain: false,
-                    plugin: Some(sender),
-                    from_rule: None,
-                    after_rule: None,
-                },
-            });
-            // Cancel (the first button) has the focus; Enter keeps cancelling.
-            self.w.confirm_focus = crate::focus::Ring::starting_at(0);
-            crate::focus::clear(crate::focus::Scope::RunConfirm);
-            return Ok(());
-        }
-        self.deliver(&targets, body.as_bytes(), origin);
+            .filter_map(|id| self.any_pane(*id))
+            .map(Self::pane_label)
+            .collect();
+        self.w.menu = None;
+        self.w.profile_menu = None;
+        self.w.pending_run = Some(guard::PendingRun {
+            origin,
+            bytes: body.as_bytes().to_vec(),
+            targets,
+            warning: guard::LiveWarning {
+                line: first_line(body),
+                rule: String::new(),
+                hosts,
+                uncertain: false,
+                plugin: Some(sender),
+                from_rule: None,
+                after_rule: None,
+            },
+        });
+        // Cancel (the first button) has the focus; Enter keeps cancelling.
+        self.w.confirm_focus = crate::focus::Ring::starting_at(0);
+        crate::focus::clear(crate::focus::Scope::RunConfirm);
         Ok(())
     }
 }

@@ -115,21 +115,27 @@ impl Drop for Clock {
 /// The limits of one store. A refused growth traps the guest and is remembered, so the call can
 /// be reported as out of memory.
 struct Limiter {
+    /// The most linear memory of the call, over all its memories together.
     memory: usize,
+    /// What the memories hold now.
+    used: usize,
     hit: bool,
 }
 
 impl ResourceLimiter for Limiter {
     fn memory_growing(
         &mut self,
-        _current: usize,
+        current: usize,
         desired: usize,
         _max: Option<usize>,
     ) -> wasmtime::Result<bool> {
-        if desired > self.memory {
+        // Several memories (a component may have a few) share one budget.
+        let used = self.used.saturating_add(desired.saturating_sub(current));
+        if desired > self.memory || used > self.memory {
             self.hit = true;
             return Err(wasmtime::Error::msg("memory limit"));
         }
+        self.used = used;
         Ok(true)
     }
     fn table_growing(
@@ -418,6 +424,7 @@ impl WasmGuest {
                 gated: self.gated.clone(),
                 limits: Limiter {
                     memory: self.budget.memory,
+                    used: 0,
                     hit: false,
                 },
             },

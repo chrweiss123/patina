@@ -58,7 +58,7 @@ enum Job {
     },
     Call {
         call: Box<Call>,
-        reply: Reply_<Result<Reply, CallError>>,
+        reply: Reply_<(Result<Reply, CallError>, Duration)>,
         /// `WAITING`, then `RUNNING` (the worker took it) or `GIVEN_UP` (the caller stopped
         /// waiting first; the worker skips it).
         state: Arc<AtomicU8>,
@@ -261,31 +261,50 @@ impl Runtime {
     /// is given up and never runs (`Queued`). One that runs already is waited for until its own
     /// time limit ends it.
     pub fn call(&self, id: &PluginId, call: Call, timeout: Duration) -> Result<Reply, CallError> {
+        self.call_timed(id, call, timeout).0
+    }
+
+    /// [`call`](Self::call), and how long the plugin itself ran (zero when it never did): the
+    /// time in the queue is not the plugin's, so the app can tell a plugin that is slow from one
+    /// that waits behind its own earlier calls.
+    pub fn call_timed(
+        &self,
+        id: &PluginId,
+        call: Call,
+        timeout: Duration,
+    ) -> (Result<Reply, CallError>, Duration) {
+        let none = Duration::ZERO;
         let (reply, rx) = mpsc::sync_channel(1);
         let state = Arc::new(AtomicU8::new(WAITING));
-        self.send(
+        if let Err(e) = self.send(
             id,
             Job::Call {
                 call: Box::new(call),
                 reply,
                 state: state.clone(),
             },
-        )?;
+        ) {
+            return (Err(e), none);
+        }
         match Self::wait(&rx, timeout) {
             Err(CallError::Timeout) => {}
-            answer => return answer?,
+            Ok(answer) => return answer,
+            Err(e) => return (Err(e), none),
         }
         if state
             .compare_exchange(WAITING, GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst)
             .is_ok()
         {
-            return Err(CallError::Queued);
+            return (Err(CallError::Queued), none);
         }
         // Running: its deadline ends it within its limit (plus a little for the rest).
-        Self::wait(
+        match Self::wait(
             &rx,
             TICK * u32::try_from(self.ticks + 10).unwrap_or(u32::MAX),
-        )?
+        ) {
+            Ok(answer) => answer,
+            Err(e) => (Err(e), none),
+        }
     }
 
     #[cfg(test)]
@@ -314,11 +333,12 @@ fn worker(rx: &Receiver<Job>, engine: &Engine) {
                 {
                     return;
                 }
+                let started = std::time::Instant::now();
                 let r = match guest.as_mut() {
                     None => Err(CallError::NoPlugin),
                     Some(g) => dispatch(g.as_mut(), &call),
                 };
-                let _ = reply.send(r);
+                let _ = reply.send((r, started.elapsed()));
             }
             #[cfg(test)]
             Job::Panic => panic!("test: a job that panics"),
