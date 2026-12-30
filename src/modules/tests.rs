@@ -669,3 +669,38 @@ fn settings_has_section(app: &mut App, section: &str) -> bool {
     let dialog = app.settings_dialog.as_ref().expect("the settings open");
     dialog.schema.sections.iter().any(|s| s.id == section)
 }
+
+#[test]
+fn the_commands_page_lists_exactly_the_commands_of_the_registry() {
+    let modules = ModulesApp::open(None);
+    let mut keymap = crate::keymap::Keymap::default();
+    assert!(modules.apply(&mut keymap).is_empty());
+    let want: Vec<String> = keymap
+        .ids()
+        .iter()
+        .map(|id| {
+            let id = id.as_str();
+            let owner = keymap.registry().get(&patina_ids::CommandId(id.to_owned()));
+            let title = match crate::commands_table::row_of(id) {
+                Some(row) => row.english.to_owned(),
+                None => keymap.module_title(id, crate::i18n::Lang::En).unwrap(),
+            };
+            let chord = keymap
+                .chord_of(id)
+                .map(|chord| format!("`{chord}`"))
+                .unwrap_or_default();
+            let owner = owner.expect("registered").owner.as_str().to_owned();
+            format!("| `{id}` | {title} | {chord} | `{owner}` |")
+        })
+        .collect();
+    let page = include_str!("../../docs/commands.md");
+    let section = page
+        .split("\n## ")
+        .find(|part| part.starts_with("All commands"))
+        .expect("the section All commands");
+    let have: Vec<&str> = section
+        .lines()
+        .filter(|line| line.starts_with("| `"))
+        .collect();
+    assert_eq!(have, want, "docs/commands.md, section All commands");
+}

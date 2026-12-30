@@ -7,8 +7,9 @@ and in everything you copy.
 
 ## Switching it on and off
 
-- the **eye button** in the header bar, left of the broadcast button,
-- **Ctrl+Shift+Alt+P** (`toggle_presentation`),
+- the **eye button** in the head bar (by default left of the broadcast button; you can move it in
+  [customise mode](customize.md)),
+- **Ctrl+Shift+Alt+P** (`presentation.toggle`),
 - the command palette: "Presentation mode on or off".
 
 While the mode is on, the eye button is filled in the accent colour: the sign that the screen
@@ -25,7 +26,7 @@ Settings → Security & privacy → Privacy → Presentation mode. By default ev
 | Choice | What is found |
 |--------|---------------|
 | IP addresses | IPv4 and IPv6 addresses |
-| Host names | names with at least two dots (`db.example.com`), and the hosts Patina knows: from the prompts' `user@host`, the hosts panes were opened for or run ssh to, the host lists, the aliases in `~/.ssh/config`, the hosts the host picker and the host cockpit loaded (also from Teleport or plugins), the SSH tunnels, the workspaces, the names of paired devices and the hosts of their kept shells, the hosts of the evidence logs listed, the open case file and the case files and evidence logs of search results (also by their first part, `db-live-1`) |
+| Host names | names with at least two dots (`db.example.com`), and the hosts Patina knows: from the prompts' `user@host`, the hosts panes were opened for or run ssh to, the host lists, the aliases in `~/.ssh/config`, the hosts of the inventory (typed-in hosts, Teleport, modules) that the host picker and the host cockpit loaded, the SSH tunnels, the workspaces, the names of paired devices and the hosts of their kept shells, the hosts of the evidence logs listed, the open case file and the case files and evidence logs of search results (also by their first part, `db-live-1`) |
 | User names | `user@…`, `/home/user`, `~user`, the users Patina knows from the prompts, ssh targets, host lists, `~/.ssh/config`, tunnels, workspaces, evidence logs, the open case file and the sources of search results, and your local user name; never `root` |
 | Tokens and passwords | `password=…`, `--token …`, `Authorization:` headers, `user:password@` in addresses, GitHub, GitLab, AWS, Slack, Google, Stripe, OpenAI/Anthropic and npm tokens, JWTs, password hashes, private keys (PEM blocks, also when the start of the key is scrolled above the screen) |
 | E-mail addresses | `name@domain.tld` |
@@ -81,7 +82,10 @@ Masked copies (a notice says that the copy is masked):
 - **Masking is display-only.** The programs in the panes, the shell, the evidence log,
   recordings, saved scrollback and saved block output still have the real text. Saving to a
   file is not masked: it is not a display.
-- Plugins that read the screen or the selection get the real text, except for the values of the vault and of the password managers (`[SECRET]`).
+- Plugins that read a pane or its selection (`pane.read`, `pane.selection`) get the real text,
+  except for the values of the vault and of the password managers (`[SECRET]`). The names in the
+  events they receive are masked, and marks decided in code and run-time hover cards are not
+  run while the mode is on.
 - Short host and user names are only found when Patina knows them (see the table above). A
   name it does not know and that has fewer than two dots (`bastion`, typed into a note or
   shown by a program) is shown.
@@ -100,7 +104,7 @@ Masked copies (a notice says that the copy is masked):
 Presentation mode is the module `presentation` ([Modules](modules.md)). The module owns the
 command, the shortcut, the eye button with its menu and the settings page; the masking itself is
 part of Patina and works whether or not the module is on. Switched off, the module is gone from the
-menus, the palette, the shortcuts, the settings and the header bar (the eye button and its room),
+menus, the palette, the shortcuts, the settings and the head bar (the eye button and its room),
 and nothing can switch the mode on. **Switching the module off while the mode is on ends the mode**
 at once, and a notice says so: the masking is never left running without its switch, and it is never
 dropped without a word. The mode is not saved, so switching the module on again does not bring it
@@ -120,4 +124,4 @@ masked is never logged.
 mask = ["ip", "host", "user", "secret", "email", "custom"]
 ```
 
-See [Configuration](configuration.md). Whether the mode is on is not saved.
+The value is kept in `settings.toml` (see [Configuration](configuration.md)). Whether the mode is on is not saved.

@@ -67,14 +67,15 @@ only part of a name, type that. See [Command palette](command-palette.md).
 
 | Folder | What is in it |
 |---|---|
-| `~/.config/patina/` | `config.toml` (settings and shortcuts), host lists, snippets, layouts, rules, tunnels, your colour schemes |
+| `~/.config/patina/` | `settings.toml` and `config.toml` (settings, shortcuts, profiles), `inventory.json` (your hosts, tags and groups), snippets, layouts, rules, tunnels, `bars.toml`, `modules.toml`, `rights.toml`, your colour schemes |
 | `~/.local/state/patina/` | the session, histories, the log `patina.log` and crash reports |
-| `~/.local/share/patina/` | installed plugins and their data, team libraries |
+| `~/.local/share/patina/` | installed plugins and their data, team libraries, the encrypted [secrets vault](secrets.md) |
 | `~/Documents/patina-protokolle/` | [evidence logs](evidence-log.md), only when you start one (the folder can be changed) |
 
 The folders follow `$XDG_CONFIG_HOME`, `$XDG_STATE_HOME` and `$XDG_DATA_HOME`
 when those are set. Folders have mode 700 and files mode 600: only you can read
-them. Every file and folder is listed in [Files and formats](formats.md). To
+them. Every file and folder is listed in [Files and formats](formats.md). Coming from Patina 2.x? Your old
+folders were renamed to `patina.vor-3.0` at the first start: [Upgrading to 3.0](upgrading-to-3.md). To
 take your setup to another computer, use [Export and import](export-import.md).
 
 ## Next
@@ -83,4 +84,5 @@ take your setup to another computer, use [Export and import](export-import.md).
 - [Hosts](hosts.md) and [SSH tunnels](tunnels.md)
 - [Profiles](profiles.md) and [Snippets](snippets.md)
 - [Colour schemes](colour-schemes.md) and [Font](fonts.md)
+- [Customise the window](customize.md) and [Modules](modules.md)
 - [FAQ](faq.md) and [Troubleshooting](troubleshooting.md)

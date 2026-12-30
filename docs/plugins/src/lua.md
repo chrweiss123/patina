@@ -106,7 +106,7 @@ counting from 1 (the host turns them into the half-open range of the WIT file).
 `ui.row{...}`, `ui.column{...}`, `ui.grid{...}`, `ui.scroll(child)`, `ui.section{...}`, `ui.spacer{}`,
 `ui.separator{}`, `ui.text("a", {bold = true})` (or spans: `ui.text{ui.span("a", {dim = true}), ...}`),
 `ui.badge(text, color)`, `ui.chip{label = ...}`, `ui.tile{label, value}`, `ui.icon(name)`,
-`ui.button(label)`, `ui.since{...}`, `ui.input{...}`, `ui.select{...}`, `ui.multi{...}`,
+`ui.button(label)`, `ui.since{...}`, `ui.fill(n)`, `ui.input{...}`, `ui.select{...}`, `ui.multi{...}`,
 `ui.segment{...}`, `ui.list{items = ..., key = ...}`. The array part of a table holds the children;
 the other fields are those of the WIT node. The host flattens the tree into the node list (parent
 first, 64 levels, at most the node cap of the validator) and validates it like any other answer.

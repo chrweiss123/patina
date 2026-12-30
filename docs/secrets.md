@@ -203,6 +203,10 @@ only if the name still leads to the same entry in a fresh listing (an entry rena
   security key set up, such a request is denied.
 - **blocked**: always denied for scripts.
 
+The [rights engine](rights.md) decides every script request as `secrets.read` on that secret:
+the system policy can close it (`deny`, or `only` and `never` on secret names), and an engine that
+asks never opens a level further than set above.
+
 Exit codes of `secret get`, and of `run` before the program starts: 0 ok, 1 denied (also
 "blocked", no touch, too many requests at once), 2 no such secret, 3 the vault (or the password
 manager of an entry) stayed locked or could not be read, or no answer in time, 4 no running Patina, 5 failed (the answer was not understood, the value
@@ -270,7 +274,7 @@ A value read for the filler while the vault is locked is typed and not kept (not
 bound how long it stays). Plugins get every text of a request with every known value
 replaced by `[SECRET]`: the screen, a selection, the command and its values, the data of a
 rule's event, the channels a request carries and the answers of servers delivered to the
-plugin. The IOC card never sends such a value to a lookup plugin.
+plugin.
 
 ## How it is protected
 

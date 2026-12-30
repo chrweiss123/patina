@@ -22,7 +22,7 @@
 <table>
   <tr>
     <td width="50%"><img alt="Broadcast to four hosts through the input line: the outputs are compared and web4, which answers differently, gets a Differs pill" src="assets/screenshots/broadcast.png"></td>
-    <td width="50%"><img alt="Settings, Plugins: the installed example plugins as tiles with their state and a switch each" src="assets/screenshots/plugins.png"></td>
+    <td width="50%"><img alt="Customise mode: the items of the head bar, pane header, pane footer and status bar as chips to drag, the docks of the sidebar views, and the module switches" src="assets/screenshots/customize.png"></td>
   </tr>
 </table>
 
@@ -204,6 +204,17 @@ A short tour: [First steps](docs/getting-started.md). More in
   [host cockpit](docs/host-cockpit.md)
 - **File preview** (3.0): Markdown, JSON, YAML, CSV, logs and PNG in a read-only pane, for
   files of this computer and of ssh hosts – [File preview](docs/file-preview.md)
+- **Secrets** (2.4): an encrypted vault of your own for passwords and tokens (Argon2id,
+  XChaCha20-Poly1305, optionally a security key), read-only password managers (system keyring,
+  KeePassXC and `.kdbx` files, Bitwarden), `patina secret get` and `patina run --env` for scripts
+  with approval levels, and the [password filler](docs/password-filler.md) – [Secrets](docs/secrets.md)
+- **Connection checks** (2.5): opt-in health badges in the pane header for Linux servers and
+  Junos, Cisco, Aruba, Comware, VyOS and UniFi devices, read-only over the shared ssh connection,
+  with your own profiles – [Connection checks](docs/connection-checks.md),
+  [Check profiles](docs/check-profiles.md)
+- **SOC tools** (2.6): decode a selection step by step, find IOCs in a pane (also as dotted marks),
+  a timeline of all panes and read-only triage sets that run on approval –
+  [SOC tools](docs/soc-tools.md), [Timeline and triage sets](docs/soc-timeline-triage.md)
 - **Clipboard history** (2.1): Patina's own recent copies, in memory only,
   without secrets – [Clipboard history](docs/clipboard-history.md)
 - **Team library** (2.0): snippets, runbooks, host lists, rules and host info shared
@@ -265,7 +276,7 @@ A short tour: [First steps](docs/getting-started.md). More in
   [Performance meter](docs/performance-meter.md), [Font](docs/fonts.md)
 - **Plugins:** sidebar views, pane types, pane headers and footers, marks and hover
   cards, menu entries, commands, bars (counters, whole views) and settings pages; sandboxed, signed, installed from a
-  file –
+  file or a plugin repository –
   [Plugins](docs/plugins.md), [Plugin sidebars](docs/plugin-sidebars.md)
 - **A modular core** (3.0): tabs, splits and docks are one layout tree, every action is a command
   with an id that menus, the palette, shortcuts, plugins and Lua all call, one rights engine
@@ -293,8 +304,9 @@ A short tour: [First steps](docs/getting-started.md). More in
 - **Robustness:** software rendering without a usable graphics driver, the
   last session offered back after a crash, a pane limit –
   [After a crash](docs/session.md#after-a-crash), [Known limits](docs/known-limits.md)
-- **Stable file formats:** every file has a format version, older files are
-  read and kept as a backup before they move to the new format –
+- **Stable file formats:** every file has a format version, files of an older 3.x
+  version are read and kept as a backup before they move to the new format (the
+  files of 2.x are not read) –
   [Files and formats](docs/formats.md)
 - **Setup:** settings, the configuration file, export and import to another
   computer – [Settings](docs/settings.md),

@@ -9,8 +9,9 @@ model, every protection, the known limits and how to report a vulnerability.
 
 - No telemetry. Patina connects only for:
   - the update check (HTTPS, GitHub only, signed packages; see [Updates](updates.md)),
-  - [plugin repositories](plugins.md#plugin-repositories), only when you press Fetch, Install
-    or Update, and plugin requests to servers you approved ([Plugins](plugins.md)),
+  - [plugin repositories](plugins.md#plugin-repositories) (none is built in), only when you
+    press Fetch, Install or Update, or once a day for a repository you switched that on for,
+    and plugin requests to servers you approved ([Plugins](plugins.md)),
   - the [AI providers](ai-assistant.md) you approved,
   - [team libraries](team-library.md) over git and [documentation uploads](ai-docs.md), only
     on your click and only to the addresses you entered,
@@ -48,9 +49,10 @@ model, every protection, the known limits and how to report a vulnerability.
 ## Files and secrets
 
 - Keys and tokens (remote access, relay access, VPN, AI providers) are kept only in the
-  system keyring, never in files, logs or exports. The [password filler](password-filler.md)
-  reads passwords only from the keyring, after your click.
-- Configuration, session, host list and history files have mode 600 in folders with mode 700,
+  system keyring, never in files, logs or exports. Your passwords can live in the encrypted
+  vault of [Secrets](secrets.md) or be read from a password manager, only after your click or
+  approval; the [password filler](password-filler.md) offers them at a prompt.
+- Configuration, session, inventory and history files have mode 600 in folders with mode 700,
   are written atomically and read with size limits; no code is ever run from them. The same
   holds for the [crash restore](session.md#after-a-crash) files and the
   [backups](formats.md#backups).
@@ -74,11 +76,12 @@ model, every protection, the known limits and how to report a vulnerability.
 
 ## Plugins
 
-[Plugins](plugins.md) run as WebAssembly without access of their own (no files, network or
-programs). They get only the rights you grant and HTTPS only to servers you approved; text
-they type into live panes or several panes needs your confirmation. Repositories are signed
-with a pinned key, and nothing is installed without your review. `patina --no-plugins` starts
-without them.
+[Plugins](plugins.md) run as WebAssembly components or Lua in a sandbox without access of their
+own (no files, network or programs). They get only the rights you grant and HTTPS only to
+servers you approved; every text they type into a pane is shown to you whole first. Packages
+carry a hybrid post-quantum signature and repositories are pinned to a key you typed in. Nothing
+is installed without your review, except an update of a source you marked as trusted that asks
+for nothing new and risky. `patina --no-plugins` starts without them.
 
 ## AI assistant and agent
 

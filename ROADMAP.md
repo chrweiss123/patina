@@ -12,25 +12,16 @@ Patina is a private project. This roadmap shows direction, not dates.
 - 2.3.1 (2026-12-29): plugin API 5 with a free layout of sidebars (rows, columns, grids, badges, chips, tiles, inputs, keyed lists of many thousand items, updates of only what changed), sidebars as wide as you drag them and as panes or tabs, plugin settings in two columns, SDK 0.8.
 - 2.4 (2026-12-30): Patina Secrets: an encrypted vault of your own (Argon2id, XChaCha20-Poly1305, optionally a YubiKey), read-only password managers (system keyring and KeePassXC, .kdbx files, Bitwarden), `patina secret get` and `patina run --env` for scripts with approval levels, a Secrets page in the settings.
 - 2.5 (2026-12-30): connection checks for SoD/NOC: opt-in health badges in the pane header, read-only over the shared ssh connection, Linux checks and profiles for Junos, Cisco IOS/NX-OS, Aruba, HPE Comware, VyOS and UniFi as editable TOML data files, a prepared enhancement issue for devices not supported.
-- 2.6 (2026-12-30): SOC tools: a decoder card (Base64, hex, URL, gzip, JWT and more, chainable), IOC search with defang, export and plugin lookup (plugin API 6), IOC marks in the output, a timeline of all panes, read-only triage sets that run on approval and file their output into the case.
+- 2.6 (never released alone, part of 3.0): SOC tools: a decoder card (Base64, hex, URL, gzip, JWT and more, chainable), IOC search with defang and export, IOC marks in the output, a timeline of all panes, read-only triage sets that run on approval and file their output into the case.
+- 3.0 (2026-12-31): the rebuild ("Neubau"), without backward compatibility (the first start renames the folders of 2.x, never deletes them): a modular core with a layout tree, docks and stacked tabs, one command registry, one rights engine, a settings schema, design tokens, Fluent texts and a host inventory; every built-in feature is a module you can switch off; plugin API 7 with WebAssembly components and Lua, a dock point and a right for each place a plugin may add to, signed packages (Ed25519 and ML-DSA-87) and plugin repositories; customise mode; a file preview pane. It includes 2.5 and 2.6. See [Upgrading to 3.0](docs/upgrading-to-3.md) and the [changelog](CHANGELOG.md).
 
-## 2.7
+## 3.1
 
 - Change mode, BMC access (IPMI SOL), optional session handover
 
 ## Later
 
 - Ticket systems, containers, script automation, accessibility, a theme editor, a canvas, session replay, log queries
-
-## 3.0
-
-The rebuild ("Neubau"): a modular shell around the parts that stay. No backward compatibility: plugin API, interfaces, file formats and user data start fresh (the old folders are renamed at the first start, never deleted). The design is in [architecture-3.md](docs/architecture-3.md).
-
-- Modular core: a layout tree with docks and stacked tabs, one command registry (menus, palette, shortcuts, plugins and Lua call the same commands), an event bus, a settings schema that generates the pages, design tokens, one rights engine, Fluent translations, a host inventory
-- Plugin API 7: WebAssembly components (WIT) and Lua in the same sandbox with the same rights; dock points for sidebar views, pane types (also with an embedded terminal), pane headers and footers, marks and hover cards in the terminal text, context menu, commands and shortcuts, the head and status bar, settings pages, data channels
-- Patina's own features as modules that can be switched off (assistant and agent, file tree, case file, secrets, connection checks, SOC tools, relay, broadcast, coding agents, tunnels and VPN, command blocks, password filler, presentation mode, clipboard history)
-- File preview as a built-in pane type (Markdown, images, JSON/YAML/CSV, logs; local and over ssh, read only)
-- Customise mode: drag items into the head bar, pane header, pane footer and status bar; modules page
 
 ## 4.0
 
