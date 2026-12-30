@@ -24,6 +24,7 @@ nothing is fetched from the network.
 - Timeline of all panes (palette): command blocks and running evidence logs of every pane by time, local time and UTC, filters by pane, host, kind and text, Enter jumps to the block, "Add to case" for ticked rows (rows already in the case file are marked), export as Markdown, CSV or JSON with the evidence log's redaction.
 - Triage sets (palette "Run a triage set…"): read-only command sets ("Linux first response", "Linux network view", "Linux persistence check", own sets in `triage/*.toml`), shown in full on an approval card, run one after the other in the chosen pane with timeout and Stop; the output goes into the evidence log and the open case file. A set needs a prompt marked by shell integration, and it does not start while text is typed at the prompt.
 - Fuzz targets `decoder` (every decoder, chains, round trips through every encoding) and `ioc_search` (IOC search, defang/refang, exports, row marks).
+- `ssh://host:port` links, quick connect and ssh command lines honour the port (`ssh -p`, validated 1–65535, also `[::1]:2222`); a bad port is refused.
 
 ### Changed
 
@@ -33,11 +34,16 @@ nothing is fetched from the network.
 
 - IOC search: a defanged domain or e-mail address that starts with a scheme word (`fxp[.]example[.]com`) now reads back as itself, not as `ftp.example.com`.
 - Decoder: the HTML decoder no longer takes quadratic time on a text of `&`; a JWT's `alg` is shown as plain text (cut and cleaned); time claims beyond year 9999 are not shown as dates.
+- Tests no longer fail on a loaded machine: they wait for a state instead of a fixed time (plugin examples, password filler, extras, rules, sessions, relay revoke, timing checks count CPU time).
+- The password filler no longer keeps the entries of a locked vault or password manager on screen: a lock withdraws the offer, an unlock brings it back.
 
 ### Security
 
 - Plugin answers to `enrich` are checked strictly (only the values that were sent, known verdicts, plain text, `https` links that pass the link checks, opened only on click). A link whose host has non-ASCII letters or `%` escapes asks first and shows the `xn--` form. In presentation mode IOC values are masked before they are defanged, also in copies of marked IOCs.
 - Triage sets no longer run a program of someone's choosing under a known name (`/tmp/x/cat`, `./ps`), and the gaps of the former denylist are closed (regression tests). A `grep` pattern may not hold `*`, `?` or `[`, `lsof` takes no `@host`, and `/net` is also refused behind `.` and `..` segments.
+- Values Patina reads from the system keyring, KeePass files and Bitwarden are masked like the vault's own: in presentation mode, the evidence log, exports, copies, the clipboard history and AI requests; matching ignores case, and a value cut by a long evidence-log line is hidden in both pieces. Plugins get no secret in screen text, rule event data, channels or fetched answers; the IOC card sends no secret value to a lookup plugin.
+- A vault file whose header asks for more than 1 GiB, 6 passes or 8 lanes of Argon2 is refused before any key work, with its own message (the ceiling was 4 GiB, 16 passes, 16 lanes).
+- The Bitwarden CLI runs with a cleaned environment (an allow list; `BW_SESSION` only from the provider), so no token or agent socket of the parent leaks into it.
 
 ## [2.5.0] - 2026-12-30
 
