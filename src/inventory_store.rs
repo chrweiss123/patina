@@ -23,6 +23,7 @@
 //!
 //! Plain Rust without the GUI (the fuzz target `inventory_store` compiles it).
 
+use patina_ids::valid_id;
 use patina_inventory::{valid_label, valid_name, valid_user, Host, Labels, MAX_LABELS};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -40,6 +41,9 @@ pub const MAX_LABELLED: usize = 100_000;
 pub const MAX_INFO: usize = 500;
 /// Most patterns, groups and links of one info entry.
 pub const MAX_ITEMS: usize = 32;
+/// Most facts of one host and longest value (bytes).
+pub const MAX_FACTS: usize = 16;
+pub const MAX_FACT: usize = 512;
 
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
@@ -60,8 +64,9 @@ pub struct StoredHost {
     pub tags: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub groups: BTreeSet<String>,
+    /// Made by a host list, not typed in as a host: it goes with its last group.
     #[serde(default, skip_serializing_if = "is_default")]
-    pub meta: BTreeMap<String, String>,
+    pub listed: bool,
 }
 
 impl StoredHost {
@@ -72,7 +77,6 @@ impl StoredHost {
         host.port = self.port;
         host.tags = self.tags.clone();
         host.groups = self.groups.clone();
-        host.meta = self.meta.clone();
         host.validate().ok().map(|()| host)
     }
 
@@ -84,7 +88,7 @@ impl StoredHost {
             port: host.port,
             tags: host.tags.clone(),
             groups: host.groups.clone(),
-            meta: host.meta.clone(),
+            listed: false,
         }
     }
 }
@@ -142,6 +146,9 @@ pub struct Stored {
     pub labels: BTreeMap<String, StoredLabels>,
     #[serde(default)]
     pub groups: BTreeMap<String, StoredGroup>,
+    /// Facts about a host by its name, whatever its source: `note`, `connect`, `serial`.
+    #[serde(default)]
+    pub meta: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default)]
     pub info: Vec<StoredInfo>,
 }
@@ -153,6 +160,7 @@ impl Default for Stored {
             hosts: Vec::new(),
             labels: BTreeMap::new(),
             groups: BTreeMap::new(),
+            meta: BTreeMap::new(),
             info: Vec::new(),
         }
     }
@@ -173,25 +181,6 @@ impl Stored {
                 )
             })
             .collect()
-    }
-
-    /// Sets the stored labels from the inventory's (what `Inventory::overlay` returns), leaving
-    /// out the labels of manual hosts: those are stored with the host.
-    pub fn set_overlay(&mut self, overlay: &BTreeMap<String, Labels>) {
-        let manual: HashSet<String> = self.hosts.iter().map(|h| h.name.clone()).collect();
-        self.labels = overlay
-            .iter()
-            .filter(|(name, _)| !manual.contains(*name))
-            .map(|(name, l)| {
-                (
-                    name.clone(),
-                    StoredLabels {
-                        tags: l.tags.clone(),
-                        groups: l.groups.clone(),
-                    },
-                )
-            })
-            .collect();
     }
 }
 
@@ -240,6 +229,17 @@ pub fn parse(text: &str) -> Result<(Stored, usize), String> {
         let user_ok = g.user.as_deref().is_none_or(valid_user);
         if kept.groups.len() < MAX_GROUPS && group_name_ok(&name) && user_ok {
             kept.groups.insert(name, g);
+        } else {
+            dropped += 1;
+        }
+    }
+    for (name, facts) in raw.meta {
+        let facts_ok = facts.len() <= MAX_FACTS
+            && facts
+                .iter()
+                .all(|(k, v)| valid_id(k) && v.len() <= MAX_FACT && !v.chars().any(char::is_control));
+        if kept.meta.len() < MAX_LABELLED && valid_name(&name) && facts_ok {
+            kept.meta.insert(name, facts);
         } else {
             dropped += 1;
         }
@@ -293,8 +293,11 @@ mod tests {
         h.user = Some("root".into());
         h.tags.insert("dns".into());
         h.groups.insert("live".into());
-        h.meta.insert("note".into(), "reboot only on Sundays".into());
         stored.hosts.push(h);
+        stored.meta.insert(
+            "dns-live-01".into(),
+            [("note".to_owned(), "reboot only on Sundays".to_owned())].into(),
+        );
         stored.labels.insert(
             "web01".into(),
             StoredLabels {
@@ -346,19 +349,21 @@ mod tests {
         let text = r#"{"version": 1, "hosts": [
             {"name": "-oProxyCommand=x"}, {"name": "a b"}, {"name": "ok"}, {"name": "OK"},
             {"name": "web", "user": "-l"}, {"name": "web", "port": 0},
-            {"name": "w", "tags": ["Upper"]}, {"name": "m", "meta": {"BAD KEY": "x"}},
+            {"name": "w", "tags": ["Upper"]},
             {"name": "good", "hostname": "good.example.org", "port": 2222}],
           "labels": {"web01": {"tags": ["a b"]}, "web02": {"tags": ["fine"]}, "-x": {}},
           "groups": {"live": {"user": "root"}, "bad group": {}, "g2": {"user": "-l"}},
+          "meta": {"web": {"note": "ok"}, "w2": {"BAD KEY": "x"}, "w3": {"note": "a\u0007b"}},
           "info": [{"name": ""}, {"name": "x", "level": "fatal"}, {"name": "fine"}]}"#;
         let (stored, dropped) = parse(text).unwrap();
         let names: Vec<&str> = stored.hosts.iter().map(|h| h.name.as_str()).collect();
         assert_eq!(names, ["ok", "good"]);
         assert_eq!(stored.labels.keys().collect::<Vec<_>>(), ["web02"]);
         assert_eq!(stored.groups.keys().collect::<Vec<_>>(), ["live"]);
+        assert_eq!(stored.meta.keys().collect::<Vec<_>>(), ["web"]);
         assert_eq!(stored.info.len(), 1);
-        // 6 hosts + `OK` (same key), 2 labels, 2 groups, 2 info.
-        assert_eq!(dropped, 7 + 2 + 2 + 2);
+        // 6 hosts + `OK` (same key), 2 labels, 2 groups, 2 facts, 2 info.
+        assert_eq!(dropped, 6 + 2 + 2 + 2 + 2);
     }
 
     #[test]

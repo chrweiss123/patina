@@ -376,11 +376,9 @@ impl HostList {
     /// the first. Errors are texts for the user.
     pub fn normalized(mut self) -> Result<Self, String> {
         self.name = self.name.trim().to_owned();
-        if self.name.is_empty()
-            || self.name.chars().count() > MAX_NAME_CHARS
-            || self.name.chars().any(char::is_control)
-        {
-            return Err(tr("The list name must be 1 to 100 characters long.").to_owned());
+        // A list is a group of the inventory: its name is a label (no spaces or commas).
+        if !patina_inventory::valid_label(&self.name) {
+            return Err(tr("The list name must be 1 to 64 characters long, without spaces or commas.").to_owned());
         }
         if let ListUser::Other(user) = &self.user {
             let user = user.trim().to_owned();

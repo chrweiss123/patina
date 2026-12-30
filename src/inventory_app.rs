@@ -1,0 +1,1254 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The host inventory of the app: the one place that knows every host.
+//!
+//! It is filled from three sources and asked by everything that needs hosts (quick connect,
+//! broadcast selections, live protection, the cockpit, the settings page):
+//! - `~/.ssh/config` with its includes (`inventory_import`), read again when the window gets the
+//!   focus and a file changed (the modification times are compared; no watcher thread);
+//! - the hosts the user typed in, with tags, groups, notes and the way each is reached
+//!   (`inventory_store`, the file `inventory.json`);
+//! - modules (a plugin with the right `hosts`, Teleport) as `Source::Module`.
+//!
+//! The store is the truth for everything Patina keeps itself: [`InventoryApp::rebuild`] makes
+//! the [`Inventory`] from the store, the imported ssh hosts and the module hosts, so no change
+//! is made twice. A host of a module never replaces a manual or ssh_config host (it is left out
+//! with a notice), and every host passes `Host::validate` before it is stored.
+//!
+//! The host lists of 2.x live on as groups: [`InventoryApp::host_lists`] gives the groups in the
+//! old shape for the code that still asks for lists (snippet scopes, host info, the editor).
+
+use crate::host_info::{Entry, Level, Link};
+use crate::hosts::lists::{HostConnection, HostList, HostNote, ListHost, ListUser};
+use crate::hosts::{self, Connect, SourceId};
+use crate::inventory_import::{self, Imported, Roots, Stamp};
+use crate::inventory_store::{
+    self as store, Stored, StoredGroup, StoredHost, StoredInfo, MAX_FACTS,
+};
+use crate::snippet_scope::Scope;
+use patina_ids::{HostKey, ModuleId};
+use patina_inventory::{valid_label, valid_name, Host, Inventory, Source};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// The reserved tag that marks a host as live (see `guard::is_live` for the pattern way).
+pub const LIVE_TAG: &str = "live";
+/// The facts kept by host name (`Stored::meta`).
+const NOTE: &str = "note";
+const CONNECT: &str = "connect";
+const SERIAL: &str = "serial";
+/// The facts of a module host that keep what quick connect shows of its source.
+const SRC: &str = "src";
+const SRC_LABEL: &str = "src_label";
+
+/// Which hosts are meant: any of the patterns (globs over name and host name), tags and groups.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Selector {
+    pub patterns: Vec<String>,
+    pub tags: Vec<String>,
+    pub groups: Vec<String>,
+}
+
+impl Selector {
+    pub fn is_empty(&self) -> bool {
+        self.patterns.is_empty() && self.tags.is_empty() && self.groups.is_empty()
+    }
+}
+
+/// Tags and groups of a host (lowercase tags).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Labels {
+    pub tags: BTreeSet<String>,
+    pub groups: BTreeSet<String>,
+}
+
+pub struct InventoryApp {
+    inv: Arc<Inventory>,
+    store: Stored,
+    path: Option<PathBuf>,
+    stamp: Stamp,
+    /// Why the file could not be read: nothing is saved over it then.
+    error: Option<String>,
+    /// Entries of the file that were left out (it is backed up before the first rewrite).
+    dropped: usize,
+    backed_up: bool,
+    roots: Option<Roots>,
+    ssh: Imported,
+    modules: BTreeMap<String, Vec<Host>>,
+    /// Tags and groups the sources themselves give (a `# patina:` comment); not stored.
+    provided: HashMap<String, Labels>,
+    /// Labels of every host by lower-case name and host name.
+    labels: HashMap<String, Labels>,
+    lists: Arc<Vec<HostList>>,
+    /// Texts for the user from the last changes (taken by the app).
+    notices: Vec<String>,
+    /// Hosts of the ssh configuration that a manual host of the same name hides.
+    pub shadowed: usize,
+}
+
+impl InventoryApp {
+    /// The inventory of the files at `path` and the ssh configuration in `roots`. Without a
+    /// path nothing is read or saved (tests); without roots no ssh configuration is read.
+    pub fn open(path: Option<PathBuf>, roots: Option<Roots>) -> Self {
+        let mut app = Self {
+            inv: Arc::new(Inventory::new()),
+            store: Stored::default(),
+            stamp: path.as_deref().and_then(stamp_of),
+            path,
+            error: None,
+            dropped: 0,
+            backed_up: false,
+            roots,
+            ssh: Imported::default(),
+            modules: BTreeMap::new(),
+            provided: HashMap::new(),
+            labels: HashMap::new(),
+            lists: Arc::new(Vec::new()),
+            notices: Vec::new(),
+            shadowed: 0,
+        };
+        app.read_store();
+        app.read_ssh();
+        app.rebuild();
+        app
+    }
+
+    /// The inventory now (cheap to keep: a snapshot that later changes do not touch).
+    pub fn inventory(&self) -> &Arc<Inventory> {
+        &self.inv
+    }
+
+    pub fn path(&self) -> Option<&std::path::Path> {
+        self.path.as_deref()
+    }
+
+    /// The reason the file is not used, if it could not be read.
+    pub fn store_error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// What the reading of the ssh configuration found (for the hosts page).
+    pub fn ssh(&self) -> &Imported {
+        &self.ssh
+    }
+
+    /// The texts for the user collected since the last call.
+    pub fn take_notices(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notices)
+    }
+
+    // ---- reading ----
+
+    fn read_store(&mut self) {
+        self.error = None;
+        self.dropped = 0;
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        self.stamp = stamp_of(&path);
+        match crate::config::read_bounded(&path, store::MAX_FILE_BYTES) {
+            Ok(None) => self.store = Stored::default(),
+            Ok(Some(text)) => match store::parse(&text) {
+                Ok((stored, dropped)) => {
+                    self.store = stored;
+                    self.dropped = dropped;
+                    if dropped > 0 {
+                        self.notices.push(count_of(
+                            dropped,
+                            "inventory.json: 1 entry could not be used and was left out.",
+                            "inventory.json: {count} entries could not be used and were left out.",
+                        ));
+                    }
+                }
+                Err(reason) => self.refuse(&path, &reason),
+            },
+            Err(err) => self.refuse(&path, &err.to_string()),
+        }
+    }
+
+    fn refuse(&mut self, path: &std::path::Path, reason: &str) {
+        self.store = Stored::default();
+        let shown = hosts::printable(reason);
+        self.notices.push(crate::i18n::fill(
+            crate::i18n::tr("{file} cannot be read ({reason}); it is left as it is and nothing is saved to it."),
+            &[
+                ("file", &hosts::printable(&path.display().to_string())),
+                ("reason", &shown),
+            ],
+        ));
+        self.error = Some(shown);
+    }
+
+    fn read_ssh(&mut self) {
+        self.ssh = self
+            .roots
+            .as_ref()
+            .map(inventory_import::import)
+            .unwrap_or_default();
+    }
+
+    /// Reads the ssh configuration again (the button) and shows what it holds now.
+    pub fn rescan_ssh(&mut self) {
+        self.read_ssh();
+        self.rebuild();
+    }
+
+    /// Reads again what changed on disk (the file, the ssh configuration and its includes), when
+    /// the window gets the focus. Whether anything changed.
+    pub fn refresh(&mut self) -> bool {
+        let mut changed = false;
+        if self.path.is_some() && self.stamp != self.path.as_deref().and_then(stamp_of) {
+            self.read_store();
+            changed = true;
+        }
+        if self.roots.is_some() && self.ssh.changed() {
+            self.read_ssh();
+            changed = true;
+        }
+        if changed {
+            self.rebuild();
+        }
+        changed
+    }
+
+    // ---- building ----
+
+    /// Makes the inventory again from the store, the ssh hosts and the module hosts.
+    fn rebuild(&mut self) {
+        let mut inv = Inventory::new();
+        inv.set_overlay(self.store.overlay());
+        let with_facts = |mut host: Host, store: &Stored| {
+            if let Some(facts) = store.meta.get(&host.name) {
+                for (k, v) in facts {
+                    host.meta.insert(k.clone(), v.clone());
+                }
+            }
+            host
+        };
+        let mut taken: HashSet<String> = HashSet::new();
+        self.provided.clear();
+        for stored in &self.store.hosts {
+            if let Some(host) = stored.to_host() {
+                taken.insert(host.name.to_lowercase());
+                let _ = inv.add(with_facts(host, &self.store));
+            }
+        }
+        // The files in the order they were read; a manual host of the same name hides a host
+        // of the configuration (the user typed it on purpose).
+        let mut by_file: Vec<(String, Vec<Host>)> = Vec::new();
+        self.shadowed = 0;
+        for host in &self.ssh.hosts {
+            if taken.contains(&host.name.to_lowercase()) {
+                self.shadowed += 1;
+                continue;
+            }
+            self.provided.insert(
+                host.name.to_lowercase(),
+                Labels {
+                    tags: host.tags.clone(),
+                    groups: host.groups.clone(),
+                },
+            );
+            let Source::SshConfig { file, .. } = &host.source else {
+                continue;
+            };
+            let host = with_facts(host.clone(), &self.store);
+            match by_file.iter_mut().find(|(f, _)| f == file) {
+                Some((_, hosts)) => hosts.push(host),
+                None => by_file.push((file.clone(), vec![host])),
+            }
+        }
+        for (file, hosts) in by_file {
+            for key in inv.replace_source(&Source::SshConfig { file, line: 0 }, hosts) {
+                self.notices.push(refused_text(&key));
+            }
+        }
+        taken.extend(self.ssh.hosts.iter().map(|h| h.name.to_lowercase()));
+        for (module, hosts) in &self.modules {
+            let Ok(id) = ModuleId::parse(module) else {
+                continue;
+            };
+            let (keep, shadowed): (Vec<Host>, Vec<Host>) = hosts
+                .iter()
+                .cloned()
+                .map(|h| with_facts(h, &self.store))
+                .partition(|h| !taken.contains(&h.name.to_lowercase()));
+            if !shadowed.is_empty() {
+                self.notices.push(crate::i18n::fill(
+                    crate::i18n::tr("{count} hosts of “{module}” were left out: a host of that name exists already."),
+                    &[
+                        ("count", &shadowed.len().to_string()),
+                        ("module", &hosts::printable(module)),
+                    ],
+                ));
+            }
+            for key in inv.replace_source(&Source::Module(id), keep) {
+                self.notices.push(refused_text(&key));
+            }
+        }
+        self.labels.clear();
+        for host in inv.iter() {
+            let labels = Labels {
+                tags: host.tags.clone(),
+                groups: host.groups.clone(),
+            };
+            self.labels
+                .entry(host.name.to_lowercase())
+                .or_insert_with(|| labels.clone());
+            self.labels
+                .entry(host.hostname.to_lowercase())
+                .or_insert(labels);
+        }
+        self.inv = Arc::new(inv);
+        self.lists = Arc::new(self.build_lists());
+    }
+
+    // ---- asking ----
+
+    /// The tags and groups of a host, by the name it is known by (any case, `user@` and
+    /// brackets as in `hosts::comparable_host`).
+    pub fn labels_of(&self, host: &str) -> Option<&Labels> {
+        self.labels.get(&hosts::comparable_host(host))
+    }
+
+    /// Whether the host carries the tag `live`.
+    pub fn is_live_tagged(&self, host: &str) -> bool {
+        self.labels_of(host)
+            .is_some_and(|l| l.tags.contains(LIVE_TAG))
+    }
+
+    /// The hosts a selector means: those that fit a pattern, carry a tag or are in a group.
+    pub fn select(&self, selector: &Selector) -> Vec<&Host> {
+        let mut found: Vec<&Host> = Vec::new();
+        if !selector.patterns.is_empty() {
+            found.extend(self.inv.matching(&selector.patterns.join(",")));
+        }
+        for tag in &selector.tags {
+            found.extend(self.inv.by_tag(tag));
+        }
+        for group in &selector.groups {
+            found.extend(self.inv.by_group(group));
+        }
+        let mut seen = HashSet::new();
+        found.retain(|host| seen.insert(host.key.0.as_str()));
+        found
+    }
+
+    // ---- changing ----
+
+    /// Writes the store; the inventory is made again first.
+    fn commit(&mut self) -> Result<(), String> {
+        self.rebuild();
+        self.save()
+    }
+
+    /// Writes `inventory.json` (atomic, mode 600). A file with entries that were left out when it
+    /// was read is copied to `inventory.json.bak` first. A file that could not be read is never
+    /// overwritten.
+    pub fn save(&mut self) -> Result<(), String> {
+        if let Some(reason) = &self.error {
+            return Err(reason.clone());
+        }
+        let Some(path) = self.path.clone() else {
+            return Ok(());
+        };
+        let text = store::serialize(&self.store)?;
+        if self.dropped > 0 && !self.backed_up {
+            let backup = path.with_extension("json.bak");
+            if !backup.exists() {
+                std::fs::copy(&path, &backup).map_err(|e| e.to_string())?;
+            }
+            self.backed_up = true;
+        }
+        crate::config::write_atomic(&path, |file| std::io::Write::write_all(file, text.as_bytes()))
+            .map_err(|e| hosts::write_error(&path, e))?;
+        self.stamp = stamp_of(&path);
+        self.dropped = 0;
+        Ok(())
+    }
+
+    fn manual_index(&self, name: &str) -> Option<usize> {
+        self.store
+            .hosts
+            .iter()
+            .position(|h| h.name.eq_ignore_ascii_case(name))
+    }
+
+    /// Whether a host of this name exists, whatever its source.
+    pub fn knows(&self, name: &str) -> bool {
+        self.inv.iter().any(|h| h.name.eq_ignore_ascii_case(name))
+    }
+
+    /// Adds a host of the user. The name must not belong to a host already.
+    pub fn add_manual(&mut self, host: StoredHost) -> Result<(), String> {
+        if host.to_host().is_none() {
+            return Err(crate::i18n::tr("This is not a usable host.").to_owned());
+        }
+        if self.knows(&host.name) {
+            return Err(crate::i18n::tr("A host with this name exists.").to_owned());
+        }
+        if self.store.hosts.len() >= store::MAX_HOSTS {
+            return Err(crate::i18n::tr("There are too many hosts.").to_owned());
+        }
+        self.store.hosts.push(host);
+        self.commit()
+    }
+
+    /// Replaces the manual host `name` (it may be renamed to a free name).
+    pub fn update_manual(&mut self, name: &str, host: StoredHost) -> Result<(), String> {
+        let Some(i) = self.manual_index(name) else {
+            return Err(crate::i18n::tr("This host is not one you typed in.").to_owned());
+        };
+        if host.to_host().is_none() {
+            return Err(crate::i18n::tr("This is not a usable host.").to_owned());
+        }
+        if !host.name.eq_ignore_ascii_case(name) && self.knows(&host.name) {
+            return Err(crate::i18n::tr("A host with this name exists.").to_owned());
+        }
+        if host.name != name {
+            if let Some(facts) = self.store.meta.remove(name) {
+                self.store.meta.insert(host.name.clone(), facts);
+            }
+        }
+        self.store.hosts[i] = host;
+        self.commit()
+    }
+
+    /// Removes the manual host `name`, with the facts kept about it.
+    pub fn remove_manual(&mut self, name: &str) -> Result<(), String> {
+        let Some(i) = self.manual_index(name) else {
+            return Ok(());
+        };
+        let removed = self.store.hosts.remove(i);
+        self.store.meta.remove(&removed.name);
+        self.commit()
+    }
+
+    /// Sets the tags and groups of any host by name: a manual host keeps them itself, any
+    /// other host as labels added by hand (what the source itself gives is not stored). Invalid
+    /// labels are refused.
+    pub fn set_labels(
+        &mut self,
+        name: &str,
+        tags: &BTreeSet<String>,
+        groups: &BTreeSet<String>,
+    ) -> Result<(), String> {
+        let tags: BTreeSet<String> = tags.iter().map(|t| t.to_lowercase()).collect();
+        if tags.iter().chain(groups).any(|l| !valid_label(l)) {
+            return Err(crate::i18n::tr("A tag or group has no spaces or commas and at most 64 characters.").to_owned());
+        }
+        if !self.knows(name) {
+            return Err(crate::i18n::tr("This host is not known.").to_owned());
+        }
+        if let Some(i) = self.manual_index(name) {
+            let host = &mut self.store.hosts[i];
+            host.tags = tags;
+            host.groups = groups.clone();
+            host.listed &= !host.groups.is_empty();
+        } else {
+            let own = self.provided.get(&name.to_lowercase()).cloned().unwrap_or_default();
+            let entry = store::StoredLabels {
+                tags: tags.difference(&own.tags).cloned().collect(),
+                groups: groups.difference(&own.groups).cloned().collect(),
+            };
+            if entry.tags.is_empty() && entry.groups.is_empty() {
+                self.store.labels.remove(name);
+            } else {
+                self.store.labels.insert(name.to_owned(), entry);
+            }
+        }
+        self.commit()
+    }
+
+    /// The facts kept about a host by name (empty without any).
+    pub fn fact(&self, name: &str, key: &str) -> Option<&str> {
+        self.store
+            .meta
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .and_then(|(_, facts)| facts.get(key))
+            .map(String::as_str)
+    }
+
+    fn set_fact(&mut self, name: &str, key: &str, value: Option<String>) {
+        let facts = self.store.meta.entry(name.to_owned()).or_default();
+        match value {
+            Some(v) if facts.len() < MAX_FACTS || facts.contains_key(key) => {
+                facts.insert(key.to_owned(), v);
+            }
+            Some(_) => {}
+            None => {
+                facts.remove(key);
+            }
+        }
+        if facts.is_empty() {
+            self.store.meta.remove(name);
+        }
+    }
+
+    // ---- modules ----
+
+    /// Sets the hosts a module provides (an empty list takes them away). Hosts that clash with
+    /// a manual or ssh_config host are left out with a notice.
+    pub fn set_module(&mut self, module: &str, hosts: Vec<Host>) {
+        if hosts.is_empty() {
+            self.modules.remove(module);
+        } else {
+            self.modules.insert(module.to_owned(), hosts);
+        }
+        self.rebuild();
+    }
+
+    /// The hosts of a source that is not the inventory's own (a plugin, Teleport) as the picker
+    /// loaded them, kept as the hosts of their module. Hosts the user must not take for the
+    /// inventory's (history, serial consoles, paired devices) are not handed in.
+    pub fn set_module_rows(&mut self, rows: &[hosts::Host]) {
+        let mut by_module: BTreeMap<String, Vec<Host>> = BTreeMap::new();
+        for row in rows {
+            if let Some((module, host)) = module_host(row) {
+                by_module.entry(module).or_default().push(host);
+            }
+        }
+        let known: Vec<String> = self.modules.keys().cloned().collect();
+        let changed = known.iter().any(|m| !by_module.contains_key(m))
+            || by_module.iter().any(|(m, h)| self.modules.get(m) != Some(h));
+        if changed {
+            self.modules = by_module;
+            self.rebuild();
+        }
+    }
+
+    // ---- the old shapes: lists, notes, connections, info ----
+
+    /// The groups as host lists.
+    pub fn host_lists(&self) -> Arc<Vec<HostList>> {
+        Arc::clone(&self.lists)
+    }
+
+    fn build_lists(&self) -> Vec<HostList> {
+        let names: BTreeSet<&str> = self
+            .inv
+            .groups()
+            .into_iter()
+            .chain(self.store.groups.keys().map(String::as_str))
+            .collect();
+        let mut members: HashMap<&str, Vec<ListHost>> = HashMap::new();
+        for host in self.inv.iter() {
+            for group in &host.groups {
+                members.entry(group.as_str()).or_default().push(ListHost {
+                    host: row_name(host),
+                    // The user of a host of the ssh configuration is left to ssh.
+                    user: match host.source {
+                        Source::SshConfig { .. } => None,
+                        _ => host.user.clone(),
+                    },
+                });
+            }
+        }
+        names
+            .into_iter()
+            .map(|name| {
+                let meta = self.store.groups.get(name).cloned().unwrap_or_default();
+                HostList {
+                    name: name.to_owned(),
+                    user: if meta.own_user {
+                        ListUser::Own
+                    } else {
+                        meta.user.map_or(ListUser::Unset, ListUser::Other)
+                    },
+                    hosts: members.remove(name).unwrap_or_default(),
+                    device_only: meta.device_only,
+                }
+            })
+            .collect()
+    }
+
+    /// Saves a list as a group: its hosts join the group (a host that does not exist is made),
+    /// those that left it are taken out. `original` is the name before a rename.
+    /// `keep_mark`: a list it replaces keeps "only on this device".
+    pub fn put_list(
+        &mut self,
+        list: HostList,
+        original: Option<&str>,
+        keep_mark: bool,
+    ) -> Result<(), String> {
+        let list = list.normalized()?;
+        if let Some(old) = original.filter(|old| *old != list.name) {
+            self.drop_group(old);
+            // The hosts below are looked up in the inventory as it is now.
+            self.rebuild();
+        }
+        let device_only = if keep_mark {
+            self.store
+                .groups
+                .get(&list.name)
+                .map_or(list.device_only, |g| g.device_only)
+        } else {
+            list.device_only
+        };
+        let group = StoredGroup {
+            user: list.user.name().map(str::to_owned),
+            own_user: list.user == ListUser::Own,
+            device_only,
+        };
+        self.store.groups.insert(list.name.clone(), group);
+        let mut wanted: HashSet<String> = HashSet::new();
+        let mut known: HashMap<String, String> = self
+            .inv
+            .iter()
+            .map(|h| (h.name.to_lowercase(), h.name.clone()))
+            .collect();
+        for entry in &list.hosts {
+            let alias = alias_of(&entry.host);
+            let lower = alias.to_lowercase();
+            wanted.insert(lower.clone());
+            let name = match known.get(&lower) {
+                Some(name) => name.clone(),
+                None => {
+                    if self.store.hosts.len() >= store::MAX_HOSTS {
+                        return Err(crate::i18n::tr("There are too many hosts.").to_owned());
+                    }
+                    self.store.hosts.push(StoredHost {
+                        name: alias.clone(),
+                        hostname: (alias != entry.host).then(|| entry.host.clone()),
+                        user: entry.user.clone(),
+                        listed: true,
+                        ..StoredHost::default()
+                    });
+                    known.insert(lower, alias.clone());
+                    alias
+                }
+            };
+            self.join_group(&name, &list.name, entry.user.as_deref());
+        }
+        let current: Vec<String> = self
+            .inv
+            .by_group(&list.name)
+            .iter()
+            .map(|h| h.name.clone())
+            .collect();
+        for name in current {
+            if !wanted.contains(&name.to_lowercase()) {
+                self.leave_group(&name, &list.name);
+            }
+        }
+        self.commit()
+    }
+
+    fn join_group(&mut self, name: &str, group: &str, user: Option<&str>) {
+        if let Some(i) = self.manual_index(name) {
+            let host = &mut self.store.hosts[i];
+            host.groups.insert(group.to_owned());
+            if let Some(user) = user {
+                host.user = Some(user.to_owned());
+            }
+        } else {
+            self.store
+                .labels
+                .entry(name.to_owned())
+                .or_default()
+                .groups
+                .insert(group.to_owned());
+        }
+    }
+
+    fn leave_group(&mut self, name: &str, group: &str) {
+        if let Some(i) = self.manual_index(name) {
+            let host = &mut self.store.hosts[i];
+            host.groups.remove(group);
+            let bare = host.listed
+                && host.groups.is_empty()
+                && host.tags.is_empty()
+                && !self.store.meta.contains_key(&host.name);
+            if bare {
+                self.store.hosts.remove(i);
+            }
+        } else if let Some(labels) = self.store.labels.get_mut(name) {
+            labels.groups.remove(group);
+            if labels.tags.is_empty() && labels.groups.is_empty() {
+                self.store.labels.remove(name);
+            }
+        }
+    }
+
+    fn drop_group(&mut self, group: &str) {
+        let members: Vec<String> = self
+            .inv
+            .by_group(group)
+            .iter()
+            .map(|h| h.name.clone())
+            .collect();
+        for name in members {
+            self.leave_group(&name, group);
+        }
+        // Labels may name a host that is gone for now.
+        self.store.labels.retain(|_, l| {
+            l.groups.remove(group);
+            !(l.tags.is_empty() && l.groups.is_empty())
+        });
+        self.store.groups.remove(group);
+    }
+
+    /// Removes a group (its hosts stay, a host that only a list made goes).
+    pub fn remove_list(&mut self, name: &str) -> Result<(), String> {
+        self.drop_group(name);
+        self.commit()
+    }
+
+    pub fn notes(&self) -> Vec<HostNote> {
+        self.store
+            .meta
+            .iter()
+            .filter_map(|(host, facts)| {
+                Some(HostNote {
+                    host: host.clone(),
+                    text: facts.get(NOTE)?.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// Replaces all notes.
+    pub fn set_notes(&mut self, notes: Vec<HostNote>) -> Result<(), String> {
+        let names: Vec<String> = self.store.meta.keys().cloned().collect();
+        for name in names {
+            self.set_fact(&name, NOTE, None);
+        }
+        for note in crate::hosts::lists::clean_notes(notes) {
+            if valid_name(&note.host) {
+                self.set_fact(&note.host, NOTE, Some(note.text));
+            }
+        }
+        self.commit()
+    }
+
+    pub fn connections(&self) -> Vec<HostConnection> {
+        self.store
+            .meta
+            .iter()
+            .filter_map(|(host, facts)| {
+                let connect = Connect::from_id(facts.get(CONNECT)?)?;
+                Some(HostConnection::new(
+                    host,
+                    connect,
+                    facts.get(SERIAL).map(String::as_str),
+                ))
+            })
+            .collect()
+    }
+
+    /// Replaces all connection types.
+    pub fn set_connections(&mut self, entries: Vec<HostConnection>) -> Result<(), String> {
+        let names: Vec<String> = self.store.meta.keys().cloned().collect();
+        for name in names {
+            self.set_fact(&name, CONNECT, None);
+            self.set_fact(&name, SERIAL, None);
+        }
+        for entry in crate::hosts::lists::clean_connections(entries) {
+            let (Some(connect), true) = (entry.connect(), valid_name(&entry.host)) else {
+                continue;
+            };
+            self.set_fact(&entry.host, CONNECT, Some(connect.id()));
+            self.set_fact(&entry.host, SERIAL, entry.serial.clone());
+        }
+        self.commit()
+    }
+
+    /// The host info entries the store holds that Patina can use, and how many it cannot.
+    pub fn info(&self) -> (Vec<Entry>, usize) {
+        let mut dropped = 0;
+        let entries = self
+            .store
+            .info
+            .iter()
+            .filter_map(|stored| {
+                let entry = entry_of(stored);
+                dropped += usize::from(entry.is_none());
+                entry
+            })
+            .collect();
+        (entries, dropped)
+    }
+
+    pub fn set_info(&mut self, entries: &[Entry]) -> Result<(), String> {
+        self.store.info = entries.iter().take(store::MAX_INFO).map(stored_of).collect();
+        self.commit()
+    }
+}
+
+fn stamp_of(path: &std::path::Path) -> Stamp {
+    inventory_import::stamp(path)
+}
+
+fn count_of(count: usize, one: &'static str, many: &'static str) -> String {
+    crate::i18n::count_text(count, one, many)
+}
+
+fn refused_text(key: &HostKey) -> String {
+    crate::i18n::fill(
+        crate::i18n::tr("The host “{key}” was not taken into the inventory: its key is taken or it is not valid."),
+        &[("key", &hosts::printable(&key.0))],
+    )
+}
+
+/// The name a host is connected by in the old shapes: its host name for a host of the user or a
+/// module, the alias for one of the ssh configuration (ssh knows what it stands for).
+pub fn row_name(host: &Host) -> String {
+    match host.source {
+        Source::SshConfig { .. } => host.name.clone(),
+        _ => host.hostname.clone(),
+    }
+}
+
+/// An alias for a host name that is no alias itself (an IPv6 address): `fe80::1` is `fe80--1`.
+fn alias_of(host: &str) -> String {
+    let inner = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    if valid_name(inner) {
+        return inner.to_owned();
+    }
+    inner
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .chars()
+        .take(60)
+        .collect()
+}
+
+/// A host of the inventory as quick connect and the cockpit show it (the old row).
+pub fn row(host: &Host) -> hosts::Host {
+    let connect = host
+        .meta
+        .get(CONNECT)
+        .and_then(|id| Connect::from_id(id))
+        .unwrap_or_default();
+    let source = match &host.source {
+        Source::SshConfig { .. } => SourceId::SshConfig,
+        Source::Manual => match host.groups.iter().next() {
+            Some(group) => SourceId::List(group.clone()),
+            None => SourceId::Other {
+                id: "manual".to_owned(),
+                label: crate::i18n::tr("Hosts").to_owned(),
+            },
+        },
+        Source::Module(module) => match host.meta.get(SRC).map(String::as_str) {
+            Some(hosts::SOURCE_TELEPORT) => SourceId::Teleport,
+            Some(id) => SourceId::Other {
+                id: id.to_owned(),
+                label: host
+                    .meta
+                    .get(SRC_LABEL)
+                    .cloned()
+                    .unwrap_or_else(|| module.to_string()),
+            },
+            None => SourceId::Other {
+                id: module.to_string(),
+                label: module.to_string(),
+            },
+        },
+    };
+    hosts::Host {
+        name: row_name(host),
+        user: host.user.clone(),
+        source,
+        connect,
+    }
+}
+
+/// The module and the inventory host of a row a module loaded (a plugin or Teleport); `None`
+/// for the rows that are not the inventory's (history, serial consoles, paired devices, typed).
+pub fn module_host(row: &hosts::Host) -> Option<(String, Host)> {
+    let (module, id, label) = match &row.source {
+        SourceId::Teleport => (
+            "teleport".to_owned(),
+            hosts::SOURCE_TELEPORT.to_owned(),
+            "Teleport".to_owned(),
+        ),
+        SourceId::Other { id, label } if id.starts_with("plugin:") => (
+            id.replacen(':', ".", 1)
+                .chars()
+                .map(|c| {
+                    let c = c.to_ascii_lowercase();
+                    if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect(),
+            id.clone(),
+            label.clone(),
+        ),
+        _ => return None,
+    };
+    let name = alias_of(&row.name);
+    if name.is_empty() {
+        return None;
+    }
+    let mut host = Host {
+        key: HostKey(format!("{module}.{}", name.to_lowercase())),
+        name,
+        hostname: row.name.clone(),
+        user: row.user.clone(),
+        port: None,
+        tags: BTreeSet::new(),
+        groups: BTreeSet::new(),
+        source: Source::Module(ModuleId(module.clone())),
+        meta: BTreeMap::new(),
+    };
+    host.meta.insert(SRC.to_owned(), id);
+    if label.len() <= 200 && !label.chars().any(char::is_control) {
+        host.meta.insert(SRC_LABEL.to_owned(), label);
+    }
+    if row.connect != Connect::Ssh {
+        host.meta.insert(CONNECT.to_owned(), row.connect.id());
+    }
+    host.validate().ok()?;
+    Some((module, host))
+}
+
+fn entry_of(stored: &StoredInfo) -> Option<Entry> {
+    let level = match stored.level.as_str() {
+        "warning" => Level::Warning,
+        _ => Level::Info,
+    };
+    let mut links = Vec::new();
+    for raw in &stored.links {
+        links.push(Link::parse(raw)?);
+    }
+    let entry = Entry {
+        name: stored.name.clone(),
+        scope: Scope {
+            hosts: stored.hosts.clone(),
+            host_lists: stored.groups.clone(),
+            ..Scope::default()
+        },
+        level,
+        text: stored.text.clone(),
+        links,
+    };
+    entry.usable().then_some(entry)
+}
+
+fn stored_of(entry: &Entry) -> StoredInfo {
+    StoredInfo {
+        name: entry.name.clone(),
+        hosts: entry.scope.hosts.clone(),
+        groups: entry.scope.host_lists.clone(),
+        level: if entry.level == Level::Info {
+            String::new()
+        } else {
+            entry.level.key().to_owned()
+        },
+        text: entry.text.clone(),
+        links: entry.links.iter().map(Link::raw).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_dir::TempDir;
+
+    fn manual(name: &str) -> StoredHost {
+        StoredHost {
+            name: name.to_owned(),
+            ..StoredHost::default()
+        }
+    }
+
+    fn tags(items: &[&str]) -> BTreeSet<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    fn names(app: &InventoryApp) -> Vec<String> {
+        app.inventory().iter().map(|h| h.name.clone()).collect()
+    }
+
+    fn with_files() -> (TempDir, Roots, PathBuf) {
+        let dir = TempDir::new();
+        let home = dir.0.join("home");
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        let roots = Roots {
+            home,
+            system: dir.0.join("etc-ssh"),
+        };
+        let path = dir.0.join("cfg").join(store::FILE);
+        (dir, roots, path)
+    }
+
+    fn module_row(plugin: &str, name: &str) -> hosts::Host {
+        hosts::Host {
+            name: name.to_owned(),
+            user: Some("ops".to_owned()),
+            source: SourceId::Other {
+                id: format!("plugin:{plugin}"),
+                label: "CMDB".to_owned(),
+            },
+            connect: Connect::Ssh,
+        }
+    }
+
+    #[test]
+    fn manual_hosts_and_labels_survive_a_restart_and_a_re_import() {
+        let (_dir, roots, path) = with_files();
+        std::fs::write(
+            roots.config(),
+            "# patina: tags web group frontend\nHost web01\n  HostName 10.0.0.1\nHost db01\n",
+        )
+        .unwrap();
+        let mut app = InventoryApp::open(Some(path.clone()), Some(roots.clone()));
+        assert_eq!(names(&app), ["web01", "db01"]);
+        app.add_manual(manual("nas")).unwrap();
+        app.set_labels("db01", &tags(&["prod"]), &tags(&["data"])).unwrap();
+        app.set_labels("nas", &tags(&["backup"]), &tags(&[])).unwrap();
+        // The comment's tags are the source's: they come back whatever is stored.
+        app.set_labels("web01", &tags(&["web", "edge"]), &tags(&["frontend"])).unwrap();
+        // The ssh configuration changes: a host goes, one is added; the labels stay.
+        std::fs::write(roots.config(), "Host db01\nHost new01\n").unwrap();
+        app.rescan_ssh();
+        assert_eq!(names(&app), ["nas", "db01", "new01"]);
+        assert_eq!(app.inventory().by_tag("prod")[0].name, "db01");
+        let again = InventoryApp::open(Some(path), Some(roots));
+        assert_eq!(again.inventory().by_tag("backup")[0].name, "nas");
+        assert_eq!(again.inventory().by_group("data")[0].name, "db01");
+        assert_eq!(again.inventory().by_tag("edge").len(), 0, "web01 is gone");
+    }
+
+    #[test]
+    fn the_file_is_private_and_written_atomically() {
+        let (_dir, _roots, path) = with_files();
+        let mut app = InventoryApp::open(Some(path.clone()), None);
+        app.add_manual(manual("a")).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(!app.refresh(), "our own write is not a change");
+        std::fs::write(&path, r#"{"version": 1, "hosts": [{"name": "edited"}]}"#).unwrap();
+        // The modification time can be the same second: the length differs.
+        assert!(app.refresh());
+        assert_eq!(names(&app), ["edited"]);
+    }
+
+    #[test]
+    fn an_unreadable_file_is_never_overwritten() {
+        let (_dir, _roots, path) = with_files();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "hosts = [oops").unwrap();
+        let mut app = InventoryApp::open(Some(path.clone()), None);
+        assert!(app.store_error().is_some());
+        assert!(!app.take_notices().is_empty());
+        assert!(app.add_manual(manual("a")).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "hosts = [oops");
+    }
+
+    #[test]
+    fn entries_left_out_are_counted_and_the_file_is_backed_up_before_a_rewrite() {
+        let (_dir, _roots, path) = with_files();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let original = r#"{"version": 1, "hosts": [{"name": "-oProxyCommand=x"}, {"name": "good"}]}"#;
+        std::fs::write(&path, original).unwrap();
+        let mut app = InventoryApp::open(Some(path.clone()), None);
+        assert_eq!(names(&app), ["good"]);
+        assert_eq!(app.take_notices().len(), 1);
+        app.add_manual(manual("more")).unwrap();
+        assert_eq!(std::fs::read_to_string(path.with_extension("json.bak")).unwrap(), original);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("ProxyCommand"));
+    }
+
+    #[test]
+    fn hostile_names_are_refused() {
+        let mut app = InventoryApp::open(None, None);
+        for bad in ["-oProxyCommand=x", "a b", "a;b", "$(x)", "", "a@b", "'x'"] {
+            assert!(app.add_manual(manual(bad)).is_err(), "{bad}");
+        }
+        let mut with_user = manual("ok");
+        with_user.user = Some("-l".into());
+        assert!(app.add_manual(with_user).is_err());
+        assert!(app.add_manual(manual("fine")).is_ok());
+        assert!(app.add_manual(manual("FINE")).is_err(), "names are unique ignoring case");
+    }
+
+    #[test]
+    fn a_module_cannot_replace_a_manual_or_ssh_host() {
+        let (_dir, roots, path) = with_files();
+        std::fs::write(roots.config(), "Host web01\n").unwrap();
+        let mut app = InventoryApp::open(Some(path), Some(roots));
+        app.add_manual(manual("nas")).unwrap();
+        let rows = [
+            module_row("cmdb", "web01"),
+            module_row("cmdb", "NAS"),
+            module_row("cmdb", "fresh"),
+            // The key of a manual host, tried by a module.
+            module_row("cmdb", "manual.nas"),
+        ];
+        app.take_notices();
+        app.set_module_rows(&rows);
+        let kinds: Vec<(String, bool)> = app
+            .inventory()
+            .iter()
+            .map(|h| (h.name.clone(), matches!(h.source, Source::Module(_))))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("nas".to_owned(), false),
+                ("web01".to_owned(), false),
+                ("fresh".to_owned(), true),
+                ("manual.nas".to_owned(), true),
+            ]
+        );
+        assert!(app.inventory().get(&HostKey("manual.nas".into())).unwrap().source == Source::Manual);
+        let notices = app.take_notices();
+        assert!(notices.iter().any(|n| n.contains("plugin.cmdb")), "{notices:?}");
+        // The module's rows come back as they were loaded (extras are keyed by them).
+        let fresh = app.inventory().by_name("fresh").unwrap();
+        assert_eq!(row(fresh), rows[2]);
+        // A module that stops providing hosts takes them along.
+        app.set_module_rows(&[]);
+        assert!(app.inventory().by_name("fresh").is_none());
+    }
+
+    #[test]
+    fn lists_are_groups_and_come_back_as_lists() {
+        let mut app = InventoryApp::open(None, None);
+        app.add_manual(manual("existing")).unwrap();
+        let list = HostList {
+            name: "dns-live".into(),
+            user: ListUser::Other("root".into()),
+            hosts: vec![
+                ListHost::from_entry("ns1"),
+                ListHost::from_entry("admin@ns2"),
+                ListHost::from_entry("existing"),
+                ListHost::from_entry("fe80::1"),
+            ],
+            device_only: true,
+        };
+        app.put_list(list.clone(), None, false).unwrap();
+        assert_eq!(app.inventory().by_group("dns-live").len(), 4);
+        let got = app.host_lists();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].name, "dns-live");
+        assert_eq!(got[0].user, ListUser::Other("root".into()));
+        assert!(got[0].device_only);
+        let members: BTreeSet<String> = got[0].hosts.iter().map(ListHost::entry).collect();
+        assert_eq!(
+            members,
+            ["admin@ns2", "existing", "fe80::1", "ns1"].map(String::from).into()
+        );
+        // Dropping a host from the list takes a host only the list made; `existing` stays.
+        let mut smaller = list;
+        smaller.hosts = vec![ListHost::from_entry("ns1")];
+        app.put_list(smaller, Some("dns-live"), true).unwrap();
+        assert_eq!(names(&app), ["existing", "ns1"]);
+        assert!(app.host_lists()[0].device_only, "the mark is kept");
+        // Renaming moves the group; removing it leaves the typed host.
+        let mut renamed = app.host_lists()[0].clone();
+        renamed.name = "dns".into();
+        app.put_list(renamed, Some("dns-live"), true).unwrap();
+        assert_eq!(app.host_lists().iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["dns"]);
+        app.remove_list("dns").unwrap();
+        assert!(app.host_lists().is_empty());
+        assert_eq!(names(&app), ["existing"]);
+    }
+
+    #[test]
+    fn notes_and_connection_types_follow_the_host_name() {
+        let mut app = InventoryApp::open(None, None);
+        app.set_notes(vec![HostNote {
+            host: "sw01".into(),
+            text: "core switch".into(),
+        }])
+        .unwrap();
+        app.set_connections(vec![HostConnection::new("sw01", Connect::Telnet(2001), None)])
+            .unwrap();
+        assert_eq!(app.notes()[0].text, "core switch");
+        assert_eq!(app.connections()[0].connect(), Some(Connect::Telnet(2001)));
+        // Notes replace each other, connections stay.
+        app.set_notes(Vec::new()).unwrap();
+        assert!(app.notes().is_empty());
+        assert_eq!(app.connections().len(), 1);
+        // A host carries its facts into the picker row.
+        app.add_manual(manual("sw01")).unwrap();
+        let host = app.inventory().by_name("sw01").unwrap();
+        assert_eq!(row(host).connect, Connect::Telnet(2001));
+    }
+
+    #[test]
+    fn info_entries_round_trip_and_unusable_ones_are_counted() {
+        let mut app = InventoryApp::open(None, None);
+        let entry = Entry {
+            name: "Web".into(),
+            scope: Scope {
+                hosts: vec!["web-*".into()],
+                host_lists: vec!["prod".into()],
+                ..Scope::default()
+            },
+            level: Level::Warning,
+            text: "Ask #ops first".into(),
+            links: vec![Link::parse("Wiki https://wiki.example.org/web").unwrap()],
+        };
+        app.set_info(std::slice::from_ref(&entry)).unwrap();
+        assert_eq!(app.info(), (vec![entry], 0));
+        app.store.info.push(StoredInfo {
+            name: "bad".into(),
+            links: vec!["javascript:alert(1)".into()],
+            ..StoredInfo::default()
+        });
+        assert_eq!(app.info().1, 1);
+    }
+
+    #[test]
+    fn selecting_by_pattern_tag_and_group() {
+        let mut app = InventoryApp::open(None, None);
+        for (name, tag, group) in [("web1", "prod", "front"), ("web2", "test", "front"), ("db1", "prod", "data")] {
+            let mut h = manual(name);
+            h.tags.insert(tag.into());
+            h.groups.insert(group.into());
+            app.add_manual(h).unwrap();
+        }
+        let pick = |s: &Selector| -> Vec<String> {
+            app.select(s).iter().map(|h| h.name.clone()).collect()
+        };
+        let sel = |p: &[&str], t: &[&str], g: &[&str]| Selector {
+            patterns: p.iter().map(|s| s.to_string()).collect(),
+            tags: t.iter().map(|s| s.to_string()).collect(),
+            groups: g.iter().map(|s| s.to_string()).collect(),
+        };
+        assert_eq!(pick(&sel(&["web*"], &[], &[])), ["web1", "web2"]);
+        assert_eq!(pick(&sel(&[], &["prod"], &[])), ["web1", "db1"]);
+        assert_eq!(pick(&sel(&["db*"], &["test"], &["front"])), ["db1", "web2", "web1"]);
+        assert!(pick(&Selector::default()).is_empty());
+        assert!(app.labels_of("WEB1").unwrap().tags.contains("prod"));
+        assert!(!app.is_live_tagged("web1"));
+        app.set_labels("web1", &tags(&["live"]), &tags(&[])).unwrap();
+        assert!(app.is_live_tagged("root@Web1."));
+    }
+
+    #[test]
+    fn ten_thousand_hosts_are_searched_at_once() {
+        let mut app = InventoryApp::open(None, None);
+        let hosts: Vec<Host> = (0..10_000)
+            .map(|i| {
+                let mut h = Host::manual(&format!("srv{i:05}"), &format!("srv{i:05}.example.org"));
+                h.key = HostKey(format!("bulk.srv{i:05}"));
+                h.source = Source::Module(ModuleId("bulk".into()));
+                h.tags.insert(if i % 100 == 0 { "edge".into() } else { "node".into() });
+                h
+            })
+            .collect();
+        app.set_module("bulk", hosts);
+        let started = std::time::Instant::now();
+        for query in ["srv09999", "edge", "e5", "srv 77 node", "zzzz"] {
+            let found = app.inventory().find(query);
+            assert!(found.len() <= patina_inventory::MAX_FIND);
+        }
+        assert_eq!(app.inventory().find("srv09999")[0].name, "srv09999");
+        assert_eq!(app.select(&Selector { tags: vec!["edge".into()], ..Selector::default() }).len(), 100);
+        // 10k hosts, six searches: far below a second even in a debug build on a busy machine.
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
+    }
+}
