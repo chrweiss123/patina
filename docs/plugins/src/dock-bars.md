@@ -26,4 +26,10 @@ patina.docks.register{bar_items = {{
 
 An item that needs to change after `init` uses `content = {view = "<id>"}`: Patina calls
 `view(id, size)` for a small [tree](ui-tree.md), and the plugin calls `docks.refresh` when the
-data changed. The room of a bar item is small; keep the tree to a badge and a text.
+data changed. The whole tree is shown in the bar, in a room of 320 × 28 logical pixels (what does
+not fit is cut off); keep it to a badge and a text. In the head bar it takes the room of that
+width, so fewer items fit beside it.
+
+A `counter` shows its label and its number as a pill with the colour of the number (`danger` is
+red); the plugin changes it by publishing on the channel named like the item (see
+[the items of a pane](dock-pane-bars.md)).

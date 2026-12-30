@@ -91,6 +91,7 @@ fn one_picture_per_dock_point() {
             owner: "plugin.alarms".to_owned(),
             card: "alarm-card".to_owned(),
             text: "ALM-1042".to_owned(),
+            data: None,
             at: Point::new(300.0, 200.0),
         },
     ));

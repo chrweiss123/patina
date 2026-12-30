@@ -7,3 +7,4 @@ mod lua;
 mod support;
 mod validators;
 mod wasm;
+mod workers;

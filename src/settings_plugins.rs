@@ -52,6 +52,8 @@ pub enum Request {
         granted: BTreeSet<String>,
         targets: BTreeSet<String>,
         accept: bool,
+        /// Also trust the signing key from now on (see `plugin/sources.rs`).
+        trust_key: bool,
     },
     SetEnabled(String, bool),
     /// The rights and servers the user keeps for an installed plugin.
@@ -70,6 +72,14 @@ pub enum Request {
     },
     /// Remove a repository of the user's (by id).
     RepoRemove(String),
+    /// Switch one of the choices of a repository (by id) on or off.
+    RepoFlag {
+        id: String,
+        flag: RepoFlag,
+        on: bool,
+    },
+    /// Stop trusting a signing key (a fingerprint).
+    KeyForget(String),
     /// Fetch the list of a repository (by id).
     RepoFetch(String),
     /// Download a plugin a list offers (repository id, plugin id) for the install review.
@@ -102,11 +112,61 @@ pub enum Msg {
     RepoKey(String),
     RepoAdd,
     RepoRemove(String),
+    /// A choice of a repository: use it, look at it daily, trust it.
+    RepoFlag(String, RepoFlag, bool),
+    /// Stop trusting a signing key.
+    KeyForget(String),
+    /// The review: also trust the signing key.
+    ReviewTrustKey(bool),
     RepoRemoveConfirm,
     RepoRemoveCancel,
     RepoFetch(String),
     RepoGet(String, String),
     OpenDocs,
+}
+
+/// The choices the user makes per repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepoFlag {
+    /// The repository is used at all (a user repository only).
+    Enabled,
+    /// Its list is looked at once a day, without a click. Off until the user switches it on.
+    Daily,
+    /// Its plugins install and update without the review (when they ask for nothing risky
+    /// that is new). Off until the user switches it on; bound to the pinned key.
+    Trusted,
+}
+
+/// A trusted signing key as the page shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyRow {
+    pub key: String,
+    pub label: String,
+}
+
+/// What the page knows of the repositories: each one, and the signing keys that are trusted.
+/// It reads as the list of the repositories.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RepoData {
+    pub rows: Vec<RepoRow>,
+    pub keys: Vec<KeyRow>,
+}
+
+impl std::ops::Deref for RepoData {
+    type Target = [RepoRow];
+
+    fn deref(&self) -> &[RepoRow] {
+        &self.rows
+    }
+}
+
+impl From<Vec<RepoRow>> for RepoData {
+    fn from(rows: Vec<RepoRow>) -> Self {
+        RepoData {
+            rows,
+            keys: Vec::new(),
+        }
+    }
 }
 
 /// A repository as the page shows it.
@@ -122,6 +182,13 @@ pub struct RepoRow {
     /// Why the system policy does not allow it now.
     pub blocked: Option<String>,
     pub enabled: bool,
+    /// Looked at once a day (the user's choice).
+    pub daily: bool,
+    /// Trusted: its plugins install and update without the review (the user's choice, still
+    /// bound to the pinned key; `false` while the policy does not allow it).
+    pub trusted: bool,
+    /// The system policy lets the user trust this repository.
+    pub trust_allowed: bool,
 }
 
 impl RepoRow {
@@ -138,6 +205,8 @@ pub struct RepoLocks {
     pub repos: bool,
     /// The user may add none of their own.
     pub user: bool,
+    /// No repository or key may be trusted.
+    pub trust_locked: bool,
 }
 
 /// A list fetched from a repository: verified, newest accepted.
@@ -189,6 +258,8 @@ struct Reviewing {
     granted: BTreeSet<String>,
     targets: BTreeSet<String>,
     accept: bool,
+    /// Also trust the signing key (only offered for a package from a repository).
+    trust_key: bool,
 }
 
 #[derive(Debug, Default)]
@@ -205,6 +276,8 @@ pub struct State {
     pub note: Option<(String, bool)>,
     /// The repositories (the policy's and the user's); `repos_loaded` once they were read.
     pub repos: Vec<RepoRow>,
+    /// The signing keys trusted for the plugins of repositories.
+    pub keys: Vec<KeyRow>,
     pub repos_loaded: bool,
     pub locks: RepoLocks,
     /// The last thing that went wrong or worked with the repositories.
@@ -240,6 +313,7 @@ impl State {
             granted,
             targets,
             accept: false,
+            trust_key: false,
         });
     }
 
@@ -249,8 +323,10 @@ impl State {
     }
 
     /// The repositories as they stand now.
-    pub fn set_repos(&mut self, repos: Vec<RepoRow>) {
-        self.repos = repos;
+    pub fn set_repos(&mut self, data: impl Into<RepoData>) {
+        let data = data.into();
+        self.repos = data.rows;
+        self.keys = data.keys;
         self.repos_loaded = true;
         self.lists
             .retain(|l| self.repos.iter().any(|r| r.id == l.repo));
@@ -329,6 +405,18 @@ impl State {
             );
             (usable && newer).then_some((l.repo.as_str(), entry.version.as_str()))
         })
+    }
+
+    /// The signing key the user may trust from the review: the package comes from a repository,
+    /// is signed, shows no danger, and the key is not trusted yet.
+    pub fn key_to_trust(&self) -> Option<&str> {
+        let r = self.review.as_ref()?;
+        let key = r.review.trust.key()?;
+        (self.from.is_some()
+            && !self.locks.trust_locked
+            && !r.review.danger()
+            && !self.keys.iter().any(|k| k.key == key))
+        .then_some(key)
     }
 
     /// The new repository from the three fields, or what is wrong with them.
@@ -454,6 +542,25 @@ impl State {
                 }
                 None
             }
+            Msg::ReviewTrustKey(on) => {
+                let offered = self.key_to_trust().is_some();
+                if let Some(r) = self.review.as_mut().filter(|_| offered) {
+                    r.trust_key = on;
+                }
+                None
+            }
+            Msg::RepoFlag(id, flag, on) => {
+                let row = self.repo(&id)?;
+                let allowed = match flag {
+                    // The policy's own repositories stay as they are set.
+                    RepoFlag::Enabled => !row.policy,
+                    RepoFlag::Daily => !on || (row.usable() && !self.locks.repos),
+                    RepoFlag::Trusted => !on || (row.trust_allowed && !self.locks.trust_locked),
+                };
+                (allowed && !self.busy).then_some(Request::RepoFlag { id, flag, on })
+            }
+            Msg::KeyForget(key) => (self.keys.iter().any(|k| k.key == key) && !self.busy)
+                .then_some(Request::KeyForget(key)),
             Msg::ReviewInstall => {
                 let r = self.review.as_ref()?;
                 if r.review.danger() && !r.accept {
@@ -463,6 +570,7 @@ impl State {
                     granted: r.granted.clone(),
                     targets: r.targets.clone(),
                     accept: r.accept,
+                    trust_key: r.trust_key && self.key_to_trust().is_some(),
                 })
             }
             Msg::ReviewCancel => {
@@ -579,7 +687,11 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
     }
     sections.push(install_section(state));
     if let Some(r) = &state.review {
-        sections.push(review_section(r, state.from.as_deref()));
+        sections.push(review_section(
+            r,
+            state.from.as_deref(),
+            state.key_to_trust(),
+        ));
     }
     sections.push(repos_section(state));
     if !state.lists.is_empty() {
@@ -619,7 +731,11 @@ fn install_section<'a>(state: &'a State) -> Element<'a, Message> {
     section(Some(tr("Install from file")), rows)
 }
 
-fn review_section<'a>(r: &'a Reviewing, from: Option<&str>) -> Element<'a, Message> {
+fn review_section<'a>(
+    r: &'a Reviewing,
+    from: Option<&str>,
+    trust_key: Option<&str>,
+) -> Element<'a, Message> {
     let m = &r.review.package.manifest;
     let title = fill(
         tr("{name} {version} by {author}"),
@@ -686,6 +802,13 @@ fn review_section<'a>(r: &'a Reviewing, from: Option<&str>) -> Element<'a, Messa
             msg(Msg::ReviewAccept(on))
         }));
     }
+    if let Some(key) = trust_key {
+        let label = fill(
+            tr("Trust the key {key} from now on: plugins of repositories signed with it install and update without this review, as long as they ask for nothing risky that is new"),
+            &[("key", &short(key))],
+        );
+        rows.push(tick(&label, r.trust_key, |on| msg(Msg::ReviewTrustKey(on))));
+    }
     let can = !r.review.danger() || r.accept;
     rows.push(
         row![
@@ -724,6 +847,21 @@ fn repos_section<'a>(state: &'a State) -> Element<'a, Message> {
     }
     for repo in &state.repos {
         rows.push(repo_row(state, repo));
+    }
+    for key in &state.keys {
+        let hint = fill(
+            tr("A signing key you trust: plugins of repositories signed with it install and update without the review ({label})."),
+            &[("label", &crate::plugin::shown(&key.label, 60))],
+        );
+        rows.push(setting(
+            short(&key.key),
+            Some(hint),
+            button_of(
+                tr("Forget"),
+                ButtonKind::Secondary,
+                (!state.busy).then(|| msg(Msg::KeyForget(key.key.clone()))),
+            ),
+        ));
     }
     if state.locks.user {
         if !state.locks.repos {
@@ -826,6 +964,43 @@ fn repo_row<'a>(state: &'a State, r: &'a RepoRow) -> Element<'a, Message> {
         controls.into()
     )]
     .width(Length::Fill);
+    // The choices are the user's; every one is off until they switch it on (a repository the
+    // user adds is used at once, as the page always did).
+    let flag = |label: &str, on: bool, flag: RepoFlag, can: bool| -> Element<'a, Message> {
+        let id = r.id.clone();
+        if can {
+            tick(label, on, move |next| {
+                msg(Msg::RepoFlag(id.clone(), flag, next))
+            })
+        } else {
+            muted(format!(
+                "{label}: {}",
+                if on { tr("On") } else { tr("Off") }
+            ))
+        }
+    };
+    if !r.policy {
+        body = body.push(flag(
+            tr("Use this repository"),
+            r.enabled,
+            RepoFlag::Enabled,
+            !state.busy,
+        ));
+    }
+    body = body.push(flag(
+        tr("Look at its list once a day (the only time Patina contacts it without a click)"),
+        r.daily,
+        RepoFlag::Daily,
+        !state.busy && (r.daily || (r.usable() && !state.locks.repos)),
+    ));
+    if !state.locks.trust_locked && r.trust_allowed {
+        body = body.push(flag(
+            tr("Trusted: its plugins install and update without the review, as long as they ask for nothing risky that is new and the key stays the pinned one"),
+            r.trusted,
+            RepoFlag::Trusted,
+            !state.busy,
+        ));
+    }
     if state.repo_removing.as_deref() == Some(r.id.as_str()) {
         body = body.push(confirm_row(
             &fill(
@@ -1129,6 +1304,9 @@ pub(crate) mod tests {
             policy,
             blocked: None,
             enabled: true,
+            daily: false,
+            trusted: false,
+            trust_allowed: true,
         }
     }
 
@@ -1220,6 +1398,7 @@ pub(crate) mod tests {
         state.locks = RepoLocks {
             repos: false,
             user: true,
+            trust_locked: false,
         };
         assert_eq!(
             state.update(Msg::RepoAdd),
@@ -1233,6 +1412,7 @@ pub(crate) mod tests {
         state.locks = RepoLocks {
             repos: true,
             user: true,
+            trust_locked: false,
         };
         assert_eq!(state.update(Msg::RepoAdd), None);
         assert_eq!(state.update(Msg::RepoFetch("corp".into())), None);
@@ -1269,6 +1449,117 @@ pub(crate) mod tests {
         // The lists of a repository that is gone go with it.
         state.set_repos(vec![repo_row("mine", false)]);
         assert!(state.entry("corp", "fresh").is_none());
+    }
+
+    #[test]
+    fn the_choices_of_a_repository_ask_only_for_what_the_policy_and_the_state_allow() {
+        let mut state = with_repos();
+        let flag = |state: &mut State, id: &str, flag: RepoFlag, on: bool| {
+            state.update(Msg::RepoFlag(id.into(), flag, on))
+        };
+        let expect = |id: &str, flag: RepoFlag, on: bool| {
+            Some(Request::RepoFlag {
+                id: id.into(),
+                flag,
+                on,
+            })
+        };
+        // A repository of the policy is used as the policy sets it; the user's can be switched.
+        assert_eq!(flag(&mut state, "corp", RepoFlag::Enabled, false), None);
+        assert_eq!(
+            flag(&mut state, "mine", RepoFlag::Enabled, false),
+            expect("mine", RepoFlag::Enabled, false)
+        );
+        // Daily look and trust both start off, and turning them on asks for the right to.
+        assert!(!state.repos[1].daily && !state.repos[1].trusted);
+        assert_eq!(
+            flag(&mut state, "mine", RepoFlag::Daily, true),
+            expect("mine", RepoFlag::Daily, true)
+        );
+        assert_eq!(
+            flag(&mut state, "mine", RepoFlag::Trusted, true),
+            expect("mine", RepoFlag::Trusted, true)
+        );
+        // Not while a request is under way, not for a repository that is switched off or held
+        // off by the policy, not where the policy does not allow trusting.
+        state.begin_repo();
+        assert_eq!(flag(&mut state, "mine", RepoFlag::Daily, true), None);
+        state.end_repo();
+        state.repos[1].enabled = false;
+        assert_eq!(flag(&mut state, "mine", RepoFlag::Daily, true), None);
+        assert_eq!(
+            flag(&mut state, "mine", RepoFlag::Daily, false),
+            expect("mine", RepoFlag::Daily, false),
+            "off always works"
+        );
+        state.repos[1].enabled = true;
+        state.repos[1].trust_allowed = false;
+        assert_eq!(flag(&mut state, "mine", RepoFlag::Trusted, true), None);
+        state.repos[1].trust_allowed = true;
+        state.locks.trust_locked = true;
+        assert_eq!(flag(&mut state, "mine", RepoFlag::Trusted, true), None);
+        assert_eq!(
+            flag(&mut state, "mine", RepoFlag::Trusted, false),
+            expect("mine", RepoFlag::Trusted, false)
+        );
+        state.locks.repos = true;
+        assert_eq!(flag(&mut state, "mine", RepoFlag::Daily, true), None);
+        // A key can only be forgotten if it is on the list.
+        state.set_repos(RepoData {
+            rows: state.repos.clone(),
+            keys: vec![KeyRow {
+                key: "d".repeat(64),
+                label: "Jane".into(),
+            }],
+        });
+        assert_eq!(state.update(Msg::KeyForget("e".repeat(64))), None);
+        assert_eq!(
+            state.update(Msg::KeyForget("d".repeat(64))),
+            Some(Request::KeyForget("d".repeat(64)))
+        );
+    }
+
+    #[test]
+    fn the_key_is_offered_for_trust_only_for_a_signed_package_of_a_repository() {
+        use crate::plugin::fixtures;
+        let data = crate::test_dir::TempDir::new();
+        let signer = fixtures::key();
+        let signed =
+            crate::plugin::install::inspect(&fixtures::signed_bytes(&signer), data.path()).unwrap();
+        let unsigned =
+            crate::plugin::install::inspect(&fixtures::unsigned_bytes(), data.path()).unwrap();
+        let fingerprint = signed.trust.key().unwrap().to_owned();
+        let mut state = with_repos();
+        // A file the user chose: never.
+        state.set_review(signed.clone());
+        assert_eq!(state.key_to_trust(), None);
+        assert_eq!(state.update(Msg::ReviewTrustKey(true)), None);
+        // From a repository: offered, and only then does the request carry it.
+        state.set_source(Some("Corp".into()));
+        assert_eq!(state.key_to_trust(), Some(fingerprint.as_str()));
+        state.update(Msg::ReviewTrustKey(true));
+        let Some(Request::Install { trust_key, .. }) = state.update(Msg::ReviewInstall) else {
+            panic!("an install");
+        };
+        assert!(trust_key);
+        // Not when the policy holds trusting off, when it is trusted already, or for a file
+        // that is not signed.
+        state.locks.trust_locked = true;
+        assert_eq!(state.key_to_trust(), None);
+        let Some(Request::Install { trust_key, .. }) = state.update(Msg::ReviewInstall) else {
+            panic!("an install");
+        };
+        assert!(!trust_key);
+        state.locks.trust_locked = false;
+        state.keys = vec![KeyRow {
+            key: fingerprint,
+            label: String::new(),
+        }];
+        assert_eq!(state.key_to_trust(), None);
+        state.keys.clear();
+        state.set_review(unsigned);
+        state.set_source(Some("Corp".into()));
+        assert_eq!(state.key_to_trust(), None);
     }
 
     #[test]
@@ -1363,6 +1654,7 @@ pub(crate) mod tests {
         state.locks = RepoLocks {
             repos: true,
             user: true,
+            trust_locked: false,
         };
         assert!(built(&state).iter().any(|r| r.kind == Locked));
         // The page that is not loaded yet builds too.

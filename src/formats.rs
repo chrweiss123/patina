@@ -569,22 +569,6 @@ pub fn migrated_log(kind: Kind, old: u32) -> String {
 mod fixtures;
 
 #[cfg(test)]
-#[path = "upgrade_fixtures.rs"]
-mod upgrade;
-
-#[cfg(test)]
-#[path = "upgrade_fixtures_230.rs"]
-mod upgrade_230;
-
-#[cfg(test)]
-#[path = "upgrade_fixtures_240.rs"]
-mod upgrade_240;
-
-#[cfg(test)]
-#[path = "upgrade_fixtures_250.rs"]
-mod upgrade_250;
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_dir::TempDir;
@@ -794,22 +778,13 @@ mod tests {
                 let saved = crate::tunnels::file::save(path, &parsed.set, &mut backups).unwrap();
                 saved.notice(config::SavedFile::Tunnels)
             }
-            Kind::Hosts => {
-                let file = crate::hosts::lists::parse_file(old).unwrap();
-                crate::hosts::lists::save(path, &crate::hosts::lists::kept(file)).unwrap()
-            }
             other => panic!("{other:?}"),
         };
         (notice, fs::read_to_string(path).unwrap())
     }
 
     /// One small file of each side file kind as 0.13 wrote it (no version line).
-    const UNMARKED: [(Kind, &str); 5] = [
-        (
-            Kind::Hosts,
-            "# Patina host lists. Written by Patina; comments are not kept.\n\n[[list]]\n\
-             name = \"DNS\"\nuser = \"root\"\nhosts = [\n    \"dns1\",\n]\n",
-        ),
+    const UNMARKED: [(Kind, &str); 4] = [
         (
             Kind::Snippets,
             "[[snippet]]\nname = \"Disk\"\ntext = \"df -h {{dir}}\"\nenter = false\n",
@@ -869,10 +844,6 @@ mod tests {
                 Kind::Layouts => crate::layouts::parse(&newer).notices(),
                 Kind::Rules => crate::rules::file::parse(&newer).notices(),
                 Kind::Tunnels => crate::tunnels::file::parse(&newer).notices(),
-                // The host lists have no notices when they are read: Settings → Hosts says it.
-                Kind::Hosts => crate::hosts::lists::newer_notice(&newer)
-                    .into_iter()
-                    .collect(),
                 other => panic!("{other:?}"),
             };
             assert_eq!(notices, [newer_notice(kind, 2)], "{kind:?}");
@@ -1061,7 +1032,7 @@ mod tests {
     fn a_side_file_whose_migration_backups_are_all_taken_says_so() {
         let temp = TempDir::new();
         let path = temp.0.join("snippets.toml");
-        let old = UNMARKED[1].1;
+        let old = UNMARKED[0].1;
         fs::write(&path, old).unwrap();
         for n in 1..=MAX_MIGRATION_BACKUPS {
             fs::write(migration_backup_path(&path, 0, n), format!("earlier {n}")).unwrap();
@@ -1080,18 +1051,6 @@ mod tests {
         assert_eq!(err.log_reason(), "the migration backups are all taken");
         assert_eq!(fs::read_to_string(&path).unwrap(), old);
         assert!(!config::backup_path(&path).exists());
-        // The host lists say the same.
-        let hosts = temp.0.join("hosts.toml");
-        let old = UNMARKED[0].1;
-        fs::write(&hosts, old).unwrap();
-        for n in 1..=MAX_MIGRATION_BACKUPS {
-            fs::write(migration_backup_path(&hosts, 0, n), format!("earlier {n}")).unwrap();
-        }
-        let file = crate::hosts::lists::kept(crate::hosts::lists::parse_file(old).unwrap());
-        let err = crate::hosts::lists::save(&hosts, &file).unwrap_err();
-        assert!(err.contains(".format-*.bak"), "{err}");
-        assert!(!err.contains("could not keep"), "{err}");
-        assert_eq!(fs::read_to_string(&hosts).unwrap(), old);
     }
 
     #[test]

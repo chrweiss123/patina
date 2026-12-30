@@ -89,5 +89,13 @@ PATINA_EXAMPLES_WASM=/tmp/components cargo test -p patina-plugin-host --lib -- -
     --exact tests::examples::example_alarm_list
 ```
 
-CI does this in `checks.yml` (the first of the test parts) and packs all examples with a throwaway key
+The app's own checks of the same two components (they pack, check imports against rights and
+compare what `init` registers with `plugin.toml`) are `#[ignore]`d tests of the Patina crate:
+
+```sh
+PATINA_EXAMPLES_WASM=/tmp/components cargo test --bin patina -- --ignored \
+    --exact plugin::examples_check::alarm_list      # and ::status_counter
+```
+
+CI runs all four in `checks.yml` (the first of the test parts) and packs all examples with a throwaway key
 in `ci.yml`.

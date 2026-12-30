@@ -132,6 +132,8 @@ pub trait Sink {
     fn progress(&mut self, _update: crate::progress::Update) {}
     /// The shell reported its folder (`OSC 7`, see `osc7.rs`): no cut either.
     fn cwd(&mut self, _cwd: crate::osc7::Cwd) {}
+    /// `len` bytes of new output (not of a replay, not added by the reader) were read.
+    fn output(&mut self, _len: usize) {}
 }
 
 /// Where the reader is in handing out a mark.
@@ -373,6 +375,9 @@ impl<R: Read, S: Sink> Read for TapReader<R, S> {
             // Old content shown again (a tmux pane's captured screen, a kept shell's replay)
             // is no new output: it is never recorded.
             let restored = self.take_restored(*len);
+            if !self.sink.replaying() {
+                self.sink.output(len.saturating_sub(restored));
+            }
             if let Some(slot) = self.recorder.as_ref().filter(|_| !self.sink.replaying()) {
                 // Exactly the bytes the program sent, in order (not the ones the reader added).
                 slot.feed(&buf[restored..*len]);
@@ -674,6 +679,7 @@ impl PtySink {
     /// Hands a recorded mark on to a running recording (the terminal is locked by the caller:
     /// lock order terminal, then blocks).
     fn forward_mark(&self, mark: Mark) {
+        self.listener.mark_seen(mark);
         // Marks of replayed output are as old as the output.
         if !self.recorder.is_active() || self.listener.replaying() {
             return;
@@ -792,6 +798,10 @@ impl Sink for PtySink {
 
     fn cwd(&mut self, cwd: crate::osc7::Cwd) {
         self.listener.report_cwd(cwd);
+    }
+
+    fn output(&mut self, len: usize) {
+        self.listener.output_read(len);
     }
 
     fn request_pass(&mut self) {

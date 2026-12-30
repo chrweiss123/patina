@@ -1119,12 +1119,14 @@ fn host_info_from_a_library_never_grows_the_file_past_what_is_read() {
     {
         taken += 1;
     }
-    let (file, entries) = local.info.clone().unwrap();
+    let (_, entries) = local.info.clone().unwrap();
     assert_eq!(entries.len(), taken);
     assert!(taken > 1 && taken < host_info::MAX_ENTRIES);
     // The written file reads back whole; a change that does not fit keeps the old entry.
-    host_info::save(&file, &entries).unwrap();
-    assert_eq!(host_info::load(&file).unwrap().unwrap().entries, entries);
+    assert_eq!(
+        host_info::parse(&host_info::serialize(&entries)).entries,
+        entries
+    );
     let mut bigger = entry("n0");
     if let Item::HostInfo(info) = &mut bigger {
         let long = format!("https://e.org/{}", "a".repeat(1000));

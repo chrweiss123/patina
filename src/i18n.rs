@@ -41,6 +41,7 @@ mod de_dropdown;
 mod de_editor;
 mod de_extras;
 mod de_files;
+mod de_first_start;
 mod de_fixes;
 mod de_follow;
 mod de_formats;
@@ -124,7 +125,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 123] = [
+const TABLES: [&[(&str, &str)]; 124] = [
     de_agent::ENTRIES,
     de_agent_stop::ENTRIES,
     de_ai::ENTRIES,
@@ -139,6 +140,7 @@ const TABLES: [&[(&str, &str)]; 123] = [
     de_alpha2_fixes::ENTRIES,
     de_loghl::ENTRIES,
     de_core::ENTRIES,
+    de_first_start::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
     de_formats::ENTRIES,

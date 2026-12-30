@@ -129,6 +129,10 @@ impl App {
                 Some((_, handle)) => self.close_pane(handle),
                 None => Task::none(),
             },
+            Msg::PaneSplit(id, delta) => {
+                self.plugin_pane_split(id, delta);
+                Task::none()
+            }
             Msg::Page(msg) => self.plugin_page_message(msg),
             Msg::Card {
                 plugin,
@@ -173,6 +177,7 @@ impl App {
     /// What happens every 100 ms: requests of plugins, timers, events.
     fn plugin_tick(&mut self) -> Task<Message> {
         self.plugin_poll_events();
+        self.plugin_poll_streams(Instant::now());
         let mut tasks = Vec::new();
         for request in self.plugins.take_requests() {
             tasks.push(self.plugin_request_handle(request));
@@ -197,7 +202,12 @@ impl App {
         if calls.iter().any(|(_, _, why)| *why == Why::Event) {
             self.plugins.events_in_flight = true;
         }
+        calls.extend(self.plugin_code_marks_due(now));
         tasks.push(self.plugin_calls(calls));
+        if now >= self.plugins.daily_next {
+            self.plugins.daily_next = now + Duration::from_secs(6 * 60 * 60);
+            tasks.push(self.plugin_daily_check());
+        }
         Task::batch(tasks)
     }
 
@@ -212,6 +222,12 @@ impl App {
             }
             match (&answer.why, answer.result) {
                 (Why::Event, _) => self.plugins.events_in_flight = false,
+                (Why::Marks { pane, shown }, result) => {
+                    self.plugin_marks_answered(&answer.plugin, *pane, shown, &result);
+                }
+                (Why::Hover { pane, id, text }, result) => {
+                    self.plugin_hover_answered(&answer.plugin, *pane, id, text, result);
+                }
                 (Why::Tree(key), Ok(Reply::Tree(change))) => {
                     let state = self.plugins.trees.entry(key.clone()).or_default();
                     if let Err(problem) = state.apply(change) {
@@ -299,6 +315,15 @@ impl App {
             Request::Publish { plugin, name, data } => {
                 if let Ok(event) = BusEvent::custom(&format!("plugin.{}.{name}", plugin.0), &data) {
                     self.plugins.publish(event);
+                    if self.plugins.counter_update(&plugin.0, &name, &data) {
+                        self.plugin_sync_bars();
+                    }
+                    // The rules' channel trigger names a channel `<plugin>.<name>`; the engine
+                    // keeps the event only if a rule watches that channel.
+                    self.rules.queue(crate::rules_app::Queued::Channel {
+                        channel: format!("{}.{name}", plugin.0),
+                        data,
+                    });
                 }
                 Task::none()
             }

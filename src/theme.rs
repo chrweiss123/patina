@@ -814,6 +814,7 @@ pub enum PillKind {
     Success,
     Yellow,
     Orange,
+    Red,
     Purple,
 }
 
@@ -825,6 +826,7 @@ impl PillKind {
             PillKind::Success => Some(Tone::Success),
             PillKind::Yellow => Some(Tone::Yellow),
             PillKind::Orange => Some(Tone::Orange),
+            PillKind::Red => Some(Tone::Red),
             PillKind::Purple => Some(Tone::Purple),
             _ => None,
         }

@@ -490,7 +490,7 @@ fn a_panic_in_the_worker_is_reported_and_the_worker_goes_on() {
     )
     .1
     .unwrap();
-    rt.panic_job();
+    rt.panic_job(&pid("ok"));
     assert_eq!(rt.call(&pid("ok"), Call::Init, WAIT), Ok(Reply::Done));
     assert_eq!(
         rt.call(&pid("nobody"), Call::Init, WAIT),

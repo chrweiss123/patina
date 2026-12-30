@@ -313,6 +313,8 @@ pub struct PluginMark {
     pub owner: String,
     pub card: String,
     pub text: String,
+    /// What the plugin attached to a mark it decided in code.
+    pub data: Option<String>,
     pub at: Point,
 }
 
@@ -446,7 +448,7 @@ pub struct TerminalView<'a> {
     /// IOC marks (`None`: off; see `ioc_marks.rs`).
     pub ioc_marks: Option<&'a crate::modules::soc::ioc_marks::Marker>,
     /// The marks of plugins (`None`: no plugin has mark rules; see `plugin_marks.rs`).
-    pub plugin_marks: Option<&'a crate::plugin_marks::Marker>,
+    pub plugin_marks: Option<crate::plugin_marks::PaneMarks<'a>>,
     /// Presentation mode is on: what it finds is drawn masked (see `present.rs`).
     pub present: Option<&'a crate::present::Masker>,
     /// A timestamp under the pointer shows in UTC and local time ("terminal.time_hover").
@@ -857,7 +859,8 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 .map_or_else(Vec::new, |marker| marker.rows(&*term));
             let plugin_marks = self
                 .plugin_marks
-                .map_or_else(Vec::new, |marker| marker.rows(&*term));
+                .as_ref()
+                .map_or_else(Vec::new, |marks| marks.rows(&*term));
             let masked = self
                 .present
                 .map_or_else(Vec::new, |masker| masker.rows(&term));
@@ -1316,7 +1319,7 @@ impl TerminalView<'_> {
 
     /// The mark of a plugin with a hover card under a position in the canvas.
     fn plugin_mark_under_in(&self, term: &Term<Listener>, position: Point) -> Option<PluginMark> {
-        let marker = self.plugin_marks?;
+        let marker = self.plugin_marks.as_ref()?;
         let (row, column) = self.screen_cell(term, position)?;
         let line = row as i32 - term.grid().display_offset() as i32;
         let hit = marker.hit_at(term, line, column)?;
@@ -1334,6 +1337,7 @@ impl TerminalView<'_> {
             owner: hit.owner,
             card: hit.hover?,
             text: hit.text,
+            data: hit.data,
             at: Point::new(
                 first as f32 * self.metrics.width,
                 (row + 1) as f32 * self.metrics.height,
@@ -2126,10 +2130,7 @@ fn paint(
                 .flatten();
             if let Some(look) = plugin {
                 let color = plugin_mark_color(palette, look.tone, fg, default_bg);
-                match look.line {
-                    crate::plugin_marks::Line::Solid => painter.line(frame, col, dy, color),
-                    _ => painter.dotted(frame, col, dy, color),
-                }
+                painter.mark_line(frame, col, dy, color, look.line);
             } else if let Some(color) = mark_color.filter(|_| marked) {
                 painter.dotted(frame, col, dy, color);
             }
@@ -2461,12 +2462,23 @@ impl RowPainter {
 
     /// A dotted line under the cell `col` (two dots a cell), `dy` below the row's top.
     fn dotted(&self, frame: &mut Frame, col: usize, dy: f32, color: Rgb) {
-        let dot = (self.metrics.width / 4.0).max(1.0);
-        for at in [0.125, 0.625] {
+        self.mark_line(frame, col, dy, color, crate::plugin_marks::Line::Dotted);
+    }
+
+    /// The line of a plugin's mark under the cell `col`: solid, dotted, dashed or wavy.
+    fn mark_line(
+        &self,
+        frame: &mut Frame,
+        col: usize,
+        dy: f32,
+        color: Rgb,
+        line: crate::plugin_marks::Line,
+    ) {
+        for (at, length, up) in line.pieces() {
             let x = col as f32 * self.metrics.width + at * self.metrics.width;
             frame.fill_rectangle(
-                Point::new(x, self.y() + dy),
-                Size::new(dot, LINE_THICKNESS),
+                Point::new(x, self.y() + dy + up * LINE_THICKNESS),
+                Size::new((length * self.metrics.width).max(1.0), LINE_THICKNESS),
                 to_iced(color),
             );
         }

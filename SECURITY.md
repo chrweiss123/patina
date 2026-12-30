@@ -57,7 +57,8 @@ Patina has: code from someone else that runs inside it. They are kept small:
   files of its own package. Every call runs in a fresh instance with 128 MiB
   of memory, a fuel budget of 2·10⁹ and a wall-clock limit of 2 seconds;
   nothing carries over to the next call except what the plugin keeps in its
-  store. All plugins share one worker with a queue of 64 calls; a trap, an
+  store. Every plugin runs on its own thread with a queue of 64 calls, so a slow
+  plugin delays no other (at most 256 plugins run at once); a trap, an
   exhausted budget or a refused answer ends the call, never Patina.
 - **Rights.** A plugin asks for rights in `plugin.toml`, each with a reason:
   one per host function (`pane.read`, `net.fetch`, `store`, ...) and one per
@@ -143,9 +144,17 @@ forbid them.
   SHA-256 of its entry, a valid archive, the signer the entry names, and a
   manifest that says the same as the entry (name, version, texts, rights).
   It then goes through the same review as a file; nothing is written to the
-  plugin folder before you press Install. Patina has no trusted sources: every
-  install and update shows the review (`plugin.trust.*` in the policy have no
-  effect yet).
+  plugin folder before you press Install. A **trusted source** is the only way
+  past the review, and it is off until the user switches it on: a repository
+  (bound to its address and pinned fingerprint) or a signing key, both only for
+  packages fetched from a repository and only where the policy allows it
+  (`plugin.trust.repo`, `plugin.trust.key`; looked at again at every install).
+  Even then the review opens for a package that asks for a risky right (one the
+  review marks, or one that reads panes) or a server that is new, for a changed
+  or missing signature, and for every file the user loads; an update that asks
+  for nothing new keeps the consent as it is, rights the user took back
+  included. The daily look at a list is a choice per repository, off by
+  default, and downloads and installs nothing.
 - **Policy.** `[[plugin_repo]]` tables (with `key` the 64-digit fingerprint)
   give every user repositories they cannot remove; `plugin.repo.use` and
   `plugin.repo.add` in the rights rules forbid or limit them. Both are checked
@@ -2086,10 +2095,10 @@ for a change to the documentation alone only the documentation checks):
   `ci/test_release_caches.py`.
 - The package repositories are built in a dry run with a throwaway key and
   installed from on six systems, which must refuse a tampered copy because of
-  its signature. On five systems the last 1.x and the last 2.1 release from the
-  package repositories are upgraded to the new packages; the new Patina must
-  read a 1.0.1 and a 2.1.0 configuration (`patina --check-config`) without
-  changing it.
+  its signature. On five systems the last 2.x release from the
+  package repositories is upgraded to the new package; the first start of the new
+  Patina (`patina --first-start`) must rename the old folders to `<name>.vor-3.0`
+  without changing one of their files, and must read none of them.
 - A release is only published when the tests, stress tests, conformance
   tests, lint, dependency checks, fuzzing, packages, smoke and upgrade tests,
   plugin examples, the documentation and the repository build and smoke tests pass,

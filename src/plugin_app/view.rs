@@ -8,7 +8,10 @@ use iced::{Element, Length, Task};
 use patina_docks::{Bar, BarItem, ItemContent, Owned};
 use patina_ids::PluginId;
 
-use super::{Msg, TreeKey};
+pub(crate) use super::TreeKey;
+use super::{Msg, ITEM_SIZE};
+pub(crate) use crate::plugin_ui::UiMsg;
+
 use crate::i18n::{fill, tr};
 use crate::plugin_ui::{self, ViewCtx};
 use crate::theme::{self, dim, PillKind};
@@ -37,6 +40,9 @@ pub(crate) struct MenuEntry {
     pub label: String,
 }
 
+/// The views of the plugins, by what shows them.
+pub(crate) type Trees = std::collections::BTreeMap<TreeKey, plugin_ui::UiState>;
+
 /// An item of a bar as the bar draws it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BarView {
@@ -49,17 +55,43 @@ pub(crate) struct BarView {
     pub kind: PillKind,
     /// The local id of the command a button runs.
     pub command: Option<String>,
+    /// The view of the plugin an item of the kind `view` shows whole (its tree is in
+    /// `Plugins::trees`); the bar gives it [`ITEM_SIZE`].
+    pub tree: Option<TreeKey>,
 }
 
-fn pill_kind(color: &str) -> PillKind {
+/// The pill of a colour: a token of the design (`convert::color_name`, what a badge has) or a
+/// colour name of the plugin API (what a counter has).
+pub(crate) fn pill_kind(color: &str) -> PillKind {
     match color {
         "success" => PillKind::Success,
         "yellow" => PillKind::Yellow,
-        "orange" | "red" => PillKind::Orange,
+        "orange" | "warning" => PillKind::Orange,
+        "red" | "danger" => PillKind::Red,
         "purple" => PillKind::Purple,
         "info" | "accent" => PillKind::Info,
         _ => PillKind::Neutral,
     }
+}
+
+/// The whole view of a view item, drawn into the room a bar gives it ([`item_size`]); what does
+/// not fit is cut off.
+pub(crate) fn item_tree<'a>(state: &'a plugin_ui::UiState) -> Element<'a, plugin_ui::UiMsg> {
+    let size = item_size();
+    let ctx = ViewCtx::new(size.width, size.height, unix_now());
+    container(plugin_ui::view(state, &ctx))
+        .width(size.width)
+        .height(size.height)
+        .clip(true)
+        .into()
+}
+
+/// The room a view item takes in a bar.
+pub(crate) fn item_size() -> iced::Size {
+    iced::Size::new(
+        dim::scaled(ITEM_SIZE.width as f32),
+        dim::scaled(ITEM_SIZE.height as f32),
+    )
 }
 
 /// The first text a tree shows (a bar item of a `view`).
@@ -279,6 +311,7 @@ impl App {
         }
         let id = PluginId(plugin.to_owned());
         let item = &owned.value;
+        let mut tree = None;
         let (text, kind, command) = match &item.content {
             ItemContent::Text(t) => (
                 self.plugins.text(plugin, t.as_str()),
@@ -295,15 +328,22 @@ impl App {
                 PillKind::Neutral,
                 super::convert::local(&id, command.as_str()).map(str::to_owned),
             ),
-            ItemContent::Counter { label, .. } => (
-                self.plugins.text(plugin, label.as_str()),
-                PillKind::Neutral,
-                None,
-            ),
+            ItemContent::Counter { label, channel } => {
+                let reading = self.plugins.counters.get(channel)?;
+                let label = self.plugins.text(plugin, label.as_str());
+                (
+                    format!("{label} {}", reading.value).trim().to_owned(),
+                    pill_kind(reading.color),
+                    None,
+                )
+            }
             ItemContent::View(view) => {
                 let local = super::convert::local(&id, view.as_str())?;
-                let state = self.plugins.trees.get(&TreeKey::item(plugin, local))?;
-                (first_text(state)?, PillKind::Neutral, None)
+                let key = TreeKey::item(plugin, local);
+                let state = self.plugins.trees.get(&key)?;
+                let text = first_text(state).unwrap_or_default();
+                tree = Some(key);
+                (text, PillKind::Neutral, None)
             }
         };
         let tip = format!(
@@ -318,29 +358,13 @@ impl App {
             tip: self.present_text(tip),
             kind,
             command,
+            tree,
         })
     }
 
-    /// What `applies` expressions see.
+    /// What `applies` expressions see for the focused pane.
     pub(crate) fn plugin_when_context(&self) -> patina_when::Context {
-        use patina_when::Value;
-        let mut ctx = patina_when::Context::default();
-        let pane = self.focused();
-        let ssh = pane.launch.is_some();
-        ctx.set("pane.is_ssh", Value::Bool(ssh));
-        ctx.set(
-            "pane.kind",
-            Value::Text(if ssh { "ssh" } else { "terminal" }.to_owned()),
-        );
-        if let Some(host) = &pane.host {
-            ctx.set("pane.host", Value::Text(host.clone()));
-        }
-        ctx.set("focus", Value::Text("terminal".to_owned()));
-        ctx.set(
-            "selection",
-            Value::Bool(pane.session.copy_text(false).is_some()),
-        );
-        ctx
+        self.plugin_when_context_of(self.focused())
     }
 
     /// Puts the context menu entries of the running plugins into the menu of `pane`.
@@ -440,7 +464,7 @@ impl App {
     /// The items in the head and the foot of a terminal pane: the plugins' items of the header
     /// above the canvas (the pane's own header items stand in the strip), the footer's below.
     pub(crate) fn with_pane_bars<'a>(
-        &self,
+        &'a self,
         win: &Win,
         pane: &crate::Pane,
         canvas: Element<'a, Message>,
@@ -502,45 +526,92 @@ impl App {
         let Some(plugin) = mark.owner.strip_prefix("plugin.") else {
             return content;
         };
-        let Some(card) = self
+        if !self.plugins.find(plugin).is_some_and(|p| p.running()) {
+            return content;
+        }
+        let live = self.w.plugin_live.as_ref().filter(|l| {
+            l.pane == pane && l.owner == mark.owner && l.id == mark.card && l.text == mark.text
+        });
+        let declared = self
             .plugins
             .active
             .hovers
             .iter()
-            .find(|h| h.owner.as_str() == mark.owner && h.value.id == mark.card)
-            .filter(|_| self.plugins.find(plugin).is_some_and(|p| p.running()))
-        else {
-            return content;
-        };
+            .find(|h| h.owner.as_str() == mark.owner && h.value.id == mark.card);
         let say = |id: &str| {
             let args = patina_fluent::Args::new().text("match", mark.text.clone());
             crate::cleantext::one_line(&self.plugins.text_with(plugin, id, args))
         };
-        let mut body = iced::widget::column![crate::overlay::title_sized(
-            say(card.value.title.as_str()),
-            dim::font_heading()
-        )]
-        .spacing(dim::space_xs());
-        for line in &card.value.body {
-            body = body.push(crate::overlay::hint(say(line.text.as_str())));
-        }
-        if !card.value.buttons.is_empty() {
-            let buttons =
-                iced::widget::row(card.value.buttons.iter().filter_map(|(label, command)| {
-                    let local =
-                        super::convert::local(&PluginId(plugin.to_owned()), command.as_str())?;
-                    Some(crate::overlay::compact_action(
-                        say(label.as_str()),
-                        theme::ButtonKind::Secondary,
-                        Some(Message::Plugin(Msg::Card {
-                            plugin: plugin.to_owned(),
-                            command: local.to_owned(),
-                            text: mark.text.clone(),
-                        })),
-                    ))
-                }))
-                .spacing(dim::space_s());
-            body = body.push(buttons);
+        let button = |label: String, command: &str| {
+            crate::overlay::compact_action(
+                label,
+                theme::ButtonKind::Secondary,
+                Some(Message::Plugin(Msg::Card {
+                    plugin: plugin.to_owned(),
+                    command: command.to_owned(),
+                    text: mark.text.clone(),
+                })),
+            )
+        };
+        // The card the plugin built at run time wins over the declared one.
+        let (mut body, buttons) = match (live, declared) {
+            (Some(live), _) => {
+                let mut body = iced::widget::column![crate::overlay::title_sized(
+                    self.present_text(crate::cleantext::one_line(&live.card.title)),
+                    dim::font_heading()
+                )]
+                .spacing(dim::space_xs());
+                for line in &live.card.body {
+                    body = body.push(plugin_ui::spans_line(line));
+                }
+                let buttons: Vec<Element<'a, Message>> = live
+                    .card
+                    .buttons
+                    .iter()
+                    .filter(|b| {
+                        self.plugins.active.commands.iter().any(|c| {
+                            c.owner.as_str() == mark.owner
+                                && c.value.id.as_str()
+                                    == super::convert::global(
+                                        &PluginId(plugin.to_owned()),
+                                        &b.command,
+                                    )
+                        })
+                    })
+                    .map(|b| {
+                        button(
+                            self.present_text(crate::cleantext::one_line(&b.label)),
+                            &b.command,
+                        )
+                    })
+                    .collect();
+                (body, buttons)
+            }
+            (None, Some(card)) => {
+                let mut body = iced::widget::column![crate::overlay::title_sized(
+                    say(card.value.title.as_str()),
+                    dim::font_heading()
+                )]
+                .spacing(dim::space_xs());
+                for line in &card.value.body {
+                    body = body.push(crate::overlay::hint(say(line.text.as_str())));
+                }
+                let buttons: Vec<Element<'a, Message>> = card
+                    .value
+                    .buttons
+                    .iter()
+                    .filter_map(|(label, command)| {
+                        let local =
+                            super::convert::local(&PluginId(plugin.to_owned()), command.as_str())?;
+                        Some(button(say(label.as_str()), local))
+                    })
+                    .collect();
+                (body, buttons)
+            }
+            (None, None) => return content,
+        };
+        if !buttons.is_empty() {
+            body = body.push(iced::widget::row(buttons).spacing(dim::space_s()));
         }
         let card = crate::overlay::card(
             container(body)

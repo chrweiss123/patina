@@ -49,6 +49,7 @@ mod patina {
     pub mod editor;
     pub mod envpath;
     pub mod extras;
+    pub mod first_start;
     pub mod focus;
     pub mod fonts;
     pub mod formats;
@@ -394,6 +395,8 @@ mod layout_json;
 mod library_files;
 mod link;
 mod plugin7_files;
+mod plugin_counter;
+mod plugin_repos;
 mod plugin_stores;
 mod preview_files;
 mod readings;
@@ -447,6 +450,8 @@ pub use preview_files::{preview_markdown, preview_structured};
 pub fn lua_script_load(data: &[u8]) {
     patina_plugin_host::lua::fuzz::script(data);
 }
+pub use plugin_counter::plugin_counter;
+pub use plugin_repos::plugin_repos;
 pub use plugin_stores::plugin_store;
 pub use readings::meter;
 pub use relay_paths::{relay_invite, relays_toml};

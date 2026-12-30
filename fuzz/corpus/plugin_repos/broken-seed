@@ -1,0 +1,16 @@
+[[repo]]
+id = "policy-x"
+url = "http://insecure.example/"
+key = "short"
+[[daily_repo]]
+url = "https://a.example/../"
+key = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+checked = -5
+[[daily_repo]]
+url = "https://a.example/"
+key = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+checked = 99999999999999999999
+[[trusted_key]]
+key = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+label = "line one\nline two"
+[[trusted_key]

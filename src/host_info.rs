@@ -29,20 +29,12 @@
 //!
 //! Plain Rust (the fuzz crate compiles it).
 
-#[cfg(test)]
-use std::path::{Path, PathBuf};
-#[cfg(test)]
-use std::sync::{Mutex, PoisonError};
-
 use crate::cleantext::{is_hidden, same_name};
 use crate::config::{self, Line, Value};
 use crate::formats::{self, Check, Kind as Format};
 use crate::hosts::lists::HostList;
 use crate::snippet_scope::{self, Scope, Target};
 
-#[cfg(test)]
-/// The file beside the config file.
-pub const FILE: &str = "host-info.toml";
 /// Largest file read.
 pub const MAX_FILE_BYTES: u64 = 256 << 10;
 /// Most entries; later ones are dropped.
@@ -420,42 +412,6 @@ pub fn serialize(entries: &[Entry]) -> String {
     out
 }
 
-#[cfg(test)]
-/// Reads the file at `path`: `Ok(None)` when there is none.
-pub fn load(path: &Path) -> std::io::Result<Option<Parsed>> {
-    Ok(config::read_bounded(path, MAX_FILE_BYTES)?.map(|text| parse(&text)))
-}
-
-#[cfg(test)]
-/// Backups of the file written by this process (see `config::save_protected`).
-static BACKUPS: Mutex<config::Backups> = Mutex::new(config::Backups::new());
-
-#[cfg(test)]
-/// Writes `entries` to `path` (atomic, mode 600). A file with comments of the user's own (the
-/// rewrite drops them) is first copied to `host-info.toml.bak`: `Ok(Some(backup))` then.
-pub fn save(path: &Path, entries: &[Entry]) -> Result<Option<PathBuf>, config::SaveError> {
-    let text = serialize(entries);
-    let mut backups = BACKUPS.lock().unwrap_or_else(PoisonError::into_inner);
-    // Compared with the old file's own entries as Patina writes them: a `#` in a text that
-    // changes or goes is no comment.
-    let loses = |old: &str| {
-        let own = serialize(&parse(old).entries);
-        config::has_own_comments(old, &own, &[HEADER.trim_end()])
-    };
-    let write = |file: &mut std::fs::File| std::io::Write::write_all(file, text.as_bytes());
-    match config::save_protected(
-        path,
-        Format::HostInfo,
-        &mut backups,
-        MAX_FILE_BYTES,
-        loses,
-        write,
-    )? {
-        config::Saved::Written => Ok(None),
-        config::Saved::BackedUp(backup) | config::Saved::Migrated(backup) => Ok(Some(backup)),
-    }
-}
-
 /// Whether an entry names a host list (only then [`matching`] needs the saved lists).
 pub fn needs_lists(entries: &[Entry]) -> bool {
     entries
@@ -801,30 +757,6 @@ mod tests {
         assert!(last
             .iter()
             .any(|span| span.text.contains("[bad](file:///x) ** x**")));
-    }
-
-    #[test]
-    fn a_rewrite_keeps_a_copy_of_a_file_with_comments() {
-        let dir = crate::test_dir::TempDir::sub("host-info-save");
-        let path = dir.join(FILE);
-        let backup = config::backup_path(&path);
-        let entries = parse(SAMPLE).entries;
-        // Patina's own file: written over without a copy, also when a `#` of a text goes.
-        let mut marked = entries.clone();
-        marked[1].text = "# Backups\nat 3:00, ask #ops".into();
-        assert_eq!(save(&path, &marked).unwrap(), None);
-        assert_eq!(save(&path, &entries).unwrap(), None);
-        assert_eq!(save(&path, &entries[..1]).unwrap(), None);
-        assert!(!backup.exists());
-        // A comment of the user's own would be lost: the old file is kept beside it.
-        let own = format!("# ask ops before editing\n{SAMPLE}");
-        std::fs::write(&path, &own).unwrap();
-        assert_eq!(save(&path, &entries).unwrap(), Some(backup.clone()));
-        assert_eq!(std::fs::read_to_string(&backup).unwrap(), own);
-        assert_eq!(
-            parse(&std::fs::read_to_string(&path).unwrap()).entries,
-            entries
-        );
     }
 
     #[test]

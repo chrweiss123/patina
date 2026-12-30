@@ -148,7 +148,10 @@ pub fn items_space(
         let own = padding.left
             + padding.right
             + dim::bar_gap()
-            + text_width(&item.text, dim::font_caption());
+            + match item.tree {
+                Some(_) => crate::plugin_app::view::item_size().width,
+                None => text_width(&item.text, dim::font_caption()),
+            };
         if meter_room(window_width) - taken - width < own {
             return (count, width);
         }
@@ -308,6 +311,11 @@ pub enum Event {
         plugin: String,
         command: Option<String>,
     },
+    /// What the user did in the view of a plugin item in the bar.
+    PluginUi {
+        key: crate::plugin_app::view::TreeKey,
+        msg: crate::plugin_app::view::UiMsg,
+    },
 }
 
 /// A tab as the bar shows it.
@@ -387,7 +395,7 @@ pub struct BroadcastInfo {
 }
 
 /// Everything the header bar needs to draw.
-pub struct Bar<'a> {
+pub struct Bar<'a, 't> {
     /// The window (`WinKey`) the bar belongs to.
     pub window: u64,
     pub tabs: &'a [TabLabel],
@@ -409,6 +417,8 @@ pub struct Bar<'a> {
     pub meter: Option<BarMeter<'a>>,
     /// The top bar items of plugins (as many as there is room for).
     pub items: &'a [crate::plugin_app::view::BarView],
+    /// The views of the plugin items that show a whole view.
+    pub trees: &'t crate::plugin_app::view::Trees,
     /// Horizontal scroll offset of the tab strip (for the fades at its edges).
     pub strip_offset: f32,
     /// Automatic rules: `Some(paused)` while automatic is active (the pill), `None` otherwise.
@@ -1033,7 +1043,7 @@ fn tab_look(t: &theme::Tokens, state: TabState) -> TabLook {
     }
 }
 
-fn tab_view(bar: &Bar<'_>, tab: &TabLabel, width: f32) -> Element<'static, Event> {
+fn tab_view(bar: &Bar<'_, '_>, tab: &TabLabel, width: f32) -> Element<'static, Event> {
     let t = theme::tokens();
     let active = tab.id == bar.active;
     let dragged = bar.dragging == Some(tab.id);
@@ -1334,7 +1344,7 @@ fn insert_mark(width: f32) -> Element<'static, Event> {
 
 /// The header bar: logo, floating tabs, "+", the icon buttons for search,
 /// broadcast and settings, and the round window buttons.
-pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
+pub fn view<'t>(bar: &Bar<'_, 't>, logo: &'t Logo) -> Element<'t, Event> {
     let t = theme::tokens();
     let pinned = bar.tabs.iter().take_while(|tab| tab.pinned).count();
     let meter_items = bar
@@ -1493,6 +1503,22 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
     // The plugins' own items, each with its plugin in the tooltip.
     let plugin_pill = |index: usize| {
         let item = &bar.items[index];
+        // A view item shows its whole view.
+        if let Some((key, state)) = item
+            .tree
+            .as_ref()
+            .and_then(|key| Some((key, bar.trees.get(key)?)))
+        {
+            let key = key.clone();
+            return crate::tip::tip(
+                crate::plugin_app::view::item_tree(state).map(move |msg| Event::PluginUi {
+                    key: key.clone(),
+                    msg,
+                }),
+                item.tip.clone(),
+                crate::tip::Position::Bottom,
+            );
+        }
         crate::plugin_app::view::pill(
             item,
             Some(Event::PluginItem {

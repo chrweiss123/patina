@@ -255,6 +255,7 @@ mod tests {
             PillKind::Success,
             PillKind::Yellow,
             PillKind::Orange,
+            PillKind::Red,
             PillKind::Purple,
         ];
         for scheme in [colors::Scheme::PatinaDark, colors::Scheme::PatinaLight] {

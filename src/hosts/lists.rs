@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The user's own host lists (named groups with an optional user) and host notes.
 //!
-//! File: `$XDG_CONFIG_HOME/patina/hosts.toml` (default
-//! `~/.config/patina/hosts.toml`), mode 600 in a directory of mode 700, written
-//! atomically. Format (a small subset of TOML, read and written here):
+//! The text format of the host lists (`hosts.toml`): the inventory of 3.0 keeps its hosts in
+//! `inventory.json` and reads this text only to import a file or a team library item (no
+//! file of this name is read at the start). A small subset of TOML, read and written here:
 //!
 //! ```toml
 //! [[list]]
@@ -49,26 +49,11 @@
 //! a name or with a name used before), the file is copied to `hosts.toml.bak`, as for the
 //! settings (`config::save_protected`).
 
-#[cfg(test)]
-use std::io::Write;
-#[cfg(test)]
-use std::path::{Path, PathBuf};
-#[cfg(test)]
-use std::sync::Mutex;
-
 use super::launch::{validate_host, validate_user};
 use super::Connect;
-#[cfg(test)]
-use super::SOURCE_LISTS;
-#[cfg(test)]
-use super::{Host, HostSource, SourceId};
-#[cfg(test)]
-use crate::config;
 use crate::formats::{self, Kind as Format};
 use crate::i18n::{fill, tr};
 
-#[cfg(test)]
-const FILE_NAME: &str = "hosts.toml";
 /// The first line of the file as Patina writes it.
 const HEADER: &str = "# Patina host lists. Written by Patina; comments are not kept.";
 pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
@@ -291,14 +276,6 @@ impl Connections {
     pub fn get(&self, host: &str) -> Option<&HostConnection> {
         self.0.get(&note_key(host))
     }
-
-    #[cfg(test)]
-    /// How `host` is reached: its entry's connection, else ssh.
-    pub fn connect(&self, host: &str) -> Connect {
-        self.get(host)
-            .and_then(HostConnection::connect)
-            .unwrap_or_default()
-    }
 }
 
 /// Everything `hosts.toml` holds.
@@ -432,50 +409,6 @@ fn invalid_user(user: &str) -> String {
     )
 }
 
-#[cfg(test)]
-/// The real file. In tests: `None`.
-pub fn default_path() -> Option<PathBuf> {
-    super::files::config_file(FILE_NAME)
-}
-
-#[cfg(test)]
-/// Reads all lists. A missing file means no lists. Lists without a name and
-/// later lists with an already used name are dropped; entries are kept as written
-/// (the source filters invalid ones).
-pub fn load(path: &Path) -> Result<Vec<HostList>, String> {
-    load_file(path).map(|file| file.lists)
-}
-
-#[cfg(test)]
-/// Reads the lists (as `load` does) and the notes (cleaned, see `clean_notes`). A missing file
-/// holds nothing.
-pub fn load_file(path: &Path) -> Result<HostsFile, String> {
-    let text = match super::files::read_bounded(path, MAX_FILE_BYTES) {
-        Ok(Some(text)) => text,
-        Ok(None) => return Ok(HostsFile::default()),
-        Err(err) => return Err(super::read_error(path, err)),
-    };
-    let file = parse_file(&text).map_err(|err| super::read_error(path, err))?;
-    Ok(kept(file))
-}
-
-#[cfg(test)]
-/// The notice for host lists text `text` written by a newer Patina, if it is such a text. The
-/// lists have no notices of their own when they are read, so the page that shows them says it.
-pub fn newer_notice(text: &str) -> Option<String> {
-    match formats::check(Format::Hosts, formats::toml_version(Format::Hosts, text)?) {
-        formats::Check::Newer(version) => Some(formats::newer_notice(Format::Hosts, version)),
-        formats::Check::Ok(_) | formats::Check::Invalid => None,
-    }
-}
-
-/// [`newer_notice`] of the file at `path` (a missing or unreadable file: none).
-#[cfg(test)]
-pub fn newer_notice_at(path: &Path) -> Option<String> {
-    let text = super::files::read_bounded(path, MAX_FILE_BYTES).ok()??;
-    newer_notice(&text)
-}
-
 /// What Patina keeps of a file as it was read.
 pub fn kept(file: HostsFile) -> HostsFile {
     HostsFile {
@@ -505,169 +438,7 @@ fn loses(text: &str) -> bool {
         || kept.lists.len() != file.lists.len()
         || kept.notes != file.notes
         || kept.connections != file.connections
-        || config::has_own_comments(text, &serialize(&kept), &[HEADER])
-}
-
-#[cfg(test)]
-/// Backups of host list files written by this process (see `config::save_protected`).
-static BACKUPS: Mutex<config::Backups> = Mutex::new(config::Backups::new());
-
-#[cfg(test)]
-/// Writes the lists and notes (atomic, mode 600). A file with content the rewrite would drop is
-/// backed up first: `Ok(Some(notice))` then says where.
-pub fn save(path: &Path, file: &HostsFile) -> Result<Option<String>, String> {
-    let mut backups = BACKUPS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    // The whole path, as in the settings notice (a cut one could not be found).
-    let shown = |backup: &Path| backup.display().to_string();
-    match config::save_protected(path, Format::Hosts, &mut backups, MAX_FILE_BYTES, loses, |out| {
-        out.write_all(serialize(file).as_bytes())
-    }) {
-        Ok(config::Saved::Written) => Ok(None),
-        Ok(config::Saved::Migrated(backup)) => {
-            Ok(Some(formats::migrated_notice(Format::Hosts, &backup)))
-        }
-        Ok(config::Saved::BackedUp(backup)) => Ok(Some(fill(
-            tr("The host lists file had content Patina could not keep; the previous version was saved as {path}."),
-            &[("path", &shown(&backup))],
-        ))),
-        Err(config::SaveError::Io(err)) => Err(super::write_error(path, err)),
-        Err(config::SaveError::MigrationBackupsFull) => {
-            Err(super::write_error(path, formats::backups_full_reason()))
-        }
-        Err(config::SaveError::BackupInUse(backup)) => Err(fill(
-            tr("The host lists were not saved: the file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
-            &[("path", &shown(&backup))],
-        )),
-    }
-}
-
-#[cfg(test)]
-/// Adds a list, or replaces the one with the same name (in place). The list is
-/// normalized first; the notes stay. Refuses to touch a file that cannot be read.
-/// `Ok(Some(notice))`: the old file was backed up (see `save`).
-pub fn add_list(path: &Path, list: HostList) -> Result<Option<String>, String> {
-    put_list(path, list, false)
-}
-
-#[cfg(test)]
-/// `add_list` for a list from a place that does not show "Only on this device" (the "Open
-/// hosts" dialog): a list it replaces keeps that mark.
-pub fn add_list_keeping_mark(path: &Path, list: HostList) -> Result<Option<String>, String> {
-    put_list(path, list, true)
-}
-
-#[cfg(test)]
-fn put_list(path: &Path, list: HostList, keep_mark: bool) -> Result<Option<String>, String> {
-    let mut list = list.normalized()?;
-    let mut file = load_file(path)?;
-    match file.lists.iter_mut().find(|known| known.name == list.name) {
-        Some(known) => {
-            if keep_mark {
-                list.device_only = known.device_only;
-            }
-            *known = list;
-        }
-        None => file.lists.push(list),
-    }
-    save(path, &file)
-}
-
-#[cfg(test)]
-/// Removes the list with this name, if there is one (otherwise the file is left alone).
-/// `Ok(Some(notice))`: the old file was backed up (see `save`).
-pub fn remove_list(path: &Path, name: &str) -> Result<Option<String>, String> {
-    let mut file = load_file(path)?;
-    let before = file.lists.len();
-    file.lists.retain(|list| list.name != name);
-    if file.lists.len() == before {
-        return Ok(None);
-    }
-    save(path, &file)
-}
-
-#[cfg(test)]
-/// Replaces all notes (cleaned, see `clean_notes`); the lists stay. Refuses to touch a file
-/// that cannot be read. `Ok(Some(notice))`: the old file was backed up (see `save`).
-pub fn set_notes(path: &Path, notes: Vec<HostNote>) -> Result<Option<String>, String> {
-    let mut file = load_file(path)?;
-    file.notes = clean_notes(notes);
-    save(path, &file)
-}
-
-#[cfg(test)]
-/// Replaces all connections (cleaned, see `clean_connections`); lists and notes stay. Refuses
-/// to touch a file that cannot be read. `Ok(Some(notice))`: the old file was backed up.
-pub fn set_connections(
-    path: &Path,
-    connections: Vec<HostConnection>,
-) -> Result<Option<String>, String> {
-    let mut file = load_file(path)?;
-    file.connections = clean_connections(connections);
-    save(path, &file)
-}
-
-#[cfg(test)]
-/// All lists as hosts; each list is its own source (`SourceId::List(name)`).
-pub struct ListsSource {
-    path: Option<PathBuf>,
-}
-
-#[cfg(test)]
-impl ListsSource {
-    pub fn new() -> Self {
-        Self {
-            path: default_path(),
-        }
-    }
-
-    #[cfg(test)]
-    pub fn with_path(path: PathBuf) -> Self {
-        Self { path: Some(path) }
-    }
-}
-
-#[cfg(test)]
-impl HostSource for ListsSource {
-    fn id(&self) -> &str {
-        SOURCE_LISTS
-    }
-
-    fn label(&self) -> String {
-        tr("Host lists").to_owned()
-    }
-
-    fn load(&self) -> Result<Vec<Host>, String> {
-        let Some(path) = &self.path else {
-            return Ok(Vec::new());
-        };
-        let own = super::launch::own_user();
-        let mut hosts = Vec::new();
-        let file = load_file(path)?;
-        let connections = Connections::new(&file.connections);
-        for list in file.lists {
-            // The list's user for hosts without their own; an invalid one counts as none.
-            let list_user = match list.user.resolve(own) {
-                Some(user) if !validate_user(user) => ListUser::Unset,
-                _ => list.user.clone(),
-            };
-            let valid = |entry: &ListHost| {
-                validate_host(&entry.host) && entry.user.as_deref().is_none_or(validate_user)
-            };
-            for entry in list.hosts.into_iter().filter(valid) {
-                let user = entry.login(&list_user, own).map(str::to_owned);
-                let connect = connections.connect(&entry.host);
-                hosts.push(Host {
-                    user,
-                    name: entry.host,
-                    connect,
-                    source: SourceId::List(list.name.clone()),
-                });
-            }
-        }
-        Ok(hosts)
-    }
+        || crate::config::has_own_comments(text, &serialize(&kept), &[HEADER])
 }
 
 // ---------------------------------------------------------------------------
@@ -1111,7 +882,6 @@ impl Parser {
 
 #[cfg(test)]
 mod tests {
-    use super::super::files::test_support::{mode, TempDir};
     use super::*;
 
     fn list(name: &str, user: Option<&str>, hosts: &[&str]) -> HostList {
@@ -1136,119 +906,6 @@ mod tests {
             host: host.to_owned(),
             text: text.to_owned(),
         }
-    }
-
-    #[test]
-    fn connections_are_read_cleaned_written_and_applied() {
-        let text = "\
-[[list]]
-name = \"Lab\"
-hosts = [\"sw01\", \"root@m1\", \"web\", \"usb0\"]
-
-[[connection]]
-host = \"SW01\"
-type = \"telnet\"
-port = 2001
-
-[[connection]]
-host = \"m1\"
-type = \"mosh\"
-
-[[connection]]
-host = \"usb0\"
-type = \"serial\"
-serial = \"cisco-a\"
-
-[[connection]]
-host = \"sw01\"
-type = \"ssh\"
-
-[[connection]]
-host = \"bad\"
-type = \"rsh\"
-
-[[connection]]
-host = \"p\"
-type = \"mosh\"
-port = 22
-
-[[connection]]
-host = \"q\"
-type = \"telnet\"
-port = 70000
-
-[[connection]]
-host = \"r\"
-type = \"ssh\"
-serial = \"x\"
-";
-        let file = parse_file(text).unwrap();
-        assert_eq!(file.connections.len(), 8);
-        let kept = kept(file);
-        let hosts: Vec<&str> = kept.connections.iter().map(|c| c.host.as_str()).collect();
-        // The second entry for sw01 and the invalid ones are dropped.
-        assert_eq!(hosts, ["SW01", "m1", "usb0"]);
-        assert!(loses(text), "a rewrite drops entries: backed up first");
-        let connections = Connections::new(&kept.connections);
-        assert_eq!(connections.connect("sw01"), Connect::Telnet(2001));
-        assert_eq!(connections.connect("M1"), Connect::Mosh);
-        assert_eq!(connections.connect("usb0"), Connect::Serial);
-        assert_eq!(
-            connections.get("usb0").unwrap().serial.as_deref(),
-            Some("cisco-a")
-        );
-        assert_eq!(connections.connect("web"), Connect::Ssh);
-
-        // Round trip, and `new` writes what `connect` reads back.
-        let written = serialize(&kept);
-        assert_eq!(kept, parse_file(&written).unwrap());
-        assert!(!loses(&written));
-        for (connect, serial) in [
-            (Connect::Telnet(23), None),
-            (Connect::Telnet(2323), None),
-            (Connect::Mosh, None),
-            (Connect::Tsh, None),
-            (Connect::Serial, Some("usb0")),
-            (Connect::Serial, None),
-        ] {
-            let entry = HostConnection::new("h", connect, serial);
-            assert_eq!(entry.connect(), Some(connect), "{entry:?}");
-            assert_eq!(entry.serial.as_deref(), serial);
-        }
-        // A serial profile is only kept for a serial console.
-        assert_eq!(
-            HostConnection::new("h", Connect::Mosh, Some("x")).serial,
-            None
-        );
-
-        // The source gives each list host its connection.
-        let temp = TempDir::new();
-        let path = temp.0.join("hosts.toml");
-        std::fs::write(&path, &written).unwrap();
-        let hosts = ListsSource::with_path(path.clone()).load().unwrap();
-        let connect: Vec<(String, Connect)> =
-            hosts.into_iter().map(|h| (h.name, h.connect)).collect();
-        assert_eq!(
-            connect,
-            [
-                ("sw01".to_owned(), Connect::Telnet(2001)),
-                ("m1".to_owned(), Connect::Mosh),
-                ("web".to_owned(), Connect::Ssh),
-                ("usb0".to_owned(), Connect::Serial),
-            ]
-        );
-        // Setting them keeps lists and notes.
-        set_notes(&path, vec![note("web", "front")]).unwrap();
-        set_connections(&path, vec![HostConnection::new("web", Connect::Mosh, None)]).unwrap();
-        let file = load_file(&path).unwrap();
-        assert_eq!(file.lists.len(), 1);
-        assert_eq!(file.notes, [note("web", "front")]);
-        assert_eq!(
-            file.connections,
-            [HostConnection::new("web", Connect::Mosh, None)]
-        );
-        // A wrong value type is a syntax error, as for the other tables.
-        assert!(parse_file("[[connection]]\nport = \"23\"\n").is_err());
     }
 
     #[test]
@@ -1414,117 +1071,6 @@ hosts = [
     }
 
     #[test]
-    fn add_replace_remove() {
-        let temp = TempDir::new();
-        let path = temp.0.join("patina").join("hosts.toml");
-        assert_eq!(load(&path).unwrap(), []);
-        add_list(&path, list("A", Some("root"), &["a1", "a2"])).unwrap();
-        add_list(&path, list("B", None, &["b1"])).unwrap();
-        assert_eq!(mode(&path), 0o600);
-        assert_eq!(mode(path.parent().unwrap()), 0o700);
-        // Same name: replaced in place.
-        add_list(&path, list("A", None, &["a3"])).unwrap();
-        assert_eq!(
-            load(&path).unwrap(),
-            [list("A", None, &["a3"]), list("B", None, &["b1"])]
-        );
-        assert!(add_list(&path, list("C", None, &["bad host"])).is_err());
-        assert_eq!(remove_list(&path, "A"), Ok(None));
-        assert_eq!(remove_list(&path, "A"), Ok(None));
-        assert_eq!(load(&path).unwrap(), [list("B", None, &["b1"])]);
-        // Patina's own file never needs a backup.
-        assert!(!path.with_file_name("hosts.toml.bak").exists());
-    }
-
-    #[test]
-    fn a_file_with_content_a_rewrite_would_drop_is_backed_up_first() {
-        let temp = TempDir::new();
-        let path = temp.0.join("hosts.toml");
-        let backup = temp.0.join("hosts.toml.bak");
-        let twice = "[[list]]\nname = \"web\"\nhosts = [\"w1\", \"w2\"]\n\n[[list]]\nname = \"web\"\nhosts = [\"w3\", \"w4\"]\n";
-        std::fs::write(&path, twice).unwrap();
-        let notice = add_list(&path, list("db", None, &["d1"])).unwrap();
-        assert!(notice.is_some_and(|notice| notice.contains("hosts.toml.bak")));
-        assert_eq!(std::fs::read_to_string(&backup).unwrap(), twice);
-        assert_eq!(mode(&backup), 0o600);
-        assert_eq!(
-            load(&path).unwrap(),
-            [list("web", None, &["w1", "w2"]), list("db", None, &["d1"])]
-        );
-        // The rewritten file is Patina's own: the next save needs no backup.
-        assert_eq!(remove_list(&path, "db"), Ok(None));
-
-        // What else counts: comments, unknown keys and tables, lists without a name.
-        assert!(!loses(&serialize(&only(vec![list(
-            "a #1",
-            Some("u"),
-            &["h"]
-        )]))));
-        assert!(!loses("[[list]]\nname = 'a'\nhosts = [ \"h\" , ]\n"));
-        for text in [
-            "# mine\n[[list]]\nname = \"a\"\nhosts = []\n",
-            "[[list]]\nname = \"a\" # mine\nhosts = []\n",
-            "[[list]]\nname = \"a\"\nhosts = [\n  \"h\", # mine\n]\n",
-            "[[list]]\nname = \"a\"\nhosts = []\ncolor = \"red\"\n",
-            "top = 1\n[[list]]\nname = \"a\"\nhosts = []\n",
-            "[other]\n[[list]]\nname = \"a\"\nhosts = []\n",
-            "[[list]]\nhosts = [\"h\"]\n",
-        ] {
-            assert!(loses(text), "{text:?}");
-        }
-    }
-
-    #[test]
-    fn a_broken_file_is_not_overwritten() {
-        let temp = TempDir::new();
-        let path = temp.0.join("hosts.toml");
-        std::fs::write(&path, "[[list]]\nname = \"broken\n").unwrap();
-        assert!(load(&path).is_err());
-        assert!(add_list(&path, list("A", None, &[])).is_err());
-        assert!(remove_list(&path, "broken").is_err());
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "[[list]]\nname = \"broken\n"
-        );
-    }
-
-    #[test]
-    fn duplicate_and_nameless_lists_are_dropped_on_load() {
-        let temp = TempDir::new();
-        let path = temp.0.join("hosts.toml");
-        std::fs::write(&path, "[[list]]\nhosts=[\"x\"]\n[[list]]\nname=\"a\"\nhosts=[\"1\"]\n[[list]]\nname=\"a\"\nhosts=[\"2\"]\n").unwrap();
-        assert_eq!(load(&path).unwrap(), [list("a", None, &["1"])]);
-    }
-
-    #[test]
-    fn source_has_one_id_per_list_and_skips_invalid_entries() {
-        let temp = TempDir::new();
-        let path = temp.0.join("hosts.toml");
-        std::fs::write(&path, "[[list]]\nname=\"A\"\nuser=\"root\"\nhosts=[\"a1\",\"-bad\"]\n[[list]]\nname=\"B\"\nuser=\"-x\"\nhosts=[\"b1\"]\n").unwrap();
-        let source = ListsSource::with_path(path);
-        assert_eq!(source.id(), "lists");
-        let hosts = source.load().unwrap();
-        assert_eq!(
-            hosts,
-            [
-                Host {
-                    name: "a1".into(),
-                    user: Some("root".into()),
-                    source: SourceId::List("A".into()),
-                    connect: Connect::Ssh
-                },
-                Host {
-                    name: "b1".into(),
-                    user: None,
-                    source: SourceId::List("B".into()),
-                    connect: Connect::Ssh
-                },
-            ]
-        );
-        assert!(ListsSource::new().load().unwrap().is_empty());
-    }
-
-    #[test]
     fn reads_notes_and_lists_kept_on_this_device() {
         let text = "\
 [[list]]
@@ -1625,45 +1171,6 @@ text = 'no host'
         assert_eq!(shown_note("abcd efgh", 6), ("abcd…".to_owned(), true));
         assert_eq!(shown_note("äöüäöü", 6), ("äöüäöü".to_owned(), false));
         assert_eq!(shown_note("äöüäöüx", 6), ("äöüäö…".to_owned(), true));
-    }
-
-    #[test]
-    fn lists_and_notes_keep_each_other() {
-        let temp = TempDir::new();
-        let path = temp.0.join("patina").join("hosts.toml");
-        assert_eq!(load_file(&path).unwrap(), HostsFile::default());
-        add_list(&path, list("A", None, &["a1"])).unwrap();
-        assert_eq!(
-            set_notes(&path, vec![note("a1", "first"), note("b1", " second ")]),
-            Ok(None)
-        );
-        let mut device = list("B", Some("root"), &["b1"]);
-        device.device_only = true;
-        add_list(&path, device.clone()).unwrap();
-        remove_list(&path, "A").unwrap();
-        let file = load_file(&path).unwrap();
-        assert_eq!(file.lists, [device]);
-        assert_eq!(file.notes, [note("a1", "first"), note("b1", "second")]);
-        assert_eq!(mode(&path), 0o600);
-        set_notes(&path, Vec::new()).unwrap();
-        assert!(load_file(&path).unwrap().notes.is_empty());
-        assert_eq!(load(&path).unwrap().len(), 1);
-        // The "Open hosts" dialog saves without the mark: the list keeps it; the settings change it.
-        add_list_keeping_mark(&path, list("B", None, &["b2"])).unwrap();
-        assert!(load(&path).unwrap()[0].device_only);
-        add_list(&path, list("B", None, &["b2"])).unwrap();
-        assert!(!load(&path).unwrap()[0].device_only);
-        add_list_keeping_mark(&path, list("C", None, &["c1"])).unwrap();
-        assert!(!load(&path).unwrap()[1].device_only);
-        // Patina's own file never needs a backup.
-        assert!(!path.with_file_name("hosts.toml.bak").exists());
-        // A file that cannot be read keeps its notes too.
-        std::fs::write(&path, "[[note]]\nhost = \"x\n").unwrap();
-        assert!(set_notes(&path, vec![note("a1", "x")]).is_err());
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "[[note]]\nhost = \"x\n"
-        );
     }
 
     #[test]
@@ -1776,42 +1283,5 @@ hosts = []
         assert_eq!(own.clone().normalized().unwrap().user, ListUser::Own);
         own.user = ListUser::Other(" ".into());
         assert_eq!(own.normalized().unwrap().user, ListUser::Unset);
-    }
-
-    #[test]
-    fn the_source_gives_each_host_its_login() {
-        let temp = TempDir::new();
-        let path = temp.0.join("hosts.toml");
-        std::fs::write(
-            &path,
-            "[[list]]\nname=\"O\"\nuser=\"deploy\"\nhosts=[\"a\",\"root@b\",\"-x@c\",\"@d\"]\n\
-             [[list]]\nname=\"M\"\nown_user=true\nhosts=[\"e\",\"admin@f\"]\n\
-             [[list]]\nname=\"U\"\nhosts=[\"g\",\"ops@h\"]\n",
-        )
-        .unwrap();
-        let logins: Vec<(String, Option<String>)> = ListsSource::with_path(path)
-            .load()
-            .unwrap()
-            .into_iter()
-            .map(|host| (host.name, host.user))
-            .collect();
-        let expect = |name: &str, user: Option<&str>| (name.to_owned(), user.map(str::to_owned));
-        assert_eq!(
-            logins,
-            [
-                expect("a", Some("deploy")),
-                expect("b", Some("root")),
-                expect("e", Some("tester")),
-                expect("f", Some("admin")),
-                expect("g", None),
-                expect("h", Some("ops")),
-            ]
-        );
-        let entry = ListHost::from_entry("web");
-        assert_eq!(entry.login(&ListUser::Own, None), None);
-        assert_eq!(
-            ListHost::from_entry("x@web").login(&ListUser::Own, Some("me")),
-            Some("x")
-        );
     }
 }

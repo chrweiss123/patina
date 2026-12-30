@@ -210,10 +210,6 @@ pub enum Locked {
     /// Plugins: adding repositories of one's own.
     UserRepos,
     /// Plugins: marking repositories and signing keys trusted.
-    #[allow(
-        dead_code,
-        reason = "trusted sources (install without the review) are not wired into the app"
-    )]
     TrustedSources,
     /// Tunnels: the whole settings page (no tunnel may start).
     Tunnels,
@@ -421,10 +417,6 @@ impl Policy {
         }
     }
 
-    #[allow(
-        dead_code,
-        reason = "trusted sources (install without the review) are not wired into the app"
-    )]
     /// Whether a plugin request may go to `host` (lower case) on `port`.
     pub fn network_target_allowed(&self, host: &str, port: u16) -> bool {
         self.allows("net.fetch", Some(&format!("{host}:{port}")))
@@ -477,19 +469,11 @@ impl Policy {
     }
 
     /// Whether the repository at `url` (normalized) may be trusted.
-    #[allow(
-        dead_code,
-        reason = "trusted sources (install without the review) are not wired into the app"
-    )]
     pub fn repo_trust_allowed(&self, url: &str) -> bool {
         self.plugins_allowed() && self.allows("plugin.trust.repo", Some(url))
     }
 
     /// Whether the signing key line `key` may be trusted.
-    #[allow(
-        dead_code,
-        reason = "trusted sources (install without the review) are not wired into the app"
-    )]
     pub fn key_trust_allowed(&self, key: &str) -> bool {
         self.plugins_allowed() && self.allows("plugin.trust.key", Some(key))
     }

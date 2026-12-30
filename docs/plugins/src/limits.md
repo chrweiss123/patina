@@ -14,7 +14,8 @@ Every call (`init`, `view`, `on-ui`, ...) starts in a fresh instance with:
 | Memory | 128 MiB |
 | Table elements | 100,000 |
 | Instances of a component | 16 |
-| Calls waiting for the worker | 64; more are refused as busy |
+| Calls waiting for the worker of one plugin | 64; more are refused as busy (every plugin has its own worker thread, so a slow plugin delays no other) |
+| Plugins running at once | 256 |
 
 ## What a plugin hands to Patina
 
@@ -55,6 +56,6 @@ The limits of each dock point (views, commands, ...) are on the [overview](docks
 
 ## The package
 
-A component is at most 16 MiB and must compile within 30 seconds (it is compiled on a thread of its own, never on the worker that serves the other plugins; the offline check and the install review use the same limit), a Lua file 256 KiB, a translation file 256 KiB, an icon 64 KiB, the
+A component is at most 16 MiB and must compile within 30 seconds (it is compiled on a thread of its own, never on the worker of a plugin; the offline check and the install review use the same limit), a Lua file 256 KiB, a translation file 256 KiB, an icon 64 KiB, the
 whole package 24 MiB, `plugin.toml` 64 KiB. Lua sources: at most 256 files, 4 MiB together.
 See [the package](package.md) and [Lua plugins](lua.md#limits).

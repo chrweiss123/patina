@@ -7,7 +7,7 @@ and what stays stable.
 
 | Folder | Path | Holds |
 |---|---|---|
-| config | `~/.config/patina/` (`$XDG_CONFIG_HOME`) | your settings and lists |
+| config | `~/.config/patina/` (`$XDG_CONFIG_HOME`) | your settings and lists, and `format-3`, the marker that these folders are those of 3.0 |
 | state | `~/.local/state/patina/` (`$XDG_STATE_HOME`) | session, histories, log, crash reports, the caches of relay teams |
 | data | `~/.local/share/patina/` (`$XDG_DATA_HOME`) | installed plugins and their data, plugin keys, repository cache, team libraries, the encrypted secrets vault |
 | cache | `~/.cache/patina/` (`$XDG_CACHE_HOME`) | update downloads (emptied before and after) |
@@ -15,6 +15,9 @@ and what stays stable.
 | recording folder | `~/Documents/patina-protokolle/` or the folder set in the settings | evidence logs, scrollback saves, exports of the log |
 | system | `/etc/patina/policy.toml` | the policy of your administrator (read only) |
 | keyring | the Secret Service of your desktop | plugin tokens and secret plugin settings, API keys and tokens, saved passwords, VPN, relay and device keys (the [secrets vault](#secrets-vault) is a file of its own) |
+
+The folders of an earlier Patina stay beside them as `patina.vor-3.0` (see
+[Upgrading to 3.0](upgrading-to-3.md)); Patina 3.0 reads nothing in them.
 
 Patina's folders get mode 700 and its files mode 600. Patina never follows a link when it
 writes a file, reads every file with a size limit and writes nowhere else unless you choose
@@ -41,7 +44,7 @@ rename or delete one (see [Drag and drop](drag-and-drop.md) and the
 | `relays.toml` | config | registered relays, the relays of each paired device, the direct path; no keys (those are in the keyring) | `version = 1` | yes | no | 2.0.0 |
 | `devices.toml` | config | paired devices of the remote access and this device's public keys (the private keys and pair secrets are in the keyring) | `version = 1` | no | no | 2.0.0 |
 | `broadcast-selections.json` | config | saved broadcast selections | `"version": 1` | yes | yes | 0.9.0 |
-| `plugin-repos.toml` | config | registered plugin repositories (key fingerprints) | `version = 1` | yes | no | 0.12.0 |
+| `plugin-repos.toml` | config | registered plugin repositories (key fingerprints), the newest list accepted from each, the repositories looked at once a day and the trusted sources (repositories and signing keys); every choice is off until you make it | `version = 1` | yes | no | 0.12.0 |
 | `ai.toml` | config | the providers of the [AI assistant](ai-assistant.md), without keys | none | internal | no | 2.0.0 |
 | `wiki.toml` | config | the BookStack wiki [documentation](ai-docs.md) is uploaded to, without the token | none | internal | no | 2.0.0 |
 | `confluence.toml` | config | the Confluence site [documentation](ai-docs.md#confluence) is uploaded to, without the token | none | internal | no | 2.0.0 |
@@ -59,6 +62,8 @@ rename or delete one (see [Drag and drop](drag-and-drop.md) and the
 | `running` | state | the run marker of the Patina that owns the session (removed on a clean exit) | first line `patina-running 1` | internal | no | 1.0.0 |
 | `last-seen-version`, `crash-acknowledged` | state | one value per line | by name | internal | no | 0.6.0 |
 | `plugin-keys.toml` | data | the key fingerprints of plugin authors you trusted | `version = 1` | internal | no | 0.8.0 |
+| `plugin-consent/<plugin>.toml` | data | what you decided about an installed plugin: switched on, the rights and servers you granted, and what it had asked for (a missing or broken file means off, nothing granted) | none | internal | no | 3.0.0 |
+| `plugin-settings/<plugin>.toml` | data | the values of a plugin's settings page; secret values are in the keyring, never here | none | internal | no | 3.0.0 |
 | `plugin-data/<plugin>/store.json` | data | what a plugin stores between runs | `"version": 1` | internal | no | 2.0.0 |
 | `secrets/vault` | data | the [secrets vault](#secrets-vault), encrypted as a whole (names too) | first line `PATINA-SECRETS-VAULT 1` | yes | no | 2.4.0 |
 | `library/<id>/library.json` (+ `repo.git/`) | data | a [team library](team-library.md): name, URL, branch, what was last synced, the bare clone | `"version": 1` | internal | no | 2.0.0 |
@@ -208,11 +213,12 @@ exported.
 | 2.1.0 | `host-info.toml`; new keys in `config.toml` |
 | 2.2.0 | new keys in `config.toml` |
 | 2.3.0 | `team/<relay>.log`, `team/<relay>.objects` and the relay team item in the keyring; in `config.toml` the keys `[notifications] agents` and `agent_quiet_secs`, `[terminal] files_follow` and `link_modifier`; in `session.json` the optional `agent` of a pane (the coding agent to offer to resume) |
-| 3.0.0 | `session.json` and `recovery.json` (`"version": 2`) keep a layout page per tab instead of a tree of splits; `layouts.toml` has a `page` per tab instead of `split` and `[[layout.tab.pane]]`. Files of 2.x are not read; `inventory.json` holds the hosts, tags, groups, notes, connection types and host info, and `hosts.toml`, `host-info.toml` and `host-tags.txt` are not read (a host list is a group) |
+| 3.0.0 | `format-3` (the marker of the first start, in the config folder); `session.json` and `recovery.json` (`"version": 2`) keep a layout page per tab instead of a tree of splits; `layouts.toml` has a `page` per tab instead of `split` and `[[layout.tab.pane]]`. Files of 2.x are not read, their folders are renamed to `<name>.vor-3.0`; `inventory.json` holds the hosts, tags, groups, notes, connection types and host info, and `hosts.toml`, `host-info.toml` and `host-tags.txt` are not read (a host list is a group); plugins of API 7: `plugin-consent/<plugin>.toml` and `plugin-settings/<plugin>.toml` in the data folder (what 2.x kept in `grants.toml` and in the config folder is not read), and `plugin-repos.toml` gets the repositories looked at daily and the trusted sources |
 
-Every change from 0.4.0 to 2.3 added keys or files; nothing was renamed or removed, so every
-older file is read in full. 3.0 breaks that for the panes of sessions and layouts. The test files in `testdata/formats/` hold what each version wrote
-and are read by the tests of every build.
+Every change from 0.4.0 to 2.3 added keys or files. 3.0 has no backward compatibility: it reads no
+file of 2.x or 1.x, and at its first start it renames the old folders (see
+[Upgrading to 3.0](upgrading-to-3.md)). The test files in `testdata/formats/pinned/` hold what this version
+writes; a change of them is made on purpose.
 
 ## Stable from 1.0
 
@@ -222,7 +228,7 @@ version: `config.toml` (with the ids it
 uses: shortcut actions, context menu entries, colour scheme ids, extras, meter items, redaction
 categories), `inventory.json`, `snippets.toml`, `layouts.toml`, `rules.toml`, `tunnels.toml`,
 `workspaces.toml`, `serial.toml`, `vpn.toml`, `relays.toml`, `broadcast-selections.json`,
-`plugin-repos.toml`, `plugin-settings/<plugin>.toml`,
+`plugin-repos.toml`,
 `themes/<name>.toml`, `/etc/patina/policy.toml`, export files (formats 1 to 5), evidence logs
 (format 1 and the older plain logs), the keyring entries (except the relay team item of 2.3,
 which is internal), and the plugin formats of the plugin
@@ -231,7 +237,8 @@ and the others in [Installation](install.md)) are stable too.
 
 Internal files may change in any release: the session, the run marker `running`, the crash
 recovery snapshot `recovery.json`, the histories, `last-seen-version`,
-`crash-acknowledged`, `plugin-keys.toml`, the
+`crash-acknowledged`, `plugin-keys.toml`, `plugin-consent/<plugin>.toml`,
+`plugin-settings/<plugin>.toml`, `plugin-data/<plugin>/store.json`, the
 caches of relay teams and the relay team item, logs, crash reports, shell integration scripts, temporary files and the
 socket protocol. A change that would lose something you see (session, histories,
 trusted plugin keys) still comes with a migration.

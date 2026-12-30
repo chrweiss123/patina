@@ -117,6 +117,16 @@ pub fn run() -> i32 {
         );
         return 2;
     };
+    // Before the first start of 3.0 the folder holds the files of an earlier version: 3.0 reads none.
+    if crate::first_start::Bases::from_env()
+        .is_some_and(|bases| crate::first_start::pending(&bases))
+    {
+        println!(
+            "{}",
+            tr("Patina 3.0 has not renamed the folders of your earlier version yet: start Patina or run patina --first-start")
+        );
+        return 1;
+    }
     // In the language of the settings, as a start would show them.
     crate::apply_language(crate::config::load_from(&config).settings.general.language);
     let notices = notices(&config, crate::plugin::data_dir().as_deref());

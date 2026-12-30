@@ -73,6 +73,9 @@ impl App {
                     }
                 }
                 self.modules_changed();
+                for module in &switched.switched {
+                    self.plugin_module_toggled(module, on);
+                }
                 if let Some(first) = switched.switched.last() {
                     let (head, rest) = (
                         name(self, first.as_str()),

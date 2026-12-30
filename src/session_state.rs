@@ -261,6 +261,9 @@ pub struct ViewSnap {
     /// `panel` is a sidebar view shown as a pane (customise mode), not a pane type.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub view: bool,
+    /// The pane type has a terminal of its own (it comes back as a shell under the view).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub terminal: bool,
 }
 
 impl ViewSnap {
@@ -1360,6 +1363,7 @@ mod tests {
             plugin: "alarms".into(),
             panel: "board".into(),
             view: false,
+            terminal: false,
         };
         let view = ViewSnap {
             view: true,
