@@ -297,7 +297,7 @@ fn fetch_error(e: FetchError) -> Error {
     error(code, format!("the request failed: {}", e.id()))
 }
 
-fn value_in(v: SettingValue) -> Value {
+pub(super) fn value_in(v: SettingValue) -> Value {
     match v {
         SettingValue::Flag(b) => Value::Flag(b),
         SettingValue::Integer(n) => Value::Integer(n),

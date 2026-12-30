@@ -97,6 +97,7 @@ impl App {
     pub(crate) fn plugin_message(&mut self, message: Msg) -> Task<Message> {
         let task = self.plugin_message_inner(message);
         self.plugin_sync_bars();
+        self.plugin_page_refresh();
         task
     }
 

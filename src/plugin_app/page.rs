@@ -233,6 +233,154 @@ impl App {
         }
     }
 
+    /// The texts of the settings pages of the running plugins, by the ids the schema uses.
+    pub(crate) fn plugin_settings_texts(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for section in &self.plugins.active.settings {
+            let Some(plugin) = section.owner.as_str().strip_prefix("plugin.") else {
+                continue;
+            };
+            let mut ids = vec![section.value.title.as_str().to_owned()];
+            for item in &section.value.items {
+                ids.push(item.title.as_str().to_owned());
+                if let Some(help) = &item.help {
+                    ids.push(help.as_str().to_owned());
+                }
+                if let patina_settings::Kind::Choice(choices) = &item.kind {
+                    ids.extend(choices.iter().map(|c| c.title.as_str().to_owned()));
+                }
+            }
+            for id in ids {
+                let local = id.strip_prefix(&format!("{plugin}.")).unwrap_or(&id);
+                out.push((id.clone(), self.plugins.text(plugin, local)));
+            }
+        }
+        out
+    }
+
+    /// The saved values of the settings of the running plugins, by the keys of the schema.
+    /// (A secret is never shown again.)
+    fn plugin_settings_values(&self) -> Vec<(String, patina_settings::Value)> {
+        let mut out = Vec::new();
+        for plugin in self.plugins.list.iter().filter(|p| p.running()) {
+            let Some(api) = &plugin.api else { continue };
+            let m = &plugin.installed.package.manifest;
+            for item in m.settings.iter().flat_map(|s| &s.items) {
+                if crate::plugin::values::is_secret(item) {
+                    continue;
+                }
+                let Some(value) = api.setting(&item.key) else {
+                    continue;
+                };
+                out.push((
+                    super::global(&patina_ids::PluginId(m.id.clone()), &item.key),
+                    match value {
+                        crate::plugin::manifest::SettingValue::Flag(b) => {
+                            patina_settings::Value::Bool(b)
+                        }
+                        crate::plugin::manifest::SettingValue::Integer(n) => {
+                            patina_settings::Value::Int(n)
+                        }
+                        crate::plugin::manifest::SettingValue::Number(n) => {
+                            patina_settings::Value::Float(n)
+                        }
+                        crate::plugin::manifest::SettingValue::Text(t) => {
+                            patina_settings::Value::Text(t)
+                        }
+                    },
+                ));
+            }
+        }
+        out
+    }
+
+    /// The user changed settings of plugins on the settings page: each goes to the plugin it
+    /// belongs to, is saved (a secret goes to the keyring), and the plugin is told.
+    pub(crate) fn plugin_setting_changes(
+        &mut self,
+        changes: Vec<(String, patina_settings::Value)>,
+    ) -> Task<Message> {
+        use crate::plugin::manifest::SettingValue;
+        let mut calls = Vec::new();
+        let mut tasks = Vec::new();
+        for (key, value) in changes {
+            let Some((plugin, local)) = key
+                .strip_prefix("plugin.")
+                .and_then(|rest| rest.split_once('.'))
+            else {
+                continue;
+            };
+            let Some(p) = self.plugins.find(plugin).filter(|p| p.running()) else {
+                continue;
+            };
+            let Some(api) = p.api.clone() else { continue };
+            let item = p
+                .installed
+                .package
+                .manifest
+                .settings
+                .iter()
+                .flat_map(|s| &s.items)
+                .find(|i| i.key == local)
+                .cloned();
+            let Some(item) = item else { continue };
+            if crate::plugin::values::is_secret(&item) {
+                // Typed once, kept in the keyring, forgotten here at once.
+                if let Some(dialog) = &mut self.settings_dialog {
+                    dialog.extra_values.remove(&key);
+                }
+                let patina_settings::Value::Text(text) = value else {
+                    continue;
+                };
+                let Some(token) = crate::plugin::secret::Token::new(&text) else {
+                    self.show_toast(tr("This is not a valid token.").to_owned());
+                    continue;
+                };
+                let secrets = self.plugins.secrets();
+                let slot = crate::plugin::secret::slot(plugin, Some(local));
+                let attr = crate::plugin::secret::key_attr(p.installed.package.signer.as_deref());
+                let label = format!("Patina plugin {plugin}");
+                tasks.push(Task::perform(
+                    crate::updater::blocking(move || {
+                        secrets.set(&slot, &attr, &label, &token).is_ok()
+                    }),
+                    |stored| {
+                        Message::Plugin(PluginMsg::Page(Msg::Changed(match stored {
+                            Ok(true) => Ok(tr("The token was saved in the keyring.").to_owned()),
+                            _ => Err(tr("The token could not be saved in the keyring.").to_owned()),
+                        })))
+                    },
+                ));
+                continue;
+            }
+            let new = match value {
+                patina_settings::Value::Bool(b) => SettingValue::Flag(b),
+                patina_settings::Value::Int(n) => SettingValue::Integer(n),
+                patina_settings::Value::Float(n) => SettingValue::Number(n),
+                patina_settings::Value::Text(t) => SettingValue::Text(t),
+                _ => continue,
+            };
+            match api.set_setting(local, new) {
+                Ok(true) => {
+                    if let Some(saved) = api.setting(local) {
+                        calls.push((
+                            patina_ids::PluginId(plugin.to_owned()),
+                            patina_plugin_host::Call::SettingsChanged {
+                                key: local.to_owned(),
+                                value: super::api::value_in(saved),
+                            },
+                            super::Why::Event,
+                        ));
+                    }
+                }
+                Ok(false) => {}
+                Err(why) => self.show_toast(why),
+            }
+        }
+        tasks.push(self.plugin_calls(calls));
+        Task::batch(tasks)
+    }
+
     /// Whether the settings dialog is open on the Plugins page.
     fn plugin_page_shown(&self) -> bool {
         self.settings_dialog
@@ -247,9 +395,24 @@ impl App {
         }
         let rows = self.plugin_rows();
         let problems = self.plugins.problems.clone();
+        let rebuild = self.plugins.page_seen != self.plugins.generation;
+        let (texts, values) = if rebuild {
+            (self.plugin_settings_texts(), self.plugin_settings_values())
+        } else {
+            (Vec::new(), Vec::new())
+        };
         if let Some(dialog) = &mut self.settings_dialog {
             dialog.plugins.rows = rows;
             dialog.plugins.problems = problems;
+            if rebuild {
+                for error in dialog.set_active(&self.plugins.active, &texts, &self.settings) {
+                    log::warn!("plugin settings: {error:?}");
+                }
+                for (key, value) in values {
+                    dialog.extra_values.insert(key, value);
+                }
+                self.plugins.page_seen = self.plugins.generation;
+            }
         }
     }
 

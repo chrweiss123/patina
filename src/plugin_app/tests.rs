@@ -422,3 +422,71 @@ fn a_plugin_that_is_switched_off_or_removed_leaves_nothing_behind() {
     app.plugins.set_listed(list, problems);
     assert!(app.plugins.find("demo").is_none());
 }
+
+#[test]
+fn the_settings_page_of_a_plugin_has_its_texts_and_saves_what_the_user_changes() {
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let manifest = manifest("pref", &["dock.settings"], "")
+        + r#"
+[[settings]]
+id = "general"
+title = "t"
+
+[[settings.items]]
+key = "lang"
+title = "t"
+kind = "choice"
+choices = [{ value = "en", label = "t" }, { value = "de", label = "t" }]
+default = "en"
+"#;
+    let script = r#"function init()
+  patina.docks.register{settings = {{ id = "general", title = "t", settings = {
+    { key = "lang", title = "t",
+      kind = { choice = { { value = "en", label = "t" }, { value = "de", label = "t" } } },
+      default = "en" } } }}}
+end"#;
+    install(
+        &mut app,
+        &data,
+        &package(&manifest, script),
+        &["dock.settings"],
+    )
+    .expect("installed");
+    start(&mut app, "pref").expect("runs");
+    assert_eq!(app.plugins.active.settings.len(), 1);
+    // The ids of the schema are the plugin's own, so two plugins never share a text.
+    let section = &app.plugins.active.settings[0].value;
+    assert_eq!(section.id.as_str(), "plugin.pref.general");
+    assert_eq!(section.title.as_str(), "pref.t");
+    let texts = app.plugin_settings_texts();
+    assert!(
+        texts.contains(&("pref.t".to_owned(), "Title".to_owned())),
+        "{texts:?}"
+    );
+    // The saved value is the default until the user changes it.
+    let api = app.plugins.find("pref").unwrap().api.clone().unwrap();
+    assert_eq!(
+        api.setting("lang"),
+        Some(crate::plugin::manifest::SettingValue::Text("en".into()))
+    );
+    let _ = app.plugin_setting_changes(vec![(
+        "plugin.pref.lang".to_owned(),
+        patina_settings::Value::Text("de".into()),
+    )]);
+    assert_eq!(
+        api.setting("lang"),
+        Some(crate::plugin::manifest::SettingValue::Text("de".into()))
+    );
+    let file = std::fs::read_to_string(crate::plugin::values::path(data.path(), "pref")).unwrap();
+    assert!(file.contains("lang") && file.contains("de"), "{file}");
+    // A value the page does not offer is refused and nothing is saved.
+    let _ = app.plugin_setting_changes(vec![(
+        "plugin.pref.lang".to_owned(),
+        patina_settings::Value::Text("xx".into()),
+    )]);
+    assert_eq!(
+        api.setting("lang"),
+        Some(crate::plugin::manifest::SettingValue::Text("de".into()))
+    );
+}

@@ -96,7 +96,7 @@ fn setting_value(v: &wit::Value) -> Value {
     }
 }
 
-fn setting_kind(k: &wit::SettingKind) -> Kind {
+fn setting_kind(plugin: &str, k: &wit::SettingKind) -> Kind {
     match k {
         wit::SettingKind::Flag => Kind::Bool,
         wit::SettingKind::Integer((min, max, step)) => Kind::Int {
@@ -115,7 +115,7 @@ fn setting_kind(k: &wit::SettingKind) -> Kind {
         },
         wit::SettingKind::Choice(list) => Kind::Choice(
             list.iter()
-                .map(|c| Choice::new(&c.value, &c.label))
+                .map(|c| Choice::new(&c.value, &format!("{plugin}.{}", c.label)))
                 .collect(),
         ),
         wit::SettingKind::Color => Kind::Color,
@@ -269,21 +269,23 @@ pub fn contributions(id: &PluginId, c: &wit::Contributions) -> Result<Contributi
         );
     }
     for (order, s) in c.settings.iter().enumerate() {
+        // The texts of the settings page of all plugins live in one catalogue: their ids are
+        // qualified with the plugin so that two plugins never share one.
         let mut section = Section::new(
             &global(id, &s.id),
             owner.as_str(),
-            &s.title,
+            &format!("{}.{}", id.0, s.title),
             u32::try_from(order).unwrap_or(u32::MAX),
         );
         for i in &s.settings {
             let mut item = Item::new(
                 &global(id, &i.key),
-                &i.title,
-                setting_kind(&i.kind),
+                &format!("{}.{}", id.0, i.title),
+                setting_kind(&id.0, &i.kind),
                 setting_value(&i.default),
             );
             if let Some(h) = &i.help {
-                item = item.help(h);
+                item = item.help(&format!("{}.{h}", id.0));
             }
             item.when = when(&i.applies)?;
             item.restart = i.restart;

@@ -419,3 +419,77 @@ impl App {
         }
     }
 }
+
+impl App {
+    /// A row of the plugins' items for `bar`, `None` without items.
+    fn plugin_bar_row<'a>(&self, bar: Bar) -> Option<Element<'a, Message>> {
+        if self.plugins.active.bar_items(bar).is_empty() {
+            return None;
+        }
+        let items = self.plugin_bar_items(bar);
+        if items.is_empty() {
+            return None;
+        }
+        let row = iced::widget::row(items.iter().map(|item| {
+            pill(
+                item,
+                Some(Message::Title(crate::titlebar::Event::PluginItem {
+                    plugin: item.plugin.clone(),
+                    command: item.command.clone(),
+                })),
+            )
+        }))
+        .spacing(dim::bar_gap())
+        .align_y(iced::Alignment::Center);
+        Some(row.into())
+    }
+
+    /// The items of the plugins in the head and foot of a terminal pane.
+    pub(crate) fn with_plugin_pane_bars<'a>(
+        &self,
+        canvas: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        let head = self.plugin_bar_row(Bar::PaneHeader);
+        let foot = self.plugin_bar_row(Bar::PaneFooter);
+        if head.is_none() && foot.is_none() {
+            return canvas;
+        }
+        let mut col = iced::widget::column![].spacing(dim::space_s());
+        if let Some(head) = head {
+            col = col.push(head);
+        }
+        col = col.push(canvas);
+        if let Some(foot) = foot {
+            col = col.push(foot);
+        }
+        col.into()
+    }
+
+    /// The status bar at the bottom of the window: the plugins' items, `None` without any.
+    pub(crate) fn plugin_status_bar<'a>(&self) -> Option<Element<'a, Message>> {
+        let row = self.plugin_bar_row(Bar::StatusBar)?;
+        Some(
+            container(row)
+                .padding([dim::space_xs(), dim::space_m()])
+                .width(Length::Fill)
+                .into(),
+        )
+    }
+
+    /// Whether the sidebar of plugins stands at the left of the window: the view asked for the
+    /// left dock.
+    pub(crate) fn plugin_side_left(&self, win: &Win) -> bool {
+        let Some((plugin, view)) = &win.plugin_side.open else {
+            return false;
+        };
+        if win.sidebar.open != Some(sidebar::Panel::Plugin) {
+            return false;
+        }
+        let global = super::global(&PluginId(plugin.clone()), view);
+        self.plugins.active.views.iter().any(|v| {
+            v.owner.as_str() == format!("plugin.{plugin}")
+                && v.value.id.as_str() == global
+                && v.value.default_dock == patina_ids::DockId::LEFT
+        })
+    }
+}

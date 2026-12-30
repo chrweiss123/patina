@@ -4894,12 +4894,13 @@ impl App {
         if self.settings_dialog.is_none() {
             focus::clear(focus::Scope::Settings);
             let mut dialog = settings_ui::State::new();
-            // No module host is wired in yet: nothing beyond the core settings.
+            // The pages of the running plugins come in `plugin_page_refresh`.
             dialog.set_active(
                 &patina_docks::ActiveContributions::default(),
                 &[],
                 &self.settings,
             );
+            self.plugins.page_seen = u64::MAX;
             dialog.settings_reloaded(&self.settings);
             dialog.selections.open(&self.selections.list);
             dialog.editor.file_left = self.editor_history.file_left();
@@ -5037,8 +5038,8 @@ impl App {
                 self.rules_page_refresh();
                 task
             }
-            // Settings of modules and plugins: nothing in the application reads them yet.
-            settings_ui::Outcome::Extra(_) => Task::none(),
+            // Settings of plugins (the pages they added).
+            settings_ui::Outcome::Extra(changes) => self.plugin_setting_changes(changes),
             settings_ui::Outcome::Rules(request) => self.rules_request(request),
             settings_ui::Outcome::Plugins(request) => self.plugin_request(request),
             settings_ui::Outcome::Ai(request) => self.ai_settings_request(request),
@@ -6398,6 +6399,7 @@ impl App {
             None => grid,
         };
         let grid: Element<'_, Message> = match self.sidebar_view(win) {
+            Some(sidebar) if self.plugin_side_left(win) => iced::widget::row![sidebar, grid].into(),
             Some(sidebar) => iced::widget::row![grid, sidebar].into(),
             None => grid,
         };
@@ -6414,6 +6416,11 @@ impl App {
                 )
             },
         );
+        // The status bar of the plugins, at the bottom of the window.
+        let grid: Element<'_, Message> = match self.plugin_status_bar() {
+            Some(status) => column![grid, on_window(status)].into(),
+            None => grid,
+        };
         let body: Element<'_, Message> = match update {
             Some(banner) => column![on_window(banner), grid].into(),
             None => grid,
@@ -6706,6 +6713,8 @@ impl App {
         let canvas = self.with_password_bar(canvas, id, bar_width, focused);
         // After a restart: the offer to resume the coding agent that ran here.
         let canvas = self.with_agent_bar(canvas, pane, bar_width);
+        // The items plugins put in the head and the foot of a pane.
+        let canvas = self.with_plugin_pane_bars(canvas);
         // The rounded pane: its padding keeps text away from the corners and the
         // canvas out of the dividers' grab zones (see divider.rs). The border
         // and glow show the state: focused (verdigris), broadcasting (copper),

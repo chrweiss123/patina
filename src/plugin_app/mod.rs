@@ -256,6 +256,11 @@ pub struct Plugins {
     pub input_seq: u64,
     /// What the panes looked like at the last look (see `App::plugin_poll_events`).
     pub seen: Option<Seen>,
+    /// Counts the changes of the contributions: the settings page builds its schema again when
+    /// it differs from what the page saw.
+    pub generation: u64,
+    /// The generation the settings page was built for (`u64::MAX`: none yet).
+    pub page_seen: u64,
     /// Events for one plugin only (the user's rules hand them over), delivered on the next tick.
     direct: Vec<(PluginId, wit::Event)>,
     /// How much a plugin may type into panes, by plugin.
@@ -300,6 +305,8 @@ impl Plugins {
             pending_input: BTreeMap::new(),
             input_seq: 0,
             seen: None,
+            generation: 0,
+            page_seen: u64::MAX,
             direct: Vec::new(),
             sends: BTreeMap::new(),
         }
@@ -577,6 +584,7 @@ impl Plugins {
     pub fn rebuild(&mut self) {
         self.active = self.registry.active();
         let _ = self.registry.refresh();
+        self.generation += 1;
     }
 
     /// Takes the requests of plugins waiting for the UI thread.
