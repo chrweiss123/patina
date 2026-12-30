@@ -1439,7 +1439,8 @@ fn an_error_value_cannot_run_code_or_loop_when_the_host_reads_it() {
                 Err(CallError::Trap(_)
                     | CallError::Timeout
                     | CallError::OutOfMemory
-                    | CallError::OutOfFuel)
+                    | CallError::OutOfFuel
+                    | CallError::TimeLimit)
             ),
             "{src}: {r:?}"
         );
@@ -1465,6 +1466,7 @@ fn a_value_with_metamethods_cannot_run_code_inside_the_host_functions() {
                         | CallError::Timeout
                         | CallError::OutOfMemory
                         | CallError::OutOfFuel
+                        | CallError::TimeLimit
                 )
             ) || r.is_ok(),
             "{src}: {r:?}"
