@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "patina-plugin-host"
+version = "2.4.0"
+edition = "2021"
+rust-version = "1.90"
+description = "Plugin API 6: the WIT interface, the WebAssembly host, the rights gate and the tree validator"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/chrweiss123/patina"
+publish = false
+
+[dependencies]
+patina-ids = { path = "../patina-ids" }
+# The same Wasmtime as the 2.x sandbox (src/plugin_rt.rs), now with the component model for the
+# WIT interface (wit/patina-plugin.wit). Still no WASI, no async, no cache, no threads.
+wasmtime = { version = "36.0.25", default-features = false, features = ["cranelift", "runtime", "std", "component-model"] }
+
+[dev-dependencies]
+# Test guests are written as WAT; the component is built with wit-component.
+wat = "1"
+wit-component = "0.236"
+wit-parser = "0.236"
+
+[lints]
+workspace = true

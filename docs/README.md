@@ -97,6 +97,7 @@ for writing plugins.
 ## Plugins
 
 - [Plugins](plugins.md): rights, network, tokens, channels, settings, installing, plugin repositories
+- [Plugin API 6: the WIT interface](plugins-6-wit.md): the world, rights and limits of WebAssembly component plugins
 - [Plugin sidebars](plugin-sidebars.md): lists, tables and editors of plugins in the sidebar (plugin API 3)
 
 ## For administrators
@@ -119,6 +120,8 @@ for writing plugins.
 - [Protocol of remote access](protocol.md): the end-to-end protocol of remote access and live sharing, for review
 - [Building](building.md): from source, tests
 - [Architecture of 3.0](architecture-3.md): crates, interfaces and dock points of the rebuild
+- [Modules and dock points](modules.md): switch a feature off, what a module may add, the bars
+- [Rights of 3.0](rights.md): the one rights engine: levels, grants, policy
 
 ## Help
 

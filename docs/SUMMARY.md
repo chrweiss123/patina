@@ -88,6 +88,7 @@
 # Plugins
 
 - [Plugins](plugins.md)
+- [Plugin API 6: the WIT interface](plugins-6-wit.md)
 - [Plugin sidebars](plugin-sidebars.md)
 
 # For administrators
@@ -110,6 +111,8 @@
 - [Protocol of remote access](protocol.md)
 - [Building from source](building.md)
 - [Architecture of 3.0](architecture-3.md)
+- [Modules and dock points](modules.md)
+- [Rights of 3.0](rights.md)
 - [The shell widgets](shell-widgets.md)
 
 # Help
