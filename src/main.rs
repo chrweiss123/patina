@@ -14695,7 +14695,7 @@ mod tests {
     #[test]
     fn a_config_reload_keeps_the_notices_of_other_sources() {
         let dir = temp_dir("reload-notices");
-        let path = dir.join("patina").join("config.toml");
+        let path = dir.join("patina").join("settings.toml");
         let mut app = app_with_config(&dir);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         app.add_notice("Color scheme file x.toml: broken.".to_owned());

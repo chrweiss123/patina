@@ -4,6 +4,7 @@
 //! and `config::Settings`.
 
 mod bridge;
+pub mod file;
 mod rights;
 mod schema;
 mod table;

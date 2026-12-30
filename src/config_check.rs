@@ -151,7 +151,12 @@ mod tests {
             notices(&config, Some(&temp.0.join("data"))),
             Vec::<String>::new()
         );
-        fs::write(&config, "version = 1\n[general]\nlanguage = \"xx\"\n").unwrap();
+        fs::write(&config, "version = 1\n").unwrap();
+        fs::write(
+            config.with_file_name("settings.toml"),
+            "[general]\nlanguage = \"xx\"\n",
+        )
+        .unwrap();
         fs::write(
             config.with_file_name("snippets.toml"),
             "version = 1\n[[snippet]]\nname = \"a\"\ntext = \"x\"\ncolour = 1\n",
@@ -165,7 +170,7 @@ mod tests {
             .unwrap()
             .map(|entry| entry.unwrap().file_name())
             .collect();
-        assert_eq!(names.len(), 2, "{names:?}");
+        assert_eq!(names.len(), 3, "{names:?}");
     }
 
     #[test]
@@ -173,13 +178,15 @@ mod tests {
         let temp = TempDir::new();
         let config = temp.0.join("patina/config.toml");
         fs::create_dir_all(config.parent().unwrap()).unwrap();
-        let good = "version = 1\n[terminal]\nlink_modifier = \"off\"\nfiles_follow = true\n\
+        let own = config.with_file_name("settings.toml");
+        let good = "[terminal]\nlink_modifier = \"off\"\nfiles_follow = true\n\
                     [notifications]\nagents = true\nagent_quiet_secs = 0\n";
-        fs::write(&config, good).unwrap();
+        fs::write(&config, "version = 1\n").unwrap();
+        fs::write(&own, good).unwrap();
         assert_eq!(notices(&config, None), Vec::<String>::new());
-        let bad = "version = 1\n[terminal]\nlink_modifier = \"shift\"\n\
+        let bad = "[terminal]\nlink_modifier = \"shift\"\n\
                    [notifications]\nagent_quiet_secs = \"soon\"\n";
-        fs::write(&config, bad).unwrap();
+        fs::write(&own, bad).unwrap();
         let found = notices(&config, None);
         assert_eq!(found.len(), 2, "{found:?}");
         assert!(found[0].contains("terminal.link_modifier"), "{found:?}");
@@ -188,6 +195,6 @@ mod tests {
             "{found:?}"
         );
         // Still read only.
-        assert_eq!(fs::read_to_string(&config).unwrap(), bad);
+        assert_eq!(fs::read_to_string(&own).unwrap(), bad);
     }
 }

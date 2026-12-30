@@ -154,4 +154,9 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("KeePass files", "KeePass-Dateien"),
     ("Lock the vault after", "Tresor sperren nach"),
     ("SOC tools", "SOC-Werkzeuge"),
+    ("The settings file is too large and was ignored.", "Die Einstellungsdatei ist zu groß und wurde ignoriert."),
+    ("The settings file is not valid UTF-8 text and was ignored.", "Die Einstellungsdatei ist kein gültiger UTF-8-Text und wurde ignoriert."),
+    ("The settings file could not be read: {error}", "Die Einstellungsdatei konnte nicht gelesen werden: {error}"),
+    ("The settings file: {problem}", "Die Einstellungsdatei: {problem}"),
+    ("The settings file: {count} more problems.", "Die Einstellungsdatei: {count} weitere Probleme."),
 ];

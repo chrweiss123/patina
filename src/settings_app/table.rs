@@ -207,15 +207,6 @@ const CATEGORIES: &[(&str, &str)] = &[
     ("email", "E-mail addresses"),
     ("custom", "Own patterns"),
 ];
-const METER_ITEMS: &[(&str, &str)] = &[
-    ("cpu", "CPU"),
-    ("load1", "Load"),
-    ("ram", "RAM"),
-    ("net", "Network"),
-    ("vpn", "VPN"),
-    ("clock", "Clock"),
-    ("clock_other", "Second clock"),
-];
 
 use Category as C;
 
@@ -399,7 +390,7 @@ pub(super) const ROWS: &[Row] = &[
         .kind(K::Int(500, 60_000, 500))
         .adv()
         .help("How often the values are read (0.5 to 60 s)."),
-    row("meter.items", "meter", C::Meter, "Shown values").kind(K::Set(METER_ITEMS)),
+    row("meter.items", "meter", C::Meter, "Shown values").kind(K::Texts),
     row("meter.thresholds", "meter", C::Meter, "Thresholds").kind(K::Texts),
     row("meter.vpn_interfaces", "meter", C::Meter, "VPN interfaces")
         .kind(K::Texts)

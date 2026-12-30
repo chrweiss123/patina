@@ -62,7 +62,8 @@ fn the_settings_of_2_3_load_cleanly_and_keep_every_value() {
     let (config_dir, _, _) = copied(&temp);
     let path = config_dir.join("config.toml");
     let old = fs::read_to_string(&path).unwrap();
-    let report = config::load_from(&path);
+    // 3.0 reads no plain values of a 2.x config file (see upgrade_fixtures.rs).
+    let report = config::parse(&old);
     assert!(report.notices.is_empty(), "{:?}", report.notices);
     assert_eq!(needs_migration(Kind::Config, &old), None);
     // Every setting of the old file is written again with the same value.
@@ -92,7 +93,10 @@ fn the_settings_of_2_3_load_cleanly_and_keep_every_value() {
     let again = config::load_from(&path);
     assert!(again.notices.is_empty(), "{:?}", again.notices);
     assert_eq!(&again.settings, settings);
-    assert_eq!(fs::read_to_string(&path).unwrap(), written);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        crate::settings_app::file::without_plain(&written)
+    );
 }
 
 /// alarm-list of 2.3.0 (API 4, installed from a file): grants, origin, settings values and
