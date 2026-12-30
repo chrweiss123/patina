@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Patina - a lean terminal with split panes.
 
-mod agents;
-mod agents_app;
 mod ai;
 mod allsearch;
 mod anim;
@@ -789,8 +787,8 @@ struct Pane {
     /// Its connection checks: badge, card, the run under way (see `checks_app.rs`).
     checks: checks_app::PaneChecks,
     /// The coding agent in its foreground, and after a restart the offer to resume one (see
-    /// `agents_app.rs`).
-    agent: agents::PaneAgent,
+    /// `modules/agents/app.rs`).
+    agent: modules::agents::detect::PaneAgent,
     /// The plugin view it shows instead of a terminal (see `plugin_view_app.rs`): its session
     /// is idle and never runs.
     plugin_view: Option<Box<plugin_panel_app::Open>>,
@@ -1541,8 +1539,8 @@ enum Message {
     AllSearch(allsearch::Msg),
     /// Message from the job overview (and its timer).
     Jobs(jobs::Msg),
-    /// Coding agents in panes: their timer and the resume bar (see `agents_app.rs`).
-    Agents(agents_app::Msg),
+    /// Coding agents in panes: their timer and the resume bar (see `modules/agents/app.rs`).
+    Agents(modules::agents::app::Msg),
     Vpn(vpn_app::Msg),
     /// Live sharing and remote access (see `remote/share/app.rs`).
     Share(remote::share::app::Msg),
@@ -2379,13 +2377,13 @@ impl App {
             None => {
                 let cwd = session_state::resolve_cwd(leaf.cwd.as_deref(), home);
                 // The coding agent that ran here: offered to resume, only in its folder.
-                let resume = agents::resume_offer(
+                let resume = modules::agents::detect::resume_offer(
                     leaf.agent.as_deref(),
                     false,
                     leaf.cwd.as_deref(),
                     cwd.as_deref(),
                 )
-                .filter(|_| self.settings.notifications.agents);
+                .filter(|_| self.agents_on());
                 // A profile that still exists starts as before; a missing one (or a
                 // file without profiles) gives the default profile. Quietly: a hint
                 // for every pane would be noise.
@@ -3710,6 +3708,7 @@ impl App {
         let show_user_host = self.settings.terminal.highlight_user_host;
         let tab_progress = self.settings.extras.tab_progress;
         let metrics = self.metrics;
+        let agents_on = self.agents_on();
         let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
             return Task::none();
         };
@@ -3731,8 +3730,8 @@ impl App {
             pane.prompt.forget_remote_label(&pane.session.term.lock());
             pane.cache.clear();
         }
-        // A coding agent in the foreground (see `agents_app.rs`).
-        pane.agent_output(self.settings.notifications.agents, Instant::now());
+        // A coding agent in the foreground (see `modules/agents/app.rs`).
+        pane.agent_output(agents_on, Instant::now());
         // A pane of a host shows images only with the setting for ssh panes
         // (ssh or tsh in the foreground is also checked when an image starts).
         pane.session
@@ -11308,7 +11307,7 @@ impl Pane {
             vpn: None,
             git: git_app::PaneGit::default(),
             checks: checks_app::PaneChecks::default(),
-            agent: agents::PaneAgent::default(),
+            agent: modules::agents::detect::PaneAgent::default(),
             plugin_view: None,
             foreign: None,
         }

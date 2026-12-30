@@ -35,7 +35,6 @@ mod patina {
         pub mod provider;
         pub mod rights;
     }
-    pub mod agents;
     pub mod anim;
     pub mod blocks;
     pub mod bookmarks;
@@ -134,6 +133,10 @@ mod patina {
     pub mod present_settings;
     pub mod present_view;
     pub mod modules {
+        pub mod agents {
+            #[path = "detect.rs"]
+            pub mod detect;
+        }
         pub mod clipboard {
             #[path = "history.rs"]
             pub mod history;

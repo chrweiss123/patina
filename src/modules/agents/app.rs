@@ -27,7 +27,7 @@ use crate::present_view::text;
 use iced::widget::container;
 use iced::{Element, Length, Subscription, Task};
 
-use crate::agents::{self, AgentInfo, State, Tracker};
+use super::detect::{self as agents, AgentInfo, State, Tracker};
 use crate::broadcast::Origin;
 use crate::i18n::{fill, tr};
 use crate::notify::{self, TabMark};
@@ -130,9 +130,23 @@ impl Pane {
 }
 
 impl App {
+    /// Whether coding agents are looked for: the module is on and `[notifications] agents` too.
+    pub(crate) fn agents_on(&self) -> bool {
+        self.settings.notifications.agents && self.modules.is_enabled(super::ID)
+    }
+
     /// The timer runs while the feature is on and an agent works.
     pub(crate) fn agents_subscription(&self) -> Subscription<Message> {
-        let working = self.settings.notifications.agents
+        if self.agents_timer_wanted() {
+            Subscription::run(ticks)
+        } else {
+            Subscription::none()
+        }
+    }
+
+    /// Whether the timer runs: the feature is on and an agent works.
+    pub(crate) fn agents_timer_wanted(&self) -> bool {
+        self.agents_on()
             && self.windows().any(|win| {
                 win.tabs.iter().any(|tab| {
                     tab.panes.iter().any(|(_, pane)| {
@@ -141,12 +155,7 @@ impl App {
                             .is_some_and(|tracker| tracker.state() == State::Working)
                     })
                 })
-            });
-        if working {
-            Subscription::run(ticks)
-        } else {
-            Subscription::none()
-        }
+            })
     }
 
     pub(crate) fn agents_message(&mut self, message: Msg) -> Task<Message> {
@@ -167,7 +176,7 @@ impl App {
 
     /// Looks whether working agents went quiet (or show a question) at `now`.
     pub(crate) fn agents_tick(&mut self, now: Instant) {
-        if !self.settings.notifications.agents {
+        if !self.agents_on() {
             return;
         }
         let quiet = agents::quiet_delay(self.settings.notifications.agent_quiet_secs);
@@ -263,7 +272,7 @@ impl App {
 
     /// The running agents of every window for the palette, those that wait first.
     pub(crate) fn agent_infos(&self) -> Vec<AgentInfo> {
-        if !self.settings.notifications.agents {
+        if !self.agents_on() {
             return Vec::new();
         }
         let now = Instant::now();
@@ -354,8 +363,8 @@ impl App {
     }
 
     /// The bar below a restored pane that offers to resume its agent.
-    fn agent_bar(&self, pane: &Pane, width: f32) -> Option<Element<'_, Message>> {
-        if !self.settings.notifications.agents {
+    pub(crate) fn agent_bar(&self, pane: &Pane, width: f32) -> Option<Element<'_, Message>> {
+        if !self.agents_on() {
             return None;
         }
         let agent = pane.agent.resume?;

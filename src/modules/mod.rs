@@ -21,7 +21,7 @@ use patina_when::When;
 use crate::{App, Message};
 use iced::Task;
 
-mod agents;
+pub(crate) mod agents;
 mod ai;
 mod app;
 mod blocks;

@@ -55,7 +55,7 @@ pub enum TabMark {
     Failure,
     /// It ended, the exit code is not known (recognised by the prompt coming back).
     Ended,
-    /// A coding agent in one of its panes waits for input (see `agents_app.rs`).
+    /// A coding agent in one of its panes waits for input (see `modules/agents/app.rs`).
     Waiting,
 }
 
