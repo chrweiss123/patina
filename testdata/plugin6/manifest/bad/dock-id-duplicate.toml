@@ -1,0 +1,16 @@
+# expect: listed twice
+id = "demo"
+name = "Demo"
+version = "1.0.0"
+api = 6
+authors = ["Jane Doe <jane@example.org>"]
+license = "MIT OR Apache-2.0"
+description = "A demo plugin."
+component = "plugin.wasm"
+
+[[rights]]
+id = "dock.sidebar"
+why = "Because."
+
+[docks]
+sidebar = ["main", "main"]

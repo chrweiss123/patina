@@ -1,0 +1,8 @@
+# expect: api = 6 is missing
+id = "demo"
+name = "Demo"
+version = "1.0.0"
+authors = ["Jane Doe <jane@example.org>"]
+license = "MIT OR Apache-2.0"
+description = "A demo plugin."
+component = "plugin.wasm"

@@ -1,0 +1,38 @@
+demo 1.0.0 (api 6)
+name: Demo
+authors: Jane Doe <jane@example.org>
+license: MIT OR Apache-2.0
+component: plugin.wasm
+icon: icon.png
+right: log
+right: net.fetch
+right: store
+right: timer
+right: events.pane-opened
+right: settings
+right: dock.sidebar
+right: dock.pane
+right: dock.pane.header
+right: dock.pane.footer
+right: dock.mark
+right: dock.hover
+right: dock.menu
+right: dock.command
+right: dock.topbar
+right: dock.statusbar
+right: dock.settings
+right: dock.refresh
+dock.sidebar: alarms
+dock.pane: board
+dock.pane.header: host-alarms
+dock.pane.footer: age
+dock.mark: alarm-id
+dock.hover: alarm-card
+dock.menu: open-alarm
+dock.command: refresh, open
+dock.topbar: counter
+dock.statusbar: state
+net: monitoring=monitor.example.org
+net: status-page=status.example.org:8443
+settings general: interval, compact, ratio, label, token-name, sort, accent
+l10n: l10n/de.ftl, l10n/en.ftl, l10n/pt-br.ftl

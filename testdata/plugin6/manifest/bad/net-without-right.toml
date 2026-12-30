@@ -1,0 +1,12 @@
+# expect: does not ask for the right "net.fetch"
+id = "demo"
+name = "Demo"
+version = "1.0.0"
+api = 6
+authors = ["Jane Doe <jane@example.org>"]
+license = "MIT OR Apache-2.0"
+description = "A demo plugin."
+component = "plugin.wasm"
+
+[net]
+api = "example.org"

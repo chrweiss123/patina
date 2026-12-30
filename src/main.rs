@@ -135,6 +135,7 @@ mod persist_ring;
 mod persist_sock;
 mod picker;
 mod plugin;
+mod plugin6;
 mod plugin_app;
 mod plugin_card;
 mod plugin_display;
