@@ -104,7 +104,7 @@ pub fn view<'a>() -> Element<'a, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::{PluginAccess, Untrusted, Unusable};
+    use crate::policy::{Untrusted, Unusable};
 
     #[test]
     fn the_page_says_where_the_policy_stands() {
@@ -113,10 +113,7 @@ mod tests {
         assert!(!absent.error && absent.rows.is_empty());
         assert!(absent.status.starts_with("No system policy is in effect."));
 
-        let strict = Policy {
-            plugins: PluginAccess::Off,
-            ..Policy::unrestricted()
-        };
+        let strict = Policy::denying(&["plugin.*"]);
         let active = content(
             &Status::Active {
                 problems: vec![Problem::Unknown {
@@ -130,7 +127,7 @@ mod tests {
         assert_eq!(active.rows, strict.summary());
         assert_eq!(
             active.rows[0],
-            ("Plugins".to_owned(), "Not allowed".to_owned())
+            ("Rights denied".to_owned(), "plugin.*".to_owned())
         );
         assert_eq!(
             active.problems,

@@ -389,7 +389,7 @@ pub fn add_repo(
     }
     let taken_url = url.as_str() == repo::OFFICIAL_URL
         || file.repos.iter().any(|other| other.url == *url)
-        || policy.repos.repos.iter().any(|set| set.url == url.as_str());
+        || policy.repos.iter().any(|set| set.url == url.as_str());
     if taken_url {
         return Err(RepoError::UrlTaken);
     }
@@ -805,7 +805,7 @@ mod tests {
     use super::*;
     use crate::plugin::actlog::ActionLog;
     use crate::plugin::archive;
-    use crate::policy::{PluginAccess, PolicyRepo, RepoPolicy};
+    use crate::policy::PolicyRepo;
     use crate::test_dir::TempDir;
     use crate::test_https::{Leaf, Server};
 
@@ -1375,15 +1375,10 @@ mod tests {
         };
         // No repositories of one's own: the user's is refused without a request, the policy's
         // is fetched.
-        let policy = Policy {
-            repos: RepoPolicy {
-                user_repos: false,
-                official: false,
-                repos: vec![company.clone()],
-                ..RepoPolicy::unrestricted()
-            },
-            ..Policy::unrestricted()
-        };
+        let mut policy = Policy::rules(
+            "deny = [\"plugin.repo.add\"]\nnever = [\"plugin.repo.use=official\"]",
+        );
+        policy.repos = vec![company.clone()];
         let ctx = ctx(&net, &dir, &log, &policy);
         let views = repo::effective_repos(&file, &policy);
         let ids: Vec<&str> = views.iter().map(|view| view.def.id.as_str()).collect();
@@ -1407,13 +1402,10 @@ mod tests {
             Err(RepoError::Policy(_))
         ));
         // Only repositories with allowed keys may be added.
-        let listed = Policy {
-            repos: RepoPolicy {
-                allowed_keys: Some(vec![TestKey::new(8).key_line()]),
-                ..RepoPolicy::unrestricted()
-            },
-            ..Policy::unrestricted()
-        };
+        let listed = Policy::rules(&format!(
+            "only = [\"plugin.repo.add={}\"]",
+            TestKey::new(8).key_line()
+        ));
         let url = RepoUrl::parse(&base(&server, "repo")).unwrap();
         let mut empty = RepoFile::default();
         assert!(matches!(
@@ -1423,10 +1415,7 @@ mod tests {
         assert!(empty.repos.is_empty());
         // Plugins switched off: nothing at all.
         let requests = server.seen().len();
-        let off = Policy {
-            plugins: PluginAccess::Off,
-            ..Policy::unrestricted()
-        };
+        let off = Policy::denying(&["plugin.install", "plugin.run"]);
         let ctx = Ctx {
             policy: &off,
             ..ctx

@@ -3467,6 +3467,7 @@ dependencies = [
  "patina-layout",
  "patina-link",
  "patina-relay",
+ "patina-rights",
  "patina-tokens",
  "png",
  "polling",

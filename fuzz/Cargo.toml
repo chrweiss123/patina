@@ -62,6 +62,7 @@ patina-layout = { path = "../crates/patina-layout" }
 patina-relay = { path = "../relay", default-features = false }
 # The pure crates of Patina 3.0 (crates/): their parsers are fuzzed as normal dependencies.
 patina-ids = { path = "../crates/patina-ids" }
+patina-rights = { path = "../crates/patina-rights" }
 patina-settings = { path = "../crates/patina-settings" }
 patina-inventory = { path = "../crates/patina-inventory" }
 # The pairing code as a QR code and wiped secrets (remote/devices/), as in Patina.

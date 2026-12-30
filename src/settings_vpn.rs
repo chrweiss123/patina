@@ -83,13 +83,13 @@ pub fn detail(profile: &Profile) -> String {
 impl State {
     /// The application's profiles (when the page opens, after an import or removal).
     pub fn show(&mut self, profiles: &[Profile]) {
-        let rules = &crate::policy::current().vpn;
+        let policy = crate::policy::current();
         self.rows = profiles
             .iter()
             .map(|profile| Row {
                 name: profile.name.clone(),
                 detail: detail(profile),
-                refused: rules.check(profile).is_err(),
+                refused: crate::vpn::allowed::check(policy, "vpn.start", profile).is_err(),
             })
             .collect();
         if let Some(name) = &self.confirm {

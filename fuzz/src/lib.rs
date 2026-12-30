@@ -125,6 +125,8 @@ mod patina {
     pub mod profiles;
     pub mod progress;
     pub mod recorder;
+    pub mod rights_app;
+    pub mod rights_titles;
     pub mod remote {
         pub mod devices {
             pub mod access;

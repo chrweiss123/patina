@@ -172,6 +172,8 @@ mod recovery_app;
 mod remote;
 mod render_mode;
 mod reopen;
+mod rights_app;
+mod rights_titles;
 mod repo_client;
 mod rule_form;
 mod rulelog;

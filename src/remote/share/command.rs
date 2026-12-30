@@ -39,7 +39,7 @@ pub enum Msg {
 /// emergency stop always).
 pub fn palette_entries() -> Vec<(&'static str, &'static str, Msg)> {
     let mut out = Vec::new();
-    if crate::policy::current().sharing.sharing {
+    if crate::remote::share::policy::SharePolicy::current().sharing {
         out.push(("share:pane", "Share pane…", Msg::Open(None)));
     }
     out.push(("remote:panel", "Show remote access", Msg::ShowPanel));

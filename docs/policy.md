@@ -1,382 +1,329 @@
 # System policy (administrators)
 
 An administrator can limit Patina for every user of a machine with
-`/etc/patina/policy.toml`. Each section below covers one area: plugins and
-their repositories, rules, updates, SSH tunnels, the input editor, evidence
-logs, persistent sessions, shared ssh connections, tmux, the clipboard history, the AI assistant, the
-pane VPN, remote access and team libraries. The policy wins over the user's
-settings; what it holds is greyed out with "Set by the system policy", and
-Settings → Policy shows what applies.
+`/etc/patina/policy.toml`. The policy is a set of rules about **rights** (see
+[Rights of 3.0](rights.md)) and a few settings that are not rights. It wins over every
+setting and every answer of the user, for every subject: the user, plugins, Lua scripts, the
+AI, scripts that read secrets and the roles of a relay. What it holds is greyed out with "Set
+by the system policy", and Settings → Policy shows what applies.
 
-- Start from the commented example: `packaging/policy.example.toml`
-  (installed as `/usr/share/doc/patina/policy.example.toml`). As it stands it
-  changes nothing.
-- The file must be owned by root and writable only by root (`chmod 644`), and
-  so must `/etc` and `/etc/patina`; no symbolic links (on NixOS set
-  `mode = "0644"` for the `environment.etc` entry, which copies the file).
-  Otherwise Patina ignores it and says so.
-- If the file cannot be read or a line cannot be parsed, every setting is at
-  its strictest until it is fixed. A value that is not understood, or a key
-  given twice, makes only that setting strictest; an unknown key is ignored.
+- Start from the commented example: `packaging/policy.example.toml` (installed as
+  `/usr/share/doc/patina/policy.example.toml`). As it stands it changes nothing.
+- The file must be owned by root and writable only by root (`chmod 644`), and so must `/`,
+  `/etc` and `/etc/patina`; no symbolic links (on NixOS set `mode = "0644"` for the
+  `environment.etc` entry, which copies the file). Otherwise Patina ignores it and says so.
+- The format is new in 3.0 and has no connection to the 2.x format. The file must begin with
+  `version = 3`. A file without it (every 2.x file) is not used: Patina takes its strictest
+  settings and says why, so that an old file never loosens anything by being misread. Write
+  the file again from the example.
+- If the file cannot be read, or a line or a rule in it cannot be understood, every setting
+  is at its strictest until it is fixed. A value of a setting that is not a rule (see
+  [Settings that are not rights](#settings-that-are-not-rights)) that is not understood, or
+  such a key given twice, makes only that setting strictest; an unknown key is ignored.
   `patina --check-policy` reports each of them.
-- Run `patina --check-policy` after every change: it prints what applies and
-  every problem (exit code 1 if there is one). `patina --check-policy draft.toml`
-  checks a draft before it goes to `/etc`.
-- Patina reads the policy when it starts: changes apply from the next start
-  (only the service for [kept shells](#persistent-sessions) reads it again
-  while it runs: `[sessions]` and `[remote]` apply to it within seconds).
-- It limits Patina, not the user (see [SECURITY.md](https://github.com/chrweiss123/patina/blob/main/SECURITY.md#system-policy)).
+- Run `patina --check-policy` after every change: it prints what applies and every problem
+  (exit code 1 if there is one). `patina --check-policy draft.toml` checks a draft before it
+  goes to `/etc`.
+- Patina reads the policy when it starts: changes apply from the next start (only the service
+  for kept shells reads it again while it runs).
+- It limits Patina, not the user (see
+  [SECURITY.md](https://github.com/chrweiss123/patina/blob/main/SECURITY.md#system-policy)).
 
-## Plugins
+## Rules
 
-The section `[plugins]` limits what plugins may do, for every user. Without
-it plugins are open: users confirm a plugin's rights once when they install
-it.
+The section `[rights]` has five keys. Each may be given once (a key given twice makes the
+whole file unusable: two lists of one kind cannot be merged safely), and each holds a list of
+strings.
 
 ```toml
-[plugins]
-enabled = true            # false: no plugin is installed or loaded
-# Rights no plugin gets, whatever the user allows. Known rights: palette,
-# status, hosts, snippets, screen.read, pane.send, network, channel.publish,
-# channel.read, rule.events, rule.suggest, pane.git, notify, panel, files,
-# programs, menu.pane, menu.selection, menu.host, hover.host, pane.badge,
-# shortcut, clipboard, status.bar
-deny_rights = ["screen.read"]
-# Servers plugins may reach (without the line: any the user approves)
-allowed_servers = ["api.example.com", "*.corp.example.com"]
-trusted_sources = true    # see Trusted plugin sources below
-# trusted_repos = [...]
-# trusted_keys = [...]
-store_mib = 16            # see Plugin stores below
+version = 3
 
-# With one [[allowed_plugin]] or more, only the plugins they match are allowed:
-[[allowed_plugin]]
-key = "RWQ..."
+[rights]
+deny = ["tunnel.*", "ai.agent.autonomous"]
+lock = ["clipboard.history"]
+ceiling = ["pane.send=ask_each"]
+only = ["net.fetch=api.example.com:443"]
+never = ["remote.relay.connect=relay.other.example"]
 ```
 
-| Key | What it does |
+| Key | Entry | Meaning |
+|---|---|---|
+| `deny` | right pattern | Nobody gets the right, whatever the user allows. |
+| `lock` | right pattern | The user cannot change grants for the right in Settings → Rights ("set by policy"). |
+| `ceiling` | `pattern=level` | The most open level the right may have: `allow`, `ask`, `ask_each` or `deny`. |
+| `only` | `pattern=resource` | The right works only on these resources. `pattern=` with nothing after it: on none. |
+| `never` | `pattern=resource` | The right never works on this resource. |
+
+A **right pattern** is an exact id (`net.fetch`), everything below a word (`tunnel.*`, but not
+`tunnel` itself) or `*` for all rights. A **resource** is written exactly (ASCII case does not
+matter) or as `*.example.com` (any name below it, not `example.com` itself) or `*`. Where a
+request has a port, write it into the entry (`api.example.com:443`).
+
+- **The strictest rule wins.** Any `deny`, any `never`, any `only` list that does not name the
+  resource and any ceiling below the level refuses or tightens. Nothing in the file switches a
+  right on.
+- Of several ceilings for one right the strictest applies. `only` lists of one right are
+  added up (all entries count); an `only` list that exists but is empty allows nothing.
+- A rule that names no right of this Patina (a typo, or a right of a module that is not
+  installed) is kept and reported by `patina --check-policy`.
+- A rule that cannot be read (`deny = "x"` instead of a list, `ceiling` without `=level`, a
+  level that is not one of the four, a right pattern that is not a pattern) makes the file
+  unusable. At most 512 entries per key.
+
+## What the rights are
+
+The id of every right and what it permits. A plugin or script can only ask for rights from
+this list; a policy with `deny = ["net.*"]` refuses `net.fetch` and `net.token`.
+
+| Right | What it permits |
 |---|---|
-| `enabled` | `false` switches plugins off (also repositories and trusted sources) |
-| `deny_rights` | rights no plugin gets; a denied right is never ticked in the review and never granted from a trusted source. Includes the rights of plugin API 3: `notify` (desktop notifications) and `panel` ([plugin sidebars](plugin-sidebars.md)); `status` covers the header element too. The rights of plugin API 4: `menu.pane`, `menu.selection`, `menu.host`, `hover.host`, `pane.badge`, `shortcut`, `status.bar` ([extensions](plugins.md#plugin-api-4)), `clipboard` (copying from a sidebar). `files` and `programs` are refused in this version anyway; a plugin's save or open dialog needs no right (the user picks each file) |
-| `allowed_servers` | the servers plugins may reach; an empty list allows none |
-| `trusted_sources`, `trusted_repos`, `trusted_keys` | whether and which repositories and signing keys users may trust ([below](#trusted-plugin-sources)) |
-| `store_mib` | the size of the plugins' key-value stores ([below](#plugin-stores)) |
-| `[[allowed_plugin]]` | only plugins that match an entry: `key` alone (every plugin signed with it), `name` and `key`, or `name` alone (weak) |
+| `dock.sidebar` | Show a sidebar |
+| `dock.pane` | Show its own pane |
+| `dock.pane.header` | Add to the pane header |
+| `dock.pane.footer` | Add to the pane footer |
+| `dock.mark` | Mark text in the terminal |
+| `dock.hover` | Show hover cards |
+| `dock.menu` | Add context menu entries |
+| `dock.command` | Add commands and shortcuts |
+| `dock.topbar` | Add to the top bar |
+| `dock.statusbar` | Add to the status bar |
+| `dock.settings` | Add a settings page |
+| `data.channel.publish` | Publish data on a channel |
+| `data.channel.read` | Read data from a channel |
+| `events.pane` | Learn when panes open and close |
+| `events.focus` | Learn which pane has the focus |
+| `events.host` | Learn which host a pane connects to |
+| `events.block` | Learn when a command block ends |
+| `events.cwd` | Learn the working folder of a pane |
+| `events.prompt` | Learn when the shell shows its prompt |
+| `events.output` | Learn that a pane produced output |
+| `events.setting` | Learn when a setting changes |
+| `events.module` | Learn when a module is switched on or off |
+| `events.custom` | Receive events of other modules |
+| `events.rule` | Learn when a rule fires |
+| `pane.read` | Read the text of a pane |
+| `pane.selection` | Read the selected text |
+| `pane.host` | Read the host of a pane |
+| `pane.send` | Type into a pane |
+| `pane.git` | Read the git state of a pane |
+| `commands.invoke` | Run a command of Patina |
+| `clipboard.write` | Copy to the clipboard |
+| `clipboard.read` | Read the clipboard |
+| `clipboard.history` | Keep a clipboard history |
+| `notify.desktop` | Show desktop notifications |
+| `notify.toast` | Show messages in the window |
+| `store.use` | Keep its own data |
+| `net.fetch` | Reach a server on the network |
+| `net.token` | Send a stored token to a server |
+| `inventory.read` | Read the host inventory |
+| `inventory.provide` | Provide hosts to the inventory |
+| `snippets.read` | Read the snippets |
+| `rules.suggest` | Suggest rules |
+| `rules.auto` | Run rule commands without asking |
+| `rules.plugin` | Run rules that came from a plugin |
+| `fs.read` | Read a file |
+| `exec.run` | Start a program |
+| `plugin.fs` | Use the files of the computer |
+| `secrets.read` | Read a secret |
+| `secrets.list` | List the names of secrets |
+| `secrets.write` | Store a secret |
+| `secrets.export` | Export secrets |
+| `ai.chat` | Send requests to an AI provider |
+| `ai.agent.read` | Let the agent read |
+| `ai.agent.suggest` | Let the agent suggest commands |
+| `ai.agent.confirm` | Let the agent run commands you confirm |
+| `ai.agent.allowlist` | Let the agent run allow-listed commands |
+| `ai.agent.autonomous` | Let the agent run commands on its own |
+| `plugin.install` | Install plugins |
+| `plugin.run` | Run plugins |
+| `plugin.trust.repo` | Trust a plugin repository |
+| `plugin.trust.key` | Trust a signing key |
+| `plugin.repo.use` | Use a plugin repository |
+| `plugin.repo.add` | Add a plugin repository |
+| `updates.check` | Check for new versions |
+| `updates.install` | Install updates |
+| `tunnel.start` | Start an SSH tunnel |
+| `tunnel.listen` | Listen on an address for a tunnel |
+| `vpn.import` | Import a VPN profile |
+| `vpn.start` | Start a VPN for a pane |
+| `vpn.endpoint` | Connect to a VPN server |
+| `input.history.file` | Keep the input history on disk |
+| `input.history.memory` | Keep the input history in memory |
+| `evidence.record` | Record evidence logs |
+| `session.persist` | Keep shells running in the background |
+| `ssh.share` | Share ssh connections |
+| `tmux.connect` | Connect with tmux |
+| `library.use` | Use a team library |
+| `remote.relay.connect` | Connect to a relay |
+| `remote.direct` | Connect directly to a device |
+| `remote.pair` | Pair a device |
+| `remote.view` | Watch panes remotely |
+| `remote.type` | Type into panes remotely |
+| `remote.sessions.existing` | Use the open sessions remotely |
+| `remote.sessions.new` | Start new sessions remotely |
+| `remote.files` | Reach files remotely |
+| `share.start` | Share a pane |
+| `share.guest` | Invite guests to a shared pane |
+| `share.flagged` | Share a flagged pane |
+| `share.view` | Watch a shared pane |
+| `share.type` | Type into a shared pane |
+| `relay.admin.roles` | Change roles on the relay |
+| `relay.admin.settings` | Change the settings of the relay |
+| `relay.admin.features` | Switch features of the relay |
+| `relay.admin.invite` | Invite people to the relay |
+| `relay.admin.remove` | Remove people from the relay |
+| `relay.approve` | Approve new people on the relay |
+| `relay.block` | Block people on the relay |
+| `relay.use.remote` | Use remote access over the relay |
+| `relay.use.session` | Use shared sessions over the relay |
+| `relay.use.storage` | Use the storage of the relay |
+| `relay.folder.read` | Read a folder on the relay |
+| `relay.folder.write` | Write to a folder on the relay |
+| `relay.folder.manage` | Manage a folder on the relay |
 
-A right id that is not known (a typo) denies every right, until it is fixed.
+## From the 2.x keys to rules
 
-## Plugin stores
+| 2.x | 3.0 |
+|---|---|
+| `[plugins] enabled = false` | `deny = ["plugin.install", "plugin.run"]` |
+| `deny_rights = [..]` | `deny` the new ids (`screen.read` is `pane.read`, `network` is `net.fetch`, `pane.send` is `pane.send`, …; see the table above) |
+| `allowed_servers` | `only = ["net.fetch=host:443"]`, one entry per server, with its port |
+| `trusted_sources = false` | `deny = ["plugin.trust.*"]` |
+| `trusted_repos`, `trusted_keys` | `only` on `plugin.trust.repo`, `plugin.trust.key` |
+| `[rules] allow_automatic = false` | `deny = ["rules.auto", "ai.agent.allowlist", "ai.agent.autonomous"]` |
+| `allow_plugin_rules = false` | `deny = ["rules.suggest", "rules.plugin"]` |
+| `[updates] mode = "notice"` / `"off"` | `deny = ["updates.install"]` / `["updates.*"]` |
+| `[tunnels] enabled = false` | `deny = ["tunnel.*"]` |
+| `allowed_kinds` | `only` on `tunnel.start` (`local`, `socks`, `remote`) |
+| `loopback_only = true` | `only` on `tunnel.listen` (`127.0.0.1`, `::1`) |
+| `[input_editor] history = "memory"` / `"off"` | `deny = ["input.history.file"]` / `["input.history.*"]` |
+| `[recording] enabled = false` | `deny = ["evidence.record"]` |
+| `[sessions] persistent = false` | `deny = ["session.persist"]` |
+| `[ssh] connection_sharing = false` | `deny = ["ssh.share"]` |
+| `[tmux] enabled = false` | `deny = ["tmux.connect"]` |
+| `[clipboard] history = false` | `deny = ["clipboard.history"]` |
+| `[plugin_repos] enabled = false` | `deny = ["plugin.repo.*"]` |
+| `official = false` | `never = ["plugin.repo.use=official"]` |
+| `user_repos = false` | `deny = ["plugin.repo.add"]` |
+| `allowed_keys` | `only` on `plugin.repo.add` (the key is the resource) |
+| `[ai] enabled = false` | `deny = ["ai.*"]` |
+| `agent = false` | `deny = ["ai.agent.*"]` |
+| `agent_forbid = [..]` | `deny` `ai.agent.<level>` for each; `read` forbids the agent |
+| `providers` | `only` on `ai.chat`, each provider with its port (`ai.example.org:443`) |
+| `[vpn] enabled = false` | `deny = ["vpn.*"]` |
+| `profiles`, `endpoints` | `only` on `vpn.import` and `vpn.start` (profile name), `vpn.endpoint` |
+| `[remote] enabled = false` | `deny = ["remote.*", "share.*", "relay.*"]` |
+| `relays` / `forbidden_relays` | `only` / `never` on `remote.relay.connect` |
+| `direct_path = false` | `deny = ["remote.direct"]` |
+| `max_trust_level` | `only` on `remote.pair` (the levels `own`, `trusted`, `guest` up to it; `none`: `remote.pair=`) |
+| `sharing = false` | `deny = ["share.*"]` |
+| `guest_sharing = false` | `deny = ["share.guest"]` |
+| `share_flagged = false` | `deny = ["share.flagged"]` |
+| `[library] enabled = false` | `deny = ["library.*"]` |
+| `urls` | `only` on `library.use` |
 
-Plugins of API 3 have a key-value store of their own (at most 16 MiB each, in
-`~/.local/share/patina/plugin-data/<plugin>/`). `[plugins] store_mib` lowers
-that limit for every plugin:
+## Settings that are not rights
+
+A few settings are numbers, lists of data or switches of a check, not things a subject asks
+for. They keep their own keys.
 
 ```toml
 [plugins]
-store_mib = 4   # 0 to 16 MiB; 0: plugins store nothing. More than 16 is 16.
+store_mib = 16
+
+[remote]
+max_guest_minutes = 10080
+require_security_key = false
+preset_relays = ["office=patina-relay://relay.corp.example:7443?mode=tls&fp=ab12..."]
+
+[ai]
+levels = true
+level_names = ["public", "internal", "confidential", "secret"]
+redact = true
+redact_categories = ["ip", "host", "user", "secret", "email", "custom"]
 ```
 
-A value that is not understood (not a whole number, negative) turns the stores
-off. Stores that already hold more keep what they hold; they only cannot grow.
+- `[plugins] store_mib`: the most one plugin's key-value store holds, 0 to 16 MiB (the default
+  and the most). 0: plugins store nothing.
+- `[remote] max_guest_minutes`: a guest's access ends after this many minutes at the latest;
+  0 allows no guests (and `guest` drops out of the device levels); at most 10080.
+- `[remote] require_security_key`: only devices with a security key (YubiKey or another FIDO
+  key) connect, either way.
+- `[remote] preset_relays`: relays every user gets, `name=` and the invitation line without its
+  code (at most 16). Each user still needs an access key for them. Where `only` limits
+  `remote.relay.connect`, the hosts and fingerprints of the preset relays are added to it.
+- `[ai] levels`, `level_names`: the classification levels of the AI assistant, held on or off,
+  with these names (lowest first). `redact`, `redact_categories`: the redaction before sending,
+  held on or off, and what it replaces. The policy can hold redaction on; it cannot switch it
+  off for the user.
 
-## Plugin repositories and SSH tunnels
+## Allowed plugins and repositories
+
+With one or more `[[allowed_plugin]]` tables only the plugins they match are allowed (none if
+the list is empty because no table is valid). Each entry has a `key` (the plugin's signing key:
+the second line of its `minisign.pub`), a `name`, or both. Key alone: every plugin signed with
+that key. Name and key: that plugin, signed with that key. Name alone: any plugin of that name,
+signed or not (weak: anyone can choose a name). At most 64 entries.
 
 ```toml
-[plugin_repos]
-enabled = true        # false: no plugin repositories, plugins only from files
-official = true       # false: the official repository is off
-user_repos = true     # false: users cannot add repositories of their own
-# Users may add only repositories with one of these keys (line 2 of the
-# repository's minisign.pub). Without this line: any key; empty: none.
-# allowed_keys = ["RWQ..."]
+[[allowed_plugin]]
+key = "RWQ...the key of your team..."
 
-# Repositories every user gets; users cannot remove or change them.
+[[allowed_plugin]]
+name = "jira-status"
+key = "RWT...the author's key..."
+```
+
+`[[plugin_repo]]` tables list repositories every user gets; users cannot remove or change them.
+Each has `name`, `url` (HTTPS) and `key`. At most 16; an address given twice is left out.
+
+```toml
 [[plugin_repo]]
 name = "Company plugins"
 url = "https://plugins.example.com/patina/"
 key = "RWQ...the key of the repository..."
-
-[tunnels]
-enabled = true                                # false: no SSH tunnels at all
-allowed_kinds = ["local", "socks", "remote"]  # the kinds that may start
-loopback_only = false                         # true: listen on 127.0.0.1 or ::1 only
 ```
 
-- `[plugins] enabled = false` switches the repositories off as well.
-  `allowed_servers` does not apply to repositories; plugins installed from a
-  repository still need to pass `[[allowed_plugin]]` and `deny_rights`.
-- A `[[plugin_repo]]` without a valid name (one line, at most 60
-  characters), `https://` address and key, or with an address given before, is
-  left out and reported. At most 16 are used.
-- `loopback_only` decides the listen address Patina asks for. For remote
-  tunnels the SSH server decides in the end: with `GatewayPorts yes` it
-  listens on all its addresses anyway. To rule out listeners on SSH hosts,
-  leave `"remote"` out of `allowed_kinds`.
-- A value that is not understood makes that setting strictest (repositories
-  off, no tunnel kind allowed, loopback only).
+## Where the rules are checked
 
-### Trusted plugin sources
+- The engine checks a request when the feature is used, not only when a page is drawn. A
+  right the policy denies is greyed out in Settings (read-only, "Set by the system policy"),
+  missing from menus and the palette, and refused if it is asked for anyway.
+- A right the policy `lock`s can still be at its default; what is locked is the user's power to
+  change it. Settings → Rights marks it "set by policy" and does not offer a grant.
+- Settings → Rights lists the grants the user has given, lets the user revoke each of them and
+  shows the audit log (the last 2000 decisions: time, subject, right, outcome; names of
+  resources only for rights whose resource is a name, never a secret value or the text of a
+  command).
 
-Users can mark plugin repositories and signing keys as trusted (Settings →
-Plugins); plugins from them install and update without the rights review.
-This is open by default; the policy can switch it off or limit it:
+## Examples
+
+No SSH tunnels, no AI agent that runs commands on its own, plugins only from your team:
 
 ```toml
-[plugins]
-trusted_sources = true   # false: nothing can be trusted, every install shows the review
-# Only these repositories (address) and signing keys (key line) may be trusted.
-# Without the line: any; an empty list: none.
-# trusted_repos = ["https://plugins.example.com/patina/"]
-# trusted_keys = ["RWQ..."]
+version = 3
+
+[rights]
+deny = ["tunnel.*", "ai.agent.allowlist", "ai.agent.autonomous"]
+
+[[allowed_plugin]]
+key = "RWQ...the key of your team..."
 ```
 
-- The check applies at every install: a source the user marked before the
-  policy forbade it is no longer trusted (the mark stays but has no effect).
-- `[plugins] enabled = false` switches trusted sources off as well;
-  `deny_rights` and `allowed_servers` still apply to plugins from trusted
-  sources (they never get a denied right or a server that is not allowed).
-- A value that is not understood makes that setting strictest (nothing
-  trusted, no repository, no key).
-
-More in [Plugins](plugins.md#trusted-sources) and
-[SSH tunnels](tunnels.md#system-policy).
-
-## Rules and updates
+Plugins may reach two servers only, and the AI only your own provider:
 
 ```toml
-[rules]
-allow_automatic = true      # false: rules never run a command without asking
-allow_plugin_rules = true   # false: plugins cannot suggest rules; rules from a plugin do not run
+version = 3
 
-[updates]
-mode = "auto"               # "auto", "notice" (shown; the administrator installs) or "off"
+[rights]
+only = ["net.fetch=api.example.com:443", "ai.chat=ai.corp.example:443"]
 ```
 
-- `allow_automatic = false` holds every rule run behind its question, whatever
-  the user chose ([Rules](rules.md)). The [AI agent](ai-agent.md#rights) then
-  does not offer its rights levels "Allow list" and "Autonomous" either: no command
-  runs without asking.
-- `mode = "notice"` shows new versions but Patina installs nothing; `"off"`
-  does not check at all ([Updates](updates.md)).
-- A value that is not understood counts as `false` (rules) or `"off"`
-  (updates).
-
-## Input editor
+No kept shells, no tmux, no clipboard history, no shared ssh connections:
 
 ```toml
-[input_editor]
-history = "file"      # "file", "memory" (this session only) or "off"
+version = 3
+
+[rights]
+deny = ["session.persist", "tmux.connect", "clipboard.history", "ssh.share"]
 ```
-
-- `history` is the most the [input editor](input-editor.md)'s history may
-  keep. `"memory"` keeps it off the disk (the user can still choose "off"),
-  `"off"` keeps nothing. Patina then neither reads nor writes
-  `input-history.json`, and the [semantic search](semantic-search.md) index
-  leaves the history out; a file left from before stays until the user also
-  picks "this session only" or off (or deletes the whole history).
-- A value that is not understood means `"off"`.
-- The input editor itself stays available; its text goes the same way as
-  typed input.
-
-## Evidence logs
-
-```toml
-[recording]
-enabled = true        # false: no evidence logs can be started (by hand or automatically)
-```
-
-- With `enabled = false` the context menu and the command palette offer no
-  "Start evidence log", Ctrl+Shift+Alt+L only says that the policy turned
-  evidence logs off, and no log starts automatically ("Start automatically for
-  hosts" shows "Set by the system policy"). Logs written before stay where they
-  are, and users can still search, read and export them.
-- A value that is not understood counts as `false`. The policy can only switch
-  evidence logs off, never force them on.
-- The record of remote access (`remote-access-<time>.log`, who connected and
-  shared what, never screen contents) is written whatever this key says.
-
-More in [Evidence log](evidence-log.md).
-
-## Persistent sessions
-
-```toml
-[sessions]
-persistent = true     # false: Patina never keeps shells running in the background
-```
-
-- With `persistent = false` the setting "Keep shells running in the
-  background" (Settings → General) is off and shows "Set by the system policy";
-  every shell ends with its window as usual. A session service that still runs
-  re-reads the policy at every connection and every few seconds, and ends
-  itself and its shells when the policy forbids them. A policy file that
-  cannot be used for a moment (a typo, being saved) only refuses new kept
-  shells: the running ones stay until it is fixed or forbids them.
-- A value that is not understood counts as `false`. The policy can only forbid
-  kept shells, never force them on.
-
-More in [Persistent sessions](persistent-sessions.md).
-
-## Shared ssh connections
-
-```toml
-[ssh]
-connection_sharing = true   # false: Patina never shares one ssh connection between panes
-```
-
-- With `connection_sharing = false` Patina adds no `ControlMaster` options to
-  host panes: every pane logs in on its own, and the rows under "Shared ssh
-  connections" in Settings → Hosts & Broadcast show "Set by the system policy".
-- It only governs Patina's own options. Sharing set up in an ssh configuration
-  file (the user's `~/.ssh/config` or `/etc/ssh/ssh_config`) is ssh's business;
-  to forbid that too, use ssh's own configuration.
-- A value that is not understood counts as `false`. The policy can only switch
-  sharing off, never force it on.
-
-More in [Shared ssh connections](ssh-sharing.md).
-
-## tmux
-
-```toml
-[tmux]
-enabled = true        # false: no "Connect with tmux"
-```
-
-- With `enabled = false` the command palette offers none of the tmux commands
-  and no tmux connection starts.
-- A value that is not understood counts as `false`. The policy can only switch
-  the integration off, never force it on.
-
-More in [tmux](tmux.md).
-
-## Clipboard history
-
-```toml
-[clipboard]
-history = true        # false: Patina keeps no history of its copies
-```
-
-- With `history = false` Patina keeps none of its copies in memory, and the
-  setting "Clipboard history" in Settings → Terminal shows "Set by the system
-  policy". Copying itself works as always.
-- A value that is not understood counts as `false`. The policy can only switch
-  the history off, never force it on.
-
-More in [Clipboard history](clipboard-history.md).
-
-## AI assistant
-
-```toml
-[ai]
-enabled = true        # false: the AI assistant sends no request
-agent = true          # false: no agent mode (the chat stays)
-agent_forbid = ["autonomous", "allowlist"]   # rights levels of the agent not offered
-providers = ["ai.example.org", "localhost:11434", "*.corp.example"]
-levels = true         # classification levels held on (false: held off)
-level_names = ["public", "internal", "confidential", "secret"]   # lowest first
-redact = true         # redaction before sending held on (false: held off)
-redact_categories = ["ip", "host", "user", "secret", "email", "custom"]
-```
-
-- With `enabled = false` the assistant sends nothing to any provider, whatever
-  the user set up; the settings page and the chat say so.
-- With `agent = false` the [agent mode](ai-agent.md) cannot start and sends
-  nothing; the chat is not affected. Without the assistant there is no agent
-  mode either.
-- `agent_forbid`: the [rights levels](ai-agent.md#rights) of the agent that
-  cannot be chosen (`read`, `suggest`, `confirm`, `allowlist`, `autonomous`); the
-  agent uses the next lower allowed level. `"read"` forbids the agent mode. A
-  value that is not understood forbids every level but `read`.
-- A value that is not understood counts as `false`. The policy can only switch
-  the assistant off, never force it on.
-- `providers`: requests go only to providers whose URL has one of these hosts:
-  `name`, `name:port`, `*.suffix` (as `allowed_servers`) or an IP address
-  (`127.0.0.1:11434`, `[::1]:11434`); without a port, 443. The list matches the
-  URL, not the provider's name, which the user can change. An empty list allows
-  none.
-- `levels`, `redact`: `true` holds the [classification levels or redaction](ai-assistant.md#classification-levels)
-  on, `false` off; the settings page shows them locked. `level_names` (2 to 8
-  different names) replaces the user's names; `redact_categories` (`ip`,
-  `host`, `user`, `secret`, `email`, `custom`) what redaction replaces.
-- A value that is not understood: no provider (`providers`), levels on
-  (`levels`, `level_names`), redaction of everything (`redact`,
-  `redact_categories`).
-
-More in [AI assistant](ai-assistant.md).
-
-## VPN for panes
-
-```toml
-[vpn]
-enabled = true                       # false: no VPN for any pane, no import
-profiles = ["office"]                # only profiles with these names
-endpoints = ["vpn.corp.example"]     # only peers at these hosts (exact, any port)
-```
-
-- With `enabled = false` the context menu and the palette offer no VPN, the
-  VPN settings page imports nothing and no tunnel starts.
-- `profiles` and `endpoints` are checked when a profile is imported and again
-  each time a tunnel starts. Leave them out to allow any.
-- A value that is not understood makes that setting as strict as possible (no
-  VPN, no profile, no endpoint).
-
-More in [VPN for a pane](vpn.md).
-
-## Remote access
-
-```toml
-[remote]
-enabled = true                # false: no remote access at all (no relay, no direct path)
-preset_relays = ["office=patina-relay://relay.corp.example:7443?mode=tls&fp=ab12…"]
-relays = ["ab12…", "relay.corp.example"]   # only relays with these fingerprints or hosts
-forbidden_relays = ["relay.other.example"] # never these
-direct_path = false           # false: no direct path and no pairing directly
-max_trust_level = "trusted"   # own, trusted, guest or none (no device is let in)
-max_guest_minutes = 60        # a guest's access ends after this at the latest (0: no guests)
-require_security_key = true   # only devices with a security key connect, either way
-sharing = true                # false: no pane can be shared, offers from others are declined
-guest_sharing = true          # false: no one-time codes for guests
-share_flagged = true          # false: panes on hosts of the hint patterns or with a VPN cannot be shared
-```
-
-- Preset relays (at most 16, `name=` followed by an invitation line without the code) appear
-  in every user's relay list and cannot be edited or removed there; each user still needs an
-  access key (an invitation) for them.
-- `relays` allows only the relays it names (preset relays are always allowed);
-  `forbidden_relays` names relays that are never contacted, presets included. Both take
-  fingerprints or hosts.
-- A device whose level is above `max_trust_level` counts as a device of that level: it needs
-  that level's confirmation and gets at most its rights. Its own level counts again once the
-  policy allows it. Pairing and "Change" offer only allowed levels. With `none`, no paired
-  device is answered and running connections end.
-- `max_guest_minutes` is at most 7 days (10080).
-- With `share_flagged = false` a pane with a VPN counts as flagged even if the user switched
-  the VPN hint off, and a shared pane that becomes flagged (it connects to a host of the hint
-  patterns, gets a VPN) stops being shared at once. The hint patterns are the user's.
-- With `require_security_key = true`, a device without a security key gets no answer, is not
-  dialled and its running connections end; "Change" → "Security key" sets one up.
-- A value that is not understood makes that setting as strict as possible: no remote access,
-  no relay, no direct path, level `none`, no guests, a security key required, no sharing.
-- The outer TLS layer of relay connections is always post-quantum; an `outer_pq_only` key of
-  older policies is accepted and ignored.
-- The emergency stop is always available, whatever the policy says.
-
-More in [Remote access: pairing and devices](remote-devices.md),
-[relays and the direct path](remote-paths.md) and [Live sharing](sharing.md).
-
-## Team libraries
-
-```toml
-[library]
-enabled = true                                       # false: no team library at all
-urls = ["https://git.corp.example/ops/library.git"]  # only these URLs
-```
-
-- With `enabled = false` the "Team library" settings page adds, fetches and
-  publishes nothing; items already taken from a library stay as the user's own.
-- `urls` allows only these URLs (compared exactly). The page offers each of them
-  with one click, so the list also presets the libraries of a team. Leave it out
-  to allow any.
-- A value that is not understood makes that setting as strict as possible (no
-  library, no URL).
-
-More in [Team library](team-library.md).

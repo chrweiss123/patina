@@ -113,10 +113,10 @@ impl State {
 
     /// The profiles the policy lets a pane use.
     fn allowed(&self) -> Vec<&Profile> {
-        let rules = &crate::policy::current().vpn;
+        let policy = crate::policy::current();
         self.profiles
             .iter()
-            .filter(|profile| rules.check(profile).is_ok())
+            .filter(|profile| crate::vpn::allowed::check(policy, "vpn.start", profile).is_ok())
             .collect()
     }
 }
@@ -495,10 +495,13 @@ impl App {
         let Some(profile) = self.vpn.profiles.iter().find(|p| p.name == name).cloned() else {
             return Task::none();
         };
-        let checked = crate::policy::current()
-            .vpn
-            .check(&profile)
-            .map_err(|refusal| refusal.message().to_owned())
+        let checked = crate::rights_app::allowed("vpn.start", Some(&profile.name))
+            .then_some(())
+            .ok_or_else(|| crate::vpn::allowed::Refusal::Disabled.message().to_owned())
+            .and_then(|()| {
+                crate::vpn::allowed::check(crate::policy::current(), "vpn.start", &profile)
+                    .map_err(|refusal| refusal.message().to_owned())
+            })
             .and_then(|()| ns::check_system().map_err(|failure| failure.message().to_owned()))
             .and_then(|()| self.vpn_pane_free(pane).map_err(str::to_owned));
         if let Err(why) = checked {
@@ -714,7 +717,7 @@ impl App {
 
     /// The "VPN" page shows the profiles as they are now, and why no VPN can start.
     pub(crate) fn vpn_page_refresh(&mut self) {
-        let blocked = if !crate::policy::current().vpn.enabled {
+        let blocked = if !crate::vpn::allowed::enabled(crate::policy::current(), "vpn.start") {
             Some(crate::vpn::allowed::Refusal::Disabled.message().to_owned())
         } else {
             ns::check_system()
@@ -734,7 +737,7 @@ impl App {
         if found.vpn.is_some() {
             return Some(true);
         }
-        (crate::policy::current().vpn.enabled
+        (crate::vpn::allowed::enabled(crate::policy::current(), "vpn.start")
             && !self.vpn.allowed().is_empty()
             && found.is_local_shell()
             && found.tmux.is_none())
@@ -834,7 +837,7 @@ fn import(
     path: &Path,
     names: &[String],
 ) -> Result<(Profile, usize), String> {
-    if !crate::policy::current().vpn.enabled {
+    if !crate::vpn::allowed::enabled(crate::policy::current(), "vpn.import") {
         return Err(crate::vpn::allowed::Refusal::Disabled.message().to_owned());
     }
     let text = crate::config::read_bounded(path, conf::MAX_FILE_BYTES as u64)
@@ -845,9 +848,7 @@ fn import(
     if names.len() >= file::MAX_PROFILES && !names.contains(&imported.profile.name) {
         return Err(tr("There are too many VPN profiles; remove one first.").to_owned());
     }
-    crate::policy::current()
-        .vpn
-        .check(&imported.profile)
+    crate::vpn::allowed::check(crate::policy::current(), "vpn.import", &imported.profile)
         .map_err(|refusal| refusal.message().to_owned())?;
     let _turn = keep
         .turn
@@ -1074,14 +1075,7 @@ mod tests {
         app.vpn.profiles.push(crate::vpn::file::tests::sample());
         assert_eq!(app.vpn_menu_entry(id), Some(false));
         assert_eq!(app.palette_vpn(), (vec!["office".to_owned()], None));
-        let mut policy = crate::policy::Policy::unrestricted();
-        policy.vpn.enabled = false;
-        crate::policy::set_for_test(crate::policy::Loaded {
-            policy,
-            status: crate::policy::Status::Active {
-                problems: Vec::new(),
-            },
-        });
+        crate::policy::set_policy_for_test(crate::policy::Policy::denying(&["vpn.*"]));
         assert_eq!(app.vpn_menu_entry(id), None);
         assert_eq!(app.palette_vpn(), (Vec::new(), None));
     }

@@ -26,7 +26,7 @@ use crate::{App, Message};
 impl App {
     /// How long copies are kept, in minutes (0: not at all).
     fn clip_minutes(&self) -> u32 {
-        if crate::policy::current().clipboard_history_allowed() {
+        if crate::rights_app::would_allow("clipboard.history", None) {
             self.settings.terminal.clipboard_history_minutes
         } else {
             0
@@ -63,7 +63,7 @@ impl App {
     pub(crate) fn open_clip_history(&mut self) -> Task<Message> {
         self.clip_expire();
         if self.clip_minutes() == 0 {
-            let notice = if crate::policy::current().clipboard_history_allowed() {
+            let notice = if crate::rights_app::would_allow("clipboard.history", None) {
                 tr("The clipboard history is off (Settings → Terminal).")
             } else {
                 tr("The system policy turns the clipboard history off.")
@@ -289,10 +289,7 @@ mod tests {
 
         app.settings.terminal.clipboard_history_minutes = 15;
         let _ = app.copy_to_clipboard("df -h".to_owned());
-        policy::set_policy_for_test(Policy {
-            clipboard_history: false,
-            ..Policy::unrestricted()
-        });
+        policy::set_policy_for_test(Policy::denying(&["clipboard.history"]));
         let _ = app.copy_to_clipboard("free -m".to_owned());
         assert_eq!(texts(&app), ["df -h"]);
         let _ = app.run_action(Action::ClipboardHistory);

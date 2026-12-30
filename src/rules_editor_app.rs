@@ -662,10 +662,10 @@ mod tests {
         answer(&mut app, vec![suggestion("disk", "Disk full")]);
         assert_eq!(offered(&app), ["disk"]);
         // A policy against rules from plugins: nothing offered, nothing accepted.
-        crate::policy::set_policy_for_test(crate::policy::Policy {
-            plugin_rules: false,
-            ..crate::policy::Policy::unrestricted()
-        });
+        crate::policy::set_policy_for_test(crate::policy::Policy::denying(&[
+            "rules.suggest",
+            "rules.plugin",
+        ]));
         app.rules_page_refresh();
         assert!(offered(&app).is_empty());
         let _ = app.rules_request(Request::Accept {
@@ -710,10 +710,9 @@ mod tests {
         open_rules(&mut approved);
         answer(&mut approved, vec![channel]);
         assert_eq!(offered(&approved), ["alarm"]);
-        crate::policy::set_policy_for_test(crate::policy::Policy {
-            denied_rights: [crate::plugin::Right::ChannelRead].into_iter().collect(),
-            ..crate::policy::Policy::unrestricted()
-        });
+        crate::policy::set_policy_for_test(crate::policy::Policy::denying_plugin_rights(&[
+            crate::plugin::Right::ChannelRead,
+        ]));
         approved.rules_page_refresh();
         assert!(offered(&approved).is_empty());
         let _ = approved.rules_request(Request::Accept {

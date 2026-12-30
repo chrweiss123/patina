@@ -1434,13 +1434,14 @@ mod tests {
 
     #[test]
     fn the_policy_refuses_plugins_at_review_and_install() {
-        use crate::policy::{self, AllowedPlugin, PluginAccess, Policy};
-        let listed = |key: &str| Policy {
-            plugins: PluginAccess::Listed(vec![AllowedPlugin {
+        use crate::policy::{self, AllowedPlugin, Policy};
+        let listed = |key: &str| {
+            let mut policy = Policy::unrestricted();
+            policy.listed = Some(vec![AllowedPlugin {
                 name: None,
                 key: Some(key.to_owned()),
-            }]),
-            ..Policy::unrestricted()
+            }]);
+            policy
         };
         let data = TempDir::missing("patina");
         let signed_a = fixtures::signed(&fixtures::signature_a());
@@ -1449,10 +1450,7 @@ mod tests {
         // A review made while the policy allowed the plugin.
         let review = inspect_bytes(&signed_a, source, &data).unwrap();
 
-        policy::set_policy_for_test(Policy {
-            plugins: PluginAccess::Off,
-            ..Policy::unrestricted()
-        });
+        policy::set_policy_for_test(Policy::denying(&["plugin.install", "plugin.run"]));
         assert_eq!(
             inspect_bytes(&signed_a, source, &data).unwrap_err(),
             "The system policy does not allow plugins."

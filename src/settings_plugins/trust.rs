@@ -336,14 +336,8 @@ mod tests {
 
     #[test]
     fn the_policy_keeps_the_question_closed() {
-        use crate::policy::{Policy, TrustPolicy};
-        policy::set_policy_for_test(Policy {
-            trust: TrustPolicy {
-                sources: false,
-                ..TrustPolicy::unrestricted()
-            },
-            ..Policy::unrestricted()
-        });
+        use crate::policy::Policy;
+        policy::set_policy_for_test(Policy::denying(&["plugin.trust.*"]));
         let mut state = state();
         let _ = update(&mut state, Msg::Ask(Ask::Repo("team".into())));
         assert_eq!(state.trust_ask, None);

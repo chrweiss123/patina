@@ -203,7 +203,7 @@ impl Ai {
     /// Why the assistant cannot be used now (not allowed, off, or no provider approved).
     pub fn not_ready(&self) -> Option<&'static str> {
         use crate::i18n::tr;
-        if !crate::policy::current().ai_allowed() {
+        if !crate::rights_app::ai_allowed() {
             Some(tr("The system policy does not allow the AI assistant."))
         } else if !self.config.enabled {
             Some(tr(

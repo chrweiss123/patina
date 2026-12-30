@@ -32,7 +32,7 @@ use crate::plugin::secret::{SecretError, SecretText};
 use crate::plugin::settings::{Invalid, SettingDef, Values};
 use crate::plugin::trust::Trust;
 use crate::plugin::{self, Right};
-use crate::policy::{self, Locked, PluginAccess};
+use crate::policy::{self, Locked};
 use crate::settings_pages::{
     button_of, confirm_row, error_hint, field_button, locked_switch, muted, note_hint, page,
     path_field_padding_y, path_row, policy_hint, section, segmented_of, setting, switch,
@@ -1512,7 +1512,7 @@ fn master_section<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, M
         rows.push(error_hint(
             tr("The system policy does not allow plugins.").to_owned(),
         ));
-    } else if let PluginAccess::Listed(_) = &policy::current().plugins {
+    } else if policy::current().listed.is_some() {
         rows.push(muted(
             tr("The system policy allows only some plugins (Settings → Policy).").to_owned(),
         ));
@@ -2813,18 +2813,12 @@ pub(crate) mod tests {
         powerful.approved = ["x.test:8443".to_owned()].into();
         powerful.reads = vec![read("feed.alarms", None)];
         powerful.approved_reads = ["feed.alarms".to_owned()].into();
-        let listed = policy::Policy {
-            plugins: PluginAccess::Listed(vec![policy::AllowedPlugin {
-                name: Some("c".into()),
-                key: None,
-            }]),
-            ..policy::Policy::unrestricted()
-        };
-        let denied = policy::Policy {
-            denied_rights: [Right::ScreenRead, Right::ChannelRead].into(),
-            servers: Some(Vec::new()),
-            ..policy::Policy::unrestricted()
-        };
+        let mut listed = policy::Policy::unrestricted();
+        listed.listed = Some(vec![policy::AllowedPlugin {
+            name: Some("c".into()),
+            key: None,
+        }]);
+        let denied = policy::Policy::denying(&["pane.read", "pane.selection", "data.channel.read", "net.fetch"]);
         for current in [policy::Policy::strictest(), listed, denied] {
             policy::set_policy_for_test(current);
             let mut state = State::default();
@@ -3768,9 +3762,7 @@ section = "Timing"
         assert_eq!(state.update(Msg::AddCancel), Some(Request::ClearProbe));
         assert!(state.add.is_none());
         // Users may not add repositories: no form.
-        let mut policy = policy::Policy::unrestricted();
-        policy.repos.user_repos = false;
-        policy::set_policy_for_test(policy);
+        policy::set_policy_for_test(policy::Policy::denying(&["plugin.repo.add"]));
         assert_eq!(state.update(Msg::AddOpen), None);
         policy::set_policy_for_test(policy::Policy::unrestricted());
     }
@@ -3848,13 +3840,7 @@ section = "Timing"
         for current in [
             policy::Policy::unrestricted(),
             policy::Policy::strictest(),
-            policy::Policy {
-                repos: policy::RepoPolicy {
-                    user_repos: false,
-                    ..policy::RepoPolicy::unrestricted()
-                },
-                ..policy::Policy::unrestricted()
-            },
+            policy::Policy::denying(&["plugin.repo.add"]),
         ] {
             policy::set_policy_for_test(current);
             for probe in [

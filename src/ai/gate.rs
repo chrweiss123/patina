@@ -562,10 +562,9 @@ mod tests {
             "{sent}"
         );
         assert_eq!(passed.redacted(), 2);
-        policy.providers = crate::policy::parse("[ai]\nproviders = [\"ai.example.org\"]\n")
-            .policy
-            .ai
-            .providers;
+        crate::policy::set_policy_for_test(crate::policy::Policy::rules(
+            "only = [\"ai.chat=ai.example.org:443\"]",
+        ));
         let context = Context {
             policy_allows: true,
             agent_allowed: true,

@@ -228,8 +228,6 @@ pub struct Rules {
     pub names: Option<Vec<String>>,
     /// The providers' levels (provider id, level name).
     providers: Vec<(String, String)>,
-    /// The policy's providers (`None`: any approved one).
-    allowed: Option<Vec<crate::policy::Server>>,
     /// What redaction finds while it is on; the application adds the own patterns and the
     /// names it knows (see `App::ai_rules`).
     pub redact: Option<redact::Options>,
@@ -258,7 +256,6 @@ impl Rules {
                 .of(Kind::Provider)
                 .map(|(id, level)| (id.to_owned(), level.to_owned()))
                 .collect(),
-            allowed: policy.providers.clone(),
             redact,
         }
     }
@@ -318,9 +315,7 @@ impl Rules {
 
     /// The policy lets requests go to a provider at `host` and `port`.
     pub fn provider_allowed(&self, host: &str, port: u16) -> bool {
-        self.allowed
-            .as_ref()
-            .is_none_or(|list| list.iter().any(|server| server.allows(host, port)))
+        crate::rights_app::ai_provider_allowed(host, port)
     }
 }
 

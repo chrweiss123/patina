@@ -1,0 +1,5 @@
+version = 3
+[rights]
+deny = ["tunnel.*", "ai.agent.autonomous", "plugin.install"]
+lock = ["clipboard.history"]
+ceiling = ["pane.send=ask_each", "net.fetch=ask"]

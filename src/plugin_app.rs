@@ -388,7 +388,7 @@ impl Plugin {
 
     /// May suggest rules: the right, and the system policy allows rules from plugins.
     pub(crate) fn may_suggest_rules(&self) -> bool {
-        self.may(Right::RuleSuggest) && crate::policy::current().plugin_rules_allowed()
+        self.may(Right::RuleSuggest) && crate::rights_app::would_allow("rules.suggest", None)
     }
 
     fn sender(&self) -> Sender {
@@ -6526,7 +6526,7 @@ mod tests {
 
     #[test]
     fn a_new_plugin_starts_with_everything_it_asks_for_within_the_policy() {
-        use crate::policy::{self, Policy, Server};
+        use crate::policy::{self, Policy};
         let dir = crate::test_dir::TempDir::new();
         let mut app = crate::test_env::app();
         app.plugins = Plugins::none();
@@ -6547,13 +6547,9 @@ mod tests {
             ["alarms.example.com".to_owned(), "other.example".to_owned()].into();
         assert_eq!(app.plugin_review_default_hosts(), both);
         // The system policy filters what is ticked.
-        policy::set_policy_for_test(Policy {
-            denied_rights: [Right::Status].into(),
-            servers: Some(vec![Server::Exact(
-                crate::plugin::net::parse_host_entry("other.example").unwrap(),
-            )]),
-            ..Policy::unrestricted()
-        });
+        policy::set_policy_for_test(Policy::rules(
+            "deny = [\"dock.topbar\"]\nonly = [\"net.fetch=other.example:443\"]",
+        ));
         assert_eq!(
             app.plugin_review_defaults(),
             [Right::Network, Right::Palette].into()
@@ -6743,10 +6739,10 @@ mod tests {
     #[test]
     fn denied_rights_are_refused_although_granted() {
         use crate::policy::{self, Policy};
-        policy::set_policy_for_test(Policy {
-            denied_rights: [Right::PaneSend, Right::ScreenRead].into_iter().collect(),
-            ..Policy::unrestricted()
-        });
+        policy::set_policy_for_test(Policy::denying_plugin_rights(&[
+            Right::PaneSend,
+            Right::ScreenRead,
+        ]));
         let mut app = app_with(&["palette", "pane.send", "screen.read"]);
         assert!(
             app.plugins.list[0].installed.has(Right::PaneSend),
@@ -6772,24 +6768,16 @@ mod tests {
     #[test]
     fn approved_hosts_follow_the_policy() {
         use crate::plugin::net::parse_host_entry;
-        use crate::policy::{self, Policy, Server};
+        use crate::policy::{self, Policy};
         let mut app = net_app(Arc::new(Offline));
-        policy::set_policy_for_test(Policy {
-            servers: Some(vec![Server::Exact(
-                parse_host_entry("other.example").unwrap(),
-            )]),
-            ..Policy::unrestricted()
-        });
+        policy::set_policy_for_test(Policy::net_only(&["other.example:443"]));
         assert_eq!(hosts_of(&app, &Call::Refresh), ["other.example"]);
         // A server the policy does not allow cannot be approved again; revoking works.
         app.plugin_set_host("net", "alarms.example.com", false);
         app.plugin_set_host("net", "alarms.example.com", true);
         let hosts = |app: &App| app.plugins.list[0].installed.grants.hosts.clone();
         assert!(!hosts(&app).contains("alarms.example.com"));
-        policy::set_policy_for_test(Policy {
-            denied_rights: [Right::Network].into_iter().collect(),
-            ..Policy::unrestricted()
-        });
+        policy::set_policy_for_test(Policy::denying_plugin_rights(&[Right::Network]));
         assert!(hosts_of(&app, &Call::Refresh).is_empty());
         app.plugin_set_host("net", "alarms.example.com", true);
         assert!(!hosts(&app).contains("alarms.example.com"));
@@ -6800,11 +6788,8 @@ mod tests {
 
     #[test]
     fn the_policy_keeps_plugins_off() {
-        use crate::policy::{self, PluginAccess, Policy};
-        policy::set_policy_for_test(Policy {
-            plugins: PluginAccess::Off,
-            ..Policy::unrestricted()
-        });
+        use crate::policy::{self, Policy};
+        policy::set_policy_for_test(Policy::denying(&["plugin.install", "plugin.run"]));
         let mut app = crate::test_env::app();
         let _ = app.start_plugins(false);
         assert_eq!(app.plugins.off, Some(Off::Policy));
@@ -6817,21 +6802,19 @@ mod tests {
 
     #[test]
     fn denied_items_cannot_be_switched_on() {
-        use crate::policy::{self, AllowedPlugin, PluginAccess, Policy};
+        use crate::policy::{self, AllowedPlugin, Policy};
         let mut app = app_with(&["palette", "status"]);
         app.plugins.list[0]
             .installed
             .grants
             .rights
             .remove(&Right::Status);
-        policy::set_policy_for_test(Policy {
-            denied_rights: [Right::Status].into_iter().collect(),
-            plugins: PluginAccess::Listed(vec![AllowedPlugin {
-                name: Some("other".into()),
-                key: None,
-            }]),
-            ..Policy::unrestricted()
-        });
+        let mut policy = Policy::denying_plugin_rights(&[Right::Status]);
+        policy.listed = Some(vec![AllowedPlugin {
+            name: Some("other".into()),
+            key: None,
+        }]);
+        policy::set_policy_for_test(policy);
         let _ = app.plugin_set_right("demo", Right::Status, true);
         assert!(!app.plugins.list[0].installed.has(Right::Status));
         let _ = app.plugin_set_right("demo", Right::Palette, false);
@@ -6889,10 +6872,7 @@ mod tests {
         .unwrap();
         app.plugins.review = Some(review);
         assert!(app.plugin_review_defaults().contains(&Right::Status));
-        policy::set_policy_for_test(Policy {
-            denied_rights: [Right::Status].into_iter().collect(),
-            ..Policy::unrestricted()
-        });
+        policy::set_policy_for_test(Policy::denying_plugin_rights(&[Right::Status]));
         let defaults = app.plugin_review_defaults();
         assert!(!defaults.contains(&Right::Status));
         assert!(defaults.contains(&Right::Palette));

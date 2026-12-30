@@ -269,7 +269,7 @@ impl App {
     /// Whether an evidence log can be started for the pane: it is recordable and the system
     /// policy allows evidence logs.
     pub(crate) fn can_record(pane: &Pane) -> bool {
-        policy::current().recording_allowed() && Self::pane_recordable(pane)
+        crate::rights_app::would_allow("evidence.record", None) && Self::pane_recordable(pane)
     }
 
     /// Whether Ctrl+Shift+Alt+L is taken: the focused pane could be recorded (with the policy
@@ -311,7 +311,7 @@ impl App {
         if pane.session.is_recording() {
             return self.stop_recording_by_user(id);
         }
-        if !policy::current().recording_allowed() {
+        if !crate::rights_app::allowed("evidence.record", None) {
             self.add_notice(tr("Evidence logs are turned off by the system policy.").to_owned());
             return Task::none();
         }
@@ -452,7 +452,7 @@ impl App {
     /// policy. A notice says why it started.
     pub(crate) fn auto_record_if_due(&mut self, id: PaneId) -> Task<Message> {
         let pattern = self.settings.recording.auto_hosts.trim().to_owned();
-        if pattern.is_empty() || !policy::current().recording_allowed() {
+        if pattern.is_empty() || !crate::rights_app::would_allow("evidence.record", None) {
             return Task::none();
         }
         let Some(pane) = self.pane_by_id(id) else {
@@ -1358,10 +1358,7 @@ mod tests {
         let dir = crate::test_dir::TempDir::sub("evidence-policy");
         let mut app = app_in(&dir);
         assert_eq!(start_entries(&app), ["Start evidence log"]);
-        policy::set_policy_for_test(Policy {
-            recording: false,
-            ..Policy::unrestricted()
-        });
+        policy::set_policy_for_test(Policy::denying(&["evidence.record"]));
         assert!(start_entries(&app).is_empty(), "no entry to start");
         // The logs already written stay at hand.
         assert!(palette_entries::build(&app.palette_snapshot())

@@ -146,12 +146,12 @@ impl App {
     /// Runs `f` on the hub with the transport, the device store, the policy and the time, and
     /// carries out what it leaves to do.
     fn share_run<R>(&mut self, f: impl FnOnce(&mut Hub, &mut Env<'_>) -> R) -> (R, Task<Message>) {
-        let policy = crate::policy::current();
+        let policy = crate::remote::share::policy::SharePolicy::current();
         let state = &mut self.share;
         let mut env = Env {
             links: &mut *state.links,
             devices: &mut *state.devices,
-            policy: &policy.sharing,
+            policy: &policy,
             now: crate::clock::now_secs(),
             effects: Vec::new(),
         };
@@ -172,7 +172,7 @@ impl App {
                     self.show_toast(tr("A watched pane cannot be shared again.").to_owned());
                     return Task::none();
                 }
-                if !crate::policy::current().sharing.sharing {
+                if !crate::remote::share::policy::SharePolicy::current().sharing {
                     self.show_toast(super::hub::Refusal::Policy.text());
                     return Task::none();
                 }
@@ -337,7 +337,7 @@ impl App {
             }
         }
         // With the policy against flagged panes, a VPN flags a pane whatever the user's switch.
-        let vpn_flags = settings.hint_vpn || !crate::policy::current().sharing.share_flagged;
+        let vpn_flags = settings.hint_vpn || !crate::remote::share::policy::SharePolicy::current().share_flagged;
         if vpn_flags && pane.vpn.is_some() {
             return Some(tr("This pane is attached to a VPN.").to_owned());
         }
@@ -351,7 +351,7 @@ impl App {
 
     /// The pane menu's entry: `Some(shared)` while sharing is possible for `pane`.
     pub(crate) fn share_menu_entry(&self, pane: PaneId) -> Option<bool> {
-        (crate::policy::current().sharing.sharing
+        (crate::remote::share::policy::SharePolicy::current().sharing
             && !self.share.is_view(pane)
             && !self.remote_shells_shows(pane))
         .then(|| self.share.hub.share_of(pane).is_some())
@@ -456,7 +456,7 @@ impl App {
         }
         // A shared pane that became flagged (it connected to a hint host, got a VPN) ends its
         // share while the policy forbids sharing flagged panes.
-        if !crate::policy::current().sharing.share_flagged {
+        if !crate::remote::share::policy::SharePolicy::current().share_flagged {
             let flagged: Vec<u32> = (self.share.hub.shares.iter())
                 .filter(|s| {
                     self.any_pane(s.pane)
@@ -961,10 +961,10 @@ impl App {
                 .font(crate::fonts::UI_SEMIBOLD)
                 .into(),
         );
-        let policy = crate::policy::current();
+        let policy = crate::remote::share::policy::SharePolicy::current();
         if let Some(hint) = pane.and_then(|pane| self.share_hint(pane)) {
             rows.push(overlay::hint_colored(hint, theme::tokens().copper_text));
-            if !policy.sharing.share_flagged {
+            if !policy.share_flagged {
                 rows.push(overlay::hint_colored(
                     super::hub::Refusal::Flagged.text(),
                     theme::tokens().live_text,
@@ -1013,7 +1013,7 @@ impl App {
                     .into(),
             );
         }
-        if policy.sharing.guest_sharing {
+        if policy.guest_sharing {
             let label = row![
                 overlay::checkbox_mark(form.guest),
                 text(count_text(
@@ -1356,9 +1356,7 @@ pub(crate) mod tests {
     fn the_policy_keeps_flagged_panes_unshared_whatever_the_hint_settings() {
         let mut app = crate::test_env::app();
         let _shared = wired(&mut app);
-        let mut policy = crate::policy::Policy::unrestricted();
-        policy.sharing.share_flagged = false;
-        crate::policy::set_policy_for_test(policy);
+        crate::policy::set_policy_for_test(crate::policy::Policy::denying(&["share.flagged"]));
         let pane = app.focused().id;
         let share = |app: &mut App| {
             let _ = app.update(Message::Share(Msg::Open(Some(pane))));

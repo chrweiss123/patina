@@ -12,13 +12,13 @@ use crate::keymap::Keymap;
 use crate::layouts;
 use crate::plugin::repo::{self, RepoOrigin};
 use crate::plugin::Right;
-use crate::policy::{self, PluginAccess, Policy, Server};
+use crate::policy::{self, Policy};
 use crate::schemes::CUSTOM_PREFIX;
 use crate::session_state::{self, Layout, Snapshot};
 use crate::snippet_scope;
 use crate::snippets;
 use crate::themefile;
-use crate::tunnels::Kind;
+use crate::tunnels::{self, Kind};
 
 fn utf8(data: &[u8]) -> Option<&str> {
     std::str::from_utf8(data).ok()
@@ -301,8 +301,7 @@ const KEYS: [&str; 2] = [
 ];
 
 /// `/etc/patina/policy.toml`: parsing is deterministic, the problems are short plain lines, a
-/// broken file gives the strictest settings, and the strictest settings never allow anything a
-/// parsed policy does not.
+/// broken file gives the strictest settings, and a rule only ever takes something away.
 pub fn policy_toml(data: &[u8]) {
     let Some(text) = utf8(data) else {
         return;
@@ -327,17 +326,60 @@ pub fn policy_toml(data: &[u8]) {
         assert_eq!(parsed.policy, strict, "a broken file is not strictest");
     }
     let policy = &parsed.policy;
+    let open = Policy::unrestricted();
+    // The strictest settings refuse what an administrator is most likely to switch off.
+    for right in [
+        "plugin.install",
+        "plugin.run",
+        "rules.auto",
+        "updates.check",
+        "tunnel.start",
+        "input.history.file",
+        "evidence.record",
+        "session.persist",
+        "ssh.share",
+        "tmux.connect",
+        "clipboard.history",
+        "ai.chat",
+        "vpn.start",
+        "remote.relay.connect",
+        "share.start",
+        "library.use",
+    ] {
+        assert!(!strict.allows(right, None), "{right}");
+        assert!(!strict.may_ever(right), "{right}");
+    }
+    // A policy never opens what is closed without one, and its answers agree with each other.
+    let resources = [None, Some("a.example:443"), Some("127.0.0.1"), Some("*")];
+    for entry in patina_rights::Catalog::builtin().entries() {
+        let id = entry.right.as_str();
+        for resource in resources {
+            let allowed = policy.allows(id, resource);
+            assert_eq!(
+                allowed,
+                !matches!(policy.decide(id, resource), patina_rights::Decision::Deny(_))
+            );
+            if allowed {
+                assert!(open.allows(id, resource), "{id}");
+                assert!(policy.may_ever(id), "{id} allowed, but never");
+            }
+        }
+        if policy.only_list(id).is_some_and(|list| list.is_empty()) {
+            assert!(!policy.may_ever(id), "{id}: an empty list allows nothing");
+        }
+    }
+    assert!(policy.rights().deny.len() <= policy::MAX_RULES);
     for name in ["demo", "x"] {
         for key in [Some(KEYS[0]), Some(KEYS[1]), None] {
             let allowed = policy.plugin_allowed(name, key);
             assert!(!strict.plugin_allowed(name, key));
             assert_eq!(policy.check_plugin(name, key).is_ok(), allowed);
-            if policy.plugins == PluginAccess::Off {
+            if !policy.allows("plugin.run", None) {
                 assert!(!allowed, "plugins are off, {name} is allowed");
             }
         }
     }
-    if let PluginAccess::Listed(list) = &policy.plugins {
+    if let Some(list) = &policy.listed {
         for entry in list {
             assert!(
                 entry.name.is_some() || entry.key.is_some(),
@@ -345,45 +387,26 @@ pub fn policy_toml(data: &[u8]) {
             );
             assert!(
                 policy.plugin_allowed(entry.name.as_deref().unwrap_or("any"), entry.key.as_deref())
+                    == policy.allows("plugin.run", None)
             );
         }
+        assert!(list.len() <= policy::MAX_ALLOWED_PLUGINS);
     }
     for right in Right::ALL {
-        assert!(!strict.right_allowed(right));
-    }
-    let mut hosts = vec![
-        ("a.example".to_owned(), 443),
-        ("b.a.example".to_owned(), 443),
-        ("a.example".to_owned(), 8443),
-    ];
-    match &policy.servers {
-        Some(list) if list.is_empty() => {
-            for (host, port) in &hosts {
-                assert!(!policy.network_target_allowed(host, *port));
-            }
-        }
-        Some(list) => {
-            assert!(list.len() <= policy::MAX_SERVERS);
-            for server in list {
-                if let Server::Exact(entry) = server {
-                    assert!(policy.network_target_allowed(&entry.name, entry.port));
-                    hosts.push((entry.name.clone(), entry.port));
-                }
-            }
-        }
-        None => {
-            for (host, port) in &hosts {
-                assert!(policy.network_target_allowed(host, *port));
-            }
+        if !policy.may_ever("plugin.run") {
+            assert!(!policy.right_allowed(right));
         }
     }
-    for (host, port) in &hosts {
-        assert!(!strict.network_target_allowed(host, *port));
+    let hosts = [("a.example", 443), ("b.a.example", 443), ("a.example", 8443)];
+    for (host, port) in hosts {
+        assert_eq!(
+            policy.network_target_allowed(host, port),
+            policy.allows("net.fetch", Some(&format!("{host}:{port}")))
+        );
+        assert!(!strict.network_target_allowed(host, port) || strict.allows("net.fetch", None));
     }
-    assert!(!strict.automatic_allowed() && !strict.plugin_rules_allowed());
-    assert!(!strict.update_checks_allowed() && strict.updater_notice_only());
-    // Plugin repositories: the strictest settings allow none; every repository the policy sets
-    // has a normalized address and a key, is there once and passes the policy's own check.
+    // Plugin repositories: every repository the policy sets has a normalized address and a
+    // key, is there once and passes the policy's own check.
     assert!(!strict.repos_allowed() && !strict.official_repo_allowed());
     assert!(!strict.user_repos_allowed());
     if !policy.plugins_allowed() {
@@ -392,14 +415,13 @@ pub fn policy_toml(data: &[u8]) {
             "plugins are off, repositories are not"
         );
     }
-    let repos = &policy.repos;
-    assert!(repos.repos.len() <= policy::MAX_POLICY_REPOS);
-    for (at, entry) in repos.repos.iter().enumerate() {
+    assert!(policy.repos.len() <= policy::MAX_POLICY_REPOS);
+    for (at, entry) in policy.repos.iter().enumerate() {
         let url = repo::RepoUrl::parse(&entry.url).expect("a valid address");
         assert_eq!(url.as_str(), entry.url);
         assert!(repo::key_ok(&entry.key), "{:?}", entry.key);
         assert!(repo::one_line(&entry.name, repo::MAX_REPO_NAME));
-        assert!(!repos.repos[..at].iter().any(|other| other.url == entry.url));
+        assert!(!policy.repos[..at].iter().any(|other| other.url == entry.url));
         assert_eq!(
             policy
                 .check_repo(RepoOrigin::Policy, &entry.url, &entry.key)
@@ -410,41 +432,29 @@ pub fn policy_toml(data: &[u8]) {
             .check_repo(RepoOrigin::Policy, &entry.url, &entry.key)
             .is_err());
     }
-    if let Some(keys) = &repos.allowed_keys {
-        for key in keys {
-            assert!(repo::key_ok(key), "{key:?}");
-            assert_eq!(
-                policy
-                    .check_repo(RepoOrigin::User, "https://u.example/", key)
-                    .is_ok(),
-                policy.user_repos_allowed()
-            );
-        }
-    }
     for key in KEYS {
         assert!(strict
             .check_repo(RepoOrigin::User, "https://u.example/", key)
             .is_err());
-        if policy.user_repos_allowed() && repos.allowed_keys.is_none() {
+        if policy.user_repos_allowed() && policy.only_list("plugin.repo.add").is_none() {
             assert!(policy
                 .check_repo(RepoOrigin::User, "https://u.example/", key)
                 .is_ok());
         }
     }
-    // SSH tunnels: the strictest settings allow none; a policy check agrees with its switches.
-    assert!(!strict.tunnels.any());
-    let rules = &policy.tunnels;
+    // SSH tunnels: the strictest settings allow none; a policy check agrees with its rules.
+    assert!(!tunnels::allowed::any(&strict));
     for kind in Kind::ALL {
         for bind in ["127.0.0.1", "::1", "0.0.0.0", "192.0.2.7"] {
-            assert!(strict.tunnels.check(kind, bind).is_err());
-            let loopback = bind == "127.0.0.1" || bind == "::1";
+            assert!(tunnels::allowed::check(&strict, kind, bind).is_err());
             assert_eq!(
-                rules.check(kind, bind).is_ok(),
-                rules.kind_allowed(kind) && (loopback || !rules.loopback_only),
+                tunnels::allowed::check(policy, kind, bind).is_ok(),
+                tunnels::allowed::kind_allowed(policy, kind)
+                    && tunnels::allowed::bind_allowed(policy, bind),
                 "{kind:?} on {bind}"
             );
-            if !rules.any() {
-                assert!(rules.check(kind, bind).is_err());
+            if !tunnels::allowed::any(policy) {
+                assert!(tunnels::allowed::check(policy, kind, bind).is_err());
             }
         }
     }
