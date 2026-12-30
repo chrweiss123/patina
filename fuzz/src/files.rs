@@ -147,7 +147,10 @@ pub fn inventory_json(data: &[u8]) {
         return;
     };
     let (again, dropped) = store::parse(&written).expect("what is written reads back");
-    assert_eq!(dropped, 0, "nothing of what was written is left out:\n{written}");
+    assert_eq!(
+        dropped, 0,
+        "nothing of what was written is left out:\n{written}"
+    );
     assert_eq!(again, stored, "the written file reads back:\n{written}");
 }
 

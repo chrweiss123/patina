@@ -212,8 +212,8 @@ mod patina {
     pub mod settings_editor;
     pub mod settings_extras;
     pub mod settings_hosts;
-    pub mod settings_inventory;
     pub mod settings_index;
+    pub mod settings_inventory;
     pub mod settings_keys;
     pub mod settings_layouts;
     pub mod settings_library;
@@ -332,8 +332,8 @@ pub use editor_input::editor_input;
 pub use evidence_files::{evidence_log, redact};
 pub use export::export_file;
 pub use files::{
-    config_toml, hosts_toml, inventory_json, layouts_toml, policy_toml, run_marker, session_json, snippets_toml,
-    theme_file,
+    config_toml, hosts_toml, inventory_json, layouts_toml, policy_toml, run_marker, session_json,
+    snippets_toml, theme_file,
 };
 pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
