@@ -229,6 +229,23 @@ fn several_memories_share_one_memory_budget() {
 }
 
 #[test]
+fn a_shared_memory_does_not_escape_the_memory_budget() {
+    let rt = Runtime::start().unwrap();
+    // A memory marked `shared` (the threads proposal) of up to 4 GiB, grown over and over
+    // against a limit of 32 MiB: the limiter of the store must see it, or it is refused.
+    let grow = "(loop $l (drop (memory.grow (i32.const 1024))) (br $l)) (i32.const 0)";
+    let (_, r) = load(
+        &rt,
+        "shared",
+        component("(memory 1 65536 shared)\n", &[("init", grow)]),
+        Allowed::default(),
+        allow(),
+        small(),
+    );
+    assert!(r.is_err(), "a shared memory must not load: it is outside the limiter");
+}
+
+#[test]
 fn a_component_over_the_size_limit_is_refused() {
     let rt = Runtime::start().unwrap();
     let big = vec![0u8; crate::limits::MAX_COMPONENT + 1];
