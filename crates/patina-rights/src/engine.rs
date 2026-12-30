@@ -211,7 +211,11 @@ impl Engine {
             }),
             Level::Ask | Level::AskEach => {
                 if usable {
-                    if let Some(key) = keys.iter().find(|k| self.once.contains(*k)) {
+                    // A one-use answer belongs to the resource that was asked, never to "any resource".
+                    if let Some(key) = keys
+                        .iter()
+                        .find(|k| k.resource.as_deref() == res && self.once.contains(*k))
+                    {
                         return (Decision::Allow, Some(key.clone()));
                     }
                     // A session answer holds against a ceiling of `Ask`, not against `AskEach`.

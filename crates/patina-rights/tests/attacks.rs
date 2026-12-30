@@ -276,3 +276,32 @@ fn the_log_never_holds_the_text_of_a_command_or_a_reason() {
     let dump = format!("{:?}", e.log());
     assert!(!dump.contains("hunter2"));
 }
+
+#[test]
+fn a_once_answer_without_a_resource_is_not_a_pass_for_every_resource() {
+    let mut e = Engine::new();
+    let who = plugin("p");
+    e.grant_with(
+        Who::Subject(who.clone()),
+        &right("pane.send"),
+        None,
+        allow(Scope::Once),
+    )
+    .unwrap();
+    assert!(
+        matches!(
+            e.check(&Request::new(who.clone(), "pane.send").on("5"), 1),
+            Decision::Ask(_)
+        ),
+        "a question that named a pane is not answered by one that named none"
+    );
+    // It still answers the question that named no resource, once.
+    assert_eq!(
+        e.check(&Request::new(who.clone(), "pane.send"), 1),
+        Decision::Allow
+    );
+    assert!(matches!(
+        e.check(&Request::new(who, "pane.send"), 1),
+        Decision::Ask(_)
+    ));
+}
