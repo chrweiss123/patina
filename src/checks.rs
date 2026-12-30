@@ -552,6 +552,31 @@ pub fn clean_output(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// Whether `text` holds the prompt of a pager (`--More--`, `---- More ----`, `<--- More --->`,
+/// `---(more 12%)---`, `-- MORE --`, "Press any key to continue", `(END)`): the output stopped
+/// there for want of a key, so it is not complete and must not be read as if it were.
+pub fn paged(text: &str) -> bool {
+    text.lines().any(|line| {
+        let squeezed: String = line
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .flat_map(char::to_lowercase)
+            .collect();
+        line.trim() == "(END)"
+            || [
+                "--more--",
+                "--(more",
+                "pressanykey",
+                "presskeytocontinue",
+                "pressentertocontinue",
+                "pressreturntocontinue",
+                "hitanykey",
+            ]
+            .iter()
+            .any(|marker| squeezed.contains(marker))
+    })
+}
+
 /// Ends a run: set when the pane closes (or the run is no longer wanted); the running command
 /// is killed at once.
 #[derive(Clone, Debug, Default)]
@@ -1092,6 +1117,12 @@ impl Job {
             }),
             Ended::Cancelled => Fate::Cancelled,
             Ended::TimedOut => Fate::NoAnswer { timed_out: true },
+        };
+        // A device that pages stops its output at a prompt when it gets no key: what came
+        // before is the first page, not the answer.
+        let fate = match fate {
+            Fate::Answer(output) if paged(&output.stdout) => Fate::NoAnswer { timed_out: false },
+            other => other,
         };
         if matches!(fate, Fate::NoAnswer { .. }) {
             shown.failed += 1;
@@ -1988,5 +2019,7 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod attack;
 #[cfg(test)]
 mod replay_tests;

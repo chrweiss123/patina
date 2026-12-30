@@ -90,7 +90,9 @@ the badge says **Checks: unknown** and nothing else runs.
   cache only: `apt list --upgradable` reads it, `dnf -C` uses it without a
   refresh. A check never refreshes the cache.
 - Each command has 10 seconds, a whole run 60 seconds; output beyond 1 MiB
-  counts as no answer. A pane runs one check at a time, at most four run in
+  counts as no answer; so does an output that holds the prompt of a pager
+  (`--More--`, `(END)`, "Press any key"), which is only the first page: its check
+  shows **Unknown**, never OK, and a device that waits for the key runs into the time limit. A pane runs one check at a time, at most four run in
   all, and closing the pane ends a running check.
 - A check that was not run or got no answer shows as **Unknown** with the
   reason, never as OK. Network devices often send no exit code, so ssh ends

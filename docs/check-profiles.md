@@ -165,7 +165,7 @@ or line breaks), and it must start with one of:
   `/etc/debian_version`, `/etc/redhat-release`, `/etc/version`, `/etc/board.info`
 - `systemctl` listing units (`--failed`, `list-units`, `is-system-running`), `df` with
   output options, `uptime`, `uname`, `who -b`, `nproc`, `free`, `ip … link|addr|route|neigh
-  show`
+  show` (an interface name, address or prefix after `show`: letters, digits and `. - _ : /`)
 - package lists from the local cache: `apt list --upgradable`, `dnf -C …` or `yum -C …`
   (`check-update`, `list`, `updateinfo`), `pacman -Qu`
 
