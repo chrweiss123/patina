@@ -472,3 +472,34 @@ fn the_state_of_a_pane_is_kept_and_follows_a_swap() {
     assert_eq!(w.pane(PaneId(2)).unwrap().state, l.state);
     assert_eq!(Window::from_json(&w.to_json()).unwrap(), w);
 }
+
+#[test]
+fn a_page_works_alone_and_names_the_neighbour_of_a_closed_pane() {
+    let l = |id| Leaf::new(PaneId(id), PaneKind("terminal".into()));
+    let mut page = Page::new(TabId(1), l(1));
+    page.split(PaneId(1), Axis::Vertical, l(2), true).unwrap();
+    page.split(PaneId(2), Axis::Vertical, l(3), true).unwrap();
+    assert_eq!(page.focus, PaneId(3));
+    assert_eq!(page.neighbour_of(PaneId(3)), Some(PaneId(2)));
+    assert_eq!(page.neighbour_of(PaneId(1)), Some(PaneId(2)));
+    assert_eq!(
+        page.split(PaneId(1), Axis::Vertical, l(3), true),
+        Err(LayoutError::DuplicatePane(PaneId(3)))
+    );
+    page.equalize_at(&[]).unwrap();
+    assert!(
+        matches!(&page.root, Node::Split { parts, .. } if parts.iter().all(|p| (p.weight - 1.0 / 3.0).abs() < 1e-5))
+    );
+    assert_eq!(page.equalize_at(&[0]), Err(LayoutError::BadPath));
+    let (closed, took) = page.close(PaneId(3)).unwrap();
+    assert_eq!(
+        (closed.id, took, page.focus),
+        (PaneId(3), PaneId(2), PaneId(2))
+    );
+    page.close(PaneId(2)).unwrap();
+    assert_eq!(
+        page.close(PaneId(1)).unwrap_err(),
+        LayoutError::LastPane,
+        "the caller closes the page"
+    );
+}
