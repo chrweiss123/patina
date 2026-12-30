@@ -4,9 +4,15 @@
 
 pub const ENTRIES: &[(&str, &str)] = &[
     ("Host info", "Host-Infos"),
-    ("Host info is not available here.", "Host-Infos sind hier nicht verfügbar."),
+    (
+        "Host info is not available here.",
+        "Host-Infos sind hier nicht verfügbar.",
+    ),
     ("Warning", "Warnung"),
-    ("Hidden in presentation mode.", "Im Präsentationsmodus verborgen."),
+    (
+        "Hidden in presentation mode.",
+        "Im Präsentationsmodus verborgen.",
+    ),
     (
         "inventory.json: 1 host info entry could not be used and was left out.",
         "inventory.json: 1 Hosthinweis war nicht brauchbar und wurde weggelassen.",

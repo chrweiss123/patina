@@ -29,7 +29,9 @@
 //!
 //! Plain Rust (the fuzz crate compiles it).
 
+#[cfg(test)]
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::sync::{Mutex, PoisonError};
 
 use crate::cleantext::{is_hidden, same_name};
@@ -38,6 +40,7 @@ use crate::formats::{self, Check, Kind as Format};
 use crate::hosts::lists::HostList;
 use crate::snippet_scope::{self, Scope, Target};
 
+#[cfg(test)]
 /// The file beside the config file.
 pub const FILE: &str = "host-info.toml";
 /// Largest file read.
@@ -417,14 +420,17 @@ pub fn serialize(entries: &[Entry]) -> String {
     out
 }
 
+#[cfg(test)]
 /// Reads the file at `path`: `Ok(None)` when there is none.
 pub fn load(path: &Path) -> std::io::Result<Option<Parsed>> {
     Ok(config::read_bounded(path, MAX_FILE_BYTES)?.map(|text| parse(&text)))
 }
 
+#[cfg(test)]
 /// Backups of the file written by this process (see `config::save_protected`).
 static BACKUPS: Mutex<config::Backups> = Mutex::new(config::Backups::new());
 
+#[cfg(test)]
 /// Writes `entries` to `path` (atomic, mode 600). A file with comments of the user's own (the
 /// rewrite drops them) is first copied to `host-info.toml.bak`: `Ok(Some(backup))` then.
 pub fn save(path: &Path, entries: &[Entry]) -> Result<Option<PathBuf>, config::SaveError> {

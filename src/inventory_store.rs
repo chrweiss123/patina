@@ -79,18 +79,6 @@ impl StoredHost {
         host.groups = self.groups.clone();
         host.validate().ok().map(|()| host)
     }
-
-    pub fn from_host(host: &Host) -> Self {
-        Self {
-            name: host.name.clone(),
-            hostname: (host.hostname != host.name).then(|| host.hostname.clone()),
-            user: host.user.clone(),
-            port: host.port,
-            tags: host.tags.clone(),
-            groups: host.groups.clone(),
-            listed: false,
-        }
-    }
 }
 
 /// Tags and groups added by hand to a host that another source provides.
@@ -235,9 +223,9 @@ pub fn parse(text: &str) -> Result<(Stored, usize), String> {
     }
     for (name, facts) in raw.meta {
         let facts_ok = facts.len() <= MAX_FACTS
-            && facts
-                .iter()
-                .all(|(k, v)| valid_id(k) && v.len() <= MAX_FACT && !v.chars().any(char::is_control));
+            && facts.iter().all(|(k, v)| {
+                valid_id(k) && v.len() <= MAX_FACT && !v.chars().any(char::is_control)
+            });
         if kept.meta.len() < MAX_LABELLED && valid_name(&name) && facts_ok {
             kept.meta.insert(name, facts);
         } else {
@@ -339,7 +327,10 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
-        let big = format!(r#"{{"version": 1, "info": [], "pad": "{}"}}"#, "x".repeat(9 << 20));
+        let big = format!(
+            r#"{{"version": 1, "info": [], "pad": "{}"}}"#,
+            "x".repeat(9 << 20)
+        );
         assert!(parse(&big).is_err());
         assert!(parse(r#"{"version": 1}"#).unwrap().0.hosts.is_empty());
     }

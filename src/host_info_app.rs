@@ -640,7 +640,11 @@ mod tests {
         let dir = crate::test_dir::TempDir::sub("host-info-poll");
         let mut app = crate::test_env::app_with_config(&dir);
         assert!(app.host_info.is_empty());
-        let path = app.inventory.path().expect("beside the config file").to_owned();
+        let path = app
+            .inventory
+            .path()
+            .expect("beside the config file")
+            .to_owned();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, inventory_text("")).unwrap();
         let _ = app.update(Message::ConfigPoll);
@@ -649,19 +653,33 @@ mod tests {
         let id = host_pane(&mut app, "web-01");
         app.pane_mut(id).unwrap().info = app.host_info_card(Some("web-01"));
         assert_eq!(names(&app.focused().info), ["Web servers"]);
-        std::fs::write(&path, r#"{"version": 1, "info": [{"name": "Database", "hosts": ["db1"], "text": "x"}]}"#).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"version": 1, "info": [{"name": "Database", "hosts": ["db1"], "text": "x"}]}"#,
+        )
+        .unwrap();
         let _ = app.update(Message::ConfigPoll);
         assert!(app.focused().info.is_empty(), "{:?}", app.focused().info);
         // An entry Patina cannot use is left out, with a notice.
-        let bad = inventory_text(r#", {"name": "bad", "hosts": ["x"], "links": ["javascript:alert(1)"]}"#);
+        let bad = inventory_text(
+            r#", {"name": "bad", "hosts": ["x"], "links": ["javascript:alert(1)"]}"#,
+        );
         std::fs::write(&path, bad).unwrap();
         let _ = app.update(Message::ConfigPoll);
         assert_eq!(app.host_info.len(), 2);
-        assert!(app.notices.iter().any(|n| n.contains("inventory.json")), "{:?}", app.notices);
+        assert!(
+            app.notices.iter().any(|n| n.contains("inventory.json")),
+            "{:?}",
+            app.notices
+        );
         // The same notice at the next start.
         app = crate::test_env::app_with_config(&dir);
         assert_eq!(app.host_info.len(), 2);
-        assert!(app.notices.iter().any(|n| n.contains("inventory.json")), "{:?}", app.notices);
+        assert!(
+            app.notices.iter().any(|n| n.contains("inventory.json")),
+            "{:?}",
+            app.notices
+        );
         // Gone: nothing left.
         std::fs::remove_file(&path).unwrap();
         let _ = app.update(Message::ConfigPoll);
@@ -673,7 +691,11 @@ mod tests {
         let dir = crate::test_dir::TempDir::sub("inventory-focus");
         let mut app = crate::test_env::app_with_config(&dir);
         assert!(!app.inventory.knows("db9"));
-        let path = app.inventory.path().expect("beside the config file").to_owned();
+        let path = app
+            .inventory
+            .path()
+            .expect("beside the config file")
+            .to_owned();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(
             &path,
@@ -681,7 +703,10 @@ mod tests {
         )
         .unwrap();
         let _ = app.update(Message::WindowFocus(false));
-        assert!(!app.inventory.knows("db9"), "no watcher thread: nothing changes while away");
+        assert!(
+            !app.inventory.knows("db9"),
+            "no watcher thread: nothing changes while away"
+        );
         let _ = app.update(Message::WindowFocus(true));
         assert!(app.inventory.knows("db9") && app.is_live_host("db9"));
         // Without a change the file is not read again.

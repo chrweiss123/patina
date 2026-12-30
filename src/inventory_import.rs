@@ -101,7 +101,10 @@ impl Imported {
 pub fn import(roots: &Roots) -> Imported {
     let mut walk = Walk {
         roots,
-        canon_roots: [roots.home.canonicalize().ok(), roots.system.canonicalize().ok()],
+        canon_roots: [
+            roots.home.canonicalize().ok(),
+            roots.system.canonicalize().ok(),
+        ],
         stack: Vec::new(),
         seen: HashSet::new(),
         total: 0,
@@ -224,7 +227,11 @@ impl Walk<'_> {
             }
         };
         if self.stack.contains(&real) {
-            self.issue(path, 0, "Include loop: the file includes itself and was read once");
+            self.issue(
+                path,
+                0,
+                "Include loop: the file includes itself and was read once",
+            );
             return;
         }
         if !self.seen.insert(real.clone()) || self.seen.len() > MAX_FILES {
@@ -264,21 +271,33 @@ impl Walk<'_> {
     fn include(&mut self, from: &Path, from_real: &Path, line: u32, pattern: &str, depth: usize) {
         let user_tilde = pattern.starts_with('~') && !pattern.starts_with("~/");
         if pattern.contains(['%', '$', '[', '\\']) || user_tilde {
-            self.issue(from, line, "Include with %, $, [ ], \\ or ~user is not read");
+            self.issue(
+                from,
+                line,
+                "Include with %, $, [ ], \\ or ~user is not read",
+            );
             return;
         }
         let path = if let Some(rest) = pattern.strip_prefix("~/") {
             self.roots.home.join(rest)
         } else if Path::new(pattern).is_absolute() {
             PathBuf::from(pattern)
-        } else if from_real.starts_with(self.canon_roots[1].as_deref().unwrap_or(Path::new("/nonexistent"))) {
+        } else if from_real.starts_with(
+            self.canon_roots[1]
+                .as_deref()
+                .unwrap_or(Path::new("/nonexistent")),
+        ) {
             self.roots.system.join(pattern)
         } else {
             self.roots.home.join(".ssh").join(pattern)
         };
         let (files, complete) = expand_glob(&path);
         if !complete {
-            self.issue(from, line, "Include: the matches of the pattern are incomplete");
+            self.issue(
+                from,
+                line,
+                "Include: the matches of the pattern are incomplete",
+            );
         }
         if pattern.contains(['*', '?']) {
             if let Some(dir) = path.parent() {
@@ -287,7 +306,11 @@ impl Walk<'_> {
         }
         for file in files {
             if self.seen.len() >= MAX_FILES {
-                self.issue(from, line, "Include: more than 256 files, the rest is not read");
+                self.issue(
+                    from,
+                    line,
+                    "Include: more than 256 files, the rest is not read",
+                );
                 return;
             }
             self.file(&file, depth + 1, false);
@@ -362,7 +385,10 @@ mod tests {
         let s = setup();
         write(&s.roots.config(), "Host a\nInclude b\n");
         write(&s.roots.home.join(".ssh/b"), "Host b\nInclude c\n");
-        write(&s.roots.home.join(".ssh/c"), "Host c\nInclude b\nInclude config\n");
+        write(
+            &s.roots.home.join(".ssh/c"),
+            "Host c\nInclude b\nInclude config\n",
+        );
         let imported = import(&s.roots);
         assert_eq!(names(&imported), ["a", "b", "c"]);
         assert_eq!(imported.files, 3);
@@ -387,7 +413,11 @@ mod tests {
             );
         }
         let imported = import(&s.roots);
-        assert!(imported.hosts.len() <= MAX_DEPTH + 1, "{}", imported.hosts.len());
+        assert!(
+            imported.hosts.len() <= MAX_DEPTH + 1,
+            "{}",
+            imported.hosts.len()
+        );
         assert!(imported.issues.iter().any(|i| i.text.contains("too deep")));
     }
 
@@ -395,7 +425,10 @@ mod tests {
     fn a_link_out_of_the_home_is_refused_and_not_followed() {
         let s = setup();
         write(&s.outside.join("secret"), "Host leaked\n");
-        write(&s.roots.config(), "Include escape\nInclude ~/escape2\nHost fine\n");
+        write(
+            &s.roots.config(),
+            "Include escape\nInclude ~/escape2\nHost fine\n",
+        );
         symlink(s.outside.join("secret"), s.roots.home.join(".ssh/escape")).unwrap();
         symlink(&s.outside, s.roots.home.join("escape2")).unwrap();
         // An absolute include outside is refused as well.
@@ -404,7 +437,14 @@ mod tests {
         write(&s.roots.config(), &text);
         let imported = import(&s.roots);
         assert_eq!(names(&imported), ["fine"]);
-        assert!(imported.issues.iter().filter(|i| i.text.contains("outside")).count() >= 2);
+        assert!(
+            imported
+                .issues
+                .iter()
+                .filter(|i| i.text.contains("outside"))
+                .count()
+                >= 2
+        );
     }
 
     #[test]
@@ -425,8 +465,14 @@ mod tests {
     #[test]
     fn the_system_folder_is_allowed_and_its_relative_includes_stay_there() {
         let s = setup();
-        write(&s.roots.config(), &format!("Include {}/site.conf\n", s.roots.system.display()));
-        write(&s.roots.system.join("site.conf"), "Host site1\nInclude more.conf\n");
+        write(
+            &s.roots.config(),
+            &format!("Include {}/site.conf\n", s.roots.system.display()),
+        );
+        write(
+            &s.roots.system.join("site.conf"),
+            "Host site1\nInclude more.conf\n",
+        );
         write(&s.roots.system.join("more.conf"), "Host site2\n");
         // Not under ~/.ssh: a file of that name there is not the one.
         write(&s.roots.home.join(".ssh/more.conf"), "Host wrong\n");
@@ -440,7 +486,10 @@ mod tests {
             &s.roots.config(),
             "Include ~root/x\nInclude $HOME/x\nInclude big\nInclude fifo\nInclude bin\nInclude dir\nHost ok\n",
         );
-        write(&s.roots.home.join(".ssh/big"), &format!("# {}\n", "x".repeat(MAX_FILE_BYTES as usize)));
+        write(
+            &s.roots.home.join(".ssh/big"),
+            &format!("# {}\n", "x".repeat(MAX_FILE_BYTES as usize)),
+        );
         crate::config::make_fifo(&s.roots.home.join(".ssh/fifo"));
         fs::write(s.roots.home.join(".ssh/bin"), [0xff, 0xfe]).unwrap();
         fs::create_dir(s.roots.home.join(".ssh/dir")).unwrap();

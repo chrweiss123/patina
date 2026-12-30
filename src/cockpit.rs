@@ -78,8 +78,9 @@ pub fn tags_of<'a>(tags: &'a Tags, host: &str) -> &'a [String] {
 
 /// Whether a host matches the search `query`: every word of it must be found, case-insensitive,
 /// in the host name, the user, the source or a tag; a word starting with `#` only in the tags
-/// (the start of a tag; `#` alone: any tag).
-pub fn matches(host: &Host, source: &str, tags: &[String], query: &str) -> bool {
+/// (the start of a tag; `#` alone: any tag); `tag:x` is the same, and `group:x` finds the hosts
+/// of a group of the inventory. A plain word is also searched in the groups.
+pub fn matches(host: &Host, source: &str, tags: &[String], groups: &[String], query: &str) -> bool {
     let haystack = [
         host.name.to_lowercase(),
         host.user.as_deref().unwrap_or_default().to_lowercase(),
@@ -87,11 +88,19 @@ pub fn matches(host: &Host, source: &str, tags: &[String], query: &str) -> bool 
     ];
     query.split_whitespace().all(|word| {
         let word = word.to_lowercase();
-        match word.strip_prefix('#') {
+        if let Some(group) = word.strip_prefix("group:") {
+            return groups
+                .iter()
+                .any(|known| known.to_lowercase().starts_with(group));
+        }
+        match word.strip_prefix('#').or_else(|| word.strip_prefix("tag:")) {
             Some(tag) => tags.iter().any(|known| known.starts_with(tag)),
             None => {
                 haystack.iter().any(|field| field.contains(&word))
                     || tags.iter().any(|known| known.contains(&word))
+                    || groups
+                        .iter()
+                        .any(|known| known.to_lowercase().contains(&word))
             }
         }
     })
@@ -336,15 +345,36 @@ mod tests {
     fn search_finds_names_users_sources_and_tags() {
         let web = host("web01.example", Some("deploy"));
         let tags = vec!["prod".to_owned(), "frontend".to_owned()];
+        let groups = vec!["Berlin".to_owned()];
         for query in [
-            "", "WEB", "deploy", "web list", "#prod", "#fro", "front", "#",
+            "",
+            "WEB",
+            "deploy",
+            "web list",
+            "#prod",
+            "#fro",
+            "front",
+            "#",
+            "tag:prod",
+            "group:berlin",
+            "group:ber",
+            "group:",
+            "berlin",
+            "tag:prod group:berlin",
         ] {
-            assert!(matches(&web, "List web", &tags, query), "{query}");
+            assert!(matches(&web, "List web", &tags, &groups, query), "{query}");
         }
-        for query in ["db", "#web", "web #db", "#prod db"] {
-            assert!(!matches(&web, "List web", &tags, query), "{query}");
+        for query in [
+            "db",
+            "#web",
+            "web #db",
+            "#prod db",
+            "group:prod",
+            "tag:berlin",
+        ] {
+            assert!(!matches(&web, "List web", &tags, &groups, query), "{query}");
         }
-        assert!(!matches(&web, "List web", &[], "#"));
+        assert!(!matches(&web, "List web", &[], &[], "#"));
     }
 
     #[test]

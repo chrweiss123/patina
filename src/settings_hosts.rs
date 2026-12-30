@@ -352,7 +352,10 @@ pub struct State {
 impl State {
     /// State with the real files (`None` in tests).
     pub fn new() -> Self {
-        let mut state = Self::with_paths(crate::inventory_lists::default_path(), history::default_path());
+        let mut state = Self::with_paths(
+            crate::inventory_lists::default_path(),
+            history::default_path(),
+        );
         state.conn = crate::settings_conn::Page::new();
         let env = crate::recorder::Env::from_process();
         state.default_folder = crate::recorder::default_folder(&env)
@@ -2260,7 +2263,10 @@ mod tests {
         assert_eq!(state.editor.as_ref().map(|e| e.user.as_str()), Some("ops"));
         let _ = state.update(Msg::EditorUserMode(UserMode::None), &settings);
         let _ = state.update(Msg::EditorSave, &settings);
-        assert_eq!(crate::inventory_lists::load(&path).unwrap()[0].user, ListUser::Unset);
+        assert_eq!(
+            crate::inventory_lists::load(&path).unwrap()[0].user,
+            ListUser::Unset
+        );
         // The row says which user the list has.
         let details = |user: ListUser| {
             let mut list = list("L", None, &["a", "b", "c"]);
@@ -2405,7 +2411,10 @@ mod tests {
         let _ = state.update(Msg::EditorSave, &settings);
         assert!(state.editor.is_none());
         let want = list("DNS-live", Some("root"), &["dns-live-01", "dns-live-02"]);
-        assert_eq!(crate::inventory_lists::load(&path).unwrap(), std::slice::from_ref(&want));
+        assert_eq!(
+            crate::inventory_lists::load(&path).unwrap(),
+            std::slice::from_ref(&want)
+        );
         assert_eq!(state.lists, [want]);
         // A second new list may not take the same name.
         let _ = state.update(Msg::NewList, &settings);
@@ -2465,7 +2474,10 @@ mod tests {
         let _ = state.update(Msg::EditorUserMode(UserMode::Other), &settings);
         let _ = state.update(Msg::EditorUser("admin".into()), &settings);
         let _ = state.update(Msg::EditorSave, &settings);
-        assert_eq!(crate::inventory_lists::load(&path).unwrap()[1].user.name(), Some("admin"));
+        assert_eq!(
+            crate::inventory_lists::load(&path).unwrap()[1].user.name(),
+            Some("admin")
+        );
     }
 
     #[test]
@@ -2603,7 +2615,10 @@ mod tests {
         assert!(state.notes_changed());
         // An invalid line blocks saving.
         let _ = state.update(Msg::NotesSave, &settings);
-        assert!(crate::inventory_lists::load_file(&path).unwrap().notes.is_empty());
+        assert!(crate::inventory_lists::load_file(&path)
+            .unwrap()
+            .notes
+            .is_empty());
         let _ = view(&state, &settings);
         type_notes(&mut state, "a1   first \nb1 second", &settings);
         let _ = state.update(Msg::NotesSave, &settings);
@@ -2620,7 +2635,13 @@ mod tests {
         let _ = state.update(Msg::EditList("A".into()), &settings);
         let _ = state.update(Msg::EditorUser("root".into()), &settings);
         let _ = state.update(Msg::EditorSave, &settings);
-        assert_eq!(crate::inventory_lists::load_file(&path).unwrap().notes.len(), 2);
+        assert_eq!(
+            crate::inventory_lists::load_file(&path)
+                .unwrap()
+                .notes
+                .len(),
+            2
+        );
         type_notes(&mut state, "", &settings);
         assert!(state.notes_changed());
         let _ = state.update(Msg::NotesRevert, &settings);

@@ -41,20 +41,6 @@ const SERIAL: &str = "serial";
 const SRC: &str = "src";
 const SRC_LABEL: &str = "src_label";
 
-/// Which hosts are meant: any of the patterns (globs over name and host name), tags and groups.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Selector {
-    pub patterns: Vec<String>,
-    pub tags: Vec<String>,
-    pub groups: Vec<String>,
-}
-
-impl Selector {
-    pub fn is_empty(&self) -> bool {
-        self.patterns.is_empty() && self.tags.is_empty() && self.groups.is_empty()
-    }
-}
-
 /// Tags and groups of a host (lowercase tags).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Labels {
@@ -120,6 +106,7 @@ impl InventoryApp {
         &self.inv
     }
 
+    #[cfg(test)]
     pub fn path(&self) -> Option<&std::path::Path> {
         self.path.as_deref()
     }
@@ -187,7 +174,9 @@ impl InventoryApp {
         self.store = Stored::default();
         let shown = hosts::printable(reason);
         self.notices.push(crate::i18n::fill(
-            crate::i18n::tr("{file} cannot be read ({reason}); it is left as it is and nothing is saved to it."),
+            crate::i18n::tr(
+                "{file} cannot be read ({reason}); it is left as it is and nothing is saved to it.",
+            ),
             &[
                 ("file", &hosts::printable(&path.display().to_string())),
                 ("reason", &shown),
@@ -367,23 +356,6 @@ impl InventoryApp {
             .is_some_and(|l| l.tags.contains(LIVE_TAG))
     }
 
-    /// The hosts a selector means: those that fit a pattern, carry a tag or are in a group.
-    pub fn select(&self, selector: &Selector) -> Vec<&Host> {
-        let mut found: Vec<&Host> = Vec::new();
-        if !selector.patterns.is_empty() {
-            found.extend(self.inv.matching(&selector.patterns.join(",")));
-        }
-        for tag in &selector.tags {
-            found.extend(self.inv.by_tag(tag));
-        }
-        for group in &selector.groups {
-            found.extend(self.inv.by_group(group));
-        }
-        let mut seen = HashSet::new();
-        found.retain(|host| seen.insert(host.key.0.as_str()));
-        found
-    }
-
     // ---- changing ----
 
     /// Writes the store; the inventory is made again first.
@@ -410,8 +382,10 @@ impl InventoryApp {
             }
             self.backed_up = true;
         }
-        crate::config::write_atomic(&path, |file| std::io::Write::write_all(file, text.as_bytes()))
-            .map_err(|e| hosts::write_error(&path, e))?;
+        crate::config::write_atomic(&path, |file| {
+            std::io::Write::write_all(file, text.as_bytes())
+        })
+        .map_err(|e| hosts::write_error(&path, e))?;
         self.stamp = stamp_of(&path);
         self.dropped = 0;
         Ok(())
@@ -485,7 +459,10 @@ impl InventoryApp {
     ) -> Result<(), String> {
         let tags: BTreeSet<String> = tags.iter().map(|t| t.to_lowercase()).collect();
         if tags.iter().chain(groups).any(|l| !valid_label(l)) {
-            return Err(crate::i18n::tr("A tag or group has no spaces or commas and at most 64 characters.").to_owned());
+            return Err(crate::i18n::tr(
+                "A tag or group has no spaces or commas and at most 64 characters.",
+            )
+            .to_owned());
         }
         if !self.knows(name) {
             return Err(crate::i18n::tr("This host is not known.").to_owned());
@@ -496,7 +473,11 @@ impl InventoryApp {
             host.groups = groups.clone();
             host.listed &= !host.groups.is_empty();
         } else {
-            let own = self.provided.get(&name.to_lowercase()).cloned().unwrap_or_default();
+            let own = self
+                .provided
+                .get(&name.to_lowercase())
+                .cloned()
+                .unwrap_or_default();
             let entry = store::StoredLabels {
                 tags: tags.difference(&own.tags).cloned().collect(),
                 groups: groups.difference(&own.groups).cloned().collect(),
@@ -534,18 +515,27 @@ impl InventoryApp {
         self.inv
             .iter()
             .filter(|h| !h.tags.is_empty())
-            .map(|h| (hosts::host_key(&row_name(h)), h.tags.iter().cloned().collect()))
+            .map(|h| {
+                (
+                    hosts::host_key(&row_name(h)),
+                    h.tags.iter().cloned().collect(),
+                )
+            })
             .collect()
     }
 
-    /// The facts kept about a host by name (empty without any).
-    pub fn fact(&self, name: &str, key: &str) -> Option<&str> {
-        self.store
-            .meta
+    /// The groups of every host, in the same way.
+    pub fn group_map(&self) -> BTreeMap<String, Vec<String>> {
+        self.inv
             .iter()
-            .find(|(n, _)| n.eq_ignore_ascii_case(name))
-            .and_then(|(_, facts)| facts.get(key))
-            .map(String::as_str)
+            .filter(|h| !h.groups.is_empty())
+            .map(|h| {
+                (
+                    hosts::host_key(&row_name(h)),
+                    h.groups.iter().cloned().collect(),
+                )
+            })
+            .collect()
     }
 
     fn set_fact(&mut self, name: &str, key: &str, value: Option<String>) {
@@ -568,6 +558,7 @@ impl InventoryApp {
 
     /// Sets the hosts a module provides (an empty list takes them away). Hosts that clash with
     /// a manual or ssh_config host are left out with a notice.
+    #[cfg(test)]
     pub fn set_module(&mut self, module: &str, hosts: Vec<Host>) {
         if hosts.is_empty() {
             self.modules.remove(module);
@@ -589,7 +580,9 @@ impl InventoryApp {
         }
         let known: Vec<String> = self.modules.keys().cloned().collect();
         let changed = known.iter().any(|m| !by_module.contains_key(m))
-            || by_module.iter().any(|(m, h)| self.modules.get(m) != Some(h));
+            || by_module
+                .iter()
+                .any(|(m, h)| self.modules.get(m) != Some(h));
         if changed {
             self.modules = by_module;
             self.rebuild();
@@ -827,7 +820,10 @@ impl InventoryApp {
 
     /// Makes the lists, notes and connection types of `file` the inventory's: lists that are not
     /// in it are removed. One save for all (the path-based `hosts::lists` functions use it).
-    pub fn apply_hosts_file(&mut self, file: &crate::hosts::lists::HostsFile) -> Result<(), String> {
+    pub fn apply_hosts_file(
+        &mut self,
+        file: &crate::hosts::lists::HostsFile,
+    ) -> Result<(), String> {
         let wanted: HashSet<&str> = file.lists.iter().map(|l| l.name.as_str()).collect();
         let stale: Vec<String> = self
             .store
@@ -935,7 +931,11 @@ impl InventoryApp {
     }
 
     pub fn set_info(&mut self, entries: &[Entry]) -> Result<(), String> {
-        self.store.info = entries.iter().take(store::MAX_INFO).map(stored_of).collect();
+        self.store.info = entries
+            .iter()
+            .take(store::MAX_INFO)
+            .map(stored_of)
+            .collect();
         self.commit()
     }
 }
@@ -1168,10 +1168,13 @@ mod tests {
         let mut app = InventoryApp::open(Some(path.clone()), Some(roots.clone()));
         assert_eq!(names(&app), ["web01", "db01"]);
         app.add_manual(manual("nas")).unwrap();
-        app.set_labels("db01", &tags(&["prod"]), &tags(&["data"])).unwrap();
-        app.set_labels("nas", &tags(&["backup"]), &tags(&[])).unwrap();
+        app.set_labels("db01", &tags(&["prod"]), &tags(&["data"]))
+            .unwrap();
+        app.set_labels("nas", &tags(&["backup"]), &tags(&[]))
+            .unwrap();
         // The comment's tags are the source's: they come back whatever is stored.
-        app.set_labels("web01", &tags(&["web", "edge"]), &tags(&["frontend"])).unwrap();
+        app.set_labels("web01", &tags(&["web", "edge"]), &tags(&["frontend"]))
+            .unwrap();
         // The ssh configuration changes: a host goes, one is added; the labels stay.
         std::fs::write(roots.config(), "Host db01\nHost new01\n").unwrap();
         app.rescan_ssh();
@@ -1189,7 +1192,10 @@ mod tests {
         let mut app = InventoryApp::open(Some(path.clone()), None);
         app.add_manual(manual("a")).unwrap();
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         assert!(!app.refresh(), "our own write is not a change");
         std::fs::write(&path, r#"{"version": 1, "hosts": [{"name": "edited"}]}"#).unwrap();
         // The modification time can be the same second: the length differs.
@@ -1213,14 +1219,20 @@ mod tests {
     fn entries_left_out_are_counted_and_the_file_is_backed_up_before_a_rewrite() {
         let (_dir, _roots, path) = with_files();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let original = r#"{"version": 1, "hosts": [{"name": "-oProxyCommand=x"}, {"name": "good"}]}"#;
+        let original =
+            r#"{"version": 1, "hosts": [{"name": "-oProxyCommand=x"}, {"name": "good"}]}"#;
         std::fs::write(&path, original).unwrap();
         let mut app = InventoryApp::open(Some(path.clone()), None);
         assert_eq!(names(&app), ["good"]);
         assert_eq!(app.take_notices().len(), 1);
         app.add_manual(manual("more")).unwrap();
-        assert_eq!(std::fs::read_to_string(path.with_extension("json.bak")).unwrap(), original);
-        assert!(!std::fs::read_to_string(&path).unwrap().contains("ProxyCommand"));
+        assert_eq!(
+            std::fs::read_to_string(path.with_extension("json.bak")).unwrap(),
+            original
+        );
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("ProxyCommand"));
     }
 
     #[test]
@@ -1233,7 +1245,10 @@ mod tests {
         with_user.user = Some("-l".into());
         assert!(app.add_manual(with_user).is_err());
         assert!(app.add_manual(manual("fine")).is_ok());
-        assert!(app.add_manual(manual("FINE")).is_err(), "names are unique ignoring case");
+        assert!(
+            app.add_manual(manual("FINE")).is_err(),
+            "names are unique ignoring case"
+        );
     }
 
     #[test]
@@ -1265,9 +1280,18 @@ mod tests {
                 ("manual.nas".to_owned(), true),
             ]
         );
-        assert!(app.inventory().get(&HostKey("manual.nas".into())).unwrap().source == Source::Manual);
+        assert!(
+            app.inventory()
+                .get(&HostKey("manual.nas".into()))
+                .unwrap()
+                .source
+                == Source::Manual
+        );
         let notices = app.take_notices();
-        assert!(notices.iter().any(|n| n.contains("plugin.cmdb")), "{notices:?}");
+        assert!(
+            notices.iter().any(|n| n.contains("plugin.cmdb")),
+            "{notices:?}"
+        );
         // The module's rows come back as they were loaded (extras are keyed by them).
         let fresh = app.inventory().by_name("fresh").unwrap();
         assert_eq!(row(fresh), rows[2]);
@@ -1301,7 +1325,9 @@ mod tests {
         let members: BTreeSet<String> = got[0].hosts.iter().map(ListHost::entry).collect();
         assert_eq!(
             members,
-            ["admin@ns2", "existing", "fe80::1", "ns1"].map(String::from).into()
+            ["admin@ns2", "existing", "fe80::1", "ns1"]
+                .map(String::from)
+                .into()
         );
         // Dropping a host from the list takes a host only the list made; `existing` stays.
         let mut smaller = list;
@@ -1313,7 +1339,13 @@ mod tests {
         let mut renamed = app.host_lists()[0].clone();
         renamed.name = "dns".into();
         app.put_list(renamed, Some("dns-live"), true).unwrap();
-        assert_eq!(app.host_lists().iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["dns"]);
+        assert_eq!(
+            app.host_lists()
+                .iter()
+                .map(|l| l.name.as_str())
+                .collect::<Vec<_>>(),
+            ["dns"]
+        );
         app.remove_list("dns").unwrap();
         assert!(app.host_lists().is_empty());
         assert_eq!(names(&app), ["existing"]);
@@ -1327,8 +1359,12 @@ mod tests {
             text: "core switch".into(),
         }])
         .unwrap();
-        app.set_connections(vec![HostConnection::new("sw01", Connect::Telnet(2001), None)])
-            .unwrap();
+        app.set_connections(vec![HostConnection::new(
+            "sw01",
+            Connect::Telnet(2001),
+            None,
+        )])
+        .unwrap();
         assert_eq!(app.notes()[0].text, "core switch");
         assert_eq!(app.connections()[0].connect(), Some(Connect::Telnet(2001)));
         // Notes replace each other, connections stay.
@@ -1366,29 +1402,27 @@ mod tests {
     }
 
     #[test]
-    fn selecting_by_pattern_tag_and_group() {
+    fn the_inventory_selects_by_pattern_tag_and_group() {
         let mut app = InventoryApp::open(None, None);
-        for (name, tag, group) in [("web1", "prod", "front"), ("web2", "test", "front"), ("db1", "prod", "data")] {
+        for (name, tag, group) in [
+            ("web1", "prod", "front"),
+            ("web2", "test", "front"),
+            ("db1", "prod", "data"),
+        ] {
             let mut h = manual(name);
             h.tags.insert(tag.into());
             h.groups.insert(group.into());
             app.add_manual(h).unwrap();
         }
-        let pick = |s: &Selector| -> Vec<String> {
-            app.select(s).iter().map(|h| h.name.clone()).collect()
-        };
-        let sel = |p: &[&str], t: &[&str], g: &[&str]| Selector {
-            patterns: p.iter().map(|s| s.to_string()).collect(),
-            tags: t.iter().map(|s| s.to_string()).collect(),
-            groups: g.iter().map(|s| s.to_string()).collect(),
-        };
-        assert_eq!(pick(&sel(&["web*"], &[], &[])), ["web1", "web2"]);
-        assert_eq!(pick(&sel(&[], &["prod"], &[])), ["web1", "db1"]);
-        assert_eq!(pick(&sel(&["db*"], &["test"], &["front"])), ["db1", "web2", "web1"]);
-        assert!(pick(&Selector::default()).is_empty());
+        let names =
+            |hosts: Vec<&Host>| -> Vec<String> { hosts.iter().map(|h| h.name.clone()).collect() };
+        assert_eq!(names(app.inventory().matching("web*")), ["web1", "web2"]);
+        assert_eq!(names(app.inventory().by_tag("prod")), ["web1", "db1"]);
+        assert_eq!(names(app.inventory().by_group("FRONT")), ["web1", "web2"]);
         assert!(app.labels_of("WEB1").unwrap().tags.contains("prod"));
         assert!(!app.is_live_tagged("web1"));
-        app.set_labels("web1", &tags(&["live"]), &tags(&[])).unwrap();
+        app.set_labels("web1", &tags(&["live"]), &tags(&[]))
+            .unwrap();
         assert!(app.is_live_tagged("root@Web1."));
     }
 
@@ -1400,7 +1434,11 @@ mod tests {
                 let mut h = Host::manual(&format!("srv{i:05}"), &format!("srv{i:05}.example.org"));
                 h.key = HostKey(format!("bulk.srv{i:05}"));
                 h.source = Source::Module(ModuleId("bulk".into()));
-                h.tags.insert(if i % 100 == 0 { "edge".into() } else { "node".into() });
+                h.tags.insert(if i % 100 == 0 {
+                    "edge".into()
+                } else {
+                    "node".into()
+                });
                 h
             })
             .collect();
@@ -1411,9 +1449,13 @@ mod tests {
             assert!(found.len() <= patina_inventory::MAX_FIND);
         }
         assert_eq!(app.inventory().find("srv09999")[0].name, "srv09999");
-        assert_eq!(app.select(&Selector { tags: vec!["edge".into()], ..Selector::default() }).len(), 100);
+        assert_eq!(app.inventory().by_tag("edge").len(), 100);
         // 10k hosts, six searches: far below a second even in a debug build on a busy machine.
-        assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[test]

@@ -100,6 +100,8 @@ pub struct State {
     /// The highlighted row, an index into `shown`.
     pub selected: usize,
     pub tags: Tags,
+    /// The groups of the hosts in the inventory, by the same keys.
+    pub groups: Tags,
     /// The tags typed for the highlighted host, while they are edited.
     pub draft: Option<String>,
     /// The results of the checks by host key (only of hosts the user checked).
@@ -123,6 +125,7 @@ impl State {
 
     fn refilter(&mut self) {
         let tags = &self.tags;
+        let groups = &self.groups;
         let query = &self.query;
         self.shown = self
             .rows
@@ -138,6 +141,7 @@ impl State {
                     &row.host,
                     &sources,
                     cockpit::tags_of(tags, &row.host.name),
+                    cockpit::tags_of(groups, &row.host.name),
                     query,
                 )
             })
@@ -206,6 +210,7 @@ impl App {
         self.w.cockpit.errors.clear();
         self.reload_inventory();
         self.w.cockpit.tags = self.inventory.tag_map();
+        self.w.cockpit.groups = self.inventory.group_map();
     }
 
     fn cockpit_loaded(
@@ -328,6 +333,7 @@ impl App {
                 }
                 let state = &mut self.w.cockpit;
                 state.tags = self.inventory.tag_map();
+                state.groups = self.inventory.group_map();
                 state.draft = None;
                 state.refilter();
             }

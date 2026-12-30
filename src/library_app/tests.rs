@@ -1144,11 +1144,7 @@ fn host_info_goes_through_a_library_and_shows_at_once() {
     let remote = remote(dir.path());
     let (mut a, mut b) = (app(&dir, "a"), app(&dir, "b"));
     let id_a = add_library(&mut a, &remote);
-    let info_a = a
-        .library
-        .hosts_file
-        .clone()
-        .unwrap();
+    let info_a = a.library.hosts_file.clone().unwrap();
     let entry = |text: &str| host_info::Entry {
         name: "Web".into(),
         scope: crate::snippet_scope::Scope {
@@ -1174,11 +1170,7 @@ fn host_info_goes_through_a_library_and_shows_at_once() {
     // B takes it into its own file and shows it without a restart.
     let id_b = add_library(&mut b, &remote);
     let _ = b.library_request(Request::Apply);
-    let info_b = b
-        .library
-        .hosts_file
-        .clone()
-        .unwrap();
+    let info_b = b.library.hosts_file.clone().unwrap();
     let read_b = || crate::inventory_lists::load_info(&info_b).unwrap();
     assert_eq!(read_b(), [entry("Maintenance on **Tuesdays**")]);
     assert_eq!(*b.host_info, read_b());

@@ -210,11 +210,11 @@ mod session_state;
 mod settings_ai;
 mod settings_ai_levels;
 mod settings_conn;
-mod settings_inventory;
 mod settings_editor;
 mod settings_extras;
 mod settings_hosts;
 mod settings_index;
+mod settings_inventory;
 mod settings_keys;
 mod settings_layouts;
 mod settings_library;
@@ -7682,7 +7682,9 @@ impl App {
             hostdialog::Outcome::Open(request) => {
                 self.w.host_dialog = None;
                 // A failed save (or the backup it made) is reported, the hosts are opened anyway.
-                if let (Some(list), Some(path)) = (request.save, crate::inventory_lists::default_path()) {
+                if let (Some(list), Some(path)) =
+                    (request.save, crate::inventory_lists::default_path())
+                {
                     match crate::inventory_lists::add_list_keeping_mark(&path, list) {
                         Ok(None) => {}
                         Ok(Some(notice)) | Err(notice) => self.add_notice(notice),

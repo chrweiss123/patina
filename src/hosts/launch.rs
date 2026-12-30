@@ -556,7 +556,12 @@ mod tests {
         let mut ports = std::collections::HashMap::new();
         ports.insert("port-test-host".to_owned(), 2222);
         set_ports(ports);
-        let typed = host("Port-Test-Host", Some("ann"), SourceId::List("x".into()), Connect::Ssh);
+        let typed = host(
+            "Port-Test-Host",
+            Some("ann"),
+            SourceId::List("x".into()),
+            Connect::Ssh,
+        );
         let (_, args) = command(&typed, None).unwrap();
         assert_eq!(args, ["-l", "ann", "-p", "2222", "--", "Port-Test-Host"]);
         // ssh decides for a host of its own configuration; other ways of connecting have no -p.

@@ -21,7 +21,7 @@ use crate::persist_proto::Refusal;
 use crate::session::{GridSize, Session};
 use crate::session_state::{self, PaneSnap, Snapshot};
 use crate::{
-    cell_pixels, connection, editor_app, guard, panename, policy, windows, App, Message, Pane, Tab,
+    cell_pixels, connection, editor_app, panename, policy, windows, App, Message, Pane, Tab,
 };
 
 /// The answer to "Keep your shells running?".

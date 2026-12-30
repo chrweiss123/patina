@@ -90,7 +90,11 @@ pub fn labels_of<'a>(
 ) -> Vec<String> {
     tags.into_iter()
         .map(|tag| format!("tag:{tag}"))
-        .chain(groups.into_iter().map(|group| format!("group:{}", group.to_lowercase())))
+        .chain(
+            groups
+                .into_iter()
+                .map(|group| format!("group:{}", group.to_lowercase())),
+        )
         .collect()
 }
 

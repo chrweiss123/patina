@@ -32,11 +32,11 @@ use crate::host_info::{Entry, Link};
 use crate::hosts::lists::HostList;
 use crate::hosts::{self, Connect, Host, SourceId};
 use crate::i18n::{fill, tr};
-use patina_ids::HostKey;
-use patina_inventory::Inventory;
 use crate::icons::{self, Glyph};
 use crate::overlay::{self, CardKind, Place};
 use crate::theme::{self, dim, ButtonKind, PillKind};
+use patina_ids::HostKey;
+use patina_inventory::Inventory;
 
 /// Most rows shown at once (the best matches); keeps typing fast with many hosts.
 pub const MAX_ROWS: usize = 200;
@@ -399,7 +399,11 @@ impl Picker {
                 }
             }
         }
-        matches.extend(hosts::search(&self.query, others).into_iter().map(|h| (h, None)));
+        matches.extend(
+            hosts::search(&self.query, others)
+                .into_iter()
+                .map(|h| (h, None)),
+        );
         let (rows, keys): (Vec<Host>, Vec<Option<String>>) = typed
             .into_iter()
             .map(|host| (host, None))
@@ -629,11 +633,7 @@ fn typed_connection(query: &str) -> Option<(&str, Option<Connect>)> {
 /// Loads the hosts of the enabled built-in sources (history, Teleport), the serial consoles and
 /// the plugins' sources; the inventory's own hosts join in `InventoryApp::compose`. Blocks (files, `tsh` with
 /// a timeout): only ever called on a background thread.
-pub fn load(
-    history: bool,
-    teleport: bool,
-    extra: Vec<Box<dyn hosts::HostSource>>,
-) -> Found {
+pub fn load(history: bool, teleport: bool, extra: Vec<Box<dyn hosts::HostSource>>) -> Found {
     let mut registry = hosts::Registry::with_builtin(|id| match id {
         hosts::SOURCE_HISTORY => history,
         hosts::SOURCE_TELEPORT => teleport,
@@ -1828,7 +1828,11 @@ mod tests {
         let chips: Vec<String> = picker.chips(at).into_iter().map(|(t, _)| t).collect();
         assert_eq!(chips, ["#prod", "berlin"]);
         picker.set_query("old".into());
-        let at = picker.rows().iter().position(|h| h.name == "old-box").unwrap();
+        let at = picker
+            .rows()
+            .iter()
+            .position(|h| h.name == "old-box")
+            .unwrap();
         assert!(picker.chips(at).is_empty());
     }
 }

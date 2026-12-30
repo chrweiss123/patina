@@ -42,6 +42,7 @@ use crate::i18n::{fill, tr};
 
 /// Id of the `~/.ssh/config` source (also the settings flag).
 pub const SOURCE_SSH: &str = "ssh";
+#[cfg(test)]
 /// Id of the source for the user's own host lists.
 pub const SOURCE_LISTS: &str = "lists";
 /// Id of the connection history source.

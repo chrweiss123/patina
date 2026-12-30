@@ -49,16 +49,25 @@
 //! a name or with a name used before), the file is copied to `hosts.toml.bak`, as for the
 //! settings (`config::save_protected`).
 
+#[cfg(test)]
 use std::io::Write;
+#[cfg(test)]
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::sync::Mutex;
 
 use super::launch::{validate_host, validate_user};
-use super::{Connect, Host, HostSource, SourceId, SOURCE_LISTS};
+use super::Connect;
+#[cfg(test)]
+use super::SOURCE_LISTS;
+#[cfg(test)]
+use super::{Host, HostSource, SourceId};
+#[cfg(test)]
 use crate::config;
 use crate::formats::{self, Kind as Format};
 use crate::i18n::{fill, tr};
 
+#[cfg(test)]
 const FILE_NAME: &str = "hosts.toml";
 /// The first line of the file as Patina writes it.
 const HEADER: &str = "# Patina host lists. Written by Patina; comments are not kept.";
@@ -283,6 +292,7 @@ impl Connections {
         self.0.get(&note_key(host))
     }
 
+    #[cfg(test)]
     /// How `host` is reached: its entry's connection, else ssh.
     pub fn connect(&self, host: &str) -> Connect {
         self.get(host)
@@ -378,7 +388,10 @@ impl HostList {
         self.name = self.name.trim().to_owned();
         // A list is a group of the inventory: its name is a label (no spaces or commas).
         if !patina_inventory::valid_label(&self.name) {
-            return Err(tr("The list name must be 1 to 64 characters long, without spaces or commas.").to_owned());
+            return Err(tr(
+                "The list name must be 1 to 64 characters long, without spaces or commas.",
+            )
+            .to_owned());
         }
         if let ListUser::Other(user) = &self.user {
             let user = user.trim().to_owned();
@@ -419,18 +432,13 @@ fn invalid_user(user: &str) -> String {
     )
 }
 
+#[cfg(test)]
 /// The real file. In tests: `None`.
 pub fn default_path() -> Option<PathBuf> {
     super::files::config_file(FILE_NAME)
 }
 
-/// The saved host lists of the real file (an unreadable file: none; in tests: none).
-pub fn saved() -> Vec<HostList> {
-    default_path()
-        .and_then(|path| load(&path).ok())
-        .unwrap_or_default()
-}
-
+#[cfg(test)]
 /// Reads all lists. A missing file means no lists. Lists without a name and
 /// later lists with an already used name are dropped; entries are kept as written
 /// (the source filters invalid ones).
@@ -438,6 +446,7 @@ pub fn load(path: &Path) -> Result<Vec<HostList>, String> {
     load_file(path).map(|file| file.lists)
 }
 
+#[cfg(test)]
 /// Reads the lists (as `load` does) and the notes (cleaned, see `clean_notes`). A missing file
 /// holds nothing.
 pub fn load_file(path: &Path) -> Result<HostsFile, String> {
@@ -450,6 +459,7 @@ pub fn load_file(path: &Path) -> Result<HostsFile, String> {
     Ok(kept(file))
 }
 
+#[cfg(test)]
 /// The notice for host lists text `text` written by a newer Patina, if it is such a text. The
 /// lists have no notices of their own when they are read, so the page that shows them says it.
 pub fn newer_notice(text: &str) -> Option<String> {
@@ -457,12 +467,6 @@ pub fn newer_notice(text: &str) -> Option<String> {
         formats::Check::Newer(version) => Some(formats::newer_notice(Format::Hosts, version)),
         formats::Check::Ok(_) | formats::Check::Invalid => None,
     }
-}
-
-/// [`newer_notice`] of the file at `path` (a missing or unreadable file: none).
-pub fn newer_notice_at(path: &Path) -> Option<String> {
-    let text = super::files::read_bounded(path, MAX_FILE_BYTES).ok()??;
-    newer_notice(&text)
 }
 
 /// What Patina keeps of a file as it was read.
@@ -481,6 +485,7 @@ fn named_once(mut lists: Vec<HostList>) -> Vec<HostList> {
     lists
 }
 
+#[cfg(test)]
 /// Whether rewriting a file with this text would drop something of it: lists `load` leaves out,
 /// keys and tables Patina does not know, or comments of the user's own. (A file that cannot be
 /// read at all is never rewritten: `load` refuses it first.)
@@ -496,9 +501,11 @@ fn loses(text: &str) -> bool {
         || config::has_own_comments(text, &serialize(&kept), &[HEADER])
 }
 
+#[cfg(test)]
 /// Backups of host list files written by this process (see `config::save_protected`).
 static BACKUPS: Mutex<config::Backups> = Mutex::new(config::Backups::new());
 
+#[cfg(test)]
 /// Writes the lists and notes (atomic, mode 600). A file with content the rewrite would drop is
 /// backed up first: `Ok(Some(notice))` then says where.
 pub fn save(path: &Path, file: &HostsFile) -> Result<Option<String>, String> {
@@ -529,6 +536,7 @@ pub fn save(path: &Path, file: &HostsFile) -> Result<Option<String>, String> {
     }
 }
 
+#[cfg(test)]
 /// Adds a list, or replaces the one with the same name (in place). The list is
 /// normalized first; the notes stay. Refuses to touch a file that cannot be read.
 /// `Ok(Some(notice))`: the old file was backed up (see `save`).
@@ -536,12 +544,14 @@ pub fn add_list(path: &Path, list: HostList) -> Result<Option<String>, String> {
     put_list(path, list, false)
 }
 
+#[cfg(test)]
 /// `add_list` for a list from a place that does not show "Only on this device" (the "Open
 /// hosts" dialog): a list it replaces keeps that mark.
 pub fn add_list_keeping_mark(path: &Path, list: HostList) -> Result<Option<String>, String> {
     put_list(path, list, true)
 }
 
+#[cfg(test)]
 fn put_list(path: &Path, list: HostList, keep_mark: bool) -> Result<Option<String>, String> {
     let mut list = list.normalized()?;
     let mut file = load_file(path)?;
@@ -557,6 +567,7 @@ fn put_list(path: &Path, list: HostList, keep_mark: bool) -> Result<Option<Strin
     save(path, &file)
 }
 
+#[cfg(test)]
 /// Removes the list with this name, if there is one (otherwise the file is left alone).
 /// `Ok(Some(notice))`: the old file was backed up (see `save`).
 pub fn remove_list(path: &Path, name: &str) -> Result<Option<String>, String> {
@@ -569,6 +580,7 @@ pub fn remove_list(path: &Path, name: &str) -> Result<Option<String>, String> {
     save(path, &file)
 }
 
+#[cfg(test)]
 /// Replaces all notes (cleaned, see `clean_notes`); the lists stay. Refuses to touch a file
 /// that cannot be read. `Ok(Some(notice))`: the old file was backed up (see `save`).
 pub fn set_notes(path: &Path, notes: Vec<HostNote>) -> Result<Option<String>, String> {
@@ -577,6 +589,7 @@ pub fn set_notes(path: &Path, notes: Vec<HostNote>) -> Result<Option<String>, St
     save(path, &file)
 }
 
+#[cfg(test)]
 /// Replaces all connections (cleaned, see `clean_connections`); lists and notes stay. Refuses
 /// to touch a file that cannot be read. `Ok(Some(notice))`: the old file was backed up.
 pub fn set_connections(
@@ -588,11 +601,13 @@ pub fn set_connections(
     save(path, &file)
 }
 
+#[cfg(test)]
 /// All lists as hosts; each list is its own source (`SourceId::List(name)`).
 pub struct ListsSource {
     path: Option<PathBuf>,
 }
 
+#[cfg(test)]
 impl ListsSource {
     pub fn new() -> Self {
         Self {
@@ -606,6 +621,7 @@ impl ListsSource {
     }
 }
 
+#[cfg(test)]
 impl HostSource for ListsSource {
     fn id(&self) -> &str {
         SOURCE_LISTS

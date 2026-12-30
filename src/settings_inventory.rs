@@ -358,7 +358,9 @@ fn labels_from(text: &str) -> Result<std::collections::BTreeSet<String>, String>
         }
         let word = word.trim_start_matches('#').to_lowercase();
         if !valid_label(&word) {
-            return Err(tr("A tag or group has no spaces or commas and at most 64 characters.").to_owned());
+            return Err(
+                tr("A tag or group has no spaces or commas and at most 64 characters.").to_owned(),
+            );
         }
         out.insert(word);
     }
@@ -369,7 +371,11 @@ fn msg(msg: Msg) -> Message {
     Message::Hosts(crate::settings_hosts::Msg::Inventory(msg))
 }
 
-fn action_button<'a>(label: &'static str, on_press: Option<Msg>, kind: ButtonKind) -> Element<'a, Message> {
+fn action_button<'a>(
+    label: &'static str,
+    on_press: Option<Msg>,
+    kind: ButtonKind,
+) -> Element<'a, Message> {
     button_of(tr(label), kind, on_press.map(msg))
 }
 
@@ -379,7 +385,9 @@ pub fn view(page: &Page) -> Element<'_, Message> {
     if !page.available() {
         return section(
             title,
-            vec![muted(tr("Not available: no folder for the host lists.").to_owned())],
+            vec![muted(
+                tr("Not available: no folder for the host lists.").to_owned(),
+            )],
         );
     }
     let mut rows: Vec<Element<'_, Message>> = Vec::new();
@@ -387,15 +395,13 @@ pub fn view(page: &Page) -> Element<'_, Message> {
         rows.push(error_hint(note.clone()));
     }
     rows.push(import_status(page));
-    rows.push(
-        field(
-            "inventory-filter",
-            tr("Search hosts"),
-            &page.filter,
-            |text| msg(Msg::Filter(text)),
-            Length::Fixed(dim::scaled(FIELD_WIDTH)),
-        ),
-    );
+    rows.push(field(
+        "inventory-filter",
+        tr("Search hosts"),
+        &page.filter,
+        |text| msg(Msg::Filter(text)),
+        Length::Fixed(dim::scaled(FIELD_WIDTH)),
+    ));
     let (shown, more) = page.shown();
     if shown.is_empty() {
         rows.push(muted(tr("No matching hosts").to_owned()));
@@ -419,7 +425,11 @@ pub fn view(page: &Page) -> Element<'_, Message> {
         _ => rows.push(
             row![
                 space::horizontal(),
-                action_button("Add host", page.draft.is_none().then_some(Msg::New), ButtonKind::Secondary)
+                action_button(
+                    "Add host",
+                    page.draft.is_none().then_some(Msg::New),
+                    ButtonKind::Secondary
+                )
             ]
             .into(),
         ),
@@ -440,7 +450,11 @@ fn import_status(page: &Page) -> Element<'_, Message> {
     let mut content = column![row![
         text(status).size(dim::font_ui()),
         space::horizontal(),
-        action_button("Rescan ssh config", Some(Msg::Rescan), ButtonKind::Secondary),
+        action_button(
+            "Rescan ssh config",
+            Some(Msg::Rescan),
+            ButtonKind::Secondary
+        ),
     ]
     .align_y(iced::Alignment::Center)]
     .spacing(dim::space_s());
@@ -483,8 +497,16 @@ fn host_row<'a>(page: &'a Page, host: &'a HostRow) -> Element<'a, Message> {
     let confirming = page.confirm_remove.as_deref() == Some(host.name.as_str());
     if confirming {
         controls = controls.push(text(tr("Remove this host?")).size(dim::font_ui()));
-        controls = controls.push(action_button("Cancel", Some(Msg::RemoveCancel), ButtonKind::Secondary));
-        controls = controls.push(action_button("Remove", Some(Msg::RemoveConfirm), ButtonKind::Danger));
+        controls = controls.push(action_button(
+            "Cancel",
+            Some(Msg::RemoveCancel),
+            ButtonKind::Secondary,
+        ));
+        controls = controls.push(action_button(
+            "Remove",
+            Some(Msg::RemoveConfirm),
+            ButtonKind::Danger,
+        ));
     } else {
         let idle = page.draft.is_none();
         controls = controls.push(action_button(
@@ -506,8 +528,18 @@ fn host_row<'a>(page: &'a Page, host: &'a HostRow) -> Element<'a, Message> {
 
 fn editor(draft: &Draft) -> Element<'_, Message> {
     let t = theme::tokens();
-    let input = |id: &'static str, placeholder: &'static str, value: &str, on: fn(String) -> Msg, width: f32| {
-        field(id, tr(placeholder), value, move |text| msg(on(text)), Length::Fixed(dim::scaled(width)))
+    let input = |id: &'static str,
+                 placeholder: &'static str,
+                 value: &str,
+                 on: fn(String) -> Msg,
+                 width: f32| {
+        field(
+            id,
+            tr(placeholder),
+            value,
+            move |text| msg(on(text)),
+            Length::Fixed(dim::scaled(width)),
+        )
     };
     let mut content = column![].spacing(dim::space_m());
     if draft.manual {
@@ -515,17 +547,35 @@ fn editor(draft: &Draft) -> Element<'_, Message> {
             .push(setting(
                 tr("Name").to_owned(),
                 None,
-                input("inventory-name", "e.g. web01", &draft.name, Msg::Name, FIELD_WIDTH),
+                input(
+                    "inventory-name",
+                    "e.g. web01",
+                    &draft.name,
+                    Msg::Name,
+                    FIELD_WIDTH,
+                ),
             ))
             .push(setting(
                 tr("Address").to_owned(),
                 Some(tr("The host name or address ssh connects to; empty: the name.").to_owned()),
-                input("inventory-hostname", "e.g. web01.example.org", &draft.hostname, Msg::Hostname, FIELD_WIDTH),
+                input(
+                    "inventory-hostname",
+                    "e.g. web01.example.org",
+                    &draft.hostname,
+                    Msg::Hostname,
+                    FIELD_WIDTH,
+                ),
             ))
             .push(setting(
                 tr("User").to_owned(),
                 None,
-                input("inventory-user", "optional", &draft.user, Msg::User, FIELD_WIDTH),
+                input(
+                    "inventory-user",
+                    "optional",
+                    &draft.user,
+                    Msg::User,
+                    FIELD_WIDTH,
+                ),
             ))
             .push(setting(
                 tr("Port").to_owned(),
@@ -539,12 +589,24 @@ fn editor(draft: &Draft) -> Element<'_, Message> {
         .push(setting(
             tr("Tags").to_owned(),
             Some(tr("Separated by spaces. The tag live marks a live host.").to_owned()),
-            input("inventory-tags", "e.g. prod dns", &draft.tags, Msg::Tags, FIELD_WIDTH),
+            input(
+                "inventory-tags",
+                "e.g. prod dns",
+                &draft.tags,
+                Msg::Tags,
+                FIELD_WIDTH,
+            ),
         ))
         .push(setting(
             tr("Groups").to_owned(),
             Some(tr("Separated by spaces.").to_owned()),
-            input("inventory-groups", "e.g. berlin", &draft.groups, Msg::Groups, FIELD_WIDTH),
+            input(
+                "inventory-groups",
+                "e.g. berlin",
+                &draft.groups,
+                Msg::Groups,
+                FIELD_WIDTH,
+            ),
         ));
     if let Some(error) = &draft.error {
         content = content.push(error_hint(error.clone()));
@@ -625,7 +687,14 @@ mod tests {
         page.update(Msg::New);
         type_in(
             &mut page,
-            &[("name", "nas"), ("hostname", "nas.example.org"), ("user", "root"), ("port", "2222"), ("tags", "#Backup live"), ("groups", "home")],
+            &[
+                ("name", "nas"),
+                ("hostname", "nas.example.org"),
+                ("user", "root"),
+                ("port", "2222"),
+                ("tags", "#Backup live"),
+                ("groups", "home"),
+            ],
         );
         page.update(Msg::Save);
         assert!(page.draft.is_none(), "{:?}", page.draft);
@@ -645,11 +714,17 @@ mod tests {
         page.update(Msg::Edit("web01".into()));
         let draft = page.draft.clone().unwrap();
         assert!(!draft.manual);
-        type_in(&mut page, &[("tags", "prod"), ("name", "other"), ("hostname", "evil")]);
+        type_in(
+            &mut page,
+            &[("tags", "prod"), ("name", "other"), ("hostname", "evil")],
+        );
         page.update(Msg::Save);
         let web = row(&page, "web01");
         assert_eq!(web.tags, ["prod"]);
-        assert_eq!((web.hostname.as_str(), web.source.as_str()), ("10.0.0.1", "ssh config"));
+        assert_eq!(
+            (web.hostname.as_str(), web.source.as_str()),
+            ("10.0.0.1", "ssh config")
+        );
         // The tag stays when the configuration is read again.
         page.update(Msg::Rescan);
         assert_eq!(page.take_changed(), Some(true));
@@ -673,7 +748,10 @@ mod tests {
             page.update(Msg::New);
             type_in(&mut page, &fields);
             page.update(Msg::Save);
-            let draft = page.draft.as_ref().unwrap_or_else(|| panic!("{wrong} was taken"));
+            let draft = page
+                .draft
+                .as_ref()
+                .unwrap_or_else(|| panic!("{wrong} was taken"));
             assert!(draft.error.is_some(), "{wrong}");
             assert!(page.rows.is_empty(), "{wrong}");
             page.update(Msg::Cancel);
@@ -693,7 +771,13 @@ mod tests {
         let (_dir, mut page) = page_with("");
         for name in ["alpha", "beta"] {
             page.update(Msg::New);
-            type_in(&mut page, &[("name", name), ("tags", if name == "beta" { "prod" } else { "dev" })]);
+            type_in(
+                &mut page,
+                &[
+                    ("name", name),
+                    ("tags", if name == "beta" { "prod" } else { "dev" }),
+                ],
+            );
             page.update(Msg::Save);
         }
         page.update(Msg::Filter("PROD".into()));
@@ -702,7 +786,10 @@ mod tests {
         page.update(Msg::Edit("alpha".into()));
         type_in(&mut page, &[("name", "gamma")]);
         page.update(Msg::Save);
-        assert!(page.rows.iter().any(|row| row.name == "gamma") && !page.rows.iter().any(|row| row.name == "alpha"));
+        assert!(
+            page.rows.iter().any(|row| row.name == "gamma")
+                && !page.rows.iter().any(|row| row.name == "alpha")
+        );
         page.update(Msg::Remove("gamma".into()));
         assert_eq!(page.confirm_remove.as_deref(), Some("gamma"));
         page.update(Msg::RemoveCancel);

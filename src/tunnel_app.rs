@@ -26,9 +26,8 @@ use crate::tunnels::file as tunnel_file;
 use crate::tunnels::status::{self, Phase, Reason};
 use crate::tunnels::{argv, probe, Kind, Tunnel};
 use crate::{
-    config, connection, failures, focus, netwatch, palette_entries, policy,
-    settings_tunnels, settings_ui, tabmenu, titlebar, updater, App, Message, Pane, Session,
-    TermEvent,
+    config, connection, failures, focus, netwatch, palette_entries, policy, settings_tunnels,
+    settings_ui, tabmenu, titlebar, updater, App, Message, Pane, Session, TermEvent,
 };
 
 /// How long the ssh of a tunnel must keep running after its login before it counts as active
