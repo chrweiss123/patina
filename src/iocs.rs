@@ -896,4 +896,142 @@ mod tests {
             let _ = find(odd);
         }
     }
+
+    // ---- Attack tests (security review C5) ----
+
+    fn within<R>(what: &str, limit: std::time::Duration, f: impl FnOnce() -> R) -> R {
+        let start = std::time::Instant::now();
+        let out = f();
+        let took = start.elapsed();
+        assert!(took < limit, "{what} took {took:?}");
+        out
+    }
+
+    #[test]
+    fn hostile_terminal_output_is_searched_in_linear_time() {
+        // One line of 64 K characters (the longest piece scanned) and 128 KiB of short
+        // lines (a debug build needs about 2 s per MiB: 4 MiB took 7 s for every token, the
+        // same for tokens that start no candidate, so the work is linear), of tokens that
+        // start many candidates which fail late.
+        let tokens = [
+            ":",
+            "::",
+            "1:",
+            "a:",
+            "1.",
+            "1.1.",
+            "1.1.1.",
+            "1.1.1.1.",
+            "255.",
+            "a.",
+            "a-",
+            "a.a.",
+            "[.]",
+            "[at]",
+            "@",
+            "a@",
+            "a@a.",
+            "a@a@",
+            "http://",
+            "https://a.",
+            "hxxp[://]",
+            "/",
+            "//",
+            "@a.",
+            "a.com@",
+            "0",
+            "f",
+            "ff:",
+            "%",
+            "_",
+            "-",
+            ".",
+            "..",
+            "[",
+            "]",
+            "[::",
+            "::ffff:1.1.1.",
+            "1.1.1.1/",
+            "a.b.c.d.e.f.g.h.",
+            "xn--",
+            "\u{202e}",
+            "ü",
+            "a\u{0}",
+        ];
+        for token in tokens {
+            let line = token.repeat(65_536 / token.chars().count());
+            within(
+                &format!("one long line of {token:?}"),
+                std::time::Duration::from_secs(8),
+                || find(&line),
+            );
+            // The same as many short lines, and as terminal rows.
+            let many =
+                format!("{}\n", token.repeat(40)).repeat((128 * 1024) / (40 * token.len() + 1));
+            within(
+                &format!("many lines of {token:?}"),
+                std::time::Duration::from_secs(5),
+                || find(&many),
+            );
+            let row: Vec<char> = token.repeat(4096 / token.chars().count()).chars().collect();
+            within(
+                &format!("one row of {token:?}"),
+                std::time::Duration::from_secs(2),
+                || row_marks(&row),
+            );
+        }
+    }
+
+    #[test]
+    fn an_export_never_starts_a_cell_with_a_formula_character() {
+        // E-mail addresses may start with `+`, `-` and `=` is no local-part character, but a
+        // value of any kind must come out guarded in the CSV, defanged or not.
+        let found = find("a=1 -1+1@example.com +cmd@example.com @x.com");
+        let list: Vec<&Ioc> = found.iocs.iter().collect();
+        for defanged in [false, true] {
+            let csv = export(&list, Format::Csv, defanged);
+            for line in csv.lines().skip(1) {
+                let cell = line.split(',').nth(1).unwrap_or_default();
+                let cell = cell.trim_start_matches('"');
+                assert!(
+                    !cell.starts_with(['=', '+', '-', '@', '\t', '\r']),
+                    "{line}"
+                );
+            }
+        }
+        // Every kind with its first character as a formula would start one.
+        for value in ["=1+1", "+1+1", "-1+1", "@SUM(1)", "\t=1", "\r=1"] {
+            let ioc = Ioc {
+                kind: Kind::Domain,
+                value: value.to_owned(),
+                count: 1,
+            };
+            let csv = export(&[&ioc], Format::Csv, false);
+            assert!(csv.contains(",\"'") || csv.contains(",'"), "{csv:?}");
+        }
+    }
+
+    #[test]
+    fn refang_never_makes_text_longer_or_panics_on_odd_characters() {
+        for text in [
+            "hxxp",
+            "hxxps://",
+            "[at]",
+            "(at)(at)",
+            "[[.]]",
+            "[.",
+            "ü[.]ü",
+            "hxxp[://]ü",
+            "fxp[:]",
+            "\u{202e}[.]",
+            "[dot]\u{0}",
+            "hXXp://x",
+            "[ dot ]",
+        ] {
+            assert!(refang(text).len() <= text.len(), "{text:?}");
+        }
+        within("refang", std::time::Duration::from_secs(2), || {
+            refang(&"[.]".repeat(MAX_TEXT / 3))
+        });
+    }
 }

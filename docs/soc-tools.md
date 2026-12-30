@@ -30,8 +30,10 @@ decoders:
 - **Auto** suggests the decoder that fits the current result (compressed data by its magic
   bytes, a token by its shape, Base64 only when the result reads as text).
 - Text is shown as text; binary data as a hex dump. **Copy result** copies the whole result
-  (binary as hex).
-- **JWT**: the card shows `alg` and the decoded header and payload. **The signature is never
+  (binary as hex). The card shows control, zero-width and direction-changing characters as
+  `�`, but a copy holds the text as decoded: look at it before you paste it somewhere.
+- **JWT**: the card shows `alg` (cut to 40 characters, other characters than letters, digits
+  and `-_.+/:=` replaced) and the decoded header and payload. **The signature is never
   verified**; the card says so. Treat the claims as unchecked.
 - **Unix timestamp**: shown in UTC and in local time.
 - Limits: the selection is cut at 1 MiB, a result may grow to at most 4 MiB (a larger one
@@ -96,6 +98,10 @@ A plugin with the right **IOC lookup** (`ioc.enrich`, plugin API 6) adds a **Loo
 …** button to the card. Nothing is sent until you click it, and then only the ticked values
 (at most 50) go to that plugin. The plugin answers per value with a verdict (malicious,
 suspicious, harmless or unknown), a short text and a link; Patina shows them under the
-value. A link opens only when you click its button, which names the host it leads to;
-only an `https` link that passes Patina's link checks (and holds no user name) is shown. An answer that names a value that was not sent, or breaks
-the format, is refused as a whole. See [Plugins](plugins.md) for granting rights.
+value. A link opens only when you click its button, which names the host it leads to (a
+look-alike host, with non-ASCII letters or `%` escapes, asks first and is shown in its
+`xn--` form); only an `https` link that passes Patina's link checks (and holds no user name)
+is shown. An answer that names a value that was not sent, or breaks the format, is refused
+as a whole. The values go to the plugin as they are, also in presentation mode (a lookup of
+masked text would find nothing), so click it only when the plugin may see them. See
+[Plugins](plugins.md) for granting rights.

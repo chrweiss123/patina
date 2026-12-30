@@ -351,3 +351,186 @@ fn the_exports_are_redacted_like_the_evidence_log() {
         golden(&format!("redacted.{}", format.extension()), &rendered.text);
     }
 }
+
+// ---- Attack tests (security review C5) ----
+
+/// An event whose every field is hostile.
+fn hostile_event(field: &str) -> Event {
+    Event {
+        at: T0,
+        kind: Kind::Command,
+        label: field.into(),
+        pane: field.into(),
+        host: field.into(),
+        user: field.into(),
+        text: field.into(),
+        exit: Some(1),
+        millis: Some(5),
+        source: Source::Block { pane: 1, block: 1 },
+        logged: false,
+    }
+}
+
+fn render_one(event: &Event, format: Format, categories: &[Category]) -> Rendered {
+    let options = redact::Options {
+        categories: categories.iter().copied().collect(),
+        ..redact::Options::default()
+    };
+    let meta = Meta {
+        version: "9.9.9",
+        language: Lang::En,
+        now: T0,
+    };
+    render(&[event], &[false], format, options, &meta, &|_| 0)
+}
+
+#[test]
+fn every_csv_column_is_guarded_against_formulas() {
+    for field in [
+        "=1+1",
+        "+1+1",
+        "-1+1",
+        "@SUM(1)",
+        "\t=1",
+        "\r=1",
+        "=cmd|' /C calc'!A0",
+    ] {
+        let rendered = render_one(&hostile_event(field), Format::Csv, &[]);
+        let row = rendered.text.split("\r\n").nth(1).expect("a row");
+        // Every cell is quoted; a guarded one starts with `"'`.
+        for cell in row.split("\",\"") {
+            let cell = cell.trim_matches('"');
+            assert!(
+                !cell.starts_with(['=', '+', '-', '@', '\t', '\r']),
+                "{field:?} in {row:?}"
+            );
+        }
+        // The text and the where/pane/host/user cells carry the guard.
+        assert!(row.matches("\"'").count() >= 5, "{field:?} -> {row:?}");
+    }
+}
+
+#[test]
+fn markdown_cannot_be_broken_out_of_by_names_or_commands() {
+    let evil = "[click](https://evil.example) ![i](x) <b>x</b> | `x` ***";
+    let mut event = hostile_event(evil);
+    event.text = "echo ``` ~~~ \n# heading".into();
+    let text = render_one(&event, Format::Markdown, &[]).text;
+    // The names are escaped: none of the characters that make a link, a tag, a table cell or
+    // emphasis stands bare in the line that holds them.
+    let line = text
+        .lines()
+        .find(|line| line.contains("Host:"))
+        .expect("the line with the names");
+    let mut escaped = false;
+    for c in line.chars() {
+        assert!(
+            escaped || !matches!(c, '[' | ']' | '<' | '>' | '|' | '`' | '*'),
+            "{c:?} bare in {line}"
+        );
+        escaped = !escaped && c == '\\';
+    }
+    // The command sits in a fence longer than any run of backticks inside it, on lines of
+    // its own (the line break in it cannot become a heading).
+    let open = text
+        .lines()
+        .find(|line| line.starts_with("````"))
+        .expect("a fence of four or more backticks");
+    assert!(
+        open.chars().take_while(|c| *c == '`').count() >= 4,
+        "{open}"
+    );
+    assert_eq!(
+        text.lines().filter(|line| line.starts_with("````")).count(),
+        2
+    );
+}
+
+#[test]
+fn redaction_reaches_every_field_of_every_format() {
+    let mut event = hostile_event("x");
+    event.label = "1: web · web-9.example.com".into();
+    event.pane = "web-9.example.com".into();
+    event.host = "web-9.example.com".into();
+    event.user = "alice".into();
+    event.text = "ssh alice@web-9.example.com 198.51.100.7 token=s3cr3t-Value-123456".into();
+    for format in Format::ALL {
+        let rendered = render_one(&event, format, &Category::ALL);
+        for secret in ["web-9.example.com", "alice", "198.51.100.7"] {
+            assert!(
+                !rendered.text.contains(secret),
+                "{format:?}: {secret} in\n{}",
+                rendered.text
+            );
+        }
+    }
+}
+
+#[test]
+fn json_stays_valid_whatever_the_fields_hold() {
+    for field in [
+        "\u{0}\u{1b}[2J",
+        "\"\\",
+        "\u{2028}\u{202e}",
+        "é\u{10ffff}",
+        "}]{[",
+    ] {
+        let rendered = render_one(&hostile_event(field), Format::Json, &[]);
+        let value: serde_json::Value = serde_json::from_str(&rendered.text).expect("valid JSON");
+        assert_eq!(value["events"].as_array().map(Vec::len), Some(1));
+    }
+}
+
+#[test]
+fn export_paths_are_absolute_named_and_never_dot_files() {
+    let home = std::path::Path::new("/home/ops");
+    let md = Format::Markdown;
+    for (typed, ok) in [
+        ("~/t.md", true),
+        ("/tmp/t.md", true),
+        ("/tmp/t.MD", true),
+        ("t.md", false),
+        ("./t.md", false),
+        ("~/.t.md", false),
+        ("~/t.csv", false),
+        ("~/t.md\n", true),
+        ("~/t\u{0}.md", false),
+        ("~/t\u{1b}.md", false),
+        ("~/", false),
+        ("~", false),
+        ("/", false),
+        ("", false),
+        ("~/a/.md", false),
+    ] {
+        assert_eq!(
+            super::export_path(typed, Some(home), md).is_ok(),
+            ok,
+            "{typed:?}"
+        );
+    }
+    assert!(super::export_path("~/t.md", None, md).is_err());
+    assert!(super::export_path(&format!("/{}.md", "a".repeat(5000)), Some(home), md).is_err());
+}
+
+#[test]
+fn a_case_entry_made_from_an_event_is_cleaned_like_any_other() {
+    // Titles and notes of events are one line; drafts keep no control character and the
+    // output is the caller's (cut to what an entry holds).
+    let mut event = hostile_event("x");
+    event.text = "ls\u{1b}[31m -la\u{202e}".into();
+    let (panes, _) = sample();
+    let cleaned = merge(
+        &[PaneBlocks {
+            blocks: vec![block(1, T0, &event.text, None)],
+            ..panes[0].clone()
+        }],
+        &[],
+    );
+    let draft = draft(&cleaned[0], String::new());
+    assert!(
+        !draft.title.chars().any(char::is_control),
+        "{:?}",
+        draft.title
+    );
+    assert!(!draft.title.contains('\u{202e}'));
+}

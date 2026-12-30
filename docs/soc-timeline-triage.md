@@ -51,8 +51,10 @@ Nothing runs before **Run** (Ctrl+Enter). Then:
 - if the pane's prompt shows another host than the card did (a dropped connection, say),
   the set stops before the next command.
 
-The pane needs a prompt Patina can see (shell integration or a `user@host` prompt): without
-one Patina cannot tell when a command ends, and the set does not start.
+The pane needs a prompt that [shell integration](command-blocks.md) marks: without one
+Patina cannot tell when a command ends, and the set does not start. The prompt must also be
+empty: text already typed at it would be completed by the first command, so the set does not
+start until you clear the line (Ctrl+U).
 
 ### Own sets
 
@@ -86,7 +88,7 @@ Every command must pass an allow rule, not a list of bad commands:
   file, follows forever (`tail -f`, `journalctl -f`), clears something (`dmesg -c`), runs a
   program (`find -exec`, `rpm -V` without `--noscripts`), loads kernel modules
   (`iptables -t nat`: use `nft list ruleset`), reaches another host (`systemctl -H`) or asks
-  the DNS (`hostname -f`, a host name in an `ss` filter); no `--`, no word starting with `@`,
+  the DNS (`hostname -f`, a host name in an `ss` filter, a `@host` in an `lsof -i`); no `--`, no word starting with `@`,
   long options with a value only as `--name=value`. `systemctl`, `journalctl`, `loginctl`,
   `resolvectl` and `dpkg` need `--no-pager` (a pager would wait for a key); `netstat`,
   `lsof` and `iptables -L` need `-n`.
@@ -95,7 +97,8 @@ Every command must pass an allow rule, not a list of bad commands:
   a file pattern only in the last part (`/etc/cron.d/*`), and not `/proc/kmsg`, `trace_pipe`
   (reading them takes the messages away from the system's logger), `/proc/kcore`, PCI
   configuration space, `/sys/kernel/debug` or the links `/proc/<pid>/root`, `cwd`, `fd`,
-  `map_files`, `exe`.
+  `map_files`, `exe`. A `grep` pattern holds no `*`, `?` or `[` (the shell would expand a
+  pattern that looks like a path into more files than the rule has checked).
 - `sudo` only where the set allows it and without options (what follows passes the same
   rule), and nothing the [live host guard](live-hosts.md) calls dangerous (your list and the
   built-in one).

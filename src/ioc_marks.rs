@@ -130,7 +130,9 @@ impl Marker {
             .iter()
             .find(|mark| (mark.first..mark.last).contains(&col))?;
         let chars = crate::loghl::row_chars(grid, line);
-        let text: String = chars[mark.first..mark.last.min(chars.len())]
+        // A cached mark of a row that another pane's row hashed the same: never past the row.
+        let text: String = chars
+            .get(mark.first..mark.last.min(chars.len()))?
             .iter()
             .filter(|c| **c != '\0')
             .collect();
