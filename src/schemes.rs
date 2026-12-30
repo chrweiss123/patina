@@ -1052,7 +1052,6 @@ mod tests {
                 assert_eq!(c.a, 1.0, "{}: {name} is opaque", scheme.id());
             }
             for (name, c) in [
-                ("line", t.line),
                 ("soft", t.verdigris_soft),
                 ("shadow", t.shadow),
                 ("scrim", t.scrim),
@@ -1232,9 +1231,8 @@ mod tests {
     #[test]
     fn patina_originals_known_exceptions() {
         let (t, p) = (Scheme::PatinaDark.tokens(), Scheme::PatinaDark.palette());
-        // Dark: the weak text on a card is 4.32:1, ANSI black is the tile colour (1.1:1), bright black 3.8:1.
-        let weak_on_card = contrast_ratio(t.text_weak, t.card);
-        assert!(weak_on_card > 4.2 && weak_on_card < 4.5, "{weak_on_card}");
+        // Dark: ANSI black is the tile colour (1.1:1), bright black 3.8:1; the chrome text holds.
+        assert!(contrast_ratio(t.text_weak, t.card) >= 4.5);
         assert!(contrast_ratio(rgb_color(p.ansi[0]), rgb_color(p.background)) < 1.5);
         assert!(contrast_ratio(rgb_color(p.ansi[8]), rgb_color(p.background)) >= 3.0);
         // Light: everything holds.

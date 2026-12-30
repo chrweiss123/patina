@@ -437,7 +437,7 @@ impl State {
                         .color(t.text_secondary)
                         .wrapping(iced::widget::text::Wrapping::None),
                 )
-                .padding([0.0, dim::scaled(10.0)])
+                .padding([0.0, dim::space_m()])
                 .center_y(Length::Fixed(dim::list_row_height()))
                 .width(Length::Fill);
                 container(label).padding(pitch_padding).into()
@@ -477,7 +477,7 @@ impl State {
                 let entry = button(container(line).center_y(Length::Fill))
                     .width(Length::Fill)
                     .height(Length::Fixed(dim::list_row_height()))
-                    .padding([0.0, dim::scaled(10.0)])
+                    .padding([0.0, dim::space_m()])
                     .on_press(Msg::Click(index))
                     .style(overlay::row_style(
                         index == self.selected,
@@ -536,7 +536,7 @@ impl State {
         ]
         .spacing(dim::scaled(14.0));
         let footer = container(hints)
-            .padding([dim::scaled(10.0), dim::space_xl()])
+            .padding([dim::space_m(), dim::space_xl()])
             .width(Length::Fill)
             .style(overlay::footer_style(CardKind::Panel.radius()));
         let list = container(self.list()).padding([dim::space_s(), dim::space_m()]);

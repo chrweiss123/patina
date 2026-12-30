@@ -270,7 +270,7 @@ fn form(setup: &Setup) -> Element<'_, Msg> {
         .on_submit(Msg::Start)
         .font(fonts::TERMINAL_FONT)
         .size(dim::font_ui())
-        .padding(dim::scaled(10.0))
+        .padding(dim::space_m())
         .width(Length::Fill)
         .style(overlay::input_style(radius));
     let command = focus::control(command, Spec::text(command_id), radius);
@@ -280,7 +280,7 @@ fn form(setup: &Setup) -> Element<'_, Msg> {
         .on_input(Msg::Interval)
         .on_submit(Msg::Start)
         .size(dim::font_ui())
-        .padding(dim::scaled(10.0))
+        .padding(dim::space_m())
         .width(Length::Fixed(dim::scaled(110.0)))
         .style(overlay::input_style(radius));
     let interval = focus::control(interval, Spec::text(interval_id), radius);

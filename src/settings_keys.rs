@@ -192,7 +192,7 @@ pub fn key_cap<'a, M: 'a>(label: &str, modified: bool) -> Element<'a, M> {
             .size(dim::font_small())
             .font(fonts::UI_MEDIUM),
     )
-    .padding([dim::scaled(2.0), dim::scaled(7.0)])
+    .padding([dim::space_xxs(), dim::scaled(7.0)])
     .style(move |_| {
         let t = theme::tokens();
         container::Style {

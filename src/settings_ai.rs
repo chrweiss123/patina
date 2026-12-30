@@ -468,7 +468,7 @@ fn editor_section<'a>(state: &'a State, form: &'a Form) -> Element<'a, Message> 
         .on_input(|text| msg(Msg::Key(SecretText::new(text))))
         .on_submit(Message::FieldSubmitted)
         .size(dim::font_ui())
-        .padding([dim::scaled(10.0), dim::space_l()])
+        .padding([dim::space_m(), dim::space_l()])
         .width(Length::Fixed(dim::scaled(FIELD_WIDTH)))
         .style(overlay::input_style(dim::radius_button_large()));
     rows.push(setting(

@@ -427,7 +427,7 @@ pub(crate) fn setting<'a>(
         }))
         .spacing(dim::space_xl())
         .align_y(Alignment::Center)
-        .padding([dim::scaled(10.0), 0.0]);
+        .padding([dim::space_m(), 0.0]);
     let line: Element<'a, Message> = line.into();
     if hit {
         highlighted(line)
@@ -845,7 +845,7 @@ fn field_of<'a>(
         .on_input(on_input)
         .on_submit(Message::FieldSubmitted)
         .size(dim::font_ui())
-        .padding([dim::scaled(10.0), dim::space_l()])
+        .padding([dim::space_m(), dim::space_l()])
         .width(width)
         .style(overlay::input_style(dim::radius_button_large()));
     focus::control(input, Spec::text(id.into()), dim::radius_button_large())
@@ -1032,7 +1032,7 @@ pub(crate) fn list_row<'a>(
         .on_press(message.clone())
         .width(Length::Fill)
         .height(Length::Fixed(dim::menu_row_height()))
-        .padding([0.0, dim::scaled(10.0)])
+        .padding([0.0, dim::space_m()])
         .style(overlay::row_style(selected, radius));
     focus::control(item, Spec::list_row(group, Some(message)), radius)
 }
@@ -1073,7 +1073,7 @@ pub(crate) fn search_row<'a>(
     let item = button(content)
         .on_press(message.clone())
         .width(Length::Fill)
-        .padding([dim::space_xs(), dim::scaled(10.0)])
+        .padding([dim::space_xs(), dim::space_m()])
         .style(overlay::row_style(false, radius));
     focus::control(item, Spec::list_row(group, Some(message)), radius)
 }
@@ -1094,7 +1094,7 @@ pub(crate) fn card_row<'a>(
         .spacing(dim::space_l())
         .align_y(Alignment::Center),
     )
-    .padding([dim::scaled(10.0), dim::space_l()])
+    .padding([dim::space_m(), dim::space_l()])
     .width(Length::Fill)
     .into()
 }
@@ -1602,7 +1602,7 @@ fn mock_terminal<'a>(colors: PreviewColors) -> Element<'a, Message> {
     ]
     .spacing(dim::space_xxs());
     container(lines)
-        .padding(dim::scaled(10.0))
+        .padding(dim::space_m())
         .width(Length::Fill)
         .height(Length::Fixed(dim::scaled(PREVIEW_HEIGHT)))
         .style(move |_| container::Style {
@@ -1697,7 +1697,7 @@ fn scheme_card<'a>(
         .spacing(0),
     )
     .width(Length::Fill)
-    .padding(dim::scaled(10.0))
+    .padding(dim::space_m())
     .on_press(message.clone())
     .style(move |_, status| {
         let t = theme::tokens();
@@ -1883,7 +1883,7 @@ pub fn appearance<'a>(
     .width(Length::Fill)
     .text_size(dim::font_ui())
     .font(crate::fonts::TERMINAL_FONT)
-    .padding([dim::scaled(10.0), dim::space_l()])
+    .padding([dim::space_m(), dim::space_l()])
     .style(pick_style)
     .menu_style(pick_menu_style);
     let font_list = focus::control(

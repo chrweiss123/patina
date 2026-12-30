@@ -375,7 +375,7 @@ fn library_row<'a>(state: &'a State, library: &'a Row, usable: bool) -> Element<
         )
     ]
     .spacing(dim::space_s())
-    .padding([dim::scaled(10.0), 0.0]);
+    .padding([dim::space_m(), 0.0]);
     if expanded {
         body = body.push(items_rows(state, library));
     }

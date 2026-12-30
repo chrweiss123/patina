@@ -609,7 +609,7 @@ fn view<'a>(
                 .size(dim::font_ui())
                 .font(fonts::TERMINAL_FONT),
         )
-        .padding(dim::scaled(10.0))
+        .padding(dim::space_m())
         .width(Length::Fill)
         .into()
     } else {
@@ -617,7 +617,7 @@ fn view<'a>(
             .id(iced::widget::Id::from(PATH_FIELD))
             .size(dim::font_ui())
             .font(fonts::TERMINAL_FONT)
-            .padding(dim::scaled(10.0))
+            .padding(dim::space_m())
             .width(Length::Fill)
             .style(overlay::input_style(dim::radius_button()));
         if !dialog.working {

@@ -1453,7 +1453,7 @@ impl App {
                     .id(iced::widget::Id::from(FOLDER_FIELD))
                     .on_input(|value| panel_message(Msg::Folder(value)))
                     .size(dim::font_small())
-                    .padding(dim::scaled(6.0))
+                    .padding(dim::space_s())
                     .width(Length::Fill)
                     .style(overlay::input_style(dim::radius_button()))
                     .into(),

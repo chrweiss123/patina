@@ -93,7 +93,7 @@ fn row_of<'a>(
                 .color(t.text_weak)
                 .wrapping(text::Wrapping::None),
         )
-        .padding([0.0, dim::scaled(10.0)])
+        .padding([0.0, dim::space_m()])
         .center_y(Length::Fixed(dim::menu_row_height()))
         .width(Length::Fill)
         .into();
@@ -116,7 +116,7 @@ fn row_of<'a>(
         .on_press(Message::Choose(choice))
         .width(Length::Fill)
         .height(Length::Fixed(dim::menu_row_height()))
-        .padding([0.0, dim::scaled(10.0)])
+        .padding([0.0, dim::space_m()])
         .style(overlay::row_style(false, dim::radius_button()))
         .into()
 }

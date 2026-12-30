@@ -555,7 +555,7 @@ fn an_api_4_plugin_that_sends_the_example_layout_gets_no_layout() {
 // ---- Pictures to look at ----
 
 /// A few lines of a shell session in the (first) terminal pane.
-fn terminal_lines(app: &App) {
+pub(crate) fn terminal_lines(app: &App) {
     let terminal = app
         .tab()
         .panes
@@ -576,7 +576,7 @@ fn terminal_lines(app: &App) {
 /// What `app` shows in a `size` window, as RGBA pixels: laid out, given one redraw event (the
 /// widgets take their look from it, as in a window; without it every button looks disabled)
 /// and drawn with the software renderer. Overlays (menus, tooltips) are not drawn.
-fn raster(app: &App, size: Size) -> Vec<u8> {
+pub(crate) fn raster(app: &App, size: Size) -> Vec<u8> {
     use iced::advanced::renderer::{Headless, Style};
     use iced::advanced::{clipboard, Layout, Renderer as _, Shell};
     let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
@@ -628,12 +628,13 @@ fn raster(app: &App, size: Size) -> Vec<u8> {
     renderer.screenshot(
         iced::Size::new(size.width as u32, size.height as u32),
         1.0,
-        iced::Color::BLACK,
+        // What a window is cleared to: the gaps between the panes show it.
+        theme.palette().background,
     )
 }
 
 /// Writes what `app` shows in a `size` window to `<dir>/<name>.png`.
-fn shot(app: &App, size: Size, dir: &std::path::Path, name: &str) {
+pub(crate) fn shot(app: &App, size: Size, dir: &std::path::Path, name: &str) {
     let pixels = raster(app, size);
     let (width, height) = (size.width as u32, size.height as u32);
     assert_eq!(pixels.len(), (width * height * 4) as usize);

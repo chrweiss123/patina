@@ -1364,7 +1364,7 @@ pub(crate) fn row_widget_text<'a, M: Clone + 'a>(
         .on_press_maybe(on_press)
         .width(Length::Fill)
         .height(Length::Fixed(item_height()))
-        .padding([0.0, dim::scaled(10.0)])
+        .padding([0.0, dim::space_m()])
         .style(overlay::row_style(highlighted, dim::radius_button()))
         .into()
 }
