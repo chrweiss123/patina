@@ -102,7 +102,7 @@ note in its own recording. The watching device notes what it watched.
 
 Settings → Remote access → **Sharing**; in the configuration file the `[sharing]` table (see
 [Configuration file](configuration.md)). The system policy's `[remote]` table can forbid
-sharing, guests and flagged panes (see [System policy](policy.md#remote-access)).
+sharing, guests and flagged panes (see [System policy](policy.md#from-the-2x-keys-to-rules)).
 
 ## The messages
 
