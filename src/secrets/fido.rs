@@ -1002,6 +1002,113 @@ pub(crate) mod tests {
         );
     }
 
+    /// Attack: device names from `fido2-token -L` that are options, paths elsewhere or
+    /// garbage never become an argument of `fido2-assert`.
+    #[test]
+    fn hostile_device_names_never_reach_the_tool() {
+        let key = SoftKey::new();
+        for devices in [
+            "-h: evil\n",
+            "--output=/tmp/x: evil\n",
+            "/dev/hidraw3 -o /tmp/x: evil\n",
+            "/dev/hidraw3/../sda: evil\n",
+            "/dev/hidraw99999: evil\n",
+            " /dev/hidraw3: evil\n",
+            "/dev/hidraw3\n",
+            "",
+        ] {
+            let tools = FakeTools::new(devices);
+            tools.set(
+                "fido2-assert.out",
+                &key.assert_output(&CHALLENGE, FLAG_UP, None),
+            );
+            assert_eq!(
+                tools.cli().touch(&key.credential()).err(),
+                Some(FidoError::NoKey),
+                "{devices:?}"
+            );
+            assert_eq!(tools.read("fido2-assert.args"), "", "{devices:?}");
+        }
+    }
+
+    /// Attack: the tools get nothing of Patina's environment (no `BW_SESSION`, no
+    /// `LD_PRELOAD`, no `HOME`) and no terminal to read a PIN from (a session of their own).
+    #[test]
+    fn the_tools_run_without_environment_or_terminal() {
+        let tools = FakeTools::new(ONE_KEY);
+        let key = SoftKey::new();
+        tools.set(
+            "fido2-assert.out",
+            &key.assert_output(&CHALLENGE, FLAG_UP, None),
+        );
+        let d = tools.dir.0.display();
+        let script = format!(
+            "#!/bin/sh\nenv > '{d}/env'\ncat /proc/$$/stat > '{d}/stat'\necho $$ > '{d}/pid'\n\
+             cat > /dev/null\ncat '{d}/fido2-assert.out'\n"
+        );
+        let path = tools.path(ASSERT);
+        std::fs::remove_file(&path).unwrap();
+        crate::config::write_new(&path, script.as_bytes()).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        tools.cli().touch(&key.credential()).unwrap();
+        let env = tools.read("env");
+        for name in ["HOME=", "XDG_", "BW_SESSION", "LD_PRELOAD", "USER="] {
+            assert!(!env.contains(name), "{name} in {env:?}");
+        }
+        // /proc/<pid>/stat: pid (comm) state ppid pgrp session tty_nr ...
+        let stat = tools.read("stat");
+        let after = stat.rsplit_once(')').expect("a stat line").1;
+        let fields: Vec<&str> = after.split_whitespace().collect();
+        let pid = tools.read("pid").trim().to_owned();
+        assert_eq!(fields[3], pid, "a session of its own: {stat}");
+        assert_eq!(fields[4], "0", "no controlling terminal: {stat}");
+    }
+
+    /// Attack: a tool that floods its output is cut off at the cap; nothing it printed is
+    /// taken.
+    #[test]
+    fn a_flooding_tool_is_cut_off() {
+        let flood = format!("/dev/hidraw3: {}\n", "x".repeat(MAX_OUTPUT as usize + 10));
+        let tools = FakeTools::new(&flood);
+        let key = SoftKey::new();
+        assert_eq!(
+            tools.cli().touch(&key.credential()).err(),
+            Some(FidoError::Invalid)
+        );
+        assert_eq!(tools.read("fido2-assert.args"), "");
+        // An answer over the cap from the assert tool: refused as well.
+        let tools = FakeTools::new(ONE_KEY);
+        let mut answer = key.assert_output(&CHALLENGE, FLAG_UP, None);
+        answer.push_str(&"A".repeat(MAX_OUTPUT as usize));
+        tools.set("fido2-assert.out", &answer);
+        assert_eq!(
+            tools.cli().touch(&key.credential()).err(),
+            Some(FidoError::Invalid)
+        );
+    }
+
+    /// Attack: a recorded answer (to an earlier challenge) is replayed; the fresh challenge
+    /// makes it fail even though its signature is genuine.
+    #[test]
+    fn a_replayed_touch_does_not_verify() {
+        let tools = FakeTools::new(ONE_KEY);
+        let key = SoftKey::new();
+        let old = [0x11; 32];
+        tools.set("fido2-assert.out", &key.assert_output(&old, FLAG_UP, None));
+        assert_eq!(
+            tools.cli().touch(&key.credential()).err(),
+            Some(FidoError::Invalid)
+        );
+        // The echo forged to the fresh challenge, the signature still over the old one.
+        let replay = key.assert_output(&old, FLAG_UP, None);
+        let forged = replay.replacen(&encode_base64(&old), &encode_base64(&CHALLENGE), 1);
+        tools.set("fido2-assert.out", &forged);
+        assert_eq!(
+            tools.cli().touch(&key.credential()).err(),
+            Some(FidoError::Invalid)
+        );
+    }
+
     #[test]
     fn strict_base64_and_cbor() {
         assert_eq!(decode_base64("aGk=", 10).unwrap().as_slice(), b"hi");

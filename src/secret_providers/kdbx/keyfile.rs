@@ -131,7 +131,7 @@ fn xml_key(bytes: &[u8]) -> Result<Option<Zeroizing<[u8; 32]>>, ProviderError> {
     } = parsed;
     if version.starts_with("1.0") {
         let mut decoded = Zeroizing::new(Vec::new());
-        if !base64::decode_into(data.as_bytes(), &mut decoded, 64) {
+        if !base64::decode_into(data.trim().as_bytes(), &mut decoded, 64) {
             return Ok(None);
         }
         return Ok(<[u8; 32]>::try_from(decoded.as_slice())
@@ -139,7 +139,7 @@ fn xml_key(bytes: &[u8]) -> Result<Option<Zeroizing<[u8; 32]>>, ProviderError> {
             .map(Zeroizing::new));
     }
     if version.starts_with("2.0") {
-        let Some(key) = hex32(data.as_bytes()) else {
+        let Some(key) = hex32(data.trim().as_bytes()) else {
             return Ok(None);
         };
         // The check value is optional (KeePass checks it when it is there).
@@ -209,8 +209,11 @@ fn parse_xml(bytes: &[u8]) -> Option<XmlKey> {
                     if target.len() + text.len() > 4096 {
                         return None;
                     }
-                    // Reserved once: the key's text never moves to a new buffer.
-                    target.reserve_exact(4096);
+                    // Reserved once: the key's text never moves to a new buffer (the text
+                    // may come in parts, for example around a comment).
+                    if target.capacity() < 4096 {
+                        target.reserve_exact(4096 - target.len());
+                    }
                     target.push_str(text);
                 }
             }
@@ -221,7 +224,7 @@ fn parse_xml(bytes: &[u8]) -> Option<XmlKey> {
     }
     (seen_data && !version.is_empty()).then_some(XmlKey {
         version: version.trim().to_owned(),
-        data: Zeroizing::new(data.trim().to_owned()),
+        data,
         hash,
     })
 }
@@ -309,6 +312,17 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    /// Attack: the key's text in parts (split by a comment). It still reads, and its first
+    /// part is never left behind in a buffer that was given up when the text grew.
+    #[test]
+    fn a_key_in_parts_stays_in_one_buffer() {
+        let file = v2(&KEY, &check(&KEY)).replacen("\n\t\t\t", "\n<!-- part -->\t\t\t", 2);
+        assert!(file.contains("<!-- part -->"));
+        assert_eq!(*key_of(file.as_bytes()).unwrap(), KEY);
+        let parsed = parse_xml(file.as_bytes()).unwrap();
+        assert_eq!(parsed.data.capacity(), 4096);
     }
 
     #[test]

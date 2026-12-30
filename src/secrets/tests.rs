@@ -122,11 +122,14 @@ fn a_vault_round_trips_through_its_file() {
     other.approval = Approval::Blocked;
     other.used_in = vec![];
     vault.put(name("Z_last"), other).unwrap();
-    // Folder 700, file 600, nothing else in the folder.
+    // Folder 700, file 600, nothing else in the folder but the writers' (empty) lock file.
     let path = dir.0.join("vault");
     assert_eq!(mode(&dir.0), 0o700);
     assert_eq!(mode(&path), 0o600);
-    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
+    let lock = dir.0.join("vault.lock");
+    assert_eq!(mode(&lock), 0o600);
+    assert_eq!(std::fs::metadata(&lock).unwrap().len(), 0);
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 2);
     // No value, name or note in the file in clear text.
     let raw = std::fs::read(&path).unwrap();
     for needle in ["s3cr3t-db", "tok-123", "db-prod", "rotate yearly", "admin"] {
@@ -388,6 +391,31 @@ fn the_vault_locks_after_the_idle_time_and_on_a_screen_lock() {
     );
 }
 
+/// Attack: the screen locks while an unlock runs (Argon2, the security key); the unlock
+/// finishing afterwards must not leave the vault open behind the locked screen.
+#[test]
+fn a_screen_lock_during_the_unlock_keeps_the_vault_locked() {
+    let dir = TempDir::missing("secrets");
+    drop(create(&dir, "correct horse battery"));
+    let screen = FakeScreen::default();
+    let mut secrets = Secrets::new(Some(dir.0.join("vault"))).with_screen(Box::new(screen.clone()));
+    // A lock before the unlock started does not count.
+    screen.0.store(true, Ordering::Release);
+    secrets.begin_unlock();
+    assert!(secrets.opened(unlock(&dir, "correct horse battery", &NoFido).unwrap()));
+    assert!(secrets.lock());
+    // A lock while it ran does.
+    secrets.begin_unlock();
+    let vault = unlock(&dir, "correct horse battery", &NoFido).unwrap();
+    screen.0.store(true, Ordering::Release);
+    assert!(!secrets.opened(vault));
+    assert!(!secrets.is_unlocked());
+    // The next unlock opens it again.
+    secrets.begin_unlock();
+    assert!(secrets.opened(unlock(&dir, "correct horse battery", &NoFido).unwrap()));
+    assert!(secrets.is_unlocked());
+}
+
 #[test]
 fn names_are_validated_and_case_twins_refused() {
     let dir = TempDir::missing("secrets");
@@ -475,6 +503,90 @@ fn a_change_by_another_patina_is_not_overwritten() {
         c.put(name("late"), entry("x")).err(),
         Some(Error::ChangedElsewhere)
     );
+}
+
+/// Attack (race): two Patinas write the same vault at the same moment. Each write either
+/// lands or is refused as changed elsewhere; a write that reported success is never lost.
+#[test]
+fn two_writers_at_once_never_lose_a_change() {
+    let dir = TempDir::missing("secrets");
+    drop(create(&dir, "correct horse battery"));
+    for round in 0..12 {
+        let a = unlock(&dir, "correct horse battery", &NoFido).unwrap();
+        let b = unlock(&dir, "correct horse battery", &NoFido).unwrap();
+        let start = Arc::new(std::sync::Barrier::new(2));
+        let write = |mut vault: Vault, who: &'static str| {
+            let start = start.clone();
+            std::thread::spawn(move || {
+                start.wait();
+                let key = name(&format!("{who}-{round}"));
+                let result = vault.put(key.clone(), entry(who));
+                (key, result)
+            })
+        };
+        let one = write(a, "a");
+        let two = write(b, "b");
+        let results = [one.join().unwrap(), two.join().unwrap()];
+        let now = unlock(&dir, "correct horse battery", &NoFido).unwrap();
+        for (key, result) in &results {
+            match result {
+                Ok(()) => assert!(now.get(key).is_some(), "round {round}: {key} was lost"),
+                Err(err) => assert_eq!(*err, Error::ChangedElsewhere, "round {round}"),
+            }
+        }
+        assert!(results.iter().any(|(_, result)| result.is_ok()));
+    }
+    // The lock is held by someone else: nothing is written.
+    let mut vault = unlock(&dir, "correct horse battery", &NoFido).unwrap();
+    let held = crate::instance::lock(&dir.0.join("vault.lock")).unwrap();
+    assert_eq!(
+        vault.put(name("blocked"), entry("x")),
+        Err(Error::Io(io::ErrorKind::WouldBlock))
+    );
+    drop(held);
+    assert!(vault.get(&name("blocked")).is_none());
+    vault.put(name("blocked"), entry("x")).unwrap();
+}
+
+/// Attack: the vault file is swapped for a link (to another vault, or to a file the attacker
+/// wants overwritten) or for a FIFO. Nothing is read through the link, nothing is written
+/// through it, and a FIFO never makes the unlock wait.
+#[test]
+fn a_linked_or_special_vault_file_is_never_used() {
+    let dir = TempDir::missing("secrets");
+    let path = dir.0.join("vault");
+    let mut vault = create(&dir, "correct horse battery");
+    vault.put(name("a"), entry("one")).unwrap();
+    let real = dir.0.join("real-vault");
+    std::fs::rename(&path, &real).unwrap();
+    std::os::unix::fs::symlink(&real, &path).unwrap();
+    assert_eq!(
+        unlock(&dir, "correct horse battery", &NoFido).err(),
+        Some(Error::Format)
+    );
+    assert!(!exists(&path));
+    // A write of the open vault meets the link: refused, the link's target untouched.
+    let before = std::fs::read(&real).unwrap();
+    assert_eq!(
+        vault.put(name("b"), entry("two")).err(),
+        Some(Error::Format)
+    );
+    assert_eq!(std::fs::read(&real).unwrap(), before);
+    assert!(std::fs::symlink_metadata(&path)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    // A FIFO in its place: refused at once (no writer ever comes).
+    std::fs::remove_file(&path).unwrap();
+    let fifo = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: a valid C string for the duration of the call.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    let started = std::time::Instant::now();
+    assert_eq!(
+        unlock(&dir, "correct horse battery", &NoFido).err(),
+        Some(Error::Format)
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
 }
 
 #[test]

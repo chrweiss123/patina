@@ -155,6 +155,7 @@ impl App {
                         state.unlock_error = None;
                         let password =
                             Password::from_string(std::mem::take(&mut *state.password.0));
+                        self.secrets.begin_unlock();
                         task = unlock(path, password);
                     }
                 }
@@ -164,8 +165,14 @@ impl App {
                 let result = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
                 match result {
                     Some(Ok(vault)) => {
-                        self.secrets.opened(vault);
-                        self.secret_access.unlock_error = None;
+                        // A screen lock while it ran keeps the vault locked: asked again.
+                        self.secret_access.unlock_error =
+                            (!self.secrets.opened(vault)).then(|| {
+                                crate::i18n::tr(
+                                    "The screen was locked meanwhile: unlock the vault again.",
+                                )
+                                .to_owned()
+                            });
                         let source = broker::lookup(self.secrets.vault());
                         self.secret_access.broker.tick(now, global, source);
                     }

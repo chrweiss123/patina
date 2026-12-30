@@ -434,6 +434,88 @@ fn confirm_and_touch_needs_the_key() {
     assert!(matches!(rx.try_recv().unwrap().answer, Answer::Locked));
 }
 
+/// Attack (race): the card the user is about to approve is withdrawn and another request
+/// takes its place. The click meant for the old card, and a click right after the swap, never
+/// approve the new one.
+#[test]
+fn a_click_for_a_withdrawn_card_never_approves_the_next() {
+    let source = FakeSource::new(&[("s", Approval::Confirm, b"v")], false);
+    let now = Instant::now();
+    let mut broker = Broker::default();
+    let (first, first_rx) = incoming(&["s"]);
+    let gone = first.gone.clone();
+    broker.arrive(first, now, Approval::Confirm, Some(&source));
+    let (second, second_rx) = incoming(&["s"]);
+    broker.arrive(second, now, Approval::Confirm, Some(&source));
+    let first_id = broker.front().unwrap().id;
+    let armed = now + ARM_DELAY * 2;
+    assert!(broker.armed(armed));
+    // The first requester hangs up just before the click lands.
+    gone.store(true, Ordering::Relaxed);
+    broker.tick(armed, Approval::Confirm, Some(&source));
+    let second_id = broker.front().unwrap().id;
+    assert_ne!(first_id, second_id);
+    assert!(broker
+        .allow(first_id, armed, Approval::Confirm, Some(&source))
+        .is_none());
+    assert!(broker
+        .allow(
+            second_id,
+            armed + ARM_DELAY / 2,
+            Approval::Confirm,
+            Some(&source)
+        )
+        .is_none());
+    assert!(first_rx.try_recv().is_err());
+    assert!(
+        second_rx.try_recv().is_err(),
+        "approved by a click meant for another card"
+    );
+    // Only a click after the new card's own delay counts.
+    assert!(broker
+        .allow(
+            second_id,
+            armed + ARM_DELAY,
+            Approval::Confirm,
+            Some(&source)
+        )
+        .is_none());
+    assert_eq!(values(second_rx.try_recv().unwrap()), vec![b"v".to_vec()]);
+}
+
+/// Attack: a touch result arrives for a request that never started a touch (still asking,
+/// or only "confirm"). It must not stand in for the approval.
+#[test]
+fn a_touch_that_was_not_asked_for_never_approves() {
+    let source = FakeSource::new(
+        &[
+            ("t", Approval::ConfirmTouch, b"v"),
+            ("c", Approval::Confirm, b"w"),
+        ],
+        true,
+    );
+    let now = Instant::now();
+    let armed = now + ARM_DELAY;
+    for secret in ["t", "c"] {
+        let mut broker = Broker::default();
+        let (request, rx) = incoming(&[secret]);
+        broker.arrive(request, now, Approval::Confirm, Some(&source));
+        let id = broker.front().unwrap().id;
+        broker.touched(id, Ok(()), armed, Approval::Confirm, Some(&source));
+        assert!(
+            rx.try_recv().is_err(),
+            "{secret}: approved by a stray touch"
+        );
+        assert_eq!(broker.front().unwrap().phase, Phase::Ask);
+        // A touch for "confirm + touch" starts only from its own "Allow".
+        if secret == "t" {
+            let job = broker.allow(id, armed, Approval::Confirm, Some(&source));
+            assert!(job.is_some());
+            assert!(rx.try_recv().is_err());
+        }
+    }
+}
+
 #[test]
 fn a_changed_vault_or_level_while_the_card_asks() {
     let now = Instant::now();

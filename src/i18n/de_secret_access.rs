@@ -17,6 +17,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Der Tresor ist gesperrt: Entsperre ihn, um zu antworten. Abgelehnt in {seconds} s.",
     ),
     (
+        "The screen was locked meanwhile: unlock the vault again.",
+        "Der Bildschirm wurde inzwischen gesperrt: entsperre den Tresor noch einmal.",
+    ),
+    (
         "Touch your security key now.",
         "Berühre jetzt deinen Sicherheitsschlüssel.",
     ),
