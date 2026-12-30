@@ -15,9 +15,9 @@ PUBLISHED = ["0.2.0", "0.2.1", "0.4.0", "0.5.1", "0.6.0", "0.6.1", "0.7.0", "0.7
              "0.8.1", "0.9.0", "0.10.0", "0.11.0", "0.12.0", "0.13.0"]
 
 
-def run(version, path=EXAMPLE):
+def run(version, path=EXAMPLE, *flags):
     out, err = io.StringIO(), io.StringIO()
-    code = release_notes.main(["release_notes.py", version, path], out, err)
+    code = release_notes.main(["release_notes.py", version, path, *flags], out, err)
     return code, out.getvalue(), err.getvalue()
 
 
@@ -175,6 +175,16 @@ class Notes(unittest.TestCase):
         # Other suffixes are no pre-release of this kind: the release's packages and section.
         for version in ("2.0.0-alpha1", "2.0.0-gamma.1", "2.0.0-Alpha.1"):
             self.assertIsNone(release_notes.CANDIDATE.match(version), version)
+
+    def test_a_release_without_the_plugin_repository_says_so_once(self):
+        _, with_repo, _ = run("1.1.0")
+        code, notes, err = run("1.1.0", EXAMPLE, "--no-plugin-repo")
+        self.assertEqual((code, err), (0, ""))
+        self.assertNotIn("plugin repository", with_repo)
+        self.assertEqual(notes.count("official plugin repository is not part of this release"), 1)
+        # Before the install block; nothing else changes.
+        self.assertLess(notes.index("official plugin repository"), notes.index("### Install"))
+        self.assertEqual(notes.replace(release_notes.NO_PLUGIN_REPO + "\n\n", ""), with_repo)
 
     def test_a_missing_section_is_an_error(self):
         for version in ("3.0.0", "v1.0.0", "1.2.0-rc1"):

@@ -138,7 +138,8 @@ secrets and may write (`contents: write`). It:
    `assets/minisign.pub`, the key built into Patina;
 3. builds the official plugin repository (the example plugins, packed and signed with the
    plugin repository key, `index.json` signed and checked against the fingerprint of
-   `assets/plugin-repo.pub`; `ci/plugin-repo.sh`, see "The plugin repository key" below) and
+   `assets/plugin-repo.pub`; `ci/plugin-repo.sh`, see "The plugin repository key" below; while
+   the key is not set up, this is skipped with a warning) and
    takes the documentation of the job plugin-docs (the handbook,
    the plugin book and the SDK's API reference). Both are published with the package
    repositories (step 5), at `/patina/plugins/` and `/patina/docs/` (the plugin book at
@@ -161,10 +162,18 @@ secrets and may write (`contents: write`). It:
 
 The official plugin repository is signed with a key of its own (a hybrid Ed25519 + ML-DSA-87 key
 made by `patina --plugin-tool keygen`), not with the minisign key of the release files. The
-release job needs two things that are not in the repository yet and that only the owner can set
-up; without them the job "Sign and publish" stops at "Build the official plugin repository":
+release job needs two things that only the owner can set up: the secret `PLUGIN_REPO_KEY` and
+the file `assets/plugin-repo.pub`. **Until both exist, the release job skips the official plugin
+repository**: the step "Is the official plugin repository built?" (`ci/plugin-repo-key.sh`) puts
+a warning on the run (`::warning::The official plugin repository is skipped: …`), the plugin
+repository is not built and not published (no `/patina/plugins/` on the site), the release
+description says so in one line ("the official plugin repository is not part of this release"),
+and everything else (packages, signatures, release, package repositories, AUR, handbook) goes on
+as usual. Nothing is ever signed with a key made in CI or kept in this repository.
 
-1. Make the key on a machine you trust (a Patina of this version):
+To add it later, make the key on your laptop, never on a CI machine or the build VM:
+
+1. Make the key (a Patina of this version):
 
    ```bash
    patina --plugin-tool keygen plugin-repo        # plugin-repo.key (secret), plugin-repo.pub
@@ -175,7 +184,8 @@ up; without them the job "Sign and publish" stops at "Build the official plugin 
    environment `release`, next to the other signing secrets). The file never goes into the
    repository, a log or a chat; keep an offline copy.
 3. Commit `plugin-repo.pub` as `assets/plugin-repo.pub` (it is public). The release job checks
-   the whole repository against it.
+   the whole repository against it. From the next release on the job builds and publishes the
+   official plugin repository; check "Check the result" below for it.
 4. Publish the fingerprint on a second channel (the README, the website): a user adds the
    official repository (`https://chrweiss123.github.io/patina/plugins/`) with that fingerprint
    (Settings → Plugins → Repositories); Patina has no repository built in and never takes a key
@@ -203,7 +213,8 @@ refuses a list signed by another key than the pinned one), so keep the key.
   ```
 
   The apt list shows the three kept versions, the two other lines `HTTP/2 200`.
-- The official plugin repository, the handbook and the plugin documentation:
+- The official plugin repository (only once its key is set up, see "The plugin repository
+  key"), the handbook and the plugin documentation:
 
   ```bash
   curl -fsSL https://chrweiss123.github.io/patina/plugins/index.json | head
@@ -289,9 +300,10 @@ ones under "After the release" right after it.
   grep -c "$key" README.md RELEASING.md
   ```
 
-- [ ] Every file of the release has a `.minisig` that verifies (section 6), and the plugin
-  list verifies against the fingerprint of the plugin repository key (a hybrid signature of
-  its own, not minisign):
+- [ ] Every file of the release has a `.minisig` that verifies (section 6), and (once the
+  plugin repository key is set up; until then the release says it has no official plugin
+  repository) the plugin list verifies against the fingerprint of the plugin repository key
+  (a hybrid signature of its own, not minisign):
 
   ```bash
   mkdir plugin-repo && cd plugin-repo
