@@ -7,12 +7,13 @@
 //! type is not available, keeps its place in the tree, and is saved again with the kind and the
 //! state it had. Closing it works as for any pane.
 
-use iced::widget::{column, container, mouse_area, text};
+use iced::widget::{column, container, mouse_area};
 use iced::{Element, Length, Padding};
 use patina_ids::PaneKind;
 use patina_layout::Leaf;
 
 use crate::i18n::tr;
+use crate::present_view::text;
 use crate::session::GridSize;
 use crate::session::PaneId;
 use crate::session_state::PaneSnap;
