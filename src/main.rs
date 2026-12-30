@@ -3,6 +3,7 @@
 
 mod allsearch;
 mod anim;
+mod bars_store;
 mod base64;
 mod blocks;
 mod bookmarks;
@@ -31,6 +32,7 @@ mod conntype;
 mod copyfmt;
 mod cpu_time;
 mod crashlog;
+mod customize;
 mod divider;
 mod dnd;
 mod dnd_app;
@@ -905,6 +907,8 @@ struct Win {
     /// The items of plugins in the top bar as the bar draws them (kept up to date by
     /// `plugin_sync_bars`).
     plugin_top: Vec<plugin_app::view::BarView>,
+    /// Customise mode, while the window is in it (see `customize/`).
+    customize: Option<customize::State>,
     /// The hover card of a plugin's mark under the pointer: the pane and the mark.
     plugin_card: Option<(PaneId, view::PluginMark)>,
     /// The terminal pane that had the focus last (plugin answers type there while a plugin
@@ -1093,6 +1097,8 @@ struct App {
     keymap: Keymap,
     /// The modules, which are on, and what they add (see `modules/`).
     modules: modules::ModulesApp,
+    /// The order of the bar items and the sides of the sidebars (`bars.toml`, see `customize/`).
+    bars: customize::app::BarsApp,
     /// Tasks of commands that ran through the `Executor` (plugins, scripts), for `update`.
     command_tasks: Vec<Task<Message>>,
     /// The user's settings (see `config.rs`); changes go through `Message::SettingsChanged`.
@@ -1310,6 +1316,7 @@ enum Message {
     /// A divider was dragged with the mouse.
     /// What the shell widgets tell about the tree of the shown tab (see `pages_app`).
     Shell(shell::ShellMsg),
+    Customize(customize::Msg),
     /// A click in a pane that is no terminal: it takes the focus.
     FocusPane(PaneId),
     /// Message from the context menu.
@@ -1933,6 +1940,12 @@ impl App {
                 .map(|path| path.with_file_name(modules::store::FILE)),
         );
         notices.extend(modules.notices().iter().cloned());
+        let bars = customize::app::BarsApp::open(
+            config_path
+                .as_deref()
+                .map(|path| path.with_file_name(bars_store::FILE)),
+        );
+        notices.extend(bars.notices().iter().cloned());
         let mut keymap = Keymap::default();
         notices.extend(modules.apply(&mut keymap));
         titlebar::set_presentation_button(modules.is_enabled("presentation"));
@@ -2034,6 +2047,7 @@ impl App {
             session_error: None,
             keymap,
             modules,
+            bars,
             command_tasks: Vec::new(),
             config_file: WatchedFile::new(config_path),
             snippets_file: WatchedFile::new(snippets_path),
@@ -2185,6 +2199,7 @@ impl App {
             let tab = app.new_tab_of(panes);
             app.w.tabs.push(tab);
         }
+        app.bars_refresh();
         // Nothing animates at startup; later changes are compared with this state.
         app.w.anim_seen.active = app.tab().id;
         app.w.anims.set_enabled(app.animations_wanted());
@@ -4241,6 +4256,7 @@ impl App {
             Message::Paste(None) => {}
             // tmux arranges a tmux tab: its dividers stay.
             Message::Shell(message) => return self.shell_message(message),
+            Message::Customize(message) => return self.customize_message(message),
             Message::FocusPane(id) => self.plugin_view_focus(id),
             Message::Title(event) => return self.update_title(event),
             Message::TabMenu(message) => return self.tab_menu_message(message),
@@ -5183,6 +5199,10 @@ impl App {
         // A question, dialog or card takes every key (see `modal.rs`): nothing reaches a shell.
         if let Some(modal) = self.top_modal(false) {
             return self.modal_key(modal, key, modifiers, text, false);
+        }
+        // Customise mode takes every key: nothing reaches a shell.
+        if let Some(task) = self.customize_key(key, modifiers) {
+            return task;
         }
         // The bars have the keyboard focus (Ctrl+Shift+N): Tab moves, Enter presses, Escape leaves.
         if self.w.bar_focus.is_some() {
@@ -6263,6 +6283,9 @@ impl App {
     /// What the window `win` shows.
     fn render<'a>(&'a self, win: &'a Win) -> Element<'a, Message> {
         self.present_view_begin();
+        if let Some(custom) = &win.customize {
+            return self.customize_render(win, custom);
+        }
         let tab = win.tab();
         let connect_all = tab.group.is_some()
             || tab
@@ -6404,8 +6427,8 @@ impl App {
                 )
             },
         );
-        // The status bar of the plugins, at the bottom of the window.
-        let grid: Element<'_, Message> = match self.plugin_status_bar() {
+        // The status bar at the bottom of the window.
+        let grid: Element<'_, Message> = match self.status_bar(win) {
             Some(status) => column![grid, on_window(status)].into(),
             None => grid,
         };
@@ -6434,6 +6457,8 @@ impl App {
                 .count(),
             total: members.len(),
         });
+        let top_order = self.top_entries(win);
+        let placed = |entry: titlebar::TopEntry| top_order.contains(&entry);
         let bar = titlebar::view(
             &Bar {
                 window: win.key.0,
@@ -6454,12 +6479,19 @@ impl App {
                         value: &rename.value,
                     }),
                 keymap: &self.keymap,
-                meter: self.bar_meter(win),
+                meter: self
+                    .bar_meter(win)
+                    .filter(|_| placed(titlebar::TopEntry::Meter)),
                 items: &win.plugin_top,
                 strip_offset: win.tab_scroll,
-                automatic: self.automatic_pill(),
-                tunnels: self.tunnel_pill(),
+                automatic: self
+                    .automatic_pill()
+                    .filter(|_| placed(titlebar::TopEntry::Automatic)),
+                tunnels: self
+                    .tunnel_pill()
+                    .filter(|_| placed(titlebar::TopEntry::Tunnels)),
                 presenting: self.present.on,
+                order: &top_order,
             },
             &self.logo,
         )
@@ -6555,6 +6587,7 @@ impl App {
         // The header row (pills, name) only exists with a name, a live mark, a
         // broadcast or while renaming; the canvas shrinks by it.
         let canvas: Element<'_, Message> = if pane.has_strip(maximized) {
+            let header_order = self.header_order();
             let broadcast = pane.ring.is_some().then(|| {
                 let badge = Element::from(crate::modules::broadcast::ring::badge(
                     id,
@@ -6600,6 +6633,7 @@ impl App {
                     git: pane.git_info().map(git_app::header),
                     vpn: pane.vpn.as_ref().map(vpn_app::header),
                     badges: self.checks_badge(id, &pane.checks),
+                    order: header_order,
                 },
                 move |msg| Message::Rename(id, msg),
             );
@@ -6710,7 +6744,7 @@ impl App {
         // After a restart: the offer to resume the coding agent that ran here.
         let canvas = self.with_agent_bar(canvas, pane, bar_width);
         // The items plugins put in the head and the foot of a pane.
-        let canvas = self.with_plugin_pane_bars(canvas);
+        let canvas = self.with_pane_bars(win, pane, canvas);
         // The rounded pane: its padding keeps text away from the corners and the
         // canvas out of the dividers' grab zones (see divider.rs). The border
         // and glow show the state: focused (verdigris), broadcasting (copper),
@@ -10271,6 +10305,7 @@ impl App {
             }
             Command::OpenHostList(name) => self.open_host_dialog_with_list(&name),
             Command::WhatsNew => self.open_whats_new(),
+            Command::Customize => self.customize_open(),
             command @ (Command::PickClip(_) | Command::ClearClips) => {
                 self.run_clip_command(command)
             }
@@ -14604,9 +14639,9 @@ mod tests {
         let mut app = app_with_config(&dir);
         ctrl(&mut app, "+", false);
         assert_eq!(app.metrics.font_size, 15.0, "the zoom still works");
-        // One from loading (the path is unusable), one each for host-info.toml and modules.toml
-        // beside it, one from saving.
-        assert_eq!(app.notices.len(), 4);
+        // One from loading (the path is unusable), one each for host-info.toml, modules.toml and
+        // bars.toml beside it, one from saving.
+        assert_eq!(app.notices.len(), 5);
         let _ = app.update(Message::NoticesDismiss);
         assert!(app.notices.is_empty());
         let _ = std::fs::remove_dir_all(&dir);

@@ -347,6 +347,11 @@ fn policy() {
 }
 
 #[test]
+fn bars_toml() {
+    run("bars_toml", patina_fuzz::bars_toml);
+}
+
+#[test]
 fn modules_toml() {
     run("modules_toml", patina_fuzz::modules_toml);
 }
