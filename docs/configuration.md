@@ -157,6 +157,11 @@ lists = ""                 # host lists and groups, comma-separated
 interval_minutes = 5       # 1 to 60
 off = []                   # keys of checks that are switched off, e.g. ["updates"]
 
+[preview]                  # the file preview pane (see File preview)
+max_size_mib = 8           # 1 to 8: how much of a file it reads
+follow = false             # a log follows its end
+wrap = false               # long lines wrap
+
 [broadcast]
 groups_default = true
 live_pattern = "-live-"
@@ -207,6 +212,9 @@ hidden = []                # ids of context menu entries to leave out; see below
 | `checks.lists`               | `""`            | Host lists and groups whose hosts and tabs get connection checks; `""` = none |
 | `checks.interval_minutes`    | `5`             | Minutes between two runs of a pane (1 to 60)         |
 | `checks.off`                 | `[]`            | Keys of the checks that are switched off (for every profile that has them) |
+| `preview.max_size_mib`       | `8`             | MiB of a file the [file preview](file-preview.md) reads (1 to 8; a log: the last part) |
+| `preview.follow`             | `false`         | A previewed log follows its end                      |
+| `preview.wrap`               | `false`         | The preview wraps long lines                         |
 | `editor.enabled`             | `false`         | `true`: new panes start with the [input editor](input-editor.md) (open panes switch when it changes); Ctrl+Shift+J toggles it per pane either way |
 | `editor.history`             | `"file"`        | `"file"`: the input history survives a restart; `"memory"`: this session only; `"off"`: none |
 | `editor.history_max`         | `1000`          | Commands kept per host (10 to 10000)                 |
@@ -300,6 +308,7 @@ and change nothing. `settings.open` cannot be hidden. The ids are the ids of the
 | `ai.ask`                | Ask AI about the selection               | pane          |
 | `ai.level`              | AI level for this pane…                  | pane          |
 | `soc.decode` | Decode selection | pane |
+| `preview.selection` | Preview file | pane |
 | `soc.iocs.find` | Find IOCs | pane |
 | `ai.agent`              | AI assistance for this pane              | pane          |
 | `vpn.pane`              | VPN for this pane or turn it off         | pane          |

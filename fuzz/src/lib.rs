@@ -134,6 +134,16 @@ mod patina {
     pub mod present;
     pub mod present_settings;
     pub mod present_view;
+    pub mod preview {
+        pub mod csv;
+        pub mod doc;
+        pub mod json;
+        pub mod markdown;
+        pub mod text;
+        pub mod tree;
+        pub mod yaml;
+        pub use doc::*;
+    }
     pub mod profile_menu;
     pub mod profiles;
     pub mod progress;
@@ -304,6 +314,7 @@ mod plugin_files;
 mod plugin_forms;
 mod plugin_layout;
 mod plugin_stores;
+mod preview_files;
 mod readings;
 mod relay_paths;
 mod rule_files;
@@ -354,6 +365,7 @@ pub use plugin_files::{
     plugin_archive, plugin_fetch, plugin_index, plugin_manifest, plugin_output, plugin_settings,
     plugin_ui_tree,
 };
+pub use preview_files::{preview_markdown, preview_structured};
 /// Lua scripts of the plugin host (crates/patina-plugin-host/src/lua/fuzz.rs).
 pub fn lua_script_load(data: &[u8]) {
     patina_plugin_host::lua::fuzz::script(data);

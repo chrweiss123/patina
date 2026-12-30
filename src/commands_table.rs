@@ -51,6 +51,9 @@ impl Row {
     }
 }
 
+/// Where the commands of a preview pane apply.
+const PREVIEW: &str = "pane.kind == \"preview\"";
+
 /// The right most commands need from a plugin: the user's grant of "run commands by name".
 const INVOKE: &str = "commands.invoke";
 
@@ -588,6 +591,48 @@ pub static ROWS: &[Row] = &[
         .owner("soc")
         .when("selection"),
     row("soc.iocs.find", "Find IOCs", None, Some("")).owner("soc"),
+    row("preview.open", "Open preview…", None, Some("")).owner("preview"),
+    row("preview.selection", "Preview file", None, Some("selection"))
+        .owner("preview")
+        .when("selection"),
+    row(
+        "preview.reload",
+        "Read the previewed file again",
+        None,
+        Some(PREVIEW),
+    )
+    .owner("preview")
+    .when(PREVIEW),
+    row("preview.find", "Search in the preview", None, Some(PREVIEW))
+        .owner("preview")
+        .when(PREVIEW),
+    row("preview.copy", "Copy from the preview", None, Some(PREVIEW))
+        .owner("preview")
+        .when(PREVIEW),
+    row(
+        "preview.source",
+        "Preview: show the text or the formatted view",
+        None,
+        Some(PREVIEW),
+    )
+    .owner("preview")
+    .when(PREVIEW),
+    row(
+        "preview.wrap",
+        "Preview: wrap long lines",
+        None,
+        Some(PREVIEW),
+    )
+    .owner("preview")
+    .when(PREVIEW),
+    row(
+        "preview.follow",
+        "Preview: follow the end of the file",
+        None,
+        Some(PREVIEW),
+    )
+    .owner("preview")
+    .when(PREVIEW),
     row("soc.iocs.copy", "Copy IOC", None, None).owner("soc"),
     row("soc.iocs.copy-defanged", "Copy IOC defanged", None, None).owner("soc"),
     row(
@@ -1075,7 +1120,7 @@ mod tests {
                     | "plugins.commands"
             );
             assert!(
-                typed || menu_only || fixed(row.id).is_some(),
+                typed || menu_only || row.owner == "preview" || fixed(row.id).is_some(),
                 "{} has no handler",
                 row.id
             );

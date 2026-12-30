@@ -136,6 +136,7 @@ pub const MODULES: &[&str] = &[
     "filler",
     "presentation",
     "clipboard",
+    "preview",
 ];
 
 /// Which modules are on. A placeholder: everything is on, until the module agent's registry

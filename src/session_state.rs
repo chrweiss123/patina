@@ -337,7 +337,7 @@ impl LaunchSnap {
         self.connect
     }
 
-    fn is_valid(&self) -> bool {
+    pub(crate) fn is_valid(&self) -> bool {
         hosts::validate_host(&self.host) && self.user.as_deref().is_none_or(hosts::validate_user)
     }
 }

@@ -3329,15 +3329,15 @@ mod tests {
         let terminal = slots_of(&mut state, Category::Terminal, &settings);
         assert_eq!(
             count(&terminal, focus::Kind::Adjust),
-            3,
-            "scrollback, the commands the input history keeps per host and the coding agents' \
-             silence delay"
+            4,
+            "scrollback, the commands the input history keeps per host, the coding agents' \
+             silence delay and the preview's size"
         );
         state.advanced.insert(Category::Terminal);
         let terminal = slots_of(&mut state, Category::Terminal, &settings);
         assert_eq!(
             count(&terminal, focus::Kind::Adjust),
-            5,
+            6,
             "and the notification delay and the days evidence logs are kept in the \"Advanced\" \
              block"
         );

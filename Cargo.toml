@@ -118,6 +118,8 @@ patina-rights = { path = "crates/patina-rights" }
 patina-plugin-host = { path = "crates/patina-plugin-host" }
 patina-layout = { path = "crates/patina-layout" }
 patina-commands = { path = "crates/patina-commands" }
+patina-modules = { path = "crates/patina-modules" }
+patina-fluent = { path = "crates/patina-fluent" }
 patina-tokens = { path = "crates/patina-tokens" }
 # Argon2id (RFC 9106) of Patina's own vault (secrets/kdf.rs) and Argon2d/Argon2id of KeePass
 # databases (secret_providers/kdbx/). RustCrypto, pure Rust, MIT OR Apache-2.0; no password-hash

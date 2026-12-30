@@ -6,7 +6,7 @@ stable (`tests/seeds.rs`, job "Fuzz targets over their seeds" in
 `.github/workflows/checks.yml`). The full CI (`.github/workflows/ci.yml`, four shard jobs)
 fuzzes each about two minutes, the nightly run (`nightly.yml`) fifteen minutes.
 
-Targets (84):
+Targets (86):
 
 - `terminal`: Program output through the PTY tap, the keyboard-mode stack guard and the OSC 133 scanner into the terminal (OSC 52 off, kitty keyboard modes on; the only bytes added are the pops right after a push past the limit), with images (kitty graphics, Sixel) placed on the grid, then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
 - `blocks`: Command blocks from OSC 133 marks and from guesses without marks, on a small terminal that scrolls, is resized and cleared (steps as bytes `0xF0..=0xFB`, see `src/blocks_marks.rs`): the blocks stay ordered and consistent, what is drawn, the header and the jumps stay in the viewport and on the right blocks, the texts keep their caps, and the scanner finds the same marks however the stream is cut
@@ -24,6 +24,8 @@ Targets (84):
 - `chord`: Shortcut texts and the keymap built from them
 - `prompt`: The `user@host` of shell prompts (one text left of the cursor per line): only exact, valid names, only prompts that end at the cursor
 - `ioc_list`: IOC lists of log highlighting (first byte: bit 0 picks CSV, the rest the room for entries; then the file): entries stay within the room and the length limits and never hold white space, control or hidden characters; each line as a terminal row: the IOC and detector matches are ordered, without overlaps and inside the row, IPv6 matches read as addresses, hashes are hex words of 32, 40 or 64 digits
+- `preview_markdown`: Markdown files of the file preview (any bytes): the blocks and inline parts stay within the node limit, nothing nests deeper than the limit, every image path is relative, and the work stays bounded
+- `preview_structured`: JSON, YAML, CSV and whole files of the file preview (first byte picks the reader, the second the file name): trees stay within the depth, value and scalar limits, tables within the row, column and cell limits, a YAML anchor, alias or tag is never read
 - `timestamp`: Timestamps in terminal text (first byte: "now" and the local offset; each line a row): Unix times are whole runs of 10 or 13 digits naming 2001 to 2100; the timestamp under a column holds it, lies inside the row and parses alone to the same moment, after 1970 and before the year 10000
 - `tzif`: TZif files of the time zone database, or (not starting with `TZif`) the POSIX TZ rule of a minimal one: at any time an offset within 26 hours and a short printable abbreviation
 - `instance`: Requests of a later start on the single-instance socket: only the two commands with an absolute folder and a plain token; what is accepted reads back the same

@@ -60,6 +60,9 @@ impl App {
                 "pane.shared_connection",
                 self.palette_shared_connection().is_some(),
             );
+        if self.previews.contains_key(&pane.id) {
+            facts.text("pane.kind", "preview");
+        }
         if let Some(host) = self.command_ssh_host() {
             facts.text("pane.host", &host);
         }
@@ -154,7 +157,7 @@ impl App {
         self.keymap
             .registry()
             .authorize(id, args, &ctx, caller, rights)?;
-        Ok(self.run_handler(id.as_str()))
+        Ok(self.run_handler(id.as_str(), args))
     }
 
     /// Runs a command for the user (a menu, the palette, a shortcut): a refusal is only logged,
@@ -198,7 +201,13 @@ impl App {
     }
 
     /// The handler of an authorized command: the existing code of its feature.
-    fn run_handler(&mut self, id: &str) -> Task<Message> {
+    fn run_handler(&mut self, id: &str, args: &Args) -> Task<Message> {
+        if let Some(name) = id.strip_prefix("preview.") {
+            return match name {
+                "selection" => self.preview_selection(self.focused().id),
+                _ => self.preview_command(name, args.text("path")),
+            };
+        }
         if let Some(action) = Action::from_id(id) {
             return self.run_action_handler(action);
         }
