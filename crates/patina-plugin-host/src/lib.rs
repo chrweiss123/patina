@@ -12,7 +12,7 @@ pub mod wit;
 pub use gate::{Allowed, Gate, Gated, Iface, Permit, RightGate};
 pub use guest::{dispatch, Call, CallError, CallResult, Guest, Reply};
 pub use runtime::{Runtime, WasmPlugin};
-pub use wasm::{Budget, LoadError, WasmGuest};
+pub use wasm::{check, check_component, engine, Budget, LoadError, WasmGuest};
 
 #[cfg(test)]
 mod tests;

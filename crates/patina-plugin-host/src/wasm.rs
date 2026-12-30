@@ -323,6 +323,62 @@ impl Default for Budget {
     }
 }
 
+/// Compiles `bytes` and checks its imports against `allowed` without running anything: the
+/// check of [`WasmGuest::load`], also used by the package tool (`patina --plugin-tool verify`).
+pub fn check_component(
+    engine: &Engine,
+    bytes: &[u8],
+    allowed: &Allowed,
+) -> Result<Component, LoadError> {
+    if bytes.len() > MAX_COMPONENT {
+        return Err(LoadError::TooLarge);
+    }
+    let component =
+        Component::new(engine, bytes).map_err(|e| LoadError::Invalid(first_line(&e)))?;
+    for (name, _) in component.component_type().imports(engine) {
+        if name == "patina:plugin/types@6.0.0" {
+            continue;
+        }
+        match Iface::of_import(name) {
+            Some(i) if allowed.contains(i) => {}
+            Some(i) => {
+                return Err(LoadError::Import {
+                    import: name.to_owned(),
+                    right: Some(i.family()),
+                })
+            }
+            None => {
+                return Err(LoadError::Import {
+                    import: name.to_owned(),
+                    right: None,
+                })
+            }
+        }
+    }
+    Ok(component)
+}
+
+/// Links `component` against the interfaces of `allowed` and checks that it exports the world
+/// `plugin`; nothing runs.
+fn prepare(
+    engine: &Engine,
+    component: &Component,
+    allowed: &Allowed,
+) -> Result<PluginPre<Ctx>, LoadError> {
+    let linker = linker(engine, allowed).map_err(|e| LoadError::Invalid(first_line(&e)))?;
+    linker
+        .instantiate_pre(component)
+        .and_then(PluginPre::new)
+        .map_err(|e| LoadError::Invalid(first_line(&e)))
+}
+
+/// Everything [`WasmGuest::load`] checks, without making a guest: the size, the component, its
+/// imports against `allowed`, and the exports of the world. Nothing runs.
+pub fn check(engine: &Engine, bytes: &[u8], allowed: &Allowed) -> Result<(), LoadError> {
+    let component = check_component(engine, bytes, allowed)?;
+    prepare(engine, &component, allowed).map(|_| ())
+}
+
 /// A loaded component: compiled once, instantiated for each call.
 pub struct WasmGuest {
     engine: Engine,
@@ -341,36 +397,8 @@ impl WasmGuest {
         gated: Arc<Gated>,
         budget: Budget,
     ) -> Result<WasmGuest, LoadError> {
-        if bytes.len() > MAX_COMPONENT {
-            return Err(LoadError::TooLarge);
-        }
-        let component =
-            Component::new(engine, bytes).map_err(|e| LoadError::Invalid(first_line(&e)))?;
-        for (name, _) in component.component_type().imports(engine) {
-            if name == "patina:plugin/types@6.0.0" {
-                continue;
-            }
-            match Iface::of_import(name) {
-                Some(i) if allowed.contains(i) => {}
-                Some(i) => {
-                    return Err(LoadError::Import {
-                        import: name.to_owned(),
-                        right: Some(i.family()),
-                    })
-                }
-                None => {
-                    return Err(LoadError::Import {
-                        import: name.to_owned(),
-                        right: None,
-                    })
-                }
-            }
-        }
-        let linker = linker(engine, allowed).map_err(|e| LoadError::Invalid(first_line(&e)))?;
-        let pre = linker
-            .instantiate_pre(&component)
-            .and_then(PluginPre::new)
-            .map_err(|e| LoadError::Invalid(first_line(&e)))?;
+        let component = check_component(engine, bytes, allowed)?;
+        let pre = prepare(engine, &component, allowed)?;
         Ok(WasmGuest {
             engine: engine.clone(),
             pre,

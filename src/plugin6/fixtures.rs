@@ -79,3 +79,30 @@ pub fn version(v: &str, key: &SigningKey) -> Vec<u8> {
     .to_bytes()
     .unwrap()
 }
+
+/// A manifest of the plugin `demo` that asks for `rights` (without dock rights) and declares
+/// the network targets `net` (`name`, `host`); its only file is plugin.wasm.
+pub fn manifest(version: &str, rights: &[&str], net: &[(&str, &str)]) -> String {
+    let mut m = format!(
+        "id = \"demo\"\nname = \"Demo\"\nversion = \"{version}\"\napi = 6\nauthors = [\"Jane Doe\"]\nlicense = \"MIT\"\ndescription = \"A demo plugin.\"\ncomponent = \"plugin.wasm\"\n"
+    );
+    for r in rights {
+        m += &format!("\n[[rights]]\nid = \"{r}\"\nwhy = \"Because.\"\n");
+    }
+    if !net.is_empty() {
+        m += "\n[net]\n";
+        for (name, host) in net {
+            m += &format!("{name} = \"{host}\"\n");
+        }
+    }
+    m
+}
+
+/// A package of [`manifest`], signed if `key` is given.
+pub fn small(manifest: &str, key: Option<&SigningKey>) -> Vec<u8> {
+    let files = BTreeMap::from([("plugin.wasm".to_owned(), component())]);
+    archive::pack(manifest, files, key)
+        .unwrap()
+        .to_bytes()
+        .unwrap()
+}

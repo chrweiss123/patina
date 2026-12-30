@@ -29,6 +29,12 @@ pub mod sign;
 #[cfg(test)]
 pub mod fixtures;
 
+#[cfg(not(fuzzing))]
+pub mod component;
+#[cfg(not(fuzzing))]
+pub mod install;
+#[cfg(not(fuzzing))]
+pub mod registration;
 //STUBS
 
 /// The name of the package file's manifest.

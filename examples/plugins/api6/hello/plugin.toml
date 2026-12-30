@@ -1,9 +1,44 @@
-# The manifest of the plugin (API 6). Patina checks what `init` registers against it.
+# The manifest of the plugin (API 6). Patina checks what `init` registers against [docks], and
+# what the component imports against the rights.
 id = "hello"
 name = "Hello"
 version = "1.0.0"
 api = 6
+authors = ["The Patina authors"]
+license = "MIT OR Apache-2.0"
 description = "The smallest plugin of API 6"
+component = "plugin.wasm"
 
-# Rights the plugin asks for; the user grants them.
-rights = ["log", "ui.toast", "store", "timer", "dock.sidebar", "dock.command", "dock.statusbar"]
+# What the plugin asks for; the user grants each right.
+[[rights]]
+id = "ui.toast"
+why = "Shows a notice when you say hello."
+
+[[rights]]
+id = "store"
+why = "Counts the greetings."
+
+[[rights]]
+id = "dock.sidebar"
+why = "Adds the Hello sidebar view."
+
+[[rights]]
+id = "dock.command"
+why = "Adds the command Say hello."
+
+[[rights]]
+id = "dock.statusbar"
+why = "Shows the number of greetings in the status bar."
+
+[[rights]]
+id = "dock.refresh"
+why = "Redraws the status item after a greeting."
+
+# What `init` registers, by id (without the plugin's prefix).
+[docks]
+sidebar = ["main"]
+command = ["greet"]
+statusbar = ["status"]
+
+[l10n]
+files = ["l10n/en.ftl", "l10n/de.ftl"]
