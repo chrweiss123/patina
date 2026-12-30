@@ -132,8 +132,8 @@ pub fn parse(text: &str) -> KeyStore {
     })
 }
 
-/// [`parse`] with the rule for a key: minisign key lines for API 1 to 5, fingerprints for API 6
-/// (`plugin6::sign::fingerprint_ok`).
+/// [`parse`] with the rule for a key: minisign key lines for API 1 to 5, fingerprints for API 7
+/// (`plugin7::sign::fingerprint_ok`).
 pub fn parse_with(text: &str, key_ok: fn(&str) -> bool) -> KeyStore {
     fn flush(
         store: &mut KeyStore,

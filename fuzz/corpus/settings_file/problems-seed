@@ -1,0 +1,8 @@
+[a]
+secret = "hunter2"
+unknown = 1
+[plugin.x]
+level = 3
+size = 99999
+flag = "yes"
+size = 1

@@ -377,7 +377,7 @@ fn relays(state: &State) -> Element<'_, Message> {
         let mut line = row![texts]
             .spacing(dim::space_m())
             .align_y(Alignment::Center)
-            .padding([dim::scaled(10.0), 0.0]);
+            .padding([dim::space_m(), 0.0]);
         if i > 0 {
             line = line.push(button_of(
                 tr("Up"),
@@ -658,7 +658,7 @@ fn text_field<'a>(
     crate::present_view::text_input(placeholder, value)
         .on_input(on_input)
         .size(dim::font_ui())
-        .padding([dim::scaled(10.0), dim::space_l()])
+        .padding([dim::space_m(), dim::space_l()])
         .width(Length::Fill)
         .style(crate::overlay::input_style(dim::radius_button_large()))
         .into()

@@ -106,6 +106,10 @@ chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["
 # The pairing code as a QR code (remote/devices/qr.rs): the matrix only, no image crate, no
 # dependencies. MIT OR Apache-2.0.
 qrcode = { version = "0.14.1", default-features = false }
+# The 3.0 shell (src/shell/): the layout tree it draws, the ids it uses and the design tokens.
+patina-ids = { path = "crates/patina-ids" }
+patina-layout = { path = "crates/patina-layout" }
+patina-tokens = { path = "crates/patina-tokens" }
 # Argon2id (RFC 9106) of Patina's own vault (secrets/kdf.rs) and Argon2d/Argon2id of KeePass
 # databases (secret_providers/kdbx/). RustCrypto, pure Rust, MIT OR Apache-2.0; no password-hash
 # strings, no random numbers of its own (salts come from the OS); `zeroize` wipes its working
@@ -117,12 +121,11 @@ chacha20 = { version = "0.9.1", default-features = false, features = ["zeroize"]
 # The XML of KDBX databases and key files (secret_providers/kdbx/): a pull parser that never
 # expands DTD entities; already in the tree (wayland-scanner). MIT.
 quick-xml = { version = "0.41.0", default-features = false }
-# plugin.toml of plugin API 6 (plugin6/manifest.rs): a real TOML parser with spans for the error
+# plugin.toml of plugin API 7 (plugin7/manifest.rs): a real TOML parser with spans for the error
 # messages; already in the tree through patina-relay (same features).
 toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse", "display"] }
-# The id syntax shared by all 3.0 crates, and the WebAssembly component host: plugin6 checks a
-# package's component against its rights without running it (plugin6/component.rs).
-patina-ids = { path = "crates/patina-ids" }
+# The WebAssembly component host: plugin7 checks a
+# package's component against its rights without running it (plugin7/component.rs).
 patina-plugin-host = { path = "crates/patina-plugin-host" }
 
 [dev-dependencies]

@@ -336,7 +336,7 @@ pub fn check_component(
     let component =
         Component::new(engine, bytes).map_err(|e| LoadError::Invalid(first_line(&e)))?;
     for (name, _) in component.component_type().imports(engine) {
-        if name == "patina:plugin/types@6.0.0" {
+        if name == "patina:plugin/types@7.0.0" {
             continue;
         }
         match Iface::of_import(name) {

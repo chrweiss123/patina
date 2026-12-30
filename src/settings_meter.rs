@@ -804,7 +804,7 @@ fn item_row<'a>(item: Item, control: Element<'a, Message>) -> Element<'a, Messag
     row![container(name).width(Length::Fill), control]
         .spacing(dim::space_xl())
         .align_y(Alignment::Center)
-        .padding([dim::scaled(6.0), 0.0])
+        .padding([dim::space_s(), 0.0])
         .into()
 }
 

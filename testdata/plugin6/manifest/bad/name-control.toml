@@ -1,9 +1,0 @@
-# expect: invisible character
-id = "demo"
-name = "Dem\u0007o"
-version = "1.0.0"
-api = 6
-authors = ["Jane Doe <jane@example.org>"]
-license = "MIT OR Apache-2.0"
-description = "A demo plugin."
-component = "plugin.wasm"

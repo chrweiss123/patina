@@ -352,7 +352,7 @@ fn text_field<'a>(
         .on_input(on_input)
         .on_submit(edit(Edit::Save))
         .size(dim::font_ui())
-        .padding([dim::scaled(10.0), dim::space_l()])
+        .padding([dim::space_m(), dim::space_l()])
         .width(Length::Fixed(dim::scaled(260.0)))
         .style(overlay::input_style(dim::radius_button_large()));
     focus::control(input, Spec::text(id.into()), dim::radius_button_large())

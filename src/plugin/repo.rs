@@ -175,7 +175,7 @@ pub fn valid_file_path(rel: &str) -> bool {
 }
 
 /// A minisign key line (what line 2 of `minisign.pub` holds and `minisign -P` takes), or the
-/// fingerprint of an API 6 key (`plugin6::sign::fingerprint`): the trusted-source lists hold both.
+/// fingerprint of an API 7 key (`plugin7::sign::fingerprint`): the trusted-source lists hold both.
 pub fn key_ok(key: &str) -> bool {
     let minisign = !key.is_empty()
         && key.len() <= 64
@@ -183,7 +183,7 @@ pub fn key_ok(key: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
         && minisign_verify::PublicKey::from_base64(key).is_ok();
-    minisign || crate::plugin6::sign::fingerprint_ok(key)
+    minisign || crate::plugin7::sign::fingerprint_ok(key)
 }
 
 /// The end of a key for compact places: `…` and its last 8 characters.

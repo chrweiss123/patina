@@ -441,7 +441,7 @@ fn tunnel_pill(pill: &TunnelPill) -> Element<'static, Event> {
     let kind = if pill.alert {
         theme::PillKind::Live
     } else if pill.active > 0 {
-        theme::PillKind::Verdigris
+        theme::PillKind::Success
     } else if pill.starting {
         theme::PillKind::Copper
     } else {
@@ -903,7 +903,7 @@ fn broadcast_button(info: Option<BroadcastInfo>, keymap: &Keymap) -> Element<'st
 fn status_dot(status: TabStatus) -> Element<'static, Event> {
     let t = theme::tokens();
     let color = match status {
-        TabStatus::Normal => t.verdigris_text,
+        TabStatus::Normal => theme::hue_text(theme::PillKind::Success),
         TabStatus::Broadcast => t.copper_text,
         TabStatus::Live => t.live_text,
     };
@@ -929,7 +929,11 @@ fn status_dot(status: TabStatus) -> Element<'static, Event> {
 fn finished_mark(mark: TabMark, size: f32) -> Element<'static, Event> {
     let t = theme::tokens();
     let (glyph, color, icon) = match mark {
-        TabMark::Success => (Glyph::Check, t.verdigris_text, dim::scaled(12.0)),
+        TabMark::Success => (
+            Glyph::Check,
+            theme::hue_text(theme::PillKind::Success),
+            dim::scaled(12.0),
+        ),
         TabMark::Failure => (Glyph::Warning, t.live_text, dim::scaled(14.0)),
         TabMark::Ended => (Glyph::Check, t.text_tertiary, dim::scaled(12.0)),
         TabMark::Waiting => (Glyph::Prompt, t.copper, dim::scaled(13.0)),
@@ -2058,9 +2062,9 @@ mod tests {
             - dim::space_m();
         for label in ["Broadcast · 3 of 4", "Broadcast · 12 von 12"] {
             assert!(
-                text_width(label, 13.0) * 1.05 <= room,
+                text_width(label, dim::font_ui()) * 1.05 <= room,
                 "{label} needs {} of {room}",
-                text_width(label, 13.0)
+                text_width(label, dim::font_ui())
             );
         }
     }

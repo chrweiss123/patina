@@ -56,11 +56,18 @@ libloading = "0.8.9"
 # The end-to-end protocol of remote access and live sharing (link/), a library of the
 # workspace: used as a normal dependency, not compiled from source paths.
 patina-link = { path = "../link" }
-# plugin.toml of plugin API 6 (plugin6/manifest.rs) and the ids it checks, as in Patina.
+# plugin.toml of plugin API 7 (plugin7/manifest.rs): a real TOML parser with spans for the errors.
 toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse", "display"] }
-patina-ids = { path = "../crates/patina-ids" }
+# The layout tree of 3.0 (crates/patina-layout), a pure data crate.
+patina-layout = { path = "../crates/patina-layout" }
+# The 3.0 crates, as normal dependencies.
+patina-commands = { path = "../crates/patina-commands" }
 # The invitation parser of the relay client (remote/paths/relays.rs), as in Patina.
 patina-relay = { path = "../relay", default-features = false }
+# The pure crates of Patina 3.0 (crates/): their parsers are fuzzed as normal dependencies.
+patina-ids = { path = "../crates/patina-ids" }
+patina-settings = { path = "../crates/patina-settings" }
+patina-inventory = { path = "../crates/patina-inventory" }
 # The pairing code as a QR code and wiped secrets (remote/devices/), as in Patina.
 qrcode = { version = "0.14.1", default-features = false }
 zeroize = "1.9.2"
@@ -70,6 +77,11 @@ chacha20 = { version = "0.9.1", default-features = false, features = ["zeroize"]
 # The vault of Patina Secrets (secrets/), which the configuration and the masking refer to.
 chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
 quick-xml = { version = "0.41.0", default-features = false }
+# The pure 3.0 crates, used as normal dependencies (their parsers have targets here).
+patina-when = { path = "../crates/patina-when" }
+patina-docks = { path = "../crates/patina-docks" }
+patina-fluent = { path = "../crates/patina-fluent" }
+patina-tokens = { path = "../crates/patina-tokens" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
@@ -295,15 +307,15 @@ doc = false
 bench = false
 
 [[bin]]
-name = "plugin6_manifest"
-path = "fuzz_targets/plugin6_manifest.rs"
+name = "plugin7_manifest"
+path = "fuzz_targets/plugin7_manifest.rs"
 test = false
 doc = false
 bench = false
 
 [[bin]]
-name = "plugin6_archive"
-path = "fuzz_targets/plugin6_archive.rs"
+name = "plugin7_archive"
+path = "fuzz_targets/plugin7_archive.rs"
 test = false
 doc = false
 bench = false
@@ -584,6 +596,69 @@ bench = false
 [[bin]]
 name = "vault"
 path = "fuzz_targets/vault.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "when_expr"
+path = "fuzz_targets/when_expr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_chord"
+path = "fuzz_targets/core_chord.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "settings_file"
+path = "fuzz_targets/settings_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mark_pattern"
+path = "fuzz_targets/mark_pattern.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bar_layout"
+path = "fuzz_targets/bar_layout.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "layout_json"
+path = "fuzz_targets/layout_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fluent_text"
+path = "fuzz_targets/fluent_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ssh_config"
+path = "fuzz_targets/ssh_config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_args"
+path = "fuzz_targets/core_args.rs"
 test = false
 doc = false
 bench = false

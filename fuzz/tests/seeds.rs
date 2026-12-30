@@ -277,13 +277,13 @@ fn text_tools() {
 }
 
 #[test]
-fn plugin6_manifest() {
-    run("plugin6_manifest", patina_fuzz::plugin6_manifest);
+fn plugin7_manifest() {
+    run("plugin7_manifest", patina_fuzz::plugin7_manifest);
 }
 
 #[test]
-fn plugin6_archive() {
-    run("plugin6_archive", patina_fuzz::plugin6_archive);
+fn plugin7_archive() {
+    run("plugin7_archive", patina_fuzz::plugin7_archive);
 }
 
 #[test]
@@ -304,6 +304,11 @@ fn plugin_output() {
 #[test]
 fn plugin_ui_tree() {
     run("plugin_ui_tree", patina_fuzz::plugin_ui_tree);
+}
+
+#[test]
+fn layout_json() {
+    run("layout_json", patina_fuzz::layout_json);
 }
 
 #[test]
@@ -454,4 +459,44 @@ fn relays_toml() {
 #[test]
 fn relay_invite() {
     run("relay_invite", patina_fuzz::relay_invite);
+}
+
+#[test]
+fn when_expr() {
+    run("when_expr", patina_fuzz::when_expr);
+}
+
+#[test]
+fn mark_pattern() {
+    run("mark_pattern", patina_fuzz::mark_pattern);
+}
+
+#[test]
+fn bar_layout() {
+    run("bar_layout", patina_fuzz::bar_layout);
+}
+
+#[test]
+fn fluent_text() {
+    run("fluent_text", patina_fuzz::fluent_text);
+}
+
+#[test]
+fn settings_file() {
+    run("settings_file", patina_fuzz::settings_file);
+}
+
+#[test]
+fn ssh_config() {
+    run("ssh_config", patina_fuzz::ssh_config);
+}
+
+#[test]
+fn core_chord() {
+    run("core_chord", patina_fuzz::core_chord);
+}
+
+#[test]
+fn core_args() {
+    run("core_args", patina_fuzz::core_args);
 }

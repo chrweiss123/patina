@@ -72,6 +72,11 @@ All are `Clone, Eq, Ord, Hash, Debug, Serialize, Deserialize`; string ids valida
 `When` is the parsed expression (`pane.is_ssh && module.ai.enabled`, `focus == "terminal"`), `Context` the set of
 keys it reads (see `patina-commands` below); both live here so that commands, settings and dock points share them.
 
+Grammar: keys with dots and dashes, `"text"` and `true`/`false` literals, `==`, `!=`, `!`, `&&`, `||`, parentheses
+(`&&` binds tighter than `||`). A bare key is true for `true` and for non-empty text; an unknown key is `false` / empty
+text. Source at most 1024 bytes, nesting at most 32. `may_overlap` is false only if, along an `&&` chain (checked per
+`||` branch), both sides hold `key == literal` for the same key with different literals. `When` serialises as its source text.
+
 ## patina-tokens
 
 Colours are named, never written as numbers outside this crate.
@@ -87,8 +92,8 @@ pub struct ColorTokens { // every field is also reachable by name, see `Tokens::
     pub yellow: Rgba, pub orange: Rgba, pub red: Rgba, pub purple: Rgba,   // severity colours of the mockups
     // each colour also has a `*_bg` (translucent fill) and `*_text` (on that fill) variant
 }
-pub struct Space { pub xs: f32, pub s: f32, pub m: f32, pub l: f32, pub xl: f32 }
-pub struct Radius { pub s: f32, pub m: f32, pub l: f32, pub pill: f32 }
+pub struct Space { pub xxs: f32, pub xs: f32, pub s: f32, pub m: f32, pub l: f32, pub xl: f32, pub xxl: f32 }
+pub struct Radius { pub s: f32, pub m: f32, pub l: f32, pub xl: f32, pub pill: f32 }
 pub struct Font { pub ui_size: f32, pub small: f32, pub mono_size: f32, pub line_height: f32 }
 impl Tokens {
     pub fn dark() -> Self; pub fn light() -> Self;
@@ -100,6 +105,9 @@ impl Tokens {
 The GUI turns `Tokens` into iced values in one place (`src/tokens_iced.rs`). The existing
 colour schemes of the terminal stay as they are (they colour the terminal text, not the chrome).
 Plugins can only name a token (`"red"`, `"red_bg"`), never give RGB.
+Besides the fields above `ColorTokens` has `pane`, `pane_header`, `selected`, `border_strong`, `scrim` and `shadow` (the GUI sets their alpha) and the `*_bg`/`*_text`
+pairs for `accent`, `success`, `info`, `yellow`, `orange`, `red`, `purple`; all tokens are opaque. The dark set is read
+off the mockups, the light set keeps the roles; tests hold the contrast (text 4.5, muted text 3, text on a fill 4.5).
 
 ## patina-fluent
 
@@ -122,40 +130,51 @@ pub struct Args(/* name -> text | number */);
 - Fallback chain: the chosen language → `en` → the message id itself (never empty).
 - A test per module checks that `de` has every id of `en` (the central table counters of 2.x go away).
 - Fluent is the only translation mechanism; values are never built by string concatenation.
+- `Args` is a builder: `Args::new().text("name", "x").number("n", 2.0)`. An id may name an attribute (`save.tooltip`).
+  `add` refuses a bad file with `Vec<FtlError>` (message, line) and changes nothing; bidi isolation marks are off.
+- Hostile files: at most 128 KiB, 4096 entries, 64 `{`/`(` per entry; a result is cut at 64 KiB.
 
 ## patina-layout
 
 A window holds tab pages; a page holds a tree; two docks hold stacked views.
 
 ```rust
-pub struct Window { pub pages: Vec<Page>, pub active: usize, pub left: Dock, pub right: Dock }
-pub struct Page { pub id: TabId, pub title: Option<String>, pub root: Node, pub focus: PaneId }
+pub struct Window { pub pages: Vec<Page>, pub active: usize, pub left: Dock, pub right: Dock,
+                    pub next_pane: u64, pub next_tab: u64 }          // counters: ids are never reused
+pub struct Page { pub id: TabId, pub title: Option<String>, pub root: Node, pub focus: PaneId, pub zoom: Option<PaneId> }
 pub enum Node {
     Leaf(Leaf),
-    Split { axis: Axis, parts: Vec<Part> },        // >= 2 parts; weights are relative
+    Split { axis: Axis, parts: Vec<Part> },        // >= 2 parts; weights are relative, kept normalized (sum 1, none below MIN_SHARE)
     Stack { items: Vec<Node>, active: usize },     // tabs inside a pane area ("a plugin pane as a tab")
 }
 pub struct Part { pub weight: f32, pub node: Node }
 pub struct Leaf { pub id: PaneId, pub kind: PaneKind, pub state: serde_json::Value } // state is owned by the kind
-pub enum Axis { Horizontal, Vertical }
+pub enum Axis { Horizontal, Vertical }             // as in 2.x: Vertical = parts side by side, Horizontal = on top of each other
 pub struct Dock { pub visible: bool, pub width: f32, pub views: Vec<ViewId>, pub active: usize }
 pub enum Dir { Left, Right, Up, Down }
 pub enum Edge { Left, Right, Top, Bottom, Into }   // where a pane or view is dropped
 
 impl Window {
+    pub fn new(leaf: Leaf) -> Window;  pub fn new_leaf(&mut self, kind: PaneKind) -> Leaf;   // fresh pane id
     pub fn split(&mut self, pane: PaneId, axis: Axis, new: Leaf, after: bool) -> Result<(), LayoutError>;
-    pub fn close(&mut self, pane: PaneId) -> Result<Option<Leaf>, LayoutError>; // collapses single-child splits
-    pub fn move_pane(&mut self, pane: PaneId, target: PaneId, edge: Edge) -> Result<(), LayoutError>;
-    pub fn resize(&mut self, path: &[usize], index: usize, delta: f32);  // weights stay > min_weight
+    pub fn close(&mut self, pane: PaneId) -> Result<Option<Leaf>, LayoutError>; // collapses; the last pane of a page closes the page
+    pub fn move_pane(&mut self, pane: PaneId, target: PaneId, edge: Edge) -> Result<(), LayoutError>; // one page; Into = stack
+    pub fn swap(&mut self, a: PaneId, b: PaneId) -> Result<(), LayoutError>;
+    pub fn resize(&mut self, path: &[usize], index: usize, delta: f32) -> Result<(), LayoutError>;  // active page; shares stay >= min
+    pub fn equalize(&mut self, page: TabId) -> Result<(), LayoutError>;
+    pub fn set_focus(&mut self, pane: PaneId) -> Result<(), LayoutError>;   pub fn toggle_zoom(&mut self, pane: PaneId) -> Result<bool, LayoutError>;
     pub fn focus_dir(&self, from: PaneId, dir: Dir, geometry: &Geometry) -> Option<PaneId>;
-    pub fn dock_view(&mut self, view: ViewId, dock: DockId, at: usize);  // undock = remove from both
+    pub fn dock_view(&mut self, view: ViewId, dock: DockId, at: usize) -> Result<(), LayoutError>;  // undock_view removes from both
     pub fn view_to_pane(&mut self, view: &ViewId, kind: PaneKind, page: TabId, edge: Edge) -> Result<PaneId, LayoutError>;
     pub fn panes(&self) -> impl Iterator<Item = &Leaf>;
-    pub fn geometry(&self, page: TabId, area: Size) -> Geometry;        // rectangle per pane, for hit tests
-    pub fn validate(&self) -> Result<(), LayoutError>;                  // ids unique, weights positive, active in range
+    pub fn geometry(&self, page: TabId, area: Size) -> Geometry;        // panes, dividers and stacks as rectangles, tiling the area
+    pub fn validate(&self) -> Result<(), LayoutError>;                  // ids unique, weights positive, indexes in range, limits
+    // pages: add_page, close_page, move_page, set_active, activate_pane; docks: dock_activate, set_dock_visible, set_dock_width
 }
-impl Window { pub fn to_json(&self) -> String; pub fn from_json(s: &str) -> Result<Window, LayoutError>; }
+impl Window { pub fn to_json(&self) -> String; pub fn from_json(s: &str) -> Result<Window, LayoutError>; }  // Page has the same pair
 ```
+
+A failed operation changes nothing. Limits: 4096 nodes, 32 levels, 256 pages, 64 KiB state per pane. See [The layout tree](layout-tree.md).
 
 Sessions and saved layouts are `Window` values (or a `Page` for a layout of one tab), written as
 JSON with `{"format": 1}`. Split panes work as before: terminals in any mix with other kinds. The
@@ -274,15 +293,27 @@ pub struct Item {
 pub enum Kind { Bool, Int { min: i64, max: i64, step: i64 }, Float { min: f64, max: f64, step: f64 }, Text { secret: bool, multiline: bool },
                 Choice(Vec<Choice>), List(Box<Kind>), Color, Chord, Path, Custom(ViewId) }
 pub enum Value { Bool(bool), Int(i64), Float(f64), Text(String), List(Vec<Value>) }
+pub struct Choice { pub value: String, pub title: MsgRef }
 pub struct Store { /* values over defaults */ }
 impl Store {
-    pub fn get(&self, key: &str) -> &Value;               // the default when unset
+    pub fn new(schema: &Schema) -> Store;                 // everything at its default
+    pub fn get(&self, key: &str) -> &Value;               // pinned, else the user's, else the default
     pub fn set(&mut self, schema: &Schema, key: &str, v: Value) -> Result<(), Invalid>; // validates kind and bounds
     pub fn reset(&mut self, key: &str);                   pub fn is_default(&self, key: &str) -> bool;
-    pub fn search(schema: &Schema, catalog: &dyn Titles, query: &str) -> Vec<Hit>;   // titles, help, keys
-    pub fn to_toml(&self) -> String;  pub fn from_toml(s: &str) -> (Store, Vec<Issue>); // unknown keys are issues, never lost silently
+    pub fn take_changes(&mut self) -> Vec<String>;        // keys changed since the last call: the app saves
+    pub fn pin(&mut self, schema: &Schema, key: &str, v: Value) -> Result<(), Invalid>; // a policy pins an item with a `lock`
+    pub fn sync(&mut self, schema: &Schema) -> Vec<Issue>; // a module was switched on or off
+    pub fn search(schema: &Schema, catalog: &dyn Titles, query: &str) -> Vec<Hit>;   // titles, help, keys; case and accents ignored
+    pub fn to_toml(&self) -> String;                      // only non-default values, never a secret, never a pinned value
+    pub fn from_toml(schema: &Schema, s: &str) -> (Store, Vec<Issue>); // unknown keys are issues and are kept, never lost silently
 }
+pub trait Titles { fn text(&self, owner: &ModuleId, id: &MsgRef) -> String; }  // the localized text; the crate needs no Fluent
 ```
+
+`Schema::builder().section(..).build()` checks duplicate keys and sections, a key that is the start of another
+(`a.b` and `a.b.c`), bounds, defaults inside their kind and bounds. The file holds `terminal.font_size` as
+`font_size` in the table `[terminal]` (a small TOML subset, read with hard limits: 1 MiB, 100 issues).
+Secret text items are never written or read.
 
 The settings window is generated from the schema (sidebar of sections, search, reset per item,
 a notice when a policy locks an item). The window is resizable (min 640x440, remembers its size).
@@ -295,15 +326,21 @@ A module or plugin adds a `Section` when it is enabled and removes it when it is
 pub struct Host { pub key: HostKey, pub name: String, pub hostname: String, pub user: Option<String>, pub port: Option<u16>,
                   pub tags: BTreeSet<String>, pub groups: BTreeSet<String>, pub source: Source, pub meta: BTreeMap<String, String> }
 pub enum Source { SshConfig { file: String, line: u32 }, Manual, Module(ModuleId) }
-pub struct Inventory { /* hosts */ }
+pub struct Inventory { /* hosts, manual tags and groups by host name */ }
 impl Inventory {
-    pub fn from_ssh_config(text: &str, file: &str) -> (Vec<Host>, Vec<ParseIssue>);  // Host blocks, patterns skipped, `# patina:tags a,b group x` comments
-    pub fn replace_source(&mut self, source: &Source, hosts: Vec<Host>);              // re-import without losing manual tags
+    pub fn from_ssh_config(text: &str, file: &str) -> (Vec<Host>, Vec<ParseIssue>);  // Host blocks, patterns skipped, `# patina: tags a,b group x` comments
+    pub fn parse_ssh_config(text: &str, file: &str) -> SshConfig;                     // the same plus `patterns: Vec<PatternBlock>` and `includes: Vec<IncludeRequest>` (the app reads those files; no file access here)
+    pub fn replace_source(&mut self, source: &Source, hosts: Vec<Host>) -> Vec<HostKey>; // re-import without losing manual tags; returns the refused keys
+    pub fn add(&mut self, host: Host) -> Result<(), HostError>;  pub fn remove(&mut self, key: &HostKey) -> Option<Host>;
+    pub fn tag(&mut self, key: &HostKey, tag: &str) -> bool;     // also group, untag, ungroup; kept by host name over re-imports
     pub fn by_tag(&self, t: &str) -> Vec<&Host>;  pub fn by_group(&self, g: &str) -> Vec<&Host>;
-    pub fn find(&self, query: &str) -> Vec<&Host>;                                     // quick connect: fuzzy over name, hostname, tags
-    pub fn matching(&self, pattern: &str) -> Vec<&Host>;                               // glob, like the 2.x host patterns
+    pub fn find(&self, query: &str) -> Vec<&Host>;                                     // quick connect: exact, prefix, word, inside, subsequence over name, hostname, tags, groups
+    pub fn matching(&self, pattern: &str) -> Vec<&Host>;                               // glob (`*` `?`, `!` negation, several patterns) over name and hostname
 }
 ```
+
+Every host passes `Host::validate` before it is stored (names are safe as arguments of ssh: no leading `-`, no
+spaces, `@`, quotes; ports 1 to 65535). The reader has limits (16 MiB, 8 KiB per line, 200 000 hosts, 100 issues).
 
 Quick connect, broadcast selections, classification, live protection, connection checks and the
 documentation links all ask the inventory instead of keeping lists of their own.
@@ -327,7 +364,7 @@ of plugin API 5, now the render core for all dock points) with width and pane si
 | 9 | `top_bar` item | `dock.topbar` | the head bar (counter, CPU/RAM, relay state) |
 | 10 | `status_bar` item | `dock.statusbar` | the bottom bar |
 | 11 | `settings` section | `dock.settings` | a page in the settings window |
-| 12 | `data` channel / events | `data.channel`, `events.*` | named channels between modules and plugins |
+| 12 | `data` channel / events | `data.channel.*`, `events.*` | named channels between modules and plugins |
 
 ```rust
 pub struct Contributions {
@@ -371,9 +408,9 @@ A module that is switched off disappears from menus, palette, bars, settings and
 background work stops, and its stored data stays. The built-in features of 2.x become modules
 (see the plan below); plugins are modules of `kind: Plugin` and appear on the same page.
 
-## Plugin API 6 (patina-plugin-host)
+## Plugin API 7 (patina-plugin-host)
 
-- The interface is a **WIT** package `patina:plugin@6.0.0` (`wit/`): a world `plugin` exports
+- The interface is a **WIT** package `patina:plugin@7.0.0` (`wit/`): a world `plugin` exports
   `init`, `on-event`, `on-command`, `view(id, size) -> tree`, `pane(id, size) -> tree`, `marks(text) -> list<mark>`,
   `hover(id, ctx) -> card`, `settings-changed`; it imports `host` (log, fetch, store, secrets, panes, commands,
   events, toast, clipboard ...), each import behind a right. A recursive `tree` is a flat list of
@@ -384,8 +421,8 @@ background work stops, and its stored data stays. The built-in features of 2.x b
   bytecode, no `require` outside the plugin's own files; instruction and memory limits as for WASM; a
   separate thread and queue per script.
 - Each call has fuel, a memory limit and a wall-clock limit (as in 2.x); a trap ends the call, never the app.
-- A plugin package has `plugin.toml` (api = 6, rights asked, dock points used), the component or
-  `.lua` files, `l10n/*.ftl`. `pack`, `sign`, `index` and `verify` of `--plugin-tool` work on API 6.
+- A plugin package has `plugin.toml` (api = 7, rights asked, dock points used), the component or
+  `.lua` files, `l10n/*.ftl`. `pack`, `sign`, `index` and `verify` of `--plugin-tool` work on API 7.
 - Repositories, signatures, trust and the updater of plugins stay as in 2.x.
 
 ## Built-in features as modules
@@ -413,7 +450,7 @@ out of a bar to remove. Stored as `BarLayout`; "Reset" restores the defaults of 
 | F | crates: ids, tokens, fluent, commands+events, rights, settings, inventory, layout, docks+modules | this page |
 | S | app shell: layout tree and docks in the GUI, tab/pane model, sessions | `patina-layout` |
 | W | wiring: commands/keymap/palette/menus, settings window from the schema, rights/policy, i18n, tokens, inventory | F crates |
-| P | plugin API 6: WIT, host, Lua, dock points in the GUI, SDK, examples, docs | F crates, S |
+| P | plugin API 7: WIT, host, Lua, dock points in the GUI, SDK, examples, docs | F crates, S |
 | M | the built-in modules | W, S |
 | C | customise mode, modules page | docks, M |
 | Q | security reviews | P (first), all (second) |

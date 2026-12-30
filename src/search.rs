@@ -1172,7 +1172,7 @@ pub fn bar(state: &SearchState, anim: f32) -> Element<'_, SearchMsg> {
         .spacing(dim::space_m())
         .align_y(iced::Alignment::Center),
     )
-    .padding([0.0, dim::scaled(10.0)])
+    .padding([0.0, dim::space_m()])
     .width(Length::Fill)
     .height(Length::Fixed(dim::scaled(34.0)))
     .align_y(iced::alignment::Vertical::Center)

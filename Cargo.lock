@@ -3464,9 +3464,11 @@ dependencies = [
  "memchr",
  "minisign-verify",
  "patina-ids",
+ "patina-layout",
  "patina-link",
  "patina-plugin-host",
  "patina-relay",
+ "patina-tokens",
  "png",
  "polling",
  "qrcode",
@@ -3498,6 +3500,7 @@ dependencies = [
  "patina-rights",
  "patina-when",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3511,6 +3514,7 @@ dependencies = [
  "patina-tokens",
  "patina-when",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3585,6 +3589,7 @@ dependencies = [
  "patina-ids",
  "patina-rights",
  "patina-settings",
+ "patina-when",
  "serde",
 ]
 
@@ -3643,6 +3648,7 @@ name = "patina-tokens"
 version = "2.4.0"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3650,6 +3656,7 @@ name = "patina-when"
 version = "2.4.0"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]

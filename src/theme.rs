@@ -4,11 +4,14 @@
 //!
 //! * Colors: [`tokens()`] returns the [`Tokens`] of the active scheme (set in
 //!   `colors`). Widgets read them at draw time, like the terminal palette.
-//!   Patina Dark holds exactly the values of the design drafts; Patina Light is
-//!   derived (darker accent texts, inverted surfaces) and keeps every text/background
-//!   pair at ≥ 4.5:1 (see the tests).
+//!   Patina Dark and Patina Light are built from the design tokens of `patina-tokens`
+//!   ([`from_core`], the values of the mockups; every text/background pair holds the
+//!   contrast of the tests). The other built-in schemes and the theme files keep their
+//!   own values. The field names are older than the tokens: `verdigris` is the primary
+//!   accent, `copper` the broadcast (orange) accent, `live` the danger (red) colour.
 //! * Dimensions: the functions in [`dim`] (radii, spacing, bar and control sizes,
-//!   font sizes). They are functions so the interface scale is applied in one place.
+//!   font sizes). Radii, the spacing scale and the type sizes are the tokens'; the
+//!   functions apply the interface scale in one place.
 //! * Shadows: [`shadow_overlay`] & co. return an `iced::Shadow`.
 //! * Styles: [`container_style`], [`pane_style_in`], [`pill_style`], [`scrim_style`],
 //!   [`button_style`] — ready-made closures for `.style(...)`.
@@ -23,20 +26,11 @@ use iced::{Background, Border, Color, Shadow, Vector};
 // ---- Raw values shared with the terminal palette (`colors`) ----
 
 /// Pane background = terminal background.
-pub const PANE_DARK: u32 = 0x191512;
-pub const PANE_LIGHT: u32 = 0xf4f0e8;
-/// Copper (cursor, active search match, broadcast accent fill).
-pub const COPPER_DARK: u32 = 0xb87333;
-pub const COPPER_LIGHT: u32 = 0x8f531f;
-
-const fn hex(v: u32) -> Color {
-    Color::from_rgb8((v >> 16) as u8, (v >> 8) as u8, v as u8)
-}
-
-/// `0xRRGGBB` plus alpha.
-const fn hexa(v: u32, alpha: f32) -> Color {
-    Color::from_rgba8((v >> 16) as u8, (v >> 8) as u8, v as u8, alpha)
-}
+pub const PANE_DARK: u32 = patina_tokens::Tokens::dark().color.pane.rgb();
+pub const PANE_LIGHT: u32 = patina_tokens::Tokens::light().color.pane.rgb();
+/// The broadcast accent (cursor, active search match, broadcast fill): the orange token.
+pub const COPPER_DARK: u32 = patina_tokens::Tokens::dark().color.orange.rgb();
+pub const COPPER_LIGHT: u32 = patina_tokens::Tokens::light().color.orange.rgb();
 
 /// All design colors of one scheme. Fields with an alpha are meant to be drawn
 /// over a surface; use [`over`] to resolve them (e.g. for contrast checks).
@@ -133,123 +127,93 @@ pub struct Tokens {
     pub shadow: Color,
 }
 
-/// Patina Dark: exactly the values of the design drafts.
-pub static DARK: Tokens = Tokens {
-    window: hex(0x141110),
-    pane: hex(PANE_DARK),
-    pane_excluded: hex(0x171310),
-    card: hex(0x231e1a),
-    scrim: hexa(0x080605, 0.6),
-    banner: hex(0x1a2623),
+/// Patina Dark and Light: the design tokens as chrome colours. Surfaces step from the window
+/// (bg) over the pane to the cards; lines are the border tokens; the soft fills are the
+/// accents with an alpha, drawn over a surface.
+pub const fn from_core(core: &patina_tokens::Tokens) -> Tokens {
+    use crate::tokens_iced::{color as c, mix, with_alpha as ca};
+    let k = &core.color;
+    let light = matches!(core.mode, patina_tokens::Mode::Light);
+    // (dark, light) alpha values.
+    const fn pick(light: bool, dark: f32, lite: f32) -> f32 {
+        if light {
+            lite
+        } else {
+            dark
+        }
+    }
+    let toward_text = if light { k.bg } else { k.text };
+    Tokens {
+        window: c(k.bg),
+        pane: c(k.pane),
+        pane_excluded: if light {
+            mix(k.pane, k.border, 0.5)
+        } else {
+            mix(k.pane, k.shadow, 0.25)
+        },
+        card: c(if light { k.surface } else { k.surface_raised }),
+        scrim: ca(k.scrim, pick(light, 0.6, 0.42)),
+        banner: c(k.info_bg),
 
-    line_subtle: hexa(0xf4f0e8, 0.07),
-    line: hexa(0xf4f0e8, 0.10),
-    line_divider: hexa(0xf4f0e8, 0.08),
-    line_strong: hexa(0xf4f0e8, 0.16),
-    fill_subtle: hexa(0xf4f0e8, 0.06),
-    fill_faint: hexa(0xf4f0e8, 0.07),
-    fill_button: hexa(0xf4f0e8, 0.08),
-    fill_button_hover: hexa(0xf4f0e8, 0.13),
-    inset: hexa(0x000000, 0.18),
+        line_subtle: c(k.border),
+        line: c(k.border_strong),
+        line_divider: c(k.border),
+        line_strong: mix(k.border_strong, k.text, 0.25),
+        fill_subtle: ca(k.text, 0.06),
+        fill_faint: ca(k.text, 0.07),
+        fill_button: ca(k.text, 0.08),
+        fill_button_hover: ca(k.text, 0.13),
+        inset: if light {
+            ca(k.text, 0.05)
+        } else {
+            ca(k.shadow, 0.18)
+        },
 
-    text: hex(0xf4f0e8),
-    text_secondary: hex(0xcfc7bb),
-    text_tertiary: hex(0xa39b91),
-    text_weak: hex(0x8a8178),
-    text_icon: hex(0xd9d2c7),
-    link: hex(0x6fbfaa),
-    link_hover: hex(0xa8d8c8),
+        text: c(k.text),
+        text_secondary: mix(k.text, k.text_muted, 0.5),
+        text_tertiary: c(k.text_muted),
+        text_weak: c(k.text_muted),
+        text_icon: c(k.text),
+        link: c(k.accent),
+        link_hover: c(k.accent_text),
 
-    verdigris: hex(0x4fa28e),
-    verdigris_hover: hex(0x6fbfaa),
-    verdigris_text: hex(0x6fbfaa),
-    verdigris_soft: hexa(0x4fa28e, 0.16),
-    verdigris_soft_strong: hexa(0x4fa28e, 0.18),
-    verdigris_border: hexa(0x4fa28e, 0.6),
-    verdigris_border_soft: hexa(0x4fa28e, 0.5),
-    verdigris_glow: hexa(0x4fa28e, 0.12),
-    on_verdigris: hex(0x141110),
-    focus_ring: hex(0x6fbfaa),
+        verdigris: c(k.accent),
+        verdigris_hover: mix(k.accent, if light { k.bg } else { k.text }, 0.25),
+        verdigris_text: c(k.accent),
+        verdigris_soft: ca(k.accent, pick(light, 0.16, 0.14)),
+        verdigris_soft_strong: ca(k.accent, 0.18),
+        verdigris_border: ca(k.accent, pick(light, 0.6, 0.7)),
+        verdigris_border_soft: ca(k.accent, pick(light, 0.5, 0.55)),
+        verdigris_glow: ca(k.accent, pick(light, 0.12, 0.16)),
+        on_verdigris: c(k.on_accent),
+        focus_ring: c(k.accent),
 
-    copper: hex(COPPER_DARK),
-    copper_hover: hex(0xc98a4b),
-    copper_text: hex(0xc98a4b),
-    copper_text_strong: hex(0xe3b07a),
-    copper_soft: hexa(0xc98a4b, 0.18),
-    copper_border: hexa(0xc98a4b, 0.7),
-    copper_border_soft: hexa(0xc98a4b, 0.5),
-    copper_glow: hexa(0xc98a4b, 0.12),
-    on_copper: hex(0x141110),
+        copper: c(k.orange),
+        copper_hover: mix(k.orange, toward_text, 0.2),
+        copper_text: c(if light { k.orange_text } else { k.orange }),
+        copper_text_strong: c(k.orange_text),
+        copper_soft: ca(k.orange, pick(light, 0.18, 0.16)),
+        copper_border: ca(k.orange, 0.7),
+        copper_border_soft: ca(k.orange, 0.5),
+        copper_glow: ca(k.orange, pick(light, 0.12, 0.14)),
+        on_copper: c(k.on_accent),
 
-    live_text: hex(0xf1a493),
-    live_soft: hexa(0xe58a7b, 0.16),
-    live_soft_strong: hexa(0xe58a7b, 0.24),
+        live_text: c(k.red_text),
+        live_soft: ca(k.red, pick(light, 0.16, 0.12)),
+        live_soft_strong: ca(k.red, pick(light, 0.24, 0.2)),
 
-    info_text: hex(0x9dbde3),
-    info_soft: hexa(0x7fa7d6, 0.14),
+        info_text: c(k.info_text),
+        info_soft: ca(k.info, pick(light, 0.14, 0.12)),
 
-    shadow: hexa(0x000000, 0.55),
-};
+        shadow: ca(k.shadow, pick(light, 0.55, 0.22)),
+    }
+}
 
-/// Patina Light: derived from the logo's light color. Surfaces step the other way
-/// (the window is the darkest layer, panes lighter, cards lightest); accents and
-/// their texts are darkened until every pair holds 4.5:1.
-pub static LIGHT: Tokens = Tokens {
-    window: hex(0xe6e0d4),
-    pane: hex(PANE_LIGHT),
-    pane_excluded: hex(0xece7dc),
-    card: hex(0xfbf9f4),
-    scrim: hexa(0x1e1610, 0.42),
-    banner: hex(0xd9e8e1),
+/// Patina Dark.
+pub static DARK: Tokens = from_core(&patina_tokens::Tokens::dark());
 
-    line_subtle: hexa(0x2a1f1a, 0.10),
-    line: hexa(0x2a1f1a, 0.14),
-    line_divider: hexa(0x2a1f1a, 0.10),
-    line_strong: hexa(0x2a1f1a, 0.26),
-    fill_subtle: hexa(0x2a1f1a, 0.06),
-    fill_faint: hexa(0x2a1f1a, 0.07),
-    fill_button: hexa(0x2a1f1a, 0.08),
-    fill_button_hover: hexa(0x2a1f1a, 0.13),
-    inset: hexa(0x2a1f1a, 0.05),
-
-    text: hex(0x2a1f1a),
-    text_secondary: hex(0x4a403a),
-    text_tertiary: hex(0x5c534c),
-    text_weak: hex(0x60564e),
-    text_icon: hex(0x3d332d),
-    link: hex(0x17604f),
-    link_hover: hex(0x0e4a3c),
-
-    verdigris: hex(0x2a7a66),
-    verdigris_hover: hex(0x3d9480),
-    verdigris_text: hex(0x17604f),
-    verdigris_soft: hexa(0x2a7a66, 0.14),
-    verdigris_soft_strong: hexa(0x2a7a66, 0.18),
-    verdigris_border: hexa(0x2a7a66, 0.7),
-    verdigris_border_soft: hexa(0x2a7a66, 0.55),
-    verdigris_glow: hexa(0x2a7a66, 0.16),
-    on_verdigris: hex(0xffffff),
-    focus_ring: hex(0x17604f),
-
-    copper: hex(COPPER_LIGHT),
-    copper_hover: hex(0x764415),
-    copper_text: hex(0x764415),
-    copper_text_strong: hex(0x6f3f12),
-    copper_soft: hexa(0x8f531f, 0.16),
-    copper_border: hexa(0x8f531f, 0.7),
-    copper_border_soft: hexa(0x8f531f, 0.5),
-    copper_glow: hexa(0x8f531f, 0.14),
-    on_copper: hex(0xffffff),
-
-    live_text: hex(0x9c2517),
-    live_soft: hexa(0xbe3c2d, 0.12),
-    live_soft_strong: hexa(0xbe3c2d, 0.2),
-
-    info_text: hex(0x245a93),
-    info_soft: hexa(0x245a93, 0.12),
-
-    shadow: hexa(0x000000, 0.22),
-};
+/// Patina Light.
+pub static LIGHT: Tokens = from_core(&patina_tokens::Tokens::light());
 
 /// The tokens of a given scheme, independent of the active one (for the scheme
 /// preview cards in the settings).
@@ -376,6 +340,7 @@ pub mod surface {
 /// iced to all logical pixels, so it needs no handling here; the terminal zoom changes
 /// only the terminal font and leaves the interface alone.
 pub mod dim {
+    use crate::tokens_iced;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     /// Smallest and largest interface scale in percent, and the step of the setting.
@@ -479,27 +444,27 @@ pub mod dim {
 
     dims! {
         // Radii
-        radius_pane = 12.0;
-        radius_card = 12.0;
+        radius_pane = tokens_iced::RADIUS.xl;
+        radius_card = tokens_iced::RADIUS.xl;
         /// Large overlays (settings, host list).
-        radius_card_large = 16.0;
+        radius_card_large = tokens_iced::RADIUS.xl;
         /// Quick picker and confirmations.
-        radius_card_medium = 14.0;
-        radius_button = 8.0;
+        radius_card_medium = tokens_iced::RADIUS.xl;
+        radius_button = tokens_iced::RADIUS.l;
         /// Tabs, header buttons, dialog buttons, list rows.
-        radius_button_large = 9.0;
-        radius_small = 6.0;
+        radius_button_large = tokens_iced::RADIUS.l;
+        radius_small = tokens_iced::RADIUS.m;
         /// Fully round (pills, window buttons).
-        radius_pill = 999.0;
+        radius_pill = tokens_iced::RADIUS.pill;
 
         // Spacing scale
-        space_xxs = 2.0;
-        space_xs = 4.0;
-        space_s = 6.0;
-        space_m = 8.0;
-        space_l = 12.0;
-        space_xl = 16.0;
-        space_xxl = 22.0;
+        space_xxs = tokens_iced::SPACE.xxs;
+        space_xs = tokens_iced::SPACE.xs;
+        space_s = tokens_iced::SPACE.s;
+        space_m = tokens_iced::SPACE.m;
+        space_l = tokens_iced::SPACE.l;
+        space_xl = tokens_iced::SPACE.xl;
+        space_xxl = tokens_iced::SPACE.xxl;
 
         // Window frame and header
         header_height = 48.0;
@@ -574,12 +539,12 @@ pub mod dim {
         host_list_width = 900.0;
 
         // Font sizes
-        font_ui = 13.0;
-        font_small = 12.0;
+        font_ui = tokens_iced::FONT.ui_size;
+        font_small = tokens_iced::FONT.small;
         font_caption = 11.0;
         font_heading = 16.0;
         font_title = 20.0;
-        font_mono = 13.0;
+        font_mono = tokens_iced::FONT.mono_size;
     }
 
     /// Width of borders and lines (never below one logical pixel).
@@ -847,40 +812,48 @@ pub enum PillKind {
     Copper,
     Live,
     Info,
-    /// The plugin colours of API 4 that have no token of their own (`hue_text`).
+    /// The status and severity colours of the design tokens (green, yellow, orange, purple).
+    Success,
     Yellow,
     Orange,
     Purple,
 }
 
-/// The text colour of a hue without a token (plugin colours of API 4): fixed values for dark and
-/// light schemes, each readable (4.5:1) on the surfaces of its kind.
+impl PillKind {
+    /// The tone of the design tokens that has no field of its own in [`Tokens`].
+    fn token_tone(self) -> Option<crate::tokens_iced::Tone> {
+        use crate::tokens_iced::Tone;
+        match self {
+            PillKind::Success => Some(Tone::Success),
+            PillKind::Yellow => Some(Tone::Yellow),
+            PillKind::Orange => Some(Tone::Orange),
+            PillKind::Purple => Some(Tone::Purple),
+            _ => None,
+        }
+    }
+}
+
+/// The text colour of a hue that has no field in [`Tokens`] (the status and severity colours
+/// of `patina-tokens`, light or dark as the scheme is), readable on the surfaces of its kind.
 pub fn hue_text(kind: PillKind) -> Color {
-    let light = colors::scheme().light();
-    match (kind, light) {
-        (PillKind::Yellow, false) => hex(0xe2c25e),
-        (PillKind::Yellow, true) => hex(0x665100),
-        (PillKind::Orange, false) => hex(0xf2a05c),
-        (PillKind::Orange, true) => hex(0x8a3c00),
-        (PillKind::Purple, false) => hex(0xc3a3ef),
-        (PillKind::Purple, true) => hex(0x5f339c),
-        _ => pill_colors(kind).1,
+    match kind.token_tone() {
+        Some(tone) => crate::tokens_iced::tone_now(tone).1,
+        None => pill_colors(kind).1,
     }
 }
 
 /// Background and text color of a pill.
 pub fn pill_colors(kind: PillKind) -> (Color, Color) {
+    if let Some(tone) = kind.token_tone() {
+        return crate::tokens_iced::tone_now(tone);
+    }
     let t = tokens();
     match kind {
         PillKind::Neutral => (t.fill_faint, t.text_tertiary),
         PillKind::Verdigris => (t.verdigris_soft_strong, t.verdigris_text),
         PillKind::Copper => (t.copper_soft, t.copper_text_strong),
         PillKind::Live => (t.live_soft, t.live_text),
-        PillKind::Info => (t.info_soft, t.info_text),
-        PillKind::Yellow | PillKind::Orange | PillKind::Purple => {
-            let text = hue_text(kind);
-            (Color { a: 0.16, ..text }, text)
-        }
+        _ => (t.info_soft, t.info_text),
     }
 }
 
@@ -1045,7 +1018,7 @@ mod tests {
                 dim::font_ui(),
                 dim::border_width()
             ),
-            (48.0, 8.0, 13.0, 1.0)
+            (48.0, 8.0, 12.0, 1.0)
         );
     }
 
@@ -1060,7 +1033,7 @@ mod tests {
                     dim::radius_pane(),
                     dim::font_ui()
                 ),
-                (72.0, 12.0, 18.0, 19.5)
+                (72.0, 12.0, 18.0, 18.0)
             );
             assert_eq!(dim::menu_width(), 450.0);
         });
@@ -1156,6 +1129,14 @@ mod tests {
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
     }
 
+    const fn hex(v: u32) -> Color {
+        Color::from_rgb8((v >> 16) as u8, (v >> 8) as u8, v as u8)
+    }
+
+    const fn hexa(v: u32, alpha: f32) -> Color {
+        Color::from_rgba8((v >> 16) as u8, (v >> 8) as u8, v as u8, alpha)
+    }
+
     fn rgb8(c: Color) -> (u8, u8, u8) {
         (
             (c.r * 255.0).round() as u8,
@@ -1177,24 +1158,42 @@ mod tests {
 
     #[test]
     fn dark_values_match_the_designs() {
+        // The tokens are read off the mockups (`patina-tokens` holds the numbers).
         let d = &DARK;
-        assert_eq!(rgb8(d.window), (0x14, 0x11, 0x10));
-        assert_eq!(rgb8(d.pane), (0x19, 0x15, 0x12));
-        assert_eq!(rgb8(d.card), (0x23, 0x1e, 0x1a));
-        assert_eq!(rgb8(d.text), (0xf4, 0xf0, 0xe8));
-        assert_eq!(rgb8(d.text_secondary), (0xcf, 0xc7, 0xbb));
-        assert_eq!(rgb8(d.text_tertiary), (0xa3, 0x9b, 0x91));
-        assert_eq!(rgb8(d.text_weak), (0x8a, 0x81, 0x78));
-        assert_eq!(rgb8(d.verdigris), (0x4f, 0xa2, 0x8e));
-        assert_eq!(rgb8(d.verdigris_text), (0x6f, 0xbf, 0xaa));
-        assert_eq!(rgb8(d.copper), (0xb8, 0x73, 0x33));
-        assert_eq!(rgb8(d.copper_text), (0xc9, 0x8a, 0x4b));
-        assert_eq!(rgb8(d.copper_text_strong), (0xe3, 0xb0, 0x7a));
-        assert_eq!(rgb8(d.live_text), (0xf1, 0xa4, 0x93));
+        assert_eq!(rgb8(d.window), (0x0b, 0x12, 0x20));
+        assert_eq!(rgb8(d.pane), (0x0d, 0x15, 0x26));
+        assert_eq!(rgb8(d.card), (0x15, 0x20, 0x3a));
+        assert_eq!(rgb8(d.text), (0xd7, 0xde, 0xea));
+        assert_eq!(rgb8(d.text_tertiary), (0x8b, 0x97, 0xae));
+        assert_eq!(rgb8(d.verdigris), (0x6e, 0xa0, 0xff));
+        assert_eq!(rgb8(d.copper), (0xf2, 0x8c, 0x3a));
+        assert_eq!(rgb8(d.live_text), (0xff, 0xb3, 0xb7));
         assert!((d.verdigris_soft.a - 0.16).abs() < 1e-6);
         assert!((d.live_soft.a - 0.16).abs() < 1e-6);
         assert!((d.scrim.a - 0.6).abs() < 1e-6);
-        assert!((d.line.a - 0.10).abs() < 1e-6 && (d.line_subtle.a - 0.07).abs() < 1e-6);
+        assert_eq!(rgb8(d.line), (0x26, 0x36, 0x5a));
+        assert_eq!(rgb8(d.line_subtle), (0x1e, 0x2a, 0x44));
+    }
+
+    #[test]
+    fn patina_schemes_are_the_tokens() {
+        for (t, core) in [
+            (&DARK, patina_tokens::Tokens::dark()),
+            (&LIGHT, patina_tokens::Tokens::light()),
+        ] {
+            let c = core.color;
+            let same = |a: Color, b: patina_tokens::Rgba| {
+                assert_eq!(rgb8(a), (b.r, b.g, b.b));
+            };
+            same(t.window, c.bg);
+            same(t.pane, c.pane);
+            same(t.text, c.text);
+            same(t.verdigris, c.accent);
+            same(t.copper, c.orange);
+            same(t.live_text, c.red_text);
+            same(t.info_text, c.info_text);
+            same(t.line_subtle, c.border);
+        }
     }
 
     #[test]
@@ -1202,7 +1201,7 @@ mod tests {
         colors::set_scheme(Scheme::PatinaLight);
         assert_eq!(
             rgb8(tokens_for(Scheme::PatinaDark).window),
-            (0x14, 0x11, 0x10)
+            (0x0b, 0x12, 0x20)
         );
         assert_eq!(rgb8(tokens().window), rgb8(LIGHT.window));
         colors::set_scheme(Scheme::PatinaDark);
@@ -1243,13 +1242,13 @@ mod tests {
     #[test]
     fn dimensions_match_the_designs() {
         assert_eq!(dim::radius_pane(), 12.0);
-        assert_eq!(dim::radius_card_large(), 16.0);
+        assert_eq!(dim::radius_card_large(), 12.0);
         assert_eq!(dim::radius_button(), 8.0);
-        assert_eq!(dim::radius_button_large(), 9.0);
+        assert_eq!(dim::radius_button_large(), 8.0);
         assert_eq!(dim::header_height(), 48.0);
         assert_eq!(dim::tab_height(), 32.0);
         assert_eq!(dim::status_dot(), 6.0);
-        assert_eq!(dim::font_ui(), 13.0);
+        assert_eq!(dim::font_ui(), 12.0);
         assert!(dim::radius_pill() >= 100.0);
         let shadow = shadow_overlay();
         assert_eq!((shadow.offset.y, shadow.blur_radius), (28.0, 64.0));
@@ -1381,8 +1380,9 @@ mod tests {
     #[test]
     fn surfaces_and_lines_are_distinguishable() {
         for (name, t) in SCHEMES {
-            assert!(contrast(t.pane, t.window) > 1.03, "{name}: pane vs window");
-            assert!(contrast(t.card, t.pane) > 1.03, "{name}: card vs pane");
+            // The mockups part the pane from the window by a line (checked below) more than by tone.
+            assert!(contrast(t.pane, t.window) > 1.01, "{name}: pane vs window");
+            assert!(contrast(t.card, t.pane) > 1.01, "{name}: card vs pane");
             for (what, line) in [("line_subtle", t.line_subtle), ("line", t.line)] {
                 assert!(
                     contrast(over(line, t.pane), t.pane) >= 1.1,

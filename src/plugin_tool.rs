@@ -29,7 +29,7 @@ pub const USAGE: &str = "Usage: patina --plugin-tool pack <plugin-dir> <module.w
   index   write index.json for <repo-dir>/files/*.patina-plugin, sign it, copy the public key\n\
   verify  check a repository folder offline: signature, list and every plugin file\n\
 \n\
-These commands are for plugins of API 1 to 5 (manifest.toml). For API 6 (plugin.toml) see\n\
+These commands are for plugins of API 1 to 5 (manifest.toml). For API 7 (plugin.toml) see\n\
 `patina --plugin-tool help6`.\n";
 
 /// A public key file is at most this large.
@@ -214,8 +214,8 @@ fn parse_args(args: Vec<OsString>) -> Result<Task, String> {
 
 /// `patina --plugin-tool <args>`: the exit code (0 ok, 1 a problem, 2 wrong arguments).
 pub fn run(args: Vec<OsString>) -> i32 {
-    // The invocations for plugin API 6 (a plugin.toml, a secret key of API 6, ...).
-    if let Some(code) = crate::plugin6::tool::run(&args) {
+    // The invocations for plugin API 7 (a plugin.toml, a secret key of API 7, ...).
+    if let Some(code) = crate::plugin7::tool::run(&args) {
         return code;
     }
     let task = match parse_args(args) {

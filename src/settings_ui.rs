@@ -1461,7 +1461,7 @@ impl State {
             let item = button(container(content).center_y(Length::Fill))
                 .width(Length::Fill)
                 .height(Length::Fixed(dim::scaled(36.0)))
-                .padding([0.0, dim::scaled(10.0)])
+                .padding([0.0, dim::space_m()])
                 .on_press(Message::Select(category))
                 .style(move |_theme, status| category_style(selected, status));
             focus::control(
@@ -1486,7 +1486,7 @@ impl State {
                 .height(Length::Fill)
                 .style(theme::scrollbar_style),
         ])
-        .padding([dim::scaled(18.0), dim::scaled(10.0)])
+        .padding([dim::scaled(18.0), dim::space_m()])
         .width(Length::Fixed(dim::settings_sidebar_width()))
         .height(Length::Fill)
         .style(move |_| container::Style {

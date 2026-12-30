@@ -303,7 +303,7 @@ impl State {
             .on_input(move |text| Msg::Input(index, text))
             .on_submit(Msg::Insert)
             .size(dim::font_ui())
-            .padding(dim::scaled(10.0))
+            .padding(dim::space_m())
             .width(Length::Fill)
             .style(overlay::input_style(dim::radius_button()));
         let input = focus::control(input, Spec::text(id), dim::radius_button());

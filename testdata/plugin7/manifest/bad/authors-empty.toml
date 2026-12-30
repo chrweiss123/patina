@@ -1,0 +1,9 @@
+# expect: 1 to 8 authors
+id = "demo"
+name = "Demo"
+version = "1.0.0"
+api = 7
+authors = []
+license = "MIT OR Apache-2.0"
+description = "A demo plugin."
+component = "plugin.wasm"

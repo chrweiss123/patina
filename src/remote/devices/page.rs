@@ -620,7 +620,7 @@ fn this_device(state: &State) -> Element<'_, Message> {
                 .on_input(|name| msg(Msg::Name(name)))
                 .on_submit(msg(Msg::NameDone))
                 .size(dim::font_ui())
-                .padding([dim::scaled(10.0), dim::space_l()])
+                .padding([dim::space_m(), dim::space_l()])
                 .width(Length::Fixed(dim::scaled(240.0)))
                 .style(crate::overlay::input_style(dim::radius_button_large()));
             rows.push(setting(
@@ -1000,7 +1000,7 @@ fn devices(state: &State) -> Element<'_, Message> {
             ]
             .spacing(dim::space_m())
             .align_y(Alignment::Center)
-            .padding([dim::scaled(10.0), 0.0])
+            .padding([dim::space_m(), 0.0])
             .into(),
         );
         if let Some(shells) = state.shells.as_ref().filter(|s| s.device == fingerprint) {

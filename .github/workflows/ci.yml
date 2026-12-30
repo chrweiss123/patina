@@ -850,8 +850,8 @@ jobs:
         run: cargo test --locked
       - name: Build the plugins
         run: cargo build --release --locked --target wasm32-unknown-unknown
-      - name: API 6 SDK and the hello plugin (examples/plugins/api6)
-        working-directory: examples/plugins/api6
+      - name: API 7 SDK and the hello plugin (examples/plugins/api7)
+        working-directory: examples/plugins/api7
         run: |
           cargo fmt --all --check
           cargo clippy --locked --all-targets -- -D warnings
