@@ -179,6 +179,7 @@ mod present_menu;
 mod present_settings;
 mod present_view;
 mod preview;
+mod preview_app;
 mod profile_menu;
 mod profiles;
 mod progress;
@@ -1144,6 +1145,8 @@ struct App {
     plugins: plugin_app::Plugins,
     /// The calls of the plugin views, shared by their instances (see `plugin_view_app.rs`).
     plugin_channels: plugin_view_app::Channels,
+    /// The views of the preview panes by pane (see `preview_app.rs`).
+    previews: HashMap<PaneId, preview_app::PreviewPane>,
     /// The widths the user gave plugin sidebars (see `plugin_sidebar_width.rs`).
     sidebar_widths: plugin_sidebar_width::Store,
     /// Last known keyboard modifier state.
@@ -1541,6 +1544,10 @@ enum Message {
     Sidebar(sidebar::Msg),
     /// Plugin views in panes, and the answers of all plugin views (see `plugin_view_app.rs`).
     PluginView(plugin_view_app::Msg),
+    /// A preview pane (see `preview_app.rs`).
+    Preview(PaneId, preview_app::Msg),
+    /// The timer that follows the end of a log shown in a preview pane.
+    PreviewTick,
     LinkCard(linkcard::Msg),
     /// A confirmed `file://` link was checked and opened, or refused, on a background thread.
     FileLinkOpened(links::FileOpen),
@@ -2064,6 +2071,7 @@ impl App {
             meter: None,
             plugins: plugin_app::Plugins::none(),
             plugin_channels: plugin_view_app::Channels::default(),
+            previews: HashMap::new(),
             sidebar_widths: plugin_sidebar_width::Store::open(
                 plugin_sidebar_width::Store::default_path(),
             ),
@@ -3391,6 +3399,7 @@ impl App {
             self.rules_flush(),
             self.sharing_flush(),
             self.plugin_views_due(),
+            self.previews_due(),
         ]);
         let after = self.tab_view_state();
         if before == after {
@@ -4094,6 +4103,8 @@ impl App {
             Message::SnippetCard(message) => return self.snippet_card_message(message),
             Message::Sidebar(message) => return self.sidebar_message(message),
             Message::PluginView(message) => return self.plugin_view_message(message),
+            Message::Preview(id, message) => return self.preview_message(id, message),
+            Message::PreviewTick => return self.previews_tick(),
             Message::WhatsNew(message) => return self.whats_new_message(message),
             Message::Failures(message) => return self.failures_message(message),
             Message::Guard(message) => return self.guard_message(message),
@@ -5300,6 +5311,9 @@ impl App {
         // A plugin view in the focused pane: its keys, only shortcuts pass, nothing reaches
         // a session.
         if let Some(task) = self.plugin_view_key(key, modifiers, text) {
+            return task;
+        }
+        if let Some(task) = self.preview_key(key, modifiers, text) {
             return task;
         }
         // A paste while an input field is open is dropped in `Message::Paste`.
@@ -7431,6 +7445,10 @@ impl App {
         // The search timer exists only while output waits to be searched.
         if self.search_pending() {
             subscriptions.push(Subscription::run(search_ticks));
+        }
+        // The same for a log that a preview pane follows.
+        if self.previews_tick_wanted() {
+            subscriptions.push(Subscription::run(preview_ticks));
         }
         // The same for a prompt that could not be read (the terminal was busy, see
         // `Pane::follow_prompt`): not left to the housekeeping, which may not run at all.
@@ -10902,6 +10920,11 @@ fn scheme_watch() -> impl iced::futures::Stream<Item = Message> {
 /// Ticks for `Message::SearchTick`; the first one comes after one interval.
 fn search_ticks() -> impl iced::futures::Stream<Item = Message> {
     ticker::every(search::TICK, || Message::SearchTick)
+}
+
+/// Ticks for `Message::PreviewTick`; the first one comes after one interval.
+fn preview_ticks() -> impl iced::futures::Stream<Item = Message> {
+    ticker::every(preview::view::TICK, || Message::PreviewTick)
 }
 
 /// How soon a prompt the busy terminal kept from being read is looked at again.

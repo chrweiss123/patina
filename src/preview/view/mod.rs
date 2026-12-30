@@ -77,6 +77,13 @@ enum Phase {
 #[derive(Clone, Debug)]
 pub struct Reply(Arc<Result<Answer, String>>);
 
+impl Reply {
+    /// An answer that says why nothing was read.
+    pub fn failed(why: String) -> Self {
+        Reply(Arc::new(Err(why)))
+    }
+}
+
 #[derive(Debug)]
 pub enum Answer {
     Doc(Box<Document>, Option<u64>, bool),
@@ -111,6 +118,17 @@ pub enum Msg {
     PathInput(String),
     PathSubmit,
     PathCancel,
+}
+
+impl Msg {
+    /// Whether only the user can cause it (so it may give the pane the keyboard); an answer, a
+    /// timer tick or a scroll position never does.
+    pub fn by_user(&self) -> bool {
+        !matches!(
+            self,
+            Msg::Loaded(_) | Msg::Image(..) | Msg::Tick | Msg::Scrolled(..)
+        )
+    }
 }
 
 /// What the owner of the pane has to do.
@@ -220,6 +238,14 @@ impl State {
         *self = State::new(self.id, path, host, self.settings);
     }
 
+    pub fn is_searching(&self) -> bool {
+        self.search.is_some()
+    }
+
+    pub fn wraps(&self) -> bool {
+        self.settings.wrap
+    }
+
     pub fn is_editing_path(&self) -> bool {
         self.edit.is_some()
     }
@@ -244,6 +270,11 @@ impl State {
     /// The size shown last (the follow timer asks the host only whether it changed).
     pub fn known_size(&self) -> Option<u64> {
         self.size
+    }
+
+    /// Says why nothing is shown.
+    pub fn fail(&mut self, why: String) {
+        self.phase = Phase::Failed(why);
     }
 
     pub fn start_loading(&mut self) {
@@ -678,7 +709,7 @@ impl State {
 pub fn load(fs: Fs, path: String, settings: Settings, known: Option<u64>) -> Task<Msg> {
     let (tx, rx) = iced::futures::channel::oneshot::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(Reply(Arc::new(read(&fs, &path, settings, known))));
+        let _ = tx.send(answer(&fs, &path, settings, known));
     });
     Task::future(async move {
         match rx.await {
@@ -688,6 +719,11 @@ pub fn load(fs: Fs, path: String, settings: Settings, known: Option<u64>) -> Tas
             )))),
         }
     })
+}
+
+/// [`load`] without the thread.
+pub fn answer(fs: &Fs, path: &str, settings: Settings, known: Option<u64>) -> Reply {
+    Reply(Arc::new(read(fs, path, settings, known)))
 }
 
 fn read(fs: &Fs, path: &str, settings: Settings, known: Option<u64>) -> Result<Answer, String> {

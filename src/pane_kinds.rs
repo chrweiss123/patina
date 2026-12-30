@@ -75,6 +75,8 @@ impl App {
         pane.status = crate::connection::Status::Disconnected;
         pane.title = tr("Pane type not available").to_owned();
         pane.foreign = Some(Foreign { kind, state });
+        // A preview pane shows its file (the view lives in `App::previews`).
+        self.preview_attach(&mut pane);
         Some(pane)
     }
 
@@ -87,6 +89,9 @@ impl App {
         focused: bool,
     ) -> Element<'a, Message> {
         let id: PaneId = pane.id;
+        if let Some(content) = self.preview_content(ctx, id, focused) {
+            return content;
+        }
         let body = column![
             text(tr("Pane type not available"))
                 .size(dim::font_ui())

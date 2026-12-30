@@ -78,4 +78,17 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "This YAML uses a feature that is not shown as a tree (line {line}); shown as text.",
         "Dieses YAML nutzt etwas, das nicht als Baum angezeigt wird (Zeile {line}); als Text angezeigt.",
     ),
+    ("Preview in pane", "Vorschau im Bereich"),
+    (
+        "This path cannot be shown.",
+        "Dieser Pfad kann nicht angezeigt werden.",
+    ),
+    (
+        "Not connected. Reload to connect to the host.",
+        "Nicht verbunden. Neu laden, um die Verbindung zum Host aufzubauen.",
+    ),
+    (
+        "The connection could not be made.",
+        "Die Verbindung konnte nicht aufgebaut werden.",
+    ),
 ];
