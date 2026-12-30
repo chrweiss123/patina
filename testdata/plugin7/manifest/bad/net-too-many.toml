@@ -1,0 +1,24 @@
+# expect: more than 8 targets
+id = "demo"
+name = "Demo"
+version = "1.0.0"
+api = 7
+authors = ["Jane Doe <jane@example.org>"]
+license = "MIT OR Apache-2.0"
+description = "A demo plugin."
+component = "plugin.wasm"
+
+[[rights]]
+id = "net.fetch"
+why = "Because."
+
+[net]
+t0 = "h0.example.org"
+t1 = "h1.example.org"
+t2 = "h2.example.org"
+t3 = "h3.example.org"
+t4 = "h4.example.org"
+t5 = "h5.example.org"
+t6 = "h6.example.org"
+t7 = "h7.example.org"
+t8 = "h8.example.org"

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The whole path with a real plugin: `testdata/plugins/hello6.wasm`, built from
-//! `examples/plugins/api6/hello` (see examples/plugins/README.md) with the SDK, wit-bindgen and
+//! The whole path with a real plugin: `testdata/plugins/hello7.wasm`, built from
+//! `examples/plugins/api7/hello` (see examples/plugins/README.md) with the SDK, wit-bindgen and
 //! `componentize`.
 
 use std::sync::Arc;
@@ -20,11 +20,11 @@ const SIZE: ViewSize = ViewSize {
 
 fn bytes() -> Vec<u8> {
     let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/plugins/hello6.wasm");
-    std::fs::read(path).expect("testdata/plugins/hello6.wasm")
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/plugins/hello7.wasm");
+    std::fs::read(path).expect("testdata/plugins/hello7.wasm")
 }
 
-/// The rights of examples/plugins/api6/hello/plugin.toml.
+/// The rights of examples/plugins/api7/hello/plugin.toml.
 fn rights() -> Vec<Right> {
     [
         "log",

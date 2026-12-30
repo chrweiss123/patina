@@ -203,10 +203,10 @@ fn a_component_over_the_size_limit_is_refused() {
 
 /// The log import of the core module: (level, ptr, len).
 const LOG_IMPORT: &str =
-    r#"(import "patina:plugin/log@6.0.0" "log" (func $log (param i32 i32 i32)))"#;
+    r#"(import "patina:plugin/log@7.0.0" "log" (func $log (param i32 i32 i32)))"#;
 /// `store.set(key, value)` returns `result<_, error>` at the pointer; `init` returns it as is.
 const STORE_IMPORT: &str =
-    r#"(import "patina:plugin/store@6.0.0" "set" (func $set (param i32 i32 i32 i32 i32)))"#;
+    r#"(import "patina:plugin/store@7.0.0" "set" (func $set (param i32 i32 i32 i32 i32)))"#;
 const STORE_CALL: &str = "(call $set (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 1024)) (i32.const 1024)";
 
 #[test]
@@ -231,7 +231,7 @@ fn a_component_importing_an_interface_without_the_right_fails_to_load() {
     assert_eq!(
         err,
         LoadError::Import {
-            import: "patina:plugin/log@6.0.0".into(),
+            import: "patina:plugin/log@7.0.0".into(),
             right: Some("log")
         }
     );
@@ -416,13 +416,13 @@ fn the_interfaces_follow_the_rights() {
     assert_eq!(Iface::of_right(&r("ui.toast")), Some(Iface::Toast));
     assert_eq!(Iface::of_right(&r("netx")), None);
     assert_eq!(
-        Iface::of_import("patina:plugin/net@6.0.0"),
+        Iface::of_import("patina:plugin/net@7.0.0"),
         Some(Iface::Net)
     );
     assert_eq!(Iface::of_import("wasi:io/streams@0.2.0"), None);
     for i in Iface::ALL {
         assert_eq!(
-            Iface::of_import(&format!("patina:plugin/{}@6.0.0", i.name())),
+            Iface::of_import(&format!("patina:plugin/{}@7.0.0", i.name())),
             Some(i)
         );
         assert_eq!(Iface::of_right(&r(i.family())), Some(i));
@@ -503,5 +503,15 @@ fn timers_have_a_minimum_interval_and_a_count_limit() {
             .filter(|c| c.starts_with("timer_start"))
             .count(),
         11
+    );
+}
+
+#[test]
+fn the_wit_package_has_the_version_of_the_plugin_api() {
+    let wit = include_str!("../../../../wit/patina-plugin.wit");
+    let package = format!("package patina:plugin@{}.0.0;", crate::PLUGIN_API);
+    assert!(
+        wit.lines().any(|l| l == package),
+        "{package} is not in the WIT file"
     );
 }

@@ -121,6 +121,12 @@ chacha20 = { version = "0.9.1", default-features = false, features = ["zeroize"]
 # The XML of KDBX databases and key files (secret_providers/kdbx/): a pull parser that never
 # expands DTD entities; already in the tree (wayland-scanner). MIT.
 quick-xml = { version = "0.41.0", default-features = false }
+# plugin.toml of plugin API 7 (plugin7/manifest.rs): a real TOML parser with spans for the error
+# messages; already in the tree through patina-relay (same features).
+toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse", "display"] }
+# The WebAssembly component host: plugin7 checks a
+# package's component against its rights without running it (plugin7/component.rs).
+patina-plugin-host = { path = "crates/patina-plugin-host" }
 
 [dev-dependencies]
 # Plugin modules for the tests of plugin_rt.rs, written in the WebAssembly text format.

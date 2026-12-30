@@ -1,0 +1,160 @@
+id = "demo"
+name = "Demo"
+version = "1.0.0"
+api = 7
+authors = ["Jane Doe <jane@example.org>"]
+license = "MIT OR Apache-2.0"
+description = "A demo plugin."
+component = "plugin.wasm"
+icon = "icon.png"
+
+[[rights]]
+id = "log"
+why = "Writes diagnostics to the log."
+
+[[rights]]
+id = "net.fetch"
+why = "Reads the alarm list from the monitoring server."
+
+[[rights]]
+id = "store"
+why = "Keeps the last answer."
+
+[[rights]]
+id = "timer"
+why = "Refreshes the list every minute."
+
+[[rights]]
+id = "events.pane-opened"
+why = "Marks new panes."
+
+[[rights]]
+id = "settings"
+why = "Reads its own settings."
+
+[[rights]]
+id = "dock.sidebar"
+why = "Shows the alarm list."
+
+[[rights]]
+id = "dock.pane"
+why = "Shows the alarm board as a pane."
+
+[[rights]]
+id = "dock.pane.header"
+why = "Shows the open alarms of the host."
+
+[[rights]]
+id = "dock.pane.footer"
+why = "Shows the age of the data."
+
+[[rights]]
+id = "dock.mark"
+why = "Marks alarm ids in the terminal text."
+
+[[rights]]
+id = "dock.hover"
+why = "Shows the alarm on hover."
+
+[[rights]]
+id = "dock.menu"
+why = "Adds Open alarm to the context menu."
+
+[[rights]]
+id = "dock.command"
+why = "Adds the refresh command."
+
+[[rights]]
+id = "dock.topbar"
+why = "Shows the alarm counter."
+
+[[rights]]
+id = "dock.statusbar"
+why = "Shows the connection state."
+
+[[rights]]
+id = "dock.settings"
+why = "Offers its settings page."
+
+[[rights]]
+id = "dock.refresh"
+why = "Redraws its views after new data."
+
+[docks]
+sidebar = ["alarms"]
+pane = ["board"]
+pane_header = ["host-alarms"]
+pane_footer = ["age"]
+mark = ["alarm-id"]
+hover = ["alarm-card"]
+menu = ["open-alarm"]
+command = ["refresh", "open"]
+topbar = ["counter"]
+statusbar = ["state"]
+
+[net]
+monitoring = "monitor.example.org"
+status-page = "status.example.org:8443"
+
+[[settings]]
+id = "general"
+title = "settings-general"
+
+[[settings.items]]
+key = "interval"
+title = "setting-interval"
+help = "setting-interval-help"
+kind = "integer"
+min = 10
+max = 3600
+step = 10
+default = 60
+
+[[settings.items]]
+key = "compact"
+title = "setting-compact"
+kind = "flag"
+default = false
+
+[[settings.items]]
+key = "ratio"
+title = "setting-ratio"
+kind = "number"
+min = 0.0
+max = 1.0
+step = 0.05
+default = 0.5
+
+[[settings.items]]
+key = "label"
+title = "setting-label"
+kind = "text"
+default = "Alarms"
+applies = "module.demo.enabled"
+restart = true
+
+[[settings.items]]
+key = "token-name"
+title = "setting-token"
+kind = "text"
+secret = true
+default = ""
+
+[[settings.items]]
+key = "sort"
+title = "setting-sort"
+kind = "choice"
+default = "age"
+choices = [
+  { value = "age", label = "sort-age" },
+  { value = "severity", label = "sort-severity" },
+]
+
+[[settings.items]]
+key = "accent"
+title = "setting-accent"
+kind = "color"
+default = "accent"
+
+[l10n]
+files = ["l10n/en.ftl", "l10n/de.ftl", "l10n/pt-br.ftl"]

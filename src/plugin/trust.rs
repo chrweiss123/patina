@@ -127,12 +127,23 @@ impl KeyStore {
 /// Reads `plugin-keys.toml` (`[[key]]` tables with `plugin`, `key`, `added`). Broken entries are
 /// skipped; the first entry of a plugin wins.
 pub fn parse(text: &str) -> KeyStore {
-    fn flush(store: &mut KeyStore, plugin: Option<String>, key: Option<String>, added: u64) {
+    parse_with(text, |key| {
+        minisign_verify::PublicKey::from_base64(key).is_ok()
+    })
+}
+
+/// [`parse`] with the rule for a key: minisign key lines for API 1 to 5, fingerprints for API 7
+/// (`plugin7::sign::fingerprint_ok`).
+pub fn parse_with(text: &str, key_ok: fn(&str) -> bool) -> KeyStore {
+    fn flush(
+        store: &mut KeyStore,
+        plugin: Option<String>,
+        key: Option<String>,
+        added: u64,
+        key_ok: fn(&str) -> bool,
+    ) {
         if let (Some(plugin), Some(key)) = (plugin, key) {
-            if valid_name(&plugin)
-                && minisign_verify::PublicKey::from_base64(&key).is_ok()
-                && store.get(&plugin).is_none()
-            {
+            if valid_name(&plugin) && key_ok(&key) && store.get(&plugin).is_none() {
                 store.entries.push(KeyEntry { plugin, key, added });
             }
         }
@@ -143,12 +154,12 @@ pub fn parse(text: &str) -> KeyStore {
     for line in text.lines() {
         match parse_line(line) {
             Some(Line::TableArray(name)) => {
-                flush(&mut store, plugin.take(), key.take(), added);
+                flush(&mut store, plugin.take(), key.take(), added, key_ok);
                 added = 0;
                 in_entry = name == "key";
             }
             Some(Line::Table(_)) => {
-                flush(&mut store, plugin.take(), key.take(), added);
+                flush(&mut store, plugin.take(), key.take(), added, key_ok);
                 in_entry = false;
             }
             Some(Line::Pair(name, value)) if in_entry => match (name.as_str(), value) {
@@ -160,7 +171,7 @@ pub fn parse(text: &str) -> KeyStore {
             _ => {}
         }
     }
-    flush(&mut store, plugin, key, added);
+    flush(&mut store, plugin, key, added, key_ok);
     store
 }
 

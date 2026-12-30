@@ -1,9 +1,0 @@
-# The manifest of the plugin (API 6). Patina checks what `init` registers against it.
-id = "hello"
-name = "Hello"
-version = "1.0.0"
-api = 6
-description = "The smallest plugin of API 6"
-
-# Rights the plugin asks for; the user grants them.
-rights = ["log", "ui.toast", "store", "timer", "dock.sidebar", "dock.command", "dock.statusbar"]

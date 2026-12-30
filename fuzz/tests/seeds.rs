@@ -282,6 +282,16 @@ fn lua_script_load() {
 }
 
 #[test]
+fn plugin7_manifest() {
+    run("plugin7_manifest", patina_fuzz::plugin7_manifest);
+}
+
+#[test]
+fn plugin7_archive() {
+    run("plugin7_archive", patina_fuzz::plugin7_archive);
+}
+
+#[test]
 fn plugin_archive() {
     run("plugin_archive", patina_fuzz::plugin_archive);
 }
