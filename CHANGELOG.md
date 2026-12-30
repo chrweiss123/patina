@@ -42,6 +42,7 @@ nothing is fetched from the network.
 - KeePass files are treated as untrusted: size and KDF limits before any allocation or work, the header and every block authenticated before anything is decrypted, no DTD entities; a FIFO or device as database or key file is refused at once. The Bitwarden master password and session key never appear on a command line or on disk.
 - Password managers are open only while the vault is: when it locks, every KeePass file forgets its key and a Bitwarden session Patina opened is ended; a screen lock wins over an unlock that is still running. While the vault is locked the script level can only be made stricter.
 - Two Patinas writing the vault at the same moment can no longer lose a change: the vault's writers take turns through a lock file.
+- Approving a password-manager entry by name re-checks the source: an entry renamed or replaced since the page listed it is not read, and a value read while the vault locks is not delivered. Script requests honour a screen lock the 5-second check has not seen yet; the filler drops a value that arrives after a lock and does not offer look-alike `ssh://` addresses; the access log keeps every name of a request. Values from password managers are not masked by presentation mode (documented).
 
 ### Fixed
 
