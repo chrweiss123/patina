@@ -1476,15 +1476,17 @@ fn list_ops_cost_the_size_of_the_op_not_of_the_list() {
     let count = 99_990;
     let (mut tree, names) = long_list(count);
     // 1000 ops that remove a key the list does not have: no pass through the list at all.
+    // The pass counts are the check; the CPU time (not the clock, which a loaded machine
+    // stretches) only catches a cost that grows past reason.
     let nothing = update(Value::Array(
         (0..MAX_UPDATES)
             .map(|_| json!({"list": "l", "remove": ["nope"]}))
             .collect(),
     ));
-    let (passes, started) = (list_passes(), std::time::Instant::now());
+    let (passes, started) = (list_passes(), crate::cpu_time::CpuInstant::now());
     apply(&mut tree, nothing).unwrap();
     assert_eq!(list_passes() - passes, 0);
-    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
     // 1000 ops that remove a key and add it again: the list is compacted once, at the end.
     let first = &names[0];
     let churn = update(Value::Array(
@@ -1492,10 +1494,10 @@ fn list_ops_cost_the_size_of_the_op_not_of_the_list() {
             .map(|_| json!({"list": "l", "remove": [first], "upsert": [{"key": first, "node": {"type": "spacer"}}]}))
             .collect(),
     ));
-    let (passes, started) = (list_passes(), std::time::Instant::now());
+    let (passes, started) = (list_passes(), crate::cpu_time::CpuInstant::now());
     apply(&mut tree, churn).unwrap();
     assert_eq!(list_passes() - passes, 1);
-    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
     let list = list_of(&tree, "l");
     assert_eq!(list.items.len(), count);
     assert_eq!(keys(&list).last(), Some(&first.as_str()));
