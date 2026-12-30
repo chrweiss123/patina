@@ -43,6 +43,7 @@ mod export_file;
 mod extras;
 mod extras_app;
 mod failures;
+mod first_start;
 mod focus;
 mod fonts;
 mod formats;
@@ -443,6 +444,8 @@ fn main() -> iced::Result {
         instance::Cli::CheckPolicy(file) => std::process::exit(policy::check_cli(file.as_deref())),
         // For upgrades and bug reports; reads the user's files, writes nothing.
         instance::Cli::CheckConfig => std::process::exit(config_check::run()),
+        // For packagers and scripts: the rename of the folders of 2.x, without a window.
+        instance::Cli::FirstStart => std::process::exit(first_start::run_cli()),
         // For plugin authors and the release job; never touches the installed plugins.
         instance::Cli::PluginTool(args) => std::process::exit(plugin::tool::run(&args)),
         instance::Cli::Run {
@@ -460,6 +463,8 @@ fn main() -> iced::Result {
             (toggle, new_instance || no_plugins, no_plugins)
         }
     };
+    // The folders of an earlier version are renamed before anything reads or writes one.
+    first_start::run();
     // The system policy is read once, before anything it limits starts.
     policy::init();
     rights_app::init();
@@ -1642,7 +1647,11 @@ impl App {
         }
         app.config_notices = config_notices;
         log::info!("{}", policy::log_line());
-        for notice in policy::notices().into_iter().chain(rights_app::notices()) {
+        for notice in first_start::notices()
+            .into_iter()
+            .chain(policy::notices())
+            .chain(rights_app::notices())
+        {
             app.add_notice(notice);
         }
         #[cfg(debug_assertions)]

@@ -210,6 +210,9 @@ pub enum Cli {
     /// `--check-config`: read the user's files as a start does and print the notices (no
     /// window, nothing written).
     CheckConfig,
+    /// `--first-start`: rename the folders of an earlier version now, as the first start of 3.0
+    /// does (no window).
+    FirstStart,
     /// `--plugin-tool <command> ...`: pack, sign, index or verify plugins and repositories
     /// (every argument after it belongs to the tool; no window).
     PluginTool(Vec<OsString>),
@@ -219,6 +222,7 @@ pub enum Cli {
 pub const USAGE: &str = "Usage: patina [--toggle] [--new-instance] [--no-plugins]\n\
        patina --check-policy [file]\n\
        patina --check-config\n\
+       patina --first-start\n\
        patina --plugin-tool <keygen|fingerprint|pack|sign|index|verify> ... (see patina --plugin-tool --help)\n\
        patina secret get NAME\n\
        patina run --env VAR=secret:NAME [--env ...] -- PROGRAM [ARGS...]\n\
@@ -229,6 +233,7 @@ pub const USAGE: &str = "Usage: patina [--toggle] [--new-instance] [--no-plugins
   --no-plugins           start a Patina of its own without plugins (safe mode)\n\
   --check-policy [file]  check the system policy (or a draft file) and print what applies\n\
   --check-config         read your settings, lists and plugins and print any problem\n\
+  --first-start          rename the folders of an earlier Patina (see the manual, \"Upgrading to 3.0\")\n\
   --plugin-tool          make keys, pack and sign plugins, build and check plugin repositories\n\
   secret get NAME        print a secret of the running Patina (see patina secret --help)\n\
   run ... -- PROGRAM     start PROGRAM with secrets in its environment (see patina run --help)\n\
@@ -247,6 +252,7 @@ pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> Cli {
             Some("--help" | "-h") => return Cli::Help,
             Some("--check-policy") => return Cli::CheckPolicy(args.next().map(Into::into)),
             Some("--check-config") => return Cli::CheckConfig,
+            Some("--first-start") => return Cli::FirstStart,
             Some("--plugin-tool") => return Cli::PluginTool(args.collect()),
             Some("--toggle") => toggle = true,
             Some("--new-instance") => new_instance = true,
@@ -792,6 +798,7 @@ mod tests {
         );
         assert_eq!(args(&["--check-policy"]), Cli::CheckPolicy(None));
         assert_eq!(args(&["--toggle", "--check-config", "x"]), Cli::CheckConfig);
+        assert_eq!(args(&["--first-start"]), Cli::FirstStart);
         assert_eq!(
             args(&["--toggle", "--check-policy", "draft.toml", "--version"]),
             Cli::CheckPolicy(Some("draft.toml".into()))

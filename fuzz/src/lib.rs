@@ -48,6 +48,7 @@ mod patina {
     pub mod editor;
     pub mod envpath;
     pub mod extras;
+    pub mod first_start;
     pub mod focus;
     pub mod fonts;
     pub mod formats;
