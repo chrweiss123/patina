@@ -839,3 +839,488 @@ fn the_folder_is_read_with_limits_and_refusals() {
     // A missing folder is no set and no problem.
     assert_eq!(load(Some(&dir.0.join("none")), &no_rules()).sets.len(), 3);
 }
+
+// ---- Attack tests (security review C5) ----
+
+#[test]
+fn a_pattern_in_the_grep_pattern_cannot_reach_files_the_rule_keeps_out() {
+    // The shell turns `/dev/*` into every file there: the first is the pattern, the others are
+    // files that grep opens.
+    for command in [
+        "grep /dev/* /etc/passwd",
+        "grep -h /dev/* /etc/passwd",
+        "grep /proc/* /etc/passwd",
+        "grep ~/* /etc/passwd",
+        "grep /d?v/* /etc/passwd",
+        "grep /dev/[a-z]* /etc/passwd",
+    ] {
+        assert!(check(command).is_err(), "{command}");
+    }
+    assert!(check("grep /bin/bash /etc/passwd").is_ok());
+    assert!(check("grep root /etc/pass*").is_ok());
+}
+
+#[test]
+fn lsof_takes_no_host_name_by_any_route() {
+    // `-i` takes the next word as its selection: `TCP@host` asks the resolver.
+    for command in [
+        "lsof -n -i TCP@example.com",
+        "lsof -n -i tcp@example.com:22",
+        "lsof -n -i 4@example.com",
+        "lsof -n -i @example.com",
+        "lsof -n -i@example.com",
+        "lsof -n -iTCP@example.com",
+        "lsof -n x@y",
+    ] {
+        assert!(check(command).is_err(), "{command}");
+    }
+    assert!(check("lsof -nP -i TCP:22").is_ok());
+    assert!(check("lsof -nP -iTCP:22").is_ok());
+}
+
+#[test]
+fn the_net_automounter_is_not_reached_by_dots_either() {
+    for command in [
+        "ls /net/example.com",
+        "ls /./net/example.com",
+        "ls /usr/../net/example.com",
+        "ls //net/example.com",
+        "ls /a/b/../../net/x",
+        "find /./net -name x",
+        "du /./net",
+        "stat /./net/x",
+        "lsof -n +D /./net",
+        "findmnt /./net",
+        "df -h /./net",
+        "cat /./net/x",
+        "ls net/x",
+    ] {
+        assert!(check(command).is_err(), "{command}");
+    }
+    for command in ["ls /usr/net", "ls /netboot", "ls /var/../etc", "ls -la ."] {
+        assert!(check(command).is_ok(), "{command}");
+    }
+}
+
+#[test]
+fn hostile_command_text_is_refused_or_trimmed_to_what_is_shown() {
+    // Line breaks, other controls, look-alike characters and invisible ones.
+    for command in [
+        "ls\nrm -rf /",
+        "ls\rrm -rf /",
+        "ls\0",
+        "ls\x1b[2J",
+        "ls\t-la\tx",
+        "ls \u{2010}la",
+        "ls \u{2212}la",
+        "l\u{200b}s",
+        "ls\u{202e}",
+        "\u{202e}ls",
+        "\u{ff4c}\u{ff53}",
+        "ls \u{a0}-la",
+        "ls \u{2028}-la",
+        "ls\u{85}-la",
+        "ls\u{7f}",
+        "ls \u{1b}[31m",
+    ] {
+        assert!(check(command).is_err(), "{command:?}");
+    }
+    // Blanks at either end are no part of the command: a set keeps (and shows) it trimmed.
+    let set = parse(
+        "x",
+        "name = \"x\"\ncommands = [\"  ls -la\\n\", \"\\tuptime \\r\\n\"]",
+        false,
+        &[],
+    )
+    .expect("trimmed commands pass");
+    assert_eq!(set.commands, ["ls -la", "uptime"]);
+    // A line break inside a command of a file is refused, whatever its form.
+    for text in [
+        "name = \"x\"\ncommands = [\"ls\\nrm -rf x\"]",
+        "name = \"x\"\ncommands = [\"ls\\u000Arm x\"]",
+        "name = \"x\"\ncommands = [\"ls\\u202e\"]",
+        "name = \"x\"\ncommands = [\"ls\\r\"]\ncommands = [\"x\"]",
+    ] {
+        assert!(parse("x", text, false, &[]).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn assignments_programs_and_sudo_tricks_are_refused() {
+    for command in [
+        "FOO=bar ls",
+        "LD_PRELOAD=/tmp/x.so ls",
+        "PATH=/tmp ls",
+        "IFS=x ls",
+        "_=x ls",
+        "=ls",
+        "==x",
+        "sudo FOO=1 ls",
+        "sudo sudo ls",
+        "sudo -u root ls",
+        "sudo -l",
+        "sudo -- ls",
+        "sudo",
+        "sudo ./ls",
+        "sudo ~/ls",
+        "/tmp/ls",
+        "./ls",
+        "../ls",
+        "~/ls",
+        "/usr/bin/../../tmp/ls",
+        "/usr/local/bin/ls",
+        "/usr/bin//ls",
+        "/usr/bin/./ls",
+        "/usr/bin/l*",
+        "/usr/bin/*",
+        "l?",
+        "[ -f x ]",
+        "command ls",
+        "builtin ls",
+        "exec ls",
+        "env ls",
+        "time ls",
+        "nice ls",
+        "timeout 5 ls",
+        "xargs ls",
+        "busybox ls",
+        "sh -c x",
+        "less /etc/passwd",
+        "more /etc/passwd",
+        "man ls",
+        "awk 1 /etc/passwd",
+        "sed p /etc/passwd",
+        "sort -o /tmp/x /etc/passwd",
+        "tee /tmp/x",
+        "tr a b",
+        "xxd /etc/passwd",
+        "zcat /etc/x.gz",
+        "ping 198.51.100.1",
+        "dig example.com",
+    ] {
+        assert!(
+            check_command(command, true, &no_rules()).is_err(),
+            "{command}"
+        );
+    }
+    // With the right in the set, sudo runs the same checks on what follows.
+    assert!(check_command("sudo ls -la /root", true, &no_rules()).is_ok());
+    assert!(check_command("sudo ls -la /root", false, &no_rules()).is_err());
+}
+
+#[test]
+fn options_that_write_follow_run_or_read_files_are_refused_in_every_form() {
+    for command in [
+        // Abbreviations, `=` forms, optional values, clusters.
+        "journalctl --no-pager --vac=1G",
+        "journalctl --no-pager --vacuum-size=1M",
+        "journalctl --no-pager --fol",
+        "journalctl --no-pager -f",
+        "journalctl --no-pager -fn 5",
+        "journalctl --no-pager --file=/etc/passwd",
+        "journalctl --no-pager -D /tmp",
+        "journalctl --no-pager --cursor-file=/tmp/x",
+        "journalctl --no-pager --rotate",
+        "journalctl --no-pager --flush",
+        "journalctl --no-pager --setup-keys",
+        "grep --file=/etc/passwd x /etc/passwd",
+        "grep -f /etc/passwd x",
+        "grep -rn x /etc",
+        "grep --recursive x /etc",
+        "grep -d recurse x /etc",
+        "grep --directories=recurse x /etc",
+        "grep -e x /etc/passwd",
+        "grep -P x /etc/passwd",
+        "grep --color x /etc/passwd",
+        "grep -- root /etc/passwd",
+        "tail -f /var/log/x",
+        "tail -F /var/log/x",
+        "tail --follow=name /var/log/x",
+        "tail --pid=1 /var/log/x",
+        "tail -s 1 /var/log/x",
+        "dmesg -w",
+        "dmesg --follow",
+        "dmesg -c",
+        "dmesg -C",
+        "dmesg --clear",
+        "dmesg -Tc",
+        "dmesg -D",
+        "dmesg -n 1",
+        "dmesg -H",
+        "dmesg -F /x",
+        "dmesg --kmsg-file=/x",
+        "ss -K",
+        "ss --kill",
+        "ss -tK",
+        "ss -F /etc/passwd",
+        "ss -D /tmp/x",
+        "ss -E",
+        "ss -w",
+        "ss -tn dst example.com",
+        "ss -tn dst /x",
+        "ip link set eth0 down",
+        "ip -b /tmp/x link",
+        "ip -batch x link",
+        "ip -n x link",
+        "ip netns exec x ls",
+        "ip netns add x",
+        "ip route get 1.1.1.1",
+        "ip route flush all",
+        "ip addr flush dev eth0",
+        "ip monitor",
+        "ip xfrm state",
+        "ip tuntap show",
+        "ip -r addr",
+        "ps --",
+        "ps $",
+        "find / -exec ls",
+        "find / -execdir ls",
+        "find / -ok ls",
+        "find / -okdir ls",
+        "find / -delete",
+        "find / -fprint /tmp/x",
+        "find / -fprint0 /tmp/x",
+        "find / -fls /tmp/x",
+        "find / -fprintf /tmp/x x",
+        "find / -files0-from /x",
+        "find / -newer",
+        "find -D tree /tmp",
+        "find /tmp -nam x",
+        "find /tmp -DELETE",
+        "find /tmp -name x -exe",
+        "systemctl restart ssh --no-pager",
+        "systemctl --failed restart ssh --no-pager",
+        "systemctl status ssh --no-pager -H host",
+        "systemctl status ssh --no-pager --host=host",
+        "systemctl status ssh --no-pager -M x",
+        "systemctl status ssh --no-pager --root=/x",
+        "systemctl status ssh --no-pager --now",
+        "systemctl is-active ssh --no-pager --wait",
+        "systemctl status ssh --no-pager -t service",
+        "systemctl status /etc/x --no-pager",
+        "systemctl daemon-reload --no-pager",
+        "systemctl list-units --no-pager --reverse",
+        "loginctl terminate-session 1 --no-pager",
+        "loginctl kill-user x --no-pager",
+        "loginctl lock-sessions --no-pager",
+        "hostnamectl set-hostname x",
+        "hostname newname",
+        "hostname -F /x",
+        "hostname -f",
+        "timedatectl set-ntp true",
+        "timedatectl set-time x",
+        "date -s x",
+        "date --set=x",
+        "date 010101012026",
+        "date -f /etc/passwd",
+        "date --file=/etc/passwd",
+        "date --reference=/etc/passwd",
+        "crontab -r",
+        "crontab -e",
+        "crontab /tmp/x",
+        "crontab -",
+        "crontab -l -r",
+        "rpm -i bash",
+        "rpm -ivh x",
+        "rpm -e bash",
+        "rpm -U x",
+        "rpm -V bash",
+        "rpm -Va",
+        "rpm -qp x.rpm",
+        "rpm -q --scripts bash",
+        "rpm --import x",
+        "rpm --rebuilddb",
+        "rpm -qa --root=/x",
+        "rpm -qa --dbpath=/tmp/x",
+        "dpkg -i x --no-pager",
+        "dpkg -r bash --no-pager",
+        "dpkg -P bash --no-pager",
+        "dpkg --configure -a --no-pager",
+        "dpkg --admindir=/x -l --no-pager",
+        "dpkg --root=/x -l --no-pager",
+        "dpkg -l",
+        "smartctl -t short /dev/sda",
+        "smartctl -s on /dev/sda",
+        "smartctl -X /dev/sda",
+        "smartctl -o on /dev/sda",
+        "smartctl -S on /dev/sda",
+        "smartctl -a /dev/null",
+        "smartctl -a /dev/sda/../zero",
+        "smartctl -l scterc,70,70 /dev/sda",
+        "iptables -N x",
+        "iptables -F",
+        "iptables -L -n -Z",
+        "iptables -L -n -t nat",
+        "iptables -S -t raw",
+        "iptables -L",
+        "iptables -C INPUT -j ACCEPT",
+        "iptables --modprobe=x -L -n",
+        "iptables-save",
+        "iptables-restore",
+        "nft -f /tmp/x",
+        "nft flush ruleset",
+        "nft -i",
+        "nft monitor",
+        "nft -I /x list ruleset",
+        "last -f /tmp/x",
+        "last --file=/tmp/x",
+        "lastb -f x",
+        "who /var/log/wtmp",
+        "who --lookup",
+        "users /var/log/wtmp",
+        "file -f /etc/passwd",
+        "file -m x /bin/ls",
+        "file -C",
+        "file -z /bin/ls",
+        "file -s /dev/sda",
+        "file -p /bin/ls",
+        "strings @x /bin/ls",
+        "strings -T x /bin/ls",
+        "lsattr -R /etc",
+        "wc --files0-from=/x",
+        "wc -l --files0-from=-",
+        "sha256sum -c /x",
+        "sha256sum --check /x",
+        "du --files0-from=/x",
+        "du --exclude-from=/x /",
+        "df /dev/sda1",
+        "cat -",
+        "cat /etc/passwd -",
+        "cat",
+        "head",
+        "head -n -5 /etc/passwd",
+        "findmnt --poll",
+        "findmnt -p",
+        "findmnt -F /x",
+        "findmnt --tab-file=/x",
+        "netstat -c -n",
+        "netstat -tulp",
+        "lsof -n -r 1",
+        "lsof -n +r",
+        "lsof -n -F",
+        "lsof -n -k /x",
+        "free -s 1",
+        "free -c 3",
+        "vmstat 1",
+        "uptime -x",
+        "resolvectl query example.com",
+        "resolvectl --no-pager flush-caches",
+        "resolvectl --no-pager dns eth0 1.1.1.1",
+        "resolvectl --no-pager monitor",
+        "getent hosts example.com",
+        "getent ahosts example.com",
+        "getent -s dns passwd x",
+        "id -Z -Z x y",
+        "lsblk --sysroot=/x",
+        "lsblk -O -z",
+        "lspci -x",
+        "lspci -q",
+        "lsusb -v",
+        "lsusb -D /dev/x",
+    ] {
+        assert!(
+            check_command(command, true, &no_rules()).is_err(),
+            "{command}"
+        );
+    }
+}
+
+#[test]
+fn files_the_rule_keeps_out_are_not_reached_by_tricks_in_the_path() {
+    for command in [
+        "cat /dev/zero",
+        "cat //dev/zero",
+        "cat /dev//zero",
+        "cat /./dev/zero",
+        "cat /usr/../dev/zero",
+        "cat /etc/x/../../dev/zero",
+        "cat /proc/../dev/zero",
+        "cat /?ev/zero",
+        "cat /[d]ev/zero",
+        "cat /de?/zero",
+        "cat /dev/stdin",
+        "cat /dev/fd/0",
+        "cat /proc/self/fd/0",
+        "cat /proc/self/task/1/fd/0",
+        "cat /proc/thread-self/fd/0",
+        "cat /proc/self/root/dev/zero",
+        "cat /proc/self/cwd/x",
+        "cat /proc/*/environ",
+        "cat /proc/kmsg",
+        "cat /proc/kcore",
+        "cat /proc/self/map_files/x",
+        "cat /sys/kernel/debug/x",
+        "cat /sys/kernel/tracing/trace_pipe",
+        "cat /sys/kernel/tracing/instances/x/trace_pipe",
+        "cat /sys/bus/pci/devices/0000:00:00.0/config",
+        "cat /sys/devices/pci0000:00/0000:00:00.0/rom",
+        "cat /sys/devices/pci0000:00/0000:00:00.0/resource0",
+        "cat /proc/bus/pci/00/00.0",
+        "cat /run/initctl",
+        "cat /var/run/initctl",
+        "cat ~/../etc/passwd",
+        "cat /etc/../etc/passwd",
+        "cat /etc/./passwd",
+        "cat ~root/.bashrc",
+        "cat ~+/x",
+        "cat ~-/x",
+        "cat /etc/*/x",
+        "cat /*/*",
+        "cat relative/file",
+        "cat ./x",
+        "cat .x",
+        "cat /.[a]",
+        "cat /etc/.[.]",
+        "head -c 1M /dev/urandom",
+        "tail /dev/kmsg",
+        "grep x /dev/null",
+        "grep x /proc/kmsg",
+        "strings /dev/mem",
+        "file /proc/kcore",
+        "sha256sum /dev/sda",
+        "wc /dev/zero",
+        "lsattr /dev/x",
+        "df /dev/sda1",
+    ] {
+        assert!(
+            check_command(command, true, &no_rules()).is_err(),
+            "{command}"
+        );
+    }
+}
+
+#[test]
+fn reading_commands_of_other_families_still_pass() {
+    for command in [
+        "ps eww",
+        "ps -eo pid,user,args",
+        "ps --sort=-pcpu -ef",
+        "find /var/log -type f -mtime -2 -ls",
+        "find / -xdev -type f -perm -4000 -ls",
+        "find /tmp /var/tmp -newer /etc/passwd -print",
+        "ls -la /proc/*/exe",
+        "lsof -nP -iTCP:22",
+        "lsof -nP -p 1",
+        "journalctl -u ssh --since=yesterday -n 100 --no-pager",
+        "systemctl list-units --type=service --state=failed --no-pager",
+        "ss -tnp state established",
+        "ss -tn dst 198.51.100.0/24",
+        "ip -s link show dev eth0",
+        "cat /proc/net/tcp",
+        "cat /proc/1/cmdline",
+        "tail -n 200 /var/log/auth.log",
+        "grep -i failed /var/log/auth.log",
+        "grep -c Failed /var/log/auth.log /var/log/secure",
+        "getent passwd root",
+        "dmesg -T --level=err",
+        "last -n 20 -F",
+        "stat -c %a /etc/shadow",
+        "sha256sum /usr/bin/ssh /usr/sbin/sshd",
+        "file /usr/bin/ssh",
+    ] {
+        assert!(
+            check_command(command, false, &no_rules()).is_ok(),
+            "{command}"
+        );
+    }
+}

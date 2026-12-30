@@ -721,7 +721,23 @@ fn name_ok(word: &str) -> bool {
 fn listed_ok(word: &str) -> bool {
     value_ok(word)
         && (!word.starts_with('~') || word == "~" || word.starts_with("~/"))
-        && word.trim_start_matches('/').split('/').next() != Some("net")
+        && !under_net(word)
+}
+
+/// Whether `word` leads below `/net` once `.` and `..` are taken out (`/./net/host`,
+/// `/usr/../net/host`); a relative word is only looked at by its first part.
+fn under_net(word: &str) -> bool {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in word.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if word.starts_with('/') => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    parts.first() == Some(&"net")
 }
 
 /// `/proc` and `/sys` entries that lead elsewhere, never end (`kcore`), take messages away
@@ -1286,7 +1302,9 @@ fn grep(args: &[&str]) -> Result<(), Refusal> {
     let Some((pattern, files)) = operands.split_first() else {
         return Err(Refusal::Argument("grep".to_owned(), String::new()));
     };
-    if !value_ok(pattern) {
+    // A file pattern in the pattern word would be expanded by the shell: its first match is
+    // the pattern and all the others are files that grep opens (`grep /dev/* x`).
+    if !value_ok(pattern) || pattern.contains(['*', '?', '[']) {
         return Err(Refusal::Argument("grep".to_owned(), pattern.to_string()));
     }
     operands_ok("grep", Operands::Content(8), files)
@@ -1314,6 +1332,11 @@ fn getent<'a>(args: &[&'a str]) -> Result<(), &'a str> {
 /// `lsof` with selections and the paths it looks at (no repeat mode `-r`/`+r`).
 fn lsof(args: &[&str]) -> Result<(), Refusal> {
     let arg = |word: &str| Refusal::Argument("lsof".to_owned(), word.to_owned());
+    // `-i TCP@host` takes the next word as the selection too: a host name is asked from the
+    // resolver whatever the word before it is.
+    if let Some(word) = args.iter().find(|word| word.contains('@')) {
+        return Err(arg(word));
+    }
     let mut rest = args.iter();
     while let Some(word) = rest.next() {
         let ok = match *word {
