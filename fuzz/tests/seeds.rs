@@ -445,3 +445,13 @@ fn relays_toml() {
 fn relay_invite() {
     run("relay_invite", patina_fuzz::relay_invite);
 }
+
+#[test]
+fn settings_file() {
+    run("settings_file", patina_fuzz::settings_file);
+}
+
+#[test]
+fn ssh_config() {
+    run("ssh_config", patina_fuzz::ssh_config);
+}

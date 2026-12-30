@@ -274,15 +274,27 @@ pub struct Item {
 pub enum Kind { Bool, Int { min: i64, max: i64, step: i64 }, Float { min: f64, max: f64, step: f64 }, Text { secret: bool, multiline: bool },
                 Choice(Vec<Choice>), List(Box<Kind>), Color, Chord, Path, Custom(ViewId) }
 pub enum Value { Bool(bool), Int(i64), Float(f64), Text(String), List(Vec<Value>) }
+pub struct Choice { pub value: String, pub title: MsgRef }
 pub struct Store { /* values over defaults */ }
 impl Store {
-    pub fn get(&self, key: &str) -> &Value;               // the default when unset
+    pub fn new(schema: &Schema) -> Store;                 // everything at its default
+    pub fn get(&self, key: &str) -> &Value;               // pinned, else the user's, else the default
     pub fn set(&mut self, schema: &Schema, key: &str, v: Value) -> Result<(), Invalid>; // validates kind and bounds
     pub fn reset(&mut self, key: &str);                   pub fn is_default(&self, key: &str) -> bool;
-    pub fn search(schema: &Schema, catalog: &dyn Titles, query: &str) -> Vec<Hit>;   // titles, help, keys
-    pub fn to_toml(&self) -> String;  pub fn from_toml(s: &str) -> (Store, Vec<Issue>); // unknown keys are issues, never lost silently
+    pub fn take_changes(&mut self) -> Vec<String>;        // keys changed since the last call: the app saves
+    pub fn pin(&mut self, schema: &Schema, key: &str, v: Value) -> Result<(), Invalid>; // a policy pins an item with a `lock`
+    pub fn sync(&mut self, schema: &Schema) -> Vec<Issue>; // a module was switched on or off
+    pub fn search(schema: &Schema, catalog: &dyn Titles, query: &str) -> Vec<Hit>;   // titles, help, keys; case and accents ignored
+    pub fn to_toml(&self) -> String;                      // only non-default values, never a secret, never a pinned value
+    pub fn from_toml(schema: &Schema, s: &str) -> (Store, Vec<Issue>); // unknown keys are issues and are kept, never lost silently
 }
+pub trait Titles { fn text(&self, owner: &ModuleId, id: &MsgRef) -> String; }  // the localized text; the crate needs no Fluent
 ```
+
+`Schema::builder().section(..).build()` checks duplicate keys and sections, a key that is the start of another
+(`a.b` and `a.b.c`), bounds, defaults inside their kind and bounds. The file holds `terminal.font_size` as
+`font_size` in the table `[terminal]` (a small TOML subset, read with hard limits: 1 MiB, 100 issues).
+Secret text items are never written or read.
 
 The settings window is generated from the schema (sidebar of sections, search, reset per item,
 a notice when a policy locks an item). The window is resizable (min 640x440, remembers its size).
@@ -295,15 +307,21 @@ A module or plugin adds a `Section` when it is enabled and removes it when it is
 pub struct Host { pub key: HostKey, pub name: String, pub hostname: String, pub user: Option<String>, pub port: Option<u16>,
                   pub tags: BTreeSet<String>, pub groups: BTreeSet<String>, pub source: Source, pub meta: BTreeMap<String, String> }
 pub enum Source { SshConfig { file: String, line: u32 }, Manual, Module(ModuleId) }
-pub struct Inventory { /* hosts */ }
+pub struct Inventory { /* hosts, manual tags and groups by host name */ }
 impl Inventory {
-    pub fn from_ssh_config(text: &str, file: &str) -> (Vec<Host>, Vec<ParseIssue>);  // Host blocks, patterns skipped, `# patina:tags a,b group x` comments
-    pub fn replace_source(&mut self, source: &Source, hosts: Vec<Host>);              // re-import without losing manual tags
+    pub fn from_ssh_config(text: &str, file: &str) -> (Vec<Host>, Vec<ParseIssue>);  // Host blocks, patterns skipped, `# patina: tags a,b group x` comments
+    pub fn parse_ssh_config(text: &str, file: &str) -> SshConfig;                     // the same plus `patterns: Vec<PatternBlock>` and `includes: Vec<IncludeRequest>` (the app reads those files; no file access here)
+    pub fn replace_source(&mut self, source: &Source, hosts: Vec<Host>) -> Vec<HostKey>; // re-import without losing manual tags; returns the refused keys
+    pub fn add(&mut self, host: Host) -> Result<(), HostError>;  pub fn remove(&mut self, key: &HostKey) -> Option<Host>;
+    pub fn tag(&mut self, key: &HostKey, tag: &str) -> bool;     // also group, untag, ungroup; kept by host name over re-imports
     pub fn by_tag(&self, t: &str) -> Vec<&Host>;  pub fn by_group(&self, g: &str) -> Vec<&Host>;
-    pub fn find(&self, query: &str) -> Vec<&Host>;                                     // quick connect: fuzzy over name, hostname, tags
-    pub fn matching(&self, pattern: &str) -> Vec<&Host>;                               // glob, like the 2.x host patterns
+    pub fn find(&self, query: &str) -> Vec<&Host>;                                     // quick connect: exact, prefix, word, inside, subsequence over name, hostname, tags, groups
+    pub fn matching(&self, pattern: &str) -> Vec<&Host>;                               // glob (`*` `?`, `!` negation, several patterns) over name and hostname
 }
 ```
+
+Every host passes `Host::validate` before it is stored (names are safe as arguments of ssh: no leading `-`, no
+spaces, `@`, quotes; ports 1 to 65535). The reader has limits (16 MiB, 8 KiB per line, 200 000 hosts, 100 issues).
 
 Quick connect, broadcast selections, classification, live protection, connection checks and the
 documentation links all ask the inventory instead of keeping lists of their own.
