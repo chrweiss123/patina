@@ -92,26 +92,28 @@ only be removed.
 
 ## Plugin repositories
 
-A repository is a web address with a signed list of plugins. Add it under **Settings → Plugins**,
-and compare the fingerprint of its key with the one its owner publishes: Patina pins that key, and
+A repository is a web address with a signed list of plugins. Patina has none built in. Add one
+under **Settings → Plugins → Repositories** with its address and the fingerprint of its key, as
+its owner published it elsewhere: Patina pins that key and never takes it from the server, and
 every later list must be signed with it. A list signed by another key, an older list than the
 last one and a package that differs from its entry are refused. Patina contacts a repository only
-when you ask (Fetch, Install, Update), over https. An administrator can add repositories in the
-[policy](policy.md). To run a repository of your own, see the
+when you press **Fetch**, **Install** or **Update**, over https. **Fetch** shows the plugins the
+list offers under **Available plugins**; **Install** and **Update** download the package, check it
+against its entry and open the usual review. An administrator can add repositories in the
+[policy](policy.md); they are marked and cannot be removed. To run a repository of your own, see the
 [plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/repository.html).
 
 ## Managing plugins
 
-The installed plugins are tiles with the name, version, author, the source (file or a repository
-name), signed or unsigned, the state (running, off, failed), the rights and **powerful** where
-it applies.
+The installed plugins are tiles with the name, version, author, the state (running, off,
+failed), the rights and **powerful** where it applies.
 
 - **On/off switch:** a plugin that is off adds nothing: it is gone from menus, palette, bars and
   settings and its timers stop. Its settings and storage stay. It is also on the page
   **Settings → Modules**, like Patina's own features.
 - **Settings…** opens the page of the plugin: its description, who signed it, its rights with
   a switch each and the network targets, its log, and its own settings if it has some (below).
-- **Update to X** appears when a repository offers a newer version.
+- **Update to X** appears when a list you fetched offers a newer version; it opens the review.
 - **Remove** removes the plugin and what it stored. Patina still remembers its signing key.
 
 ### Settings of a plugin

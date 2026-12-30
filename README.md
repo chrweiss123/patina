@@ -293,9 +293,9 @@ All pages: the handbook in [docs/](docs/README.md), online at
 
 Patina has no account and no telemetry. It goes on the network only for the
 update check (signed packages from GitHub, can be switched off), for plugin
-requests to the servers you approved at install, for plugin repositories (the
-official one and those you or your administrator added: only when you press
-Fetch or Check, install or update from one, or turn on the daily check), for
+requests to the servers you approved at install, for plugin repositories (none
+is built in; only those you or your administrator added, and only when you press
+Fetch, Install or Update), for
 team libraries over git and wiki uploads (only on your click, only to the
 addresses you entered), for the AI providers you set up (off by default), for remote access, live sharing,
 relay management and sharing over a relay (only through the relays you registered or your administrator preset, and the direct path on

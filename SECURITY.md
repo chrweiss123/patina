@@ -126,18 +126,26 @@ forbid them.
   and nothing is installed without your review.
 - **Transport.** HTTPS only, certificates checked, timeouts and size limits.
 - **Pinned key.** A repository is added with the fingerprint of its key
-  (64 hex digits). Patina shows the fingerprint it found; you compare it with
-  the one the owner published elsewhere. From then on every list must be
-  signed by exactly that key; a list signed by another key is refused.
+  (64 hex digits) that you take from the owner's own publication. Patina never
+  takes the key from the server and never asks you to confirm one it found.
+  Every list must be signed by exactly that key (the key file of the server
+  must have that fingerprint); a list signed by another key is refused.
 - **Signed list, no rollback.** The list is signed with the same hybrid
   scheme, bound to its purpose so that a package signature is no list
   signature. A list older than the last one accepted from the repository is
-  refused, so an old version cannot be brought back. A list that does not
-  hold plugins of API 7 is refused.
+  refused, so an old version cannot be brought back; the newest accepted
+  list is written to `plugin-repos.toml` before the list is used (a list that
+  cannot be remembered is not used), and a repository file that cannot be
+  read is never overwritten. A list that does not hold plugins of API 7 is
+  refused, and an installed plugin is never replaced by an older version
+  from a list.
 - **Checksums.** Before anything is written, a package must have the size and
   SHA-256 of its entry, a valid archive, the signer the entry names, and a
   manifest that says the same as the entry (name, version, texts, rights).
-  It then goes through the same review as a file.
+  It then goes through the same review as a file; nothing is written to the
+  plugin folder before you press Install. Patina has no trusted sources: every
+  install and update shows the review (`plugin.trust.*` in the policy have no
+  effect yet).
 - **Policy.** `[[plugin_repo]]` tables (with `key` the 64-digit fingerprint)
   give every user repositories they cannot remove; `plugin.repo.use` and
   `plugin.repo.add` in the rights rules forbid or limit them. Both are checked

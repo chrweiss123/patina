@@ -9,8 +9,8 @@ model, every protection, the known limits and how to report a vulnerability.
 
 - No telemetry. Patina connects only for:
   - the update check (HTTPS, GitHub only, signed packages; see [Updates](updates.md)),
-  - [plugin repositories](plugins.md#plugin-repositories), only when you ask or turn on the
-    daily check, and plugin requests to servers you approved ([Plugins](plugins.md)),
+  - [plugin repositories](plugins.md#plugin-repositories), only when you press Fetch, Install
+    or Update, and plugin requests to servers you approved ([Plugins](plugins.md)),
   - the [AI providers](ai-assistant.md) you approved,
   - [team libraries](team-library.md) over git and [documentation uploads](ai-docs.md), only
     on your click and only to the addresses you entered,

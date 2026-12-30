@@ -29,8 +29,8 @@ it. Upload `site/` to the web server. The secret key `my-repo.key` stays off the
 of the repository.
 
 Publish the repository's **fingerprint** somewhere else than the repository itself, for example
-your web page. When a user adds the repository, Patina shows the fingerprint it found, and the
-user compares it with the published one; from then on every list must be signed by that key.
+your web page. A user adds the repository with its address and that fingerprint (Patina never
+takes the key from the server); from then on every list must be signed by that key.
 `verify <folder> --fingerprint <hex>` checks it offline.
 
 ## What Patina checks
@@ -41,7 +41,8 @@ user compares it with the published one; from then on every list must be signed 
   list older than the last one Patina accepted, so an old list cannot bring back an old version.
 - A list that does not hold plugins of API 7 (`"format": 7`) is refused.
 - A package must match its entry in size, SHA-256, signer and manifest before anything is
-  written; then it goes through the same review as a file.
+  written; then it goes through the same review as a file, and nothing is installed before the
+  user presses Install. A plugin is never replaced by an older version from a list.
 
 To raise the version of a plugin, change `version` in `plugin.toml`, pack, sign with the same key,
 replace the old file in `files/` with the new one and run `index` again. The list has one version
