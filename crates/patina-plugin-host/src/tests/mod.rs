@@ -2,6 +2,7 @@
 //! Tests of the host: limits, rights, validators. The guests are WAT components (`support`).
 
 mod hello;
+mod lua;
 mod support;
 mod validators;
 mod wasm;

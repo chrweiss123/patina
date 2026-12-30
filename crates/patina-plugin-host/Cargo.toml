@@ -15,6 +15,13 @@ patina-ids = { path = "../patina-ids" }
 # WIT interface (wit/patina-plugin.wit). Still no WASI, no async, no cache, no threads.
 wasmtime = { version = "36.0.25", default-features = false, features = ["cranelift", "runtime", "std", "component-model"] }
 
+# The Lua guest (src/lua/): Lua 5.4 built from source (vendored), locked down in src/lua/sandbox.rs.
+# No `send`, no `async`, no `serde` and no `macros` features: a Lua state lives for one call, inside
+# the worker thread. See docs/plugins-6-lua.md for the choice of the engine.
+# Linear-time substring search for `string.find(s, p, 1, true)`.
+memchr = "2"
+mlua = { version = "0.12.3", default-features = false, features = ["lua54", "vendored"] }
+
 [dev-dependencies]
 # Test guests are written as WAT; the component is built with wit-component.
 wat = "1"

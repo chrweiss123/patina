@@ -94,3 +94,23 @@ pub const MAX_SPACING: f32 = 64.0;
 /// Timers: at most this many per plugin, none faster than this.
 pub const MAX_TIMERS: usize = 8;
 pub const MIN_TIMER_MS: u32 = 1000;
+
+// Lua scripts (`lua/`).
+/// One source file of a Lua plugin, and all of them together; how many files.
+pub const MAX_LUA_FILE: usize = 1 << 20;
+pub const MAX_LUA_TOTAL: usize = 4 << 20;
+pub const MAX_LUA_FILES: usize = 256;
+/// The longest string a library function of the script makes (`rep`, `gsub`, `load`).
+pub const MAX_LUA_STRING: usize = 16 << 20;
+/// Steps of the pattern matcher for one call of `find`, `match`, `gmatch` or `gsub`.
+pub const LUA_PATTERN_STEPS: u64 = 20_000_000;
+/// The longest table `table.sort` takes.
+pub const MAX_LUA_SORT: usize = 1_000_000;
+/// The most elements `table.move` moves in one call.
+pub const MAX_LUA_MOVE: i64 = 1_000_000;
+/// Lua instructions between two looks at the budget (fuel, clock).
+pub const LUA_HOOK_COUNT: u32 = 100;
+/// Entries of a list the script hands over (nodes, items, options, marks ...).
+pub const MAX_LUA_LIST: usize = 200_000;
+/// How deep a table the script hands over may nest.
+pub const MAX_LUA_DEPTH: usize = 64;
