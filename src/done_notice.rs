@@ -986,7 +986,7 @@ mod tests {
         assert_eq!(win.active, 0);
         assert_eq!(win.tabs[0].finished, None);
         let (index, handle) = win.locate(pane).expect("pane");
-        assert_eq!(win.tabs[index].focus, handle);
+        assert_eq!(win.tabs[index].focus(), handle);
         assert!(app.win(second).expect("second").toast.is_none());
         if !crate::startup::on_wayland() {
             assert_eq!(app.current, first);

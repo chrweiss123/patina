@@ -190,7 +190,7 @@ impl App {
     /// Restarts the blink phase (key input, output of the focused pane).
     pub(crate) fn restart_blink(&mut self) {
         if self.fx.blink.reset(Instant::now()) {
-            if let Some(pane) = self.tab().panes.get(self.tab().focus) {
+            if let Some(pane) = self.tab().panes.get(self.tab().focus()) {
                 pane.cache.clear();
             }
         }
@@ -202,7 +202,7 @@ impl App {
             return;
         }
         if self.fx.blink.tick(Instant::now()) {
-            if let Some(pane) = self.tab().panes.get(self.tab().focus) {
+            if let Some(pane) = self.tab().panes.get(self.tab().focus()) {
                 pane.cache.clear();
             }
         }

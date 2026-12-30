@@ -100,6 +100,7 @@ mod patina {
     pub mod osc133;
     pub mod osc7;
     pub mod overlay;
+    pub mod pages;
     pub mod palette;
     pub mod palette_entries;
     pub mod palette_match;
@@ -246,6 +247,7 @@ mod patina {
     pub mod tmux_cm;
     pub mod tmux_layout;
     pub mod toast;
+    pub mod tokens_iced;
     pub mod toolcheck;
     pub mod transfer;
     pub mod tunnel_list;

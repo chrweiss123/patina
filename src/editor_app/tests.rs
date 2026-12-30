@@ -4,8 +4,8 @@
 
 use std::time::{Duration, Instant};
 
+use crate::pages::Axis;
 use crate::session::Shell;
-use iced::widget::pane_grid::Axis;
 
 use super::*;
 use crate::config;
@@ -1198,12 +1198,12 @@ fn the_wheel_over_another_panes_field_leaves_the_focus() {
     for id in [first, second] {
         feed(&mut app, id, PROMPT);
     }
-    let focus = app.tab().focus;
+    let focus = app.tab().focus();
     let _ = app.update(Message::Editor(
         first,
         Msg::Action(text_editor::Action::Scroll { lines: 1 }),
     ));
-    assert_eq!(app.tab().focus, focus);
+    assert_eq!(app.tab().focus(), focus);
     assert_eq!(app.focused().id, second);
     // A click into it moves the focus.
     let _ = app.update(Message::Editor(

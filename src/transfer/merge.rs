@@ -28,7 +28,7 @@ use crate::config::{self, Settings};
 use crate::hosts::lists::{self, HostList, HostNote, HostsFile};
 use crate::i18n::{count_text, fill, tr};
 use crate::layouts::SavedLayout;
-use crate::session_state::{LaunchSnap, Layout as Tree};
+use crate::session_state::PaneSnap;
 use crate::snippets::Snippet;
 
 /// A valid color scheme file of this device.
@@ -279,18 +279,11 @@ fn device_only_names(file: &HostsFile) -> HashSet<String> {
 }
 
 /// The hosts the panes of a layout connect to.
-fn layout_hosts(layout: &SavedLayout) -> Vec<&str> {
+fn layout_hosts(layout: &SavedLayout) -> Vec<String> {
     let mut hosts = Vec::new();
     for tab in &layout.tabs {
-        let mut stack = vec![&tab.tree];
-        while let Some(node) = stack.pop() {
-            match node {
-                Tree::Split { a, b, .. } => {
-                    stack.push(b);
-                    stack.push(a);
-                }
-                Tree::Pane { launch, .. } => hosts.extend(launch.as_ref().map(LaunchSnap::host)),
-            }
+        for leaf in tab.page.root.leaves() {
+            hosts.extend(PaneSnap::of_leaf(leaf).launch.map(|l| l.host().to_owned()));
         }
     }
     hosts
@@ -907,7 +900,8 @@ pub(crate) mod tests {
     }
     use crate::layouts::SavedTab;
     use crate::profiles::Profile;
-    use crate::session_state::{SplitAxis, TabOptions};
+    use crate::session_state::testing::{Layout as Tree, SplitAxis};
+    use crate::session_state::{LaunchSnap, TabOptions};
     use crate::snippet_scope::Scope;
     use crate::transfer::bundle::{Bundle, Meta, PluginEntry, FORMAT};
 
@@ -1654,8 +1648,7 @@ pub(crate) mod tests {
                     name: tab.map(str::to_owned),
                     ..TabOptions::default()
                 },
-                focus: 0,
-                tree,
+                page: crate::session_state::testing::page(tree, 0),
             }],
         )
     }

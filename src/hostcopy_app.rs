@@ -105,14 +105,11 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use iced::widget::pane_grid::{self, Axis};
 
     use super::*;
     use crate::broadcast_app::tab_pane_ids;
     use crate::session::GridSize;
-    use crate::{
-        broadcast_menu, connection, group, hosts, palette_entries, session_state, tabmenu, Tab,
-    };
+    use crate::{broadcast_menu, connection, group, hosts, palette_entries, tabmenu, Tab};
 
     use crate::test_env::app;
 
@@ -139,9 +136,9 @@ mod tests {
         )));
         assert_eq!(toast(&app), Some("No host names to copy"));
         // Two host panes and a local one; the same host twice counts once.
-        app.split_focused(Axis::Vertical);
-        app.split_focused(Axis::Vertical);
-        app.split_focused(Axis::Horizontal);
+        app.split_focused(crate::pages::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Horizontal);
         let ids = tab_pane_ids(app.tab());
         assert_eq!(ids.len(), 4);
         set_host(&mut app, ids[0], "web-01");
@@ -195,10 +192,12 @@ mod tests {
             connect: hosts::Connect::Ssh,
         };
         let pane = app.spawn_disconnected(size, launch, None).unwrap();
-        let state =
-            pane_grid::State::with_configuration(group::grid_configuration(vec![pane]).unwrap());
-        let focus = session_state::leaf_handles(state.layout())[0];
-        let mut tab = Tab::new(app.next_tab_id, state, focus);
+        let state = crate::pages::Panes::from_configuration(
+            group::grid_configuration(vec![pane]).unwrap(),
+            &|pane: &Pane| pane.id,
+        )
+        .unwrap();
+        let mut tab = Tab::new(app.next_tab_id, state);
         app.next_tab_id += 1;
         tab.group = Some(tag);
         app.w.tabs.push(tab);
@@ -221,8 +220,8 @@ mod tests {
         let first = app.w.key;
         let a = app.focused().id;
         let _ = app.open_window_for_test();
-        app.split_focused(Axis::Vertical);
-        app.split_focused(Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         let [b, c, d] = <[PaneId; 3]>::try_from(tab_pane_ids(app.tab())).unwrap();
         for (id, host) in [(a, "a1"), (b, "b1"), (c, "c1"), (d, "d1")] {
             set_host(&mut app, id, host);

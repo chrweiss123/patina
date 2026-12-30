@@ -48,7 +48,7 @@ pub(crate) fn round(h: &mut Harness, index: usize) -> Result<(), String> {
             h.resize(*id, size);
         }
         h.resize_window(size);
-        let split = h.app.tab().panes.layout().splits().next().copied();
+        let split = h.app.tab().panes.grid_layout().splits().next().copied();
         if let Some(split) = split {
             let ratio = 0.05 + (step % 10) as f32 * 0.1;
             let _ = h.app.update(Message::GridResized(pane_grid::ResizeEvent {

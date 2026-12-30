@@ -29,12 +29,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::cleantext::same_name;
 use crate::config::{self, Line, OnStart, Value};
 use crate::formats::{self, Kind as Format};
-use crate::hosts::Connect;
 use crate::i18n::{count_text, fill, tr};
-use crate::session_state::{
-    self, LaunchSnap, Layout as Tree, PaneSnap, Snapshot, SplitAxis, TabColor, TabOptions, TabSnap,
-    WindowSnap,
-};
+use crate::session_state::{self, PaneSnap, Snapshot, TabColor, TabOptions, TabSnap, WindowSnap};
+use patina_layout::Page;
 
 /// Most layouts kept from the file.
 pub const MAX_LAYOUTS: usize = 100;
@@ -46,19 +43,15 @@ pub const MAX_NAME_CHARS: usize = 60;
 pub const MAX_TABS: usize = 64;
 /// Most panes in one layout, over all its tabs (each one starts a shell when it opens).
 pub const MAX_PANES: usize = 256;
-/// Deepest nesting of splits in one tab.
-const MAX_DEPTH: usize = 64;
-/// Longest `split` text that is read.
-const MAX_SPLIT_BYTES: usize = 16 * 1024;
+/// Longest `page` text that is read.
+const MAX_PAGE_BYTES: usize = 256 * 1024;
 
 /// The comment lines at the top of the file as Patina writes it.
-pub const HEADER: [&str; 8] = [
+pub const HEADER: [&str; 6] = [
     "# Patina layouts. Open them from the command palette (Ctrl+Shift+P) or the menu at \"+\".",
     "# Host panes keep only host and user name; they open disconnected and never connect by themselves.",
-    "# split: the panes of a tab, in order: \"pane\" is one pane (the next [[layout.tab.pane]]),",
-    "# \"beside <ratio> A B\" puts A left of B, \"below <ratio> A B\" puts A above B;",
-    "# the ratio (0.1 to 0.9) is the share of A.",
-    "# Example: split = \"beside 0.5 pane below 0.3 pane pane\" (three panes).",
+    "# page: the panes of a tab as the JSON of a layout page (tree with weights, the focused pane;",
+    "# the state of a terminal is cwd, name, profile, excluded and, for a host pane, launch).",
     "# window: the window of a tab (1, 2, ...) in a layout of several windows; absent: 1.",
     "# shown = true: the tab a window shows when it opens (absent: \"active\" or the first tab).",
 ];
@@ -67,10 +60,9 @@ pub const HEADER: [&str; 8] = [
 #[derive(Clone, Debug, PartialEq)]
 pub struct SavedTab {
     pub options: TabOptions,
-    /// The focused pane, counted in leaves of `tree` (depth first, `a` before `b`).
-    pub focus: usize,
-    /// The panes and how they are split (the session's tree).
-    pub tree: Tree,
+    /// The panes and how they are split: a page of `terminal` leaves whose state is a
+    /// [`PaneSnap`] (what a layout keeps of a pane).
+    pub page: Page,
 }
 
 /// Identifies a layout while Patina runs; it is not written to the file. Renaming keeps
@@ -159,23 +151,16 @@ pub fn rename_profile(list: &mut [SavedLayout], old: &str, new: &str) -> bool {
     let mut changed = false;
     for layout in list {
         for tab in &mut layout.tabs {
-            let mut stack = vec![&mut tab.tree];
-            while let Some(node) = stack.pop() {
-                match node {
-                    Tree::Split { a, b, .. } => {
-                        stack.push(b);
-                        stack.push(a);
-                    }
-                    Tree::Pane { profile, .. } => {
-                        if let Some(name) = profile {
-                            if name.to_lowercase() == old.to_lowercase() && name != new {
-                                new.clone_into(name);
-                                changed = true;
-                            }
-                        }
+            crate::pages::map_leaves(&mut tab.page.root, &mut |leaf| {
+                let mut pane = PaneSnap::of_leaf(leaf);
+                if let Some(name) = &mut pane.profile {
+                    if name.to_lowercase() == old.to_lowercase() && name != new {
+                        new.clone_into(name);
+                        *leaf = pane.leaf(leaf.id.0);
+                        changed = true;
                     }
                 }
-            }
+            });
         }
     }
     changed
@@ -352,17 +337,17 @@ impl SavedLayout {
         let mut saved = Vec::with_capacity(tabs.len());
         let mut panes = 0;
         for tab in tabs {
-            let (split, leaves) = walk(&tab.layout);
-            panes += leaves.len();
+            panes += tab.leaf_count();
             if panes > MAX_PANES {
                 return Err(SaveProblem::TooLarge);
             }
-            let leaves: Vec<PaneSnap> = leaves
-                .into_iter()
-                .map(|leaf| session_state::clean_pane(leaf.pane()))
-                .collect();
-            let count = leaves.len();
-            let tree = build_tree(&split, leaves).ok_or(SaveProblem::TooLarge)?;
+            let mut page = tab.page.clone();
+            page.title = None;
+            page.zoom = None;
+            crate::pages::map_leaves(&mut page.root, &mut |leaf| {
+                let id = leaf.id.0;
+                *leaf = layout_pane(PaneSnap::of_leaf(leaf)).leaf(id);
+            });
             let mut options = tab.options.clone().sanitized();
             // The fixed title of a group tab ("name (1/2)") is kept as its name.
             options.name = options.name.or_else(|| {
@@ -370,11 +355,7 @@ impl SavedLayout {
                     .as_deref()
                     .and_then(crate::panename::sanitize_name)
             });
-            saved.push(SavedTab {
-                options,
-                focus: if tab.focus < count { tab.focus } else { 0 },
-                tree,
-            });
+            saved.push(SavedTab { options, page });
         }
         pinned_first(&mut saved, counts);
         let active = if active < saved.len() { active } else { 0 };
@@ -389,8 +370,7 @@ impl SavedLayout {
             .iter()
             .map(|tab| TabSnap {
                 title: None,
-                focus: tab.focus,
-                layout: tab.tree.clone(),
+                page: tab.page.clone(),
                 group: None,
                 options: tab.options.clone(),
             })
@@ -426,7 +406,10 @@ impl SavedLayout {
 
     /// Number of panes over all tabs.
     pub fn pane_count(&self) -> usize {
-        self.tabs.iter().map(|tab| walk(&tab.tree).1.len()).sum()
+        self.tabs
+            .iter()
+            .map(|tab| tab.page.root.leaves().len())
+            .sum()
     }
 
     /// The second line of the layout in lists: "2 tabs, 5 panes".
@@ -586,112 +569,14 @@ pub fn start(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Split trees as text
-// ---------------------------------------------------------------------------
-
-/// The words of `tree` in prefix order (`pane`, `beside <ratio>`, `below <ratio>`) and its
-/// leaves in the same order. Without recursion; ratios are limited as the reader limits them.
-fn walk(tree: &Tree) -> (String, Vec<&Tree>) {
-    let mut words: Vec<String> = Vec::new();
-    let mut leaves = Vec::new();
-    let mut stack = vec![tree];
-    while let Some(node) = stack.pop() {
-        match node {
-            Tree::Split { axis, ratio, a, b } => {
-                let word = match axis {
-                    SplitAxis::Vertical => "beside",
-                    SplitAxis::Horizontal => "below",
-                };
-                words.push(format!("{word} {}", session_state::clamp_ratio(*ratio)));
-                // `a` comes first: it is taken from the stack first.
-                stack.push(b);
-                stack.push(a);
-            }
-            leaf @ Tree::Pane { .. } => {
-                words.push("pane".to_owned());
-                leaves.push(leaf);
-            }
-        }
+/// A pane as a layout keeps it: what the file reader accepts (a layout opens fresh shells, so
+/// no agent is resumed and no plugin view comes back).
+fn layout_pane(pane: PaneSnap) -> PaneSnap {
+    PaneSnap {
+        agent: None,
+        plugin_view: None,
+        ..session_state::clean_pane(pane)
     }
-    (words.join(" "), leaves)
-}
-
-/// One word of a `split` text.
-enum Node {
-    Pane,
-    Split(SplitAxis, f32),
-}
-
-fn split_nodes(text: &str) -> Option<Vec<Node>> {
-    if text.len() > MAX_SPLIT_BYTES {
-        return None;
-    }
-    let mut nodes = Vec::new();
-    let mut words = text.split_whitespace();
-    while let Some(word) = words.next() {
-        let node = match word {
-            "pane" => Node::Pane,
-            "beside" | "below" => {
-                let ratio = words
-                    .next()?
-                    .parse::<f32>()
-                    .ok()
-                    .filter(|ratio| ratio.is_finite())?;
-                let axis = if word == "beside" {
-                    SplitAxis::Vertical
-                } else {
-                    SplitAxis::Horizontal
-                };
-                Node::Split(axis, session_state::clamp_ratio(ratio))
-            }
-            _ => return None,
-        };
-        nodes.push(node);
-        if nodes.len() > 2 * MAX_PANES {
-            return None;
-        }
-    }
-    Some(nodes)
-}
-
-/// The tree a `split` text describes, with `panes` as its leaves in order. `None` if the
-/// text is not valid, has another number of panes or nests deeper than allowed. Built from
-/// the end without recursion, so a hostile text cannot exhaust the stack.
-fn build_tree(text: &str, mut panes: Vec<PaneSnap>) -> Option<Tree> {
-    let nodes = split_nodes(text)?;
-    let leaves = nodes
-        .iter()
-        .filter(|node| matches!(node, Node::Pane))
-        .count();
-    if leaves == 0 || leaves != panes.len() {
-        return None;
-    }
-    let mut stack: Vec<(Tree, usize)> = Vec::new();
-    for node in nodes.into_iter().rev() {
-        match node {
-            Node::Pane => stack.push((Tree::from(panes.pop()?), 0)),
-            Node::Split(axis, ratio) => {
-                let (a, depth_a) = stack.pop()?;
-                let (b, depth_b) = stack.pop()?;
-                let depth = depth_a.max(depth_b) + 1;
-                if depth > MAX_DEPTH {
-                    return None;
-                }
-                stack.push((
-                    Tree::Split {
-                        axis,
-                        ratio,
-                        a: Box::new(a),
-                        b: Box::new(b),
-                    },
-                    depth,
-                ));
-            }
-        }
-    }
-    let (tree, _) = stack.pop()?;
-    stack.is_empty().then_some(tree)
 }
 
 // ---------------------------------------------------------------------------
@@ -710,7 +595,7 @@ enum Fault {
     Duplicate,
     Empty,
     Size,
-    Split,
+    Page,
     Text,
     Host,
     Value,
@@ -725,26 +610,13 @@ impl Fault {
             Fault::Duplicate => tr("name used twice"),
             Fault::Empty => tr("no tabs"),
             Fault::Size => tr("too many tabs or panes"),
-            Fault::Split => tr("split does not fit the panes"),
+            Fault::Page => tr("the panes of a tab are not a valid layout"),
             Fault::Text => tr("a tab, pane or profile name that is not valid"),
             Fault::Host => tr("a host or user name that is not valid"),
             Fault::Value => tr("a value of the wrong kind"),
             Fault::Windows => tr("window numbers out of order"),
         }
     }
-}
-
-/// A pane as it was read, before it is checked.
-#[derive(Default)]
-struct RawPane {
-    cwd: Option<Value>,
-    name: Option<Value>,
-    profile: Option<Value>,
-    excluded: Option<Value>,
-    host: Option<Value>,
-    user: Option<Value>,
-    connect: Option<Value>,
-    seen: HashSet<String>,
 }
 
 /// A tab as it was read, before it is checked.
@@ -754,11 +626,9 @@ struct RawTab {
     color: Option<Value>,
     pinned: Option<Value>,
     protected: Option<Value>,
-    focus: Option<Value>,
-    split: Option<Value>,
+    page: Option<Value>,
     window: Option<Value>,
     shown: Option<Value>,
-    panes: Vec<RawPane>,
     seen: HashSet<String>,
 }
 
@@ -768,9 +638,7 @@ struct RawLayout {
     name: Option<Value>,
     active: Option<Value>,
     tabs: Vec<RawTab>,
-    /// Panes read over all tabs.
-    panes: usize,
-    /// More tabs or panes than allowed: the rest was not kept, the layout is left out.
+    /// More tabs than allowed: the rest was not kept, the layout is left out.
     oversized: bool,
     seen: HashSet<String>,
 }
@@ -782,7 +650,6 @@ enum Place {
     Outside,
     Layout,
     Tab,
-    Pane,
     /// Keys of an unknown or dropped section.
     Skip,
 }
@@ -791,6 +658,7 @@ enum Place {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Nested {
     Tab,
+    /// `[[layout.tab.pane]]` of a file of 2.x: not read, the layout stays.
     Pane,
 }
 
@@ -899,12 +767,6 @@ pub fn parse(text: &str) -> Parsed {
                         Some(tab) => tab_pair(tab, key, value),
                         None => false,
                     },
-                    (Place::Pane, Some(layout)) => {
-                        match layout.tabs.last_mut().and_then(|tab| tab.panes.last_mut()) {
-                            Some(pane) => pane_pair(pane, key, value),
-                            None => false,
-                        }
-                    }
                     // A setting outside any entry.
                     _ => false,
                 };
@@ -918,7 +780,7 @@ pub fn parse(text: &str) -> Parsed {
     parsed
 }
 
-/// `[[layout.tab]]` or `[[layout.tab.pane]]`: a new tab or pane of the current layout.
+/// `[[layout.tab]]`: a new tab of the current layout.
 /// Returns where the following keys go.
 fn open_nested(
     nested: Nested,
@@ -927,7 +789,7 @@ fn open_nested(
     parsed: &mut Parsed,
 ) -> Place {
     let Some(layout) = layout else {
-        // A tab or pane without a layout before it (the keys of a skipped section are not counted again).
+        // A tab without a layout before it (the keys of a skipped section are not counted again).
         if place != Place::Skip {
             parsed.report.unknown += 1;
         }
@@ -944,18 +806,8 @@ fn open_nested(
             Place::Tab
         }
         Nested::Pane => {
-            let Some(tab) = layout.tabs.last_mut() else {
-                // A pane right after the layout, before any of its tabs.
-                parsed.report.unknown += 1;
-                return Place::Skip;
-            };
-            if layout.panes >= MAX_PANES {
-                layout.oversized = true;
-                return Place::Skip;
-            }
-            layout.panes += 1;
-            tab.panes.push(RawPane::default());
-            Place::Pane
+            parsed.report.unknown += 1;
+            Place::Skip
         }
     }
 }
@@ -983,28 +835,9 @@ fn tab_pair(tab: &mut RawTab, key: String, value: Value) -> bool {
         "color" => &mut tab.color,
         "pinned" => &mut tab.pinned,
         "protected" => &mut tab.protected,
-        "focus" => &mut tab.focus,
-        "split" => &mut tab.split,
+        "page" => &mut tab.page,
         "window" => &mut tab.window,
         "shown" => &mut tab.shown,
-        _ => return false,
-    };
-    *slot = Some(value);
-    true
-}
-
-fn pane_pair(pane: &mut RawPane, key: String, value: Value) -> bool {
-    if !pane.seen.insert(key.clone()) {
-        return false;
-    }
-    let slot = match key.as_str() {
-        "cwd" => &mut pane.cwd,
-        "name" => &mut pane.name,
-        "profile" => &mut pane.profile,
-        "excluded" => &mut pane.excluded,
-        "host" => &mut pane.host,
-        "user" => &mut pane.user,
-        "connect" => &mut pane.connect,
         _ => return false,
     };
     *slot = Some(value);
@@ -1043,6 +876,7 @@ fn check_layout(raw: RawLayout) -> Result<SavedLayout, Fault> {
     if raw.oversized {
         return Err(Fault::Size);
     }
+
     if raw.tabs.is_empty() {
         return Err(Fault::Empty);
     }
@@ -1071,6 +905,14 @@ fn check_layout(raw: RawLayout) -> Result<SavedLayout, Fault> {
             wanted[window].get_or_insert(counts[window] - 1);
         }
         tabs.push(check_tab(tab)?);
+    }
+    if tabs
+        .iter()
+        .map(|tab| tab.page.root.leaves().len())
+        .sum::<usize>()
+        > MAX_PANES
+    {
+        return Err(Fault::Size);
     }
     pinned_first(&mut tabs, &counts);
     let active = index_value(raw.active, tabs.len())?;
@@ -1129,26 +971,12 @@ fn check_tab(raw: RawTab) -> Result<SavedTab, Fault> {
     };
     let pinned = flag(raw.pinned)?;
     let protected = flag(raw.protected)?;
-    let mut panes = raw
-        .panes
-        .into_iter()
-        .map(check_pane)
-        .collect::<Result<Vec<_>, _>>()?;
-    let split = match raw.split {
-        // Without a split the tab has one pane (it may be described or not).
-        None if panes.len() <= 1 => {
-            if panes.is_empty() {
-                panes.push(PaneSnap::default());
-            }
-            "pane".to_owned()
-        }
-        None => return Err(Fault::Split),
-        Some(Value::Str(text)) => text,
+    let page = match raw.page {
+        // Without a page the tab has one pane.
+        None => TabSnap::single(&PaneSnap::default()),
+        Some(Value::Str(text)) => check_page(&text)?,
         Some(_) => return Err(Fault::Value),
     };
-    let count = panes.len();
-    let tree = build_tree(&split, panes).ok_or(Fault::Split)?;
-    let focus = index_value(raw.focus, count)?;
     Ok(SavedTab {
         options: TabOptions {
             name,
@@ -1156,48 +984,48 @@ fn check_tab(raw: RawTab) -> Result<SavedTab, Fault> {
             pinned,
             protected,
         },
-        focus,
-        tree,
+        page,
     })
 }
 
-fn check_pane(raw: RawPane) -> Result<PaneSnap, Fault> {
-    let cwd = match raw.cwd {
-        None => None,
-        Some(Value::Str(path)) => Some(session_state::valid_cwd(path).ok_or(Fault::Value)?),
-        Some(_) => return Err(Fault::Value),
-    };
-    let name = clean_name(raw.name, crate::panename::sanitize_name)?;
-    let profile = clean_name(raw.profile, crate::profiles::sanitize_name)?;
-    let excluded = flag(raw.excluded)?;
-    let launch = match (raw.host, raw.user, raw.connect) {
-        (None, None, None) => None,
-        (Some(Value::Str(host)), user, connect) => {
-            let user = match user {
-                None => None,
-                Some(Value::Str(user)) => Some(user),
-                Some(_) => return Err(Fault::Value),
-            };
-            let connect = match connect {
-                None => Connect::Ssh,
-                Some(Value::Str(id)) => Connect::from_id(&id).ok_or(Fault::Value)?,
-                Some(_) => return Err(Fault::Value),
-            };
-            Some(LaunchSnap::new(&host, user.as_deref(), connect).ok_or(Fault::Host)?)
+/// The page a tab holds, read strictly: the layout crate's rules, and every pane a terminal
+/// whose data passes the checks of a name, folder, profile and host (nothing is repaired).
+fn check_page(text: &str) -> Result<Page, Fault> {
+    if text.len() > MAX_PAGE_BYTES {
+        return Err(Fault::Size);
+    }
+    let mut page = Page::from_json(text).map_err(|_| Fault::Page)?;
+    let mut fault = None;
+    crate::pages::map_leaves(&mut page.root, &mut |leaf| {
+        let id = leaf.id.0;
+        let wanted = if leaf.kind.as_str() == crate::pages::TERMINAL {
+            serde_json::from_value::<PaneSnap>(leaf.state.clone()).ok()
+        } else {
+            None
+        };
+        let Some(pane) = wanted else {
+            fault.get_or_insert(Fault::Value);
+            return;
+        };
+        let clean = layout_pane(pane.clone());
+        // A launch that is not valid; any other value that cleaning changed.
+        if pane.launch.is_some() && clean.launch.is_none() {
+            fault.get_or_insert(Fault::Host);
+        } else if (PaneSnap {
+            agent: None,
+            plugin_view: None,
+            ..pane
+        }) != clean
+        {
+            fault.get_or_insert(Fault::Value);
         }
-        // A user or a way to connect without a host.
-        _ => return Err(Fault::Host),
-    };
-    Ok(PaneSnap {
-        cwd,
-        name,
-        launch,
-        excluded,
-        profile,
-        // A layout opens fresh shells: no agent is resumed from it.
-        agent: None,
-        plugin_view: None,
-    })
+        *leaf = clean.leaf(id);
+    });
+    match fault {
+        Some(fault) => Err(fault),
+        None if page.root.leaves().len() > MAX_PANES => Err(Fault::Size),
+        None => Ok(page),
+    }
 }
 
 /// The text of the file for a list of layouts.
@@ -1271,53 +1099,9 @@ fn entry_text(layout: &SavedLayout) -> String {
         if options.protected {
             out.push_str("protected = true\n");
         }
-        if tab.focus != 0 {
-            out.push_str(&format!("focus = {}\n", tab.focus));
-        }
-        let (split, leaves) = walk(&tab.tree);
-        out.push_str(&format!("split = {}\n", config::quote(&split)));
-        for leaf in leaves {
-            out.push_str("\n[[layout.tab.pane]]\n");
-            pane_text(leaf, &mut out);
-        }
+        out.push_str(&format!("page = {}\n", config::quote(&tab.page.to_json())));
     }
     out
-}
-
-fn pane_text(leaf: &Tree, out: &mut String) {
-    let Tree::Pane {
-        cwd,
-        name,
-        launch,
-        excluded,
-        profile,
-        ..
-    } = leaf
-    else {
-        return;
-    };
-    if let Some(cwd) = cwd {
-        out.push_str(&format!("cwd = {}\n", config::quote(cwd)));
-    }
-    if let Some(name) = name {
-        out.push_str(&format!("name = {}\n", config::quote(name)));
-    }
-    if let Some(profile) = profile {
-        out.push_str(&format!("profile = {}\n", config::quote(profile)));
-    }
-    if *excluded {
-        out.push_str("excluded = true\n");
-    }
-    if let Some(launch) = launch {
-        out.push_str(&format!("host = {}\n", config::quote(launch.host())));
-        if let Some(user) = launch.user() {
-            out.push_str(&format!("user = {}\n", config::quote(user)));
-        }
-        out.push_str(&format!(
-            "connect = {}\n",
-            config::quote(&launch.connect().id())
-        ));
-    }
 }
 
 /// Outcome of reading the file.
@@ -1428,6 +1212,9 @@ mod tests {
             ]
         );
     }
+    use crate::hosts::Connect;
+    use crate::session_state::testing::{self, Layout as Tree, SplitAxis};
+    use crate::session_state::LaunchSnap;
     use crate::test_dir::TempDir;
     use std::os::unix::fs::PermissionsExt;
 
@@ -1490,16 +1277,17 @@ mod tests {
                         pinned: true,
                         protected: true,
                     },
-                    focus: 2,
-                    tree,
+                    page: testing::page(tree, 2),
                 },
                 SavedTab {
                     options: TabOptions::default(),
-                    focus: 0,
-                    tree: leaf(PaneSnap {
-                        profile: Some("Work".into()),
-                        ..pane("/usr", None)
-                    }),
+                    page: testing::page(
+                        leaf(PaneSnap {
+                            profile: Some("Work".into()),
+                            ..pane("/usr", None)
+                        }),
+                        0,
+                    ),
                 },
             ],
         }
@@ -1518,59 +1306,129 @@ mod tests {
 
     // --- the model ---
 
-    #[test]
-    fn split_texts_build_trees_in_leaf_order() {
-        let panes = vec![pane("/a", None), pane("/b", None), pane("/c", None)];
-        let tree = build_tree("beside 0.5 pane below 0.25 pane pane", panes).unwrap();
-        assert_eq!(
-            tree,
-            split(
-                SplitAxis::Vertical,
-                0.5,
-                leaf(pane("/a", None)),
-                split(
-                    SplitAxis::Horizontal,
-                    0.25,
-                    leaf(pane("/b", None)),
-                    leaf(pane("/c", None))
-                )
-            )
-        );
-        let (text, leaves) = walk(&tree);
-        assert_eq!(text, "beside 0.5 pane below 0.25 pane pane");
-        assert_eq!(leaves.len(), 3);
-        // Ratios are limited, white space does not matter.
-        let tree = build_tree("  below\t5 pane\n pane ", vec![pane("/", None); 2]).unwrap();
-        assert!(matches!(tree, Tree::Split { ratio, .. } if ratio == session_state::MAX_RATIO));
-        assert_eq!(walk(&tree).0, "below 0.9 pane pane");
+    /// The text of a tab entry holding the page of `tree`.
+    fn page_entry(tree: Tree, focus: usize) -> String {
+        tab_entry(&testing::page(tree, focus).to_json())
+    }
+
+    fn tab_entry(json: &str) -> String {
+        format!("[[layout.tab]]\npage = {}\n", config::quote(json))
+    }
+
+    /// A tab entry whose only pane holds `state` (any JSON, to try what a hand-written file
+    /// could hold).
+    fn state_entry(state: serde_json::Value) -> String {
+        let mut page = testing::page(leaf(PaneSnap::default()), 0);
+        crate::pages::map_leaves(&mut page.root, &mut |leaf| leaf.state = state.clone());
+        tab_entry(&page.to_json())
+    }
+
+    /// A row of `n` panes side by side.
+    fn row(n: usize) -> Tree {
+        (1..n).fold(leaf(pane("/", None)), |tree, _| {
+            split(SplitAxis::Vertical, 0.5, tree, leaf(pane("/", None)))
+        })
     }
 
     #[test]
-    fn broken_split_texts_are_refused() {
-        let two = || vec![pane("/", None); 2];
-        for bad in [
-            "",
-            "pane",
-            "pane pane",
-            "beside pane pane",
-            "beside 0.5 pane",
-            "beside 0.5 pane pane pane",
-            "beside NaN pane pane",
-            "beside inf pane pane",
-            "beside 0.5 pane window",
-            "aside 0.5 pane pane",
-        ] {
-            assert_eq!(build_tree(bad, two()), None, "{bad:?}");
+    fn a_page_in_the_file_is_read_strictly() {
+        let layout = |tab: &str| format!("[[layout]]\nname = \"x\"\n{tab}");
+        let tree = split(
+            SplitAxis::Vertical,
+            0.25,
+            leaf(pane("/a", None)),
+            split(
+                SplitAxis::Horizontal,
+                0.5,
+                leaf(pane("/b", None)),
+                leaf(pane("/c", None)),
+            ),
+        );
+        let parsed = parse(&layout(&page_entry(tree.clone(), 2)));
+        assert!(!parsed.lossy(), "{:?}", parsed.notices());
+        let tab = &parsed.layouts.list[0].tabs[0];
+        assert!(Tree::of(&tab.page.root).same_shape(&tree));
+        assert_eq!(testing::focus_of(&tab.page), 2);
+        assert_eq!(parsed.layouts.list[0].pane_count(), 3);
+        // A page of the wrong format, with a pane twice, a focus outside it, too deep or
+        // not JSON: the layout is dropped and counted, never repaired.
+        let good = testing::page(tree, 0).to_json();
+        let twice = good.replacen("\"id\":2", "\"id\":1", 1);
+        let outside = good.replacen(&format!("\"focus\":{}", 1), "\"focus\":99", 1);
+        assert_ne!(twice, good);
+        assert_ne!(outside, good);
+        let mut deep = testing::page(leaf(PaneSnap::default()), 0).to_json();
+        for _ in 0..200 {
+            deep = format!("{{\"nest\":{deep}}}");
         }
-        assert_eq!(build_tree("pane", vec![]), None);
-        // Too deep: refused without exhausting the stack.
-        let deep = format!("{}pane", "beside 0.5 pane ".repeat(MAX_DEPTH + 1));
-        let many = vec![pane("/", None); MAX_DEPTH + 2];
-        assert_eq!(build_tree(&deep, many), None);
-        let ok = format!("{}pane", "beside 0.5 pane ".repeat(MAX_DEPTH));
-        assert!(build_tree(&ok, vec![pane("/", None); MAX_DEPTH + 1]).is_some());
-        let huge = "beside 0.5 ".repeat(100_000);
-        assert_eq!(build_tree(&huge, two()), None);
+        for bad in [
+            good.replacen("\"format\":1", "\"format\":2", 1),
+            good.replacen("\"format\":1,", "", 1)
+                .replacen(",\"format\":1", "", 1),
+            twice,
+            outside,
+            deep,
+            "not json".to_owned(),
+            "[]".to_owned(),
+            "{}".to_owned(),
+            String::new(),
+        ] {
+            let parsed = parse(&layout(&tab_entry(&bad)));
+            assert!(parsed.layouts.list.is_empty(), "{bad}");
+            assert_eq!(parsed.report.faults.get(&Fault::Page), Some(&1), "{bad}");
+        }
+        // Not a text, too long.
+        let parsed = parse(&layout("[[layout.tab]]\npage = 5\n"));
+        assert_eq!(parsed.report.faults.get(&Fault::Value), Some(&1));
+        let parsed = parse(&layout(&tab_entry(&" ".repeat(MAX_PAGE_BYTES + 1))));
+        assert_eq!(parsed.report.faults.get(&Fault::Size), Some(&1));
+        // A tab without a page is one shell.
+        let parsed = parse(&layout("[[layout.tab]]\n"));
+        assert_eq!(parsed.layouts.list[0].pane_count(), 1);
+    }
+
+    #[test]
+    fn only_terminal_panes_with_clean_data_are_read() {
+        let layout = |tab: String| format!("[[layout]]\nname = \"x\"\n{tab}");
+        let fine = state_entry(serde_json::json!({"cwd": "/tmp", "name": "build"}));
+        assert!(!parse(&layout(fine)).lossy());
+        for (state, fault) in [
+            (serde_json::json!({"cwd": "relative"}), Fault::Value),
+            (serde_json::json!({"name": "a\u{1b}b"}), Fault::Value),
+            (serde_json::json!({"profile": "a\u{7}"}), Fault::Value),
+            (
+                serde_json::json!({"launch": {"host": "-oProxyCommand=x", "connect": "ssh"}}),
+                Fault::Host,
+            ),
+            (serde_json::json!(5), Fault::Value),
+        ] {
+            let text = layout(state_entry(state.clone()));
+            let parsed = parse(&text);
+            assert!(parsed.layouts.list.is_empty(), "{state}");
+            assert_eq!(parsed.report.faults.get(&fault), Some(&1), "{state}");
+            assert!(!parsed.log_line().contains("ProxyCommand"));
+        }
+        // What a layout never keeps is left out, not an error.
+        let kept = parse(&layout(state_entry(
+            serde_json::json!({"agent": "claude", "cwd": "/tmp"}),
+        )));
+        assert!(!kept.lossy());
+        let tree = Tree::of(&kept.layouts.list[0].tabs[0].page.root);
+        assert!(matches!(
+            tree,
+            Tree::Pane {
+                agent: None,
+                cwd: Some(_),
+                ..
+            }
+        ));
+        // Another kind of pane has no place in a layout of shells.
+        let mut page = testing::page(leaf(PaneSnap::default()), 0);
+        crate::pages::map_leaves(&mut page.root, &mut |leaf| {
+            leaf.kind = patina_ids::PaneKind::parse("plugin.demo").unwrap();
+        });
+        let parsed = parse(&layout(tab_entry(&page.to_json())));
+        assert_eq!(parsed.report.faults.get(&Fault::Value), Some(&1));
     }
 
     #[test]
@@ -1587,30 +1445,32 @@ mod tests {
             Some(snapshot.clone())
         );
         let back = SavedLayout::from_tabs("Work".into(), 1, &snapshot.tabs).unwrap();
-        assert_eq!(back.tabs[0].tree, layout.tabs[0].tree);
-        assert_eq!(back.tabs[0].focus, 2);
+        assert_eq!(back.tabs[0].page, layout.tabs[0].page);
+        assert_eq!(testing::focus_of(&back.tabs[0].page), 2);
         assert_eq!(back.tabs[0].options, layout.tabs[0].options);
         assert_eq!(back.pane_count(), 4);
         assert_eq!(back.summary(), "2 tabs, 4 panes");
         // Odd values of a live window are cleaned the way the reader checks them.
         let odd = TabSnap {
             title: Some("  t\u{1b}ab  ".into()),
-            focus: 9,
-            layout: split(
-                SplitAxis::Vertical,
-                f32::NAN,
-                leaf(pane("relative", Some("\u{202e}x"))),
-                leaf(PaneSnap {
-                    profile: Some("  Wo  rk ".into()),
-                    ..pane(&format!("/{}", "a".repeat(5000)), None)
-                }),
+            page: testing::page(
+                split(
+                    SplitAxis::Vertical,
+                    0.5,
+                    leaf(pane("relative", Some("\u{202e}x"))),
+                    leaf(PaneSnap {
+                        profile: Some("  Wo  rk ".into()),
+                        ..pane(&format!("/{}", "a".repeat(5000)), None)
+                    }),
+                ),
+                1,
             ),
             group: Some(session_state::GroupSnap::new(3, "g")),
             options: TabOptions::default(),
         };
         let saved = SavedLayout::from_tabs("x".into(), 7, &[odd]).unwrap();
         assert_eq!(saved.active, 0);
-        assert_eq!(saved.tabs[0].focus, 0);
+        assert_eq!(testing::focus_of(&saved.tabs[0].page), 1);
         assert_eq!(saved.tabs[0].options.name.as_deref(), Some("tab"));
         let text = serialize(&list_of(vec![saved.clone()]));
         let parsed = parse(&text);
@@ -1620,18 +1480,11 @@ mod tests {
 
     #[test]
     fn too_large_windows_are_not_saved() {
-        let tab = |panes: usize| {
-            let mut tree = leaf(pane("/", None));
-            for _ in 1..panes {
-                tree = split(SplitAxis::Vertical, 0.5, leaf(pane("/", None)), tree);
-            }
-            TabSnap {
-                title: None,
-                focus: 0,
-                layout: tree,
-                group: None,
-                options: TabOptions::default(),
-            }
+        let tab = |panes: usize| TabSnap {
+            title: None,
+            page: testing::page(row(panes), 0),
+            group: None,
+            options: TabOptions::default(),
         };
         assert_eq!(
             SavedLayout::from_tabs("x".into(), 0, &[]),
@@ -1643,11 +1496,6 @@ mod tests {
             Err(SaveProblem::TooLarge)
         );
         assert!(SavedLayout::from_tabs("x".into(), 0, &many[..MAX_TABS]).is_ok());
-        assert_eq!(
-            SavedLayout::from_tabs("x".into(), 0, &[tab(MAX_DEPTH + 2)]),
-            Err(SaveProblem::TooLarge),
-            "nested too deep"
-        );
         let wide: Vec<TabSnap> = (0..5).map(|_| tab(MAX_PANES / 4)).collect();
         assert_eq!(
             SavedLayout::from_tabs("x".into(), 0, &wide),
@@ -1763,10 +1611,12 @@ mod tests {
     #[test]
     fn the_file_round_trips_everything() {
         let mut odd = sample("Quote \"q\" and \\ back — 日本");
-        if let Tree::Pane { cwd, name, .. } = &mut odd.tabs[1].tree {
+        let mut tree = Tree::of(&odd.tabs[1].page.root);
+        if let Tree::Pane { cwd, name, .. } = &mut tree {
             *cwd = Some("/tmp/a \"b\" # c\\d".into());
             *name = Some("[[layout]] # not a header".into());
         }
+        odd.tabs[1].page = testing::page(tree, 0);
         let layouts = list_of(vec![sample("Work"), odd]);
         let text = serialize(&layouts);
         let parsed = parse(&text);
@@ -1775,21 +1625,26 @@ mod tests {
         // A second round gives the same text.
         assert_eq!(serialize(&parsed.layouts), text);
         // Only host, user and ssh/tsh of a host pane: no command line.
-        assert!(
-            text.contains("host = \"db1\"\nuser = \"root\"\nconnect = \"tsh\"\n"),
-            "{text}"
-        );
-        assert!(text.contains("split = \"beside 0.3 pane below 0.7 pane pane\"\n"));
-        assert!(text.contains("[[layout.tab.pane]]\ncwd = \"/tmp\"\nname = \"build\"\n"));
-        assert!(text.contains("color = \"copper\"\npinned = true\nprotected = true\nfocus = 2\n"));
+        assert!(text.contains("db1") && text.contains("tsh"), "{text}");
+        assert!(!text.contains("\\\"command\\\""), "{text}");
+        assert!(text.contains("color = \"copper\"\npinned = true\nprotected = true\npage = \""));
+        assert!(!text.contains("[[layout.tab.pane]]"), "{text}");
     }
 
     #[test]
     fn hand_written_layouts_are_read() {
-        let text = "# mine\n[[layout]]\nname = 'Ops'   # comment\n\n[[layout.tab]]\nname = \"Logs\"\n\
-                    [[layout.tab]]\nsplit = \"below 0.5 pane pane\"\n[[ layout.tab.pane ]]\nhost = \"web01\"\n\
-                    [[layout.tab.pane]]\ncwd = '/var/log'\n\n[[layout]]\nname = \"Empty tab\"\n[[layout.tab]]\n";
-        let parsed = parse(text);
+        let below = split(
+            SplitAxis::Horizontal,
+            0.5,
+            leaf(host("web01", None, Connect::Ssh)),
+            leaf(pane("/var/log", None)),
+        );
+        let text = format!(
+            "# mine\n[[layout]]\nname = 'Ops'   # comment\n\n[[layout.tab]]\nname = \"Logs\"\n\
+             {}\n[[layout]]\nname = \"Empty tab\"\n[[layout.tab]]\n",
+            page_entry(below, 1)
+        );
+        let parsed = parse(&text);
         assert!(!parsed.lossy(), "{:?}", parsed.notices());
         let [ops, empty] = &parsed.layouts.list[..] else {
             panic!("{:?}", parsed.layouts.list);
@@ -1797,15 +1652,16 @@ mod tests {
         assert_eq!(ops.name, "Ops");
         assert_eq!(ops.tabs.len(), 2);
         assert_eq!(ops.tabs[0].options.name.as_deref(), Some("Logs"));
-        assert_eq!(ops.tabs[0].tree, leaf(PaneSnap::default()));
-        let Tree::Split { a, b, .. } = &ops.tabs[1].tree else {
+        assert_eq!(Tree::of(&ops.tabs[0].page.root), leaf(PaneSnap::default()));
+        let Tree::Split { a, b, .. } = Tree::of(&ops.tabs[1].page.root) else {
             panic!()
         };
-        assert!(matches!(&**a, Tree::Pane { launch: Some(launch), .. }
+        assert!(matches!(&*a, Tree::Pane { launch: Some(launch), .. }
             if launch.host() == "web01" && launch.user().is_none() && launch.connect() == Connect::Ssh));
         assert!(
-            matches!(&**b, Tree::Pane { cwd: Some(cwd), launch: None, .. } if cwd == "/var/log")
+            matches!(&*b, Tree::Pane { cwd: Some(cwd), launch: None, .. } if cwd == "/var/log")
         );
+        assert_eq!(testing::focus_of(&ops.tabs[1].page), 1);
         assert_eq!(empty.tabs.len(), 1);
         // A BOM and Windows line ends are fine.
         let parsed = parse(&format!("\u{feff}{}", text.replace('\n', "\r\n")));
@@ -1823,46 +1679,26 @@ mod tests {
             entry(&"n".repeat(MAX_NAME_CHARS + 1), tab),
             entry("tabless", ""),
             entry("OK", tab),
-            entry(
-                "bad split",
-                "[[layout.tab]]\nsplit = \"beside 0.5 pane\"\n[[layout.tab.pane]]\n",
-            ),
-            entry(
-                "two panes",
-                "[[layout.tab]]\n[[layout.tab.pane]]\n[[layout.tab.pane]]\n",
-            ),
+            entry("bad page", "[[layout.tab]]\npage = \"{}\"\n"),
             entry(
                 "bad cwd",
-                "[[layout.tab]]\n[[layout.tab.pane]]\ncwd = \"relative\"\n",
+                &state_entry(serde_json::json!({"cwd": "relative"})),
             ),
             entry(
                 "bad host",
-                "[[layout.tab]]\n[[layout.tab.pane]]\nhost = \"-oProxyCommand=x\"\n",
-            ),
-            entry(
-                "bad user",
-                "[[layout.tab]]\n[[layout.tab.pane]]\nhost = \"a\"\nuser = \"-l\"\n",
-            ),
-            entry(
-                "user only",
-                "[[layout.tab]]\n[[layout.tab.pane]]\nuser = \"root\"\n",
-            ),
-            entry(
-                "bad connect",
-                "[[layout.tab]]\n[[layout.tab.pane]]\nhost = \"a\"\nconnect = \"rsh\"\n",
+                &state_entry(serde_json::json!({"launch": {"host": "-oProxyCommand=x"}})),
             ),
             entry(
                 "bad pane name",
-                "[[layout.tab]]\n[[layout.tab.pane]]\nname = \"a\\u001Bb\"\n",
+                &state_entry(serde_json::json!({"name": "a\u{1b}b"})),
             ),
             entry("bad color", "[[layout.tab]]\ncolor = \"Red!\"\n"),
             entry("bad flag", "[[layout.tab]]\npinned = \"yes\"\n"),
-            entry("bad focus", "[[layout.tab]]\nfocus = 1\n"),
             entry("bad active", "active = 1\n[[layout.tab]]\n"),
             entry("negative", "active = -1\n[[layout.tab]]\n"),
             entry(
                 "bad profile",
-                "[[layout.tab]]\n[[layout.tab.pane]]\nprofile = \"a\\u0007\"\n",
+                &state_entry(serde_json::json!({"profile": "a\u{7}"})),
             ),
             entry("last", tab),
         ]
@@ -1875,10 +1711,10 @@ mod tests {
             .map(|l| l.name.as_str())
             .collect();
         assert_eq!(names, ["ok", "last"]);
-        assert_eq!(parsed.dropped(), 19);
+        assert_eq!(parsed.dropped(), 14);
         assert!(parsed.lossy());
         let notices = parsed.notices().join("\n");
-        assert!(notices.contains("19"), "{notices}");
+        assert!(notices.contains("14"), "{notices}");
         // Notices and the log line never contain a name, a folder or a host.
         for secret in ["tabless", "relative", "ProxyCommand", "bad host", "last"] {
             assert!(
@@ -1917,9 +1753,9 @@ mod tests {
     fn limits_hold_and_duplicates_keep_the_first() {
         // Too many tabs or panes: the layout is left out, the next one is read again.
         let mut text = String::from("[[layout]]\nname = \"tabs\"\n");
-        text.push_str(&"[[layout.tab]]\n[[layout.tab.pane]]\n".repeat(MAX_TABS + 1));
-        text.push_str("[[layout]]\nname = \"panes\"\n[[layout.tab]]\n");
-        text.push_str(&"[[layout.tab.pane]]\n".repeat(MAX_PANES + 1));
+        text.push_str(&"[[layout.tab]]\n".repeat(MAX_TABS + 1));
+        text.push_str("[[layout]]\nname = \"panes\"\n");
+        text.push_str(&page_entry(row(MAX_PANES + 1), 0));
         text.push_str("[[layout]]\nname = \"fine\"\n[[layout.tab]]\n");
         let parsed = parse(&text);
         let names: Vec<&str> = parsed
@@ -1933,10 +1769,7 @@ mod tests {
         // As many as allowed still load.
         let mut text = String::from("[[layout]]\nname = \"max\"\n");
         for _ in 0..MAX_TABS {
-            text.push_str(
-                "[[layout.tab]]\nsplit = \"beside 0.5 pane below 0.5 pane beside 0.5 pane pane\"\n",
-            );
-            text.push_str(&"[[layout.tab.pane]]\n".repeat(4));
+            text.push_str(&page_entry(row(4), 0));
         }
         let parsed = parse(&text);
         assert!(!parsed.lossy(), "{:?}", parsed.notices());
@@ -1963,11 +1796,15 @@ mod tests {
             "[[layout]]\nname = ".to_owned(),
             "[[layout.tab.pane]]\n".repeat(1000),
             "[[layout]]\n[[layout.tab.pane]]\n[[layout.tab]]\n".to_owned(),
-            "[[layout]]\nname=\"a\"\n[[layout.tab]]\nsplit = \"beside 1e40 pane pane\"\n"
+            "[[layout]]\nname=\"a\"\n[[layout.tab]]\npage = \"{\\\"format\\\":1,\\\"id\\\":1e40}\"\n"
                 .to_owned(),
             format!(
-                "[[layout]]\nname=\"a\"\n[[layout.tab]]\nsplit = \"{}\"\n",
-                "below 0.5 ".repeat(5000)
+                "[[layout]]\nname=\"a\"\n[[layout.tab]]\npage = \"{}\"\n",
+                "[".repeat(5000)
+            ),
+            format!(
+                "[[layout]]\nname=\"a\"\n[[layout.tab]]\npage = \"{}\"\n",
+                "{\\\"a\\\":".repeat(5000)
             ),
             "\"\"\"".repeat(1000),
         ] {
@@ -2102,8 +1939,7 @@ mod tests {
                     }
                     SavedTab {
                         options: TabOptions::default(),
-                        focus: 0,
-                        tree,
+                        page: testing::page(tree, 0),
                     }
                 })
                 .collect();
@@ -2166,8 +2002,7 @@ mod tests {
         // Saving a window keeps the options and the same rule.
         let tab = |pinned: bool| TabSnap {
             title: None,
-            focus: 0,
-            layout: leaf(pane("/", None)),
+            page: testing::page(leaf(pane("/", None)), 0),
             group: None,
             options: TabOptions {
                 name: Some("  n\u{1b}  ".into()),

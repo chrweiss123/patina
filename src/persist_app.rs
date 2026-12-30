@@ -12,7 +12,6 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use iced::widget::pane_grid;
 use iced::Task;
 use serde::{Deserialize, Serialize};
 
@@ -126,7 +125,7 @@ impl Kept {
                 .tabs
                 .iter()
                 .zip(&held)
-                .all(|(tab, ids)| tab.layout.leaf_count() == ids.len());
+                .all(|(tab, ids)| tab.leaf_count() == ids.len());
         let layouts = if fits && layouts.len() == clean.tabs.len() {
             layouts
         } else {
@@ -144,15 +143,6 @@ impl Kept {
 /// Per held shell of a kept layout (`Link::layout`): the name of its pane (else of its tab) and
 /// the host the pane was connected to, as far as the window gave them.
 pub(crate) fn kept_labels(json: &[u8]) -> HashMap<u64, (String, String)> {
-    fn leaves<'a>(layout: &'a session_state::Layout, out: &mut Vec<&'a session_state::Layout>) {
-        match layout {
-            session_state::Layout::Split { a, b, .. } => {
-                leaves(a, out);
-                leaves(b, out);
-            }
-            pane => out.push(pane),
-        }
-    }
     let Some(Checked {
         snapshot,
         held: Some(held),
@@ -165,13 +155,11 @@ pub(crate) fn kept_labels(json: &[u8]) -> HashMap<u64, (String, String)> {
     };
     let mut labels = HashMap::new();
     for (tab, ids) in snapshot.tabs.iter().zip(&held) {
-        let mut panes = Vec::new();
-        leaves(&tab.layout, &mut panes);
-        for (pane, id) in panes.into_iter().zip(ids) {
-            let (Some(id), session_state::Layout::Pane { name, launch, .. }) = (id, pane) else {
+        for (pane, id) in tab.panes().into_iter().zip(ids) {
+            let (Some(id), session_state::PaneSnap { name, launch, .. }) = (id, pane) else {
                 continue;
             };
-            let name = name.clone().or_else(|| tab.options.name.clone());
+            let name = name.or_else(|| tab.options.name.clone());
             let host = launch.as_ref().map(|l| l.host().to_owned());
             labels.insert(*id, (name.unwrap_or_default(), host.unwrap_or_default()));
         }
@@ -477,8 +465,8 @@ impl App {
         for id in orphans {
             match self.attach_pane(size, id, &PaneSnap::default()) {
                 Some(pane) => {
-                    let (panes, focus) = pane_grid::State::new(pane);
-                    let tab = self.new_tab_of(panes, focus);
+                    let panes = crate::pages::Panes::new(pane.id, pane);
+                    let tab = self.new_tab_of(panes);
                     self.w.tabs.push(tab);
                 }
                 // Never out of sight and out of reach: said once, and ended with "End all".
@@ -700,7 +688,7 @@ pub(crate) mod tests {
     fn keep_detaches_and_the_shells_stay() {
         let setup = Setup::new();
         let mut app = setup.app(true);
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         let ids = held_ids(&app);
         assert_eq!(ids.len(), 2);
         let _ = app.request_close_window();
@@ -773,7 +761,7 @@ pub(crate) mod tests {
     fn closing_the_last_tab_ends_its_held_shells() {
         let setup = Setup::new();
         let mut app = setup.app(true);
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         assert_eq!(held_ids(&app).len(), 2);
         let tab = app.tab().id;
         let _ = app.close_tabs_now(&[tab]);
@@ -869,13 +857,17 @@ pub(crate) mod tests {
     fn make_second_leaf_a_host(link: &Link) {
         let json = link.layout().unwrap().expect("a kept layout");
         let mut kept: Kept = serde_json::from_slice(&json).unwrap();
-        let session_state::Layout::Split { b, .. } = &mut kept.snapshot.tabs[0].layout else {
+        let tab = &mut kept.snapshot.tabs[0];
+        let focus = session_state::testing::focus(tab);
+        let mut tree = session_state::testing::tree(tab);
+        let session_state::testing::Layout::Split { b, .. } = &mut tree else {
             panic!("a split");
         };
-        **b = session_state::Layout::from(PaneSnap {
+        **b = session_state::testing::Layout::from(PaneSnap {
             launch: session_state::LaunchSnap::new("example.org", Some("me"), hosts::Connect::Ssh),
             ..PaneSnap::default()
         });
+        tab.page = session_state::testing::page(tree, focus);
         // Its ssh was started with the shared connection options.
         kept.shared = vec![kept.held[0][1].expect("a held shell")];
         link.set_layout(&serde_json::to_vec(&kept).unwrap())
@@ -886,7 +878,7 @@ pub(crate) mod tests {
     fn reattach_restores_layout_and_host_panes() {
         let setup = Setup::new();
         let mut first = setup.app(true);
-        first.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        first.split_focused(crate::pages::Axis::Vertical);
         first.persist_push_layout();
         let ids = held_ids(&first);
         first.persist.answer = Some(Answer::Keep);
@@ -1027,7 +1019,7 @@ pub(crate) mod tests {
     fn held_ids_never_reach_session_json() {
         let setup = Setup::new();
         let mut app = setup.app(true);
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         app.save_session();
         let file = setup.state.join("session.json");
         let saved = std::fs::read_to_string(&file)
@@ -1070,7 +1062,7 @@ pub(crate) mod tests {
         SOCKET.with(|socket| *socket.borrow_mut() = None);
         assert!(held_ids(&app).is_empty());
         assert_eq!(app.w.tabs.len(), 1);
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         let notices = app
             .notices
             .iter()

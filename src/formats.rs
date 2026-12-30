@@ -167,7 +167,7 @@ pub const SPECS: &[Spec] = &[
         true,
         false,
     ),
-    spec_of(Kind::Session, "session.json", "version", 1, 1, false, false),
+    spec_of(Kind::Session, "session.json", "version", 2, 1, false, false),
     spec_of(
         Kind::HostHistory,
         "host-history.json",
@@ -264,7 +264,7 @@ pub const SPECS: &[Spec] = &[
         Kind::Recovery,
         "recovery.json",
         "version",
-        1,
+        2,
         1,
         false,
         false,
@@ -868,8 +868,7 @@ mod tests {
         ),
         (
             Kind::Layouts,
-            "[[layout]]\nname = \"Work\"\n[[layout.tab]]\nsplit = \"pane\"\n[[layout.tab.pane]]\n\
-             cwd = \"/srv\"\n",
+            "[[layout]]\nname = \"Work\"\n[[layout.tab]]\nname = \"Dev\"\n",
         ),
         (
             Kind::Rules,

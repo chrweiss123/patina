@@ -14,9 +14,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::pages::Axis;
 use crate::session::Shell;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::pane_grid::{self, Axis};
 use iced::Task;
 
 use crate::i18n::{count_text, fill, tr};
@@ -26,7 +26,7 @@ use crate::tunnels::file as tunnel_file;
 use crate::tunnels::status::{self, Phase, Reason};
 use crate::tunnels::{argv, probe, Kind, Tunnel};
 use crate::{
-    config, connection, failures, focus, netwatch, palette_entries, panelayout, picker, policy,
+    config, connection, failures, focus, netwatch, palette_entries, picker, policy,
     settings_tunnels, settings_ui, tabmenu, titlebar, updater, App, Message, Pane, Session,
     TermEvent,
 };
@@ -669,7 +669,7 @@ impl App {
                 let task = self.tunnel_message(Msg::Dismiss(name.to_owned()));
                 // A console that could not be taken out (the last pane of its tab) closes.
                 if self.focused().id == id {
-                    return Task::batch([task, self.close_pane(self.tab().focus)]);
+                    return Task::batch([task, self.close_pane(self.tab().focus())]);
                 }
                 task
             }
@@ -1021,12 +1021,12 @@ impl App {
     }
 
     /// The handle of the pane `id` in the visible tab of the acting window.
-    fn visible_handle(&self, id: PaneId) -> Option<pane_grid::Pane> {
+    fn visible_handle(&self, id: PaneId) -> Option<PaneId> {
         self.tab()
             .panes
             .iter()
             .find(|(_, pane)| pane.id == id)
-            .map(|(handle, _)| *handle)
+            .map(|(handle, _)| handle)
     }
 
     /// An event of a console: the hidden ones are handled here (nothing draws them), the end
@@ -1174,9 +1174,13 @@ impl App {
         if tab.panes.maximized().is_some() {
             tab.panes.restore();
         }
-        let focus = tab.focus;
-        if let Some((handle, split)) = tab.panes.split(Axis::Horizontal, focus, console) {
-            tab.panes.resize(split, CONSOLE_RATIO);
+        let focus = tab.focus();
+        let handle = console.id;
+        if tab
+            .panes
+            .split_ratio(Axis::Horizontal, focus, handle, console, CONSOLE_RATIO)
+            .is_ok()
+        {
             tab.panes.iter().for_each(|(_, pane)| pane.cache.clear());
             self.set_focus(handle);
         }
@@ -1251,23 +1255,19 @@ impl App {
     }
 
     /// Takes pane `handle` out of tab `index` of the acting window, unless it is the tab's last.
-    fn take_pane_here(&mut self, index: usize, handle: pane_grid::Pane) -> Option<Pane> {
+    fn take_pane_here(&mut self, index: usize, handle: PaneId) -> Option<Pane> {
         let tab = self.w.tabs.get_mut(index)?;
         if tab.panes.len() <= 1 {
             return None;
         }
-        let (pane, sibling) = tab.panes.close(handle)?;
-        if handle == tab.focus {
-            tab.focus = sibling;
-        }
-        panelayout::settle_maximise(&mut tab.panes, tab.focus);
+        let (pane, _) = tab.panes.close(handle)?;
         tab.panes.iter().for_each(|(_, pane)| pane.cache.clear());
         Some(pane)
     }
 
     /// Before pane `handle` of tab `index` closes: a running tunnel's console is hidden
     /// instead (`true`), and consoles that would be left alone in the tab are hidden first.
-    pub(crate) fn tunnel_before_close(&mut self, index: usize, handle: pane_grid::Pane) -> bool {
+    pub(crate) fn tunnel_before_close(&mut self, index: usize, handle: PaneId) -> bool {
         let Some(tab) = self.w.tabs.get(index) else {
             return false;
         };
@@ -1291,7 +1291,7 @@ impl App {
             && tab
                 .panes
                 .iter()
-                .filter(|(other, _)| **other != handle)
+                .filter(|(other, _)| *other != handle)
                 .all(|(_, pane)| pane.is_tunnel());
         if running_console {
             if let Some(console) = self.take_pane_here(index, handle) {
@@ -1322,7 +1322,7 @@ impl App {
                 .panes
                 .iter()
                 .find(|(_, pane)| pane.is_tunnel())
-                .map(|(handle, _)| *handle)
+                .map(|(handle, _)| handle)
             else {
                 return;
             };
@@ -1603,7 +1603,7 @@ esac
         let dir = TempDir::new();
         let mut app = app_with(&dir, vec![tunnel("db", Kind::Remote, "quiet", 8080)]);
         let first = app.focused().id;
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         let second = app.focused().id;
         assert_ne!(first, second);
         let first_handle = app.visible_handle(first).unwrap();
@@ -1983,7 +1983,7 @@ esac
         assert_eq!(app.focused().id, id, "the console has the focus");
         // Never in the session, never in a broadcast.
         let snap = App::tab_snap(app.tab());
-        assert_eq!(snap.layout.leaf_count(), 1);
+        assert_eq!(snap.leaf_count(), 1);
         let ids: Vec<PaneId> = app.tab().panes.iter().map(|(_, pane)| pane.id).collect();
         let _ = app.start_ring(&ids, true);
         assert!(app.pane_by_id(id).unwrap().ring.is_none());
@@ -2001,7 +2001,7 @@ esac
         assert_eq!(app.tab().panes.len(), 1);
         // Closing a running tunnel's console hides it.
         let _ = app.update(Message::Tunnel(Msg::Console("db".into())));
-        let handle = app.tab().focus;
+        let handle = app.tab().focus();
         let _ = app.close_pane(handle);
         assert_eq!(app.tab().panes.len(), 1);
         assert!(app.tunnels.owns(id));
@@ -2022,7 +2022,7 @@ esac
             .panes
             .iter()
             .find(|(_, pane)| pane.id != id)
-            .map(|(handle, _)| *handle)
+            .map(|(handle, _)| handle)
             .unwrap();
         let _ = app.close_pane_now(app.w.active, other);
         assert_eq!(app.w.tabs.len(), 1);

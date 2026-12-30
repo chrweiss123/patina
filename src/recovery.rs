@@ -216,7 +216,8 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
-    use crate::session_state::{Layout, TabOptions, TabSnap};
+    use crate::session_state::testing::Layout;
+    use crate::session_state::{TabOptions, TabSnap};
     use crate::test_dir::TempDir;
 
     #[test]
@@ -258,16 +259,18 @@ mod tests {
     fn snapshot(tabs: usize) -> Snapshot {
         let tab = TabSnap {
             title: None,
-            focus: 0,
-            layout: Layout::Pane {
-                cwd: Some("/tmp".into()),
-                name: None,
-                launch: None,
-                excluded: false,
-                profile: None,
-                agent: None,
-                plugin_view: None,
-            },
+            page: crate::session_state::testing::page(
+                Layout::Pane {
+                    cwd: Some("/tmp".into()),
+                    name: None,
+                    launch: None,
+                    excluded: false,
+                    profile: None,
+                    agent: None,
+                    plugin_view: None,
+                },
+                0,
+            ),
             group: None,
             options: TabOptions::default(),
         };

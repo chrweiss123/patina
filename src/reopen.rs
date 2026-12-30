@@ -110,9 +110,9 @@ pub fn worth_keeping(host: bool, launched: bool, exited: bool) -> bool {
 
 /// What a tab held: "3 panes", or for a single pane what `pane_detail` says.
 pub fn tab_detail(tab: &TabSnap) -> String {
-    let count = tab.layout.leaf_count();
+    let count = tab.leaf_count();
     if count == 1 {
-        if let Some(detail) = pane_detail(&tab.layout.pane()) {
+        if let Some(detail) = pane_detail(&tab.panes()[0]) {
             return detail;
         }
     }
@@ -140,7 +140,8 @@ mod tests {
     use super::*;
     use crate::hosts::Connect;
     use crate::i18n::{set_language, Lang};
-    use crate::session_state::{LaunchSnap, Layout, SplitAxis, TabOptions};
+    use crate::session_state::testing::{Layout, SplitAxis};
+    use crate::session_state::{LaunchSnap, TabOptions};
 
     fn shell_pane(cwd: &str) -> PaneSnap {
         PaneSnap {
@@ -152,8 +153,7 @@ mod tests {
     fn tab_of(layout: Layout) -> TabSnap {
         TabSnap {
             title: None,
-            focus: 0,
-            layout,
+            page: crate::session_state::testing::page(layout, 0),
             group: None,
             options: TabOptions::default(),
         }

@@ -10,8 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use iced::widget::pane_grid::{Node, State};
-
+use crate::pages::Panes;
 use crate::tmux_cm::{self, Command, Event, Parser};
 use crate::tmux_layout::{self, ApplyError, Tree};
 
@@ -218,28 +217,13 @@ fn check_ratios(tree: &Tree) {
     }
 }
 
-fn grid(tree: &Tree) -> State<u32> {
-    State::with_configuration(
-        tmux_layout::configuration(tree, &mut Some).expect("every pane present"),
-    )
+fn grid(tree: &Tree) -> Panes<u32> {
+    tmux_layout::grid(tree)
 }
 
 /// The grid's shape with the values in place of the handles.
-fn shape(state: &State<u32>) -> Tree {
-    fn walk(state: &State<u32>, node: &Node) -> Tree {
-        match node {
-            Node::Pane(pane) => Tree::Leaf(state.get(*pane).copied().unwrap_or(u32::MAX)),
-            Node::Split {
-                axis, ratio, a, b, ..
-            } => Tree::Split {
-                axis: *axis,
-                ratio: *ratio,
-                a: Box::new(walk(state, a)),
-                b: Box::new(walk(state, b)),
-            },
-        }
-    }
-    walk(state, state.layout())
+fn shape(state: &Panes<u32>) -> Tree {
+    tmux_layout::grid_tree(state)
 }
 
 /// Applying `new` onto a grid of `old` gives exactly `new`'s panes (and returns the rest),
@@ -259,9 +243,9 @@ fn check_apply(old: &Tree, new: &Tree, leave_one_out: bool) {
             fresh.remove(&id);
         }
     }
-    match tmux_layout::apply(&mut state, new, |v| *v, &mut fresh) {
+    match tmux_layout::apply(&mut state, new, |v| *v, |v| u64::from(*v), &mut fresh) {
         Ok(dropped) => {
-            assert_eq!(shape(&state), *new);
+            assert!(tmux_layout::same_tree(&shape(&state), new));
             let mut dropped: Vec<u32> = dropped;
             dropped.sort_unstable();
             let mut gone: Vec<u32> = old_ids
@@ -275,11 +259,11 @@ fn check_apply(old: &Tree, new: &Tree, leave_one_out: bool) {
         }
         Err(ApplyError::Missing(id)) => {
             assert!(!old_ids.contains(&id) && !fresh.contains_key(&id));
-            assert_eq!(shape(&state), before);
+            assert!(tmux_layout::same_tree(&shape(&state), &before));
         }
         Err(ApplyError::NoKeeper) => {
             assert!(new_ids.iter().all(|id| !old_ids.contains(id)));
-            assert_eq!(shape(&state), before);
+            assert!(tmux_layout::same_tree(&shape(&state), &before));
         }
     }
 }

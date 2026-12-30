@@ -4,7 +4,6 @@
 
 use std::time::{Duration, Instant};
 
-use iced::widget::pane_grid;
 use iced::Task;
 
 use crate::clock::ClockZone;
@@ -174,7 +173,7 @@ impl App {
 
     /// The bell rang in a pane: with "Visual bell" it lights up (at most once a second) and
     /// its tab is marked while it is in the background. Never a sound.
-    pub(crate) fn ring_bell(&mut self, index: usize, handle: pane_grid::Pane) {
+    pub(crate) fn ring_bell(&mut self, index: usize, handle: PaneId) {
         let on = self.settings.extras.visual_bell;
         let shown = index == self.w.active;
         let Some(tab) = self.w.tabs.get_mut(index) else {
@@ -258,7 +257,7 @@ impl App {
             return;
         }
         let wanted = self.locate(id).is_some_and(|(index, handle)| {
-            index == self.w.active && handle != self.tab().focus && !self.focus_follow_blocked()
+            index == self.w.active && handle != self.tab().focus() && !self.focus_follow_blocked()
         });
         // Coming back into the focused pane (or a blocked one) cancels a pending switch.
         self.w.hover_focus = wanted.then(|| (id, Instant::now()));
@@ -723,28 +722,28 @@ mod tests {
         use crate::tabmenu::{CloseMsg, CloseWhy, RunScope};
         let dir = crate::test_dir::TempDir::sub("close-running");
         let mut app = shell_app(&dir);
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         assert_eq!(pane_count(&app), 2);
         let id = app.focused().id;
         // Off: an idle shell and a running program both close at once.
-        let handle = app.tab().focus;
+        let handle = app.tab().focus();
         let _ = app.close_pane(handle);
         assert_eq!(pane_count(&app), 1);
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         app.settings.extras.confirm_close_running = true;
         // On, idle shell: no question.
-        let handle = app.tab().focus;
+        let handle = app.tab().focus();
         let _ = app.close_pane(handle);
         assert_eq!(pane_count(&app), 1);
         assert!(app.w.pending_close.is_none());
         // On, `sleep` runs in a pane that records: the question names it.
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         let id2 = app.focused().id;
         assert_ne!(id, id2);
         let _ = app.toggle_recording(id2);
         assert!(app.focused().session.is_recording());
         run_sleep(&app, id2);
-        let handle = app.tab().focus;
+        let handle = app.tab().focus();
         let _ = app.close_pane(handle);
         let pending = app.w.pending_close.clone().expect("asked");
         assert_eq!(
@@ -774,7 +773,7 @@ mod tests {
         app.tab_mut().protected = true;
         let _ = app.toggle_recording(id);
         // The last pane of a protected tab (the extra is off): the recording survives Cancel.
-        let handle = app.tab().focus;
+        let handle = app.tab().focus();
         let _ = app.close_pane(handle);
         assert!(matches!(
             app.w.pending_close.as_ref().map(|p| &p.why),
@@ -829,10 +828,10 @@ mod tests {
         app.tab_mut().protected = true;
         app.settings.extras.confirm_close_running = true;
         let other = app.focused().id;
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         let id = app.focused().id;
         run_sleep(&app, id);
-        let handle = app.tab().focus;
+        let handle = app.tab().focus();
         let _ = app.close_pane(handle);
         assert_eq!(
             app.w.pending_close.as_ref().map(|p| &p.why),
@@ -855,10 +854,10 @@ mod tests {
         app.new_tab();
         let tab = app.tab().id;
         let other = app.focused().id;
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         let id = app.focused().id;
         run_sleep(&app, id);
-        let _ = app.close_pane(app.tab().focus);
+        let _ = app.close_pane(app.tab().focus());
         assert!(app.w.pending_close.is_some());
         let _ = app.update(Message::Term(other, TermEvent::Exit(Some(0))));
         let _ = app.update(Message::Term(other, TermEvent::Exit(None)));
@@ -870,7 +869,7 @@ mod tests {
     #[test]
     fn the_bell_flashes_at_most_once_a_second_and_marks_a_tab_in_the_background() {
         let mut app = quiet_app();
-        let first = (0, app.tab().focus);
+        let first = (0, app.tab().focus());
         app.new_tab();
         let ring = |app: &mut App, (index, handle)| app.ring_bell(index, handle);
         // Off: nothing.
@@ -888,7 +887,7 @@ mod tests {
         ring(&mut app, first);
         assert_eq!(app.w.tabs[0].panes.get(first.1).unwrap().bell_at, Some(at));
         // The shown tab is not marked; showing a marked tab clears its mark.
-        let shown = (1, app.tab().focus);
+        let shown = (1, app.tab().focus());
         ring(&mut app, shown);
         assert!(!app.w.tabs[1].bell);
         app.select_tab(0);
@@ -938,8 +937,8 @@ mod tests {
     fn the_focus_follows_the_pointer_after_a_pause_unless_something_has_the_mouse() {
         use crate::view::ViewEvent;
         let mut app = quiet_app();
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
-        app.split_focused(iced::widget::pane_grid::Axis::Horizontal);
+        app.split_focused(crate::pages::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Horizontal);
         let ids: Vec<_> = app.tab().panes.iter().map(|(_, pane)| pane.id).collect();
         let focused = |app: &App| app.focused().id;
         let other = |app: &App, n: usize| {
@@ -996,7 +995,7 @@ mod tests {
     fn a_pane_zooms_on_its_own_and_keeps_its_distance_to_the_window_size() {
         use crate::view::ViewEvent;
         let mut app = quiet_app();
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         let ids: Vec<_> = app.tab().panes.iter().map(|(_, pane)| pane.id).collect();
         let area = iced::Size::new(400.0, 400.0);
         for id in &ids {

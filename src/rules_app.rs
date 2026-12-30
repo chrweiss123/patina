@@ -604,7 +604,7 @@ impl App {
             .w
             .tabs
             .get(self.w.active)
-            .and_then(|tab| tab.panes.get(tab.focus))
+            .and_then(|tab| tab.panes.get(tab.focus()))
             .map(|p| p.id);
         if focused != Some(pane) {
             let label = self
@@ -1237,7 +1237,7 @@ mod tests {
     fn suggest_never_reaches_the_other_panes_of_a_broadcast() {
         let mut app = app();
         let first = app.focused().id;
-        app.split_focused(iced::widget::pane_grid::Axis::Horizontal);
+        app.split_focused(crate::pages::Axis::Horizontal);
         let second = app.focused().id;
         assert_ne!(first, second);
         app.set_ring(
@@ -1310,7 +1310,7 @@ mod tests {
     fn run_after_approval_types_the_command_with_enter_into_that_pane_only() {
         let mut app = app();
         let pane = app.focused().id;
-        app.split_focused(iced::widget::pane_grid::Axis::Horizontal);
+        app.split_focused(crate::pages::Axis::Horizontal);
         let other = app.focused().id;
         app.set_ring(
             &[pane, other],
@@ -1636,7 +1636,7 @@ mod tests {
     fn automatic_never_runs_in_a_broadcast() {
         let mut app = app();
         let pane = app.focused().id;
-        app.split_focused(iced::widget::pane_grid::Axis::Horizontal);
+        app.split_focused(crate::pages::Axis::Horizontal);
         let other = app.focused().id;
         app.set_ring(
             &[pane, other],

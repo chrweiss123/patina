@@ -2,9 +2,9 @@
 //! The kitty keyboard protocol in the application: classic bytes without flags, per-pane
 //! encodings with them, and the guard and line buffers on the classic bytes.
 
+use crate::pages::Axis;
 use iced::keyboard::key::{Code, Named, NativeCode, Physical};
 use iced::keyboard::{self, Key, Location, Modifiers};
-use iced::widget::pane_grid::Axis;
 
 use crate::kitty_keys;
 use crate::session::PaneId;

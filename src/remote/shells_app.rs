@@ -9,7 +9,6 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use iced::widget::pane_grid;
 use iced::{Subscription, Task};
 use patina_link::Fingerprint;
 
@@ -248,8 +247,8 @@ impl App {
                 ("device", &listing.name),
             ],
         ));
-        let (panes, focus) = pane_grid::State::new(pane);
-        let mut tab = self.new_tab_of(panes, focus);
+        let panes = crate::pages::Panes::new(pane.id, pane);
+        let mut tab = self.new_tab_of(panes);
         tab.shared_view = true;
         self.w.tabs.push(tab);
         self.select_tab(self.w.tabs.len() - 1);

@@ -433,7 +433,7 @@ mod tests {
     #[test]
     fn layouts_follow_the_profiles_and_open_by_name() {
         use crate::layouts::{SavedLayout, SavedTab};
-        use crate::session_state::Layout as Tree;
+        use crate::session_state::testing::Layout as Tree;
         use crate::session_state::TabOptions;
         let pane = Tree::Pane {
             cwd: None,
@@ -453,8 +453,7 @@ mod tests {
             tabs: vec![
                 SavedTab {
                     options: TabOptions::default(),
-                    focus: 0,
-                    tree: pane.clone(),
+                    page: crate::session_state::testing::page(pane.clone(), 0),
                 };
                 tabs
             ],

@@ -523,12 +523,12 @@ impl App {
         };
         let id = pane.id;
         if tab {
-            let (panes, focus) = iced::widget::pane_grid::State::new(pane);
-            let tab = self.new_tab_of(panes, focus);
+            let panes = crate::pages::Panes::new(pane.id, pane);
+            let tab = self.new_tab_of(panes);
             self.w.tabs.push(tab);
             self.select_tab(self.w.tabs.len() - 1);
         } else {
-            self.split_in(iced::widget::pane_grid::Axis::Vertical, pane);
+            self.split_in(crate::pages::Axis::Vertical, pane);
         }
         // tmux keeps its tabs to itself: the pane may have gone to a tab of its own, or nowhere.
         if self.locate(id).is_none() {

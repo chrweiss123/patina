@@ -80,6 +80,7 @@ quick-xml = { version = "0.41.0", default-features = false }
 # The pure 3.0 crates, used as normal dependencies (their parsers have targets here).
 patina-when = { path = "../crates/patina-when" }
 patina-docks = { path = "../crates/patina-docks" }
+patina-tokens = { path = "../crates/patina-tokens" }
 patina-fluent = { path = "../crates/patina-fluent" }
 
 [lints.rust]
