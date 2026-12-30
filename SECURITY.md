@@ -14,8 +14,8 @@ or built.
 
 | Version                          | Supported |
 |----------------------------------|-----------|
-| 2.4.x                            | yes       |
-| 2.0.x – 2.3.x                    | no (update to 2.4.x; relay protocol 2 needs Patina and patina-relay 2.3 or newer) |
+| 2.5.x                            | yes       |
+| 2.0.x – 2.4.x                    | no (update to 2.5.x; relay protocol 2 needs Patina and patina-relay 2.3 or newer) |
 | 2.0.0-alpha.N, 2.0.0-beta.N      | no        |
 | 1.0.x                            | no (the update check offers 2.0; it reads the files of 1.x unchanged) |
 | < 1.0                            | no        |
