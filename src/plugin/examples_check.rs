@@ -150,7 +150,7 @@ fn wasm(name: &str) -> Vec<u8> {
         || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/ex-wasm"),
         PathBuf::from,
     );
-    std::fs::read(PathBuf::from(dir).join(format!("{name}.wasm"))).unwrap()
+    std::fs::read(dir.join(format!("{name}.wasm"))).unwrap()
 }
 
 fn check(name: &str, wasm_bytes: Option<Vec<u8>>) {
