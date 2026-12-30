@@ -113,13 +113,15 @@ pub enum Category {
     /// The AI assistant (see `settings_ai.rs`).
     Ai,
     Plugins,
+    /// Which modules are on (see `modules/page.rs`).
+    Modules,
     /// Program-wide options for experts: one instance, the log level, software rendering.
     System,
     Transfer,
 }
 
 impl Category {
-    pub const ALL: [Category; 23] = [
+    pub const ALL: [Category; 24] = [
         Category::General,
         Category::Layouts,
         Category::Appearance,
@@ -141,6 +143,7 @@ impl Category {
         Category::Library,
         Category::Ai,
         Category::Plugins,
+        Category::Modules,
         Category::System,
         Category::Transfer,
     ];
@@ -166,6 +169,7 @@ impl Category {
             Category::Rules => "Rules",
             Category::Library => "Team library",
             Category::Plugins => "Plugins",
+            Category::Modules => "Modules",
             Category::Ai => "AI assistant",
             Category::System => "System",
             Category::Transfer => "Export & Import",
@@ -252,7 +256,7 @@ impl Section {
                 Category::Library,
                 Category::Ai,
             ],
-            Section::Plugins => &[Category::Plugins],
+            Section::Plugins => &[Category::Plugins, Category::Modules],
             Section::Advanced => &[Category::System, Category::Transfer],
         }
     }
@@ -533,6 +537,8 @@ pub enum Message {
     Library(settings_library::Msg),
     /// A message of the "Rights" page.
     Rights(settings_rights::Msg),
+    /// A message of the "Modules" page.
+    Modules(crate::modules::page::Msg),
     /// A message of the "Profiles" page.
     Profiles(settings_profiles::Msg),
     /// A message of the "Snippets" page.
@@ -624,6 +630,8 @@ pub enum Outcome {
     RemotePaths(crate::remote::paths::page::Request),
     /// Something for the team libraries (their clones and state are the application's).
     Library(settings_library::Request),
+    /// A module was switched (the modules are the application's).
+    Modules(crate::modules::page::Request),
 }
 
 /// The id of the interface size field (keyboard focus, leaving the field).
@@ -680,6 +688,8 @@ pub struct State {
     /// State of the "Export & Import" page (the areas and paths, what the application shows).
     pub transfer: settings_transfer::State,
     pub vpn: settings_vpn::State,
+    /// The "Modules" page.
+    pub modules: crate::modules::page::State,
     /// The "Secrets" page (what the application shows of the vault, the forms).
     pub secrets: settings_secrets::State,
     pub sharing: crate::remote::share::settings::State,
@@ -744,6 +754,7 @@ impl State {
             editor: settings_editor::State::default(),
             transfer: settings_transfer::State::default(),
             vpn: settings_vpn::State::default(),
+            modules: crate::modules::page::State::default(),
             secrets: settings_secrets::State::default(),
             sharing: crate::remote::share::settings::State::default(),
             remote_devices: crate::remote::devices::page::State::default(),
@@ -828,15 +839,17 @@ impl State {
     }
 
     /// The settings of the active modules and plugins (`texts`: message id and text, in the shown
-    /// language): the schema is the core's plus theirs; a section that clashes with another is
+    /// language): the schema is the core's (without the sections of modules that are off) plus
+    /// theirs; a section that clashes with another is
     /// left out and reported.
     pub fn set_active(
         &mut self,
         active: &patina_docks::ActiveContributions,
         texts: &[(String, String)],
         settings: &Settings,
+        modules: &crate::commands_facts::ModuleSet,
     ) -> Vec<patina_settings::SchemaError> {
-        let mut schema = settings_app::core_schema();
+        let mut schema = settings_app::core_schema_for(modules);
         let mut errors = Vec::new();
         for owned in &active.settings {
             if let Err(mut e) = schema.add_section(owned.value.clone()) {
@@ -1105,6 +1118,10 @@ impl State {
                 .library
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Library),
+            Message::Modules(msg) => self
+                .modules
+                .update(msg)
+                .map_or(Outcome::Nothing, Outcome::Modules),
             Message::SearchInput(text) => {
                 let values = self.values(current);
                 let when = app_page::when_of(&values, self.ready(terms::Feature::AiProvider));
@@ -1753,6 +1770,7 @@ impl State {
             Category::Transfer => settings_transfer::view(&self.transfer),
             Category::Policy => settings_policy::view(),
             Category::Rights => settings_rights::view(),
+            Category::Modules => self.modules.view(),
         }
     }
 
@@ -4186,6 +4204,7 @@ mod tests {
                 "Team library",
                 "AI assistant",
                 "Plugins",
+                "Modules",
                 "System",
                 "Export & Import",
             ]

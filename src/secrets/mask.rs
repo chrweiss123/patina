@@ -639,12 +639,16 @@ pub mod tests {
         let masker = crate::present::Masker::new(&[], &[], Vec::new(), Vec::new());
         assert_eq!(masker.text("pw Gr4pe-Fruit."), "pw •••••••••••.");
         // The clipboard history keeps nothing that holds one.
-        assert!(crate::cliphistory::has_secret("x Gr4pe-Fruit"));
-        assert!(!crate::cliphistory::has_secret("x abc"));
+        assert!(crate::modules::clipboard::history::has_secret(
+            "x Gr4pe-Fruit"
+        ));
+        assert!(!crate::modules::clipboard::history::has_secret("x abc"));
         publish(None);
         let mut redactor = Redactor::new(Options::default());
         assert_eq!(redactor.line("login Gr4pe-Fruit"), "login Gr4pe-Fruit");
-        assert!(!crate::cliphistory::has_secret("x Gr4pe-Fruit"));
+        assert!(!crate::modules::clipboard::history::has_secret(
+            "x Gr4pe-Fruit"
+        ));
     }
 
     #[test]

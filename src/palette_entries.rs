@@ -11,7 +11,7 @@
 //! same code as the shortcut, menu or button of that feature (so the live warning,
 //! the confirmations and the host checks apply unchanged).
 
-use crate::commands_facts::{Facts, ModulesApp};
+use crate::commands_facts::{Facts, ModuleSet};
 use crate::config::SchemeSetting;
 use crate::i18n::{self, fill, tr, tr_in};
 use crate::keymap::{Action, Keymap};
@@ -72,7 +72,7 @@ pub enum Kind {
     Info,
     /// A row of the shortcut overview (F1); only listed there, never in the full palette.
     Shortcut,
-    /// A copy of the clipboard history; only listed there (see `cliphistory_app.rs`).
+    /// A copy of the clipboard history; only listed there (see `modules/clipboard/app.rs`).
     Clipboard,
     /// A coding agent running in a pane (see `agents_app.rs`).
     Agent,
@@ -149,7 +149,7 @@ pub enum Command {
     ClearBookmarks,
     /// The palette with only the focused pane's bookmarks.
     ShowBookmarks,
-    /// Copy the clipboard history's entry with this number again (see `cliphistory_app.rs`).
+    /// Copy the clipboard history's entry with this number again (see `modules/clipboard/app.rs`).
     PickClip(u64),
     /// Forget every entry of the clipboard history.
     ClearClips,
@@ -515,7 +515,7 @@ pub struct Snapshot<'a> {
     /// The focused pane runs ssh to this host (`pane.is_ssh`, `pane.host`).
     pub ssh_host: Option<String>,
     /// Which modules are on.
-    pub modules: ModulesApp,
+    pub modules: ModuleSet,
     /// The focused pane can have a watch: `Some(true)` while it has a running one.
     pub watch: Option<bool>,
     /// The paired devices whose kept shells can be asked for (not blocked), with their names.
@@ -829,6 +829,7 @@ fn commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     let registry = snapshot.keymap.registry();
     for id in snapshot.keymap.ids() {
         let Some(row) = crate::commands_table::row_of(id.as_str()) else {
+            module_command(snapshot, id, &ctx, out);
             continue;
         };
         let offered = row
@@ -861,6 +862,36 @@ fn commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             command,
         });
     }
+}
+
+/// The entry of a command a module brought itself (not in the command table): offered wherever
+/// the registry lets it run; its title is the module's own text in both languages.
+fn module_command(
+    snapshot: &Snapshot<'_>,
+    id: &patina_ids::CommandId,
+    ctx: &Context,
+    out: &mut Vec<PaletteEntry>,
+) {
+    let keymap = snapshot.keymap;
+    if keymap.registry().resolve(id, ctx).is_err() {
+        return;
+    }
+    let (Some(title), Some(alt_title)) = (
+        keymap.module_title(id.as_str(), i18n::language()),
+        keymap.module_title(id.as_str(), i18n::other_language()),
+    ) else {
+        return;
+    };
+    out.push(PaletteEntry {
+        dimmed: false,
+        id: format!("cmd:{id}"),
+        kind: kind_of(id.as_str()),
+        title,
+        alt_title: Some(alt_title),
+        hint: None,
+        shortcut: Some(keymap.label_of(id.as_str())).filter(|key| !key.is_empty()),
+        command: Command::Run(id.as_str().to_owned()),
+    });
 }
 
 /// What the menu of the visible tab offers besides renaming and closing (those are actions

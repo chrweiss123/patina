@@ -1594,14 +1594,14 @@ fn values_of_every_password_manager_are_masked_wherever_a_value_can_show() {
         assert_eq!(crate::secrets::mask::redact_in_place(&mut text), 1);
         assert_eq!(text, "export TOKEN=[SECRET] # end");
         // The clipboard history keeps no copy that holds one.
-        assert!(crate::cliphistory::has_secret(&line));
+        assert!(crate::modules::clipboard::history::has_secret(&line));
     }
     // The vault locks: the sources lock with it and the values are forgotten.
     assert!(app.secrets.lock());
     let _ = app.update(Message::SecretsTick);
     for value in &read {
         assert!(crate::secrets::mask::finds(value).is_empty(), "{value}");
-        assert!(!crate::cliphistory::has_secret(value));
+        assert!(!crate::modules::clipboard::history::has_secret(value));
     }
 }
 

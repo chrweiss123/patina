@@ -17,9 +17,9 @@ fn pressed(keymap: &Keymap, key: Key, modifiers: Modifiers) -> Option<Action> {
 
 const CS: Modifiers = Modifiers::CTRL.union(Modifiers::SHIFT);
 
-/// The 65 shortcuts of Patina 2.x: the 2.x action id, the 3.0 command id and the default chord
+/// The shortcuts of Patina 2.x that core keeps: the 2.x action id, the 3.0 command id and the default chord
 /// (the chords did not change with the ids).
-const TABLE_2X: [(&str, &str, Option<&str>); 65] = [
+const TABLE_2X: [(&str, &str, Option<&str>); 64] = [
     ("new_tab", "tab.new", Some("ctrl+shift+t")),
     ("new_window", "window.new", Some("ctrl+shift+m")),
     ("next_tab", "tab.next", Some("ctrl+pagedown")),
@@ -144,15 +144,10 @@ const TABLE_2X: [(&str, &str, Option<&str>); 65] = [
         "panel.plugin.toggle",
         Some("ctrl+shift+alt+g"),
     ),
-    (
-        "clipboard_history",
-        "clipboard.history",
-        Some("ctrl+shift+alt+v"),
-    ),
 ];
 
 #[test]
-fn the_65_shortcuts_of_2x_keep_their_chords_under_their_new_ids() {
+fn the_shortcuts_of_2x_keep_their_chords_under_their_new_ids() {
     let keymap = Keymap::default();
     assert_eq!(Action::ALL.len(), TABLE_2X.len());
     let mut seen = std::collections::BTreeSet::new();
@@ -319,7 +314,6 @@ fn old_shortcuts_still_match() {
             "h" => Some(Action::ToggleHostCockpit),
             "f" => Some(Action::ToggleFiles),
             "a" => Some(Action::ToggleAi),
-            "v" => Some(Action::ClipboardHistory),
             _ => None,
         };
         assert_eq!(

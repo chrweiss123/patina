@@ -7,7 +7,7 @@
 //! pane. Menus, the palette and the settings page read titles, chords and conflicts from here;
 //! running a command is `App::run_command` (see `commands_app.rs`).
 //!
-//! [`Action`] is the typed handle of the 65 shortcuts of Patina 2.x; its id, English title,
+//! [`Action`] is the typed handle of the shortcuts of Patina 2.x that core keeps; its id, English title,
 //! default chord and key repeat come from the command table, so there is one place that says
 //! what a command is. `docs/commands.md` maps the 2.x names to the ids.
 //!
@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use patina_commands::{Binding, Command, Registry, Source};
+use patina_docks::{apply_commands, ActiveContributions};
 use patina_ids::{valid_id, CommandId, ModuleId, MsgRef, PluginId, Right};
 use patina_when::{Context, When};
 
@@ -134,8 +135,6 @@ pub enum Action {
     /// Show or hide a plugin's sidebar: the one shown last, the only one, or a choice in the
     /// command palette (see `plugin_panel_app.rs`).
     TogglePluginPanel,
-    /// Choose one of Patina's recent copies to copy again (see `cliphistory_app.rs`).
-    ClipboardHistory,
 }
 
 impl Action {
@@ -205,7 +204,6 @@ impl Action {
         Action::ToggleAi,
         Action::InsertPassword,
         Action::TogglePluginPanel,
-        Action::ClipboardHistory,
     ];
 
     fn row(self) -> &'static Row {
@@ -221,7 +219,7 @@ impl Action {
         CommandId(self.id().to_owned())
     }
 
-    /// The action of a command id, for the 65 commands that have one.
+    /// The action of a command id, for the commands that have one.
     pub fn from_id(id: &str) -> Option<Action> {
         let index = ROWS[..ACTIONS].iter().position(|row| row.id == id)?;
         Some(Action::ALL[index])
@@ -418,6 +416,24 @@ fn command_of(row: &Row) -> Option<Command> {
     })
 }
 
+/// The commands and default shortcuts of the table rows an owner has: `core`, or a module that has
+/// not moved into `src/modules/<name>/module.rs` yet (a module there brings its own).
+pub fn table_parts(owner: &str) -> (Vec<Command>, Vec<Binding>) {
+    let mut commands = Vec::new();
+    let mut bindings = Vec::new();
+    for row in ROWS.iter().filter(|row| row.owner == owner) {
+        let Some(command) = command_of(row) else {
+            log::error!("command table: bad row {}", row.id);
+            continue;
+        };
+        if let Some(chord) = row.chord.and_then(|text| Chord::parse(text).ok()) {
+            bindings.push(Binding::new(chord, command.id.clone(), Source::Default));
+        }
+        commands.push(command);
+    }
+    (commands, bindings)
+}
+
 /// The commands and their shortcuts.
 #[derive(Clone, Debug)]
 pub struct Keymap {
@@ -427,6 +443,9 @@ pub struct Keymap {
     order: Vec<CommandId>,
     /// The plugin commands now registered, for their titles and for syncing again.
     plugin_commands: Vec<PluginCommand>,
+    /// The titles of the commands of modules that are not in the command table: English and
+    /// German, from the module's own catalogue (`apply_active`).
+    titles: BTreeMap<CommandId, [String; 2]>,
 }
 
 impl PartialEq for Keymap {
@@ -462,6 +481,7 @@ impl Default for Keymap {
             map,
             order,
             plugin_commands: Vec::new(),
+            titles: BTreeMap::new(),
         }
     }
 }
@@ -470,8 +490,20 @@ impl Keymap {
     /// Builds a keymap from the config overrides (`[keys]`, command id -> chord). Problems never
     /// fail: the command keeps its default and a notice is returned for every line that is
     /// unknown, unreadable, reserved or a chord that two lines of the user give.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "the fuzz crate builds keymaps from the table")
+    )]
     pub fn from_overrides(overrides: &BTreeMap<String, String>) -> (Keymap, Vec<String>) {
-        let mut keymap = Keymap::default();
+        Keymap::from_overrides_on(Keymap::default(), overrides)
+    }
+
+    /// [`Keymap::from_overrides`] on a keymap that already has the commands of the modules that
+    /// are on (`apply_active`).
+    pub fn from_overrides_on(
+        mut keymap: Keymap,
+        overrides: &BTreeMap<String, String>,
+    ) -> (Keymap, Vec<String>) {
         let mut notices = Vec::new();
         // The table order decides which of two lines with the same chord keeps it.
         let position = |id: &str| keymap.order.iter().position(|c| c.as_str() == id);
@@ -480,8 +512,13 @@ impl Keymap {
         let mut taken: BTreeSet<Chord> = BTreeSet::new();
         for (id, text) in lines {
             let known = keymap.registry.get(&CommandId(id.clone())).is_some();
-            // A plugin that is not loaded now keeps its line (saving must not lose it).
-            let plugin = id.starts_with(PLUGIN_PREFIX) && valid_id(id);
+            // A plugin that is not loaded now keeps its line (saving must not lose it); so does
+            // a module that is switched off.
+            let plugin = valid_id(id)
+                && (id.starts_with(PLUGIN_PREFIX)
+                    || id.split('.').next().is_some_and(|word| {
+                        crate::commands_facts::MODULES.contains(&word) && id.contains('.')
+                    }));
             if !known && !plugin {
                 notices.push(fill(
                     tr("Unknown shortcut action \"{id}\" ignored."),
@@ -551,11 +588,45 @@ impl Keymap {
         &self.order
     }
 
-    /// Switches the commands of a module on or off (`ModulesApp` tells).
-    pub fn set_owner_enabled(&mut self, owner: &str, on: bool) {
-        if let Ok(owner) = ModuleId::parse(owner) {
-            self.registry.set_owner_enabled(&owner, on);
-        }
+    /// Makes the registry and the shortcuts show exactly what the modules that are on add (see
+    /// `patina_docks::apply_commands`; `active` holds the core's commands as well). `titles`
+    /// gives the English and German title of a command that is not in the command table. The
+    /// shortcuts of the user stay; the commands of plugins registered by `sync_plugin_commands`
+    /// are put back. Returns what could not be taken over.
+    pub fn apply_active(
+        &mut self,
+        active: &ActiveContributions,
+        titles: &dyn Fn(&Command) -> [String; 2],
+    ) -> Vec<String> {
+        let plugins = std::mem::take(&mut self.plugin_commands);
+        let problems = apply_commands(active, &mut self.registry, &mut self.map)
+            .err()
+            .unwrap_or_default();
+        self.titles = active
+            .commands
+            .iter()
+            .filter(|c| commands_table::row_of(c.value.id.as_str()).is_none())
+            .map(|c| (c.value.id.clone(), titles(&c.value)))
+            .collect();
+        // The table's order first, then what the modules brought, then the plugins' commands.
+        let present: BTreeSet<&CommandId> = active.commands.iter().map(|c| &c.value.id).collect();
+        let mut order: Vec<CommandId> = ROWS
+            .iter()
+            .filter_map(|row| CommandId::parse(row.id).ok())
+            .filter(|id| present.contains(id))
+            .collect();
+        let known: BTreeSet<CommandId> = order.iter().cloned().collect();
+        order.extend(
+            active
+                .commands
+                .iter()
+                .map(|c| &c.value.id)
+                .filter(|id| !known.contains(*id))
+                .cloned(),
+        );
+        self.order = order;
+        self.sync_plugin_commands(plugins);
+        problems.iter().map(ToString::to_string).collect()
     }
 
     /// The commands a menu or the palette offers in this context.
@@ -569,7 +640,17 @@ impl Keymap {
         if let Some(command) = self.plugin_commands.iter().find(|c| c.id() == id) {
             return command.title.clone();
         }
-        commands_table::row_of(id).map_or_else(|| id.to_owned(), |row| tr(row.english).to_owned())
+        if let Some(row) = commands_table::row_of(id) {
+            return tr(row.english).to_owned();
+        }
+        self.module_title(id, crate::i18n::language())
+            .unwrap_or_else(|| id.to_owned())
+    }
+
+    /// The title of a command a module brought (not in the command table), in a language.
+    pub fn module_title(&self, id: &str, lang: crate::i18n::Lang) -> Option<String> {
+        let titles = self.titles.get(&CommandId(id.to_owned()))?;
+        Some(titles[usize::from(lang == crate::i18n::Lang::De)].clone())
     }
 
     /// The chord that runs the command; `None` if it has none.
@@ -737,7 +818,8 @@ impl Keymap {
             }
             self.map.remove_plugin(&PluginId(plugin.clone()));
         }
-        self.order.truncate(ROWS.len().min(self.order.len()));
+        self.order
+            .retain(|id| !id.as_str().starts_with(PLUGIN_PREFIX));
         let mut kept = Vec::with_capacity(commands.len());
         for command in commands {
             let Some(id) = self.register_plugin_command(&command) else {

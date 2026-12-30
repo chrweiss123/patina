@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The built-in features of Patina as modules (`docs/modules.md`).
+//!
+//! A module is a folder `src/modules/<name>/` with `module.rs` (the [`Builtin`]: id, what it
+//! needs, whether it is on by default, its texts and what it adds), the code of the feature and
+//! `locales/{en,de}.ftl` (the texts of the module's own, read by `patina-fluent`). [`BUILTINS`]
+//! lists them all; [`ModulesApp`] holds the registry of the ones that are on, keeps the user's
+//! choice in `modules.toml` and feeds what they add into the command registry, the shortcuts,
+//! the menus, the palette and the settings.
+//!
+//! A module that has not moved yet is a [`Builtin::new`] with only its id and texts: its commands
+//! are still the rows of `commands_table.rs` owned by it, so it can already be switched off. Moving
+//! the rest into the folder is the module's own job (the `clipboard` module is the example).
+
+use patina_commands::{Binding, Command};
+use patina_docks::Contributions;
+use patina_ids::{CommandId, ModuleId, MsgRef, Right};
+use patina_modules::{Kind, ModuleManifest};
+use patina_when::When;
+
+use crate::{App, Message};
+use iced::Task;
+
+mod agents;
+mod ai;
+mod app;
+mod blocks;
+mod broadcast;
+mod case;
+mod checks;
+pub(crate) mod clipboard;
+mod files;
+mod filler;
+pub(crate) mod page;
+mod presentation;
+mod relay;
+mod secrets;
+mod soc;
+pub mod store;
+mod switch;
+mod tunnels;
+
+pub use app::ModulesApp;
+
+/// An entry modules brought to the open context menu.
+#[derive(Clone, Debug)]
+pub(crate) struct MenuEntry {
+    pub label: String,
+    pub command: CommandId,
+}
+
+/// A built-in module.
+pub(crate) struct Builtin {
+    pub id: &'static str,
+    /// Modules that must be on while this one is on.
+    pub needs: &'static [&'static str],
+    pub default_on: bool,
+    /// `locales/en.ftl` and `locales/de.ftl`: `module-title`, `module-summary`, `module-adds` and
+    /// the titles of its commands (`cmd-<id with dashes>`) and menu entries.
+    pub en: &'static str,
+    pub de: &'static str,
+    /// What the module adds besides the rows `commands_table.rs` still holds for it.
+    pub contributes: fn() -> Contributions,
+    /// Starts the module's background work after it was switched on (also at the start).
+    pub on_enable: fn(&mut App),
+    /// Stops it after the module was switched off. The module's stored data stays.
+    pub on_disable: fn(&mut App),
+    /// Runs one of the module's commands that has no other handler (`None`: not one of its own).
+    pub run: fn(&mut App, &str) -> Option<Task<Message>>,
+}
+
+fn nothing() -> Contributions {
+    Contributions::default()
+}
+
+fn idle(_: &mut App) {}
+
+impl Builtin {
+    /// A module with no code of its own yet.
+    pub(crate) const fn new(
+        id: &'static str,
+        needs: &'static [&'static str],
+        default_on: bool,
+        en: &'static str,
+        de: &'static str,
+    ) -> Builtin {
+        Builtin {
+            id,
+            needs,
+            default_on,
+            en,
+            de,
+            contributes: nothing,
+            on_enable: idle,
+            on_disable: idle,
+            run: |_, _| None,
+        }
+    }
+
+    pub(crate) fn module_id(&self) -> ModuleId {
+        ModuleId(self.id.to_owned())
+    }
+
+    /// The manifest: the module's own contributions plus the table rows it still owns.
+    pub(crate) fn manifest(&self) -> ModuleManifest {
+        let mut contributes = (self.contributes)();
+        let (commands, bindings) = crate::keymap::table_parts(self.id);
+        contributes.commands.extend(commands);
+        contributes.bindings.extend(bindings);
+        ModuleManifest {
+            id: self.module_id(),
+            title: MsgRef::new("module-title"),
+            summary: MsgRef::new("module-summary"),
+            default_on: self.default_on,
+            contributes,
+            needs: self
+                .needs
+                .iter()
+                .map(|n| ModuleId((*n).to_owned()))
+                .collect(),
+            kind: Kind::Builtin,
+        }
+    }
+}
+
+/// All built-in modules, by id. One line each: a module that moves into its folder changes only
+/// its own `module.rs`.
+pub(crate) static BUILTINS: &[&Builtin] = &[
+    &agents::MODULE,
+    &ai::MODULE,
+    &blocks::MODULE,
+    &broadcast::MODULE,
+    &case::MODULE,
+    &checks::MODULE,
+    &clipboard::MODULE,
+    &files::MODULE,
+    &filler::MODULE,
+    &presentation::MODULE,
+    &relay::MODULE,
+    &secrets::MODULE,
+    &soc::MODULE,
+    &tunnels::MODULE,
+];
+
+/// A command of module `owner` for its `module.rs`: the id must be `<owner>` or start with
+/// `<owner>.`, the title is the message `cmd-<id with dashes>` of the module's catalogue, `right`
+/// is what a plugin, script or the AI needs to run it (`commands.invoke` for most commands).
+/// `when` says where it applies (`""`: everywhere).
+pub(crate) fn command(
+    owner: &'static str,
+    id: &str,
+    right: &str,
+    when: &str,
+    repeats: bool,
+) -> Command {
+    Command {
+        id: CommandId(id.to_owned()),
+        owner: ModuleId(owner.to_owned()),
+        title: MsgRef::new(&format!("cmd-{}", id.replace('.', "-"))),
+        category: owner,
+        args: Vec::new(),
+        when: When::parse(when).unwrap_or_else(|_| When::always()),
+        right: Some(Right(right.to_owned())),
+        repeats,
+    }
+}
+
+/// A default shortcut of a command of `module.rs` (`chord` in the text form of the config file).
+pub(crate) fn binding(id: &str, chord: &str) -> Option<Binding> {
+    Some(Binding::new(
+        crate::keymap::Chord::parse(chord).ok()?,
+        CommandId(id.to_owned()),
+        patina_commands::Source::Default,
+    ))
+}
+
+#[cfg(test)]
+mod tests;

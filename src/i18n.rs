@@ -75,6 +75,7 @@ mod de_loghl;
 mod de_menu_settings;
 mod de_meter;
 mod de_misc;
+mod de_modules;
 mod de_notice;
 mod de_outdiff;
 mod de_palette;
@@ -137,7 +138,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 126] = [
+const TABLES: [&[(&str, &str)]; 127] = [
     de_layout::ENTRIES,
     de_forms::ENTRIES,
     de_store::ENTRIES,
@@ -255,6 +256,7 @@ const TABLES: [&[(&str, &str)]; 126] = [
     de_trust::ENTRIES,
     de_panels::ENTRIES,
     de_misc::ENTRIES,
+    de_modules::ENTRIES,
     de_secrets_ui::ENTRIES,
     de_secrets_vault::ENTRIES,
     de_secret_access::ENTRIES,

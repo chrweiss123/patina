@@ -1,17 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The pure parts of running a command: what the focused pane and the window are now ([`Facts`],
-//! the keys in [`KEYS`] and in `docs/commands.md`), which modules are on ([`ModulesApp`], a
-//! placeholder that says "all on" until the module registry of 3.0 lands) and who may run what
-//! ([`CommandRights`], the one place to swap for the rights engine). `commands_app.rs` wires them
-//! to the app; the palette builds its `Facts` from its snapshot.
+//! the keys in [`KEYS`] and in `docs/commands.md`) and which modules are on ([`ModuleSet`], the
+//! copy of what `modules::ModulesApp` holds). `commands_app.rs` wires them to the app; the palette
+//! builds its `Facts` from its snapshot. Who may run what is `command_rights.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use patina_commands::{Caller, RightCheck};
-use patina_ids::Right;
 use patina_when::{Context, Value};
-
-use crate::keymap::Keymap;
 
 /// The context keys the `when` expressions of the commands and the `palette` expressions of the
 /// table may read. A test holds the table to this list.
@@ -103,7 +98,7 @@ impl Facts {
 
     /// The context: every key is set (yes/no keys false unless on), and `module.<id>.enabled`
     /// for the modules that exist.
-    pub fn context(&self, modules: &ModulesApp) -> Context {
+    pub fn context(&self, modules: &ModuleSet) -> Context {
         let mut ctx = Context::default();
         for key in KEYS {
             if TEXT_KEYS.contains(key) {
@@ -120,7 +115,8 @@ impl Facts {
 }
 
 /// The built-in modules of 3.0 (the features of 2.x that can be switched off). Their commands
-/// are owned by the module of the same name.
+/// are owned by the module of the same name. `preview` (file preview, new in 3.0) joins when it
+/// exists.
 pub const MODULES: &[&str] = &[
     "ai",
     "files",
@@ -138,33 +134,42 @@ pub const MODULES: &[&str] = &[
     "clipboard",
 ];
 
-/// Which modules are on. A placeholder: everything is on, until the module agent's registry
-/// replaces it (it needs only `is_enabled`, `fill` and `apply`).
-#[derive(Clone, Debug, Default)]
-pub struct ModulesApp {
+/// Which modules are on, as the context keys, the palette and the key lookup need to know. The
+/// state lives in `modules::ModulesApp` (the registry); this is the cheap copy it hands out.
+/// Built-in modules not listed as off are on; other modules (plugins) only count when listed on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModuleSet {
     off: BTreeSet<String>,
+    extra_on: BTreeSet<String>,
 }
 
-impl ModulesApp {
-    pub fn all_on() -> ModulesApp {
-        ModulesApp::default()
-    }
-
-    pub fn is_enabled(&self, module: &str) -> bool {
-        !self.off.contains(module)
-    }
-
-    /// Switches a module on or off (a test, later the module page).
-    #[cfg(test)]
-    pub fn set_enabled(&mut self, module: &str, on: bool) {
-        if on {
-            self.off.remove(module);
-        } else {
-            self.off.insert(module.to_owned());
+impl ModuleSet {
+    /// The set of the modules in `enabled` (all ids that are on, built-in or plugin).
+    pub fn of<'a>(enabled: impl IntoIterator<Item = &'a str>) -> ModuleSet {
+        let on: BTreeSet<&str> = enabled.into_iter().collect();
+        ModuleSet {
+            off: MODULES
+                .iter()
+                .filter(|m| !on.contains(*m))
+                .map(|m| (*m).to_owned())
+                .collect(),
+            extra_on: on
+                .into_iter()
+                .filter(|m| !MODULES.contains(m))
+                .map(str::to_owned)
+                .collect(),
         }
     }
 
-    /// `module.<id>.enabled` for every module and every plugin that has commands.
+    pub fn is_enabled(&self, module: &str) -> bool {
+        if MODULES.contains(&module) {
+            !self.off.contains(module)
+        } else {
+            module == "core" || self.extra_on.contains(module)
+        }
+    }
+
+    /// `module.<id>.enabled` for every built-in module and every plugin that is on.
     fn fill(&self, ctx: &mut Context) {
         for module in MODULES {
             ctx.set(
@@ -172,24 +177,8 @@ impl ModulesApp {
                 Value::Bool(self.is_enabled(module)),
             );
         }
-    }
-
-    /// Switches the commands of the modules in the registry on or off.
-    pub fn apply(&self, keymap: &mut Keymap) {
-        for module in MODULES {
-            keymap.set_owner_enabled(module, self.is_enabled(module));
+        for module in &self.extra_on {
+            ctx.set(&format!("module.{module}.enabled"), Value::Bool(true));
         }
-    }
-}
-
-/// The rights of the callers of a command. Until the rights service (`RightsApp`) lands only the
-/// user may run commands: a plugin, Lua, the AI or a script is refused whatever right the command
-/// names. This is the one place to swap: `App::command_rights` hands out the checker.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct CommandRights;
-
-impl RightCheck for CommandRights {
-    fn allowed(&self, caller: &Caller, _right: &Right) -> bool {
-        caller.is_user()
     }
 }

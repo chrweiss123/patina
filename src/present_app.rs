@@ -139,7 +139,7 @@ impl App {
     }
 
     /// Puts terminal text into the clipboard (every copy of terminal text goes this way):
-    /// masked while the mode is on. The clipboard history keeps it (see `cliphistory_app.rs`).
+    /// masked while the mode is on. The clipboard history keeps it (see `modules/clipboard/app.rs`).
     pub(crate) fn copy_to_clipboard(&self, text: String) -> Task<Message> {
         self.write_clipboard(text, true)
     }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The clipboard history in the app (the history itself is `cliphistory.rs`).
+//! The clipboard history in the app (the history itself is `history.rs`).
 //!
 //! * Every copy to the clipboard (`App::copy_to_clipboard`, and a selection with copy on
 //!   select) is offered to it; one-time codes (`App::copy_code_to_clipboard`) never are.
@@ -24,9 +24,12 @@ use crate::palette_entries::{self, Command, Kind, PaletteEntry};
 use crate::{App, Message};
 
 impl App {
-    /// How long copies are kept, in minutes (0: not at all).
+    /// How long copies are kept, in minutes (0: not at all). Nothing is kept while the module is
+    /// off; what was kept is dropped when the housekeeping runs (and at once by `module::off`).
     fn clip_minutes(&self) -> u32 {
-        if crate::rights_app::would_allow("clipboard.history", None) {
+        if self.modules.is_enabled(super::ID)
+            && crate::rights_app::would_allow("clipboard.history", None)
+        {
             self.settings.terminal.clipboard_history_minutes
         } else {
             0
@@ -142,7 +145,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use crate::evidence::redact::Category;
-    use crate::keymap::Action;
     use crate::palette_entries::{Command, Kind};
     use crate::policy::{self, Policy};
     use crate::App;
@@ -179,11 +181,8 @@ mod tests {
             ["uptime\nload average: 0.1\n", "ls -la /var/log"]
         );
         // The shortcut opens the list: only the history, then "Clear".
-        assert_eq!(
-            app.keymap.shortcut_label(Action::ClipboardHistory),
-            "Ctrl+Shift+Alt+V"
-        );
-        let _ = app.run_action(Action::ClipboardHistory);
+        assert_eq!(app.keymap.label_of("clipboard.history"), "Ctrl+Shift+Alt+V");
+        let _ = app.run_user_command("clipboard.history");
         assert_eq!(
             rows(&app),
             [
@@ -207,7 +206,7 @@ mod tests {
         // "Clear" empties it.
         let _ = app.run_palette_command(Command::ClearClips);
         assert!(app.clips.borrow().is_empty());
-        let _ = app.run_action(Action::ClipboardHistory);
+        let _ = app.run_user_command("clipboard.history");
         assert!(app.w.palette.is_none());
         assert_eq!(
             toast(&app).as_deref(),
@@ -239,7 +238,7 @@ mod tests {
         let _ = app.copy_to_clipboard(format!("{} 10.20.30.40", "x".repeat(70)));
         app.settings.presentation.mask = Category::ALL.to_vec();
         let _ = app.present_toggle();
-        let _ = app.run_action(Action::ClipboardHistory);
+        let _ = app.run_user_command("clipboard.history");
         let title = rows(&app)[0].1.clone();
         app.present_view_begin();
         let shown = crate::present_view::shown(title.as_str()).into_owned();
@@ -252,7 +251,7 @@ mod tests {
         // Its titles were cut unmasked; the view's masking no longer recognises a cut address.
         let mut app = crate::test_env::app();
         let _ = app.copy_to_clipboard(format!("{} 10.20.30.40", "x".repeat(70)));
-        let _ = app.run_action(Action::ClipboardHistory);
+        let _ = app.run_user_command("clipboard.history");
         assert!(app.w.palette.is_some());
         app.settings.presentation.mask = Category::ALL.to_vec();
         let _ = app.present_toggle();
@@ -281,7 +280,7 @@ mod tests {
         assert_eq!(texts(&app), ["df -h"]);
         app.clip_expire();
         assert!(app.clips.borrow().is_empty());
-        let _ = app.run_action(Action::ClipboardHistory);
+        let _ = app.run_user_command("clipboard.history");
         assert_eq!(
             toast(&app).as_deref(),
             Some("The clipboard history is off (Settings → Terminal).")
@@ -292,12 +291,14 @@ mod tests {
         policy::set_policy_for_test(Policy::denying(&["clipboard.history"]));
         let _ = app.copy_to_clipboard("free -m".to_owned());
         assert_eq!(texts(&app), ["df -h"]);
-        let _ = app.run_action(Action::ClipboardHistory);
+        // The policy refuses the command before it runs; the housekeeping drops what was kept.
+        let _ = app.run_user_command("clipboard.history");
+        app.clip_expire();
         assert!(app.clips.borrow().is_empty());
         assert!(app.w.palette.is_none());
         assert_eq!(
             toast(&app).as_deref(),
-            Some("The system policy turns the clipboard history off.")
+            Some("The system policy does not allow “Clipboard history…”.")
         );
         policy::set_policy_for_test(Policy::unrestricted());
     }

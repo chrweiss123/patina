@@ -691,7 +691,7 @@ pub struct Terminal {
     /// The keys held for clicking a link (see `links.rs`), or off.
     pub link_modifier: LinkModifier,
     /// Minutes Patina keeps its copies in the clipboard history (0: no history, see
-    /// `cliphistory.rs`). Clamped to `0..=MAX_CLIPBOARD_HISTORY_MINUTES`.
+    /// `modules/clipboard/history.rs`). Clamped to `0..=MAX_CLIPBOARD_HISTORY_MINUTES`.
     pub clipboard_history_minutes: u32,
     /// The prompt's `user@host` in bold colour in the terminal and in the pane's header row
     /// (see `userhost.rs`).

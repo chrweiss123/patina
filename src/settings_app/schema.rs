@@ -94,6 +94,17 @@ pub fn core_schema() -> Schema {
         .expect("the core schema is valid")
 }
 
+/// The schema of the core without the sections of the modules that are off (the settings window
+/// of a module that is switched off shows nothing of it; its values stay in `settings.toml`).
+pub fn core_schema_for(modules: &crate::commands_facts::ModuleSet) -> Schema {
+    core_sections()
+        .into_iter()
+        .filter(|section| modules.is_enabled(section.owner.as_str()))
+        .fold(Schema::builder(), |b, s| b.section(s))
+        .build()
+        .expect("the core schema is valid")
+}
+
 /// Whether a section is one of the core (built from the table), not one a plugin added.
 pub fn is_core_section(id: &str) -> bool {
     SECTIONS.iter().any(|def| def.id == id)
