@@ -188,7 +188,6 @@ fn running_patina(sandbox: &Sandbox) -> fs::File {
         .mode_600()
         .open(sandbox.state().join("patina/session.json.lock"))
         .unwrap();
-    // SAFETY: `flock` on a descriptor that `file` owns.
     assert_eq!(
         // SAFETY: flock on a file descriptor that `file` owns; no memory is touched.
         unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
