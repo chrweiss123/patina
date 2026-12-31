@@ -23,6 +23,12 @@ class Hooks(unittest.TestCase):
         self.work = os.path.join(self.root, "work")
         self.tmp = os.path.join(self.root, "tmp")
         os.makedirs(self.tmp)
+        # The checkout of the job: job-completed.sh empties it. Never the real one: on a GitHub
+        # runner os.environ names it (GITHUB_WORKSPACE), and the hook would wipe the repository.
+        self.workspace = os.path.join(self.root, "workspace")
+        os.makedirs(self.workspace)
+        with open(os.path.join(self.workspace, "checked-out"), "w") as file:
+            file.write("x")
 
     def cleanup(self):
         subprocess.run(["chmod", "-R", "u+rwX", self.root], check=False)
@@ -44,7 +50,9 @@ class Hooks(unittest.TestCase):
             file.write("x")
 
     def run_hook(self, name):
-        env = dict(os.environ, GHCI_WORK=self.work, GHCI_TMP=self.tmp)
+        env = dict(
+            os.environ, GHCI_WORK=self.work, GHCI_TMP=self.tmp, GITHUB_WORKSPACE=self.workspace
+        )
         return subprocess.run(
             ["bash", os.path.join(HOOKS, name)], env=env, capture_output=True, text=True
         )
@@ -74,6 +82,7 @@ class Hooks(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         for name in ("job", "home", "_work/_actions"):
             self.assertFalse(os.path.exists(os.path.join(self.work, name)), name)
+        self.assertEqual(os.listdir(self.workspace), [])
 
     def test_a_job_does_not_start_on_what_could_not_be_emptied(self):
         # A job folder that is a file system of its own cannot be removed: simulated by a
