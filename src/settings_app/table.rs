@@ -305,6 +305,9 @@ const GROUP_LAYOUT: &[(&str, &str)] = &[
     ("single_tab", "All in one tab"),
 ];
 const CLOCKS: &[(&str, &str)] = &[("utc", "UTC"), ("local", "Local time")];
+const UNLOCKED_HOURS: &[(&str, &str)] =
+    &[("4", "4 h"), ("8", "8 h"), ("12", "12 h"), ("24", "24 h")];
+const QUICK_UNLOCK: &[(&str, &str)] = &[("off", "Off"), ("keyring", "Keyring"), ("tpm", "TPM 2.0")];
 const ACCESS: &[(&str, &str)] = &[
     ("free", "Free"),
     ("confirm", "Ask"),
@@ -627,7 +630,30 @@ pub(super) const ROWS: &[Row] = &[
         .kind(K::Set(CATEGORIES))
         .group("Presentation mode"),
     row("secrets.lock_after_minutes", "secrets", C::Secrets, "Lock the vault after")
-        .kind(K::Int(1, 720, 5)),
+        .kind(K::Int(1, 240, 5))
+        .group("Locking and notices"),
+    row("secrets.lock_on_screen_lock", "secrets", C::Secrets, "Lock when the screen locks")
+        .group("Locking and notices"),
+    row("secrets.max_unlocked_hours", "secrets", C::Secrets, "Unlock again after at most")
+        .kind(K::Choice(UNLOCKED_HOURS))
+        .group("Locking and notices"),
+    row("secrets.lock_notice", "secrets", C::Secrets, "Notice after an automatic lock")
+        .group("Locking and notices"),
+    row("secrets.pending_minutes", "secrets", C::Secrets, "Pending accesses expire after")
+        .kind(K::Int(1, 30, 1))
+        .group("Locking and notices"),
+    row("secrets.quick_unlock", "secrets", C::Secrets, "Quick unlock")
+        .kind(K::Choice(QUICK_UNLOCK))
+        .group("Locking and notices"),
+    row("secrets.quick_unlock_minutes", "secrets", C::Secrets, "Quick unlock stays possible for")
+        .kind(K::Int(5, 1440, 5))
+        .group("Locking and notices"),
+    row("secrets.clipboard_clear_seconds", "secrets", C::Secrets, "Clear a copied secret after")
+        .kind(K::Int(0, 300, 5))
+        .group("Protection"),
+    row("secrets.rotation_days", "secrets", C::Secrets, "Remind to change secrets older than")
+        .kind(K::Int(0, 3650, 30))
+        .group("Protection"),
     row("secrets.script_access", "secrets", C::Secrets, "Access for scripts")
         .kind(K::Choice(ACCESS)),
     row("secrets.kdbx_files", "secrets", C::Secrets, "KeePass files").kind(K::Texts),

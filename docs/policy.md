@@ -234,6 +234,14 @@ levels = true
 level_names = ["public", "internal", "confidential", "secret"]
 redact = true
 redact_categories = ["ip", "host", "user", "secret", "email", "custom"]
+
+[secrets]
+max_idle_minutes = 240
+max_unlocked_hours = 24
+force_screen_lock = false
+max_pending_minutes = 30
+quick_unlock = "any"
+max_clipboard_seconds = 300
 ```
 
 - `[plugins] store_mib`: the most one plugin's key-value store holds, 0 to 16 MiB (the default
@@ -249,6 +257,16 @@ redact_categories = ["ip", "host", "user", "secret", "email", "custom"]
   with these names (lowest first). `redact`, `redact_categories`: the redaction before sending,
   held on or off, and what it replaces. The policy can hold redaction on; it cannot switch it
   off for the user.
+
+- `[secrets]`: limits on the vault's lock rules. They only tighten: the user's own value stays
+  where it is stricter, and the page shows which rules the policy holds.
+  `max_idle_minutes` (1 to 240) and `max_unlocked_hours` (4, 8, 12 or 24) cap the idle time and
+  the time until a full unlock is needed again; `force_screen_lock = true` keeps "lock with the
+  screen" on; `max_pending_minutes` (1 to 30) caps how long accesses wait for an unlock;
+  `quick_unlock` is `"any"`, `"tpm"` (keyring unlock is not allowed) or `"off"`;
+  `max_clipboard_seconds` (5 to 300) forces a copied secret off the clipboard after at most
+  that long. A value at the top of its range is no limit. A value that cannot be read counts
+  as the strictest one.
 
 ## Allowed plugins and repositories
 

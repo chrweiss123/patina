@@ -114,7 +114,15 @@ guest_minutes = 60         # a guest's one-time code and access, 5 to 480
 idle_minutes = 15          # guests end after this long without typing in Patina, 1 to 240
 
 [secrets]                  # Patina Secrets (see Secrets)
-lock_after_minutes = 10    # the vault locks after this long without use, 1 to 720; always when the screen locks
+lock_after_minutes = 15    # the vault locks after this long without use, 1 to 240
+lock_on_screen_lock = true # the vault locks with the screen (turning it off is allowed, with a warning on the page)
+max_unlocked_hours = "12"  # the password is asked again after at most this long: "4", "8", "12" or "24"
+lock_notice = true         # after an automatic lock, a notice with the reason and the time stays until dismissed
+pending_minutes = 10       # an access that waited for the unlock expires after this long, 1 to 30
+quick_unlock = "off"       # "off", "keyring" or "tpm": open again after the idle lock without the password
+quick_unlock_minutes = 60  # quick unlock stays possible this long, 5 to 1440
+clipboard_clear_seconds = 30  # a copied secret leaves the clipboard after this long (only if still there), 5 to 300; 0 = never
+rotation_days = 0          # remind to change secrets older than this many days, 0 = off, up to 3650
 script_access = "confirm"  # level for scripts: "free", "confirm", "confirm-touch", "blocked"; a secret's stricter level wins
 kdbx_files = []            # KeePass files of the Secrets page: "/path/file.kdbx" or "/path/file.kdbx\t/path/key.keyx" (never a password)
 

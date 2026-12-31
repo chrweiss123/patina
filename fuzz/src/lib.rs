@@ -189,6 +189,16 @@ mod patina {
             #[path = "../../../fuzz/src/secrets_app_stub.rs"]
             pub mod app;
             pub mod vault;
+            // The lock rules and the settings of the vault, the descriptors of the second
+            // factors and the sealed blob of quick unlock (no clock, no D-Bus, no keyring).
+            pub mod session {
+                pub mod factors;
+                pub mod settings;
+                pub use settings::{
+                    LockRules, QuickCeiling, QuickMode, Rule, RuleId, RuleValue, SecretSettings,
+                    SecretsPolicy, Strength,
+                };
+            }
             // The vault format 2: its parser and the opening of its entries (no files, no keyring).
             pub mod vault2;
         }

@@ -24,7 +24,8 @@ use super::log::Decision;
 use super::peer::Requester;
 use super::proto::{Answer, Denied};
 use crate::modules::secrets::sources::SecretRef;
-use crate::modules::secrets::vault::{Approval, Credential, FidoError, SecretValue, Vault};
+use crate::modules::secrets::vault::{Approval, Credential, FidoError, SecretValue};
+use crate::modules::secrets::vault2::Vault;
 use crate::rights_app::{self, SecretRun};
 use patina_rights::Subject;
 
@@ -63,6 +64,11 @@ pub trait Source {
     fn value(&self, name: &SecretRef) -> Option<SecretValue>;
     /// The security key for "confirm + touch", if one is set up.
     fn credential(&self) -> Option<Credential>;
+    /// Every security key the vault knows (a spare opens it as well): "confirm + touch" is
+    /// satisfied by a touch on any of them.
+    fn credentials(&self) -> Vec<Credential> {
+        self.credential().into_iter().collect()
+    }
     /// Whether `name` (that has no level) is in a source that is locked: the answer is
     /// "locked" rather than "not found".
     fn locked(&self, _name: &SecretRef) -> bool {
@@ -86,7 +92,14 @@ impl Source for Vault {
     }
 
     fn credential(&self) -> Option<Credential> {
-        Vault::credential(self)
+        self.credentials().into_iter().next()
+    }
+
+    fn credentials(&self) -> Vec<Credential> {
+        self.factors()
+            .iter()
+            .filter_map(crate::modules::secrets::session::factors::credential_of)
+            .collect()
     }
 }
 
@@ -213,7 +226,7 @@ pub fn evaluate_for(
     }
     match level {
         Approval::Blocked => Verdict::Answer(Answer::Denied(Denied::Blocked), level),
-        Approval::ConfirmTouch if source.credential().is_none() => {
+        Approval::ConfirmTouch if source.credentials().is_empty() => {
             Verdict::Answer(Answer::Denied(Denied::NoSecurityKey), level)
         }
         Approval::Free => {
@@ -300,7 +313,8 @@ impl Pending {
 #[derive(Debug)]
 pub struct TouchJob {
     pub id: u64,
-    pub credential: Credential,
+    /// Any of them satisfies the touch.
+    pub credentials: Vec<Credential>,
 }
 
 /// The waiting requests.
@@ -446,10 +460,13 @@ impl Broker {
                 pending.armed_at = None;
             }
             Verdict::Ask(Approval::ConfirmTouch) => {
-                let credential = source?.credential()?;
+                let credentials = source?.credentials();
+                if credentials.is_empty() {
+                    return None;
+                }
                 pending.phase = Phase::Touch;
                 pending.deadline = now + TOUCH_WAIT;
-                return Some(TouchJob { id, credential });
+                return Some(TouchJob { id, credentials });
             }
             Verdict::Ask(level) => {
                 let pending = self.queue.pop_front()?;

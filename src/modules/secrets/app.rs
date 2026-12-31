@@ -21,15 +21,19 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use iced::Task;
+use zeroize::Zeroizing;
 
 use crate::i18n::tr;
+use crate::modules::secrets::session::factors::Factors;
+use crate::modules::secrets::session::ops::{self, CreateSpec, Done, FactorChoice, Op, OpError};
+use crate::modules::secrets::session::{BootTime, VaultState};
 use crate::modules::secrets::settings::{
     self as settings_secrets, KeyChange, Phase, Request, Row, Shown,
 };
 use crate::modules::secrets::vault::{
-    self as secrets, Error, FactorChange, Fido2, Fido2Cli, LockReason, NewEntry, NewKey, NoFido,
-    Password, SecondFactor, SecretName, SecretValue, Vault,
+    self as secrets, NewEntry, Password, SecretName, SecretValue,
 };
+use crate::modules::secrets::vault2::{Credential, Env, Error, OpenOptions, RecoveryCode, Vault};
 use crate::{updater, App, Message};
 
 /// A result handed from a background thread to the app once.
@@ -60,12 +64,43 @@ impl<T> std::fmt::Debug for Handoff<T> {
     }
 }
 
+/// How a vault came to be open.
+#[allow(dead_code, reason = "called by the pages of the UI stage")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum How {
+    Created,
+    /// With the password (and the factor), or a recovery code.
+    Unlocked,
+    /// Quick unlock after the idle lock; `full` is when the vault was last opened in full.
+    Quick,
+    /// Imported from the vault of 3.0.
+    Imported,
+}
+
+/// An opened vault and what came with it.
+pub(crate) struct Opened {
+    pub vault: Vault,
+    /// The recovery code of a new or imported vault: shown once.
+    pub recovery: Option<RecoveryCode>,
+    /// Quick unlock: the time of the last full unlock.
+    pub full_unlock: Option<BootTime>,
+    /// The copy of the vault of 3.0 that the import made first.
+    pub backup: Option<std::path::PathBuf>,
+}
+
+/// The vault comes back from a job, with its outcome.
+pub(crate) struct JobDone {
+    /// `None`: the thread died; the vault went with it (wiped).
+    pub vault: Option<Vault>,
+    pub result: Result<Vec<Done>, OpError>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum Msg {
-    /// A vault was made (`true`) or unlocked, or why not.
-    Opened(bool, Handoff<Result<Vault, Error>>),
-    /// The new key of "Change password", or why not.
-    Rekeyed(Handoff<Result<NewKey, Error>>),
+    /// A vault was made, unlocked or imported, or why not.
+    Opened(How, Handoff<Result<Opened, OpError>>),
+    /// A job of `secrets_job` ended.
+    Job(Handoff<JobDone>),
     /// A shown value may have to go (every second while one is shown).
     RevealTick,
     /// A message of the secret card.
@@ -83,38 +118,48 @@ pub(crate) enum Cmd {
     Show(String),
 }
 
-/// The security key tools, or none (a vault without a key needs none; one with a key then
-/// fails with the message that names the package).
-fn security_key() -> Box<dyn Fido2> {
-    match Fido2Cli::find() {
-        Ok(cli) => Box::new(cli),
-        Err(_) => Box::new(NoFido),
-    }
+/// What the Secrets page shows besides the vault's list: results the user has to see once
+/// (a recovery code), the progress of a long job, the import. The pages read it, nothing else
+/// writes to it but the code in this file.
+#[derive(Default)]
+pub(crate) struct SecretsUi {
+    /// The recovery code of a new vault or of "New recovery code": shown once, wiped when the
+    /// user says it is written down ([`App::secrets_recovery_seen`]).
+    pub recovery_code: Option<Zeroizing<String>>,
+    /// The progress of the running job.
+    pub progress: ops::Shared,
+    /// What the running job is.
+    pub working: Option<Working>,
+    /// The import of the vault of 3.0.
+    pub import: ImportUi,
+    /// The last result of a job: the text, and whether it is an error.
+    pub result: Option<(String, bool)>,
 }
 
-/// Makes the vault (on a background thread).
-pub(crate) fn create_job(
-    path: &std::path::Path,
-    password: &Password,
-    key: Option<(&dyn Fido2, Option<&Password>)>,
-) -> Result<Vault, Error> {
-    let second = match key {
-        Some((fido, pin)) => SecondFactor::SecurityKey { fido, pin },
-        None => SecondFactor::None,
-    };
-    Vault::create(path, password, second)
+#[allow(dead_code, reason = "called by the pages of the UI stage")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Working {
+    Creating,
+    Unlocking,
+    Quick,
+    Job,
+    Importing,
 }
 
-/// Opens the vault (on a background thread).
-pub(crate) fn unlock_job(
-    path: &std::path::Path,
-    password: &Password,
-    fido: &dyn Fido2,
-) -> Result<Vault, Error> {
-    Vault::unlock(path, password, fido)
+#[derive(Default)]
+pub(crate) struct ImportUi {
+    /// The copy of the old vault made before the import.
+    pub backup: Option<std::path::PathBuf>,
+    pub error: Option<String>,
 }
 
-/// The entry as a new one (to put it back after a failed rename).
+fn env() -> Env {
+    #[cfg(not(test))]
+    return Env::system();
+    #[cfg(test)]
+    return crate::modules::secrets::vault2::test_env();
+}
+
 fn entry_again(entry: &secrets::Entry) -> NewEntry {
     NewEntry {
         value: entry.value().clone(),
@@ -125,6 +170,34 @@ fn entry_again(entry: &secrets::Entry) -> NewEntry {
     }
 }
 
+/// Opens the vault (on a background thread).
+pub(crate) fn unlock_job(
+    path: &std::path::Path,
+    password: &Password,
+    key_file: Option<std::path::PathBuf>,
+) -> Result<Opened, OpError> {
+    let fido = ops::security_key();
+    let factors = Factors {
+        fido: fido.as_ref(),
+        key_file,
+    };
+    let vault = Vault::open(
+        env(),
+        path,
+        Credential::Password {
+            password,
+            factors: &factors,
+        },
+        OpenOptions::default(),
+    )?;
+    Ok(Opened {
+        vault,
+        recovery: None,
+        full_unlock: None,
+        backup: None,
+    })
+}
+
 impl App {
     /// Whether the module is on (see `modules.toml`). Off, the vault stays locked and nothing of
     /// it answers.
@@ -132,12 +205,19 @@ impl App {
         self.modules.is_enabled(super::ID)
     }
 
+    /// The lock rules that apply now: the settings, tightened by the system policy.
+    pub(crate) fn secret_rules(&self) -> crate::modules::secrets::session::LockRules {
+        self.settings
+            .secrets
+            .effective(&crate::policy::current().secrets)
+    }
+
     /// The module was switched off: the vault is locked (key and values wiped, the file stays),
     /// the password managers lock with it, scripts are not served and every card, form and
     /// background answer that could bring a value back is dropped. The filler needs this module,
     /// so it went off before (see `password_stop`).
     pub(crate) fn secrets_stop_all(&mut self) {
-        self.secrets.lock();
+        self.secrets.quit();
         // The managers follow the lock (`secrets_sync`); their listings are forgotten.
         let task = self.secrets_sync();
         self.command_tasks.push(task);
@@ -146,6 +226,7 @@ impl App {
         for win in self.windows_mut() {
             win.secret_card = None;
         }
+        self.secrets_ui = SecretsUi::default();
         if let Some(dialog) = &mut self.settings_dialog {
             // What was typed on the page (a password, a PIN, a value) is wiped with it.
             dialog.secrets = settings_secrets::State::default();
@@ -157,7 +238,12 @@ impl App {
         let shown = match self.secrets.vault() {
             Some(vault) => Shown {
                 phase: Phase::Unlocked,
-                has_key: vault.has_security_key(),
+                has_key: vault.status().locks.iter().any(|lock| {
+                    matches!(
+                        lock.kind,
+                        crate::modules::secrets::vault2::LockType::PasswordWithFactor(_)
+                    )
+                }),
                 rows: vault
                     .entries()
                     .map(|(name, entry)| Row {
@@ -168,15 +254,26 @@ impl App {
                     })
                     .collect(),
             },
-            None if self.secrets.path().is_none() => Shown {
-                phase: Phase::Unavailable,
-                ..Shown::default()
+            None => match self.secrets.state() {
+                VaultState::Unavailable => Shown {
+                    phase: Phase::Unavailable,
+                    ..Shown::default()
+                },
+                VaultState::Locked => Shown {
+                    phase: Phase::Locked,
+                    ..Shown::default()
+                },
+                // Unlocked, but at work: the list comes back with the vault.
+                VaultState::Busy | VaultState::Unlocked => Shown {
+                    phase: Phase::Unlocked,
+                    ..self
+                        .settings_dialog
+                        .as_ref()
+                        .map(|dialog| dialog.secrets.shown.clone())
+                        .unwrap_or_default()
+                },
+                VaultState::NoVault | VaultState::MigrationPending(_) => Shown::default(),
             },
-            None if self.secrets.exists() => Shown {
-                phase: Phase::Locked,
-                ..Shown::default()
-            },
-            None => Shown::default(),
         };
         if let Some(dialog) = &mut self.settings_dialog {
             if dialog.secrets.shown != shown {
@@ -193,6 +290,7 @@ impl App {
     }
 
     fn secrets_finished(&mut self, text: &str, error: bool) {
+        self.secrets_ui.result = Some((text.to_owned(), error));
         if let Some(page) = self.secrets_page() {
             page.finished(text.to_owned(), error);
         }
@@ -204,6 +302,210 @@ impl App {
             .borrow_mut()
             .forget(|text| !secrets::mask::finds(text).is_empty());
     }
+
+    #[allow(dead_code, reason = "called by the pages of the UI stage")]
+    /// The user wrote the recovery code down: it is wiped.
+    pub(crate) fn secrets_recovery_seen(&mut self) {
+        self.secrets_ui.recovery_code = None;
+    }
+
+    // ----- commands for the pages (the UI of the Secrets page and its dialogs) --------------
+
+    /// Makes the vault (a thread). The result arrives as `Msg::Opened(How::Created, ..)`.
+    pub(crate) fn secrets_create_vault(&mut self, spec: CreateSpec) -> Task<Message> {
+        let Some(path) = self.secrets.path().map(std::path::Path::to_path_buf) else {
+            self.secrets_finished(tr("There is no vault yet."), true);
+            return Task::none();
+        };
+        self.secrets_ui.working = Some(Working::Creating);
+        Task::perform(
+            updater::blocking(move || {
+                ops::create(env(), &path, spec).map(|(vault, recovery)| Opened {
+                    vault,
+                    recovery,
+                    full_unlock: None,
+                    backup: None,
+                })
+            }),
+            |result| {
+                let result =
+                    result.unwrap_or(Err(OpError::Vault(Error::Io(std::io::ErrorKind::Other))));
+                Message::Secrets(Msg::Opened(How::Created, Handoff::new(result)))
+            },
+        )
+    }
+
+    /// Unlocks with the password; `key_file` for a lock whose factor is a key file.
+    pub(crate) fn secrets_unlock_with(
+        &mut self,
+        password: Password,
+        key_file: Option<std::path::PathBuf>,
+    ) -> Task<Message> {
+        let Some(path) = self.secrets.path().map(std::path::Path::to_path_buf) else {
+            return Task::none();
+        };
+        // A screen lock while it runs keeps the vault locked (see `Secrets::opened`).
+        self.secrets.begin_unlock();
+        self.secrets_ui.working = Some(Working::Unlocking);
+        Task::perform(
+            updater::blocking(move || unlock_job(&path, &password, key_file)),
+            |result| {
+                let result =
+                    result.unwrap_or(Err(OpError::Vault(Error::Io(std::io::ErrorKind::Other))));
+                Message::Secrets(Msg::Opened(How::Unlocked, Handoff::new(result)))
+            },
+        )
+    }
+
+    #[allow(dead_code, reason = "called by the pages of the UI stage")]
+    /// Unlocks with the recovery code.
+    pub(crate) fn secrets_unlock_recovery(&mut self, code: RecoveryCode) -> Task<Message> {
+        let Some(path) = self.secrets.path().map(std::path::Path::to_path_buf) else {
+            return Task::none();
+        };
+        self.secrets.begin_unlock();
+        self.secrets_ui.working = Some(Working::Unlocking);
+        Task::perform(
+            updater::blocking(move || {
+                Vault::open(
+                    env(),
+                    &path,
+                    Credential::Recovery(&code),
+                    OpenOptions::default(),
+                )
+                .map(|vault| Opened {
+                    vault,
+                    recovery: None,
+                    full_unlock: None,
+                    backup: None,
+                })
+                .map_err(OpError::from)
+            }),
+            |result| {
+                let result =
+                    result.unwrap_or(Err(OpError::Vault(Error::Io(std::io::ErrorKind::Other))));
+                Message::Secrets(Msg::Opened(How::Unlocked, Handoff::new(result)))
+            },
+        )
+    }
+
+    #[allow(dead_code, reason = "called by the pages of the UI stage")]
+    /// Quick unlock after the idle lock (the page offers it while
+    /// `secrets.status(..).quick` says so).
+    pub(crate) fn secrets_quick_unlock(&mut self) -> Task<Message> {
+        let Some(job) = self.secrets.quick_job() else {
+            return Task::none();
+        };
+        self.secrets.begin_unlock();
+        self.secrets_ui.working = Some(Working::Quick);
+        Task::perform(
+            updater::blocking(move || {
+                job.run(env())
+                    .map(|(vault, full)| Opened {
+                        vault,
+                        recovery: None,
+                        full_unlock: Some(full),
+                        backup: None,
+                    })
+                    .map_err(OpError::from)
+            }),
+            |result| {
+                let result =
+                    result.unwrap_or(Err(OpError::Vault(Error::Io(std::io::ErrorKind::Other))));
+                Message::Secrets(Msg::Opened(How::Quick, Handoff::new(result)))
+            },
+        )
+    }
+
+    /// Runs `ops` one after the other on the open vault (a thread). While it runs the vault
+    /// cannot be read; the progress is `secrets_ui.progress`. The result arrives as
+    /// `Msg::Job`; [`App::secrets_message`] puts the vault back and says what came of it.
+    pub(crate) fn secrets_job(
+        &mut self,
+        operations: Vec<Op>,
+        key_file: Option<std::path::PathBuf>,
+    ) -> Task<Message> {
+        let Some(mut vault) = self.secrets.start_job() else {
+            self.secrets_finished(tr("Unlock the vault first (Settings → Secrets)."), true);
+            return Task::none();
+        };
+        self.secrets_ui.working = Some(Working::Job);
+        let progress = self.secrets_ui.progress.clone();
+        Task::perform(
+            updater::blocking(move || {
+                let mut done = Vec::new();
+                for op in operations {
+                    match ops::run(&mut vault, op, key_file.clone(), &progress) {
+                        Ok(one) => done.push(one),
+                        Err(err) => {
+                            return JobDone {
+                                vault: Some(vault),
+                                result: Err(err),
+                            }
+                        }
+                    }
+                }
+                JobDone {
+                    vault: Some(vault),
+                    result: Ok(done),
+                }
+            }),
+            |result| match result {
+                Ok(done) => Message::Secrets(Msg::Job(Handoff::new(done))),
+                // The thread panicked: the vault is gone with it (wiped); nothing comes back.
+                Err(_) => Message::Secrets(Msg::Job(Handoff::new(JobDone {
+                    vault: None,
+                    result: Err(OpError::Vault(Error::Io(std::io::ErrorKind::Other))),
+                }))),
+            },
+        )
+    }
+
+    #[allow(dead_code, reason = "called by the pages of the UI stage")]
+    /// Imports the vault of 3.0 (a thread): `password` opens the old one and becomes the new
+    /// one's password. A copy of the old file is made first, the old file stays untouched.
+    pub(crate) fn secrets_import(&mut self, password: Password, spec: CreateSpec) -> Task<Message> {
+        let (Some(new), Some(old)) = (
+            self.secrets.path().map(std::path::Path::to_path_buf),
+            self.secrets.legacy_path().map(std::path::Path::to_path_buf),
+        ) else {
+            return Task::none();
+        };
+        self.secrets_ui.working = Some(Working::Importing);
+        self.secrets_ui.import = ImportUi::default();
+        let progress = self.secrets_ui.progress.clone();
+        Task::perform(
+            updater::blocking(move || {
+                let fido = ops::security_key();
+                crate::modules::secrets::vault2::migrate_legacy(
+                    env(),
+                    &old,
+                    &new,
+                    &password,
+                    fido.as_ref(),
+                    (spec.cipher, spec.params),
+                    &mut |p| progress.set(p),
+                )
+                .map(|migrated| (migrated.vault, migrated.recovery_code, migrated.backup))
+                .map_err(OpError::from)
+            }),
+            |result| {
+                let result =
+                    result.unwrap_or(Err(OpError::Vault(Error::Io(std::io::ErrorKind::Other))));
+                Message::Secrets(Msg::Opened(
+                    How::Imported,
+                    Handoff::new(result.map(|(vault, code, backup)| Opened {
+                        vault,
+                        recovery: Some(code),
+                        full_unlock: None,
+                        backup: Some(backup),
+                    })),
+                ))
+            },
+        )
+    }
+
+    // ----- what the old page of this module asks for ---------------------------------------
 
     /// Something the "Secrets" page asks for.
     pub(crate) fn secrets_request(&mut self, request: Request) -> Task<Message> {
@@ -276,46 +578,22 @@ impl App {
     }
 
     fn secrets_create(&mut self) -> Task<Message> {
-        let Some(path) = self.secrets.path().map(std::path::Path::to_path_buf) else {
-            self.secrets_finished(tr("There is no vault yet."), true);
-            return Task::none();
-        };
         let Some((password, with_key, pin)) = self.secrets_page().map(|page| page.take_create())
         else {
             return Task::none();
         };
-        Task::perform(
-            updater::blocking(move || {
-                if with_key {
-                    let fido = Fido2Cli::find()?;
-                    create_job(&path, &password, Some((&fido as &dyn Fido2, pin.as_ref())))
-                } else {
-                    create_job(&path, &password, None)
-                }
-            }),
-            |result| {
-                let result = result.unwrap_or(Err(Error::Io(std::io::ErrorKind::Other)));
-                Message::Secrets(Msg::Opened(true, Handoff::new(result)))
-            },
-        )
+        let mut spec = CreateSpec::standard(password);
+        if with_key {
+            spec.factor = FactorChoice::SecurityKey { pin };
+        }
+        self.secrets_create_vault(spec)
     }
 
     fn secrets_unlock(&mut self) -> Task<Message> {
-        let Some(path) = self.secrets.path().map(std::path::Path::to_path_buf) else {
-            return Task::none();
-        };
         let Some(password) = self.secrets_page().map(|page| page.take_unlock()) else {
             return Task::none();
         };
-        // A screen lock while it runs keeps the vault locked (see `Secrets::opened`).
-        self.secrets.begin_unlock();
-        Task::perform(
-            updater::blocking(move || unlock_job(&path, &password, security_key().as_ref())),
-            |result| {
-                let result = result.unwrap_or(Err(Error::Io(std::io::ErrorKind::Other)));
-                Message::Secrets(Msg::Opened(false, Handoff::new(result)))
-            },
-        )
+        self.secrets_unlock_with(password, None)
     }
 
     fn secrets_save(&mut self) {
@@ -372,68 +650,57 @@ impl App {
         }
     }
 
+    /// "Change password" of the page: the password (and the key derivation setting as it is),
+    /// and what happens to the security key.
     fn secrets_rekey(&mut self) -> Task<Message> {
         let Some((current, new, change, pin)) =
             self.secrets_page().and_then(|page| page.take_rekey())
         else {
             return Task::none();
         };
-        let change = match change {
-            KeyChange::Keep => FactorChange::Keep,
-            KeyChange::Add => FactorChange::Add,
-            KeyChange::Remove => FactorChange::Remove,
-        };
-        let Some(vault) = self.secrets.vault_mut() else {
-            if let Some(page) = self.secrets_page() {
-                page.rekeyed(Err(Error::NoVault.to_string()));
-            }
-            return Task::none();
-        };
-        let request = vault.rekey_request(current, new, change);
-        Task::perform(
-            updater::blocking(move || request.derive(security_key().as_ref(), pin.as_ref())),
-            |result| {
-                let result = result.unwrap_or(Err(Error::Io(std::io::ErrorKind::Other)));
-                Message::Secrets(Msg::Rekeyed(Handoff::new(result)))
-            },
-        )
+        let mut operations = vec![Op::ChangePassword {
+            current: Some(current),
+            new,
+            params: None,
+            allow_weaker: false,
+            drop_unavailable: false,
+        }];
+        match change {
+            KeyChange::Keep => {}
+            KeyChange::Add => operations.push(Op::AddSecurityKey {
+                pin,
+                label: String::new(),
+            }),
+            KeyChange::Remove => operations.push(Op::RemoveFactors {
+                label: String::new(),
+            }),
+        }
+        self.secrets_job(operations, None)
     }
 
     pub(crate) fn secrets_message(&mut self, message: Msg) -> Task<Message> {
         if !self.secrets_on() {
             // An unlock that was on its way finishes into nothing: the vault it opened is
             // dropped (wiped) here, never installed.
-            if let Msg::Opened(_, result) = message {
-                drop(result.take());
-            } else if let Msg::Rekeyed(result) = message {
-                drop(result.take());
+            match message {
+                Msg::Opened(_, result) => drop(result.take()),
+                Msg::Job(done) => drop(done.take()),
+                _ => {}
             }
             return Task::none();
         }
         match message {
-            Msg::Opened(created, result) => {
+            Msg::Opened(how, result) => {
                 let Some(result) = result.take() else {
                     return Task::none();
                 };
-                self.secrets_opened(created, result);
+                self.secrets_opened(how, result);
             }
-            Msg::Rekeyed(result) => {
-                let Some(result) = result.take() else {
+            Msg::Job(done) => {
+                let Some(done) = done.take() else {
                     return Task::none();
                 };
-                let applied = result.and_then(|key| {
-                    self.secrets
-                        .vault_mut()
-                        .ok_or(Error::NoVault)?
-                        .apply_rekey(key)
-                });
-                let outcome = match applied {
-                    Ok(()) => Ok(tr("The password is changed.").to_owned()),
-                    Err(err) => Err(err.to_string()),
-                };
-                if let Some(page) = self.secrets_page() {
-                    page.rekeyed(outcome);
-                }
+                self.secrets_job_done(done);
             }
             Msg::RevealTick => {
                 let now = Instant::now();
@@ -453,11 +720,65 @@ impl App {
         Task::none()
     }
 
-    /// A vault was made or unlocked (or why not).
-    pub(crate) fn secrets_opened(&mut self, created: bool, result: Result<Vault, Error>) {
+    /// A job ended: the vault is back (or wiped, if the vault locked meanwhile).
+    fn secrets_job_done(&mut self, done: JobDone) {
+        self.secrets_ui.working = None;
+        let JobDone { vault, result } = done;
+        if !self.secrets.finish_job(vault) {
+            self.secrets_finished(tr("The vault was locked while it worked."), true);
+            return;
+        }
+        self.secrets_forget_clips();
+        let outcome = match result {
+            Ok(done) => {
+                let mut text = tr("The change is saved.").to_owned();
+                for one in done {
+                    match one {
+                        Done::RecoveryCode(code) => {
+                            self.secrets_ui.recovery_code = Some(code.to_text());
+                        }
+                        Done::Rekeyed(report) => {
+                            if let Some(code) = report.recovery_code {
+                                self.secrets_ui.recovery_code = Some(code.to_text());
+                            }
+                            text = tr("The vault has a new key.").to_owned();
+                        }
+                        Done::PasswordChanged(_) => {
+                            text = tr("The password is changed.").to_owned();
+                        }
+                        Done::BackedUp(_) => text = tr("The backup is written.").to_owned(),
+                        Done::LockAdded(_) | Done::FactorsRemoved | Done::LockRemoved => {}
+                    }
+                }
+                Ok(text)
+            }
+            Err(err) => Err(err.to_string()),
+        };
+        if let Some(page) = self.secrets_page() {
+            page.rekeyed(outcome.clone());
+        }
+        match outcome {
+            Ok(text) => self.secrets_finished(&text, false),
+            Err(text) => self.secrets_finished(&text, true),
+        }
+    }
+
+    /// A vault was made, unlocked or imported (or why not).
+    pub(crate) fn secrets_opened(&mut self, how: How, result: Result<Opened, OpError>) {
+        self.secrets_ui.working = None;
         match result {
-            Ok(vault) => {
-                if !self.secrets.opened(vault) {
+            Ok(opened) => {
+                let Opened {
+                    vault,
+                    recovery,
+                    full_unlock,
+                    backup,
+                } = opened;
+                let accepted = match full_unlock {
+                    Some(full) => self.secrets.opened_quick(vault, full),
+                    None => self.secrets.opened(vault),
+                };
+                if !accepted {
                     // The screen was locked while it ran.
                     self.secrets_finished(
                         tr("The screen was locked meanwhile: unlock the vault again."),
@@ -466,30 +787,39 @@ impl App {
                     self.secrets_page_refresh();
                     return;
                 }
+                if how == How::Imported {
+                    self.secrets.imported();
+                    self.secrets_ui.import.backup = backup;
+                }
+                if let Some(code) = recovery {
+                    self.secrets_ui.recovery_code = Some(code.to_text());
+                }
                 self.secrets_forget_clips();
-                let text = if created {
-                    tr("The vault is created and unlocked.")
-                } else {
-                    tr("The vault is unlocked.")
+                let text = match how {
+                    How::Created => tr("The vault is created and unlocked."),
+                    How::Imported => tr("The vault of the earlier version is taken over."),
+                    How::Unlocked | How::Quick => tr("The vault is unlocked."),
                 };
                 self.secrets_finished(text, false);
             }
-            Err(err) => self.secrets_finished(&err.to_string(), true),
+            Err(err) => {
+                if how == How::Imported {
+                    self.secrets_ui.import.error = Some(err.to_string());
+                }
+                self.secrets_finished(&err.to_string(), true);
+            }
         }
         self.secrets_page_refresh();
     }
 
-    /// The regular check while unlocked; a lock it made is said and the views forget.
+    /// The regular check (every second while it matters): locks by the rules, says so.
     pub(crate) fn secrets_tick(&mut self) {
-        let Some(reason) = self.secrets.tick(&self.settings.secrets) else {
+        let rules = self.secret_rules();
+        let Some(reason) = self.secrets.tick(&rules) else {
             return;
         };
         self.secrets_page_refresh();
-        let text = match reason {
-            LockReason::Idle => tr("The vault locked itself after the idle time."),
-            LockReason::ScreenLocked => tr("The vault locked itself because the screen locked."),
-        };
-        self.show_toast(text.to_owned());
+        self.show_toast(reason.text().to_owned());
     }
 
     /// Whether a value is shown for a moment (the reveal timer runs).
@@ -686,7 +1016,8 @@ mod tests {
     /// An app whose vault lives in `dir`, with the settings open at the "Secrets" page.
     fn app_in(dir: &crate::test_dir::TempDir) -> App {
         let mut app = crate::test_env::app();
-        app.secrets = secrets::Secrets::new(Some(dir.path().join("vault")));
+        app.secrets =
+            crate::modules::secrets::session::Secrets::new(Some(dir.path().join("vault")));
         app.open_settings();
         let _ = app.update(Message::Settings(SettingsMessage::Select(
             Category::Secrets,
@@ -708,8 +1039,18 @@ mod tests {
         // The task took the password out of the page.
         assert!(page(app).password.is_empty() && page(app).repeat.is_empty());
         let path = app.secrets.path().unwrap().to_path_buf();
-        let result = create_job(&path, &Password::new(password.as_bytes()), None);
-        app.secrets_opened(true, result);
+        let result = ops::create(
+            env(),
+            &path,
+            CreateSpec::standard(Password::new(password.as_bytes())),
+        )
+        .map(|(vault, recovery)| Opened {
+            vault,
+            recovery,
+            full_unlock: None,
+            backup: None,
+        });
+        app.secrets_opened(How::Created, result);
     }
 
     fn unlock(app: &mut App, password: &str) {
@@ -717,8 +1058,11 @@ mod tests {
         page_msg(app, PageMsg::Unlock);
         assert!(page(app).password.is_empty(), "the field is wiped at once");
         let path = app.secrets.path().unwrap().to_path_buf();
-        let result = unlock_job(&path, &Password::new(password.as_bytes()), &NoFido);
-        let _ = app.update(Message::Secrets(Msg::Opened(false, Handoff::new(result))));
+        let result = unlock_job(&path, &Password::new(password.as_bytes()), None);
+        let _ = app.update(Message::Secrets(Msg::Opened(
+            How::Unlocked,
+            Handoff::new(result),
+        )));
     }
 
     fn save(app: &mut App, name: &str, value: &str, user: &str, used: &str) {
@@ -919,13 +1263,24 @@ mod tests {
         let page_state = &mut app.settings_dialog.as_mut().unwrap().secrets;
         assert_eq!(page_state.update(PageMsg::Rekey), Some(Request::Rekey));
         let (current, new, _, _) = page_state.take_rekey().unwrap();
-        let request =
-            app.secrets
-                .vault_mut()
-                .unwrap()
-                .rekey_request(current, new, FactorChange::Keep);
-        let key = request.derive(&NoFido, None);
-        let _ = app.update(Message::Secrets(Msg::Rekeyed(Handoff::new(key))));
+        let mut vault = app.secrets.start_job().unwrap();
+        let result = ops::run(
+            &mut vault,
+            Op::ChangePassword {
+                current: Some(current),
+                new,
+                params: None,
+                allow_weaker: false,
+                drop_unavailable: false,
+            },
+            None,
+            &app.secrets_ui.progress.clone(),
+        );
+        let done = JobDone {
+            vault: Some(vault),
+            result: result.map(|done| vec![done]),
+        };
+        let _ = app.update(Message::Secrets(Msg::Job(Handoff::new(done))));
         assert!(page(&app).rekey.is_none(), "{:?}", page(&app).rekey);
         app.secrets.lock();
         app.secrets_page_refresh();
@@ -1046,8 +1401,11 @@ mod tests {
         // The file stays where it was.
         assert!(path.exists());
         // An unlock that was on its way finishes into nothing.
-        let opened = unlock_job(&path, &Password::new(b"correct horse battery"), &NoFido);
-        let _ = app.update(Message::Secrets(Msg::Opened(false, Handoff::new(opened))));
+        let opened = unlock_job(&path, &Password::new(b"correct horse battery"), None);
+        let _ = app.update(Message::Secrets(Msg::Opened(
+            How::Unlocked,
+            Handoff::new(opened),
+        )));
         assert!(!app.secrets.is_unlocked());
         // The page asks for nothing: no unlock, no card.
         let _ = app.secrets_request(Request::Unlock);
