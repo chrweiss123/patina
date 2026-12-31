@@ -509,7 +509,13 @@ pub static ROWS: &[Row] = &[
         Some("tmux.attached"),
     )
     .right("tmux.connect"),
-    row("preview.open", "Open preview…", Some("ctrl+shift+alt+o"), Some("")).owner("preview"),
+    row(
+        "preview.open",
+        "Open preview…",
+        Some("ctrl+shift+alt+o"),
+        Some(""),
+    )
+    .owner("preview"),
     row("preview.selection", "Preview file", None, Some("selection"))
         .owner("preview")
         .when("selection"),

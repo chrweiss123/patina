@@ -152,7 +152,10 @@ fn links_go_to_the_owner_and_images_are_asked_for_once() {
         &mut s,
         Msg::Loaded(Reply(Arc::new(Ok(Answer::Doc(
             Box::new(doc),
-            super::source::Stamp { size: Some(1), ..Default::default() },
+            super::source::Stamp {
+                size: Some(1),
+                ..Default::default()
+            },
             false,
         ))))),
     );
@@ -262,7 +265,10 @@ fn a_failed_load_shows_the_reason_and_a_later_one_replaces_it() {
         &mut s,
         Msg::Loaded(Reply(Arc::new(Ok(Answer::Doc(
             Box::new(doc),
-            super::source::Stamp { size: Some(2), ..Default::default() },
+            super::source::Stamp {
+                size: Some(2),
+                ..Default::default()
+            },
             false,
         ))))),
     );
@@ -281,7 +287,12 @@ fn the_follow_check_sees_a_rewrite_of_the_same_size_and_a_new_file_under_the_old
     let Ok(Answer::Doc(_, stamp, _)) = read(&Fs::Local, path, settings, None) else {
         panic!()
     };
-    let same = |known| matches!(read(&Fs::Local, path, settings, Some(known)), Ok(Answer::Same));
+    let same = |known| {
+        matches!(
+            read(&Fs::Local, path, settings, Some(known)),
+            Ok(Answer::Same)
+        )
+    };
     assert!(same(stamp));
     // The same length, other letters, a later time: the size alone would not tell.
     let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
@@ -314,7 +325,11 @@ fn the_follow_check_sees_a_rewrite_of_the_same_size_and_a_new_file_under_the_old
     let Ok(Answer::Doc(_, stamp, _)) = read(&Fs::Local, path, settings, None) else {
         panic!()
     };
-    std::fs::File::options().write(true).truncate(true).open(&file).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .truncate(true)
+        .open(&file)
+        .unwrap();
     assert!(!same(stamp));
 }
 

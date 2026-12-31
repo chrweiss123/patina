@@ -48,7 +48,9 @@ impl Stamp {
     fn of_attrs(attrs: &crate::sftp::Attrs) -> Self {
         Self {
             size: attrs.size,
-            mtime: attrs.times.map(|(_, modified)| i128::from(modified) * 1_000_000_000),
+            mtime: attrs
+                .times
+                .map(|(_, modified)| i128::from(modified) * 1_000_000_000),
             inode: None,
         }
     }
