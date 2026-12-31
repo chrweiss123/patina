@@ -24,7 +24,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use crate::modules::ai::classify::{credential, Guard, Link, Plan};
+use crate::modules::ai::classify::{credential, glued_values, Guard, Link, Plan};
 pub use crate::modules::checks::engine::Cancel;
 use crate::modules::checks::engine::{self, Remote};
 
@@ -156,7 +156,9 @@ pub fn names_credential(plan: &Plan, cwd: Option<&Path>, guard: &Guard) -> bool 
         .flat_map(|argv| argv.iter().skip(1))
         .any(|word| {
             let candidates = [Some(word.as_str()), word.split_once('=').map(|(_, v)| v)];
-            candidates.into_iter().flatten().any(|candidate| {
+            // A link may also hide behind the flags of a short option (`grep -flink`).
+            let candidates = candidates.into_iter().flatten().chain(glued_values(word));
+            candidates.into_iter().any(|candidate| {
                 let path = match &base {
                     Some(base) => base.join(candidate),
                     None => PathBuf::from(candidate),

@@ -317,7 +317,20 @@ pub fn credential(raw: &str, guard: &Guard) -> bool {
             c.is_whitespace() || "'\"`;|&<>(){}$=,:*?[]#!^\\".contains(c) || is_hidden(c)
         })
         .filter(|piece| !piece.is_empty())
-        .any(|piece| piece_is_credential(piece, guard))
+        .any(|piece| {
+            piece_is_credential(piece, guard)
+                || glued_values(piece).any(|value| piece_is_credential(value, guard))
+        })
+}
+
+/// The values a short option may hold glued to its flags (`-f.ssh/x`, `-nf/proc/1/environ`):
+/// every end of the word after the dash. A long option and a plain word have none.
+pub fn glued_values(word: &str) -> impl Iterator<Item = &str> {
+    let short = word.starts_with('-') && !word.starts_with("--");
+    word.char_indices()
+        .skip(2)
+        .filter(move |_| short)
+        .map(|(at, _)| &word[at..])
 }
 
 fn piece_is_credential(piece: &str, guard: &Guard) -> bool {
@@ -1141,6 +1154,12 @@ const GIT_DENY: &[&str] = &[
     "man-path",
     "info-path",
     "edit",
+    // The `ignore` of a submodule in the repository's own `.gitmodules` beats the `-c` below
+    // and then `status`, `diff` and `describe --dirty` run the submodule's filter programs
+    // (its configuration is not read by `exec.rs`): Patina passes `--ignore-submodules=all`.
+    "ignore-submodules",
+    "dirty",
+    "broken",
 ];
 
 const GIT_SUB: &[&str] = &[
@@ -1454,6 +1473,9 @@ fn check_git(args: &[String]) -> Result<Vec<String>, Why> {
     if matches!(sub.as_str(), "diff" | "log" | "show") {
         out.push("--no-ext-diff".to_owned());
         out.push("--no-textconv".to_owned());
+    }
+    if matches!(sub.as_str(), "status" | "diff" | "log" | "show") {
+        out.push("--ignore-submodules=all".to_owned());
     }
     out.extend(rest[1..].iter().cloned());
     Ok(out)

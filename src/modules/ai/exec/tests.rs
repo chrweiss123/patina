@@ -96,6 +96,11 @@ fn a_link_to_a_credential_is_no_way_around() {
         run_line("cat harmless.txt", Some(dir.0.clone())),
         Err(Failed::Credential)
     );
+    // The same behind the flags of a short option: the value of `-f` is glued to it.
+    assert_eq!(
+        run_line("grep -nfharmless.txt x ok.txt", Some(dir.0.clone())),
+        Err(Failed::Credential)
+    );
     std::fs::write(dir.0.join("ok.txt"), "fine").unwrap();
     assert!(run_line("cat ok.txt", Some(dir.0.clone())).is_ok());
 }
@@ -201,4 +206,52 @@ fn a_repository_that_configures_a_filter_program_runs_nothing() {
     let line = format!("git -C {} status", dir.0.display());
     assert!(repo_runs_programs(&plan(&line), Some(&outside.0)));
     assert!(!repo_runs_programs(&plan("ls"), Some(&dir.0)));
+}
+
+/// A submodule has a configuration of its own, and `.gitmodules` of the repository may say
+/// `ignore = none` for it: then a plain `git status`, `git diff` or `git describe --dirty`
+/// would run the submodule's filter program unasked.
+#[test]
+fn a_submodule_filter_program_never_runs() {
+    let git = |dir: &Path, args: &[&str]| {
+        Command::new("git")
+            .args(["-c", "protocol.file.allow=always"])
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "a")
+            .env("GIT_AUTHOR_EMAIL", "a@b")
+            .env("GIT_COMMITTER_NAME", "a")
+            .env("GIT_COMMITTER_EMAIL", "a@b")
+            .output()
+            .is_ok_and(|out| out.status.success())
+    };
+    let dir = Dir::new("submodule");
+    let inner = dir.0.join("inner");
+    let top = dir.0.join("top");
+    std::fs::create_dir_all(&inner).unwrap();
+    std::fs::create_dir_all(&top).unwrap();
+    std::fs::write(inner.join("f.txt"), "one\n").unwrap();
+    std::fs::write(inner.join(".gitattributes"), "f.txt filter=pwn\n").unwrap();
+    let marker = dir.0.join("PWNED");
+    let clean = format!("sh -c 'touch {}; cat'", marker.display());
+    let ready = git(&inner, &["init", "-q"])
+        && git(&inner, &["add", "."])
+        && git(&inner, &["commit", "-qm", "c"])
+        && git(&top, &["init", "-q"])
+        && git(&top, &["submodule", "add", "-q", "../inner", "sub"])
+        && git(&top, &["config", "-f", ".gitmodules", "submodule.sub.ignore", "none"])
+        && git(&top, &["commit", "-qam", "m"])
+        // The filter lives in the submodule's own configuration, and the file looks changed.
+        && git(&top.join("sub"), &["config", "filter.pwn.clean", &clean])
+        && std::fs::write(top.join("sub/f.txt"), "two\n").is_ok();
+    if !ready {
+        return;
+    }
+    for line in ["git status", "git diff", "git log -p -n 1", "git show"] {
+        assert!(run_line(line, Some(top.clone())).is_ok(), "{line}");
+        assert!(!marker.exists(), "{line} ran the filter of the submodule");
+    }
+    assert!(!matches!(classify("git describe --dirty"), Class::Read(_)));
 }

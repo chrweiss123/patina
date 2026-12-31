@@ -253,6 +253,10 @@ fn options_that_write_or_run_are_refused() {
         "git diff --ext-diff",
         "git diff --textconv",
         "git log --show-signature",
+        "git status --ignore-submodules=none",
+        "git diff --ignore-sub=none",
+        "git describe --dirty",
+        "git describe --broken",
         "git -c core.pager=sh log",
         "git --git-dir=/x log",
         "git config --list",
@@ -293,7 +297,7 @@ fn git_runs_with_the_programs_of_a_repository_switched_off() {
         "{line}"
     );
     assert!(
-        line.contains("log --no-ext-diff --no-textconv -n 3"),
+        line.contains("log --no-ext-diff --no-textconv --ignore-submodules=all -n 3"),
         "{line}"
     );
     let plan = read("git status");
@@ -354,6 +358,11 @@ fn credentials_are_never_readable() {
         "cat /home/u/.password-store/x.gpg",
         "grep -f /home/u/.ssh/id_rsa file",
         "grep -f=/home/u/.ssh/id_rsa file",
+        "grep -f.ssh/config x",
+        "grep -nf.ssh/config x",
+        "grep -fid_rsa x",
+        "grep -f/proc/1234/environ x",
+        "grep -iF/home/u/.gnupg/x y",
         "find /home/u/.ssh",
         "du /home/u/.gnupg",
         "echo hi > /home/u/.ssh/authorized_keys",
