@@ -198,6 +198,10 @@ add `plugin.<plugin>.<command>` ids on top.
 | `ai.docs` | Create documentation from blocks… |  | `ai` |
 | `ai.agent` | AI agent |  | `ai` |
 | `ai.panic` | AI agent: panic (stop everything) | `Ctrl+Shift+Alt+S` | `ai` |
+| `ai.agent.runbook` | AI agent: write a runbook from this session… |  | `ai` |
+| `ai.agent.hostnote` | AI agent: write a host note from this session… |  | `ai` |
+| `ai.agent.runbook.case` | AI agent: write a runbook from the case file… |  | `ai` |
+| `ai.agent.hostnote.case` | AI agent: write a host note from the case file… |  | `ai` |
 | `blocks.copy-output` | Command block: copy output |  | `blocks` |
 | `blocks.copy-command` | Command block: copy command |  | `blocks` |
 | `blocks.copy-block` | Command block: copy command and output |  | `blocks` |
