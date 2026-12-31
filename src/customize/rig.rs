@@ -155,7 +155,7 @@ pub const ALARMS: Demo<'static> = Demo {
     extra: "\n[[settings]]\nid = \"general\"\ntitle = \"settings-general\"\n\n[[settings.items]]\nkey = \"interval\"\ntitle = \"setting-interval\"\nhelp = \"setting-interval-help\"\nkind = \"integer\"\nmin = 5\nmax = 3600\nstep = 5\ndefault = 60\n",
 };
 
-const ALARMS_FTL: &str = "\
+pub const ALARMS_FTL: &str = "\
 view-alarms = Alarms
 view-board = Alarm board
 cmd-refresh = Refresh alarms

@@ -1465,6 +1465,65 @@ fn lay_out_and_draw(mut element: iced::Element<'_, UiMsg>, size: iced::Size) -> 
     node.size()
 }
 
+/// The width of every node of `element` that has children, laid out in `size`.
+fn widths_with_children(mut element: iced::Element<'_, UiMsg>, size: iced::Size) -> Vec<f32> {
+    use iced::advanced::layout::Limits;
+    use iced::advanced::renderer::Headless;
+    use iced::advanced::widget::Tree;
+    fn walk(layout: iced::advanced::Layout<'_>, out: &mut Vec<f32>) {
+        if layout.children().next().is_some() {
+            out.push(layout.bounds().width);
+        }
+        for child in layout.children() {
+            walk(child, out);
+        }
+    }
+    let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        crate::fonts::UI_FONT,
+        iced::Pixels(14.0),
+        Some("tiny-skia"),
+    ))
+    .expect("a renderer without a GPU");
+    let mut tree = Tree::new(&element);
+    let node =
+        element
+            .as_widget_mut()
+            .layout(&mut tree, &renderer, &Limits::new(iced::Size::ZERO, size));
+    let mut out = Vec::new();
+    walk(iced::advanced::Layout::new(&node), &mut out);
+    out
+}
+
+#[test]
+fn a_badge_in_a_grid_cell_keeps_the_width_of_its_text() {
+    let _reset = Reset;
+    let badge = node(
+        None,
+        K::Badge(wit::Badge {
+            text: "OK".into(),
+            color: wit::Color::Success,
+        }),
+        &[],
+    );
+    let grid = node(
+        None,
+        K::Grid(wit::Grid {
+            columns: 2,
+            min_column_width: None,
+            spacing: 0.0,
+            frame: wit::Frame::None,
+        }),
+        &[2, 3],
+    );
+    let state = state_of(vec![col(None, &[1]), grid, badge, txt(None, "next")]);
+    let widths = widths_with_children(view(&state, &ctx()), iced::Size::new(400.0, 300.0));
+    // The badge is a node with a child (its text) that is far narrower than a column of 200.
+    assert!(
+        widths.iter().any(|w| (20.0..100.0).contains(w)),
+        "no compact badge: {widths:?}"
+    );
+}
+
 #[test]
 fn the_everything_tree_lays_out_and_draws() {
     let _reset = Reset;

@@ -1468,7 +1468,7 @@ fn panel_message(message: Msg) -> Message {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::hosts::Connect;
     use std::path::Path;
 
@@ -1480,7 +1480,7 @@ mod tests {
     use crate::test_env::key_press as press;
 
     /// Runs the work the panel started, as its threads would, until none is left.
-    fn run_jobs(app: &mut App) {
+    pub(crate) fn run_jobs(app: &mut App) {
         for _ in 0..20 {
             let jobs = std::mem::take(&mut app.w.files.jobs);
             if jobs.is_empty() {
@@ -1498,7 +1498,7 @@ mod tests {
         panic!("the work never ends");
     }
 
-    fn key(app: &mut App, named: Named, modifiers: Modifiers) {
+    pub(crate) fn key(app: &mut App, named: Named, modifiers: Modifiers) {
         let _ = app.update(press(Key::Named(named), modifiers, None));
     }
 
@@ -1506,12 +1506,12 @@ mod tests {
         let _ = app.update(press(Key::Character(c.into()), Modifiers::empty(), Some(c)));
     }
 
-    fn ui(app: &mut App, message: Msg) {
+    pub(crate) fn ui(app: &mut App, message: Msg) {
         let _ = app.update(panel_message(message));
     }
 
     /// Ctrl+Shift+Alt+F.
-    fn shortcut(app: &mut App) {
+    pub(crate) fn shortcut(app: &mut App) {
         let _ = app.update(press(
             Key::Character("F".into()),
             Modifiers::CTRL | Modifiers::SHIFT | Modifiers::ALT,
@@ -1521,7 +1521,7 @@ mod tests {
 
     /// An app whose focused pane is a host pane for `admin@web01`; the file browser reaches
     /// the fake SFTP server on `host` instead of ssh, and downloads go to `local`.
-    fn app_with_host(host: &Path, local: &Path) -> App {
+    pub(crate) fn app_with_host(host: &Path, local: &Path) -> App {
         let mut app = crate::test_env::app();
         app.focused_mut().launch = Some(Launch {
             host: "web01".into(),
@@ -1534,7 +1534,7 @@ mod tests {
     }
 
     /// Opens the panel and the host, and reads its login folder.
-    fn open_host(app: &mut App) {
+    pub(crate) fn open_host(app: &mut App) {
         shortcut(app);
         assert!(app.w.sidebar.shows(sidebar::Panel::Files) && app.w.sidebar.focused);
         assert_eq!(
@@ -1550,7 +1550,7 @@ mod tests {
         assert_eq!(at.dir, "/");
     }
 
-    fn names(app: &App) -> Vec<String> {
+    pub(crate) fn names(app: &App) -> Vec<String> {
         app.w
             .files
             .listing
@@ -1560,7 +1560,7 @@ mod tests {
             .collect()
     }
 
-    fn select(app: &mut App, name: &str) {
+    pub(crate) fn select(app: &mut App, name: &str) {
         let index = names(app).iter().position(|n| n == name).expect(name);
         app.w.files.selected = index;
     }

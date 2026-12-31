@@ -44,6 +44,35 @@ fn a_built_in_panel_stands_where_the_user_put_it() {
     let _ = app.view();
 }
 
+/// The pixel at `(x, y)` of the window `app` draws at 1440 x 900.
+fn pixel(app: &crate::App, x: usize, y: usize) -> [u8; 4] {
+    let size = iced::Size::new(1440.0, 900.0);
+    let pixels = crate::shots::raster(app, size);
+    let at = (y * 1440 + x) * 4;
+    [pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]]
+}
+
+#[test]
+fn a_built_in_panel_put_at_the_left_is_drawn_at_the_left() {
+    let mut app = app();
+    app.w.window_width = 1440.0;
+    app.w.window_height = 900.0;
+    let _ = app.toggle_sidebar(Panel::Files);
+    // The panel at the right (as it always was): empty room of the dock, the terminal at the left.
+    let (dock, terminal) = (pixel(&app, 1250, 450), pixel(&app, 150, 450));
+    assert_ne!(dock, terminal, "the dock and the terminal differ");
+    let _ = app.run_user_command("ui.customize");
+    place(&mut app, "files.tree", Place::Left);
+    let _ = app.update(crate::Message::Customize(Msg::Done));
+    assert_eq!(app.sidebar_side(&app.w), Side::Left);
+    assert_eq!(pixel(&app, 150, 450), dock, "the dock is at the left");
+    assert_eq!(
+        pixel(&app, 1250, 450),
+        terminal,
+        "the terminal at the right"
+    );
+}
+
 #[test]
 fn the_handle_sets_the_width_and_it_is_stored_within_the_limits() {
     let mut app = app();
