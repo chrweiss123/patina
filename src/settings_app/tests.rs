@@ -331,3 +331,16 @@ fn every_item_changes_exactly_its_setting() {
     }
     assert!(checked > 60, "{checked}");
 }
+
+#[test]
+fn a_restart_row_does_not_say_it_itself() {
+    // The page appends "Applies after a restart of Patina." to such a row.
+    for row in ROWS.iter().filter(|row| row.restart) {
+        let help = row.help.unwrap_or("").to_lowercase();
+        assert!(
+            !help.contains("restart"),
+            "{}: the help says it twice",
+            row.key
+        );
+    }
+}

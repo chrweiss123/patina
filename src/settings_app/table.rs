@@ -702,9 +702,9 @@ pub(super) const ROWS: &[Row] = &[
     // System
     row("general.single_instance", "system", C::System, "One Patina for all windows").words("single instance instanz")
         .restart()
-        .help("Starting Patina again opens a window in the running one (patina --toggle always reaches the Patina with the dropdown window). Applies from the next start."),
+        .help("Starting Patina again opens a window in the running one (patina --toggle always reaches the Patina with the dropdown window)."),
     row("general.log_level", "system", C::System, "Log level").kind(K::Choice(LEVELS)).words("debug log trace"),
     row("appearance.software_rendering", "system", C::System, "Software rendering").words("gpu graphics driver wgpu grafik treiber")
         .restart()
-        .help("Draws without the graphics card: slower, but works without a suitable graphics driver. Takes effect after a restart of Patina."),
+        .help("Draws without the graphics card: slower, but works without a suitable graphics driver."),
 ];

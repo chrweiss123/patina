@@ -17,7 +17,7 @@ const MAIN: [(f32, f32); 5] = [
     (760.0, 480.0),
     (640.0, 360.0),
 ];
-const DIALOG: [(f32, f32); 2] = [(1180.0, 760.0), (700.0, 460.0)];
+const DIALOG: [(f32, f32); 3] = [(1180.0, 760.0), (960.0, 600.0), (700.0, 460.0)];
 
 fn variants() -> Vec<(Lang, Scheme, String)> {
     let mut all = Vec::new();
@@ -41,7 +41,8 @@ fn matrix() {
     for (lang, scheme, tag) in variants() {
         crate::i18n::set_language(lang);
         crate::colors::set_scheme(scheme);
-        for (w, h) in MAIN {
+        let only = std::env::var("PATINA_ONLY").unwrap_or_default();
+        for (w, h) in MAIN.into_iter().filter(|_| only != "settings") {
             let size = Size::new(w, h);
             let mut app = crate::test_env::app();
             // Building an app applies the language of its settings: set ours after it.
@@ -83,8 +84,8 @@ fn matrix() {
             let _ = app.update(Message::Title(crate::titlebar::Event::NewTabMenu));
             shot(&app, size, &dir, &format!("newtab-{tag}-{w}x{h}"));
         }
-        // PATINA_ONLY=main skips the settings pages.
-        if std::env::var_os("PATINA_ONLY").is_some() {
+        // PATINA_ONLY=main skips the settings pages, PATINA_ONLY=settings the rest.
+        if only == "main" {
             continue;
         }
         for (w, h) in DIALOG {
@@ -95,7 +96,10 @@ fn matrix() {
             app.w.window_width = w;
             app.w.window_height = h;
             let _ = app.update(Message::Title(crate::titlebar::Event::OpenSettings));
-            for category in Category::ALL {
+            for category in Category::ALL.into_iter().filter(|c| {
+                std::env::var("PATINA_PAGES")
+                    .map_or(true, |p| p.split(',').any(|n| n == format!("{c:?}")))
+            }) {
                 let mut dialog =
                     State::with_hosts(crate::settings_hosts::State::with_paths(None, None));
                 dialog.category = category;
