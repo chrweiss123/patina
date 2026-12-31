@@ -413,6 +413,23 @@ impl InventoryApp {
             .position(|h| h.name.eq_ignore_ascii_case(name))
     }
 
+    /// The name of the host that `name` stands for: the old shapes (the cockpit, the lists) call
+    /// a typed-in or module host by its address, which may differ from its name. A name no host
+    /// has stays as it is.
+    fn name_of(&self, name: &str) -> String {
+        let found = self
+            .inv
+            .iter()
+            .find(|h| h.name.eq_ignore_ascii_case(name))
+            .or_else(|| {
+                self.inv.iter().find(|h| {
+                    !matches!(h.source, Source::SshConfig { .. })
+                        && h.hostname.eq_ignore_ascii_case(name)
+                })
+            });
+        found.map_or_else(|| name.to_owned(), |h| h.name.clone())
+    }
+
     /// Whether a host of this name exists, whatever its source.
     pub fn knows(&self, name: &str) -> bool {
         self.inv.iter().any(|h| h.name.eq_ignore_ascii_case(name))
@@ -472,6 +489,8 @@ impl InventoryApp {
         tags: &BTreeSet<String>,
         groups: &BTreeSet<String>,
     ) -> Result<(), String> {
+        let name = self.name_of(name);
+        let name = name.as_str();
         let tags: BTreeSet<String> = tags.iter().map(|t| t.to_lowercase()).collect();
         if tags.iter().chain(groups).any(|l| !valid_label(l)) {
             return Err(crate::i18n::tr(
@@ -509,6 +528,8 @@ impl InventoryApp {
     /// Gives the host `name` the tags `tags`, keeping its groups. A host the inventory does not
     /// know yet (one from the history) becomes a typed-in host with these tags.
     pub fn set_tags(&mut self, name: &str, tags: &BTreeSet<String>) -> Result<(), String> {
+        let name = self.name_of(name);
+        let name = name.as_str();
         if !self.knows(name) {
             if tags.is_empty() {
                 return Ok(());
@@ -1493,6 +1514,28 @@ mod tests {
         assert_eq!(names(&app), ["nas"], "no second host for the same address");
         let host = app.inventory().by_name("nas").unwrap();
         assert!(host.groups.contains("home") && host.port == Some(2222));
+    }
+
+    #[test]
+    fn tagging_a_host_by_its_address_tags_the_host() {
+        let mut app = InventoryApp::open(None, None);
+        app.add_manual(StoredHost {
+            name: "nas".into(),
+            hostname: Some("10.0.0.5".into()),
+            ..StoredHost::default()
+        })
+        .unwrap();
+        app.set_tags("10.0.0.5", &tags(&["prod"])).unwrap();
+        assert_eq!(names(&app), ["nas"], "no second host for the same address");
+        assert!(app
+            .inventory()
+            .by_name("nas")
+            .unwrap()
+            .tags
+            .contains("prod"));
+        // A name nobody has still makes a host (one from the history).
+        app.set_tags("later.example.org", &tags(&["x"])).unwrap();
+        assert_eq!(names(&app), ["nas", "later.example.org"]);
     }
 
     #[test]
