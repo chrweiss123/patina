@@ -222,39 +222,59 @@ impl App {
 
     /// The handler of an authorized command: the existing code of its feature.
     fn run_handler(&mut self, id: &str, args: &Args) -> Task<Message> {
+        self.handler(id, args).unwrap_or_else(|| {
+            log::warn!("command {id} has no handler");
+            Task::none()
+        })
+    }
+
+    /// Runs the handler of `id`; `None` when no code answers to that id.
+    fn handler(&mut self, id: &str, args: &Args) -> Option<Task<Message>> {
         if let Some(name) = id.strip_prefix("preview.") {
-            return match name {
+            return Some(match name {
                 "selection" => self.preview_selection(self.focused().id),
                 _ => self.preview_command(name, args.text("path")),
-            };
+            });
         }
         if let Some(action) = Action::from_id(id) {
-            return self.run_action_handler(action);
+            return Some(self.run_action_handler(action));
         }
         if let Some(payload) = commands_table::fixed(id) {
-            return self.run_palette_command(payload);
+            return Some(self.run_palette_command(payload));
         }
         if let Some((plugin, command)) = id
             .strip_prefix(crate::keymap::PLUGIN_PREFIX)
             .and_then(|rest| rest.split_once('.'))
         {
-            return self.run_plugin_command(plugin, command);
+            let args = args
+                .iter()
+                .map(|(name, value)| (name.to_owned(), arg_text(value)))
+                .collect();
+            return Some(self.run_plugin_command_with(plugin, command, args));
         }
         if let Some(task) = self.run_module_command(id) {
-            return task;
+            return Some(task);
         }
         let pane = self.focused().id;
-        match id {
+        Some(match id {
             "ai.ask" => self.menu_message(menu::Message::AskAi(pane)),
             "ai.level" => self.menu_message(menu::Message::AiLevel(pane)),
             "links.open" => self.menu_message(menu::Message::OpenLink(pane)),
             "links.copy" => self.menu_message(menu::Message::CopyLink(pane)),
             "plugins.commands" => self.menu_message(menu::Message::PluginCommands),
-            _ => {
-                log::warn!("command {id} has no handler");
-                Task::none()
-            }
-        }
+            _ => return None,
+        })
+    }
+}
+
+/// An argument as the text a plugin's `on-command` gets.
+fn arg_text(value: &patina_commands::ArgValue) -> String {
+    use patina_commands::ArgValue;
+    match value {
+        ArgValue::Text(text) => text.clone(),
+        ArgValue::Number(number) => number.to_string(),
+        ArgValue::Bool(flag) => flag.to_string(),
+        ArgValue::Host(key) => key.to_string(),
     }
 }
 
@@ -414,6 +434,70 @@ mod tests {
             | iced::keyboard::Modifiers::SHIFT
             | iced::keyboard::Modifiers::ALT;
         assert!(app.key_command(&key, mods, None).is_none());
+    }
+
+    /// Opens the app in a state the commands may meet: several tabs, splits, a zoomed pane, the
+    /// settings window.
+    fn odd_app(state: usize) -> App {
+        let mut app = app();
+        match state {
+            1 => {
+                let _ = app.run_user_command("tab.new");
+                let _ = app.run_user_command("pane.split.right");
+                let _ = app.run_user_command("pane.split.down");
+            }
+            2 => {
+                let _ = app.run_user_command("pane.split.right");
+                let _ = app.run_user_command("pane.maximize");
+            }
+            3 => app.open_settings(),
+            _ => {}
+        }
+        app
+    }
+
+    #[test]
+    fn every_command_of_the_registry_has_a_handler_and_none_panics_in_any_state() {
+        let ids: Vec<CommandId> = app().keymap.ids().to_vec();
+        assert!(ids.len() > 100);
+        let mut failed = Vec::new();
+        // One app per state; the commands run one after the other, so each meets what the
+        // earlier ones left (closed panes, open dialogs).
+        for state in 0..4 {
+            let mut app = odd_app(state);
+            for id in &ids {
+                let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let _ = app.run_user_command(id.as_str());
+                }));
+                if ran.is_err() {
+                    failed.push(format!("{id} panics in state {state}"));
+                    app = odd_app(state);
+                }
+            }
+        }
+        let mut app = app();
+        for id in ids.iter().filter(|id| !id.as_str().starts_with("plugin.")) {
+            // Entries of the context menu that no palette or shortcut can reach (`when` is
+            // `false`, like "Copy IOC") are commands for their name only.
+            if app
+                .keymap
+                .registry()
+                .get(id)
+                .is_some_and(|c| c.when.source() == "false")
+            {
+                continue;
+            }
+            let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                app.handler(id.as_str(), &Args::new()).is_some()
+            }));
+            if !matches!(found, Ok(true)) {
+                failed.push(format!(
+                    "{id} has no handler (or panics): {}",
+                    found.is_ok()
+                ));
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
     }
 
     #[test]
