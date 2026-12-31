@@ -543,6 +543,7 @@ mod tests {
         // A pipe is no regular file (and is never opened, so nothing blocks).
         let fifo = d.join("pipe");
         let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        // SAFETY: a valid, NUL-terminated path; mkfifo only creates the node.
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
         assert!(matches!(read_file(&fifo, &[]), Done::Failed(_)));
     }
