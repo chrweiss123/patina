@@ -852,8 +852,15 @@ impl Keymap {
             };
             if let Some(chord) = command.default {
                 // A plugin never takes a chord that is in use: Patina's own shortcuts, the
-                // user's and those of plugins loaded before win.
-                let taken = self.map.all().iter().any(|binding| binding.chord == chord);
+                // user's and those of plugins loaded before win. The line of the user for a
+                // command that is not offered (its plugin is not loaded) takes no key from
+                // anyone: it stays in the file and counts again when the plugin is back, and
+                // the user's line then wins over the default of the other plugin.
+                let taken = self
+                    .map
+                    .all()
+                    .iter()
+                    .any(|binding| binding.chord == chord && self.offered(&binding.command));
                 let source = Source::Plugin(PluginId(command.plugin.clone()));
                 let binding = Binding::new(chord, id.clone(), source)
                     .with_when(command.key_when.clone())
