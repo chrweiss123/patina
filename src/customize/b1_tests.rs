@@ -119,6 +119,29 @@ fn splitting_deeper_than_the_layout_allows_leaves_a_readable_session() {
 }
 
 #[test]
+fn a_split_the_depth_limit_refuses_says_so_and_adds_no_pane() {
+    let mut app = crate::test_env::app();
+    let mut said = None;
+    for i in 0..40 {
+        let before = app.tab().panes.len();
+        app.w.toast = None;
+        app.split_focused(if i % 2 == 0 {
+            Axis::Vertical
+        } else {
+            Axis::Horizontal
+        });
+        if app.tab().panes.len() == before {
+            said = Some(app.w.toast.is_some());
+            break;
+        }
+    }
+    assert_eq!(said, Some(true), "the refused split shows a notice");
+    let before = app.tab().panes.len();
+    app.split_focused(Axis::Vertical);
+    assert_eq!(app.tab().panes.len(), before);
+}
+
+#[test]
 fn the_window_draws_at_tiny_sizes_with_a_dock_and_customise_mode() {
     let data = TempDir::sub("patina");
     let mut app = crate::test_env::app();

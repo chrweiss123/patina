@@ -291,6 +291,7 @@ mod patina {
             pub mod doc;
             pub mod json;
             pub mod markdown;
+            pub mod saved;
             pub mod text;
             pub mod tree;
             pub mod yaml;

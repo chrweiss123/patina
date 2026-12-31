@@ -1086,11 +1086,78 @@ mod tests {
     }
 
     #[test]
+    fn the_export_carries_port_user_and_tags_of_typed_in_hosts_and_an_import_restores_them() {
+        use crate::hosts::lists::{ListHost, ListUser};
+        use crate::inventory_app::InventoryApp;
+        use crate::inventory_store::StoredHost;
+        let dir = TempDir::new();
+        let hosts = dir.0.join("inventory.json");
+        let mut app = InventoryApp::open(Some(hosts.clone()), None);
+        for (name, address, port, tag) in [
+            ("web", "10.0.0.7", 2222, "prod"),
+            ("nas", "10.0.0.8", 2200, "home"),
+        ] {
+            app.add_manual(StoredHost {
+                name: name.into(),
+                hostname: Some(address.into()),
+                user: Some("admin".into()),
+                port: Some(port),
+                tags: [tag.to_owned()].into_iter().collect(),
+                ..StoredHost::default()
+            })
+            .unwrap();
+        }
+        for (list, address, device_only) in [("web", "10.0.0.7", false), ("home", "10.0.0.8", true)]
+        {
+            app.put_list(
+                HostList {
+                    name: list.into(),
+                    user: ListUser::Unset,
+                    hosts: vec![ListHost {
+                        host: address.into(),
+                        user: None,
+                    }],
+                    device_only,
+                },
+                None,
+                false,
+            )
+            .unwrap();
+        }
+        let mut sources = sources();
+        sources.hosts = Some(hosts.clone());
+        let collected = collect(&[Area::Hosts].into_iter().collect(), &sources, 1).unwrap();
+        let text = &collected.bundle.texts[&Area::Hosts];
+        assert!(
+            text.contains("port = 2222") && text.contains("\"prod\""),
+            "{text}"
+        );
+        assert!(
+            !text.contains("2200") && !text.contains("home"),
+            "a private host stays here"
+        );
+        // Another computer imports it: the typed-in host has its port, user and tag again.
+        let other = dir.0.join("other.json");
+        crate::inventory_lists::save(&other, &lists::parse_file(text).unwrap()).unwrap();
+        let read = InventoryApp::open(Some(other), None);
+        let host = read
+            .inventory()
+            .iter()
+            .find(|h| h.hostname == "10.0.0.7")
+            .cloned()
+            .unwrap();
+        assert_eq!(host.port, Some(2222));
+        assert_eq!(host.user.as_deref(), Some("admin"));
+        assert!(host.tags.contains("prod"));
+    }
+
+    #[test]
     fn device_only_lists_and_their_notes_are_left_out() {
         let dir = TempDir::new();
         let hosts = dir.0.join("hosts.toml");
         let file = HostsFile {
             connections: Vec::new(),
+            details: Vec::new(),
             lists: vec![
                 // The user mode and hosts with their own user travel with the list.
                 HostList {

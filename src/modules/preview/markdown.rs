@@ -2,10 +2,10 @@
 //! A reader for the part of CommonMark that READMEs and notes use: ATX and setext headings,
 //! paragraphs with hard breaks, emphasis (`*` `_`), strong, `~~strike~~`, code spans, fenced
 //! code, block quotes, bullet, numbered and task lists (nested), tables, rules, links, images,
-//! autolinks and a few entities.
+//! autolinks, indented code blocks, reference-style links (`[text][label]`, `[label][]`,
+//! `[label]` with a definition `[label]: url` on one line) and a few entities.
 //!
-//! Left out on purpose: indented code blocks (they read as paragraphs), reference-style links,
-//! footnotes. HTML is never interpreted: tags are dropped, their text stays. Nothing is
+//! Left out on purpose: footnotes, link titles, definitions over several lines. HTML is never interpreted: tags are dropped, their text stays. Nothing is
 //! fetched: an image is a path for the caller to load (see [`Document::image_paths`]) and a
 //! link is text until the user clicks it.
 //!
@@ -25,6 +25,10 @@ const MAX_LINK: usize = 2000;
 const MAX_INLINE_DEPTH: usize = 6;
 const MAX_TABLE_ROWS: usize = 5000;
 const MAX_TABLE_COLS: usize = 32;
+/// Most link definitions kept; later ones are ignored.
+const MAX_DEFS: usize = 2000;
+/// Longest link label.
+const MAX_LABEL: usize = 999;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Block {
@@ -86,6 +90,8 @@ pub struct Document {
 struct Ctx {
     nodes: usize,
     cut: bool,
+    /// The link definitions by label (see [`label_key`]); the first definition of a label wins.
+    defs: std::collections::HashMap<String, String>,
 }
 
 impl Ctx {
@@ -103,6 +109,7 @@ pub fn parse(lines: &[String]) -> Document {
     let mut ctx = Ctx {
         nodes: 0,
         cut: false,
+        defs: definitions(lines),
     };
     let blocks = blocks(lines, 0, &mut ctx);
     Document {
@@ -175,6 +182,85 @@ pub fn plain(v: &[Inline]) -> String {
 }
 
 // ---- blocks ----
+
+/// A label as links match it: lower case, runs of white space as one blank.
+fn label_key(label: &str) -> Option<String> {
+    let key = label
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    (!key.is_empty() && key.len() <= MAX_LABEL).then_some(key)
+}
+
+/// `(label, url)` of a link definition line `[label]: url "title"`.
+fn definition(l: &str) -> Option<(String, String)> {
+    if indent_of(l) >= 4 {
+        return None;
+    }
+    let t = l.trim_start().strip_prefix('[')?;
+    let end = t.find(']')?;
+    let label = &t[..end];
+    if label.contains(['[', '\\']) || label.starts_with('^') {
+        return None;
+    }
+    let rest = t[end + 1..].strip_prefix(':')?.trim();
+    let (url, tail) = match rest.strip_prefix('<') {
+        Some(r) => {
+            let e = r.find('>')?;
+            (&r[..e], r[e + 1..].trim())
+        }
+        None => rest
+            .split_once([' ', '\t'])
+            .map_or((rest, ""), |(u, r)| (u, r.trim())),
+    };
+    // Nothing but a title may follow the address.
+    let title = tail.is_empty()
+        || (tail.len() >= 2
+            && matches!(
+                (tail.as_bytes()[0], tail.as_bytes()[tail.len() - 1]),
+                (b'"', b'"') | (b'\'', b'\'') | (b'(', b')')
+            ));
+    if url.is_empty() || url.len() > MAX_LINK || !title {
+        return None;
+    }
+    Some((label_key(label)?, url.to_owned()))
+}
+
+/// The link definitions of a document: the lines of the shape `[label]: url` that start a
+/// paragraph, outside fenced code.
+fn definitions(lines: &[String]) -> std::collections::HashMap<String, String> {
+    let mut defs = std::collections::HashMap::new();
+    let mut fenced: Option<(char, usize)> = None;
+    let mut starts = true;
+    for l in lines {
+        if let Some((c, n)) = fenced {
+            let t = l.trim();
+            if t.len() >= n && t.chars().all(|x| x == c) && indent_of(l) < 4 {
+                fenced = None;
+            }
+            continue;
+        }
+        if let Some((c, n, _)) = fence(l) {
+            fenced = Some((c, n));
+            starts = true;
+            continue;
+        }
+        if blank(l) {
+            starts = true;
+            continue;
+        }
+        match definition(l).filter(|_| starts) {
+            Some((label, url)) => {
+                if defs.len() < MAX_DEFS {
+                    defs.entry(label).or_insert(url);
+                }
+            }
+            None => starts = false,
+        }
+    }
+    defs
+}
 
 fn indent_of(l: &str) -> usize {
     l.len() - l.trim_start_matches(' ').len()
@@ -358,6 +444,27 @@ fn blocks(lines: &[String], nest: usize, ctx: &mut Ctx) -> Vec<Block> {
             }
         } else if marker(l).is_some() {
             i = list(lines, i, nest, ctx, &mut out);
+        } else if indent_of(l) >= 4 {
+            // Indented code: lines indented by four or more, blank lines between them kept.
+            let mut body: Vec<String> = Vec::new();
+            while i < lines.len() && (blank(&lines[i]) || indent_of(&lines[i]) >= 4) {
+                body.push(lines[i].get(4..).unwrap_or("").to_owned());
+                i += 1;
+                if body.len() >= super::text::MAX_LINES {
+                    ctx.cut = true;
+                    break;
+                }
+            }
+            while body.last().is_some_and(|b| b.trim().is_empty()) {
+                body.pop();
+            }
+            out.push(Block::Code {
+                lang: String::new(),
+                lines: body,
+            });
+        } else if definition(l).is_some() {
+            // A link definition: not shown, its address is what links use.
+            i += 1;
         } else if let Some(t) = table(lines, i, ctx) {
             i = t.1;
             out.push(Block::Table(t.0));
@@ -832,7 +939,8 @@ impl Inl<'_, '_> {
         None
     }
 
-    /// `[text](url "title")` at `i` (the `[`): the text range, the URL and the end.
+    /// `[text](url "title")`, `[text][label]`, `[label][]` or `[label]` at `i` (the `[`): the
+    /// text range, the URL and the end.
     fn link_at(&self, i: usize, to: usize) -> Option<((usize, usize), String, usize)> {
         let limit = to.min(i + 1 + MAX_LINK);
         let mut depth = 0usize;
@@ -851,8 +959,11 @@ impl Inl<'_, '_> {
             }
             j += 1;
         }
-        if j >= limit || self.s[j] != b']' || self.s.get(j + 1) != Some(&b'(') || j + 1 >= to {
+        if j >= limit || self.s[j] != b']' {
             return None;
+        }
+        if self.s.get(j + 1) != Some(&b'(') || j + 1 >= to {
+            return self.reference_at(i, j, to);
         }
         // the destination
         let start = j + 2;
@@ -879,6 +990,39 @@ impl Inl<'_, '_> {
             dest.split([' ', '\n', '\t']).next().unwrap_or("")
         };
         Some(((i + 1, j), url.to_owned(), k + 1))
+    }
+
+    /// A reference link whose text is `[i+1, j)`: the label follows in `[...]` (empty: the text is
+    /// the label) or there is none (the text is the label). Only a defined label is a link.
+    fn reference_at(
+        &self,
+        i: usize,
+        j: usize,
+        to: usize,
+    ) -> Option<((usize, usize), String, usize)> {
+        if self.ctx.defs.is_empty() {
+            return None;
+        }
+        let (label, end) = if self.s.get(j + 1) == Some(&b'[') && j + 1 < to {
+            let limit = to.min(j + 2 + MAX_LABEL);
+            let close = (j + 2..limit).find(|&k| self.s[k] == b']' || self.s[k] == b'[')?;
+            if self.s[close] != b']' {
+                return None;
+            }
+            let given = &self.text[j + 2..close];
+            (
+                if given.trim().is_empty() {
+                    &self.text[i + 1..j]
+                } else {
+                    given
+                },
+                close + 1,
+            )
+        } else {
+            (&self.text[i + 1..j], j + 1)
+        };
+        let url = self.ctx.defs.get(&label_key(label)?)?;
+        Some(((i + 1, j), url.clone(), end))
     }
 
     /// `<` at `i`: an autolink, a comment or tag (dropped) or a literal. Returns the next index.
@@ -958,6 +1102,96 @@ mod tests {
     }
     fn t(s: &str) -> Inline {
         Inline::Text(s.into())
+    }
+
+    #[test]
+    fn indented_lines_are_code_unless_they_continue_a_paragraph() {
+        let d = md("Intro\n\n    let a = 1;\n\n      indented more\n    let b = 2;\n\nAfter\n");
+        assert_eq!(d.blocks.len(), 3, "{:?}", d.blocks);
+        assert_eq!(
+            d.blocks[1],
+            Block::Code {
+                lang: String::new(),
+                lines: vec![
+                    "let a = 1;".into(),
+                    String::new(),
+                    "  indented more".into(),
+                    "let b = 2;".into()
+                ]
+            }
+        );
+        // No code block can interrupt a paragraph: it is a continuation line.
+        let d = md("text\n    still the paragraph\n");
+        assert_eq!(
+            d.blocks,
+            vec![Block::Para(vec![t("text still the paragraph")])]
+        );
+        // Inside a list item the indent counts from the item's content.
+        let d = md("- item\n\n      code in the item\n");
+        let Block::List { items, .. } = &d.blocks[0] else {
+            panic!("{:?}", d.blocks)
+        };
+        assert!(
+            matches!(items[0].blocks.last(), Some(Block::Code { .. })),
+            "{:?}",
+            items[0]
+        );
+        // A last blank line is not part of the code.
+        let d = md("    x\n    \n\n");
+        assert_eq!(
+            d.blocks,
+            vec![Block::Code {
+                lang: String::new(),
+                lines: vec!["x".into()]
+            }]
+        );
+    }
+
+    #[test]
+    fn reference_links_use_their_definition_and_the_definition_is_not_shown() {
+        let d = md("See [the docs][d] and [Home] and [d][] and [nope] and [x][nope].\n\n![pic][p]\n\n[D]: https://example.org/docs \"Docs\"\n[home]: <https://example.org/>\n[p]: img/a.png\n[bad]: x y\n");
+        assert_eq!(
+            d.blocks.len(),
+            3,
+            "the definitions are no blocks: {:?}",
+            d.blocks
+        );
+        let Block::Para(p) = &d.blocks[0] else {
+            panic!()
+        };
+        let urls: Vec<&str> = p
+            .iter()
+            .filter_map(|i| match i {
+                Inline::Link { url, .. } => Some(url.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            urls,
+            [
+                "https://example.org/docs",
+                "https://example.org/",
+                "https://example.org/docs"
+            ]
+        );
+        assert!(
+            plain(p).contains("[nope]") && plain(p).contains("[x][nope]"),
+            "{}",
+            plain(p)
+        );
+        assert_eq!(d.image_paths(), ["img/a.png"]);
+        // A definition inside fenced code is code, and a line inside a paragraph is text.
+        let d = md("```\n[a]: http://x\n```\n\n[a]\n\ntext\n[b]: http://y\n\n[b]\n");
+        assert!(d.blocks.iter().all(|b| !matches!(b, Block::Para(p) if p.iter().any(|i| matches!(i, Inline::Link { .. })))), "{:?}", d.blocks);
+        // Bounded: many definitions and many references stay quick.
+        let many: String = (0..5000)
+            .map(|n| format!("[l{n}]: http://x/{n}\n"))
+            .collect::<String>()
+            + &"[l1] ".repeat(3000);
+        let started = std::time::Instant::now();
+        let d = md(&many);
+        assert!(started.elapsed().as_secs() < 5);
+        assert!(!d.blocks.is_empty());
     }
 
     #[test]

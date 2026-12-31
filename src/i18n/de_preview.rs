@@ -24,6 +24,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Binary", "Binär"),
     ("UTF-8", "UTF-8"),
     ("UTF-8 (lossy)", "UTF-8 (verlustbehaftet)"),
+    ("UTF-16", "UTF-16"),
+    ("UTF-16 (lossy)", "UTF-16 (verlustbehaftet)"),
     ("No match", "Kein Treffer"),
     ("{n} lines", "{n} Zeilen"),
     ("{n} rows", "{n} Zeilen"),

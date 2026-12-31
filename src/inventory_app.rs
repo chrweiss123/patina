@@ -53,6 +53,9 @@ pub struct InventoryApp {
     store: Stored,
     path: Option<PathBuf>,
     stamp: Stamp,
+    /// A fingerprint of the text of the file as this inventory read or wrote it (`None`: there
+    /// was no file). A save finds out by it that another process wrote the file meanwhile.
+    disk: Option<u64>,
     /// Why the file could not be read: nothing is saved over it then.
     error: Option<String>,
     /// Entries of the file that were left out (it is backed up before the first rewrite).
@@ -81,6 +84,7 @@ impl InventoryApp {
             inv: Arc::new(Inventory::new()),
             store: Stored::default(),
             stamp: path.as_deref().and_then(stamp_of),
+            disk: None,
             path,
             error: None,
             dropped: 0,
@@ -150,8 +154,15 @@ impl InventoryApp {
             return;
         };
         self.stamp = stamp_of(&path);
-        match crate::config::read_bounded(&path, store::MAX_FILE_BYTES) {
-            Ok(None) => self.store = Stored::default(),
+        let read = crate::config::read_bounded(&path, store::MAX_FILE_BYTES);
+        self.disk = read
+            .as_ref()
+            .ok()
+            .and_then(|text| text.as_deref().map(fingerprint));
+        match read {
+            Ok(None) => {
+                self.store = Stored::default();
+            }
             Ok(Some(text)) => match store::parse(&text) {
                 Ok((stored, dropped)) => {
                     self.store = stored;
@@ -393,17 +404,32 @@ impl InventoryApp {
             return Ok(());
         };
         let text = store::serialize(&self.store)?;
-        if self.dropped > 0 && !self.backed_up {
+        // Never write over what another process wrote since this inventory read the file: take
+        // its version, drop the change that was not saved and say so (the user repeats it).
+        // A file that cannot be read now is not ours to replace either.
+        let unchanged = crate::config::read_bounded(&path, store::MAX_FILE_BYTES)
+            .is_ok_and(|text| text.map(|text| fingerprint(&text)) == self.disk);
+        if !unchanged {
+            self.read_store();
+            self.rebuild();
+            return Err(crate::i18n::tr(
+                "inventory.json was changed by another Patina process. Its version is loaded; your change was not saved. Please make it again.",
+            )
+            .to_owned());
+        }
+        // A file with entries that were left out is copied to `inventory.json.bak` first, also
+        // when an earlier copy exists (it holds other entries than these).
+        if self.dropped > 0 {
             let backup = path.with_extension("json.bak");
-            if !backup.exists() {
-                std::fs::copy(&path, &backup).map_err(|e| e.to_string())?;
-            }
+            let _ = std::fs::remove_file(&backup);
+            std::fs::copy(&path, &backup).map_err(|e| e.to_string())?;
             self.backed_up = true;
         }
         crate::config::write_atomic(&path, |file| {
             std::io::Write::write_all(file, text.as_bytes())
         })
         .map_err(|e| hosts::write_error(&path, e))?;
+        self.disk = Some(fingerprint(&text));
         self.stamp = stamp_of(&path);
         self.dropped = 0;
         Ok(())
@@ -549,31 +575,27 @@ impl InventoryApp {
         self.set_labels(name, tags, &groups)
     }
 
-    /// The tags of every host by `hosts::host_key` of its row name (the cockpit's view).
+    /// The tags of every host by `hosts::host_key` of its row name (the cockpit's view). The old
+    /// shape knows a typed-in host by its address only: hosts that share one have their tags
+    /// joined, so a tag such as `live` is never hidden by another name of the same machine.
     pub fn tag_map(&self) -> BTreeMap<String, Vec<String>> {
-        self.inv
-            .iter()
-            .filter(|h| !h.tags.is_empty())
-            .map(|h| {
-                (
-                    hosts::host_key(&row_name(h)),
-                    h.tags.iter().cloned().collect(),
-                )
-            })
-            .collect()
+        self.by_row(|h| &h.tags)
     }
 
     /// The groups of every host, in the same way.
     pub fn group_map(&self) -> BTreeMap<String, Vec<String>> {
-        self.inv
-            .iter()
-            .filter(|h| !h.groups.is_empty())
-            .map(|h| {
-                (
-                    hosts::host_key(&row_name(h)),
-                    h.groups.iter().cloned().collect(),
-                )
-            })
+        self.by_row(|h| &h.groups)
+    }
+
+    fn by_row(&self, labels: impl Fn(&Host) -> &BTreeSet<String>) -> BTreeMap<String, Vec<String>> {
+        let mut map: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for host in self.inv.iter().filter(|h| !labels(h).is_empty()) {
+            map.entry(hosts::host_key(&row_name(host)))
+                .or_default()
+                .extend(labels(host).iter().cloned());
+        }
+        map.into_iter()
+            .map(|(key, set)| (key, set.into_iter().collect()))
             .collect()
     }
 
@@ -929,7 +951,40 @@ impl InventoryApp {
         }
         self.replace_notes(file.notes.clone());
         self.replace_connections(file.connections.clone());
+        for detail in crate::hosts::lists::clean_details(file.details.clone()) {
+            let found = self.store.hosts.iter_mut().find(|h| {
+                h.hostname
+                    .as_deref()
+                    .unwrap_or(&h.name)
+                    .eq_ignore_ascii_case(&detail.host)
+            });
+            if let Some(host) = found {
+                host.port = detail.port_number();
+                if detail.user.is_some() {
+                    host.user = detail.user.clone();
+                }
+                host.tags = detail.tags.iter().map(|tag| tag.to_lowercase()).collect();
+            }
+        }
         self.commit()
+    }
+
+    /// What the typed-in hosts that lists name have besides their groups: the port, the user,
+    /// tags (the old shape names a host by its address, as the lists and notes do).
+    pub fn details(&self) -> Vec<crate::hosts::lists::HostDetail> {
+        let details = self
+            .store
+            .hosts
+            .iter()
+            .filter(|h| !h.groups.is_empty())
+            .map(|h| crate::hosts::lists::HostDetail {
+                host: h.hostname.clone().unwrap_or_else(|| h.name.clone()),
+                port: h.port.map(i64::from),
+                user: h.user.clone(),
+                tags: h.tags.iter().cloned().collect(),
+            })
+            .collect();
+        crate::hosts::lists::clean_details(details)
     }
 
     pub fn notes(&self) -> Vec<HostNote> {
@@ -1023,6 +1078,14 @@ impl InventoryApp {
             .collect();
         self.commit()
     }
+}
+
+/// Tells two texts of the file apart (not a security measure).
+fn fingerprint(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn stamp_of(path: &std::path::Path) -> Stamp {
@@ -1362,6 +1425,91 @@ mod tests {
         assert!(!std::fs::read_to_string(&path)
             .unwrap()
             .contains("ProxyCommand"));
+    }
+
+    #[test]
+    fn a_second_drop_of_entries_renews_the_backup_too() {
+        let (_dir, _roots, path) = with_files();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let first = r#"{"version": 1, "hosts": [{"name": "-oA=x"}, {"name": "good"}]}"#;
+        std::fs::write(&path, first).unwrap();
+        let mut app = InventoryApp::open(Some(path.clone()), None);
+        app.add_manual(manual("one")).unwrap();
+        let second = r#"{"version": 1, "hosts": [{"name": "-oB=y"}, {"name": "good"}]}"#;
+        std::fs::write(&path, second).unwrap();
+        let mut again = InventoryApp::open(Some(path.clone()), None);
+        again.add_manual(manual("two")).unwrap();
+        let backup = std::fs::read_to_string(path.with_extension("json.bak")).unwrap();
+        assert_eq!(backup, second, "the entries of the second file are kept");
+    }
+
+    #[test]
+    fn a_save_never_overwrites_what_another_process_wrote() {
+        let (_dir, _roots, path) = with_files();
+        let mut ours = InventoryApp::open(Some(path.clone()), None);
+        ours.add_manual(manual("first")).unwrap();
+        // Another Patina process opens the file and adds a host.
+        let mut theirs = InventoryApp::open(Some(path.clone()), None);
+        theirs.add_manual(manual("theirs")).unwrap();
+        // Ours still holds the old version: the save is refused, their version is loaded.
+        let err = ours.add_manual(manual("mine")).unwrap_err();
+        assert!(err.contains("another Patina process"), "{err}");
+        assert_eq!(names(&ours), ["first", "theirs"]);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("theirs") && !text.contains("mine"));
+        // The change made again goes through.
+        ours.add_manual(manual("mine")).unwrap();
+        assert_eq!(names(&ours), ["first", "theirs", "mine"]);
+        // A file that turned unreadable is not replaced either.
+        std::fs::write(&path, "not json").unwrap();
+        assert!(ours.add_manual(manual("late")).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
+    }
+
+    #[test]
+    fn the_groups_of_the_ssh_configuration_are_in_the_lists_the_dialogs_show() {
+        let (_dir, roots, path) = with_files();
+        std::fs::write(
+            roots.config(),
+            "# patina: group edge\nHost web01\n  HostName 10.0.0.1\nHost db01\n",
+        )
+        .unwrap();
+        let shown = crate::inventory_lists::load_with(&path, Some(roots.clone())).unwrap();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].name, "edge");
+        assert_eq!(shown[0].hosts[0].host, "web01");
+        // What an export reads is what the file holds: no list of the ssh configuration.
+        assert!(crate::inventory_lists::load_file(&path)
+            .unwrap()
+            .lists
+            .is_empty());
+        // A list that names an ssh host does not make a typed-in host of that name.
+        let mut app = InventoryApp::open(Some(path.clone()), Some(roots));
+        let mut list = app.host_lists()[0].clone();
+        list.hosts.push(crate::hosts::lists::ListHost {
+            host: "db01".to_owned(),
+            user: None,
+        });
+        app.put_list(list, None, false).unwrap();
+        assert_eq!(
+            app.inventory().iter().filter(|h| h.name == "db01").count(),
+            1
+        );
+        assert!(app.inventory().iter().all(|h| h.source != Source::Manual));
+    }
+
+    #[test]
+    fn the_cockpit_maps_of_two_names_for_one_address_keep_every_tag_of_that_address() {
+        let mut app = InventoryApp::open(None, None);
+        for (name, tag) in [("a", "live"), ("b", "test")] {
+            let mut host = manual(name);
+            host.hostname = Some("10.0.0.9".to_owned());
+            host.tags = tags(&[tag]);
+            app.add_manual(host).unwrap();
+        }
+        // The old shape knows the machine by its address only: a tag of one name counts for
+        // both (`live` is never hidden), and the order of the hosts does not decide.
+        assert_eq!(app.tag_map()["10.0.0.9"], ["live", "test"]);
     }
 
     #[test]

@@ -119,6 +119,7 @@ pub fn render(item: &Item) -> String {
                 lists: vec![list],
                 notes: Vec::new(),
                 connections: Vec::new(),
+                details: Vec::new(),
             })
         }
         Item::Rule(spec) => {

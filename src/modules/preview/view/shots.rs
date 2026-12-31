@@ -62,7 +62,10 @@ pub fn state(name: &str, bytes: &[u8], host: Option<&str>) -> State {
     let doc = crate::modules::preview::parse(name, bytes, false);
     let _ = s.update(Msg::Loaded(Reply(Arc::new(Ok(Answer::Doc(
         Box::new(doc),
-        Some(bytes.len() as u64),
+        super::source::Stamp {
+            size: Some(bytes.len() as u64),
+            ..Default::default()
+        },
         false,
     ))))));
     s

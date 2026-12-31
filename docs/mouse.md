@@ -1,7 +1,9 @@
 # Mouse
 
 - Drag selects (double click: word, triple click: line). The selection goes
-  into the primary selection; middle click pastes it.
+  into the primary selection; middle click pastes it. Dragging past the top or
+  bottom edge of the pane scrolls the history while you hold the button (the
+  further past the edge, the faster) and the selection grows with it.
 - The mouse wheel scrolls the history.
 - Panes and tabs (focus, dividers, moving a pane by its name pill, the
   "maximised" pill, dragging, closing and renaming tabs, the tab menu, the dot
