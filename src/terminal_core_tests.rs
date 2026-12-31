@@ -344,7 +344,8 @@ fn keys_never_reach_a_shell_while_a_dialog_or_dock_has_the_keyboard() {
                 log.push(id.to_owned());
             } else {
                 let (key, modifiers, text) = &keys[rng.next(keys.len())];
-                let held = ui_holds_keys(&app);
+                // With several windows the key may belong to another one than `app.w`.
+                let held = ui_holds_keys(&app) && app.windows().count() == 1;
                 for tab in &app.w.tabs {
                     for (_, pane) in tab.panes.iter() {
                         let _ = pane.session.take_sent();
@@ -364,6 +365,8 @@ fn keys_never_reach_a_shell_while_a_dialog_or_dock_has_the_keyboard() {
                     }
                 }
             }
+            // `update` does this after every message; the commands here run without one.
+            let _ = app.previews_due();
             check_tabs(&app, &format!("seed {seed} step {step}: {log:?}"));
         }
     }
