@@ -53,14 +53,22 @@ fn style_case(conf: &mut Conf, on: &str, off: &str, flag: Flags) -> Result<(), S
     }
 }
 
-/// `tput <cap>` switches the terminal mode `mode` on, `tput <off>` off.
+/// `command` as the shell runs it in a substitution, its output printed by the shell itself.
+/// A program of its own would be in front of the shell for a moment, and the pane resets what
+/// a program leaves behind (the alternate screen, the focus and mouse reports) when it sees
+/// the shell in front again (`shell_modes.rs`): a reset that may come before the check, so the
+/// check failed now and then. The substitution stays in the shell's own process group.
+fn printed_by_shell(command: &str) -> String {
+    format!("printf '%s' \"$({command})\"")
+}
+
+/// The command `on` switches the terminal mode `mode` on, `off` switches it off again.
 fn mode_case(conf: &mut Conf, on: &str, off: &str, mode: TermMode) -> Result<(), String> {
-    // The pane may parse the sequence a moment after the shell's marker came back: wait for it.
-    conf.run(&format!("TERM=patina tput {on}"))?;
+    conf.run(&printed_by_shell(on))?;
     let set = conf
         .wait_until(on, SETTLE, |conf| conf.mode().contains(mode))
         .is_ok();
-    conf.run(&format!("TERM=patina tput {off}"))?;
+    conf.run(&printed_by_shell(off))?;
     let reset = conf
         .wait_until(off, SETTLE, |conf| !conf.mode().contains(mode))
         .is_ok();
@@ -71,6 +79,11 @@ fn mode_case(conf: &mut Conf, on: &str, off: &str, mode: TermMode) -> Result<(),
             "{mode:?}: {on} set it: {set}, {off} reset it: {reset}"
         ))
     }
+}
+
+/// The terminfo capability `cap` of `patina` as a command.
+fn tput_command(cap: &str) -> String {
+    format!("TERM=patina tput {cap}")
 }
 
 /// What `tput` prints for `args` with `TERM=patina` (run directly, without a shell).
@@ -169,11 +182,26 @@ fn terminfo_entry_works_in_a_pane() {
         }
     });
     checks.record("Ss-Se", cursor);
-    let paste = mode_case(&mut conf, "BE", "BD", TermMode::BRACKETED_PASTE);
+    let paste = mode_case(
+        &mut conf,
+        &tput_command("BE"),
+        &tput_command("BD"),
+        TermMode::BRACKETED_PASTE,
+    );
     checks.record("BE-BD", paste);
-    let focus = mode_case(&mut conf, "fe", "fd", TermMode::FOCUS_IN_OUT);
+    let focus = mode_case(
+        &mut conf,
+        &tput_command("fe"),
+        &tput_command("fd"),
+        TermMode::FOCUS_IN_OUT,
+    );
     checks.record("fe-fd", focus);
-    let alternate = mode_case(&mut conf, "smcup", "rmcup", TermMode::ALT_SCREEN);
+    let alternate = mode_case(
+        &mut conf,
+        &tput_command("smcup"),
+        &tput_command("rmcup"),
+        TermMode::ALT_SCREEN,
+    );
     checks.record("smcup-rmcup", alternate);
     let clear = conf.run("seq 100; TERM=patina tput E3").and_then(|()| {
         let history = conf.session().term.lock().grid().history_size();
@@ -221,6 +249,28 @@ fn true_colour_in_tmux(conf: &mut Conf) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// A mode that a program of its own (not a builtin of the shell) sets is there to check
+    /// when the shell prints the program's output, whatever the timing (no tmux, no terminfo).
+    #[test]
+    #[ignore = "conformance test: CI job `conformance` (cargo test --profile stress -- --ignored conformance::)"]
+    fn a_mode_a_program_prints_is_there_to_check_when_the_shell_prints_it() {
+        let mut conf = Conf::new("conformance-terminfo-modes");
+        let cases = [
+            ("1049", TermMode::ALT_SCREEN),
+            ("1004", TermMode::FOCUS_IN_OUT),
+            ("1000", TermMode::MOUSE_REPORT_CLICK),
+        ];
+        for round in 0..25 {
+            for (number, mode) in cases {
+                let command = |letter| format!("/usr/bin/printf '\\033[?{number}{letter}'");
+                mode_case(&mut conf, &command('h'), &command('l'), mode)
+                    .unwrap_or_else(|error| panic!("round {round}: {error}"));
+            }
+        }
+    }
+
     #[test]
     fn hidden_text_is_octal() {
         assert_eq!(super::hidden("A1"), "\\101\\061");
