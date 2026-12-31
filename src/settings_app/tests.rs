@@ -338,11 +338,12 @@ fn a_restart_row_does_not_say_it_itself() {
     for row in ROWS.iter().filter(|row| row.restart) {
         let help = row.help.unwrap_or("").to_lowercase();
         assert!(
-            !help.contains("restart"),
+            !help.contains("restart") && !help.contains("next start"),
             "{}: the help says it twice",
             row.key
         );
     }
+}
 
 /// Texts with quotes, backslashes, `#`, `=`, brackets and non-ASCII characters in every text and
 /// list setting: what the settings keep comes back from `settings.toml` unchanged and unreported.
