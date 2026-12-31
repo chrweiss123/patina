@@ -246,6 +246,7 @@ mod toolcheck;
 mod transfer;
 mod transfer_app;
 mod tzif;
+mod ui;
 mod update_check;
 mod updater;
 mod urlhost;
@@ -2239,6 +2240,7 @@ impl App {
         // Nothing animates at startup; later changes are compared with this state.
         app.w.anim_seen.active = app.tab().id;
         app.w.anims.set_enabled(app.animations_wanted());
+        ui::set_reduce_motion(!app.animations_wanted());
         // Tests have no state folder (they open the card themselves).
         app.check_whats_new(
             logging::state_dir().as_deref(),
@@ -11056,6 +11058,7 @@ impl App {
     fn sync_animations(&mut self, animations_before: bool) -> Task<Message> {
         let now = Instant::now();
         self.w.anims.set_enabled(self.animations_wanted());
+        ui::set_reduce_motion(!self.animations_wanted());
         let open = self.open_overlays();
         let started = anim::newly_opened(&self.w.anim_seen.overlays, &open);
         let mut begins = !started.is_empty();
