@@ -1435,9 +1435,9 @@ fn menu_widget<'a>(
             right: dim::space_m(),
             ..Padding::ZERO
         }))
-            .direction(theme::scroll_vertical())
-            .style(theme::scrollbar_style)
-            .into()
+        .direction(theme::scroll_vertical())
+        .style(theme::scrollbar_style)
+        .into()
     } else {
         column(rows).spacing(0).into()
     };

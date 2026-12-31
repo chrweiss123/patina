@@ -372,11 +372,15 @@ fn node_view<'a>(cx: &Cx<'a>, ix: usize) -> Element<'a, UiMsg> {
                 };
                 // A cell is laid out at the full width of its column; the wrapper takes that width so that a
                 // badge or a chip inside keeps the width of its content.
-                grid(children.iter().map(|&c| container(node_view(&cell_cx, c)).into()))
-                    .columns(count)
-                    .spacing(spacing(gap))
-                    .height(Length::Shrink)
-                    .into()
+                grid(
+                    children
+                        .iter()
+                        .map(|&c| container(node_view(&cell_cx, c)).into()),
+                )
+                .columns(count)
+                .spacing(spacing(gap))
+                .height(Length::Shrink)
+                .into()
             };
             let body: Element<'a, UiMsg> = if min.is_some() {
                 responsive(move |size| cells(size.width))

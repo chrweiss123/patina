@@ -18,11 +18,11 @@ mod dashed;
 #[cfg(test)]
 mod dock_shots;
 #[cfg(test)]
-mod final_shots;
-#[cfg(test)]
 mod dock_tests;
 pub mod docks;
 mod drop_bar;
+#[cfg(test)]
+mod final_shots;
 pub mod items;
 #[cfg(test)]
 mod rig;

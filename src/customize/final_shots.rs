@@ -11,10 +11,10 @@ use iced::{Point, Size};
 
 use super::rig::{self, Demo};
 use crate::bars_store::Place;
-use crate::settings_ui::Category;
 use crate::colors::{self, Scheme};
 use crate::i18n::{self, Lang};
 use crate::modules::files::app::tests as files;
+use crate::settings_ui::Category;
 use crate::shots::shot;
 use crate::test_dir::TempDir;
 use crate::view::PluginMark;
@@ -143,7 +143,14 @@ impl Out {
 
     /// The language and the scheme, for what the window builds from them when it opens.
     pub(super) fn prepare(&self) {
-        setup(self.lang, if self.light { Scheme::PatinaLight } else { Scheme::PatinaDark });
+        setup(
+            self.lang,
+            if self.light {
+                Scheme::PatinaLight
+            } else {
+                Scheme::PatinaDark
+            },
+        );
     }
 
     pub(super) fn put(&self, app: &mut App, size: Size, name: &str) {
@@ -176,7 +183,11 @@ fn scene(out: &Out, size: Size) -> Scene {
     let host = TempDir::sub("final-host");
     let local = TempDir::sub("final-local");
     let data = TempDir::sub("final-data");
-    for dir in ["etc/nginx/conf.d", "etc/nginx/sites-enabled", "etc/nginx/snippets"] {
+    for dir in [
+        "etc/nginx/conf.d",
+        "etc/nginx/sites-enabled",
+        "etc/nginx/snippets",
+    ] {
         std::fs::create_dir_all(host.path().join(dir)).unwrap();
     }
     for file in [
@@ -248,12 +259,24 @@ fn mockup_one(out: &Out, size: Size, suffix: &str) {
         connect: crate::hosts::Connect::Ssh,
     });
     files::shortcut(app);
-    files::key(app, iced::keyboard::key::Named::ArrowDown, iced::keyboard::Modifiers::empty());
-    files::key(app, iced::keyboard::key::Named::Enter, iced::keyboard::Modifiers::empty());
+    files::key(
+        app,
+        iced::keyboard::key::Named::ArrowDown,
+        iced::keyboard::Modifiers::empty(),
+    );
+    files::key(
+        app,
+        iced::keyboard::key::Named::Enter,
+        iced::keyboard::Modifiers::empty(),
+    );
     files::run_jobs(app);
     for dir in ["etc", "nginx"] {
         files::select(app, dir);
-        files::key(app, iced::keyboard::key::Named::Enter, iced::keyboard::Modifiers::empty());
+        files::key(
+            app,
+            iced::keyboard::key::Named::Enter,
+            iced::keyboard::Modifiers::empty(),
+        );
         files::run_jobs(app);
     }
     assert_eq!(app.sidebar_side(&app.w), crate::bars_store::Side::Left);
@@ -338,7 +361,11 @@ fn settings(out: &Out, size: Size, suffix: &str, only: &[Category]) {
         if category == Category::Plugins {
             app.plugin_page_refresh();
         }
-        out.put(app, size, &format!("settings-{category:?}{suffix}").to_lowercase());
+        out.put(
+            app,
+            size,
+            &format!("settings-{category:?}{suffix}").to_lowercase(),
+        );
     }
 }
 
@@ -348,7 +375,7 @@ fn preview(out: &Out, size: Size, suffix: &str, kinds: &[(&str, &str)]) {
     let dir = TempDir::sub("final-preview");
     for (label, file) in kinds {
         out.prepare();
-    let mut s = scene(out, size);
+        let mut s = scene(out, size);
         let app = &mut s.app;
         let bytes = if *file == "gradient.png" {
             pv::shots::png()
@@ -413,7 +440,16 @@ fn dark_set(out: &Out) {
     let suffix = if light { "-light" } else { "" };
     mockup_one(out, BIG, suffix);
     customise(out, BIG, suffix);
-    settings(out, BIG, suffix, if light { &[Category::General, Category::Modules] } else { &[] });
+    settings(
+        out,
+        BIG,
+        suffix,
+        if light {
+            &[Category::General, Category::Modules]
+        } else {
+            &[]
+        },
+    );
     preview(
         out,
         BIG,
@@ -435,7 +471,12 @@ fn dark_set(out: &Out) {
     mockup_one(out, SMALL, &format!("-900x600{suffix}"));
     customise(out, SMALL, &format!("-900x600{suffix}"));
     overlays(out, SMALL, &format!("-900x600{suffix}"));
-    settings(out, SMALL, &format!("-900x600{suffix}"), &[Category::General]);
+    settings(
+        out,
+        SMALL,
+        &format!("-900x600{suffix}"),
+        &[Category::General],
+    );
     if !light {
         super::dock_shots::pictures(out);
     }

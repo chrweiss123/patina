@@ -66,7 +66,11 @@ fn a_built_in_panel_put_at_the_left_is_drawn_at_the_left() {
     let _ = app.update(crate::Message::Customize(Msg::Done));
     assert_eq!(app.sidebar_side(&app.w), Side::Left);
     assert_eq!(pixel(&app, 150, 450), dock, "the dock is at the left");
-    assert_eq!(pixel(&app, 1250, 450), terminal, "the terminal at the right");
+    assert_eq!(
+        pixel(&app, 1250, 450),
+        terminal,
+        "the terminal at the right"
+    );
 }
 
 #[test]

@@ -5,8 +5,8 @@
 
 use iced::{Point, Size};
 
-use super::rig;
 use super::final_shots::Out;
+use super::rig;
 use crate::test_dir::TempDir;
 use crate::view::{PluginMark, ViewEvent};
 use crate::{App, Message};
