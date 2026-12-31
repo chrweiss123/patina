@@ -71,6 +71,8 @@ pub struct Document {
     pub truncated: bool,
     /// Bad bytes were replaced.
     pub lossy: bool,
+    /// The file is UTF-16 (it has a byte order mark); its text was converted.
+    pub utf16: bool,
     /// More lines than the limit.
     pub more_lines: bool,
     /// Lines cut at the length limit.
@@ -151,10 +153,21 @@ pub fn parse(name: &str, data: &[u8], truncated: bool) -> Document {
         bytes: data.len(),
         truncated,
         lossy: false,
+        utf16: false,
         more_lines: false,
         cut_lines: 0,
         problem: None,
         cut: false,
+    };
+    // UTF-16 text (Windows tools write it) is converted; everything below reads UTF-8.
+    let converted = text::from_utf16(data, truncated);
+    let data: &[u8] = match &converted {
+        Some((utf8, lossy)) => {
+            doc.utf16 = true;
+            doc.lossy = *lossy;
+            utf8
+        }
+        None => data,
     };
     let by_name = kind_of_name(name);
     let svg = by_name == Kind::Image && name.to_ascii_lowercase().ends_with(".svg");
@@ -173,8 +186,8 @@ pub fn parse(name: &str, data: &[u8], truncated: bool) -> Document {
         doc.lines = text::hex_lines(data, HEX_BYTES);
         return doc;
     }
-    let t = text::decode(data, truncated);
-    doc.lossy = t.lossy;
+    let t = text::decode(data, truncated && !doc.utf16);
+    doc.lossy |= t.lossy;
     doc.more_lines = t.more_lines;
     doc.cut_lines = t.cut_lines;
     doc.lines = t.lines;
@@ -398,6 +411,44 @@ mod tests {
             d.lines[0], "x \u{fffd}evil\u{fffd}",
             "bidi and zero-width characters are made visible"
         );
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_no_part_of_the_text_in_any_format() {
+        let mut json = b"\xef\xbb\xbf".to_vec();
+        json.extend_from_slice(br#"{"a": [1, 2]}"#);
+        let d = parse("a.json", &json, false);
+        assert!(d.problem.is_none(), "{:?}", d.problem);
+        assert!(matches!(d.body, Body::Tree { .. }));
+        let d = parse("a.yaml", b"\xef\xbb\xbfa: 1\n", false);
+        assert!(d.problem.is_none() && matches!(d.body, Body::Tree { .. }));
+        let d = parse("a.md", b"\xef\xbb\xbf# Title\n", false);
+        assert!(matches!(d.body, Body::Markdown(_)));
+        // The same file in UTF-16 (either byte order) is text, not a hex dump.
+        for le in [true, false] {
+            let text = "{\"name\": \"Grüße\"}\n";
+            let mut bytes = if le { vec![0xff, 0xfe] } else { vec![0xfe, 0xff] };
+            for unit in text.encode_utf16() {
+                bytes.extend_from_slice(&if le { unit.to_le_bytes() } else { unit.to_be_bytes() });
+            }
+            let d = parse("a.json", &bytes, false);
+            assert_eq!(d.kind, Kind::Json, "le={le}");
+            assert!(d.problem.is_none() && matches!(d.body, Body::Tree { .. }), "le={le}");
+            assert_eq!(d.lines[0], "{\"name\": \"Grüße\"}");
+            let d = parse("a.txt", &bytes, false);
+            assert_eq!(d.kind, Kind::Text);
+            assert!(!d.lossy);
+        }
+        // A cut UTF-16 file loses a half character at its end, not the whole text.
+        let mut cut = vec![0xff, 0xfe];
+        for unit in "ab\u{1F600}".encode_utf16() {
+            cut.extend_from_slice(&unit.to_le_bytes());
+        }
+        cut.pop();
+        let d = parse("a.txt", &cut, true);
+        assert_eq!(d.lines, vec!["ab"]);
+        // Without a byte order mark a file full of NULs stays binary.
+        assert_eq!(parse("a.txt", b"a\0b\0c\0", false).kind, Kind::Binary);
     }
 
     #[test]

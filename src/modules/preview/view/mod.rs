@@ -930,10 +930,11 @@ impl State {
             )),
             Body::Refused(_) => {}
             _ => {
-                let enc = if d.lossy {
-                    tr("UTF-8 (lossy)")
-                } else {
-                    tr("UTF-8")
+                let enc = match (d.utf16, d.lossy) {
+                    (true, true) => tr("UTF-16 (lossy)"),
+                    (true, false) => tr("UTF-16"),
+                    (false, true) => tr("UTF-8 (lossy)"),
+                    (false, false) => tr("UTF-8"),
                 };
                 if d.kind != Kind::Binary {
                     left.push(muted(t, enc));
