@@ -367,10 +367,10 @@ mod patina {
     pub mod tmux_layout;
     pub mod toast;
     pub mod tokens_iced;
-    pub mod ui;
     pub mod toolcheck;
     pub mod transfer;
     pub mod tzif;
+    pub mod ui;
     pub mod update_check;
     pub mod updater;
     pub mod urlhost;
