@@ -38,8 +38,10 @@ fn contributes() -> Contributions {
     Contributions {
         commands: vec![
             command(ID, "relay.share.pane", "ssh.share", "", false),
-            command(ID, "relay.panel", "remote.relay.connect", "", false),
-            command(ID, "relay.stop", "remote.relay.connect", "", false),
+            // Both only show or end things: a policy against relays must not take them from the
+            // user (the emergency stop works whatever the policy says), so no feature right.
+            command(ID, "relay.panel", "commands.invoke", "", false),
+            command(ID, "relay.stop", "commands.invoke", "", false),
         ],
         ..Contributions::default()
     }

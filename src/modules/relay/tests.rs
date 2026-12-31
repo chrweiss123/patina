@@ -264,3 +264,28 @@ fn the_session_service_stays_down_for_a_module_that_is_off_in_the_file() {
     assert!(!crate::modules::store::switched_off(&file, "relay"));
     assert!(file.exists(), "the service only reads");
 }
+
+/// 2.4.0 offered "Show remote access" and the emergency stop whatever the policy said. They
+/// only show and end things, so a policy that closes the relays (and the direct path) must not
+/// refuse them to the user.
+#[test]
+fn the_emergency_stop_and_the_panel_stay_open_to_the_user_under_a_policy_against_relays() {
+    use crate::policy::{set_policy_for_test, Policy};
+    for deny in [
+        &["remote.relay.connect"][..],
+        &["remote.relay.connect", "remote.direct"][..],
+    ] {
+        let mut app = app();
+        set_policy_for_test(Policy::denying(deny));
+        for command in ["relay.stop", "relay.panel"] {
+            let result = app.run_command_with(
+                &id(command),
+                &patina_commands::Args::new(),
+                &Caller::User,
+                &crate::command_rights::CommandRights,
+            );
+            assert!(result.is_ok(), "{command} under {deny:?}: {result:?}");
+        }
+        set_policy_for_test(Policy::unrestricted());
+    }
+}
