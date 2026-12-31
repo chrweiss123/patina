@@ -172,6 +172,7 @@ mod serial_app;
 mod serial_port;
 mod session;
 mod session_state;
+mod settings_agent;
 mod settings_app;
 mod settings_conn;
 mod settings_editor;
@@ -3701,6 +3702,8 @@ impl App {
         let tab_progress = self.settings.extras.tab_progress;
         let metrics = self.metrics;
         let agents_on = self.agents_on();
+        // The agent's hint "new output in a pane you read".
+        self.agent_output_hint(handle);
         let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
             return Task::none();
         };
@@ -3803,6 +3806,10 @@ impl App {
         self.modifiers = modifiers;
         self.restart_blink();
         let key = pressed_key(key, modified_key, physical_key, location, modifiers);
+        // The panic button of the AI agent works everywhere, also with a dialog open.
+        if let Some(task) = self.panic_key(&key, modifiers, text.as_deref()) {
+            return task;
+        }
         // A held Enter or Space never presses the buttons of a dialog again and again
         // (a confirmation that appeared under the finger would be answered at once).
         if repeat && matches!(key, Key::Named(Named::Enter | Named::Space)) && self.dialog_open() {
@@ -3845,6 +3852,9 @@ impl App {
         };
         self.modifiers = modifiers;
         let key = pressed_key(key, modified_key, physical_key, location, modifiers);
+        if let Some(task) = self.panic_key(&key, modifiers, text.as_deref()) {
+            return task;
+        }
         // Escape drops a pane that is being moved or a dragged tab (nothing changes).
         if matches!(key, Key::Named(Named::Escape)) && self.escape_drags() {
             return Task::none();
@@ -4284,7 +4294,6 @@ impl App {
             Message::Secrets(message) => return self.secrets_message(message),
             Message::Housekeeping => {
                 self.clip_expire();
-                self.agent_expire(Instant::now());
                 self.expire_progress(Instant::now());
                 self.sweep_recordings_if_due(Instant::now());
                 self.auto_record_panes();
@@ -7642,7 +7651,6 @@ impl App {
             || self.auto_record_wanted()
             || self.net_watch_wanted()
             || !self.clips.borrow().is_empty()
-            || self.agent_autonomous_any()
     }
 
     /// A pane whose event loop has ended without an exit (a bug, or a PTY that failed, see

@@ -390,6 +390,13 @@ impl App {
                 self.copy_to_clipboard(text)
             }
             Request::Publish { plugin, name, data } => {
+                // Data for the AI agent: kept only for the plugins the user listed.
+                if name.starts_with(crate::modules::ai::plugindata::PREFIX) {
+                    self.ai.plugin_data.retain(&self.settings.agent.plugins);
+                    if self.settings.agent.plugins.contains(&plugin.0) {
+                        self.ai.plugin_data.publish(&plugin.0, &name, &data);
+                    }
+                }
                 if let Ok(event) = BusEvent::custom(&format!("plugin.{}.{name}", plugin.0), &data) {
                     self.plugins.publish(event);
                     if self.plugins.counter_update(&plugin.0, &name, &data) {

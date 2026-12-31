@@ -710,79 +710,38 @@ fn an_answer_that_allows_waits_for_the_card_to_be_armed() {
 #[test]
 fn the_agent_runs_commands_as_its_level_and_the_policy_say() {
     use crate::modules::ai::rights::Rights;
-    let quarter = Duration::from_secs(15 * 60);
+    let other = AgentCmd::Other {
+        on_allow_list: false,
+    };
+    let listed = AgentCmd::Other {
+        on_allow_list: true,
+    };
     policy::set_policy_for_test(Policy::unrestricted());
-    // "Run after approval": every command goes through the dialog, never alone.
-    assert_eq!(
-        agent_run(Rights::Confirm, false, Duration::ZERO),
-        AgentRun::Dialog
-    );
-    assert!(!agent_run_checked(
-        Rights::Confirm,
-        false,
-        Duration::ZERO,
-        false
-    ));
-    assert!(agent_run_checked(
-        Rights::Confirm,
-        false,
-        Duration::ZERO,
-        true
-    ));
+    // "Run after approval": a command that reads is free, any other goes through the dialog.
+    assert_eq!(agent_run(Rights::Confirm, AgentCmd::Reads), AgentRun::Alone);
+    assert!(agent_run_checked(Rights::Confirm, AgentCmd::Reads, false));
+    assert_eq!(agent_run(Rights::Confirm, other), AgentRun::Dialog);
+    assert!(!agent_run_checked(Rights::Confirm, other, false));
+    assert!(agent_run_checked(Rights::Confirm, other, true));
     // The approval was one use: the next command needs its own.
-    assert!(!agent_run_checked(
-        Rights::Confirm,
-        false,
-        Duration::ZERO,
-        false
-    ));
-    // "Allow list": alone only for a command on the list, else the dialog.
-    assert_eq!(
-        agent_run(Rights::AllowList, true, Duration::ZERO),
-        AgentRun::Alone
-    );
-    assert_eq!(
-        agent_run(Rights::AllowList, false, Duration::ZERO),
-        AgentRun::Dialog
-    );
-    assert!(agent_run_checked(
-        Rights::AllowList,
-        true,
-        Duration::ZERO,
-        false
-    ));
-    assert!(!agent_run_checked(
-        Rights::AllowList,
-        false,
-        Duration::ZERO,
-        false
-    ));
-    assert!(agent_run_checked(
-        Rights::AllowList,
-        false,
-        Duration::ZERO,
-        true
-    ));
-    // "Autonomous": alone while its time lasts, nothing once it is over.
-    assert_eq!(
-        agent_run(Rights::Autonomous, false, quarter),
-        AgentRun::Alone
-    );
-    assert!(agent_run_checked(Rights::Autonomous, false, quarter, false));
-    assert_eq!(
-        agent_run(Rights::Autonomous, false, Duration::ZERO),
-        AgentRun::Refused
-    );
-    assert!(!agent_run_checked(
-        Rights::Autonomous,
-        false,
-        Duration::ZERO,
-        true
-    ));
+    assert!(!agent_run_checked(Rights::Confirm, other, false));
+    // A listed command is no help there.
+    assert_eq!(agent_run(Rights::Confirm, listed), AgentRun::Dialog);
+    // "Allow list": alone for a command on the list, else the dialog.
+    assert_eq!(agent_run(Rights::AllowList, listed), AgentRun::Alone);
+    assert_eq!(agent_run(Rights::AllowList, other), AgentRun::Dialog);
+    assert!(agent_run_checked(Rights::AllowList, listed, false));
+    assert!(!agent_run_checked(Rights::AllowList, other, false));
+    assert!(agent_run_checked(Rights::AllowList, other, true));
+    // "Autonomous": every command alone, also a writing one.
+    assert_eq!(agent_run(Rights::Autonomous, other), AgentRun::Alone);
+    assert!(agent_run_checked(Rights::Autonomous, other, false));
     // "Read only" and "Suggest" run no command.
     for level in [Rights::Read, Rights::Suggest] {
-        assert_eq!(agent_run(level, true, quarter), AgentRun::Refused);
-        assert!(!agent_run_checked(level, true, quarter, true));
+        for cmd in [AgentCmd::Reads, other, listed] {
+            assert_eq!(agent_run(level, cmd), AgentRun::Refused);
+            assert!(!agent_run_checked(level, cmd, true));
+        }
     }
     // Nothing the user chose held anything open afterwards.
     assert!(grants().is_empty());
@@ -791,43 +750,36 @@ fn the_agent_runs_commands_as_its_level_and_the_policy_say() {
 #[test]
 fn the_policy_closes_what_the_agent_may_run() {
     use crate::modules::ai::rights::Rights;
-    let quarter = Duration::from_secs(900);
+    let other = AgentCmd::Other {
+        on_allow_list: false,
+    };
+    let listed = AgentCmd::Other {
+        on_allow_list: true,
+    };
     // `allow_automatic = false`
     rights("deny = [\"rules.auto\", \"ai.agent.allowlist\", \"ai.agent.autonomous\"]");
-    assert_eq!(
-        agent_run(Rights::AllowList, true, quarter),
-        AgentRun::Refused
-    );
-    assert_eq!(
-        agent_run(Rights::Autonomous, true, quarter),
-        AgentRun::Refused
-    );
-    assert!(!agent_run_checked(Rights::Autonomous, true, quarter, true));
-    // The dialog still works at "Allow list" for a command that is not on the list.
-    assert_eq!(agent_run(Rights::Confirm, false, quarter), AgentRun::Dialog);
+    assert_eq!(agent_run(Rights::AllowList, listed), AgentRun::Refused);
+    assert_eq!(agent_run(Rights::Autonomous, listed), AgentRun::Refused);
+    assert!(!agent_run_checked(Rights::Autonomous, listed, true));
+    // Reads and the dialog still work.
+    assert_eq!(agent_run(Rights::Confirm, AgentCmd::Reads), AgentRun::Alone);
+    assert_eq!(agent_run(Rights::Confirm, other), AgentRun::Dialog);
     // `agent_forbid = ["confirm"]`: not even the approved command runs.
     rights("deny = [\"ai.agent.confirm\"]");
+    assert_eq!(agent_run(Rights::Confirm, other), AgentRun::Refused);
+    assert!(!agent_run_checked(Rights::Confirm, other, true));
+    // A ceiling that asks also holds the allow list, the autonomous level and the free reads
+    // back.
+    rights("ceiling = [\"ai.agent.allowlist=ask\", \"ai.agent.autonomous=ask\", \"ai.agent.read=ask\"]");
+    assert_eq!(agent_run(Rights::AllowList, listed), AgentRun::Dialog);
+    assert_eq!(agent_run(Rights::Autonomous, other), AgentRun::Dialog);
     assert_eq!(
-        agent_run(Rights::Confirm, false, quarter),
-        AgentRun::Refused
-    );
-    assert!(!agent_run_checked(Rights::Confirm, false, quarter, true));
-    // A ceiling that asks also holds the allow list and the autonomous level back.
-    rights("ceiling = [\"ai.agent.allowlist=ask\", \"ai.agent.autonomous=ask\"]");
-    assert_eq!(
-        agent_run(Rights::AllowList, true, quarter),
-        AgentRun::Dialog
-    );
-    assert_eq!(
-        agent_run(Rights::Autonomous, false, quarter),
+        agent_run(Rights::Confirm, AgentCmd::Reads),
         AgentRun::Dialog
     );
     // A lock keeps the user's choice of the level from counting: the default (the dialog) holds.
     rights("lock = [\"ai.agent.autonomous\"]");
-    assert_eq!(
-        agent_run(Rights::Autonomous, false, quarter),
-        AgentRun::Refused
-    );
+    assert_eq!(agent_run(Rights::Autonomous, other), AgentRun::Refused);
 }
 
 #[test]
@@ -836,8 +788,9 @@ fn the_audit_log_names_what_the_agent_did_and_nothing_it_was_told() {
     policy::set_policy_for_test(Policy::unrestricted());
     assert!(agent_run_checked(
         Rights::Confirm,
-        false,
-        Duration::ZERO,
+        AgentCmd::Other {
+            on_allow_list: false
+        },
         true
     ));
     let rows = audit();

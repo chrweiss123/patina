@@ -867,27 +867,41 @@ every key.
   sends it for that step. All agent requests pass the same provider approval and
   request log as the chat; `[ai] agent = false` in the system policy switches
   agent mode off.
-- **AI agent rights (2.2).** The rights "Allow list" and "Autonomous" let read-only
-  commands run without the dialog, and send their output by itself. "Allow list"
-  matches a command only word for word and never one with `;`, `&`, `|`,
-  redirections, `$`, backquotes, parentheses, braces, backslashes or line breaks.
-  "Autonomous" starts only after a warning, lasts at most 15 minutes (checked
-  right before each command, so it never runs past its time), ends with Stop, and
-  marks the panes of the run in red. On a live host and in a broadcast every
-  command needs the dialog at every level. After a possible prompt injection in a
-  file or output (also one hidden with invisible characters or lookalike letters,
-  in English or German), no command of the run runs without the dialog. With
-  `[rules] allow_automatic = false` neither "Allow list" nor "Autonomous" is offered, and a run that
-  stops at its limits ends "Autonomous" as Stop does. The read-only check refuses
-  tabs (a shell without bracketed paste completes at them and joins words), and a
-  command with letters beyond ASCII only goes to a shell with bracketed paste (an
-  older line editor in a C locale reads such bytes as Meta keys that edit the
-  line). The same holds for every text a rule, runbook step, snippet or plugin
-  sends with Enter into a shell without bracketed paste: tabs go as spaces, text
-  with letters beyond ASCII is not sent. The read-only
-  check and the final check before writing apply at every level, and
-  `[ai] agent_forbid` in the system policy forbids levels (a value it does not
-  understand forbids all but "read").
+- **AI agent rights (3.1).** The agent runs a command without the dialog only in these
+  cases. (1) It only reads: `ai/classify.rs` is a parser, not a pattern. It splits the
+  line like a POSIX shell, accepts a bare program name with options from a per-program
+  allow-list, and refuses everything it does not understand (redirections, `$`,
+  backquotes, `&`, globs, `~`, tabs, control and invisible characters, several lines,
+  assignments); what runs is the parsed argument list, not the model's text. It runs beside
+  the pane without a shell or terminal, with a cleaned environment, a time limit and an
+  output cap, or, on an ssh host, as one more session of the shared connection (nothing is
+  installed). The pane is not touched. An administrator can make reads ask too
+  (`ceiling = ["ai.agent.read=ask"]`). (2) The line is word for word on the allow list
+  ("Allow list"; never with `;`, `&`, `|`, redirections, `$`, backquotes, parentheses,
+  braces, backslashes or line breaks). (3) "Autonomous", which runs every command, with
+  no time limit; the user switches it on per window after a warning, it is never stored
+  or set by configuration, the panes show it in red, and the system policy can forbid it
+  (`deny = ["ai.agent.autonomous"]`). A live host, a broadcast, a run after a possible
+  prompt injection (also one hidden with invisible characters or lookalike letters, in
+  English or German) and a command that names a credential are asked or refused at every
+  level. Credentials (`~/.ssh`, `.gnupg`, cloud and token files, `.kdbx`, `/proc/*/environ`,
+  Patina's own configuration, secrets and rights) are a hard deny at every level for
+  every command, `cat` included; on this computer the words are resolved against the
+  pane's folder and followed through links before they are checked again. Residual risk: in
+  autonomous mode a command that builds a credential's name at run time cannot be told
+  from another one; the git option check is a deny-list of the options that write or run
+  something (git is also started with its pager, external diff, text conversion and
+  file-system monitor switched off). The panic button (`ai.panic`, Ctrl+Shift+Alt+S, works
+  with any dialog open) cancels the request, kills the processes beside the pane,
+  interrupts a command the agent typed, ends the run and takes back every right (autonomous
+  mode, allow list, grants); its report and log line hold counts, never text. Event hints
+  between answers say only that something happened, never what. The agent reads plugin data
+  only of plugins the user lists, only text published under `ai.`, held in memory, and
+  counts as the highest classification level afterwards. Notes the agent adds to the case
+  file are marked "AI agent" and never change an earlier entry. A tab is refused by the
+  check (a shell without bracketed paste completes at it), and a command with letters
+  beyond ASCII only goes to a shell with bracketed paste. `[ai] agent_forbid` in the
+  system policy still forbids levels.
 - **Classification levels and redaction.** With classification levels on, Patina
   sends a request only when the provider's level is at least the level of the
   data, which is the highest level of the panes, hosts, broadcast groups and

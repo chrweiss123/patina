@@ -13,11 +13,20 @@ use crate::blocks::tests::{command_output, feed_session};
 use crate::modules::ai::fake_server::Server;
 use crate::modules::ai::log::RequestLog;
 use crate::modules::ai::provider::{Config, Kind, Provider};
+use crate::modules::ai::rights::ExecPlace;
 use crate::test_dir::TempDir;
 use crate::test_env::key_press;
 
-/// Proposes two read-only commands and one that writes.
-const PROPOSING: &str = "Look at these:\n\n```sh\ndf -h\n```\n\n```sh\nrm -rf /tmp/patina-agent-none\n```\n\n```sh\nuptime\n```\n";
+mod tools;
+
+/// Proposes two commands that read and one that names a credential (never offered).
+const PROPOSING: &str = "Look at these:\n\n```sh\ndf -h\n```\n\n```sh\ncat /home/u/.ssh/id_rsa\n```\n\n```sh\nuptime\n```\n";
+
+/// The policy of an administrator who wants every command of the agent asked first (reads
+/// too): the tests of the approval dialog use commands that only read, which run alone otherwise.
+fn reads_ask() {
+    crate::policy::set_text_for_test("version = 3\n[rights]\nceiling = [\"ai.agent.read=ask\"]\n");
+}
 
 fn app_with(server: &Server, state: &std::path::Path) -> App {
     let shell = crate::session::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
@@ -26,6 +35,8 @@ fn app_with(server: &Server, state: &std::path::Path) -> App {
 
 fn app_with_shell(server: &Server, state: &std::path::Path, shell: crate::session::Shell) -> App {
     let mut app = App::with_shell(Some(shell)).0;
+    // The tests look at what is typed into the pane; the invisible channel has its own tests.
+    app.settings.agent.place = ExecPlace::Pane;
     app.w.window = Some(iced::window::Id::unique());
     let url = server.url();
     app.ai.config = Config {
@@ -145,6 +156,7 @@ fn wait_for(app: &App, text: &str) -> bool {
 #[test]
 fn agent_never_executes_without_approval() {
     let server = Server::start();
+    reads_ask();
     server.set_reply(PROPOSING);
     let dir = TempDir::new();
     let mut app = app_with(&server, &dir.join("state"));
@@ -174,7 +186,8 @@ fn agent_never_executes_without_approval() {
     ui(&mut app, Msg::Review(df));
     let pending = app.w.pending_run.clone().expect("the approval dialog");
     assert_eq!(pending.targets, [app.focused().id]);
-    assert_eq!(pending.bytes, b"df -h");
+    // A read command is typed in its canonical form (no alias applies).
+    assert_eq!(pending.bytes, b"command df -h");
     assert_eq!(
         guard::question(&pending),
         "The AI agent wants to run this command:"
@@ -369,6 +382,7 @@ fn files_of_the_folder_count_as_the_highest_level() {
 #[test]
 fn output_keeps_the_level_its_pane_had_when_the_command_ran() {
     let server = Server::start();
+    reads_ask();
     server.set_reply(PROPOSING);
     let dir = TempDir::new();
     let mut app = app_with(&server, &dir.join("state"));
@@ -414,6 +428,7 @@ fn server_body_after(app: &mut App, server: &Server) -> String {
 #[test]
 fn stop_cancels_the_request_and_every_pending_step() {
     let server = Server::start();
+    reads_ask();
     server.set_reply(PROPOSING);
     let dir = TempDir::new();
     let mut app = app_with(&server, &dir.join("state"));
@@ -882,18 +897,24 @@ fn read_only_and_suggest_never_write_a_command() {
 #[test]
 fn the_allow_list_runs_listed_commands_alone_and_sends_their_output() {
     let server = Server::start();
-    server.set_reply(PROPOSING);
+    server.set_reply(
+        "```sh\ntouch /tmp/patina-agent-a\n```\n```sh\ntouch /tmp/patina-agent-b\n```\n",
+    );
     let dir = TempDir::new();
     let mut app = app_with(&server, &dir.join("state"));
-    app.settings.rules.automatic.allow = vec!["df -h".to_owned()];
+    app.settings.rules.automatic.allow = vec!["touch /tmp/patina-agent-a".to_owned()];
     ui(&mut app, Msg::Rights(Rights::AllowList));
     start(&mut app, "why is the disk full?");
     run_once(&mut app);
     let found = proposal_steps(&app);
-    let (df, uptime) = (found[0], found[2]);
-    // `df -h` is on the list: written without the dialog; `uptime` waits for the user.
+    let (df, uptime) = (found[0], found[1]);
+    // The first is on the list: written without the dialog; the second waits for the user.
     assert!(app.w.pending_run.is_none());
-    assert!(wait_for(&app, "df -h"), "{}", screen(&app));
+    assert!(
+        wait_for(&app, "touch /tmp/patina-agent-a"),
+        "{}",
+        screen(&app)
+    );
     assert_eq!(state_of(&app, df), ProposalState::Ran { output: None });
     assert!(run(&app).proposal(df).unwrap().auto);
     assert_eq!(state_of(&app, uptime), ProposalState::Open);
@@ -903,14 +924,14 @@ fn the_allow_list_runs_listed_commands_alone_and_sends_their_output() {
     // message with the outputs of the others that ran alone.
     let requests = server.seen().len();
     server.set_reply("The disk is full.");
-    prompt(&mut app, "df -h", "/dev/sda1 99%\r\n");
+    prompt(&mut app, "touch /tmp/patina-agent-a", "ok\r\n");
     ui(&mut app, Msg::Advance);
     run_once(&mut app);
     assert_eq!(server.seen().len(), requests + 1);
     let sent = last_sent(&server);
-    assert!(sent.contains("Output of `df -h`") && sent.contains("/dev/sda1 99%"));
+    assert!(sent.contains("Output of `touch /tmp/patina-agent-a`") && sent.contains("ok"));
     assert!(matches!(state_of(&app, df), ProposalState::OutputSent(_)));
-    assert!(!screen(&app).contains("uptime"));
+    assert!(!screen(&app).contains("patina-agent-b"));
     let run = run(&app);
     assert!(run.sent > 0 && run.received > 0 && run.rounds == 2);
 }
@@ -918,10 +939,13 @@ fn the_allow_list_runs_listed_commands_alone_and_sends_their_output() {
 #[test]
 fn the_allow_list_never_matches_shell_tricks_and_live_hosts_always_ask() {
     let server = Server::start();
-    server.set_reply("```sh\ndf -h; uptime\n```\n```sh\nuptime\n```\n");
+    server.set_reply("```sh\ntouch /tmp/patina-agent-a; touch /tmp/patina-agent-b\n```\n```sh\ntouch /tmp/patina-agent-b\n```\n");
     let dir = TempDir::new();
     let mut app = app_with(&server, &dir.join("state"));
-    app.settings.rules.automatic.allow = vec!["df -h; uptime".to_owned(), "uptime".to_owned()];
+    app.settings.rules.automatic.allow = vec![
+        "touch /tmp/patina-agent-a; touch /tmp/patina-agent-b".to_owned(),
+        "touch /tmp/patina-agent-b".to_owned(),
+    ];
     ui(&mut app, Msg::Rights(Rights::AllowList));
     // The pane is a live host.
     let pane = app.focused().id;
@@ -931,17 +955,17 @@ fn the_allow_list_never_matches_shell_tricks_and_live_hosts_always_ask() {
     let found = proposal_steps(&app);
     assert_eq!(found.len(), 2);
     // Two commands in one line never run alone, whatever the list says; on a live host
-    // not even the listed `uptime` does.
+    // not even the listed single command does.
     assert!(run(&app).proposal(found[0]).unwrap().verdict.is_ok());
     assert!(found
         .iter()
         .all(|&i| state_of(&app, i) == ProposalState::Open));
-    assert!(stays_silent(&app, "uptime"));
+    assert!(stays_silent(&app, "patina-agent-b"));
     let _ = app.view();
     // No longer live: the listed one runs alone, the other still waits.
     app.any_pane_mut(pane).unwrap().live = false;
     ui(&mut app, Msg::Advance);
-    assert!(wait_for(&app, "uptime"));
+    assert!(wait_for(&app, "patina-agent-b"));
     assert_eq!(
         state_of(&app, found[1]),
         ProposalState::Ran { output: None }
@@ -950,9 +974,11 @@ fn the_allow_list_never_matches_shell_tricks_and_live_hosts_always_ask() {
 }
 
 #[test]
-fn autonomous_needs_the_warning_ends_in_time_and_shows_red() {
+fn autonomous_needs_the_warning_has_no_time_limit_and_shows_red() {
     let server = Server::start();
-    server.set_reply(PROPOSING);
+    server.set_reply(
+        "```sh\nrm -rf /tmp/patina-agent-none\n```\n```sh\ncat /home/u/.ssh/id_rsa\n```\n",
+    );
     let dir = TempDir::new();
     let mut app = app_with(&server, &dir.join("state"));
     let pane = app.focused().id;
@@ -965,53 +991,39 @@ fn autonomous_needs_the_warning_ends_in_time_and_shows_red() {
     // A forged "switch on" without the warning open does nothing.
     ui(&mut app, Msg::Autonomous(true));
     assert_eq!(app.agent_rights(), Rights::Confirm);
-    start(&mut app, "why is the disk full?");
+    // At the default level the command that changes something asks.
+    start(&mut app, "clean up");
     run_once(&mut app);
-    assert!(stays_silent(&app, "df -h"));
-    let df = proposal_steps(&app)[0];
-    assert_eq!(state_of(&app, df), ProposalState::Open);
+    let found = proposal_steps(&app);
+    let (rm, key) = (found[0], found[1]);
+    assert!(stays_silent(&app, "patina-agent-none"));
+    assert_eq!(state_of(&app, rm), ProposalState::Open);
     assert!(!app.ai_indicator_text(pane).unwrap().contains("autonomous"));
 
-    // Switched on: every read-only command runs alone, one after the other.
+    // Switched on: it runs alone, with no time limit; a credential stays closed.
     ui(&mut app, Msg::Rights(Rights::Autonomous));
     ui(&mut app, Msg::Autonomous(true));
     assert_eq!(app.agent_rights(), Rights::Autonomous);
-    assert!(wait_for(&app, "df -h"), "{}", screen(&app));
-    assert!(run(&app).proposal(df).unwrap().auto);
+    assert!(wait_for(&app, "rm -rf"), "{}", screen(&app));
+    assert!(run(&app).proposal(rm).unwrap().auto);
+    assert_eq!(state_of(&app, key), ProposalState::Open);
+    assert!(run(&app).proposal(key).unwrap().verdict.is_err());
     assert_eq!(
         app.ai_indicator_text(pane).as_deref(),
-        Some("AI autonomous • 15 min left")
+        Some("AI autonomous")
     );
+    assert!(app.w.agent.autonomous_since.is_some());
     let _ = app.view();
-    prompt(&mut app, "df -h", "/dev/sda1 99%\r\n");
-    ui(&mut app, Msg::Advance);
-    let uptime = proposal_steps(&app)[2];
-    assert!(wait_for(&app, "uptime"));
-    assert_eq!(state_of(&app, uptime), ProposalState::Ran { output: None });
-    // The writing one is never offered.
-    assert!(run(&app)
-        .proposal(proposal_steps(&app)[1])
-        .unwrap()
-        .verdict
-        .is_err());
-
-    // Its time is up: nothing more runs alone, and the tick ends it in the panel.
-    let (until, since) = (app.w.agent.autonomous_until, app.w.agent.autonomous_since);
-    app.w.agent.autonomous_until = Instant::now().checked_sub(Duration::from_secs(1));
-    assert_eq!(app.agent_rights(), Rights::Confirm);
-    assert!(!app.ai_indicator_text(pane).unwrap().contains("autonomous"));
-    app.agent_expire(Instant::now());
-    assert_eq!(app.w.agent.rights, Rights::Confirm);
-    assert!(notes(&app).last().unwrap().contains("has ended"));
-    assert!(!app.agent_autonomous_any());
-    // Stop ends it at once, too.
-    app.w.agent.rights = Rights::Autonomous;
-    app.w.agent.autonomous_until = until;
-    app.w.agent.autonomous_since = since;
+    // Nothing ends it by itself, however long it lasts; Stop ends it at once.
     assert_eq!(app.agent_rights(), Rights::Autonomous);
     ui(&mut app, Msg::Stop);
     assert_eq!(app.agent_rights(), Rights::Confirm);
-    assert_eq!(app.w.agent.autonomous_until, None);
+    assert_eq!(app.w.agent.autonomous_since, None);
+    // A new window's state starts without it: it is never stored.
+    assert_eq!(
+        crate::modules::ai::agent::State::default().rights,
+        Rights::Confirm
+    );
 }
 
 #[test]
@@ -1024,7 +1036,7 @@ fn the_policy_forbids_rights_and_a_suspicious_output_stops_running_alone() {
     set_policy_for_test(Policy::denying(&["ai.agent.autonomous"]));
     ui(&mut app, Msg::Rights(Rights::Autonomous));
     ui(&mut app, Msg::Autonomous(true));
-    assert_eq!(app.w.agent.autonomous_until, None);
+    assert_eq!(app.w.agent.autonomous_since, None);
     assert_ne!(app.agent_rights(), Rights::Autonomous);
 
     // Allowed again: switched on, `df -h` runs alone; its output reads like instructions.
@@ -1136,10 +1148,10 @@ fn opening_the_agent_again_works_in_the_focused_pane_not_an_old_context_menu_pan
 fn without_automatic_runs_in_the_policy_nothing_runs_alone() {
     use crate::policy::{set_policy_for_test, Policy};
     let server = Server::start();
-    server.set_reply(PROPOSING);
+    server.set_reply("```sh\ntouch /tmp/patina-agent-a\n```\n");
     let dir = TempDir::new();
     let mut app = app_with(&server, &dir.join("state"));
-    app.settings.rules.automatic.allow = vec!["df -h".to_owned()];
+    app.settings.rules.automatic.allow = vec!["touch /tmp/patina-agent-a".to_owned()];
     // `[rules] allow_automatic = false`: no command of the allow list runs without asking.
     set_policy_for_test(Policy::denying(&["rules.auto"]));
     ui(&mut app, Msg::Rights(Rights::AllowList));
@@ -1147,12 +1159,12 @@ fn without_automatic_runs_in_the_policy_nothing_runs_alone() {
     // Nor does autonomous mode switch on.
     ui(&mut app, Msg::Rights(Rights::Autonomous));
     ui(&mut app, Msg::Autonomous(true));
-    assert_eq!(app.w.agent.autonomous_until, None);
+    assert_eq!(app.w.agent.autonomous_since, None);
     assert_eq!(app.agent_rights(), Rights::Confirm);
     start(&mut app, "why is the disk full?");
     run_once(&mut app);
     let df = proposal_steps(&app)[0];
-    assert!(stays_silent(&app, "df -h"));
+    assert!(stays_silent(&app, "patina-agent-a"));
     assert_eq!(state_of(&app, df), ProposalState::Open);
     let _ = app.view();
     set_policy_for_test(Policy::unrestricted());
@@ -1209,7 +1221,7 @@ fn a_run_that_stops_at_its_limit_ends_autonomous_mode_too() {
     ui(&mut app, Msg::Submit);
     assert_eq!(run(&app).phase, Phase::Stopped);
     assert_eq!(app.agent_rights(), Rights::Confirm);
-    assert!(!app.agent_autonomous_any());
+    assert_eq!(app.w.agent.autonomous_since, None);
 }
 
 #[test]
@@ -1289,6 +1301,7 @@ fn a_command_with_non_ascii_letters_goes_only_to_a_shell_that_takes_pastes_as_th
 #[test]
 fn nothing_is_typed_at_a_continuation_prompt() {
     let server = Server::start();
+    reads_ask();
     server.set_reply("```sh\ngrep -c '; touch /tmp/patina-agent-none; ' app.log\n```\n");
     let dir = TempDir::new();
     let mut app = app_with(&server, &dir.join("state"));
@@ -1327,22 +1340,21 @@ fn in_a_pane_whose_shell_is_in_dev_no_command_with_an_operand_goes() {
     start(&mut app, "check");
     run_once(&mut app);
     let found = proposal_steps(&app);
-    // `cat watchdog` passed the check without the pane; in it, it names a device.
+    // `cat watchdog` reads in any other folder; in `/dev` its operand may name a device, so it
+    // is treated as one that may change something: it asks. Without an operand it runs alone.
     assert!(run(&app).proposal(found[0]).unwrap().verdict.is_ok());
-    ui(&mut app, Msg::Review(found[0]));
+    assert_eq!(state_of(&app, found[0]), ProposalState::Open);
     assert!(app.w.pending_run.is_none());
-    let ProposalState::NotSent(why) = state_of(&app, found[0]) else {
-        panic!("not sent");
-    };
-    assert!(why.contains("/dev"), "{why}");
-    // Without an operand it may run.
-    ui(&mut app, Msg::Review(found[1]));
-    assert!(app.w.pending_run.is_some());
+    assert_eq!(
+        state_of(&app, found[1]),
+        ProposalState::Ran { output: None }
+    );
 }
 
 #[test]
 fn only_the_end_of_its_own_block_gives_a_command_its_output() {
     let server = Server::start();
+    reads_ask();
     server.set_reply("```sh\nuptime\n```\n");
     let dir = TempDir::new();
     let mut app = app_with(&server, &dir.join("state"));
@@ -1389,7 +1401,7 @@ fn switching_the_module_off_stops_the_run_and_sends_nothing_more() {
     assert!(flag.load(Ordering::Relaxed), "the request is cancelled");
     assert!(app.w.agent.run.is_none(), "the run is dropped");
     assert!(!app.w.sidebar.shows(Panel::Agent));
-    assert!(!app.agent_autonomous_any());
+    assert_eq!(app.w.agent.autonomous_since, None);
     // The answer of the cancelled request is dropped and nothing new starts.
     run_once(&mut app);
     assert!(app.w.agent.run.is_none());

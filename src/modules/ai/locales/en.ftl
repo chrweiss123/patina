@@ -9,7 +9,7 @@ cmd-ai-docs = Create documentation from blocks…
 cmd-ai-agent = AI agent
 
 # agent
-autonomous-mode-is-on-for-15-minutes-read = Autonomous mode is on for 15 minutes: read-only commands run without asking, but never on a live host.
+autonomous-mode-is-on = Autonomous mode is on for this session: every command runs without asking, also ones that change something. A live host still asks. Stop or the panic button ends it.
 choose-a-model-for-this-provider-in-settings = Choose a model for this provider in Settings → AI assistant.
 choose-at-least-one-pane = Choose at least one pane.
 the-agent-reached-its-limit-of-count-requests = The agent reached its limit of { $count } requests; start a new run.
@@ -34,13 +34,12 @@ stop-cancels-the-request-esc-terminal = Stop cancels the request · Esc terminal
 enter-send-esc-terminal = Enter send · Esc terminal
 enter-start-esc-terminal = Enter start · Esc terminal
 ai-agent = AI agent
-autonomous-minutes-min-left = Autonomous: { $minutes } min left
-give-the-agent-a-task-it-may-read-the-files = Give the agent a task. It may read the files of the folder you choose and propose read-only commands; each command runs only after you approve it.
+autonomous-on = Autonomous
+give-the-agent-a-task-it-may-read-the-files = Give the agent a task. It reads your panes and the files of the folder you choose by itself and runs commands that only read; every command that may change something runs only after you approve it.
 reach = Reach
 folder-the-agent-may-read-optional = Folder the agent may read (optional)
 task-e-g-analyse-the-log-files-in-this-folder = Task, e.g. analyse the log files in this folder
 message-to-the-agent = Message to the agent…
-autonomous-mode-has-ended-every-command-needs = Autonomous mode has ended; every command needs your approval again.
 listed-the-folder-count-files = { $count ->
     [one] Listed the folder: 1 file.
    *[other] Listed the folder: { $count } files.
@@ -72,8 +71,8 @@ the-window-has-count-panes-the-agent-works-in = The window has { $count } panes;
 at-most-max-panes-can-be-chosen = At most { $max } panes can be chosen.
 activity-request-round-of-max-about-sent = { $activity } · request { $round } of { $max } · about { $sent } tokens sent, { $received } received
 switch-on-autonomous-mode = Switch on autonomous mode?
-for-15-minutes-the-agent-runs-the-read-only = For 15 minutes the agent runs the read-only commands it proposes without asking you, and sends their output to the AI provider by itself. On a live host every command still needs your approval. The panes of the run show a red mark while it lasts; Stop ends it at once.
-switch-on-for-15-minutes = Switch on for 15 minutes
+autonomous-warning = The agent runs every command it proposes without asking you, also ones that change or delete something and redirections, and sends their output to the AI provider by itself. There is no time limit: it lasts until you press Stop or the panic button, and never beyond this window. On a live host every command still needs your approval. Credentials (keys, tokens, password files, Patina's own settings) stay closed. The panes of the run show a red mark.
+autonomous-switch-on = Switch on
 what-this-text-may-contain-instructions-to = { $what }: this text may contain instructions to the AI (possible prompt injection). It was sent as data; from now on every command of this run needs your approval.
 
 # folder
@@ -96,29 +95,8 @@ a-command-runs = A command runs
 waiting-for-you = Waiting for you
 ready = Ready
 
-# readonly
-the-command-is-too-long-to-be-checked = The command is too long to be checked.
-the-command-has-several-lines-only-one-line = The command has several lines; only one line can be checked.
-the-command-holds-hidden-or-control-characters = The command holds hidden or control characters.
-the-command-has-an-unclosed-quote = The command has an unclosed quote.
-redirections-and-are-not-allowed-they-can = Redirections (< and >) are not allowed: they can write files.
-command-substitution-variables-and-history = Command substitution, variables and history expansion ($, `, !) are not allowed.
-background-jobs-subshells-and-groups = Background jobs, subshells and groups (&, parentheses, braces) are not allowed.
-backslashes-are-not-allowed = Backslashes are not allowed.
-comments-are-not-allowed = Comments (#) are not allowed.
-a-word-that-starts-with-is-not-allowed-some = A word that starts with ^ is not allowed: some shells (fish) read it as a redirection.
-setting-variables-before-a-command-is-not = Setting variables before a command is not allowed.
-program-is-a-path-only-the-bare-names-of-read = “{ $program }” is a path; only the bare names of read-only programs are allowed.
-commands-with-sudo-su-or-doas-never-run = Commands with sudo, su or doas never run.
-program-is-not-on-the-list-of-read-only = “{ $program }” is not on the list of read-only programs.
-option-is-not-allowed-for-program-it-may = “{ $option }” is not allowed for { $program }: it may change something.
-program-needs-no-pager-a-pager-can-run = { $program } needs --no-pager (a pager can run commands).
-systemctl-only-with-status-is-active-is = systemctl only with status, is-active, is-enabled, is-failed, list-units, list-unit-files, list-timers or show.
-ip-only-to-show-addresses-routes-rules-links = ip only to show addresses, routes, rules, links and neighbours.
-paths-that-may-lead-to-a-device-dev-are-not = Paths that may lead to a device (/dev) are not allowed: opening some devices changes the system.
-
 # chat_app
-ai-autonomous-minutes-min-left = AI autonomous • { $minutes } min left
+ai-autonomous = AI autonomous
 ai-mode-level = AI mode • { $level }
 ai-mode = AI mode
 ai-mode-provider = AI mode • { $provider }
@@ -309,7 +287,7 @@ ai-toml-could-not-be-read-error-the-ai = ai.toml could not be read ({ $error });
 # rights
 read-only = Read only
 suggest = Suggest
-run-after-approval = Run after approval
+run-after-approval = Reads free, ask before changes
 autonomous = Autonomous
 
 # settings
@@ -365,3 +343,49 @@ the-wiki-s-address-is-not-approved-save-it = The wiki's address is not approved;
 the-wiki-could-not-be-reached-error = The wiki could not be reached: { $error }
 the-wiki-answered-with-error-status = The wiki answered with error { $status }.
 the-wiki-answered-with-error-status-text = The wiki answered with error { $status }: { $text }
+
+# read commands (classify.rs)
+classify-empty = The command is empty.
+classify-too-long = The command is too long to be checked.
+classify-hidden = The command holds control or invisible characters, or several lines.
+classify-unclosed-quote = The command has an unclosed quote.
+classify-redirection = Redirections (<, >, here-documents, process substitution) can write, so the command is not a read command.
+classify-expansion = Command substitution, variables and history expansion ($, backquotes, !) are not allowed in a read command.
+classify-grouping = Background jobs, subshells and groups (&, parentheses, braces) are not allowed in a read command.
+classify-backslash = Backslashes are not allowed in a read command.
+classify-comment = Comments are not allowed in a read command.
+classify-caret = A word that starts with ^ is not allowed in a read command (older fish takes it as a redirection).
+classify-glob = Unquoted *, ?, [, ] and a leading ~ are not allowed in a read command: the shell would turn them into other words. Quote patterns.
+classify-assignment = Setting variables before a command is not allowed in a read command.
+classify-syntax = The command could not be understood as a plain list of commands (a quote inside a word, an empty command, a trailing operator or too many commands).
+classify-path = { $program } is a path: only the bare names of read programs run without asking.
+classify-not-listed = { $program } is not on the list of read programs, so it may change something.
+classify-option = The option or argument { $option } is not allowed for { $program } in a read command.
+classify-operands = { $program } got other arguments than a read command may have.
+classify-device = Paths that may lead to a device (/dev) are not read commands.
+classify-credential = The command names a credential (keys, tokens, password files, Patina's own folders). The AI never gets these, at no level.
+
+# second channel (exec.rs)
+exec-no-shared-connection = The pane has no shared ssh connection of Patina's, so the read command cannot run beside it.
+exec-timed-out = The command did not end in time and was stopped.
+exec-too-large = The command printed too much and was stopped.
+exec-cancelled = The command was stopped.
+exec-not-started = { $program } could not be started.
+
+# tools, panic
+plugin-data-not-listed = This plugin is not on the list of plugins whose data the agent may read (Settings → AI assistant).
+case-note-no-case = No case file is open.
+case-note-limit = The agent may add at most { $count } entries to the case file in one run.
+case-note-added = Added to the open case file.
+read-file-bad-path = The path is empty or holds a quote or control character.
+panic-nothing-running = No AI agent is running.
+panic-done = Panic: stopped. { $ran } commands had run, { $aborted } were ended, { $dropped } waiting commands were dropped.
+panic-killed = Ended on the invisible channel: { $command }
+panic-ended = Ended in its pane: { $command }
+panic-interrupted = Ctrl+C was sent to the pane: { $command }
+panic-left = Left alone (the shell marks no commands, so it cannot be told from yours): { $command }
+panic-autonomous-off = Autonomous mode is off.
+panic-rights-revoked = The agent's rights are taken back: the level is “Reads free, ask before changes” again.
+panic-case-entries = { $count } case file entries the agent wrote stay (the case file only grows).
+cmd-ai-panic = AI agent: panic (stop everything)
+running-beside-the-pane = Running beside the pane, nothing is typed there…

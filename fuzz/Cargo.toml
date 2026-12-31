@@ -158,6 +158,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "classify"
+path = "fuzz_targets/classify.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ai_reply"
 path = "fuzz_targets/ai_reply.rs"
 test = false

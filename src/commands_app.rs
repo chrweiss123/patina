@@ -133,6 +133,18 @@ impl App {
         }
     }
 
+    /// The panic button of the AI agent (`ai.panic`): a key bound to it acts at once, whatever
+    /// has the keyboard (a dialog, a card, a text field), and never reaches a shell.
+    pub(crate) fn panic_key(
+        &mut self,
+        key: &iced::keyboard::Key,
+        modifiers: iced::keyboard::Modifiers,
+        text: Option<&str>,
+    ) -> Option<iced::Task<crate::Message>> {
+        let (id, _) = self.key_command(key, modifiers, text)?;
+        (id.as_str() == "ai.panic").then(|| self.run_user_command("ai.panic"))
+    }
+
     /// The typed action of a key press, for the 65 commands that have one.
     pub(crate) fn key_action(
         &self,
@@ -301,11 +313,11 @@ fn arg_text(value: &patina_commands::ArgValue) -> String {
 
 /// Commands that only show or end things: the system policy never takes them from the user (the
 /// emergency stop works whatever it says); other callers still need their right.
-pub(crate) const OPEN_TO_THE_USER: &[&str] = &["relay.stop", "relay.panel"];
+pub(crate) const OPEN_TO_THE_USER: &[&str] = &["relay.stop", "relay.panel", "ai.panic"];
 
 /// Commands no plugin, script or AI runs, whatever it was granted: turning presentation mode off
 /// would show on a shared screen what it hides.
-const USER_ONLY: &[&str] = &["presentation.toggle"];
+const USER_ONLY: &[&str] = &["presentation.toggle", "ai.panic"];
 
 /// Plugins, Lua, the AI and scripts run commands here. The task a handler returns is kept in
 /// `App::command_tasks` for `update` to hand to iced.

@@ -121,6 +121,7 @@ mod patina {
     };
     pub mod modules {
         pub mod ai {
+            pub mod classify;
             pub mod client;
             pub mod confluence;
             pub mod extract;
@@ -318,6 +319,7 @@ mod patina {
     pub mod serial_port;
     pub mod session;
     pub mod session_state;
+    pub mod settings_agent;
     pub mod settings_app;
     pub mod settings_conn;
     pub mod settings_editor;
@@ -382,6 +384,7 @@ mod ai_replies;
 mod blocks_marks;
 mod broadcasting;
 mod case_files;
+mod classify_command;
 mod confluence_pages;
 mod core_commands;
 mod core_crates;
@@ -430,6 +433,7 @@ pub use ai_replies::ai_reply;
 pub use blocks_marks::blocks;
 pub use broadcasting::{broadcast_filter, compare_output};
 pub use case_files::case_file;
+pub use classify_command::classify_command;
 pub use confluence_pages::confluence_storage;
 pub use core_commands::{core_args, core_chord};
 pub use core_crates::{fluent_text, when_expr};

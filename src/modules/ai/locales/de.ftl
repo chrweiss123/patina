@@ -9,7 +9,7 @@ cmd-ai-docs = Dokumentation aus Blöcken erstellen …
 cmd-ai-agent = KI-Agent
 
 # agent
-autonomous-mode-is-on-for-15-minutes-read = Der autonome Modus ist 15 Minuten an: Lesende Befehle laufen ohne Rückfrage, aber nie auf einem Live-Host.
+autonomous-mode-is-on = Der autonome Modus ist für diese Sitzung an: Jeder Befehl läuft ohne Rückfrage, auch einer, der etwas ändert. Ein Live-Host fragt weiter. Stopp oder der Panikknopf beendet ihn.
 choose-a-model-for-this-provider-in-settings = Wähle unter Einstellungen → KI-Assistent ein Modell für diesen Anbieter.
 choose-at-least-one-pane = Wähle mindestens ein Pane.
 the-agent-reached-its-limit-of-count-requests = Der Agent hat seine Grenze von { $count } Anfragen erreicht; starte einen neuen Durchlauf.
@@ -34,13 +34,12 @@ stop-cancels-the-request-esc-terminal = Stoppen bricht die Anfrage ab · Esc Ter
 enter-send-esc-terminal = Enter senden · Esc Terminal
 enter-start-esc-terminal = Enter startet · Esc Terminal
 ai-agent = KI-Agent
-autonomous-minutes-min-left = Autonom: noch { $minutes } Min.
-give-the-agent-a-task-it-may-read-the-files = Gib dem Agenten eine Aufgabe. Er darf die Dateien des gewählten Ordners lesen und nur lesende Befehle vorschlagen; jeder Befehl läuft erst, wenn du ihn freigibst.
+autonomous-on = Autonom
+give-the-agent-a-task-it-may-read-the-files = Gib dem Agenten eine Aufgabe. Er liest deine Panes und die Dateien des gewählten Ordners selbst und führt Befehle aus, die nur lesen; jeder Befehl, der etwas ändern könnte, läuft erst nach deiner Freigabe.
 reach = Reichweite
 folder-the-agent-may-read-optional = Ordner, den der Agent lesen darf (optional)
 task-e-g-analyse-the-log-files-in-this-folder = Aufgabe, z. B. analysiere die Logdateien in diesem Ordner
 message-to-the-agent = Nachricht an den Agenten …
-autonomous-mode-has-ended-every-command-needs = Der autonome Modus ist zu Ende; jeder Befehl braucht wieder deine Freigabe.
 listed-the-folder-count-files = { $count ->
     [one] Ordner gelistet: 1 Datei.
    *[other] Ordner gelistet: { $count } Dateien.
@@ -72,8 +71,8 @@ the-window-has-count-panes-the-agent-works-in = Das Fenster hat { $count } Panes
 at-most-max-panes-can-be-chosen = Höchstens { $max } Panes lassen sich wählen.
 activity-request-round-of-max-about-sent = { $activity } · Anfrage { $round } von { $max } · etwa { $sent } Tokens gesendet, { $received } empfangen
 switch-on-autonomous-mode = Autonomen Modus einschalten?
-for-15-minutes-the-agent-runs-the-read-only = 15 Minuten lang führt der Agent die lesenden Befehle, die er vorschlägt, ohne Rückfrage aus und sendet ihre Ausgabe selbst an den KI-Anbieter. Auf einem Live-Host braucht jeder Befehl weiter deine Freigabe. Die Panes des Durchlaufs tragen solange eine rote Markierung; Stoppen beendet ihn sofort.
-switch-on-for-15-minutes = Für 15 Minuten einschalten
+autonomous-warning = Der Agent führt jeden Befehl, den er vorschlägt, ohne Rückfrage aus, auch solche, die etwas ändern oder löschen, und Umleitungen, und sendet ihre Ausgabe selbst an den KI-Anbieter. Es gibt kein Zeitlimit: Es gilt, bis du Stopp oder den Panikknopf drückst, und nie über dieses Fenster hinaus. Auf einem Live-Host braucht jeder Befehl weiter deine Freigabe. Zugangsdaten (Schlüssel, Tokens, Passwortdateien, Patinas eigene Einstellungen) bleiben gesperrt. Die Panes des Durchlaufs tragen eine rote Markierung.
+autonomous-switch-on = Einschalten
 what-this-text-may-contain-instructions-to = { $what }: Dieser Text enthält womöglich Anweisungen an die KI (mögliche Prompt-Injection). Er wurde als Daten gesendet; ab jetzt braucht jeder Befehl dieses Durchlaufs deine Freigabe.
 
 # folder
@@ -96,29 +95,8 @@ a-command-runs = Ein Befehl läuft
 waiting-for-you = Wartet auf dich
 ready = Bereit
 
-# readonly
-the-command-is-too-long-to-be-checked = Der Befehl ist zu lang für die Prüfung.
-the-command-has-several-lines-only-one-line = Der Befehl hat mehrere Zeilen; nur eine Zeile kann geprüft werden.
-the-command-holds-hidden-or-control-characters = Der Befehl enthält versteckte oder Steuerzeichen.
-the-command-has-an-unclosed-quote = Der Befehl hat ein nicht geschlossenes Anführungszeichen.
-redirections-and-are-not-allowed-they-can = Umleitungen (< und >) sind nicht erlaubt: sie können Dateien schreiben.
-command-substitution-variables-and-history = Befehlsersetzung, Variablen und History-Expansion ($, `, !) sind nicht erlaubt.
-background-jobs-subshells-and-groups = Hintergrundjobs, Subshells und Gruppen (&, Klammern, geschweifte Klammern) sind nicht erlaubt.
-backslashes-are-not-allowed = Backslashes sind nicht erlaubt.
-comments-are-not-allowed = Kommentare (#) sind nicht erlaubt.
-a-word-that-starts-with-is-not-allowed-some = Ein Wort, das mit ^ beginnt, ist nicht erlaubt: manche Shells (fish) lesen es als Umleitung.
-setting-variables-before-a-command-is-not = Variablen vor einem Befehl zu setzen ist nicht erlaubt.
-program-is-a-path-only-the-bare-names-of-read = „{ $program }“ ist ein Pfad; erlaubt sind nur die bloßen Namen lesender Programme.
-commands-with-sudo-su-or-doas-never-run = Befehle mit sudo, su oder doas laufen nie.
-program-is-not-on-the-list-of-read-only = „{ $program }“ steht nicht auf der Liste der lesenden Programme.
-option-is-not-allowed-for-program-it-may = „{ $option }“ ist für { $program } nicht erlaubt: es kann etwas ändern.
-program-needs-no-pager-a-pager-can-run = { $program } braucht --no-pager (ein Pager kann Befehle ausführen).
-systemctl-only-with-status-is-active-is = systemctl nur mit status, is-active, is-enabled, is-failed, list-units, list-unit-files, list-timers oder show.
-ip-only-to-show-addresses-routes-rules-links = ip nur zum Anzeigen von Adressen, Routen, Regeln, Links und Nachbarn.
-paths-that-may-lead-to-a-device-dev-are-not = Pfade, die zu einem Gerät führen können (/dev), sind nicht erlaubt: Manche Geräte verändern das System schon beim Öffnen.
-
 # chat_app
-ai-autonomous-minutes-min-left = KI autonom • noch { $minutes } Min.
+ai-autonomous = KI autonom
 ai-mode-level = KI-Modus • { $level }
 ai-mode = KI-Modus
 ai-mode-provider = KI-Modus • { $provider }
@@ -309,7 +287,7 @@ ai-toml-could-not-be-read-error-the-ai = ai.toml ist nicht lesbar ({ $error }); 
 # rights
 read-only = Nur lesen
 suggest = Vorschlagen
-run-after-approval = Ausführen nach Freigabe
+run-after-approval = Lesen frei, Ändern nach Freigabe
 autonomous = Autonom
 
 # settings
@@ -365,3 +343,49 @@ the-wiki-s-address-is-not-approved-save-it = Die Adresse des Wikis ist nicht fre
 the-wiki-could-not-be-reached-error = Das Wiki war nicht erreichbar: { $error }
 the-wiki-answered-with-error-status = Das Wiki antwortete mit Fehler { $status }.
 the-wiki-answered-with-error-status-text = Das Wiki antwortete mit Fehler { $status }: { $text }
+
+# read commands (classify.rs)
+classify-empty = Der Befehl ist leer.
+classify-too-long = Der Befehl ist zu lang, um geprüft zu werden.
+classify-hidden = Der Befehl enthält Steuer- oder unsichtbare Zeichen oder mehrere Zeilen.
+classify-unclosed-quote = Der Befehl hat ein nicht geschlossenes Anführungszeichen.
+classify-redirection = Umleitungen (<, >, Here-Documents, Prozess-Ersetzung) können schreiben, der Befehl ist kein Lesebefehl.
+classify-expansion = Befehlsersetzung, Variablen und Verlaufsersetzung ($, Backquotes, !) sind in einem Lesebefehl nicht erlaubt.
+classify-grouping = Hintergrundjobs, Subshells und Gruppen (&, Klammern, geschweifte Klammern) sind in einem Lesebefehl nicht erlaubt.
+classify-backslash = Backslashes sind in einem Lesebefehl nicht erlaubt.
+classify-comment = Kommentare sind in einem Lesebefehl nicht erlaubt.
+classify-caret = Ein Wort, das mit ^ beginnt, ist in einem Lesebefehl nicht erlaubt (ältere fish-Versionen lesen es als Umleitung).
+classify-glob = Unquotiertes *, ?, [, ] und ein führendes ~ sind in einem Lesebefehl nicht erlaubt: die Shell würde andere Wörter daraus machen. Muster in Anführungszeichen setzen.
+classify-assignment = Variablen vor einem Befehl zu setzen ist in einem Lesebefehl nicht erlaubt.
+classify-syntax = Der Befehl ließ sich nicht als einfache Liste von Befehlen lesen (ein Anführungszeichen im Wort, ein leerer Befehl, ein Operator am Ende oder zu viele Befehle).
+classify-path = { $program } ist ein Pfad: nur die einfachen Namen von Leseprogrammen laufen ohne Rückfrage.
+classify-not-listed = { $program } steht nicht auf der Liste der Leseprogramme und kann daher etwas ändern.
+classify-option = Die Option oder das Argument { $option } ist für { $program } in einem Lesebefehl nicht erlaubt.
+classify-operands = { $program } bekam andere Argumente, als ein Lesebefehl haben darf.
+classify-device = Pfade, die zu einem Gerät führen können (/dev), sind keine Lesebefehle.
+classify-credential = Der Befehl nennt ein Zugangsdatum (Schlüssel, Tokens, Passwortdateien, Patinas eigene Ordner). Die KI bekommt sie nie, auf keiner Stufe.
+
+# second channel (exec.rs)
+exec-no-shared-connection = Das Pane hat keine geteilte ssh-Verbindung von Patina, daher kann der Lesebefehl nicht daneben laufen.
+exec-timed-out = Der Befehl endete nicht rechtzeitig und wurde beendet.
+exec-too-large = Der Befehl gab zu viel aus und wurde beendet.
+exec-cancelled = Der Befehl wurde beendet.
+exec-not-started = { $program } konnte nicht gestartet werden.
+
+# tools, panic
+plugin-data-not-listed = Dieses Plugin steht nicht auf der Liste der Plugins, deren Daten der Agent lesen darf (Einstellungen → KI-Assistent).
+case-note-no-case = Es ist keine Fallakte geöffnet.
+case-note-limit = Der Agent darf pro Durchlauf höchstens { $count } Einträge in die Fallakte schreiben.
+case-note-added = In die geöffnete Fallakte eingetragen.
+read-file-bad-path = Der Pfad ist leer oder enthält ein Anführungszeichen oder Steuerzeichen.
+panic-nothing-running = Es läuft kein KI-Agent.
+panic-done = Panik: gestoppt. { $ran } Befehle waren gelaufen, { $aborted } wurden beendet, { $dropped } wartende Befehle verworfen.
+panic-killed = Auf dem unsichtbaren Kanal beendet: { $command }
+panic-ended = In seinem Pane beendet: { $command }
+panic-interrupted = Strg+C wurde an das Pane gesendet: { $command }
+panic-left = Nicht angerührt (die Shell markiert keine Befehle, er ist von deinen nicht zu unterscheiden): { $command }
+panic-autonomous-off = Der autonome Modus ist aus.
+panic-rights-revoked = Die Rechte des Agenten sind zurückgenommen: Die Stufe ist wieder „Lesen frei, Ändern nach Freigabe“.
+panic-case-entries = { $count } Einträge, die der Agent in die Fallakte geschrieben hat, bleiben (die Fallakte wächst nur).
+cmd-ai-panic = KI-Agent: Panik (alles stoppen)
+running-beside-the-pane = Läuft neben dem Pane, es wird nichts eingetippt …

@@ -514,6 +514,10 @@ pub enum Change {
     SearchProvider(String),
     /// The semantic search's embedding model.
     SearchModel(String),
+    /// Where the AI agent's read commands run.
+    AgentPlace(crate::modules::ai::rights::ExecPlace),
+    /// A plugin whose data the AI agent may read: on or off the list.
+    AgentPlugin(String, bool),
 }
 
 impl Change {
@@ -615,6 +619,13 @@ impl Change {
             Change::SearchEnabled(value) => settings.search.enabled = value,
             Change::SearchProvider(value) => settings.search.provider = value,
             Change::SearchModel(value) => settings.search.model = value,
+            Change::AgentPlace(value) => settings.agent.place = value,
+            Change::AgentPlugin(name, on) => {
+                settings.agent.plugins.retain(|id| *id != name);
+                if on {
+                    settings.agent.plugins.push(name);
+                }
+            }
         }
         settings.clamped()
     }
@@ -2476,6 +2487,10 @@ impl State {
                 .push(self.ready(terms::Feature::AiProvider).then(|| {
                     crate::settings_search::view(&self.semsearch, &self.ai.data, settings)
                 }))
+                .push(
+                    self.ready(terms::Feature::AiProvider)
+                        .then(|| crate::settings_agent::view(&self.plugins, settings)),
+                )
                 .spacing(dim::space_xxl())
                 .width(Length::Fill)
                 .into(),

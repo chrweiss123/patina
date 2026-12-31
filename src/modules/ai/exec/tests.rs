@@ -1,0 +1,153 @@
+use super::*;
+use crate::modules::ai::classify::{classify, Class};
+
+fn plan(line: &str) -> Plan {
+    match classify(line) {
+        Class::Read(plan) => plan,
+        other => panic!("{line}: {other:?}"),
+    }
+}
+
+fn local() -> Place {
+    Place::Local { cwd: None }
+}
+
+fn run_line(line: &str, cwd: Option<PathBuf>) -> Result<Output, Failed> {
+    run(
+        &plan(line),
+        &Place::Local { cwd },
+        &Guard::default(),
+        &Cancel::default(),
+    )
+}
+
+struct Dir(PathBuf);
+impl Dir {
+    fn new(name: &str) -> Dir {
+        let dir = std::env::temp_dir().join(format!("exec-test-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Dir(dir)
+    }
+}
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_pipeline_runs_without_a_shell_in_the_folder() {
+    let dir = Dir::new("pipe");
+    std::fs::write(dir.0.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    let out = run_line("cat a.txt | grep t | wc -l", Some(dir.0.clone())).unwrap();
+    assert_eq!(out.text.trim(), "2");
+    assert_eq!(out.exit, Some(0));
+    let out = run_line("ls", Some(dir.0.clone())).unwrap();
+    assert_eq!(out.text.trim(), "a.txt");
+}
+
+#[test]
+fn and_or_and_seq_follow_the_exit_codes() {
+    let dir = Dir::new("links");
+    std::fs::write(dir.0.join("a.txt"), "x\n").unwrap();
+    let cwd = Some(dir.0.clone());
+    // grep finds nothing: exit 1.
+    let out = run_line("grep zzz a.txt && echo after-and", cwd.clone()).unwrap();
+    assert_eq!(out.exit, Some(1));
+    assert!(!out.text.contains("after-and"));
+    let out = run_line("grep zzz a.txt || echo after-or", cwd.clone()).unwrap();
+    assert!(out.text.contains("after-or") && out.exit == Some(0));
+    let out = run_line("grep zzz a.txt ; echo after-seq", cwd).unwrap();
+    assert!(out.text.contains("after-seq"));
+}
+
+#[test]
+fn error_output_follows_the_output() {
+    let dir = Dir::new("err");
+    let out = run_line("ls nothing-here", Some(dir.0.clone())).unwrap();
+    assert!(out.text.contains("[stderr]"), "{}", out.text);
+    assert_ne!(out.exit, Some(0));
+}
+
+#[test]
+fn nothing_of_patinas_environment_reaches_a_program() {
+    // `ps` shows no environment (`e` is refused), so a helper reads it: a plan of `printenv`
+    // cannot be classified, which is the point; the environment function is checked directly.
+    let names: Vec<&str> = environment().iter().map(|(k, _)| *k).collect();
+    for secret in [
+        "SSH_AUTH_SOCK",
+        "GITHUB_TOKEN",
+        "AWS_SECRET_ACCESS_KEY",
+        "DISPLAY",
+    ] {
+        assert!(!names.contains(&secret));
+    }
+    assert!(names.contains(&"TERM") && names.contains(&"GIT_CONFIG_GLOBAL"));
+}
+
+#[test]
+fn a_link_to_a_credential_is_no_way_around() {
+    let dir = Dir::new("link");
+    let ssh = dir.0.join(".ssh");
+    std::fs::create_dir_all(&ssh).unwrap();
+    std::fs::write(ssh.join("id_x"), "secret").unwrap();
+    std::os::unix::fs::symlink(ssh.join("id_x"), dir.0.join("harmless.txt")).unwrap();
+    assert_eq!(
+        run_line("cat harmless.txt", Some(dir.0.clone())),
+        Err(Failed::Credential)
+    );
+    std::fs::write(dir.0.join("ok.txt"), "fine").unwrap();
+    assert!(run_line("cat ok.txt", Some(dir.0.clone())).is_ok());
+}
+
+#[test]
+fn a_program_that_is_not_there_is_named() {
+    let result = run(
+        &Plan {
+            parts: vec![(Link::Seq, vec![vec!["no-such-program-xyz".to_owned()]])],
+        },
+        &local(),
+        &Guard::default(),
+        &Cancel::default(),
+    );
+    assert!(matches!(result, Err(Failed::NotStarted(name)) if name == "no-such-program-xyz"));
+}
+
+#[test]
+fn cancel_and_the_time_limit_end_a_running_line() {
+    let plan = Plan {
+        parts: vec![(Link::Seq, vec![vec!["sleep".to_owned(), "30".to_owned()]])],
+    };
+    let cancel = Cancel::default();
+    cancel.cancel();
+    assert_eq!(
+        run_local(&plan, None, &Guard::default(), &cancel, TIMEOUT),
+        Err(Failed::Cancelled)
+    );
+    let started = Instant::now();
+    assert_eq!(
+        run_local(
+            &plan,
+            None,
+            &Guard::default(),
+            &Cancel::default(),
+            Duration::from_millis(300)
+        ),
+        Err(Failed::TimedOut)
+    );
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn every_failure_has_a_text() {
+    for failed in [
+        Failed::NoSharedConnection,
+        Failed::TimedOut,
+        Failed::TooLarge,
+        Failed::Cancelled,
+        Failed::NotStarted("x".into()),
+        Failed::Credential,
+    ] {
+        assert!(!failed.message().starts_with("exec-"), "{failed:?}");
+    }
+}

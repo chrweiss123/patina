@@ -41,6 +41,9 @@ deny = []
 # allow, ask, ask_each (asks every time), deny. The stricter of the ceiling and what a user
 # or default sets applies.
 # ceiling = ["pane.send=ask_each", "net.fetch=ask"]
+# The AI agent runs commands that only read without asking; "ai.agent.read=ask" makes it ask
+# for these too. Autonomous mode (everything without asking) is never on by itself; forbid
+# it with deny = ["ai.agent.autonomous"].
 
 # A right only on these resources, "pattern=resource" (one entry per resource; any number
 # of entries for one right). An entry with nothing after "=" allows nothing.
