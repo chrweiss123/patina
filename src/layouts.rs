@@ -583,9 +583,9 @@ fn layout_pane(pane: PaneSnap) -> PaneSnap {
 /// like the session does), every other pane is a terminal (see [`layout_pane`]).
 fn layout_leaf(leaf: &Leaf) -> Leaf {
     let id = leaf.id.0;
-    if leaf.kind.as_str() == crate::modules::preview::PANE_KIND {
+    if leaf.kind.as_str() == crate::modules::preview::saved::PANE_KIND {
         return Leaf {
-            state: crate::modules::preview::app::clean_saved(&leaf.state),
+            state: crate::modules::preview::saved::clean_saved(&leaf.state),
             ..leaf.clone()
         };
     }
@@ -1011,7 +1011,7 @@ fn check_page(text: &str) -> Result<Page, Fault> {
     let mut fault = None;
     crate::pages::map_leaves(&mut page.root, &mut |leaf| {
         let id = leaf.id.0;
-        if leaf.kind.as_str() == crate::modules::preview::PANE_KIND {
+        if leaf.kind.as_str() == crate::modules::preview::saved::PANE_KIND {
             // A preview pane: what the session keeps of it, nothing else.
             let clean = layout_leaf(leaf);
             if clean.state != leaf.state {
@@ -1481,7 +1481,7 @@ mod tests {
         crate::pages::map_leaves(&mut page.root, &mut |leaf| {
             if leaf.id.0 == 3 {
                 leaf.kind =
-                    patina_ids::PaneKind::parse(crate::modules::preview::PANE_KIND).unwrap();
+                    patina_ids::PaneKind::parse(crate::modules::preview::saved::PANE_KIND).unwrap();
                 leaf.state = serde_json::json!({"path": "/etc/hostname", "launch": null});
             }
         });
@@ -1522,7 +1522,7 @@ mod tests {
         assert_eq!(leaves[2].state["path"], "/etc/hostname");
         // A preview whose host does not pass the checks loses it (never a path on this computer
         // by another route), and a NUL in the path is dropped.
-        let bad = crate::modules::preview::app::clean_saved(&serde_json::json!({
+        let bad = crate::modules::preview::saved::clean_saved(&serde_json::json!({
             "path": "a\u{0}b",
             "launch": {"host": "-oProxyCommand=x", "connect": "ssh"}
         }));

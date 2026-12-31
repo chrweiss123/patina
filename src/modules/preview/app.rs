@@ -15,8 +15,10 @@
 
 use iced::widget::mouse_area;
 use iced::{Element, Task};
-use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+use super::saved::MAX_PATH;
+use super::saved::{usable, Saved};
 use super::PANE_KIND;
 use crate::connection::Launch;
 use crate::i18n::tr;
@@ -28,9 +30,6 @@ use crate::session::PaneId;
 use crate::session_state::LaunchSnap;
 use crate::shell::style::outline_button;
 use crate::{grid_size_of, App, Message, Pane, PaneCtx};
-
-/// The longest path kept (a hostile session file or drop).
-const MAX_PATH: usize = 4096;
 
 #[derive(Clone, Debug)]
 pub enum Msg {
@@ -50,32 +49,6 @@ pub struct PreviewPane {
     connecting: bool,
     /// Read the file at the next chance (a restored local pane).
     due: bool,
-}
-
-/// What the pane is saved as.
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Saved {
-    path: String,
-    launch: Option<LaunchSnap>,
-}
-
-/// The state of a saved preview leaf as a layout file keeps it: the path (only a usable one) and
-/// the host (only a valid one, and then only with a path to read from there); nothing else.
-pub(crate) fn clean_saved(state: &serde_json::Value) -> serde_json::Value {
-    let saved: Saved = serde_json::from_value(state.clone()).unwrap_or_default();
-    let launch = saved.launch.filter(LaunchSnap::is_valid);
-    let path = if usable(&saved.path) {
-        saved.path
-    } else {
-        String::new()
-    };
-    serde_json::to_value(Saved { path, launch }).unwrap_or_default()
-}
-
-/// Whether `path` may be read at all: not empty, not absurdly long, no NUL.
-fn usable(path: &str) -> bool {
-    !path.is_empty() && path.len() <= MAX_PATH && !path.contains('\0')
 }
 
 /// `~` and `~/…` of this computer.
