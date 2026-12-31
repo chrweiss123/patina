@@ -29,6 +29,8 @@ pub const MAX_COMPONENT: usize = 16 << 20;
 /// takes 19 seconds on one fast core and about 5 seconds on four; the limit leaves a slow machine
 /// room.
 pub const COMPILE_LIMIT: Duration = Duration::from_secs(60);
+/// Components that compile at the same time (one takes up to about a gigabyte); more wait.
+pub const COMPILE_SLOTS: usize = 2;
 /// Calls that may wait for the worker of one plugin; more are refused as busy.
 pub const QUEUE: usize = 64;
 /// Plugins that run at once, each on its own worker thread.

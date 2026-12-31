@@ -17,7 +17,9 @@
 //! **Consent on an update.** The consent record notes which rights and network targets were
 //! asked for when the user decided. An update that asks for nothing outside that keeps the
 //! granted rights (those it still asks for); one that asks for a right or target that was not
-//! asked before needs the user's answer again ([`Need::Again`]).
+//! asked before needs the user's answer again ([`Need::Again`]). A package that is unsigned or
+//! signed with another key than the installed version keeps nothing: every right is decided
+//! again ([`Need::Fresh`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -330,8 +332,11 @@ pub fn inspect(bytes: &[u8], data_dir: &Path) -> Result<Review, InstallError> {
         .check_plugin(&id, trust.key())
         .map_err(InstallError::Policy)?;
     let previous = existing.as_ref().map(|i| i.consent.clone());
+    // A package that is unsigned or signed with another key than the installed one is not the
+    // same author's update: it inherits nothing the user granted.
     let need = match &previous {
         None => Need::Fresh,
+        Some(_) if trust.is_danger() => Need::Fresh,
         Some(c) => match added_by(c, &package.manifest) {
             (r, t) if r.is_empty() && t.is_empty() => Need::Keep,
             (rights, targets) => Need::Again { rights, targets },

@@ -744,6 +744,61 @@ fn the_offline_check_ends_by_the_same_time_limit_and_nothing_starts_while_one_is
 }
 
 #[test]
+fn only_a_few_compiles_run_at_once_and_the_others_wait_their_turn() {
+    use crate::wasm::{bounded, Compiles};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // A start with many large plugins must not compile them all together (a gigabyte each).
+    let compiles = Arc::new(Compiles::default());
+    let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let threads: Vec<_> = (0..6)
+        .map(|_| {
+            let (compiles, now, most) = (compiles.clone(), now.clone(), most.clone());
+            std::thread::spawn(move || {
+                bounded(WAIT, &compiles, move || {
+                    most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(50));
+                    now.fetch_sub(1, Ordering::SeqCst);
+                    Ok(())
+                })
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap().expect("every compile gets its turn");
+    }
+    let most = most.load(Ordering::SeqCst);
+    assert!(
+        (1..=crate::limits::COMPILE_SLOTS).contains(&most),
+        "{most} compiles at once"
+    );
+    // A compile that waits longer than its limit for a place is refused as busy, not left waiting.
+    let (up_tx, up) = std::sync::mpsc::channel::<()>();
+    let hold: Vec<_> = (0..crate::limits::COMPILE_SLOTS)
+        .map(|_| {
+            let (go, wait) = std::sync::mpsc::channel::<()>();
+            let (compiles, up_tx) = (compiles.clone(), up_tx.clone());
+            let t = std::thread::spawn(move || {
+                bounded(WAIT, &compiles, move || {
+                    up_tx.send(()).unwrap();
+                    let _ = wait.recv();
+                    Ok(())
+                })
+            });
+            (go, t)
+        })
+        .collect();
+    for _ in &hold {
+        up.recv_timeout(WAIT).expect("the compile runs");
+    }
+    let r = bounded(Duration::from_millis(200), &compiles, || Ok(()));
+    assert_eq!(r, Err(LoadError::CompileBusy));
+    for (go, t) in hold {
+        go.send(()).unwrap();
+        t.join().unwrap().unwrap();
+    }
+}
+
+#[test]
 fn plugins_that_load_at_the_same_time_are_all_compiled() {
     // Patina starts every enabled plugin at once: none of them may be refused as busy.
     let rt = Runtime::start().unwrap();

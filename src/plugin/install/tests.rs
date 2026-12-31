@@ -266,8 +266,24 @@ fn a_changed_or_missing_signature_needs_an_explicit_yes() {
         commit(&unsigned, None, None, false, &data, 1).unwrap_err(),
         InstallError::Danger
     );
+    // Another key or no signature inherits nothing the user granted: every right is asked for
+    // again, and "yes" to the danger alone installs nothing.
+    assert_eq!(other.need, Need::Fresh);
+    assert_eq!(unsigned.need, Need::Fresh);
+    assert_eq!(
+        commit(&other, None, None, true, &data, 5).unwrap_err(),
+        InstallError::ConsentNeeded
+    );
     // With the yes, the new key is remembered; the old one no longer installs silently.
-    commit(&other, None, None, true, &data, 5).unwrap();
+    commit(
+        &other,
+        Some(&set(&["log"])),
+        Some(&set(&[])),
+        true,
+        &data,
+        5,
+    )
+    .unwrap();
     let keys = read_keys(&data).unwrap();
     assert_eq!(
         keys.get("demo"),
