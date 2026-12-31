@@ -226,6 +226,7 @@ fn mockup_one(out: &Out, size: Size, suffix: &str) {
     )));
     let _ = app.update(Message::Customize(super::Msg::Done));
     assert!(app.w.customize.is_none());
+    assert_eq!(app.bars.place_of("files.tree"), Some(Place::Left));
     feed(app, NGINX);
     app.focused_mut().note = Some("Primary of the web cluster".to_owned());
     let _ = app.update(Message::Menu(crate::menu::Message::Choose(
@@ -246,6 +247,7 @@ fn mockup_one(out: &Out, size: Size, suffix: &str) {
         files::key(app, iced::keyboard::key::Named::Enter, iced::keyboard::Modifiers::empty());
         files::run_jobs(app);
     }
+    assert_eq!(app.sidebar_side(&app.w), crate::bars_store::Side::Left);
     out.put(app, size, &format!("m1-files-left{suffix}"));
     // The mockup's alarm dock is 470 px wide.
     app.dock_set_width(crate::bars_store::Side::Right, Some(470));
@@ -265,6 +267,26 @@ fn mockup_one(out: &Out, size: Size, suffix: &str) {
         },
     ));
     out.put(app, size, &format!("m1-alarms-right{suffix}"));
+}
+
+/// The pane menu and the palette in a small window.
+fn overlays(out: &Out, size: Size, suffix: &str) {
+    out.prepare();
+    let mut s = scene(out, size);
+    let app = &mut s.app;
+    feed(app, NGINX);
+    let id = app.focused().id;
+    let _ = app.update(Message::View(
+        id,
+        crate::view::ViewEvent::ContextMenu {
+            position: Point::new(300.0, 100.0),
+            block: None,
+        },
+    ));
+    out.put(app, size, &format!("context-menu{suffix}"));
+    app.w.menu = None;
+    let _ = app.open_palette(None);
+    out.put(app, size, &format!("palette{suffix}"));
 }
 
 /// The customise mode: plain, with a module opened, while dragging an item.
@@ -302,11 +324,9 @@ fn settings(out: &Out, size: Size, suffix: &str, only: &[Category]) {
         if !only.is_empty() && !only.contains(&category) {
             continue;
         }
-        let mut dialog = crate::settings_ui::State::with_hosts(
-            crate::settings_hosts::State::with_paths(None, None),
-        );
-        dialog.category = category;
-        app.settings_dialog = Some(dialog);
+        if let Some(dialog) = &mut app.settings_dialog {
+            dialog.category = category;
+        }
         if category == Category::Plugins {
             app.plugin_page_refresh();
         }
@@ -406,6 +426,7 @@ fn dark_set(out: &Out) {
     // A small window.
     mockup_one(out, SMALL, &format!("-900x600{suffix}"));
     customise(out, SMALL, &format!("-900x600{suffix}"));
+    overlays(out, SMALL, &format!("-900x600{suffix}"));
     settings(out, SMALL, &format!("-900x600{suffix}"), &[Category::General]);
     if !light {
         super::dock_shots::pictures(out);
