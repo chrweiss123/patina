@@ -243,6 +243,7 @@ const TABLES: &[&[(&str, &str)]] = &[
     de_customize::ENTRIES,
     crate::modules::secrets::de_secrets_ui::ENTRIES,
     crate::modules::secrets::de_secrets_vault::ENTRIES,
+    crate::modules::secrets::vault2::de::ENTRIES,
     crate::modules::secrets::de_secret_access::ENTRIES,
     crate::modules::secrets::de_secret_providers::ENTRIES,
     crate::modules::secrets::de_secret_sources::ENTRIES,

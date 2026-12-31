@@ -24,6 +24,7 @@ pub mod providers;
 pub mod settings;
 pub mod sources;
 pub mod vault;
+pub mod vault2;
 
 pub(super) use module::MODULE;
 

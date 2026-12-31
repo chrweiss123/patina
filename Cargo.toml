@@ -103,6 +103,9 @@ zeroize = "1.9.2"
 # nonces); already in the tree through boringtun. No random numbers of its own (nonces come
 # from the OS).
 chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
+# The second cipher of the vault format 2 (secrets/vault2/aead.rs): AES-256-GCM-SIV (RFC 8452), nonce
+# misuse resistant; RustCrypto, pure Rust, MIT OR Apache-2.0. aes, cipher and subtle are in the tree.
+aes-gcm-siv = { version = "0.12.1", default-features = false, features = ["aes", "alloc"] }
 # The pairing code as a QR code (remote/devices/qr.rs): the matrix only, no image crate, no
 # dependencies. MIT OR Apache-2.0.
 qrcode = { version = "0.14.1", default-features = false }

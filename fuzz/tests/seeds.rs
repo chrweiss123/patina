@@ -252,6 +252,11 @@ fn vault() {
 }
 
 #[test]
+fn vault2() {
+    run("vault2", patina_fuzz::vault2);
+}
+
+#[test]
 fn instance() {
     run("instance", patina_fuzz::instance_request);
 }
