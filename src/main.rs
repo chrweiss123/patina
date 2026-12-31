@@ -7092,7 +7092,11 @@ impl App {
         layers.extend(
             self.secret_access_card(appear(anim::Key::SecretAccess), win.confirm_focus.shown()),
         );
-        layers.extend(self.rights_card(appear(anim::Key::RightsPrompt), win.confirm_focus.shown()));
+        layers.extend(self.rights_card(
+            appear(anim::Key::RightsPrompt),
+            win.confirm_focus.shown(),
+            win.window_height,
+        ));
         if let Some(pending) = &win.snippet_scope_confirm {
             layers.push(
                 Element::from(snippet_scope::dialog(
