@@ -131,8 +131,10 @@ mod patina {
             pub mod levels;
             pub mod provider;
             pub mod rights;
+            pub mod session_doc;
             pub mod settings;
             pub mod settings_levels;
+            pub mod toolcall;
             // The texts of the module need the whole module list; the fuzz crate shows the id.
             pub fn t(id: &'static str) -> &'static str {
                 id
@@ -401,6 +403,7 @@ mod patina {
 
 pub(crate) use patina::*;
 
+mod ai_docs;
 mod ai_replies;
 mod blocks_marks;
 mod broadcasting;
@@ -452,6 +455,7 @@ mod vault_files;
 mod wireguard;
 mod workspace_file;
 
+pub use ai_docs::ai_doc;
 pub use ai_replies::ai_reply;
 pub use blocks_marks::blocks;
 pub use broadcasting::{broadcast_filter, compare_output};

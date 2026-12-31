@@ -627,6 +627,9 @@ impl App {
             if let Some(task) = self.tunnel_quit_guard(Vec::new(), Vec::new()) {
                 return task;
             }
+            if let Some(task) = self.agent_quit_guard(Vec::new()) {
+                return task;
+            }
             return self.quit();
         }
         // "Quit" was answered for a quit that did not happen (another window came meanwhile):
@@ -673,12 +676,15 @@ impl App {
             self.view_env.pending.delete_all();
             // What plugins stored and is not yet written (as `quit` does).
             crate::plugin::store::flush_all();
+            self.agent_quit_sessions();
             return iced::exit();
         };
         // Tunnels belong to the application: the consoles of its tabs hide, the tunnels run on.
         for index in 0..self.w.tabs.len() {
             self.park_consoles(index);
         }
+        // The AI session of the window ends with it (its history is the application's to keep).
+        let session = self.agent_end_session(crate::modules::ai::agent::session::Why::Window);
         let next = self.parked.swap_remove(next);
         let closed = std::mem::replace(&mut self.w, next);
         if self.current == closed.key {
@@ -700,7 +706,7 @@ impl App {
         self.prune_input_lines();
         // tmux connections without tabs now detach.
         self.tmux_prune_links();
-        Task::batch([settings, close])
+        Task::batch([session, settings, close])
     }
 
     /// The other windows a tab of the acting window can move into, in the order they were

@@ -7,7 +7,7 @@ use iced::Element;
 
 use crate::config::Settings;
 use crate::i18n::tr;
-use crate::modules::ai::rights::ExecPlace;
+use crate::modules::ai::rights::{ExecPlace, KeepHistory};
 use crate::settings_pages::{button_of, muted, section, segmented_of, setting};
 use crate::settings_plugins::State as Plugins;
 use crate::settings_ui::{Change, Message};
@@ -29,6 +29,20 @@ pub fn view<'a>(plugins: &'a Plugins, settings: &'a Settings) -> Element<'a, Mes
             Message::Set(Change::AgentPlace(place))
         }),
     )];
+    let keeps = KeepHistory::ALL
+        .into_iter()
+        .map(|keep| (keep, keep_title(keep).to_owned()))
+        .collect::<Vec<_>>();
+    rows.push(setting(
+        tr("Keep the conversation of an ended session").to_owned(),
+        Some(
+            tr("A session ends when the last pane it reaches closes or Patina quits. Never: the conversation is dropped. Ask: you decide whether it goes into the open case file. Always: it goes there at once (as a redacted transcript, only while a case file is open). Only the log stays in every case.")
+                .to_owned(),
+        ),
+        segmented_of(keeps, settings.agent.keep_history, |keep| {
+            Message::Set(Change::AgentKeepHistory(keep))
+        }),
+    ));
     let listed = |name: &str| settings.agent.plugins.iter().any(|id| id == name);
     let control: Element<'a, Message> = if plugins.rows.is_empty() {
         muted(tr("No plugins installed.").to_owned())
@@ -64,5 +78,13 @@ fn place_title(place: ExecPlace) -> &'static str {
     match place {
         ExecPlace::Channel => tr("Beside the pane (invisible)"),
         ExecPlace::Pane => tr("In the pane (visible)"),
+    }
+}
+
+fn keep_title(keep: KeepHistory) -> &'static str {
+    match keep {
+        KeepHistory::Off => tr("Never"),
+        KeepHistory::Ask => tr("Ask"),
+        KeepHistory::Case => tr("Always, into the case file"),
     }
 }

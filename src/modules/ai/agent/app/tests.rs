@@ -17,6 +17,8 @@ use crate::modules::ai::rights::ExecPlace;
 use crate::test_dir::TempDir;
 use crate::test_env::key_press;
 
+mod docs;
+mod session_end;
 mod tools;
 
 /// Proposes two commands that read and one that names a credential (never offered).

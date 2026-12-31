@@ -863,6 +863,14 @@ every key.
   to an AI gets a "possible prompt injection" notice. Answers show their
   Markdown, but a link in them is shown as text with its address and never
   opens on a click.
+- **AI agent documents and session end.** A runbook or host note the agent proposes is a
+  draft in memory: only the user's click on Save writes it, as a new file in the runbooks
+  folder (created exclusively, no overwrite, no symbolic link followed) or a new host info
+  entry, after the text was cleaned of secrets once when drafted and again when saved. A
+  command in it is text and never runs. When a session ends (its last pane closes, its
+  window closes, a new run, panic or quit) its conversation is dropped from memory; with the
+  default `keep_history = "ask"` it goes to the case file only when the user says so, and
+  quitting never waits for that answer ([docs](docs/ai-agent.md#session-end)).
 - **AI agent mode.** By default the agent never runs anything by itself: every proposed
   command needs the user's approval in the rule-run confirmation (Cancel is the
   default, only a click or Ctrl+Enter runs, live hosts get their warning, the
