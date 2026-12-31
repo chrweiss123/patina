@@ -228,7 +228,10 @@ pub fn hosts_toml(data: &[u8]) {
     assert!(details.len() <= lists::MAX_NOTES);
     for entry in &details {
         assert!(crate::hosts::validate_host(&entry.host), "{entry:?}");
-        assert!(entry.port.is_none() || entry.port_number().is_some(), "{entry:?}");
+        assert!(
+            entry.port.is_none() || entry.port_number().is_some(),
+            "{entry:?}"
+        );
         assert!(entry.tags.len() <= lists::MAX_TAGS, "{entry:?}");
         assert!(!entry.is_empty(), "{entry:?}");
     }
