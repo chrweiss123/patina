@@ -155,7 +155,11 @@ fn started_with_all_of_them_off_nothing_of_them_shows_and_one_by_one_they_come_b
     }
     std::fs::write(folder.join("modules.toml"), toml).unwrap();
     let mut app = crate::test_env::app_with_config(dir.path());
-    assert!(app.modules.notices().is_empty(), "{:?}", app.modules.notices());
+    assert!(
+        app.modules.notices().is_empty(),
+        "{:?}",
+        app.modules.notices()
+    );
     for lang in [Lang::En, Lang::De] {
         i18n::set_language(lang);
         for owner in OWNERS {
@@ -172,7 +176,11 @@ fn started_with_all_of_them_off_nothing_of_them_shows_and_one_by_one_they_come_b
         for key in ["a", "f", "k", "v"] {
             assert_eq!(key_command(&app, key, CSA), None, "{key}");
         }
-        let docks: Vec<_> = app.dock_views(Side::Right).into_iter().map(|v| v.id).collect();
+        let docks: Vec<_> = app
+            .dock_views(Side::Right)
+            .into_iter()
+            .map(|v| v.id)
+            .collect();
         for view in ["files.tree", "ai.chat", "ai.agent", "search.panel"] {
             assert!(!docks.contains(&view.to_owned()), "{view}");
         }
@@ -183,7 +191,15 @@ fn started_with_all_of_them_off_nothing_of_them_shows_and_one_by_one_they_come_b
         let _ = app.view();
     }
     // Back on one by one (the filler needs the secrets): every shortcut works again.
-    for owner in ["secrets", "filler", "ai", "agents", "files", "blocks", "clipboard"] {
+    for owner in [
+        "secrets",
+        "filler",
+        "ai",
+        "agents",
+        "files",
+        "blocks",
+        "clipboard",
+    ] {
         let _ = app.switch_module(owner, true);
         assert!(app.modules.is_enabled(owner), "{owner}");
     }
@@ -195,4 +211,62 @@ fn started_with_all_of_them_off_nothing_of_them_shows_and_one_by_one_they_come_b
         assert_eq!(key_command(&app, key, CSA), Some(id(command)), "{command}");
     }
     let _ = app.view();
+}
+
+#[test]
+fn a_shortcut_of_the_user_for_a_command_of_a_module_that_is_off_waits_for_the_module() {
+    let dir = crate::test_dir::TempDir::new();
+    let folder = dir.path().join("patina");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("modules.toml"),
+        "version = 1\n[modules]\n\"ai\" = false\n\"files\" = false\n",
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join("config.toml"),
+        "version = 1\n[keys]\n\"ai.toggle\" = \"ctrl+alt+x\"\n\"files.toggle\" = \"\"\n",
+    )
+    .unwrap();
+    let mut app = crate::test_env::app_with_config(dir.path());
+    let ctrl_alt = iced::keyboard::Modifiers::CTRL | iced::keyboard::Modifiers::ALT;
+    assert_eq!(key_command(&app, "x", ctrl_alt), None, "off: no command");
+    let _ = app.switch_module("ai", true);
+    let _ = app.switch_module("files", true);
+    assert_eq!(
+        key_command(&app, "x", ctrl_alt),
+        Some(id("ai.toggle")),
+        "the user's chord came back with the module (notices: {:?})",
+        app.modules.notices()
+    );
+    assert_eq!(
+        key_command(&app, "f", CSA),
+        None,
+        "the user cleared this one"
+    );
+}
+
+#[test]
+fn a_pane_of_an_ssh_host_with_a_port_of_its_own_is_an_ssh_pane_for_the_commands() {
+    use crate::hosts::Connect;
+    use patina_when::Value;
+    let mut app = app();
+    for (connect, ssh) in [
+        (Connect::Ssh, true),
+        (Connect::SshPort(2222), true),
+        (Connect::Tsh, false),
+    ] {
+        app.focused_mut().launch = Some(crate::connection::Launch {
+            host: "web01".into(),
+            user: Some("admin".into()),
+            connect,
+        });
+        let ctx = app.command_context(false);
+        assert_eq!(
+            ctx.get("pane.is_ssh"),
+            Some(&Value::Bool(ssh)),
+            "{connect:?}"
+        );
+        assert_eq!(app.command_ssh_host().is_some(), ssh, "{connect:?}");
+    }
 }
