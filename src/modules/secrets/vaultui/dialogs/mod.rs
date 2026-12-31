@@ -8,6 +8,7 @@ use crate::modules::secrets::settings::Shown;
 use crate::settings_ui::Message;
 
 pub mod app;
+pub mod de;
 
 /// Which dialog to open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

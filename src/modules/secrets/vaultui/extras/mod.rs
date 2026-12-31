@@ -8,6 +8,7 @@ use crate::modules::secrets::settings::Shown;
 use crate::settings_ui::Message;
 
 pub mod app;
+pub mod de;
 
 #[derive(Debug, Default)]
 pub struct State {}
