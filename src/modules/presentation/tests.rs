@@ -156,3 +156,32 @@ fn the_texts_are_in_german_and_english() {
         &"Der Präsentationsmodus wurde beendet, weil sein Modul abgeschaltet wurde.".to_owned()
     ));
 }
+
+/// Turning the mode off would show on a shared screen what it hides: no plugin, script or AI
+/// does it, whatever right it holds; the user does.
+#[test]
+fn only_the_user_toggles_the_mode() {
+    let mut app = app();
+    let allow_all = |_: &patina_commands::Caller, _: &patina_ids::Right| true;
+    let toggle = |app: &mut crate::App, caller: patina_commands::Caller| {
+        app.run_command_with(
+            &patina_ids::CommandId("presentation.toggle".to_owned()),
+            &patina_commands::Args::new(),
+            &caller,
+            &allow_all,
+        )
+    };
+    let plugin = || patina_commands::Caller::Plugin(patina_ids::PluginId("demo".to_owned()));
+    assert!(toggle(&mut app, patina_commands::Caller::User).is_ok());
+    assert!(app.present.on);
+    for caller in [
+        plugin(),
+        patina_commands::Caller::Ai,
+        patina_commands::Caller::Script("job".to_owned()),
+    ] {
+        assert!(toggle(&mut app, caller).is_err());
+        assert!(app.present.on, "the mode stays on");
+    }
+    assert!(toggle(&mut app, patina_commands::Caller::User).is_ok());
+    assert!(!app.present.on);
+}

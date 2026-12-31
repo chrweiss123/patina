@@ -38,10 +38,10 @@ fn contributes() -> Contributions {
     Contributions {
         commands: vec![
             command(ID, "relay.share.pane", "share.start", "", false),
-            // Both only show or end things: a policy against relays must not take them from the
-            // user (the emergency stop works whatever the policy says), so no feature right.
-            command(ID, "relay.panel", "commands.invoke", "", false),
-            command(ID, "relay.stop", "commands.invoke", "", false),
+            // Plugins, scripts and the AI need the relay right; the user keeps both whatever the
+            // policy says (`commands_app::OPEN_TO_THE_USER`).
+            command(ID, "relay.panel", "remote.relay.connect", "", false),
+            command(ID, "relay.stop", "remote.relay.connect", "", false),
         ],
         ..Contributions::default()
     }
