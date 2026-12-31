@@ -106,7 +106,7 @@ fn a_view_opens_only_after_a_click_or_with_the_right_to_open() {
 fn time_and_language_need_no_right_and_give_no_more_than_they_say() {
     let (g, api, gate) = gated(&[]);
     let _ = g.clock();
-    assert_eq!(g.language().len() <= 8, true);
+    assert!(g.language().len() <= 8);
     assert!(gate.asked.lock().unwrap().is_empty());
     assert!(api.calls().is_empty());
 }
@@ -151,4 +151,24 @@ fn a_file_dialog_needs_its_right_and_is_bounded() {
         3,
         "nothing out of bounds reached the host"
     );
+}
+
+#[test]
+fn hearing_that_the_language_changed_needs_no_right_but_any_other_kind_does() {
+    let (g, api, gate) = gated(&[]);
+    assert!(g
+        .events_subscribe(&[crate::limits::LOCALE_EVENT.to_owned()])
+        .is_ok());
+    assert!(gate.asked.lock().unwrap().is_empty());
+    assert!(
+        api.calls()
+            .iter()
+            .any(|c| c.starts_with("events_subscribe"))
+            || api.calls().is_empty()
+    );
+    // Together with a kind that needs a right: all or none.
+    assert!(denied(g.events_subscribe(&[
+        crate::limits::LOCALE_EVENT.to_owned(),
+        "block.finished".to_owned()
+    ])));
 }

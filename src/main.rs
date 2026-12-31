@@ -5486,7 +5486,14 @@ impl App {
     /// settings dialog and config reloads all end up here. Update checking follows
     /// `settings.general.check_updates` in `subscription()`.
     fn apply_settings(&mut self) {
+        let language_before = i18n::language();
         apply_language(self.settings.general.language);
+        if i18n::language() != language_before {
+            self.plugins.language_changed(match i18n::language() {
+                i18n::Lang::De => "de",
+                i18n::Lang::En => "en",
+            });
+        }
         self.remote_devices_log_folder();
         self.sync_meter();
         self.sync_git_info();

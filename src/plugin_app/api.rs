@@ -77,13 +77,15 @@ pub enum PaneOp {
     Read { pane: u64, lines: u32 },
     Selection { pane: u64 },
     Cwd { pane: u64 },
+    Host { pane: u64 },
     Send { pane: u64, text: String },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PaneAnswer {
     Text(String),
     Maybe(Option<String>),
+    Host(Option<patina_plugin_host::wit::patina::plugin::types::PaneHost>),
     Done,
 }
 
@@ -681,6 +683,21 @@ impl HostApi for PluginApi {
         }
     }
 
+    fn pane_host(
+        &self,
+        _: &Permit,
+        pane: u64,
+    ) -> Result<Option<patina_plugin_host::wit::patina::plugin::types::PaneHost>, Error> {
+        match self.ask_ui(|reply| Request::Pane {
+            plugin: self.id.clone(),
+            op: PaneOp::Host { pane },
+            reply,
+        })? {
+            PaneAnswer::Host(host) => Ok(host),
+            _ => Err(error(ErrorCode::Failed, "unexpected answer")),
+        }
+    }
+
     fn pane_send_text(&self, _: &Permit, pane: u64, text: &str) -> Result<(), Error> {
         self.ask_ui(|reply| Request::Pane {
             plugin: self.id.clone(),
@@ -702,6 +719,23 @@ impl HostApi for PluginApi {
         })
     }
 
+    fn clock(&self) -> patina_plugin_host::wit::patina::plugin::env::Clock {
+        let unix = crate::clock::now_millis() / 1000;
+        patina_plugin_host::wit::patina::plugin::env::Clock {
+            unix: i64::try_from(unix).unwrap_or(i64::MAX),
+            utc_offset: crate::clock::local_offset(unix),
+            zone: crate::clock::zone_name(),
+        }
+    }
+
+    fn language(&self) -> String {
+        match crate::i18n::language() {
+            crate::i18n::Lang::De => "de",
+            crate::i18n::Lang::En => "en",
+        }
+        .to_owned()
+    }
+
     fn open_view(&self, _: &Permit, id: &str) -> Result<(), Error> {
         self.ask_ui(|reply| Request::OpenView {
             plugin: self.id.clone(),
@@ -712,7 +746,9 @@ impl HostApi for PluginApi {
 
     fn events_subscribe(&self, _: &[Permit], kinds: &[String]) -> Result<(), Error> {
         for kind in kinds {
-            if patina_events::EventKind::parse(kind).is_none() {
+            if kind != patina_plugin_host::limits::LOCALE_EVENT
+                && patina_events::EventKind::parse(kind).is_none()
+            {
                 return Err(error(
                     ErrorCode::Invalid,
                     format!("{kind} is not a kind of event"),

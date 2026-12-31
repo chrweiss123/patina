@@ -478,10 +478,45 @@ impl App {
                     p.session.reported_cwd().map(|r| r.cwd.path),
                 ))
             }
+            PaneOp::Host { pane } => {
+                let p = self
+                    .any_pane(pane)
+                    .ok_or_else(|| unavailable("no such pane"))?;
+                Ok(PaneAnswer::Host(self.plugin_pane_host(p)))
+            }
             PaneOp::Send { pane, text } => self
                 .plugin_send(plugin, pane, &text)
                 .map(|()| PaneAnswer::Done),
         }
+    }
+
+    /// The host a pane connects to, for a plugin with the right `pane.host`: what the connection
+    /// is (the name, the login name when it names one, the kind, a port other than the standard
+    /// one) and nothing of how it logs in. Masked as the screen is while presenting.
+    fn plugin_pane_host(&self, pane: &crate::Pane) -> Option<wit::PaneHost> {
+        use crate::hosts::Connect;
+        let (name, user, connect) = match &pane.connection {
+            Some(seen) => (seen.host.clone(), seen.user.clone(), seen.connect),
+            None => (
+                pane.host.clone().filter(|h| !h.is_empty())?,
+                None,
+                Connect::Ssh,
+            ),
+        };
+        let (protocol, port) = match connect {
+            Connect::SshPort(port) => ("ssh", Some(port)),
+            Connect::Telnet(port) => ("telnet", Some(port)),
+            Connect::Mosh => ("mosh", None),
+            // `tsh ssh` is ssh; a serial console has no host to tell.
+            Connect::Ssh | Connect::Tsh => ("ssh", None),
+            Connect::Serial => return None,
+        };
+        Some(wit::PaneHost {
+            name: self.present_text(name),
+            user: user.map(|u| self.present_text(u)),
+            protocol: protocol.to_owned(),
+            port,
+        })
     }
 
     /// The commands of the plugins as the palette lists them.

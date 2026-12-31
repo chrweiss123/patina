@@ -65,6 +65,9 @@ pub const MAX_FILE: usize = 4 << 20;
 pub const MAX_REQUEST_ID: usize = 64;
 pub const MAX_FILE_EXTENSIONS: usize = 8;
 pub const MAX_FILE_NAME: usize = 255;
+/// The kind of the event that says the language of the interface changed (API 7.1); it needs no
+/// right.
+pub const LOCALE_EVENT: &str = "locale.changed";
 /// Counters in one bar item, arguments of a card button (7.1).
 pub const MAX_COUNTERS: usize = 16;
 pub const MAX_BUTTON_ARGS: usize = 8;

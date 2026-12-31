@@ -489,3 +489,66 @@ fn a_plugin_opens_only_its_own_views_and_not_too_often() {
     }
     assert!(refused >= 8, "{refused}");
 }
+
+#[test]
+fn the_host_of_a_pane_needs_its_right_and_is_masked_while_presenting() {
+    use super::api::{PaneAnswer, PaneOp};
+    use patina_plugin_host::wit::patina::plugin::types::PaneHost;
+    setup();
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    running(&mut app, &data, "hoster", &["pane.host"], &[]);
+    let pane = app.focused().id;
+    app.focused_mut().host = Some("db-prod-7.corp.example".to_owned());
+    let ask = |app: &mut App, plugin: &str| {
+        let (reply, answer) = sync_channel(1);
+        let _ = app.plugin_request_handle(Request::Pane {
+            plugin: PluginId(plugin.to_owned()),
+            op: PaneOp::Host { pane },
+            reply,
+        });
+        answer
+            .recv_timeout(Duration::from_secs(5))
+            .expect("an answer")
+    };
+    let Ok(PaneAnswer::Host(Some(PaneHost {
+        name,
+        user,
+        protocol,
+        port,
+    }))) = ask(&mut app, "hoster")
+    else {
+        panic!("no host")
+    };
+    assert_eq!(
+        (name.as_str(), user, protocol.as_str(), port),
+        ("db-prod-7.corp.example", None, "ssh", None)
+    );
+    // Presenting: the screen hides the host and so does the answer.
+    let _ = app.present_toggle();
+    app.present_know(&["db-prod-7.corp.example"], &[]);
+    assert!(app.present_masker().is_some(), "presenting");
+    let Ok(PaneAnswer::Host(Some(masked))) = ask(&mut app, "hoster") else {
+        panic!("no host")
+    };
+    assert!(!masked.name.contains("db-prod-7"), "{}", masked.name);
+}
+
+#[test]
+fn a_plugin_that_listens_hears_the_language_change_and_the_others_do_not() {
+    setup();
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    running(&mut app, &data, "listener", &[], &[]);
+    running(&mut app, &data, "deaf", &[], &[]);
+    app.plugins.subscribe(
+        &PluginId("listener".to_owned()),
+        &[patina_plugin_host::limits::LOCALE_EVENT.to_owned()],
+    );
+    app.plugins.language_changed("de");
+    let events = app.plugins.due_events();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].0, PluginId("listener".to_owned()));
+    assert_eq!(events[0].1.kind, "locale.changed");
+    assert_eq!(events[0].1.data, r#"{"language":"de"}"#);
+}

@@ -363,6 +363,8 @@ pub struct Plugins {
     sends: BTreeMap<String, crate::ratelimit::RateLimit>,
     /// How often a plugin opens its own sidebar view by itself, by plugin.
     opens: BTreeMap<String, crate::ratelimit::RateLimit>,
+    /// The plugins that listen for `locale.changed`.
+    locale_listeners: BTreeSet<String>,
     /// The marks plugins decided in code, by pane and plugin (see `marks.rs`).
     pub(crate) code_marks: BTreeMap<(u64, String), crate::plugin_marks::CodeMarks>,
     pub(crate) code_jobs: marks::CodeJobs,
@@ -427,6 +429,7 @@ impl Plugins {
             held_toasts: std::collections::VecDeque::new(),
             sends: BTreeMap::new(),
             opens: BTreeMap::new(),
+            locale_listeners: BTreeSet::new(),
             code_marks: BTreeMap::new(),
             code_jobs: BTreeMap::new(),
             hover_busy: BTreeSet::new(),
@@ -788,6 +791,7 @@ impl Plugins {
         self.gate.forget(&plugin_id);
         self.bus.unsubscribe_plugin(&plugin_id);
         self.subscribed.remove(id);
+        self.locale_listeners.remove(id);
         self.events_busy.remove(&plugin_id);
         self.held.retain(|(held, _)| *held != plugin_id);
         self.direct.retain(|(to, _)| *to != plugin_id);
@@ -969,6 +973,12 @@ impl Plugins {
 
     /// A kind of event a plugin wants (the gate checks the right when the event is delivered).
     pub fn subscribe(&mut self, plugin: &PluginId, kinds: &[String]) {
+        if kinds
+            .iter()
+            .any(|k| k == patina_plugin_host::limits::LOCALE_EVENT)
+        {
+            self.locale_listeners.insert(plugin.0.clone());
+        }
         let lua = self.find(&plugin.0).is_some_and(Plugin::is_lua);
         let set = self.subscribed.entry(plugin.0.clone()).or_default();
         set.extend(kinds.iter().filter_map(|k| EventKind::parse(k)));
@@ -1040,6 +1050,28 @@ impl Plugins {
             self.events_busy.insert(id.clone(), run);
         }
         out
+    }
+
+    /// The language of the interface changed: the plugins that asked hear it (`locale.changed`,
+    /// no right needed: it says `en` or `de`, nothing more).
+    pub fn language_changed(&mut self, language: &str) {
+        let data = serde_json::json!({ "language": language }).to_string();
+        let listeners: Vec<String> = self.locale_listeners.iter().cloned().collect();
+        for plugin in listeners {
+            if !self.find(&plugin).is_some_and(|p| p.running()) {
+                continue;
+            }
+            if self.direct.len() < 64 {
+                self.direct.push((
+                    PluginId(plugin),
+                    wit::Event {
+                        kind: patina_plugin_host::limits::LOCALE_EVENT.to_owned(),
+                        pane: None,
+                        data: data.clone(),
+                    },
+                ));
+            }
+        }
     }
 
     /// The events handed to `plugin` in the run `instance` were answered: the next ones may go.

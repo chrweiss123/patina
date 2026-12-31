@@ -377,6 +377,10 @@ impl Gated {
         let mut permits = Vec::with_capacity(kinds.len());
         for k in kinds {
             limit("a kind", k.len(), MAX_KEY)?;
+            // The language of the interface changing is no secret and needs no right (API 7.1).
+            if k == LOCALE_EVENT {
+                continue;
+            }
             permits.push(self.permit(&format!("events.{k}"), None)?);
         }
         self.api.events_subscribe(&permits, kinds)
