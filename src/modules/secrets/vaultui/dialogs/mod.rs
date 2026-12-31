@@ -487,6 +487,9 @@ impl Form {
             }
             Open::Factors => None,
             Open::Recovery => {
+                if self.current.is_empty() {
+                    return Some(tr("Type the vault password."));
+                }
                 (!self.confirm).then_some(tr("Tick that the old code stops working."))
             }
             Open::Backup => (!self.dir.as_str().trim().starts_with('/'))
@@ -567,6 +570,11 @@ impl State {
             },
             Msg::CopyCode => return Some(Request::CopyCode),
             Msg::Submit => return self.submit(kind, shown),
+            Msg::RemoveLock(_) | Msg::AddKey | Msg::AddKeyFile | Msg::RemoveFactors
+                if form.current.is_empty() =>
+            {
+                form.error = Some(tr("Type the vault password.").to_owned());
+            }
             Msg::RemoveLock(id) => {
                 if form.remove != Some(id) {
                     form.remove = Some(id);
@@ -790,7 +798,9 @@ impl State {
                 allow_weaker: false,
                 drop_unavailable: false,
             }),
-            Open::Recovery => job.ops.push(Op::NewRecoveryCode),
+            Open::Recovery => job.ops.push(Op::NewRecoveryCode {
+                current: Some(secret(&form.current)),
+            }),
             Open::Backup => {
                 let dir = form.dir.as_str().trim().to_owned();
                 job.backup_setting = Some((dir.clone(), form.weekly));
@@ -801,6 +811,7 @@ impl State {
             Open::Factors => match form.factor_job.take()? {
                 FactorJob::AddKey => job.ops.push(Op::AddSecurityKey {
                     pin: (!form.pin.is_empty()).then(|| secret(&form.pin)),
+                    current: Some(secret(&form.current)),
                     label: String::new(),
                 }),
                 FactorJob::AddKeyFile => {
@@ -808,11 +819,16 @@ impl State {
                     job.key_file = Some(path.clone());
                     job.ops.push(Op::AddKeyFile {
                         path,
+                        current: Some(secret(&form.current)),
                         label: String::new(),
                     });
                 }
-                FactorJob::Remove(id) => job.ops.push(Op::RemoveLock(id)),
+                FactorJob::Remove(id) => job.ops.push(Op::RemoveLock {
+                    id,
+                    current: Some(secret(&form.current)),
+                }),
                 FactorJob::RemoveAll => job.ops.push(Op::RemoveFactors {
+                    current: Some(secret(&form.current)),
                     label: String::new(),
                 }),
             },

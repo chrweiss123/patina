@@ -167,21 +167,30 @@ pub enum Op {
     /// Adds a lock that needs the password and a security key (a spare key, or the first one:
     /// then locks without a key are removed, so the key is required).
     AddSecurityKey {
+        /// The key's PIN.
         pin: Option<Password>,
+        current: Option<Password>,
         label: String,
     },
     /// The same with a key file.
     AddKeyFile {
         path: PathBuf,
+        current: Option<Password>,
         label: String,
     },
     /// Takes every factor away: one plain password lock remains.
     RemoveFactors {
+        current: Option<Password>,
         label: String,
     },
-    RemoveLock(Id),
+    RemoveLock {
+        id: Id,
+        current: Option<Password>,
+    },
     /// A new recovery code (the old one is void).
-    NewRecoveryCode,
+    NewRecoveryCode {
+        current: Option<Password>,
+    },
     /// A new vault key, another cipher if given (progress is reported).
     Rekey {
         current: Option<Password>,
@@ -255,6 +264,21 @@ pub fn run_with(
     fido: &dyn Fido2,
 ) -> Result<Done, OpError> {
     let factors = Factors { fido, key_file };
+    // Whatever changes who can open the vault asks for the password first: also in a vault
+    // that a quick unlock opened (no password was typed for it), and a form that left it out
+    // is refused here, not in the form.
+    match &op {
+        Op::ChangePassword { current, .. }
+        | Op::Rekey { current, .. }
+        | Op::AddSecurityKey { current, .. }
+        | Op::AddKeyFile { current, .. }
+        | Op::RemoveFactors { current, .. }
+        | Op::RemoveLock { current, .. }
+        | Op::NewRecoveryCode { current } => {
+            vault.confirm_password(current.as_ref(), &factors)?;
+        }
+        Op::Backup { .. } => {}
+    }
     match op {
         Op::ChangePassword {
             current,
@@ -274,15 +298,15 @@ pub fn run_with(
                 vault.change_password(current.as_ref(), &new, params, &factors, options)?;
             Ok(Done::PasswordChanged(dropped))
         }
-        Op::AddSecurityKey { pin, label } => {
+        Op::AddSecurityKey { pin, label, .. } => {
             let factor = enroll_security_key(fido, pin.as_ref())?;
             add_with_factor(vault, factor, &label)
         }
-        Op::AddKeyFile { path, label } => {
+        Op::AddKeyFile { path, label, .. } => {
             let factor = enroll_key_file(&path)?;
             add_with_factor(vault, factor, &label)
         }
-        Op::RemoveFactors { label } => {
+        Op::RemoveFactors { label, .. } => {
             vault.add_plain_lock(&label)?;
             let with_factor: Vec<Id> = vault
                 .status()
@@ -296,11 +320,11 @@ pub fn run_with(
             }
             Ok(Done::FactorsRemoved)
         }
-        Op::RemoveLock(id) => {
+        Op::RemoveLock { id, .. } => {
             vault.remove_lock(&id)?;
             Ok(Done::LockRemoved)
         }
-        Op::NewRecoveryCode => Ok(Done::RecoveryCode(vault.regenerate_recovery()?)),
+        Op::NewRecoveryCode { .. } => Ok(Done::RecoveryCode(vault.regenerate_recovery()?)),
         Op::Rekey {
             current,
             password,

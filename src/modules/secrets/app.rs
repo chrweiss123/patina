@@ -1321,6 +1321,20 @@ impl App {
         }
     }
 
+    /// Patina ends while a copy waits: the clipboard is read once more and emptied if it still
+    /// holds that copy (a clipboard manager would keep the secret for good). Nothing waits:
+    /// no task.
+    pub(crate) fn secrets_quit_clip(&mut self) -> Task<Message> {
+        let clip = (self.secrets_ui.clip.take()).or_else(|| self.secrets_ui.clip_reading.take());
+        let Some(clip) = clip else {
+            return Task::none();
+        };
+        iced::clipboard::read().then(move |current| match clip.decide(current.as_deref()) {
+            ClipAction::Clear => iced::clipboard::write(String::new()),
+            ClipAction::Leave => Task::none(),
+        })
+    }
+
     /// The health check of the vault (needs it unlocked): duplicates, old, unused, without a
     /// place of use. Names and numbers only.
     #[allow(dead_code, reason = "called by the pages of the UI stage")]
@@ -1598,6 +1612,25 @@ mod tests {
             app.w.toast.as_ref().map(|t| t.text.as_str()),
             Some("The copied secret was removed from the clipboard.")
         );
+    }
+
+    #[test]
+    fn quitting_with_a_copy_waiting_has_the_clipboard_read_to_clear_it() {
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = app_in(&dir);
+        create(&mut app, "correct horse battery");
+        save(&mut app, "api", "Tamarind-99", "", "");
+        assert_eq!(app.secrets_quit_clip().units(), 0, "nothing copied");
+        page_msg(&mut app, PageMsg::Copy("api".into()));
+        assert!(app.secrets_ui.clip_pending());
+        assert!(app.secrets_quit_clip().units() > 0);
+        assert!(!app.secrets_ui.clip_pending());
+        // The copy was already being read when Patina ends: the same.
+        page_msg(&mut app, PageMsg::Copy("api".into()));
+        let _ = app.secret_clip_due(Instant::now() + std::time::Duration::from_secs(31));
+        assert!(app.secrets_ui.clip_reading.is_some());
+        assert!(app.secrets_quit_clip().units() > 0);
+        assert!(app.secrets_ui.clip_reading.is_none());
     }
 
     #[test]

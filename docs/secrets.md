@@ -31,7 +31,7 @@ recovery code. See [The vault format 2](vault-format.md) for how they work.
 - **Security key** (a YubiKey or another FIDO2 key with `hmac-secret`): with one, the vault
   opens only with the password **and** a touch of that key. Patina uses the command line tools
   of libfido2 for it; install them with `sudo apt install fido2-tools` (Patina never installs
-  anything). A key with a FIDO2 PIN asks for it once, when it is set up. Setting up takes two
+  anything; they are looked for in the system folders only, never in your own `PATH`). A key with a FIDO2 PIN asks for it once, when it is set up. Setting up takes two
   touches, unlocking one.
 - **A spare key.** Every key has a lock of its own. With exactly one key the page recommends a
   second one: a lost only key, with the password, is the end of the vault (the recovery code is
@@ -96,13 +96,19 @@ Quick unlock**, *Off*, *Keyring* or *TPM 2.0*.
   is sealed under a fresh random key; the sealed file sits in the private runtime folder (RAM
   disk), the fresh key in the system keyring (Secret Service) or sealed by the TPM to the state
   of the platform's secure boot (PCR 7; it needs `tpm2-tools` and access to `/dev/tpmrm0`,
-  usually the group `tss`). Neither half alone opens anything.
+  usually the group `tss`). Neither half alone opens anything. A third part is a random value
+  that lives only in the memory of the running Patina (locked, wiped, never written, the process
+  is not dumpable): the sealed file is opened with a key made from the fresh key **and** that
+  value, so another program of yours that reads both files and asks the keyring or the TPM gets
+  nothing. The `tpm2-tools` are looked for in the system folders only (`/usr/bin`, `/usr/sbin`,
+  `/bin`, `/sbin`, `/usr/local/…`, the NixOS system profile), never in your own `PATH`.
 - The time of the last full unlock travels with it, so it never extends "unlock again after at
   most".
 - Quick unlock is off where the system policy forbids it. If the keyring is locked or the TPM
   is not usable, the page says why and the vault is locked as usual.
 
-Anyone at your unlocked session can use it until it ends: turn it on only where that is fine.
+Anyone who can click **Unlock** in your Patina can use it until it ends: turn it on only where
+that is fine. Restarting Patina ends it, because the value that seals the file is gone.
 
 ## Pending accesses
 
@@ -118,7 +124,10 @@ A vault made by 3.0 (format 1) is not changed or deleted. At the first start wit
 "Take over the vault?"; until you say yes, the secrets features show "migration pending". Taking
 over asks for the old password, makes a **backup copy** of the old file first (next to it, mode
 600), shows the progress and makes a new vault with a recovery code. The old file stays where it
-is, unused. A vault with a security key needs the key for the takeover.
+is, unused. A vault with a security key needs the key for the takeover (two touches), and the
+new vault needs the same key as well: the takeover never opens a vault to the password alone. The old file and its copy (`.vor-3.1`) are kept on purpose:
+Patina never deletes the last copy of your secrets by itself. They keep the old password and the
+older key derivation, so delete both yourself once you have checked the new vault.
 
 ## Tools
 

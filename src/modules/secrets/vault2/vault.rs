@@ -204,6 +204,9 @@ pub struct Vault {
     /// SHA-256 of the file as this vault last read or wrote it (`None`: no file yet).
     pub(super) digest: Option<[u8; 32]>,
     pub(super) session: Option<Session>,
+    /// Opened with the vault key of a quick unlock: nobody typed the password for this session,
+    /// so a change that needs it asks for it ([`Vault::confirm_password`]).
+    pub(super) by_key: bool,
     pub(super) keyring: KeyringState,
 }
 
@@ -489,6 +492,7 @@ impl Vault {
             entries: Entries::new(),
             digest: None,
             session: Some(Session { argon, salt, kdf }),
+            by_key: false,
             keyring: KeyringState::Present(0),
         };
         vault.save()?;
@@ -531,6 +535,7 @@ impl Vault {
             entries: opened.entries,
             digest: Some(store::sha256(&file)),
             session: opened.session,
+            by_key: matches!(credential, Credential::VaultKey(_)),
             keyring,
         };
         // A keyring that has not seen this vault (or an older state of it) learns it now.
@@ -816,7 +821,12 @@ impl Vault {
     /// one): a destructive change asks for the password again.
     fn confirm(&self, current: Option<&Password>) -> Result<(), Error> {
         let Some(session) = &self.session else {
-            return Ok(());
+            // A recovery code opens everything; a quick unlock knows no password.
+            return if self.by_key {
+                Err(Error::PasswordNeeded)
+            } else {
+                Ok(())
+            };
         };
         let current = current.ok_or(Error::PasswordNeeded)?;
         let argon = kdf::derive(current, &session.salt, session.kdf, &self.env.policy)?;
@@ -825,6 +835,34 @@ impl Vault {
         } else {
             Err(Error::Unlock)
         }
+    }
+
+    /// For a change that is allowed to the holder of the password only: `current` must be the
+    /// password of this vault. A vault opened by quick unlock has no password session yet; the
+    /// password then opens one (and must give this vault's key). A vault opened with the
+    /// recovery code needs none.
+    pub fn confirm_password(
+        &mut self,
+        current: Option<&Password>,
+        factors: &dyn FactorSource,
+    ) -> Result<(), Error> {
+        if !self.by_key {
+            return self.confirm(current);
+        }
+        let current = current.ok_or(Error::PasswordNeeded)?;
+        let file = store::read_file(&self.path)?;
+        let parsed = format::parse(&file, &self.env.policy)?;
+        let credential = Credential::Password {
+            password: current,
+            factors,
+        };
+        let (vk, session) = unwrap_vault_key(&parsed, &self.env, &credential)?;
+        if !ct_eq(vk.as_slice(), self.vk.as_slice()) {
+            return Err(Error::Unlock);
+        }
+        self.session = session;
+        self.by_key = false;
+        Ok(())
     }
 
     /// New locks for a new password: every password lock sealed again for `new` with the

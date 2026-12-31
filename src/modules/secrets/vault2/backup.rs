@@ -158,6 +158,7 @@ impl Vault {
             entries: opened.entries,
             digest,
             session: opened.session,
+            by_key: matches!(credential, Credential::VaultKey(_)),
             keyring,
         };
         let entries = super::vault::clone_entries(&vault.entries);

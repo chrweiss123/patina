@@ -1369,6 +1369,66 @@ fn a_restore_refuses_a_weaker_backup_unless_allowed() {
 // ----- import of the 3.0 vault ---------------------------------------------------------------
 
 #[test]
+fn the_import_of_a_vault_with_a_security_key_needs_the_same_key_afterwards() {
+    use super::super::session::factors::Factors;
+    use super::super::session::testing::fake_key::FakeKey;
+    use super::super::vault::test_vault_with_key;
+    let dir = TempDir::new();
+    let old_path = dir.0.join("secrets").join("vault");
+    let key = FakeKey::new(7);
+    let mut old = test_vault_with_key(&old_path, &key);
+    old.put(name("db-prod"), new_entry("pw-1")).unwrap();
+    drop(old);
+    assert!(inspect_legacy(&old_path).unwrap().security_key);
+    let (env, _) = env();
+    let new_path = dir.0.join("secrets").join("vault2");
+    // Without the key there is no import at all.
+    assert!(migrate_legacy(
+        env.clone(),
+        &old_path,
+        &new_path,
+        &pw("correct horse battery"),
+        &NoFido,
+        (Cipher::XChaCha20Poly1305, SMALL),
+        &mut |_| {},
+    )
+    .is_err());
+    assert!(!new_path.exists());
+    let migrated = migrate_legacy(
+        env.clone(),
+        &old_path,
+        &new_path,
+        &pw("correct horse battery"),
+        &key,
+        (Cipher::XChaCha20Poly1305, SMALL),
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(
+        migrated.vault.status().locks[0].kind,
+        LockType::PasswordWithFactor(FactorKind::Fido2HmacSecret)
+    );
+    drop(migrated);
+    let open = |fido: &dyn crate::modules::secrets::vault::Fido2| {
+        Vault::open(
+            env.clone(),
+            &new_path,
+            Credential::Password {
+                password: &pw("correct horse battery"),
+                factors: &Factors {
+                    fido,
+                    key_file: None,
+                },
+            },
+            OpenOptions::default(),
+        )
+    };
+    assert!(open(&NoFido).is_err(), "the password alone opens nothing");
+    assert!(open(&FakeKey::new(8)).is_err(), "another key neither");
+    assert_eq!(values(&open(&key).unwrap()).len(), 1);
+}
+
+#[test]
 fn the_import_keeps_a_copy_checks_every_entry_and_leaves_the_old_vault_alone() {
     use super::super::vault::test_vault;
     use std::os::unix::fs::PermissionsExt;

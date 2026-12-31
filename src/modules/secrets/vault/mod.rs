@@ -110,6 +110,18 @@ pub fn default_path() -> Option<PathBuf> {
     crate::plugin::data_dir().map(|dir| dir.join("secrets").join("vault"))
 }
 
+/// [`test_vault`] with a security key.
+#[cfg(test)]
+pub(crate) fn test_vault_with_key(path: &Path, fido: &dyn Fido2) -> Vault {
+    Vault::create_with(
+        path,
+        &Password::new(b"correct horse battery"),
+        SecondFactor::SecurityKey { fido, pin: None },
+        &kdf::tests::TEST_POLICY,
+    )
+    .expect("test vault with a key")
+}
+
 /// Tests of other modules: a new, unlocked vault at `path` with small Argon2 parameters
 /// (password `correct horse battery`, no security key).
 #[cfg(test)]
@@ -155,6 +167,20 @@ pub(crate) fn legacy_entries(
     let key = derive(password, &parsed.header, answer.as_ref())?;
     let plaintext = format::open(&key, &parsed)?;
     format::decode_entries(&plaintext).ok_or(Error::Damaged)
+}
+
+/// The security key of a version 1 vault file as a second factor for the vault format 2: its
+/// credential, the salt and the key's answer to it (a touch). `None` for a vault without a key.
+pub(crate) fn legacy_factor(
+    file: &[u8],
+    fido: &dyn Fido2,
+) -> Result<Option<(Credential, [u8; 32], LockedBytes)>, Error> {
+    let parsed = format::parse(file, &policy())?;
+    let Some(header) = &parsed.header.fido else {
+        return Ok(None);
+    };
+    let answer = fido.hmac_secret(&header.credential, &header.salt)?;
+    Ok(Some((header.credential.clone(), header.salt, answer)))
 }
 
 /// Whether a vault file exists at `path` (a regular file, not through a link).

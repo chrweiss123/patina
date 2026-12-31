@@ -12,7 +12,8 @@
 //! * Unseal: load the object under the same primary key and unseal with the PCR policy. A changed
 //!   secure boot state (other firmware keys, booting something else) makes the TPM refuse.
 //!
-//! The tools run by absolute path, with arguments only (no shell), an empty environment, no
+//! The tools are looked for in the system folders only (never in the user's `PATH`: a program
+//! planted there would get `Q`) and run by absolute path, with arguments only (no shell), an empty environment, no
 //! terminal, a time limit and a cap on their output. The tool layer is [`TpmTools`], so the
 //! steps are tested with a fake.
 
@@ -59,13 +60,10 @@ pub struct SystemTools {
 
 impl SystemTools {
     pub fn find() -> SystemTools {
-        let path = std::env::var_os("PATH");
         SystemTools {
             paths: TOOLS
                 .iter()
-                .filter_map(|name| {
-                    crate::envpath::find_in_path(name, path.as_deref()).map(|p| (*name, p))
-                })
+                .filter_map(|name| crate::envpath::find_system(name).map(|p| (*name, p)))
                 .collect(),
         }
     }
@@ -410,6 +408,10 @@ mod tests {
         let create = calls.iter().find(|c| c.0 == "tpm2_create").unwrap();
         assert_eq!(create.2, vec![9; 32]);
         assert!(create.1.contains(&"-".to_owned()));
+        // The object opens by its policy alone: `userwithauth` would let an empty password
+        // replace the PCR policy, and `sensitivedataorigin` is not for data we bring.
+        let attributes = create.1.iter().find(|a| a.contains("fixedtpm")).unwrap();
+        assert_eq!(attributes, "fixedtpm|fixedparent|noda");
         // The policy names PCR 7; no argument carries the key.
         assert!(calls
             .iter()

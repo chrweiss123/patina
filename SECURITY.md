@@ -1786,8 +1786,9 @@ Patina 3.1 stores the vault in a new format ([description](docs/vault-format.md)
 - **Rollback.** A counter in the file and in the system keyring: an older file is refused (unless
   restored on purpose); a restore writes a counter above everything seen. Without a keyring the
   vault says so.
-- **Memory.** Keys in `mlock`ed, wiped pages; no core dumps and no debugger attach once a vault is
-  used (`PR_SET_DUMPABLE 0`, soft `RLIMIT_CORE` 0).
+- **Memory.** Keys in `mlock`ed, wiped pages; no core dumps and no debugger attach from the start of
+  Patina on (`PR_SET_DUMPABLE 0`, soft `RLIMIT_CORE` 0), so the password typed into the unlock
+  dialog is covered too.
 
 - **Second factors.** A security key is one more lock: the FIDO2 `hmac-secret` answer is mixed into the
   key of a password lock or opens a lock of its own. The descriptor (credential id, public key, salt) is
@@ -1807,7 +1808,9 @@ Patina 3.1 stores the vault in a new format ([description](docs/vault-format.md)
   put in `$XDG_RUNTIME_DIR` (mode 600, a tmpfs, gone at reboot). The blob has an expiry and the boot id
   as authenticated data, is used once (the key and the blob are removed on the first try, successful or not),
   and is removed on a screen lock, sleep, quit, a manual lock, the maximum unlocked time, a change of the rules
-  and at start-up. The blob also carries the time of the last full unlock, so quick unlocks cannot extend the
+  and at start-up. The sealing key is made from that fresh key and a random value that lives only in the
+  locked memory of the running Patina, so code running as you that reads the blob and the keyring (or asks
+  the TPM) opens nothing. The blob also carries the time of the last full unlock, so quick unlocks cannot extend the
   maximum unlocked time. The TPM path is written against the `tpm2-tools` command line and tested with a fake
   only; it is switched off when the TPM or the tools are missing.
 - **Pending accesses.** A script or filler that asks while the vault is locked waits (1 to 30 min, default
@@ -1816,7 +1819,12 @@ Patina 3.1 stores the vault in a new format ([description](docs/vault-format.md)
   that, and it is dropped when the wait ends, the vault locks again or the asker goes away.
 - **Clipboard.** After a copy Patina clears the clipboard after the configured time, but only if it still
   holds the copied text. It keeps an HMAC-SHA-256 digest under a random key instead of the value, and compares
-  it in constant time.
+  it in constant time. When Patina quits with a copy still waiting, it reads the clipboard once more and
+  empties it if it still holds that copy.
+- **Changes of the locks.** A new recovery code, adding or removing a security key or key file and "remove
+  all" ask for the vault password, also in a vault that a quick unlock opened (it has no password session;
+  "change password" and "new key" refuse until the password opened one). The `tpm2-tools` and `fido2-tools`
+  are looked for in the system folders only, never in the user's `PATH`.
 - **Generator.** Passwords come from the kernel's random source with rejection sampling (no modulo bias) and a
   shuffle; passphrases use a word list of 2048 words written for Patina (about 11 bits each, the estimate is
   shown). The generator does not log or store what it makes.
@@ -1825,9 +1833,8 @@ Accepted limits: the first file a keyring sees of a vault is trusted; an attacke
 file and the keyring (a session of yours) can roll back; the recovery code opens the vault without the
 password and the second factor (that is its purpose: keep it elsewhere); Argon2's working memory is wiped
 but too large to lock; sub-keys of single entries are wiped but live on the stack for microseconds; a quick
-unlock trades some protection for comfort: while the blob exists, code running as you can read the key from the
-keyring and open the vault (that is why it is off by default, single use, short and removed on every lock
-event); the clipboard is not cleared when Patina quits.
+unlock trades some protection for comfort: while the blob exists, whoever can click "Unlock" in your Patina
+opens the vault (that is why it is off by default, single use, short and removed on every lock event).
 
 ### The vault dialogs (3.1)
 

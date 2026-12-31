@@ -2598,7 +2598,8 @@ impl App {
         // The AI sessions end: the log stays, the conversations go (into the case file only as
         // the setting and the answer of the quit dialog say).
         self.agent_quit_sessions();
-        iced::exit()
+        // A secret that waits on the clipboard goes before Patina does.
+        self.secrets_quit_clip().chain(iced::exit())
     }
 
     /// Rebuilds the keymap from the config overrides (`settings.keys`); returns notices

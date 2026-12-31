@@ -171,10 +171,14 @@ pub struct Fido2Cli {
 }
 
 impl Fido2Cli {
-    /// The tools in the `PATH` of this process.
-    #[cfg_attr(test, allow(dead_code, reason = "tests never look in the real PATH"))]
+    /// The tools in the system folders (not the user's `PATH`: a program planted there would
+    /// get the salts and could hand back a secret it chose when a key is enrolled).
+    #[cfg_attr(
+        test,
+        allow(dead_code, reason = "tests never look in the real folders")
+    )]
     pub fn find() -> Result<Fido2Cli, FidoError> {
-        Self::find_in(std::env::var_os("PATH").as_deref())
+        Self::find_in(Some(std::ffi::OsStr::new(crate::envpath::SYSTEM_BIN)))
     }
 
     /// The tools in the directories of `path` (a `PATH` value).
