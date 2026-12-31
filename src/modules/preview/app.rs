@@ -215,6 +215,12 @@ impl App {
             self.show_toast(tr("This path cannot be shown.").to_owned());
             return Task::none();
         }
+        // A path of this computer may start with `~/` (the command `preview.open` takes one too).
+        let path = &if launch.is_none() {
+            expand_tilde(path)
+        } else {
+            path.to_owned()
+        };
         let saved = Saved {
             path: path.to_owned(),
             launch: launch
@@ -901,5 +907,17 @@ mod tests {
         // Switching on twice does not replace the view that is there.
         app.preview_reattach();
         assert!(app.previews[&id].state.document().is_some());
+    }
+
+    #[test]
+    fn a_path_with_a_tilde_opens_from_the_home_folder_for_the_command_too() {
+        let mut app = app();
+        let _ = app.open_preview("~/notes.md", None);
+        let id = app.focused().id;
+        let shown = app.previews[&id].state.path.clone();
+        assert_eq!(shown, expand_tilde("~/notes.md"));
+        if crate::envpath::home().is_some() {
+            assert!(!shown.starts_with('~'), "{shown}");
+        }
     }
 }

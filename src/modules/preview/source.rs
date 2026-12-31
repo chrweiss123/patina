@@ -46,12 +46,21 @@ fn check_path(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A path of a host as SFTP wants it: `~/x` is `x` (an SFTP session starts in the home folder and
+/// no server expands `~`).
+fn on_host(path: &str) -> &str {
+    match path.strip_prefix("~/").map(|rest| rest.trim_start_matches('/')) {
+        Some(rest) if !rest.is_empty() => rest,
+        _ => path,
+    }
+}
+
 /// The size of the file `path` if it is one fit to preview (a regular file).
 pub fn size_of(fs: &Fs, path: &str, follow_links: bool) -> Result<Option<u64>, String> {
     check_path(path)?;
     match fs {
         Fs::Remote(session) => {
-            let attrs = session.run(|client| client.stat(path, follow_links))?;
+            let attrs = session.run(|client| client.stat(on_host(path), follow_links))?;
             if attrs.kind() != Kind::File {
                 return Err(no_preview());
             }
@@ -126,6 +135,7 @@ pub fn load(
             Ok(done(bytes, Some(size), start, more))
         }
         Fs::Remote(session) => {
+            let path = on_host(path);
             let attrs = session.run(|client| client.stat(path, follow_links))?;
             if attrs.kind() != Kind::File {
                 return Err(no_preview());
@@ -289,6 +299,16 @@ mod tests {
         assert_eq!(loaded.size, Some(12));
         assert!(load(&fs, "/sub", false, true, MAX_BYTES).is_err());
         assert!(load(&fs, "/missing", false, true, MAX_BYTES).is_err());
+        // `~/x` is the home folder of the host, where the session starts
+        for home in ["~/a.txt", "~//a.txt"] {
+            assert_eq!(
+                load(&fs, home, false, true, MAX_BYTES).unwrap().bytes,
+                b"remote text\n",
+                "{home}"
+            );
+            assert_eq!(size_of(&fs, home, true).unwrap(), Some(12), "{home}");
+        }
+        assert!(load(&fs, "~/", false, true, MAX_BYTES).is_err());
         // a path with shell characters is only a name
         assert!(load(&fs, "/a.txt; echo hi", false, true, MAX_BYTES).is_err());
         let head = load(&fs, "/big.log", false, true, MAX_BYTES).unwrap();
