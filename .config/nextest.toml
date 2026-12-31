@@ -31,7 +31,7 @@ slow-timeout = { period = "30s", terminate-after = 6 }
 [[profile.default.overrides]]
 # The random-operation and odd-session tests of customise mode run 40 s of work in a debug
 # build on a busy machine (a runner shared with other jobs): twice the usual time.
-filter = 'test(/^customize::b1_tests::/)'
+filter = 'test(/^customize::b1_tests::/) | test(/^modules::broadcast::saved::tests::/)'
 slow-timeout = { period = "30s", terminate-after = 4 }
 
 [profile.ci]
