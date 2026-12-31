@@ -723,22 +723,35 @@ impl InventoryApp {
         let mut wanted: HashSet<String> = HashSet::new();
         // The hosts that exist: those of other sources as of the last build, the typed-in ones
         // as they are in the store (a list may have made or removed some just now).
-        let mut known: HashMap<String, String> = self
+        let mut known: HashMap<String, String> = HashMap::new();
+        let others = self
             .inv
             .iter()
             .filter(|h| h.source != Source::Manual)
-            .map(|h| (h.name.to_lowercase(), h.name.clone()))
-            .chain(
-                self.store
-                    .hosts
-                    .iter()
-                    .map(|h| (h.name.to_lowercase(), h.name.clone())),
+            .map(|h| (h.name.clone(), h.hostname.clone(), h.source.clone()));
+        let typed = self.store.hosts.iter().map(|h| {
+            (
+                h.name.clone(),
+                h.hostname.clone().unwrap_or_default(),
+                Source::Manual,
             )
-            .collect();
+        });
+        let all: Vec<_> = others.chain(typed).collect();
+        for (name, _, _) in &all {
+            known.insert(name.to_lowercase(), name.clone());
+        }
+        // A list names its hosts by address (the old shape): the host of that address is the
+        // one meant, not a second one (an ssh alias stands for what ssh makes of it).
+        for (name, hostname, source) in &all {
+            if !matches!(source, Source::SshConfig { .. }) && !hostname.is_empty() {
+                known
+                    .entry(hostname.to_lowercase())
+                    .or_insert_with(|| name.clone());
+            }
+        }
         for entry in &list.hosts {
             let alias = alias_of(&entry.host);
             let lower = alias.to_lowercase();
-            wanted.insert(lower.clone());
             let name = match known.get(&lower) {
                 Some(name) => name.clone(),
                 None => {
@@ -756,6 +769,7 @@ impl InventoryApp {
                     alias
                 }
             };
+            wanted.insert(name.to_lowercase());
             self.join_group(&name, &list.name, entry.user.as_deref());
         }
         for name in self.members_of(&list.name) {
@@ -1455,6 +1469,30 @@ mod tests {
         let connect = |name: &str| rows.iter().find(|r| r.name == name).unwrap().connect;
         assert_eq!(connect("sw01"), Connect::Telnet(2001));
         assert_eq!(connect("cons.example.org"), Connect::Mosh);
+    }
+
+    #[test]
+    fn saving_a_list_unchanged_keeps_a_host_whose_address_differs_from_its_name() {
+        let mut app = InventoryApp::open(None, None);
+        let mut nas = StoredHost {
+            name: "nas".into(),
+            hostname: Some("10.0.0.5".into()),
+            port: Some(2222),
+            ..StoredHost::default()
+        };
+        nas.groups.insert("home".into());
+        app.add_manual(nas).unwrap();
+        let list = app
+            .host_lists()
+            .iter()
+            .find(|l| l.name == "home")
+            .cloned()
+            .unwrap();
+        assert_eq!(list.hosts[0].host, "10.0.0.5");
+        app.put_list(list, Some("home"), false).unwrap();
+        assert_eq!(names(&app), ["nas"], "no second host for the same address");
+        let host = app.inventory().by_name("nas").unwrap();
+        assert!(host.groups.contains("home") && host.port == Some(2222));
     }
 
     #[test]
