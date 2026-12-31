@@ -30,6 +30,8 @@ written in groups of four. Patina remembers the fingerprint of the first signatu
 - An update signed by **another key** is refused unless the user accepts the change explicitly.
 - An **unsigned** package is installed only after the same explicit yes, also when the plugin was
   signed before.
+- Unsigned or signed with another key, a package is not the same author's update: it keeps none of
+  the rights the user granted before, and every right is asked again.
 - Every start verifies the installed files again (hashes, signature, signer). A changed file or
   another signer keeps the plugin from loading.
 

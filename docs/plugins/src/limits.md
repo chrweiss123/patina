@@ -34,6 +34,8 @@ Every call (`init`, `view`, `on-ui`, ...) starts in a fresh instance with:
 | event kinds subscribed | 64 |
 | a custom event's data | 16 KiB |
 | timers | 8, at least 1000 ms |
+| toasts and clipboard copies | 10 in 10 seconds |
+| custom events, view refreshes, subscriptions, changed settings | 200 in 10 seconds |
 
 ## What a plugin returns
 
@@ -56,6 +58,6 @@ The limits of each dock point (views, commands, ...) are on the [overview](docks
 
 ## The package
 
-A component is at most 16 MiB and must compile within 60 seconds (it is compiled on a thread of its own, on all cores, never on the worker of a plugin; the offline check and the install review use the same limit; a component with a JavaScript engine in it, 13 MiB, takes about 5 seconds on four cores), a Lua file 256 KiB, a translation file 256 KiB, an icon 64 KiB, the
+A component is at most 16 MiB and must compile within 60 seconds (it is compiled on a thread of its own, on all cores, never on the worker of a plugin; two components compile at the same time, the others wait their turn; the offline check and the install review use the same limit; a component with a JavaScript engine in it, 13 MiB, takes about 5 seconds on four cores), a Lua file 256 KiB, a translation file 256 KiB, an icon 64 KiB, the
 whole package 24 MiB, `plugin.toml` 64 KiB. Lua sources: at most 256 files, 4 MiB together.
 See [the package](package.md) and [Lua plugins](lua.md#limits).
