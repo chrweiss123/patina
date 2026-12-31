@@ -806,7 +806,10 @@ fn commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             .palette
             .and_then(|expr| When::parse(expr).ok())
             .is_some_and(|when| when.eval(&ctx));
-        if !offered || registry.resolve(id, &ctx).is_err() {
+        if !offered
+            || registry.resolve(id, &ctx).is_err()
+            || !crate::commands_app::policy_leaves_open(snapshot.keymap, id)
+        {
             continue;
         }
         let (english, value) = match title_now(row.id, snapshot) {
@@ -843,7 +846,9 @@ fn module_command(
     out: &mut Vec<PaletteEntry>,
 ) {
     let keymap = snapshot.keymap;
-    if keymap.registry().resolve(id, ctx).is_err() {
+    if keymap.registry().resolve(id, ctx).is_err()
+        || !crate::commands_app::policy_leaves_open(keymap, id)
+    {
         return;
     }
     // A context menu entry that the palette lists under entries of its own (the VPN profiles).

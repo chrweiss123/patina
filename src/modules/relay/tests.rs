@@ -322,3 +322,19 @@ fn sharing_a_pane_follows_the_sharing_right_and_not_the_ssh_connection_right() {
     assert!(!run(&["share.start"]), "no sharing: the command is refused");
     assert!(!run(&["share.*"]));
 }
+
+/// What the policy closes is not in the palette (2.x hid "Share pane…" where sharing was not
+/// allowed); the emergency stop and the panel stay.
+#[test]
+fn the_palette_leaves_out_what_the_policy_closes_but_keeps_the_emergency_stop() {
+    use crate::policy::{set_policy_for_test, Policy};
+    let app = app();
+    let ids = palette_ids(&app);
+    assert!(ids.contains(&"cmd:relay.share.pane".to_owned()));
+    set_policy_for_test(Policy::denying(&["share.start", "remote.relay.connect"]));
+    let ids = palette_ids(&app);
+    set_policy_for_test(Policy::unrestricted());
+    assert!(!ids.contains(&"cmd:relay.share.pane".to_owned()));
+    assert!(ids.contains(&"cmd:relay.stop".to_owned()));
+    assert!(ids.contains(&"cmd:relay.panel".to_owned()));
+}

@@ -267,7 +267,7 @@ impl App {
 
 /// Commands that only show or end things: the system policy never takes them from the user (the
 /// emergency stop works whatever it says); other callers still need their right.
-const OPEN_TO_THE_USER: &[&str] = &["relay.stop", "relay.panel"];
+pub(crate) const OPEN_TO_THE_USER: &[&str] = &["relay.stop", "relay.panel"];
 
 /// Commands no plugin, script or AI runs, whatever it was granted: turning presentation mode off
 /// would show on a shared screen what it hides.
@@ -275,6 +275,17 @@ const USER_ONLY: &[&str] = &["presentation.toggle"];
 
 /// Plugins, Lua, the AI and scripts run commands here. The task a handler returns is kept in
 /// `App::command_tasks` for `update` to hand to iced.
+/// Whether the system policy leaves the command open to the user: one it closes is not offered
+/// (the palette hides it, as 2.x hid what the policy forbade).
+pub(crate) fn policy_leaves_open(keymap: &crate::keymap::Keymap, id: &CommandId) -> bool {
+    OPEN_TO_THE_USER.contains(&id.as_str())
+        || keymap
+            .registry()
+            .get(id)
+            .and_then(|command| command.right.as_ref())
+            .is_none_or(crate::command_rights::user_may)
+}
+
 impl Executor for App {
     fn execute(
         &mut self,
