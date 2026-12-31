@@ -1523,6 +1523,24 @@ impl Session {
     }
 
     /// Moves the end of the current selection.
+    /// Scrolls the history by `lines` (positive: towards older lines) while a selection is
+    /// dragged past the edge of the pane, and moves the end of the selection to the row at that
+    /// edge, in `column`.
+    pub fn drag_scroll(&self, lines: i32, column: usize, side: Side) {
+        let mut term = self.term.lock();
+        term.scroll_display(Scroll::Delta(lines));
+        let offset = term.grid().display_offset() as i32;
+        let row = if lines > 0 {
+            0
+        } else {
+            term.screen_lines() as i32 - 1
+        };
+        let column = Column(column.min(term.columns().saturating_sub(1)));
+        if let Some(selection) = &mut term.selection {
+            selection.update(Point::new(Line(row - offset), column), side);
+        }
+    }
+
     pub fn update_selection(&self, point: Point, side: Side) {
         if let Some(selection) = &mut self.term.lock().selection {
             selection.update(point, side);

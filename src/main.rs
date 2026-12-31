@@ -1041,6 +1041,9 @@ struct Win {
     hover_focus: Option<(PaneId, Instant)>,
     /// A selection is being dragged with the mouse (from its start to the button's release).
     selecting: bool,
+    /// While a selection is dragged past the edge of a pane: the pane and what its drag said
+    /// (see `Selecting::Edge`); a timer scrolls the history.
+    select_scroll: Option<(PaneId, i32, usize, alacritty_terminal::index::Side)>,
     /// Keys whose press reached programs using the kitty keyboard protocol, until their
     /// release (see `kitty_app.rs`).
     keys_down: Vec<kitty_app::KeyDown>,
@@ -1571,6 +1574,8 @@ enum Message {
     BellTick,
     /// Time to look whether the pointer rested on a pane long enough to focus it.
     FocusFollowTick,
+    /// A step of the history scrolling of a selection dragged past a pane's edge.
+    SelectScrollTick,
     /// "Follow system" is active and there is no portal to listen to: time to ask the desktop again.
     SchemeTick,
     /// The desktop's answer to a question (`None`: no answer).
@@ -2869,6 +2874,10 @@ impl App {
         if self.tmux_split(axis) {
             return;
         }
+        if self.tab().panes.too_deep_to_split(self.tab().focus()) {
+            self.show_toast(split_too_deep());
+            return;
+        }
         let focused = self.focused();
         let size = half_grid(&focused.session, axis);
         let cwd = focused.session.working_directory();
@@ -2895,6 +2904,8 @@ impl App {
             if ring.is_some() {
                 self.set_ring(&[id], ring);
             }
+        } else {
+            self.show_toast(split_too_deep());
         }
     }
 
@@ -3105,8 +3116,10 @@ impl App {
         self.w.active = index;
         self.w.tabs[index].finished = None;
         self.w.tabs[index].bell = false;
-        // The input line of the tab shown before loses the keyboard focus.
+        // The input line of the tab shown before loses the keyboard focus, and so does a dock:
+        // the keys go to the tab that was switched to.
         self.w.input_line_focused = false;
+        self.w.sidebar.focused = false;
         // The tab's drawing areas are rebuilt.
         for (_, pane) in self.w.tabs[index].panes.iter() {
             pane.cache.clear();
@@ -3996,6 +4009,10 @@ impl App {
             // Nothing to change: the redraw after it ends the flashes that are over (see
             // `extras_app::flashing`), and the timer stops with the last one.
             Message::BellTick => return Task::none(),
+            Message::SelectScrollTick => {
+                self.for_each_window(|app| app.select_scroll_step());
+                return Task::none();
+            }
             Message::FocusFollowTick => {
                 self.follow_focus_tick(Instant::now());
                 return Task::none();
@@ -6224,7 +6241,21 @@ impl App {
                 return Task::batch([end, self.copy_log_match(text)]);
             }
             ViewEvent::Select(Selecting::Start { .. }) => self.w.selecting = true,
-            ViewEvent::Select(Selecting::End) => self.w.selecting = false,
+            ViewEvent::Select(Selecting::Edge {
+                lines,
+                column,
+                side,
+            }) => {
+                self.w.select_scroll = (lines != 0).then_some((id, lines, column, side));
+                if lines != 0 {
+                    self.select_scroll_step();
+                }
+                return Task::none();
+            }
+            ViewEvent::Select(Selecting::End) => {
+                self.w.selecting = false;
+                self.w.select_scroll = None;
+            }
             _ => {}
         }
         // A click, middle click or right click in a pane gives it the focus.
@@ -6301,6 +6332,8 @@ impl App {
                     pane.session.update_selection(point, side);
                     pane.cache.clear();
                 }
+                // Handled above: the timer scrolls.
+                Selecting::Edge { .. } => {}
                 Selecting::End => match pane.session.copy_text(strip) {
                     // Selected text lands in the primary selection as usual. Blank cells only
                     // replace nothing there (as "Copy" is greyed out for them).
@@ -7557,6 +7590,9 @@ impl App {
         }
         if self.windows().any(|win| win.hover_focus.is_some()) {
             subscriptions.push(Subscription::run(extras_app::focus_follow_ticks));
+        }
+        if self.windows().any(|win| win.select_scroll.is_some()) {
+            subscriptions.push(Subscription::run(extras_app::select_scroll_ticks));
         }
         // The comparison of a broadcast command looks at its panes only while it collects.
         if self.compare.run.is_some() {
@@ -11739,6 +11775,14 @@ fn pressed_key(
         return Key::Named(Named::Help);
     }
     keys::effective_key(key, modified_key, physical, location, modifiers)
+}
+
+/// The notice for a split the layout's depth limit refuses.
+fn split_too_deep() -> String {
+    i18n::fill(
+        tr("This pane cannot be split any further: the layout is nested {depth} levels deep."),
+        &[("depth", &(patina_layout::MAX_DEPTH - 1).to_string())],
+    )
 }
 
 /// Half the grid of `session` along `axis` (at least the smallest grid), for the pane a split

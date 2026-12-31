@@ -329,3 +329,20 @@ fn a_view_made_a_pane_or_a_tab_is_shown_again_instead_of_opened_again() {
     assert_eq!(app.w.tabs.len(), tabs + 1);
     assert_eq!(panes(&app), 1);
 }
+
+#[test]
+fn switching_the_tab_by_a_shortcut_takes_the_keyboard_out_of_a_dock() {
+    let mut app = app();
+    let _ = app.run_action(crate::keymap::Action::NewTab);
+    let _ = app.toggle_sidebar(Panel::Files);
+    assert!(app.w.sidebar.focused, "the dock has the keyboard");
+    let _ = app.run_action(crate::keymap::Action::NextTab);
+    assert!(!app.w.sidebar.focused, "the keyboard went with the tab");
+    assert!(app.w.sidebar.shows(Panel::Files), "the dock stays open");
+    let _ = app.update(crate::Message::Sidebar(sidebar::Msg::FocusPanel(
+        Panel::Files,
+    )));
+    assert!(app.w.sidebar.focused);
+    let _ = app.run_action(crate::keymap::Action::PrevTab);
+    assert!(!app.w.sidebar.focused);
+}

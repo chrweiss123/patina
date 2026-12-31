@@ -105,4 +105,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("{count} lines up", "{count} Zeilen weiter oben"),
     ("(empty line)", "(leere Zeile)"),
     ("Reset terminal", "Terminal zurücksetzen"),
+    (
+        "This pane cannot be split any further: the layout is nested {depth} levels deep.",
+        "Dieses Pane lässt sich nicht weiter teilen: Das Layout ist {depth} Ebenen tief verschachtelt.",
+    ),
 ];
