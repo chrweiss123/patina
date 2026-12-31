@@ -204,3 +204,23 @@ fn the_texts_are_in_german_and_english() {
     assert_eq!(entry.title, "Auswahl dekodieren");
     assert_eq!(entry.alt_title.as_deref(), Some("Decode selection"));
 }
+
+/// Log highlighting, the time hover, the IOC lists and the CSV guard are settings of 2.4.0 and
+/// run whether or not the module is on (only the marks on IOCs are the module's): their rows
+/// must stay on the page, or the features would run with no way to switch them.
+#[test]
+fn the_settings_of_the_features_that_run_without_the_module_stay_on_the_page() {
+    let mut app = app();
+    let _ = app.switch_module("soc", false);
+    app.open_settings();
+    let schema = &app.settings_dialog.as_ref().expect("the settings open").schema;
+    for key in [
+        "terminal.log_highlight",
+        "terminal.time_hover",
+        "terminal.ioc_files",
+        "terminal.csv_formula_guard",
+    ] {
+        assert!(schema.item(key).is_some(), "{key} is gone with the module");
+    }
+    assert!(schema.item("terminal.mark_iocs").is_none(), "the marks are the module's");
+}

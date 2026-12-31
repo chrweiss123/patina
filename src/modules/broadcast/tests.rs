@@ -239,3 +239,22 @@ fn the_texts_are_in_german_and_english() {
     );
     let _ = app.switch_module("broadcast", false);
 }
+
+/// The live host pattern and the commands that need confirmation guard a single live pane as well
+/// (`docs/live-hosts.md`), so their rows stay on the page while the module is off, and the guard
+/// still takes the pattern.
+#[test]
+fn the_live_host_settings_stay_while_the_module_is_off() {
+    let mut app = app();
+    app.settings.broadcast.live_pattern = "prod-*".to_owned();
+    let _ = app.switch_module("broadcast", false);
+    app.open_settings();
+    let schema = &app.settings_dialog.as_ref().expect("the settings open").schema;
+    for key in ["broadcast.live_pattern", "broadcast.confirm_commands"] {
+        assert!(schema.item(key).is_some(), "{key} is gone with the module");
+    }
+    for key in ["broadcast.groups_default", "broadcast.history_file"] {
+        assert!(schema.item(key).is_none(), "{key} is the module's");
+    }
+    assert!(app.is_live_host("prod-web") && !app.is_live_host("dev-web"));
+}
