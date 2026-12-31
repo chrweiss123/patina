@@ -142,6 +142,9 @@ impl<'a, M: Clone + 'a> From<NavItem<M>> for Element<'a, M> {
     }
 }
 
+/// Puts a control into something else (a page puts the "reset" link into its keyboard focus).
+type Wrap<'a, M> = Box<dyn Fn(Element<'a, M>) -> Element<'a, M> + 'a>;
+
 /// A setting: label and help at the left, the control at the right; below, "Default: X" and,
 /// when the value differs from the default, "changed · reset" (which sends `on_reset`).
 pub struct Field<'a, M> {
@@ -152,7 +155,7 @@ pub struct Field<'a, M> {
     on_reset: Option<M>,
     pending: bool,
     stacked: bool,
-    wrap_reset: Option<Box<dyn Fn(Element<'a, M>) -> Element<'a, M> + 'a>>,
+    wrap_reset: Option<Wrap<'a, M>>,
 }
 
 impl<'a, M: Clone + 'a> Field<'a, M> {

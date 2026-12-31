@@ -64,7 +64,7 @@ fn a_normal_page_applies_at_once_says_so_and_undo_takes_it_back() {
     assert_eq!(animations(&on_disk(&dir)), !before, "and written");
     let toast = dialog(&app).toast.clone().expect("the toast");
     assert!(toast.text.contains("Animations"), "{}", toast.text);
-    assert!(!!dialog(&app).pending.is_empty());
+    assert!(dialog(&app).pending.is_empty());
     // Leaving a normal page never asks.
     send(&mut app, Msg::Select(Category::Terminal));
     assert!(!dialog(&app).is_leaving());
@@ -127,7 +127,7 @@ fn a_sensitive_page_writes_nothing_before_apply() {
         .any(|(_, k)| k == CONFIRM));
 
     send(&mut app, Msg::ApplyPending);
-    assert!(!!dialog(&app).pending.is_empty());
+    assert!(dialog(&app).pending.is_empty());
     assert_eq!(search_enabled(&app.settings), !before, "applied");
     assert_eq!(search_enabled(&on_disk(&dir)), !before, "and written");
 }
@@ -140,7 +140,7 @@ fn discard_drops_the_pending_changes_without_a_trace() {
     toggle(&mut app, CONFIRM, !search_enabled(&before));
     assert!(!dialog(&app).pending.is_empty());
     send(&mut app, Msg::DiscardPending);
-    assert!(!!dialog(&app).pending.is_empty());
+    assert!(dialog(&app).pending.is_empty());
     assert_eq!(app.settings, before);
     assert_eq!(search_enabled(&on_disk(&dir)), search_enabled(&before));
 }
@@ -152,7 +152,7 @@ fn a_change_back_to_the_old_value_leaves_nothing_pending() {
     let before = search_enabled(&app.settings);
     toggle(&mut app, CONFIRM, !before);
     toggle(&mut app, CONFIRM, before);
-    assert!(!!dialog(&app).pending.is_empty());
+    assert!(dialog(&app).pending.is_empty());
 }
 
 #[test]
@@ -173,7 +173,7 @@ fn changing_the_page_with_pending_changes_asks_first() {
     send(&mut app, Msg::Select(Category::Terminal));
     send(&mut app, Msg::Leave(Choice::Discard));
     assert_eq!(dialog(&app).category, Category::Terminal);
-    assert!(!!dialog(&app).pending.is_empty());
+    assert!(dialog(&app).pending.is_empty());
     assert_eq!(search_enabled(&on_disk(&dir)), before);
     // Apply: goes on with the changes written.
     send(&mut app, Msg::Select(Category::Ai));
@@ -274,6 +274,6 @@ fn the_pending_set_is_per_page_visit_and_does_not_leak_to_normal_pages() {
     send(&mut app, Msg::Select(Category::General));
     send(&mut app, Msg::Leave(Choice::Discard));
     assert_eq!(dialog(&app).category, Category::General);
-    assert!(!!dialog(&app).pending.is_empty());
+    assert!(dialog(&app).pending.is_empty());
     assert!(!dialog(&app).is_leaving());
 }
