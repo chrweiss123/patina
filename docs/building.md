@@ -40,6 +40,12 @@ the fuzz targets over their seeds and, when the documentation changed, the two b
 warnings. Run it before every push and push only when it ends with "all green".
 `--full` adds the documentation, cargo-deny, cargo-audit and the example plugins.
 
+`scripts/gui-headless.sh BINARY [OLD_VAULT PASSWORD]` starts a (debug) binary under Xvfb with
+software drawing, clicks through the start, the close, and, given a vault of 3.0, the question
+"Take over the vault?" (wrong password, takeover, lock, unlock), checks the files and keeps
+screenshots in `./gui-shots`. It needs Xvfb, xdotool and ImageMagick, best in a throwaway
+container; it uses temporary folders only.
+
 CI runs in stages (`.github/workflows/`):
 
 - every push to a work branch: `checks.yml`, the same fast checks (`docs.yml` when the
