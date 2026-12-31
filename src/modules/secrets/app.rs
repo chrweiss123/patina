@@ -342,6 +342,7 @@ impl App {
                 .as_ref()
                 .map(|code| settings_secrets::Typed::new(code.to_string())),
         };
+        let extras = self.secrets_extras_shown();
         let mut shown = match self.secrets.vault() {
             Some(vault) => {
                 let due = self.secrets_rotation_due();
@@ -422,6 +423,7 @@ impl App {
                 },
             },
         };
+        shown.extras = extras;
         self.secrets_extra_shown(&mut shown);
         if let Some(dialog) = &mut self.settings_dialog {
             if dialog.secrets.shown != shown {
