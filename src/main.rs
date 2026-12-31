@@ -4301,6 +4301,7 @@ impl App {
                 if self.secrets_on() {
                     modules::secrets::access::serve();
                 }
+                return self.secret_clip_due(Instant::now());
             }
             Message::Secrets(message) => return self.secrets_message(message),
             Message::Housekeeping => {
@@ -7488,7 +7489,7 @@ impl App {
         if self.secrets_revealing() {
             subscriptions.push(Subscription::run(secrets_reveal_ticks));
         }
-        if self.secrets.wants_ticks() {
+        if self.secrets.wants_ticks() || self.secrets_ui.clip_pending() {
             subscriptions.push(Subscription::run(secrets_ticks));
         }
         // Redraws of panes whose output came within a frame of their last picture.

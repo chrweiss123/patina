@@ -225,7 +225,9 @@ fn a_request_that_waited_for_the_unlock_is_never_answered_without_the_card() {
         .is_none());
     assert!(rx.try_recv().is_err());
     let later = unlocked + ARM_DELAY;
-    assert!(broker.allow(id, later, Approval::Free, Some(&source)).is_none());
+    assert!(broker
+        .allow(id, later, Approval::Free, Some(&source))
+        .is_none());
     assert_eq!(values(rx.try_recv().unwrap()), vec![b"v".to_vec()]);
     assert!(broker.is_empty());
 }
@@ -311,7 +313,11 @@ fn the_list_of_pending_requests_says_who_what_and_when_and_holds_no_value() {
     assert!(!list[0].can_release, "not while locked");
     assert!(!format!("{list:?}").contains("topsecret"));
     // After the unlock it can be released once the card is armed.
-    broker.tick(now + Duration::from_secs(100), Approval::Free, Some(&source));
+    broker.tick(
+        now + Duration::from_secs(100),
+        Approval::Free,
+        Some(&source),
+    );
     let later = now + Duration::from_secs(100) + ARM_DELAY;
     assert!(broker.pending(later)[0].can_release);
     // A deny works at any time.

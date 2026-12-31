@@ -220,4 +220,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The vault of the earlier version is taken over.",
         "Der Tresor der früheren Version ist übernommen.",
     ),
+    (
+        "Copied. It leaves the clipboard after {seconds} s if it is still there.",
+        "Kopiert. Nach {seconds} s verschwindet es aus der Zwischenablage, wenn es noch dort steht.",
+    ),
+    (
+        "The copied secret was removed from the clipboard.",
+        "Das kopierte Geheimnis wurde aus der Zwischenablage entfernt.",
+    ),
+    ("The length is outside the allowed range.", "Die Länge liegt außerhalb des erlaubten Bereichs."),
+    ("Choose at least one kind of character.", "Wähle mindestens eine Zeichenart."),
 ];
