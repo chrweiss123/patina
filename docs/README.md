@@ -14,6 +14,7 @@ for writing plugins.
 - [First steps](getting-started.md): the first start, the most important keys, where your files are
 - [Updates](updates.md): the update check and "What's new"
 - [Upgrading to 3.0](upgrading-to-3.md): the first start renames the folders of 2.x, what is not read, how to go back
+- [Upgrading from 3.0 to 3.1](upgrading-to-3-1.md): what stays as it is, the vault takeover and its `.vor-3.1` copy, the idle lock limit
 
 ## Panes, tabs and windows
 

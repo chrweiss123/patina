@@ -8,7 +8,7 @@ use super::bridge;
 use super::schema::core_schema;
 use crate::config::{self, LoadReport, Settings};
 use crate::i18n::{fill, tr};
-use patina_settings::{Issue, IssueKind, Store, MAX_INPUT};
+use patina_settings::{Invalid, Issue, IssueKind, Store, MAX_INPUT};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
@@ -158,14 +158,18 @@ pub fn text_for(settings: &Settings, previous: Option<&str>) -> String {
 }
 
 /// Whether rewriting the file text `old` drops something of the user's: lines that were not
-/// understood, a key twice, or comments of their own. (Keys the schema does not know are kept; a
-/// value that is refused needs no backup, as in `config.toml`.)
+/// understood, a key twice, a number or choice the schema does not allow (it may come from
+/// another version: 3.1 allows less idle time than 3.0) or comments of their own. (Keys the
+/// schema does not know are kept; a value of the wrong type needs no backup, as in `config.toml`.)
 fn loses(old: &str) -> bool {
     let (store, issues) = Store::from_toml(&core_schema(), old);
     issues.iter().any(|issue| {
         matches!(
             issue.kind,
-            IssueKind::Syntax(_) | IssueKind::Duplicate | IssueKind::TooLarge
+            IssueKind::Syntax(_)
+                | IssueKind::Duplicate
+                | IssueKind::TooLarge
+                | IssueKind::Invalid(Invalid::OutOfRange { .. } | Invalid::NotAChoice)
         )
     }) || config::has_own_comments(old, &store.to_toml(), &[])
 }

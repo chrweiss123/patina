@@ -517,6 +517,48 @@ mod protected_file {
     }
 
     #[test]
+    fn a_value_3_1_no_longer_allows_is_noticed_and_backed_up_not_lost() {
+        // 3.0 allowed 720 minutes of idle time before the vault locks, 3.1 allows 240.
+        let dir = TempDir::new();
+        let path = dir.0.join("settings.toml");
+        let old = "[secrets]\nlock_after_minutes = 360\n";
+        std::fs::write(&path, old).unwrap();
+        let loaded = config::load_from(&dir.0.join("config.toml"));
+        assert_eq!(loaded.settings.secrets.lock_after_minutes, 15);
+        assert!(
+            loaded
+                .notices
+                .iter()
+                .any(|n| n.contains("lock_after_minutes")),
+            "{:?}",
+            loaded.notices
+        );
+        let mut backups = Backups::default();
+        let saved = save(&dir, &loaded.settings, &mut backups);
+        assert_eq!(saved, Saved::BackedUp(dir.0.join("settings.toml.bak")));
+        assert_eq!(
+            std::fs::read_to_string(dir.0.join("settings.toml.bak")).unwrap(),
+            old
+        );
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("360"));
+        // The file is Patina's own now: the next save needs no backup.
+        assert_eq!(save(&dir, &loaded.settings, &mut backups), Saved::Written);
+    }
+
+    #[test]
+    fn a_choice_the_schema_does_not_know_is_backed_up_not_lost() {
+        let dir = TempDir::new();
+        let old = "[terminal]\ncursor_shape = \"hollow\"\n";
+        std::fs::write(dir.0.join("settings.toml"), old).unwrap();
+        let saved = save(&dir, &Settings::default(), &mut Backups::default());
+        assert!(matches!(saved, Saved::BackedUp(_)), "{saved:?}");
+        assert_eq!(
+            std::fs::read_to_string(dir.0.join("settings.toml.bak")).unwrap(),
+            old
+        );
+    }
+
+    #[test]
     fn a_settings_file_that_is_no_text_is_backed_up_not_lost() {
         let dir = TempDir::new();
         let bytes = b"[hosts]\nper_tab = 31 # caf\xe9\n".to_vec();
@@ -538,7 +580,7 @@ mod protected_file {
         assert_eq!(save(&dir, &settings, &mut backups), Saved::Written);
         settings.extras.visual_bell = true;
         assert_eq!(save(&dir, &settings, &mut backups), Saved::Written);
-        // Keys it does not know, and a value it refuses, are no reason for a copy.
+        // Keys it does not know, and a value of the wrong type, are no reason for a copy.
         std::fs::write(
             dir.0.join("settings.toml"),
             "[future]\nthing = 3\n[hosts]\nper_tab = \"many\"\n",

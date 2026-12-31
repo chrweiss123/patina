@@ -277,8 +277,9 @@ hidden = []                # ids of context menu entries to leave out; see below
   `config.toml.bak` (mode 600) and says so in the notice bar. A backup made
   during the current run is never overwritten: if the file needs another one,
   the save is refused with a notice until you fix the file or move the backup
-  away. Other invalid values of known settings (a wrong type, a number out of
-  range, a malformed text) need no backup.
+  away. The same holds for `settings.toml` (`settings.toml.bak`) with a number out of range or
+  a choice it does not know, for example a value of another version. Other invalid values of
+  known settings (a wrong type, a malformed text) need no backup.
 - Without `confirm_commands` the built-in list applies: `rm -rf`, `reboot`,
   `shutdown`, `poweroff`, `halt`, `init 0`, `init 6`, `systemctl`
   `stop`/`restart`/`disable`/`reboot`/`poweroff`/`halt`, `dnf`/`yum`

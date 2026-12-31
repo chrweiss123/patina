@@ -148,6 +148,12 @@ folders (`~/.config/patina` to `~/.config/patina.vor-3.0`, the same for the data
 folders), deletes nothing and starts with the defaults; renaming them back goes back. See
 [Upgrading to 3.0](docs/upgrading-to-3.md).
 
+### Upgrading from 3.0
+
+Patina 3.1 reads the settings, vaults and plugins of 3.0. The vault is taken over on your
+request, after a copy `vault.vor-3.1`; the old file is kept. See
+[Upgrading from 3.0 to 3.1](docs/upgrading-to-3-1.md).
+
 ## First steps
 
 Start Patina from the application menu or with `patina`. The most important

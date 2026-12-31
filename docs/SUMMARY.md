@@ -8,6 +8,7 @@
 - [First steps](getting-started.md)
 - [Updates](updates.md)
 - [Upgrading to 3.0](upgrading-to-3.md)
+- [Upgrading from 3.0 to 3.1](upgrading-to-3-1.md)
 
 # Panes, tabs and windows
 
