@@ -223,9 +223,24 @@ impl InventoryApp {
     fn rebuild(&mut self) {
         let mut inv = Inventory::new();
         inv.set_overlay(self.store.overlay());
-        let with_facts = |mut host: Host, store: &Stored| {
-            if let Some(facts) = store.meta.get(&host.name) {
-                for (k, v) in facts {
+        // Facts are found without regard to case, by the name of the host, and for a host that
+        // is connected by its address (not by an ssh alias) by that address as well: the
+        // connection types and notes of 2.x were written by host name.
+        let facts_of: HashMap<String, &BTreeMap<String, String>> = self
+            .store
+            .meta
+            .iter()
+            .map(|(name, facts)| (name.to_lowercase(), facts))
+            .collect();
+        let with_facts = |mut host: Host| {
+            let by_address = !matches!(host.source, Source::SshConfig { .. });
+            let found = facts_of.get(&host.name.to_lowercase()).or_else(|| {
+                by_address
+                    .then(|| facts_of.get(&host.hostname.to_lowercase()))
+                    .flatten()
+            });
+            if let Some(facts) = found {
+                for (k, v) in facts.iter() {
                     host.meta.insert(k.clone(), v.clone());
                 }
             }
@@ -236,7 +251,7 @@ impl InventoryApp {
         for stored in &self.store.hosts {
             if let Some(host) = stored.to_host() {
                 taken.insert(host.name.to_lowercase());
-                let _ = inv.add(with_facts(host, &self.store));
+                let _ = inv.add(with_facts(host));
             }
         }
         // The files in the order they were read; a manual host of the same name hides a host
@@ -258,7 +273,7 @@ impl InventoryApp {
             let Source::SshConfig { file, .. } = &host.source else {
                 continue;
             };
-            let host = with_facts(host.clone(), &self.store);
+            let host = with_facts(host.clone());
             match by_file.iter_mut().find(|(f, _)| f == file) {
                 Some((_, hosts)) => hosts.push(host),
                 None => by_file.push((file.clone(), vec![host])),
@@ -277,7 +292,7 @@ impl InventoryApp {
             let (keep, shadowed): (Vec<Host>, Vec<Host>) = hosts
                 .iter()
                 .cloned()
-                .map(|h| with_facts(h, &self.store))
+                .map(&with_facts)
                 .partition(|h| !taken.contains(&h.name.to_lowercase()));
             if !shadowed.is_empty() {
                 self.notices.push(crate::i18n::fill(
@@ -1419,6 +1434,27 @@ mod tests {
         app.add_manual(manual("sw01")).unwrap();
         let host = app.inventory().by_name("sw01").unwrap();
         assert_eq!(row(host).connect, Connect::Telnet(2001));
+    }
+
+    #[test]
+    fn connection_types_find_their_host_without_regard_to_case_and_by_address() {
+        let mut app = InventoryApp::open(None, None);
+        app.add_manual(manual("sw01")).unwrap();
+        app.add_manual(StoredHost {
+            name: "console".into(),
+            hostname: Some("cons.example.org".into()),
+            ..StoredHost::default()
+        })
+        .unwrap();
+        app.set_connections(vec![
+            HostConnection::new("SW01", Connect::Telnet(2001), None),
+            HostConnection::new("Cons.Example.org", Connect::Mosh, None),
+        ])
+        .unwrap();
+        let (rows, _) = app.rows(true, true);
+        let connect = |name: &str| rows.iter().find(|r| r.name == name).unwrap().connect;
+        assert_eq!(connect("sw01"), Connect::Telnet(2001));
+        assert_eq!(connect("cons.example.org"), Connect::Mosh);
     }
 
     #[test]
