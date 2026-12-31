@@ -28,6 +28,12 @@ slow-timeout = { period = "30s", terminate-after = 4 }
 filter = 'test(/^iocs::tests::(scans_are_bounded|hostile_terminal_output_is_searched_in_linear_time)$/)'
 slow-timeout = { period = "30s", terminate-after = 6 }
 
+[[profile.default.overrides]]
+# The random-operation and odd-session tests of customise mode run 40 s of work in a debug
+# build on a busy machine (a runner shared with other jobs): twice the usual time.
+filter = 'test(/^customize::b1_tests::/)'
+slow-timeout = { period = "30s", terminate-after = 4 }
+
 [profile.ci]
 # Every failure of a run, not only the first.
 fail-fast = false
