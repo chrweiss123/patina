@@ -23,13 +23,15 @@ use std::time::Instant;
 use iced::Task;
 use zeroize::Zeroizing;
 
-use crate::i18n::tr;
+use crate::i18n::{fill, tr};
 use crate::modules::secrets::session::factors::Factors;
 use crate::modules::secrets::session::ops::{self, CreateSpec, Done, FactorChoice, Op, OpError};
 use crate::modules::secrets::session::{BootTime, VaultState};
 use crate::modules::secrets::settings::{
     self as settings_secrets, KeyChange, Phase, Request, Row, Shown,
 };
+use crate::modules::secrets::tools::clip::{Action as ClipAction, Clip};
+use crate::modules::secrets::tools::{health, rotation};
 use crate::modules::secrets::vault::{
     self as secrets, NewEntry, Password, SecretName, SecretValue,
 };
@@ -103,6 +105,8 @@ pub(crate) enum Msg {
     Job(Handoff<JobDone>),
     /// A shown value may have to go (every second while one is shown).
     RevealTick,
+    /// The clipboard as it is now, read for the copy of this number (see `secret_clip_due`).
+    ClipRead(u64, Option<String>),
     /// A message of the secret card.
     Card(crate::modules::secrets::card::Msg),
     /// A background result for the password managers (`secret_sources/`).
@@ -134,6 +138,18 @@ pub(crate) struct SecretsUi {
     pub import: ImportUi,
     /// The last result of a job: the text, and whether it is an error.
     pub result: Option<(String, bool)>,
+    /// The copy that is cleared from the clipboard when its time is up
+    /// ([`App::secret_clip_due`]), and the one whose clipboard read is under way.
+    pub clip: Option<Clip>,
+    pub clip_reading: Option<Clip>,
+    pub clip_count: u64,
+}
+
+impl SecretsUi {
+    /// Whether a copy waits to be cleared (the once-a-second check runs for it).
+    pub fn clip_pending(&self) -> bool {
+        self.clip.is_some()
+    }
 }
 
 #[allow(dead_code, reason = "called by the pages of the UI stage")]
@@ -713,6 +729,7 @@ impl App {
                     }
                 }
             }
+            Msg::ClipRead(token, current) => return self.secret_clip_read(token, current),
             Msg::Card(message) => return self.secret_card_message(message),
             Msg::Sources(done) => return self.secret_sources_done(done),
         }
@@ -955,18 +972,106 @@ impl App {
         }
     }
 
-    /// Copies a value of the vault: as it is (not masked), never into the clipboard history.
+    /// Copies a value of the vault: as it is (not masked), never into the clipboard history,
+    /// and out of the clipboard again after the time of the rule if it is still there.
     pub(crate) fn copy_secret(&mut self, value: &SecretValue) -> Task<Message> {
         let Some(text) = value.as_str() else {
             self.show_toast(tr("This value is no text; it cannot be copied.").to_owned());
             return Task::none();
         };
-        self.show_toast(
-            tr("Copied. The clipboard history does not keep values of the vault.").to_owned(),
-        );
+        let after = self.secret_rules().clipboard_clear;
+        self.secrets_ui.clip = after.and_then(|after| {
+            self.secrets_ui.clip_count += 1;
+            Clip::new(text, Instant::now(), after, self.secrets_ui.clip_count)
+        });
+        self.secrets_ui.clip_reading = None;
+        self.show_toast(match after {
+            Some(after) => fill(
+                tr("Copied. It leaves the clipboard after {seconds} s if it is still there."),
+                &[("seconds", &after.as_secs().to_string())],
+            ),
+            None => {
+                tr("Copied. The clipboard history does not keep values of the vault.").to_owned()
+            }
+        });
         #[cfg(test)]
         self.present.copies.borrow_mut().push(text.to_owned());
         iced::clipboard::write(text.to_owned())
+    }
+
+    /// The once-a-second check: a copy whose time is up has the clipboard read; the answer
+    /// decides ([`App::secret_clip_read`]).
+    pub(crate) fn secret_clip_due(&mut self, now: Instant) -> Task<Message> {
+        if !self
+            .secrets_ui
+            .clip
+            .as_ref()
+            .is_some_and(|clip| clip.is_due(now))
+        {
+            return Task::none();
+        }
+        let clip = self.secrets_ui.clip.take();
+        let token = clip.as_ref().map_or(0, |clip| clip.token);
+        self.secrets_ui.clip_reading = clip;
+        iced::clipboard::read().map(move |current| Message::Secrets(Msg::ClipRead(token, current)))
+    }
+
+    /// The clipboard as it is: emptied only if it still holds the copy of this number.
+    pub(crate) fn secret_clip_read(
+        &mut self,
+        token: u64,
+        current: Option<String>,
+    ) -> Task<Message> {
+        let Some(clip) = self
+            .secrets_ui
+            .clip_reading
+            .take()
+            .filter(|c| c.token == token)
+        else {
+            return Task::none();
+        };
+        match clip.decide(current.as_deref()) {
+            ClipAction::Clear => {
+                self.show_toast(tr("The copied secret was removed from the clipboard.").to_owned());
+                iced::clipboard::write(String::new())
+            }
+            ClipAction::Leave => Task::none(),
+        }
+    }
+
+    /// The health check of the vault (needs it unlocked): duplicates, old, unused, without a
+    /// place of use. Names and numbers only.
+    #[allow(dead_code, reason = "called by the pages of the UI stage")]
+    pub(crate) fn secrets_health(&self) -> Option<health::Report> {
+        let vault = self.secrets.vault()?;
+        let log = crate::modules::secrets::access::log::recent(
+            crate::modules::secrets::access::log::KEEP,
+        );
+        let usage = health::Usage::from_log(log.iter());
+        let limits = health::Limits {
+            old_days: self.settings.secrets.rotation_days,
+            ..health::Limits::default()
+        };
+        Some(health::check(
+            vault.entries().map(|(name, entry)| (name.as_str(), entry)),
+            &usage,
+            crate::clock::now_secs(),
+            limits,
+        ))
+    }
+
+    /// The secrets that are due for a change by the global limit or their own (needs the vault
+    /// unlocked).
+    #[allow(dead_code, reason = "called by the pages of the UI stage")]
+    pub(crate) fn secrets_rotation_due(&self) -> Vec<rotation::Due> {
+        let Some(vault) = self.secrets.vault() else {
+            return Vec::new();
+        };
+        rotation::due(
+            vault.entries().map(|(name, entry)| (name.as_str(), entry)),
+            i64::try_from(crate::clock::now_secs()).unwrap_or(i64::MAX),
+            self.settings.secrets.rotation_days,
+        )
     }
 
     /// The users and hosts of the vault's entries and of the entries the password managers
@@ -1174,6 +1279,60 @@ mod tests {
         let _ = app.present_toggle();
         page_msg(&mut app, PageMsg::Reveal("api".into()));
         assert!(page(&app).revealed.is_none());
+    }
+
+    #[test]
+    fn a_copied_secret_is_cleared_after_the_time_only_if_it_is_still_on_the_clipboard() {
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = app_in(&dir);
+        create(&mut app, "correct horse battery");
+        save(&mut app, "api", "Tamarind-99", "", "");
+        // Default rule: 30 seconds. Nothing is due at once, and the tick for it runs.
+        page_msg(&mut app, PageMsg::Copy("api".into()));
+        assert!(app.secrets_ui.clip_pending());
+        let now = Instant::now();
+        let _ = app.secret_clip_due(now);
+        assert!(app.secrets_ui.clip_pending(), "not due yet");
+        assert!(app.secrets_ui.clip_reading.is_none());
+        // Due: the clipboard is being read, the copy is no longer waiting.
+        let _ = app.secret_clip_due(now + std::time::Duration::from_secs(31));
+        assert!(!app.secrets_ui.clip_pending());
+        let token = app.secrets_ui.clip_reading.as_ref().unwrap().token;
+        // The user copied something else meanwhile: left alone (nothing to write).
+        let toasts = app.w.toast.is_some();
+        let _ = app.secret_clip_read(token, Some("something else".into()));
+        assert!(app.secrets_ui.clip_reading.is_none());
+        assert_eq!(app.w.toast.is_some(), toasts);
+        // A newer copy makes an older answer void.
+        page_msg(&mut app, PageMsg::Copy("api".into()));
+        let _ = app.secret_clip_due(now + std::time::Duration::from_secs(120));
+        let current = app.secrets_ui.clip_reading.as_ref().unwrap().token;
+        assert_ne!(current, token);
+        let _ = app.secret_clip_read(token, Some("Tamarind-99".into()));
+        assert!(
+            app.secrets_ui.clip_reading.is_none(),
+            "an old answer takes it"
+        );
+        // Still ours: cleared (the toast says so).
+        page_msg(&mut app, PageMsg::Copy("api".into()));
+        let _ = app.secret_clip_due(now + std::time::Duration::from_secs(240));
+        let token = app.secrets_ui.clip_reading.as_ref().unwrap().token;
+        let _ = app.secret_clip_read(token, Some("Tamarind-99".into()));
+        assert_eq!(
+            app.w.toast.as_ref().map(|t| t.text.as_str()),
+            Some("The copied secret was removed from the clipboard.")
+        );
+    }
+
+    #[test]
+    fn the_rule_off_means_a_copy_is_not_tracked() {
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = app_in(&dir);
+        create(&mut app, "correct horse battery");
+        save(&mut app, "api", "Tamarind-99", "", "");
+        app.settings.secrets.clipboard_clear_seconds = 0;
+        page_msg(&mut app, PageMsg::Copy("api".into()));
+        assert!(!app.secrets_ui.clip_pending());
     }
 
     #[test]

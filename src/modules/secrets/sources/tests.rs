@@ -346,10 +346,8 @@ fn a_removed_keepass_file_stays_removed_when_the_dialog_closes_or_changes_anothe
     let first = kdbx_copy(&dir.0, "argon2id-chacha20.kdbx", "work.kdbx");
     let second = kdbx_copy(&dir.0, "aes-kdf.kdbx", "home.kdbx");
     let (mut app, _vault_dir, _) = app_with(&[], true);
-    app.settings.secrets.kdbx_files = vec![
-        first.display().to_string(),
-        second.display().to_string(),
-    ];
+    app.settings.secrets.kdbx_files =
+        vec![first.display().to_string(), second.display().to_string()];
     open_page(&mut app);
     let ids: Vec<String> = app.secret_sources.list.iter().map(|s| s.id()).collect();
     assert_eq!(ids.len(), 2);
@@ -357,7 +355,10 @@ fn a_removed_keepass_file_stays_removed_when_the_dialog_closes_or_changes_anothe
     let _ = crate::modules::secrets::settings::view(&app.settings_dialog.as_ref().unwrap().secrets);
     sources_msg(&mut app, PageMsg::AskRemove(ids[0].clone()));
     sources_msg(&mut app, PageMsg::Remove);
-    assert_eq!(app.settings.secrets.kdbx_files, [second.display().to_string()]);
+    assert_eq!(
+        app.settings.secrets.kdbx_files,
+        [second.display().to_string()]
+    );
     // Another setting changes through the dialog: the removed file stays away.
     let _ = app.update(Message::Settings(SettingsMessage::Item(
         crate::settings_app::items::Msg::Set(
@@ -366,10 +367,16 @@ fn a_removed_keepass_file_stays_removed_when_the_dialog_closes_or_changes_anothe
         ),
     )));
     assert_eq!(app.settings.secrets.lock_after_minutes, 20);
-    assert_eq!(app.settings.secrets.kdbx_files, [second.display().to_string()]);
+    assert_eq!(
+        app.settings.secrets.kdbx_files,
+        [second.display().to_string()]
+    );
     // And closing the dialog does not write the old list back.
     let _ = app.update(Message::Settings(SettingsMessage::Close));
-    assert_eq!(app.settings.secrets.kdbx_files, [second.display().to_string()]);
+    assert_eq!(
+        app.settings.secrets.kdbx_files,
+        [second.display().to_string()]
+    );
     assert_eq!(app.secret_sources.list.len(), 1);
 }
 
