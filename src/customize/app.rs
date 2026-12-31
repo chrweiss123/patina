@@ -694,13 +694,11 @@ mod tests {
                 .text
         };
         assert_eq!(text(&app), "Secrets locked");
-        let vault = crate::modules::secrets::vault::Vault::create(
+        let vault = crate::modules::secrets::session::testing::create(
             &path,
-            &crate::modules::secrets::vault::SecretValue::new(b"correct horse battery"),
-            crate::modules::secrets::vault::SecondFactor::None,
-        )
-        .unwrap();
-        app.secrets = crate::modules::secrets::vault::Secrets::new(Some(path));
+            crate::modules::secrets::session::testing::PASSWORD,
+        );
+        app.secrets = crate::modules::secrets::session::Secrets::new(Some(path));
         app.secrets.opened(vault);
         assert_eq!(text(&app), "Secrets open");
     }

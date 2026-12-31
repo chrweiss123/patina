@@ -397,7 +397,7 @@ fn confirm_and_touch_needs_the_key() {
             .allow(id, armed, Approval::Confirm, Some(&source))
             .expect("a touch");
         assert_eq!(job.id, id);
-        assert_eq!(job.credential, source.credential().unwrap());
+        assert_eq!(job.credentials, source.credentials());
         assert_eq!(broker.front().unwrap().phase, Phase::Touch);
         assert!(rx.try_recv().is_err(), "nothing before the touch");
         (rx, id)
@@ -1239,12 +1239,15 @@ pub(crate) fn app_with(
 ) -> (
     crate::App,
     TempDir,
-    Option<crate::modules::secrets::vault::Vault>,
+    Option<crate::modules::secrets::vault2::Vault>,
 ) {
     let mut app = crate::test_env::app();
     let dir = TempDir::new();
     let path = dir.join("vault");
-    let mut vault = crate::modules::secrets::vault::test_vault(&path);
+    let mut vault = crate::modules::secrets::session::testing::create(
+        &path,
+        crate::modules::secrets::session::testing::PASSWORD,
+    );
     for (secret, approval) in secrets {
         vault
             .put(
@@ -1259,7 +1262,7 @@ pub(crate) fn app_with(
             )
             .unwrap();
     }
-    app.secrets = crate::modules::secrets::vault::Secrets::new(Some(path));
+    app.secrets = crate::modules::secrets::session::Secrets::new(Some(path));
     let kept = if open {
         app.secrets.opened(vault);
         None
@@ -1392,7 +1395,7 @@ fn free_needs_no_card_but_a_locked_vault_asks_for_its_password() {
     assert!(app.secret_access_card(1.0, Some(0)).is_some());
     // A wrong password: the card says so and keeps waiting.
     let _ = app.secret_access_message(Msg::Unlocked(Unlocked::for_tests(Err(
-        crate::modules::secrets::vault::Error::Unlock,
+        crate::modules::secrets::vault2::Error::Unlock,
     ))));
     assert!(rx.try_recv().is_err());
     assert!(app.secret_access_card(1.0, Some(0)).is_some());

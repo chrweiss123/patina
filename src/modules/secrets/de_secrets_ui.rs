@@ -172,4 +172,52 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The vault holds no secrets yet.",
         "Der Tresor enthält noch keine Geheimnisse.",
     ),
+    // Lock rules, notices, quick unlock, factors (session/)
+    ("Lock when the screen locks", "Sperren, wenn der Bildschirm sperrt"),
+    ("Lock after being idle", "Sperren nach Untätigkeit"),
+    ("Lock when the machine goes to sleep", "Sperren beim Ruhezustand des Rechners"),
+    ("Lock when Patina quits", "Sperren, wenn Patina beendet wird"),
+    ("Unlock again after at most", "Spätestens neu entsperren nach"),
+    ("Notice after an automatic lock", "Hinweis nach automatischem Sperren"),
+    ("Pending accesses expire after", "Wartende Zugriffe verfallen nach"),
+    ("Quick unlock", "Schnell entsperren"),
+    ("Clear a copied secret after", "Kopiertes Geheimnis löschen nach"),
+    (
+        "Without this, the vault stays open behind a locked screen until the idle time ends. Turn it off only on a machine nobody else can reach.",
+        "Ohne das bleibt der Tresor hinter einem gesperrten Bildschirm offen, bis die Untätigkeitszeit abläuft. Schalte es nur auf einem Rechner aus, an den niemand sonst kommt.",
+    ),
+    (
+        "Quick unlock opens the vault without the password after the idle lock. Anyone at your unlocked session can use it until it expires.",
+        "Schnell entsperren öffnet den Tresor nach dem Sperren wegen Untätigkeit ohne Passwort. Jeder an deiner entsperrten Sitzung kann es nutzen, bis es abläuft.",
+    ),
+    (
+        "The vault locked itself because the machine went to sleep.",
+        "Der Tresor hat sich gesperrt, weil der Rechner in den Ruhezustand ging.",
+    ),
+    (
+        "The vault locked itself: the longest time unlocked was reached.",
+        "Der Tresor hat sich gesperrt: Die längste Zeit im entsperrten Zustand ist erreicht.",
+    ),
+    ("idle time", "Untätigkeit"),
+    ("screen lock", "Bildschirmsperre"),
+    ("sleep", "Ruhezustand"),
+    ("age limit", "Zeitgrenze"),
+    (
+        "The key file cannot be used: it must be a readable, non-empty file of at most 256 MiB.",
+        "Die Schlüsseldatei ist nicht brauchbar: Sie muss eine lesbare, nicht leere Datei von höchstens 256 MiB sein.",
+    ),
+    ("There is no unlocked system keyring.", "Es gibt keinen entsperrten System-Schlüsselbund."),
+    (
+        "No usable TPM 2.0: it needs access to /dev/tpmrm0 (group tss) and the tpm2-tools package.",
+        "Kein nutzbares TPM 2.0: Es braucht Zugriff auf /dev/tpmrm0 (Gruppe tss) und das Paket tpm2-tools.",
+    ),
+    ("There is no private runtime folder.", "Es gibt keinen privaten Laufzeitordner."),
+    ("The vault was locked while it worked.", "Der Tresor wurde gesperrt, während er arbeitete."),
+    ("The change is saved.", "Die Änderung ist gespeichert."),
+    ("The vault has a new key.", "Der Tresor hat einen neuen Schlüssel."),
+    ("The backup is written.", "Die Sicherung ist geschrieben."),
+    (
+        "The vault of the earlier version is taken over.",
+        "Der Tresor der früheren Version ist übernommen.",
+    ),
 ];

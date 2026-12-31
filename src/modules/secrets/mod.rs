@@ -21,6 +21,7 @@ pub mod de_secrets_ui;
 pub mod de_secrets_vault;
 mod module;
 pub mod providers;
+pub mod session;
 pub mod settings;
 pub mod sources;
 pub mod vault;

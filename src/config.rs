@@ -135,7 +135,7 @@ pub struct Settings {
     /// Live sharing: hints, guests' times, the outer layer (see `remote/share/settings.rs`).
     pub sharing: crate::remote::share::settings::ShareSettings,
     /// Patina Secrets: when the vault locks itself (see `secrets/`).
-    pub secrets: crate::modules::secrets::vault::SecretSettings,
+    pub secrets: crate::modules::secrets::session::SecretSettings,
     /// Connection checks of host panes (see `checks.rs`).
     pub checks: crate::modules::checks::engine::Settings,
     /// The file preview pane (see `preview/`).
@@ -2286,13 +2286,87 @@ impl Reader<'_> {
             ("extras", _) => self.extras_pair(key, &name, value),
             ("sharing", _) => self.sharing_pair(key, &name, value),
             ("secrets", "lock_after_minutes") => {
-                use crate::modules::secrets::vault::LOCK_MINUTES;
+                use crate::modules::secrets::session::settings::LOCK_MINUTES;
                 self.out.secrets.lock_after_minutes = self.int_in(
                     &name,
                     &value,
                     (LOCK_MINUTES.0, LOCK_MINUTES.2),
                     base.secrets.lock_after_minutes,
                 );
+                true
+            }
+            ("secrets", "lock_on_screen_lock") => {
+                self.out.secrets.lock_on_screen_lock =
+                    self.boolean(&name, &value, base.secrets.lock_on_screen_lock);
+                true
+            }
+            ("secrets", "max_unlocked_hours") => {
+                use crate::modules::secrets::session::settings::MAX_HOURS;
+                // A number, or its text as the settings page's choice gives it.
+                let number = match &value {
+                    Value::Str(text) => text.trim().parse::<i64>().ok().map(Value::Int),
+                    _ => None,
+                };
+                let hours = self.int_in(
+                    &name,
+                    number.as_ref().unwrap_or(&value),
+                    (MAX_HOURS[0], 720),
+                    base.secrets.max_unlocked_hours,
+                );
+                // Snapped to a choice, so what is read and what is shown agree.
+                self.out.secrets.max_unlocked_hours = MAX_HOURS
+                    .into_iter()
+                    .find(|choice| *choice >= hours)
+                    .unwrap_or(MAX_HOURS[MAX_HOURS.len() - 1]);
+                true
+            }
+            ("secrets", "lock_notice") => {
+                self.out.secrets.lock_notice =
+                    self.boolean(&name, &value, base.secrets.lock_notice);
+                true
+            }
+            ("secrets", "pending_minutes") => {
+                use crate::modules::secrets::session::settings::PENDING_MINUTES;
+                self.out.secrets.pending_minutes = self.int_in(
+                    &name,
+                    &value,
+                    (PENDING_MINUTES.0, PENDING_MINUTES.2),
+                    base.secrets.pending_minutes,
+                );
+                true
+            }
+            ("secrets", "quick_unlock") => {
+                self.out.secrets.quick_unlock = self.choice(
+                    &name,
+                    &value,
+                    crate::modules::secrets::session::QuickMode::from_id,
+                    base.secrets.quick_unlock,
+                );
+                true
+            }
+            ("secrets", "quick_unlock_minutes") => {
+                use crate::modules::secrets::session::settings::QUICK_MINUTES;
+                self.out.secrets.quick_unlock_minutes = self.int_in(
+                    &name,
+                    &value,
+                    (QUICK_MINUTES.0, QUICK_MINUTES.2),
+                    base.secrets.quick_unlock_minutes,
+                );
+                true
+            }
+            ("secrets", "clipboard_clear_seconds") => {
+                use crate::modules::secrets::session::settings::CLIPBOARD_SECONDS;
+                self.out.secrets.clipboard_clear_seconds = self.int_in(
+                    &name,
+                    &value,
+                    (0, CLIPBOARD_SECONDS.2),
+                    base.secrets.clipboard_clear_seconds,
+                );
+                true
+            }
+            ("secrets", "rotation_days") => {
+                self.out.secrets.rotation_days =
+                    self.int_in(&name, &value, (0, 3650), base.secrets.rotation_days);
                 true
             }
             ("secrets", "kdbx_files") => {
@@ -3524,6 +3598,29 @@ pub fn serialize(settings: &Settings) -> String {
         "lock_after_minutes = {}\n",
         secrets.lock_after_minutes
     ));
+    out.push_str(&format!(
+        "lock_on_screen_lock = {}\n",
+        secrets.lock_on_screen_lock
+    ));
+    out.push_str(&format!(
+        "max_unlocked_hours = \"{}\"\n",
+        secrets.max_unlocked_hours
+    ));
+    out.push_str(&format!("lock_notice = {}\n", secrets.lock_notice));
+    out.push_str(&format!("pending_minutes = {}\n", secrets.pending_minutes));
+    out.push_str(&format!(
+        "quick_unlock = \"{}\"\n",
+        secrets.quick_unlock.id()
+    ));
+    out.push_str(&format!(
+        "quick_unlock_minutes = {}\n",
+        secrets.quick_unlock_minutes
+    ));
+    out.push_str(&format!(
+        "clipboard_clear_seconds = {}\n",
+        secrets.clipboard_clear_seconds
+    ));
+    out.push_str(&format!("rotation_days = {}\n", secrets.rotation_days));
     out.push_str(&format!(
         "script_access = \"{}\"\n",
         secrets.script_access.id()
@@ -6313,7 +6410,7 @@ mod tests {
 
     #[test]
     fn the_lock_time_of_the_vault_is_read_leniently_and_written_back() {
-        assert_eq!(parse("").settings.secrets.lock_after_minutes, 10);
+        assert_eq!(parse("").settings.secrets.lock_after_minutes, 15);
         let report = parse("[secrets]\nlock_after_minutes = 30\n");
         assert_eq!(report.notices, Vec::<String>::new());
         assert_eq!(report.settings.secrets.lock_after_minutes, 30);
@@ -6323,9 +6420,9 @@ mod tests {
         assert_eq!(report.settings.secrets.lock_after_minutes, 1);
         assert_eq!(report.notices.len(), 1);
         let report = parse("[secrets]\nlock_after_minutes = 100000\n");
-        assert_eq!(report.settings.secrets.lock_after_minutes, 720);
+        assert_eq!(report.settings.secrets.lock_after_minutes, 240);
         let report = parse("[secrets]\nlock_after_minutes = \"soon\"\nunknown = 1\n");
-        assert_eq!(report.settings.secrets.lock_after_minutes, 10);
+        assert_eq!(report.settings.secrets.lock_after_minutes, 15);
         assert_eq!(report.notices.len(), 2, "{:?}", report.notices);
     }
 

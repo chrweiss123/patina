@@ -60,6 +60,8 @@ pub use kdf::{calibrate, lanes_here, KdfParams, Policy, Preset};
 pub use legacy::{inspect_legacy, migrate_legacy, LegacyInfo, Migrated};
 pub use locks::{FactorError, FactorSecret, FactorSource, NewFactor, NoFactors};
 pub use recovery::RecoveryCode;
+#[cfg(all(test, not(fuzzing)))]
+pub use vault::test_env;
 #[cfg(not(fuzzing))]
 pub use vault::{
     default_path, ChangeOptions, Credential, Env, KeyringState, LockInfo, LockType, MemoryLock,

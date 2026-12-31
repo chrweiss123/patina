@@ -327,14 +327,11 @@ fn keepass_file_added_unlocked_listed_and_locked_with_the_vault() {
         std::thread::sleep(Duration::from_millis(20));
     }
     // Remove: the settings forget the file.
-    app.secrets.opened(
-        crate::modules::secrets::vault::Vault::unlock(
+    app.secrets
+        .opened(crate::modules::secrets::session::testing::open(
             app.secrets.path().unwrap(),
-            &crate::modules::secrets::vault::Password::new(b"correct horse battery"),
-            &crate::modules::secrets::vault::NoFido,
-        )
-        .unwrap(),
-    );
+            crate::modules::secrets::session::testing::PASSWORD,
+        ));
     sources_msg(&mut app, PageMsg::AskRemove(id.clone()));
     sources_msg(&mut app, PageMsg::Remove);
     assert!(app.settings.secrets.kdbx_files.is_empty());
@@ -970,34 +967,24 @@ fn a_vault_lock_locks_only_what_patina_unlocked() {
         .all(|s| s.view.state.is_none() && !s.opened));
 }
 
-/// A screen lock the test sets (`true`: locked since the last look).
-#[derive(Clone, Default)]
-struct FakeScreen(Arc<std::sync::atomic::AtomicBool>);
-
-impl crate::modules::secrets::vault::ScreenLock for FakeScreen {
-    fn locked_since_last(&mut self) -> bool {
-        self.0.swap(false, Ordering::AcqRel)
-    }
-}
-
 /// Attack: the screen locked a moment ago (the regular check, every 5 s, has not seen it) and
 /// someone at the keyboard unlocks a password manager, or an unlock ends just then: the vault
 /// locks first, nothing stays open.
 #[test]
 fn a_screen_lock_not_seen_yet_wins_over_a_password_manager_unlock() {
     let (mut app, _dir, _) = app_with(&[], true);
-    let screen = FakeScreen::default();
+    let screen = crate::modules::secrets::session::signals::fake::FakeSignals::default();
     app.secrets = std::mem::replace(
         &mut app.secrets,
-        crate::modules::secrets::vault::Secrets::new(None),
+        crate::modules::secrets::session::Secrets::new(None),
     )
-    .with_screen(Box::new(screen.clone()));
+    .with_signals(Box::new(screen.clone()));
     let provider = FakeProvider::new("bitwarden", &[("r1", "web01", "", "")], false);
     add_source(&mut app, SourceKind::Bitwarden, None, provider.clone());
     open_page(&mut app);
     sources_msg(&mut app, PageMsg::OpenUnlock("bitwarden".into()));
     sources_msg(&mut app, PageMsg::Input(Field::Password, typed("master")));
-    screen.0.store(true, Ordering::Release);
+    screen.screen_lock();
     sources_msg(&mut app, PageMsg::Unlock);
     assert!(
         !app.secrets.is_unlocked(),
@@ -1007,14 +994,11 @@ fn a_screen_lock_not_seen_yet_wins_over_a_password_manager_unlock() {
     assert_eq!(provider.state(), ProviderState::Locked);
     assert!(page(&app).password.is_empty());
     // Unlocked again; an unlock that ends right after a screen lock is undone.
-    app.secrets.opened(
-        crate::modules::secrets::vault::Vault::unlock(
+    app.secrets
+        .opened(crate::modules::secrets::session::testing::open(
             app.secrets.path().unwrap(),
-            &crate::modules::secrets::vault::Password::new(b"correct horse battery"),
-            &crate::modules::secrets::vault::NoFido,
-        )
-        .unwrap(),
-    );
+            crate::modules::secrets::session::testing::PASSWORD,
+        ));
     let _ = app.secret_sources_sync();
     let epoch = app.secret_sources.epoch;
     let looked = look(
@@ -1023,7 +1007,7 @@ fn a_screen_lock_not_seen_yet_wins_over_a_password_manager_unlock() {
         Some(Unlock::Master(Zeroizing::new(b"master".to_vec()))),
     );
     assert!(looked.opened);
-    screen.0.store(true, Ordering::Release);
+    screen.screen_lock();
     let _ = app.update(Message::Secrets(
         crate::modules::secrets::app::Msg::Sources(Done::Looked(looked)),
     ));
@@ -1261,16 +1245,16 @@ fn a_request_after_a_screen_lock_not_seen_yet_gets_nothing() {
         true,
     );
     app.settings.secrets.script_access = crate::modules::secrets::vault::Approval::Free;
-    let screen = FakeScreen::default();
+    let screen = crate::modules::secrets::session::signals::fake::FakeSignals::default();
     app.secrets = std::mem::replace(
         &mut app.secrets,
-        crate::modules::secrets::vault::Secrets::new(None),
+        crate::modules::secrets::session::Secrets::new(None),
     )
-    .with_screen(Box::new(screen.clone()));
+    .with_signals(Box::new(screen.clone()));
     // Without the screen lock the request is served at once.
     let rx = ask(&mut app, &["free-one"]);
     assert!(rx.try_recv().is_ok());
-    screen.0.store(true, Ordering::Release);
+    screen.screen_lock();
     let rx = ask(&mut app, &["free-one"]);
     assert!(
         !app.secrets.is_unlocked(),

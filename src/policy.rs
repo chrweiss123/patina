@@ -194,6 +194,81 @@ impl AiPolicy {
     }
 }
 
+/// Reads a key of `[secrets]`. A limit at or above what the settings allow anyway is no limit.
+fn apply_secrets(
+    policy: &mut crate::modules::secrets::session::SecretsPolicy,
+    key: &str,
+    value: Value,
+) -> bool {
+    use crate::modules::secrets::session::settings::{
+        CLIPBOARD_SECONDS, LOCK_MINUTES, MAX_HOURS, PENDING_MINUTES,
+    };
+    use crate::modules::secrets::session::QuickCeiling;
+    let limit = |minutes: i64, top: u32| -> Option<Option<u32>> {
+        let minutes = u32::try_from(minutes).ok().filter(|m| *m >= 1)?;
+        Some((minutes < top).then_some(minutes))
+    };
+    match (key, value) {
+        ("max_idle_minutes", Value::Int(n)) => {
+            let Some(v) = limit(n, LOCK_MINUTES.2) else {
+                return false;
+            };
+            policy.max_idle_minutes = v;
+        }
+        ("max_unlocked_hours", Value::Int(n)) => {
+            let Some(v) = limit(n, MAX_HOURS[MAX_HOURS.len() - 1]) else {
+                return false;
+            };
+            policy.max_unlocked_hours = v;
+        }
+        ("force_screen_lock", Value::Bool(on)) => policy.force_screen_lock = on,
+        ("max_pending_minutes", Value::Int(n)) => {
+            let Some(v) = limit(n, PENDING_MINUTES.2) else {
+                return false;
+            };
+            policy.max_pending_minutes = v;
+        }
+        ("quick_unlock", Value::Str(mode)) => {
+            policy.quick_unlock = match mode.as_str() {
+                "any" => None,
+                "tpm" => Some(QuickCeiling::TpmOnly),
+                "off" => Some(QuickCeiling::Off),
+                _ => return false,
+            }
+        }
+        ("max_clipboard_seconds", Value::Int(n)) => {
+            let Some(v) = u32::try_from(n)
+                .ok()
+                .filter(|s| *s >= CLIPBOARD_SECONDS.0)
+                .map(|s| (s < CLIPBOARD_SECONDS.2).then_some(s))
+            else {
+                return false;
+            };
+            policy.max_clipboard_seconds = v;
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// Makes `key` of `[secrets]` as strict as possible; false for a key Patina does not know.
+fn strictest_secrets(
+    policy: &mut crate::modules::secrets::session::SecretsPolicy,
+    key: &str,
+) -> bool {
+    let strictest = crate::modules::secrets::session::SecretsPolicy::strictest();
+    match key {
+        "max_idle_minutes" => policy.max_idle_minutes = strictest.max_idle_minutes,
+        "max_unlocked_hours" => policy.max_unlocked_hours = strictest.max_unlocked_hours,
+        "force_screen_lock" => policy.force_screen_lock = true,
+        "max_pending_minutes" => policy.max_pending_minutes = strictest.max_pending_minutes,
+        "quick_unlock" => policy.quick_unlock = strictest.quick_unlock,
+        "max_clipboard_seconds" => policy.max_clipboard_seconds = strictest.max_clipboard_seconds,
+        _ => return false,
+    }
+    true
+}
+
 /// Controls of the settings the policy can hold (see [`Policy::locked`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Locked {
@@ -270,6 +345,8 @@ pub struct Policy {
     pub max_guest_minutes: u64,
     /// `[remote] require_security_key`: paired devices need their security key every time.
     pub require_security_key: bool,
+    /// `[secrets]`: limits on the vault's lock rules (only ever tighter).
+    pub secrets: crate::modules::secrets::session::SecretsPolicy,
 }
 
 impl Policy {
@@ -284,6 +361,7 @@ impl Policy {
             preset_relays: Vec::new(),
             max_guest_minutes: MAX_GUEST_MINUTES,
             require_security_key: false,
+            secrets: Default::default(),
         }
     }
 
@@ -303,6 +381,7 @@ impl Policy {
         policy.ai = AiPolicy::strictest();
         policy.max_guest_minutes = 0;
         policy.require_security_key = true;
+        policy.secrets = crate::modules::secrets::session::SecretsPolicy::strictest();
         policy
     }
 
@@ -620,6 +699,52 @@ impl Policy {
                 tr("Required for every connection").to_owned(),
             ));
         }
+        rows.extend(self.secrets_summary());
+        rows
+    }
+
+    /// The summary lines of `[secrets]`: only the limits the policy sets.
+    fn secrets_summary(&self) -> Vec<(String, String)> {
+        use crate::modules::secrets::session::QuickCeiling;
+        let p = &self.secrets;
+        let mut rows = Vec::new();
+        let minutes = |m: u32| fill(tr("{minutes} min"), &[("minutes", &m.to_string())]);
+        if let Some(m) = p.max_idle_minutes {
+            rows.push((tr("Vault locks after at most").to_owned(), minutes(m)));
+        }
+        if let Some(h) = p.max_unlocked_hours {
+            rows.push((
+                tr("Vault must be unlocked again after at most").to_owned(),
+                fill(tr("{hours} h"), &[("hours", &h.to_string())]),
+            ));
+        }
+        if p.force_screen_lock {
+            rows.push((
+                tr("Vault locks with the screen").to_owned(),
+                tr("Always on").to_owned(),
+            ));
+        }
+        if let Some(m) = p.max_pending_minutes {
+            rows.push((
+                tr("Pending accesses expire after at most").to_owned(),
+                minutes(m),
+            ));
+        }
+        if let Some(ceiling) = p.quick_unlock {
+            rows.push((
+                tr("Quick unlock").to_owned(),
+                match ceiling {
+                    QuickCeiling::Off => tr("Not allowed").to_owned(),
+                    QuickCeiling::TpmOnly => tr("Only with the TPM").to_owned(),
+                },
+            ));
+        }
+        if let Some(s) = p.max_clipboard_seconds {
+            rows.push((
+                tr("A copied secret leaves the clipboard after at most").to_owned(),
+                fill(tr("{seconds} s"), &[("seconds", &s.to_string())]),
+            ));
+        }
         rows
     }
 
@@ -862,6 +987,7 @@ enum Table {
     Plugins,
     Ai,
     Remote,
+    Secrets,
     AllowedPlugin,
     PluginRepo,
     Unknown,
@@ -982,6 +1108,7 @@ impl Reader {
             (Table::Remote, "preset_relays") => self.policy.preset_relays = Vec::new(),
             (Table::Remote, "max_guest_minutes") => self.policy.max_guest_minutes = 0,
             (Table::Remote, "require_security_key") => self.policy.require_security_key = true,
+            (Table::Secrets, key) => return strictest_secrets(&mut self.policy.secrets, key),
             _ => return false,
         }
         true
@@ -1145,6 +1272,7 @@ impl Reader {
                 self.policy.require_security_key = on;
                 true
             }
+            (Table::Secrets, key, value) => apply_secrets(&mut self.policy.secrets, key, value),
             _ => false,
         };
         if !understood {
@@ -1354,6 +1482,7 @@ pub fn parse(text: &str) -> Parsed {
                     "plugins" => Table::Plugins,
                     "ai" => Table::Ai,
                     "remote" => Table::Remote,
+                    "secrets" => Table::Secrets,
                     _ => Table::Unknown,
                 };
                 if table == Table::Unknown {
