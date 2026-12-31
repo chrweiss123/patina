@@ -14,7 +14,8 @@ ExecStart=/usr/bin/docker run --rm --name ghci-runner-%i \
   --user 2001:2001 --cap-drop ALL --security-opt no-new-privileges --read-only \
   --cpus 6 --cpu-shares 128 --memory 11g --memory-swap 11g --pids-limit 4096 \
   --ulimit nofile=65536:65536 \
-  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=3g --tmpfs /run:rw,nosuid,nodev,size=64m \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=3g --tmpfs /run:rw,noexec,nosuid,nodev,size=64m \
+  --sysctl net.ipv6.conf.all.disable_ipv6=1 \
   --network ghci-net --dns 9.9.9.9 --dns 149.112.112.112 \
   -v /srv/ghci/work%i:/work \
   --env-file /srv/ghci/runner%i.env \
