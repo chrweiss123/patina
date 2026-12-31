@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What `git` knows about the folder of a local pane: branch, changed files, ahead/behind of the
 //! upstream, the last commit and the remote (see `git_app.rs`, which shows it in the pane's
-//! header row, and `plugin::api`, which hands branch and remote to plugins with `pane.git`).
+//! header row).
 //!
 //! **Read only, local only.** Patina runs exactly the three commands of [`COMMANDS`] (checked by
 //! a test), with fixed argument vectors and never through a shell: a `config --list`, `status`

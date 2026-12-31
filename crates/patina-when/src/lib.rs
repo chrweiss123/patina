@@ -167,6 +167,15 @@ impl When {
         When::default()
     }
 
+    /// Never true (a literal `false`): what stands in for an expression that does not parse, so
+    /// a typo hides the thing it guards instead of showing it everywhere.
+    pub fn never() -> When {
+        When {
+            source: "false".to_owned(),
+            ast: Some(Expr::Atom(Operand::Lit(Value::Bool(false)))),
+        }
+    }
+
     pub fn parse(s: &str) -> Result<When, WhenError> {
         let source = s.trim();
         if source.len() > MAX_SOURCE {
@@ -413,6 +422,16 @@ mod tests {
 
     fn w(s: &str) -> When {
         When::parse(s).unwrap_or_else(|e| panic!("{s:?}: {e}"))
+    }
+
+    #[test]
+    fn never_is_false_whatever_the_context() {
+        let mut ctx = Context::default();
+        assert!(!When::never().eval(&ctx));
+        ctx.set("false", Value::Bool(true));
+        assert!(!When::never().eval(&ctx));
+        assert_eq!(When::never().source(), "false");
+        assert!(When::parse(When::never().source()).is_ok_and(|p| !p.eval(&ctx)));
     }
 
     fn ctx() -> Context {

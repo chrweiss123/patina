@@ -225,6 +225,8 @@ exported.
 | 2.6.0 | `triage/<name>.toml`; the key `mark_iocs` |
 | 3.0.0 | `format-3` (the marker of the first start, in the config folder); `settings.toml` (the plain settings), `modules.toml`, `bars.toml` and `rights.toml`; `session.json` and `recovery.json` (`"version": 2`) keep a layout page per tab instead of a tree of splits; `layouts.toml` has a `page` per tab instead of `split` and `[[layout.tab.pane]]`. Files of 2.x are not read, their folders are renamed to `<name>.vor-3.0`; `inventory.json` holds the hosts, tags, groups, notes, connection types and host info, and `hosts.toml`, `host-info.toml` and `host-tags.txt` are not read (a host list is a group); plugins of API 7: `plugin-consent/<plugin>.toml` and `plugin-settings/<plugin>.toml` in the data folder (what 2.x kept in `grants.toml` and in the config folder is not read), and `plugin-repos.toml` gets the repositories looked at daily and the trusted sources |
 
+Keyring items of 2.x (plugin tokens, relay access and team keys, remote identities, pair secrets, VPN keys) keep their schema and are read as they are; items of a plugin or relay nobody registers again stay in the keyring until you remove them there.
+
 Every change from 0.4.0 to 2.6 added keys or files. 3.0 has no backward compatibility: it reads no
 file of 2.x or 1.x, and at its first start it renames the old folders (see
 [Upgrading to 3.0](upgrading-to-3.md)). The test files in `testdata/formats/pinned/` hold what this version

@@ -553,7 +553,7 @@ interface net {
     }
 
     record request {
-        /// A target of plugin.toml `[network]`, e.g. `github-api`.
+        /// A target of plugin.toml `[net]`, e.g. `github-api`.
         target: string,
         method: method,
         /// Path and query below the target, starting with `/`.

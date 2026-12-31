@@ -316,7 +316,7 @@ pub struct Policy {
 - `grant` and `grant_with` refuse an unknown right, a locked right, a right the catalogue never gives that kind of subject, and a
   `Once` grant that is not `Allow` (`GrantError`). `Once` is consumed by `check`, `Session` ends with `end_session`, `Always` is stored by the
   app (`persistent_grants`, `restore_grants`, which skips what it may not trust).
-- The data channels have two rights: `data.channel.publish` (powerful) and `data.channel.read`; the channel is the resource.
+- Publishing data has one right, `data.channel.publish` (powerful; a plugin's `events.publish`); receiving is the `events.<kind>` rights.
 - Event rights are `events.<kind>` (`EventKind::right_name`); `commands.invoke` is the right to run commands by id (resource: the command id).
 - **Strictest wins**: policy `deny` beats any grant; a ceiling caps a grant; `lock` means the user cannot change it in the UI.
 - `Ask` makes the GUI show a prompt (once, per session, always) and call `grant` with the answer.
@@ -410,7 +410,7 @@ now the render core for all dock points) with width and pane size given by Patin
 | 9 | `top_bar` item | `dock.topbar` | the head bar (counter, CPU/RAM, relay state) |
 | 10 | `status_bar` item | `dock.statusbar` | the bottom bar |
 | 11 | `settings` section | `dock.settings` | a page in the settings window |
-| 12 | `data` channel / events | `data.channel.*`, `events.*` | named channels between modules and plugins |
+| 12 | `data` channel / events | `data.channel.publish`, `events.*` | named channels between modules and plugins |
 
 ```rust
 pub struct Contributions {

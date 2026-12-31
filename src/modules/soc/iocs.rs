@@ -4,8 +4,7 @@
 //! defanging and refanging; export as a plain list, CSV or JSON.
 //!
 //! Pure functions, nothing about the interface (the card is `iocs_card.rs`, the app's part
-//! `iocs_app.rs`). Nothing here touches the network: enrichment is a plugin's job (`ioc.enrich`,
-//! see `plugin/enrich.rs`), and only for the values the user picks.
+//! `iocs_app.rs`). Nothing here touches the network: there is no enrichment.
 //!
 //! # Detection
 //! The text is refanged first ([`refang`]), so `hxxp://evil[.]example[.]com` is found as the URL
