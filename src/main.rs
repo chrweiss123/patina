@@ -3881,6 +3881,16 @@ impl App {
             Message::In(..) | Message::For(..) => {}
             Message::SettingsChanged(settings) => {
                 let mut settings = (*settings).clamped();
+                // Looser only with the vault unlocked, whichever page, import or reset asks:
+                // whoever sits at a locked Patina may make it stricter, not open it for scripts.
+                if settings.secrets.script_access < self.settings.secrets.script_access
+                    && !self.secrets.is_unlocked()
+                {
+                    settings.secrets.script_access = self.settings.secrets.script_access;
+                    self.show_toast(
+                        tr("Unlock the vault to loosen the level for scripts.").to_owned(),
+                    );
+                }
                 // A renamed layout keeps its workspaces.
                 workspaces::follow_layout_renames(
                     &mut settings.workspaces.list,

@@ -102,3 +102,42 @@ fn a_command_that_types_into_a_pane_names_the_right_to_do_so() {
     assert_eq!(right("blocks.run-again").as_deref(), Some("pane.send"));
     assert_eq!(right("filler.insert").as_deref(), Some("secrets.read"));
 }
+
+#[test]
+fn the_level_for_scripts_is_never_loosened_while_the_vault_is_locked() {
+    use crate::modules::secrets::vault::Approval;
+    use crate::settings_app::items::Msg;
+    use crate::settings_ui::Message as Ui;
+    let mut app = app();
+    app.open_settings();
+    assert_eq!(app.settings.secrets.script_access, Approval::Confirm);
+    assert!(!app.secrets.is_unlocked());
+    // The settings page sets the key like any other (`secrets.script_access`).
+    let _ = app.update(crate::Message::Settings(Ui::Item(Msg::Set(
+        "secrets.script_access",
+        patina_settings::Value::Text("free".to_owned()),
+    ))));
+    assert_eq!(app.settings.secrets.script_access, Approval::Confirm);
+    // Stricter is always allowed.
+    let _ = app.update(crate::Message::Settings(Ui::Item(Msg::Set(
+        "secrets.script_access",
+        patina_settings::Value::Text("blocked".to_owned()),
+    ))));
+    assert_eq!(app.settings.secrets.script_access, Approval::Blocked);
+    // With the vault unlocked the level may be loosened.
+    let dir = crate::test_dir::TempDir::sub("script-level");
+    let path = dir.join("vault");
+    let vault = crate::modules::secrets::vault::Vault::create(
+        &path,
+        &crate::modules::secrets::vault::SecretValue::new(b"correct horse battery"),
+        crate::modules::secrets::vault::SecondFactor::None,
+    )
+    .unwrap();
+    app.secrets = crate::modules::secrets::vault::Secrets::new(Some(path));
+    app.secrets.opened(vault);
+    let _ = app.update(crate::Message::Settings(Ui::Item(Msg::Set(
+        "secrets.script_access",
+        patina_settings::Value::Text("free".to_owned()),
+    ))));
+    assert_eq!(app.settings.secrets.script_access, Approval::Free);
+}
