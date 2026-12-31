@@ -172,6 +172,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ai_doc"
+path = "fuzz_targets/ai_doc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "confluence_storage"
 path = "fuzz_targets/confluence_storage.rs"
 test = false

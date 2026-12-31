@@ -13,7 +13,7 @@ fn channel(app: &mut App) {
 }
 
 /// The agent without the listing of the working folder (the tests send no file names).
-fn no_folder(app: &mut App) {
+pub(super) fn no_folder(app: &mut App) {
     ui(app, Msg::Open);
     ui(app, Msg::Folder(String::new()));
 }
@@ -257,14 +257,17 @@ fn panic_drops_the_answer_of_a_command_on_the_channel() {
         report.aborted[0].1,
         crate::modules::ai::agent::panic::Abort::Killed
     );
-    assert_eq!(state_of(&app, step), ProposalState::Cancelled);
+    // The session ended with the panic: only the log is left, no proposal.
+    assert!(proposal_steps(&app).is_empty());
     // A late answer changes nothing.
     let out = crate::modules::ai::exec::Output {
         text: "late".into(),
         exit: Some(0),
     };
+    let steps = run(&app).steps.len();
     let _ = app.update(panel_message_exec(id, step, Ok(out)));
-    assert_eq!(state_of(&app, step), ProposalState::Cancelled);
+    assert_eq!(run(&app).steps.len(), steps);
+    assert!(run(&app).messages.is_empty());
 }
 
 #[test]

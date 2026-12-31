@@ -2568,6 +2568,9 @@ impl App {
         self.view_env.pending.delete_all();
         // What plugins stored and is not yet written.
         plugin::store::flush_all();
+        // The AI sessions end: the log stays, the conversations go (into the case file only as
+        // the setting and the answer of the quit dialog say).
+        self.agent_quit_sessions();
         iced::exit()
     }
 
@@ -3216,6 +3219,9 @@ impl App {
             if let Some(task) = self.tunnel_quit_guard(vec![id], ended) {
                 return task;
             }
+            if let Some(task) = self.agent_quit_guard(vec![id]) {
+                return task;
+            }
         }
         // Tunnels belong to the application: their consoles hide, the tunnels run on.
         self.park_consoles(index);
@@ -3402,7 +3408,9 @@ impl App {
         let secrets = self.secrets_sync();
         self.present_sync();
         self.render_check();
-        Task::batch([task, secrets, self.take_command_tasks()])
+        // A session of the AI agent whose panes are all gone ends here, whichever way they closed.
+        let sessions = self.agent_reach_check();
+        Task::batch([task, secrets, sessions, self.take_command_tasks()])
     }
 
     /// Handles a message for the acting window `self.w`; afterwards keeps its tab strip and
@@ -8321,6 +8329,19 @@ impl App {
         let Some(pending) = self.w.pending_close.take() else {
             return Task::none();
         };
+        // "Save this AI session to the case file?": both answers go on closing; Cancel (Esc,
+        // the first button) discards, only Save keeps the conversation.
+        if matches!(pending.why, tabmenu::CloseWhy::AiHistory(_)) {
+            self.ai.session_docs.quit_save = Some(answer == tabmenu::CloseMsg::Confirm);
+            let task = if pending.tabs.is_empty() {
+                self.close_window()
+            } else {
+                self.close_tabs_now(&pending.tabs)
+            };
+            // The answer was for this quit only.
+            self.ai.session_docs.quit_save = None;
+            return task;
+        }
         // "Keep your shells running?" (persistent sessions): "Keep running" quits at once, "End
         // all" goes on with the usual questions; Cancel below forgets the answer.
         if matches!(pending.why, tabmenu::CloseWhy::KeepShells) {

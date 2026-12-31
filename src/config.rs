@@ -192,6 +192,8 @@ pub struct AgentSettings {
     pub place: crate::modules::ai::rights::ExecPlace,
     /// Ids of the plugins whose published `ai.*` data the agent may read.
     pub plugins: Vec<String>,
+    /// What happens to the conversation when a session ends (`off`, `ask`, `case`).
+    pub keep_history: crate::modules::ai::rights::KeepHistory,
 }
 
 /// The most plugins `[agent] plugins` names.
@@ -2277,6 +2279,16 @@ impl Reader<'_> {
                 self.out.agent.plugins = self.agent_plugins(&name, value, &base.agent.plugins);
                 true
             }
+            ("agent", "keep_history") => {
+                let fallback = base.agent.keep_history;
+                self.out.agent.keep_history = self.choice(
+                    &name,
+                    &value,
+                    crate::modules::ai::rights::KeepHistory::from_id,
+                    fallback,
+                );
+                true
+            }
             ("dropdown", "hide_on_unfocus") => {
                 self.out.dropdown.hide_on_unfocus =
                     self.boolean(&name, &value, base.dropdown.hide_on_unfocus);
@@ -3559,7 +3571,11 @@ pub fn serialize(settings: &Settings) -> String {
         .take(MAX_AGENT_PLUGINS)
         .cloned()
         .collect();
-    out.push_str(&format!("plugins = {}\n\n", array(&plugins)));
+    out.push_str(&format!("plugins = {}\n", array(&plugins)));
+    out.push_str(&format!(
+        "keep_history = {}\n\n",
+        quote(settings.agent.keep_history.id())
+    ));
     out.push_str("[menu]\n");
     out.push_str(&format!("hidden = {}\n\n", array(&hidden)));
 
@@ -5864,6 +5880,24 @@ mod tests {
         let report = parse("[agent]\nplace = \"elsewhere\"\nplugins = [\"../x\", \"ok\"]\n");
         assert_eq!(report.settings.agent.place, ExecPlace::Channel);
         assert_eq!(report.settings.agent.plugins, ["ok"]);
+        assert!(!report.notices.is_empty());
+    }
+
+    #[test]
+    fn the_history_of_an_ended_session_is_asked_about_by_default() {
+        use crate::modules::ai::rights::KeepHistory;
+        assert_eq!(Settings::default().agent.keep_history, KeepHistory::Ask);
+        for keep in KeepHistory::ALL {
+            let text = format!("[agent]\nkeep_history = \"{}\"\n", keep.id());
+            let report = parse(&text);
+            assert!(report.notices.is_empty(), "{:?}", report.notices);
+            assert_eq!(report.settings.agent.keep_history, keep);
+            let again = parse(&serialize(&report.settings));
+            assert_eq!(again.settings.agent.keep_history, keep);
+        }
+        // Anything else falls back with a notice.
+        let report = parse("[agent]\nkeep_history = \"always\"\n");
+        assert_eq!(report.settings.agent.keep_history, KeepHistory::Ask);
         assert!(!report.notices.is_empty());
     }
 
