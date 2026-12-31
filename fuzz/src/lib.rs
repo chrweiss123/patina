@@ -193,7 +193,12 @@ mod patina {
             // The lock rules and the settings of the vault, the descriptors of the second
             // factors and the sealed blob of quick unlock (no clock, no D-Bus, no keyring).
             pub mod session {
+                pub mod clock;
                 pub mod factors;
+                pub mod quick {
+                    pub mod blob;
+                    pub use blob::Reopened;
+                }
                 pub mod settings;
                 pub use settings::{
                     LockRules, QuickCeiling, QuickMode, Rule, RuleId, RuleValue, SecretSettings,
@@ -346,6 +351,7 @@ mod patina {
     pub mod settings_profiles;
     pub mod settings_rights;
     pub mod settings_rules;
+    pub mod settings_save;
     pub mod settings_search;
     pub mod settings_selections;
     pub mod settings_snippets;
@@ -378,6 +384,7 @@ mod patina {
     pub mod toolcheck;
     pub mod transfer;
     pub mod tzif;
+    pub mod ui;
     pub mod update_check;
     pub mod updater;
     pub mod urlhost;
@@ -436,6 +443,7 @@ mod times;
 mod tmux;
 mod tunnel_files;
 mod vault2_files;
+mod vault_factors;
 mod vault_files;
 mod wireguard;
 mod workspace_file;
@@ -493,6 +501,7 @@ pub use times::{timestamp, tzif};
 pub use tmux::tmux_control;
 pub use tunnel_files::tunnels_toml;
 pub use vault2_files::vault2;
+pub use vault_factors::vault_factors;
 pub use vault_files::vault;
 pub use wireguard::wireguard_conf;
 pub use workspace_file::workspace_file;

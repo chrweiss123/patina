@@ -144,11 +144,32 @@ calibrate(params, &Policy::CURRENT)?;      // how long Argon2id takes here (Dura
 inspect_legacy(&old)?;  migrate_legacy(env, &old, &new, &pw, &fido, cipher, params, &mut |p| {})?;   // 3.0 vault
 ```
 
-**Second factors (agent V2).** Implement `FactorSource::secret(&FactorRef) -> Result<FactorSecret,
-FactorError>`: given the descriptor stored in a lock, ask the device and return its 32-byte secret (the
-`hmac-secret` output for the credential id and salt in the descriptor; the descriptor layout is yours).
-`NewFactor { reference: FactorRef { kind, descriptor }, secret }` is what enrolling a key gives. A
-`FactorSource` is asked only for locks that have a factor, after the locks without one failed.
+**Second factors** (`session/factors.rs`, the application side). `FactorSource::secret(&FactorRef) ->
+Result<FactorSecret, FactorError>` is given the descriptor stored in a lock and returns the 32-byte
+secret. Two kinds exist:
+
+* `Fido2HmacSecret`: descriptor `version(1) | u16 id length | credential id | [65] public key | [32] salt`
+  (credential id 1 to 900 bytes, an uncompressed P-256 point, strict: one encoding, nothing after it).
+  The secret is the key's `hmac-secret` answer for the salt, which needs a touch. The device work is the
+  libfido2 command line client of the 3.0 vault (`vault/fido.rs`), whose assertions are verified (relying
+  party, user presence flag, ES256 signature). No second CTAP2 stack was added: one client, already
+  fuzzed. `session::factors::enroll_security_key` makes the credential (two touches) and the descriptor.
+* `KeyFile`: descriptor `version(1) | [32] salt`; secret = HKDF-SHA-512(salt, SHA-512(file contents),
+  info `"patina vault v2 key file\0"`). **No hash or id of the file is stored**: it would let anyone with
+  the vault file test guesses of the key file without the password. The path is never stored. A file
+  must be a regular, non-empty file of at most 256 MiB.
+
+A `FactorSource` is asked only for locks that have a factor, after the locks without one failed.
+`session::factors::needs_spare_key` is true when exactly one security key lock exists. Adding the first
+factor removes the plain password locks (`add_plain_lock` is the way back: it adds one before the
+factor locks go).
+
+**Quick unlock** (`session/quick/`) opens the vault with `Credential::VaultKey(&key)`, a credential
+only the application's quick unlock makes: the vault key unsealed from a blob that is stored at the
+idle lock (see [Secrets](secrets.md#quick-unlock)). The blob is XChaCha20-Poly1305 with a key
+commitment; its additional data is a prefix, the vault id, the expiry and the boot id; its fresh key
+lives in the keyring or in the TPM (PCR 7 policy). `Vault::factors()` lists the factor references of
+the password locks (the "confirm and touch" level needs the credentials of every key).
 
 **Errors** are `Error`; its `Display` is translated, the variants are for the UI (`Rollback`,
 `Downgrade`, `Memory`, `FactorsUnavailable`, `PasswordNeeded`...). No message contains a secret.
