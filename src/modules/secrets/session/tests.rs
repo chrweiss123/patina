@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::clock::FakeClock;
 use super::factors::{self, Factors, Fido2Descriptor};
-use super::ops::{self, CreateSpec, Done, FactorChoice, Op, Shared};
+use super::ops::{self, CreateSpec, Done, FactorChoice, Op, OpError, Shared};
 use super::quick::fake::MemoryHolder;
 use super::signals::fake::FakeSignals;
 use super::testing::{self, fake_key::FakeKey, PASSWORD};
@@ -517,6 +517,7 @@ fn a_spare_key_has_its_own_lock_and_the_page_asks_for_it_until_there_is_one() {
         &mut vault,
         Op::AddSecurityKey {
             pin: None,
+            current: Some(Password::new(PASSWORD.as_bytes())),
             label: "spare".into(),
         },
         None,
@@ -554,6 +555,7 @@ fn adding_the_first_factor_removes_the_plain_password_lock() {
         &mut vault,
         Op::AddSecurityKey {
             pin: None,
+            current: Some(Password::new(PASSWORD.as_bytes())),
             label: String::new(),
         },
         None,
@@ -575,6 +577,7 @@ fn adding_the_first_factor_removes_the_plain_password_lock() {
     ops::run_with(
         &mut vault,
         Op::RemoveFactors {
+            current: Some(Password::new(PASSWORD.as_bytes())),
             label: String::new(),
         },
         None,
@@ -641,6 +644,10 @@ fn bad_key_files_are_refused() {
     assert!(factors::enroll_key_file(&empty).is_err());
     assert!(factors::enroll_key_file(dir.path()).is_err());
     assert!(factors::enroll_key_file(&dir.path().join("none")).is_err());
+    // A FIFO is no file: refused at once, not waited for.
+    let fifo = dir.path().join("fifo");
+    crate::config::make_fifo(&fifo);
+    assert!(factors::enroll_key_file(&fifo).is_err());
 }
 
 #[test]
@@ -696,4 +703,82 @@ fn the_translations_of_the_session_module_are_complete() {
     ] {
         crate::i18n::tests::assert_translated(source);
     }
+}
+
+// ----- changes that need the password ----------------------------------------------------------
+
+/// A vault as a quick unlock opens it: with its key, no password typed.
+fn opened_by_key(path: &std::path::Path) -> Vault {
+    let key = testing::open(path, PASSWORD).vault_key();
+    Vault::open(
+        test_env(),
+        path,
+        Cred::VaultKey(&key),
+        OpenOptions::default(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn what_changes_who_can_open_the_vault_asks_for_the_password_also_after_a_quick_unlock() {
+    let dir = crate::test_dir::TempDir::new();
+    let path = dir.path().join("vault");
+    drop(testing::create(&path, PASSWORD));
+    let password = |text: &str| Some(Password::new(text.as_bytes()));
+    let ops_of = |current: Option<Password>| {
+        [
+            Op::NewRecoveryCode {
+                current: current.clone(),
+            },
+            Op::RemoveFactors {
+                current: current.clone(),
+                label: String::new(),
+            },
+            Op::AddKeyFile {
+                path: std::path::PathBuf::from("/nonexistent"),
+                current: current.clone(),
+                label: String::new(),
+            },
+            Op::ChangePassword {
+                current: current.clone(),
+                new: Password::new(b"a different password"),
+                params: None,
+                allow_weaker: false,
+                drop_unavailable: false,
+            },
+            Op::Rekey {
+                current,
+                password: Password::new(b"a different password"),
+                cipher: None,
+                allow_weaker: false,
+                drop_unavailable: false,
+            },
+        ]
+    };
+    for opened in [testing::open(&path, PASSWORD), opened_by_key(&path)] {
+        let mut vault = opened;
+        for (current, error) in [
+            (None, Error::PasswordNeeded),
+            (password("not the password"), Error::Unlock),
+        ] {
+            for op in ops_of(current) {
+                let err = ops::run_with(&mut vault, op, None, &Shared::default(), &NoFido);
+                assert_eq!(err.err(), Some(OpError::Vault(error.clone())));
+            }
+        }
+    }
+    // Nothing was changed by the refusals: the old password still opens it.
+    drop(testing::open(&path, PASSWORD));
+    // The right password also opens the password session of a quick-unlocked vault.
+    let mut vault = opened_by_key(&path);
+    let done = ops::run_with(
+        &mut vault,
+        Op::NewRecoveryCode {
+            current: password(PASSWORD),
+        },
+        None,
+        &Shared::default(),
+        &NoFido,
+    );
+    assert!(matches!(done, Ok(Done::RecoveryCode(_))));
 }

@@ -158,7 +158,8 @@ place` in `config.toml`):
 - **Beside the pane** (default): a command that only reads runs as a separate process, and
   you see nothing typed in the pane.
   - On this computer: without a shell and without a terminal, in the pane's folder, with a
-    cleaned environment (`TERM=dumb`; no variable of Patina's own reaches it). Pipes and
+    cleaned environment (`TERM=dumb`; no variable of Patina's own reaches it; programs are looked up
+    only in the absolute folders of `PATH`, never in the pane's folder). Pipes and
     `&&`, `||`, `;` are done by Patina. It ends after 30 seconds or 1 MiB of output.
   - On an ssh host: one more session of the connection Patina already shares for the pane
     (the one connection checks use). Nothing is installed on the host and no login of its
@@ -348,7 +349,9 @@ alias of the pane's shell does not apply).
   `list-units`, `list-unit-files`, `list-timers` or `show`; `ip` only to show addresses,
   routes, rules, links and neighbours; `ss` only with its listing flags; `git` without the
   options that write a file or run a program (`--output`, `--ext-diff`, `--textconv`, …),
-  with a pager and the like switched off. Abbreviated long options do not count.
+  with a pager, submodule recursion and the like switched off; on this computer a repository
+  whose own configuration names a clean or smudge filter runs nothing (git would run that
+  program for `git status` and `git diff`). Abbreviated long options do not count.
 - Devices: no path with a `dev` segment (`/dev/…`), no glob whose folder part could match
   it. In a pane on this computer whose shell is in `/dev` or below, a command with operands
   is a command that changes something.
@@ -359,7 +362,9 @@ alias of the pane's shell does not apply).
   Pipes only between allowed programs; `;`, `&&` and `||` only when every part is allowed.
   Quote patterns (`find . -name '*.log'`).
 - **Credentials never run, at any level**: a word that names `~/.ssh`, `.gnupg`, `.aws`,
-  `.kube`, a `.kdbx` file, a token or key file (`id_*`, `.env`, `.netrc`, …), `/proc/*/environ`,
+  `.kube`, a `.kdbx` file, a token or key file (`id_*`, `.env`, `.netrc`, …), shell histories
+  (`*_history`), the folders of `gh`, `rclone`, `gcloud` and browsers, WireGuard, OpenVPN and
+  saved Wi-Fi connections, keyrings, Terraform state, `/proc/*/environ`,
   or the folders of Patina itself (its configuration, secrets, rights and logs) refuses the
   command, `cat` included and also in autonomous mode. On this computer every word is
   resolved against the pane's folder and its links are followed before it is checked again,

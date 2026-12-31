@@ -1980,6 +1980,11 @@ impl State {
 
     /// The dialog closes: the settings with the edits that are still pending, if any.
     pub fn finish(&mut self, current: &Settings) -> Option<Settings> {
+        // A confirm page writes only on "Apply": text typed there and never applied is dropped
+        // when the dialog ends without asking (a signal, the end of the session).
+        if self.category.mode() == PageMode::Confirm {
+            return None;
+        }
         self.flush_pending(current)
     }
 

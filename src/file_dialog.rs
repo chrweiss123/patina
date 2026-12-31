@@ -11,6 +11,7 @@
 //! The app's part is `plugin_app/files.rs`.
 
 use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
@@ -250,7 +251,17 @@ pub fn read_file(path: &Path, extensions: &[String]) -> Done {
             &[("file", &file), ("error", &error.to_string())],
         ))
     };
-    let meta = match std::fs::metadata(path) {
+    // Opened first without waiting (a pipe would block here) and looked at through the open
+    // file, so what is checked is what is read.
+    let mut opened = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(opened) => opened,
+        Err(error) => return failed(error),
+    };
+    let meta = match opened.metadata() {
         Ok(meta) => meta,
         Err(error) => return failed(error),
     };
@@ -265,9 +276,10 @@ pub fn read_file(path: &Path, extensions: &[String]) -> Done {
         return too_large();
     }
     let mut data = Vec::new();
-    let read =
-        std::fs::File::open(path).and_then(|f| f.take(MAX_FILE as u64 + 1).read_to_end(&mut data));
-    match read {
+    match (&mut opened)
+        .take(MAX_FILE as u64 + 1)
+        .read_to_end(&mut data)
+    {
         Err(error) => failed(error),
         Ok(_) if data.len() > MAX_FILE => too_large(),
         Ok(_) => Done::Opened {
@@ -540,7 +552,7 @@ mod tests {
         let edge = d.join("edge.bin");
         std::fs::write(&edge, vec![0u8; MAX_FILE]).unwrap();
         assert!(matches!(read_file(&edge, &[]), Done::Opened { .. }));
-        // A pipe is no regular file (and is never opened, so nothing blocks).
+        // A pipe is no regular file (it is opened without waiting, so nothing blocks).
         let fifo = d.join("pipe");
         let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
         // SAFETY: a valid, NUL-terminated path; mkfifo only creates the node.

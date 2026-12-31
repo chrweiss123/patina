@@ -223,6 +223,9 @@ fn options_that_write_or_run_are_refused() {
         "ip route del default",
         "ip netns exec x ls",
         "ip -n x a",
+        // `ip` reads `s` as the first command that starts with it: `set` for a link.
+        "ip link s dev eth0 down",
+        "ip l s eth0 up",
         "ss -K",
         "ss -D out",
         "date -s 12:00",
@@ -281,6 +284,10 @@ fn git_runs_with_the_programs_of_a_repository_switched_off() {
     let argv = &plan.parts[0].1[0];
     let line = argv.join(" ");
     assert!(line.contains("core.fsmonitor=false"), "{line}");
+    assert!(
+        line.contains("status.ignoreSubmodules=all") && line.contains("diff.ignoreSubmodules=all"),
+        "{line}"
+    );
     assert!(
         line.contains("gpg.program=false") && line.contains("--no-pager"),
         "{line}"
@@ -360,6 +367,25 @@ fn credentials_are_never_readable() {
         "cat `echo .ssh/id_rsa`",
         "git show HEAD:.ssh/id_rsa",
         "kubectl get secret x",
+        // Tokens, saved logins and private keys outside the usual names.
+        "cat /home/u/.config/gh/hosts.yml",
+        "cat /home/u/.config/rclone/rclone.conf",
+        "cat /home/u/.config/gcloud/access_tokens.db",
+        "cat /home/u/.vault-token",
+        "cat /home/u/.bash_history",
+        "tail /home/u/.zsh_history",
+        "cat /etc/wireguard/wg0.conf",
+        "cat /etc/NetworkManager/system-connections/home.nmconnection",
+        "cat /home/u/work/client.ovpn",
+        "cat /etc/krb5.keytab",
+        "cat /home/u/.smbcredentials",
+        "cat /home/u/.mozilla/firefox/x.default/logins.json",
+        "cat /srv/app/terraform.tfstate",
+        "head /srv/app/wp-config.php",
+        "cat /home/u/.local/share/keyrings/login.keyring",
+        "cat /home/u/Documents/vault.keyx",
+        "cat /home/u/Documents/my-keyfile",
+        "cat /home/u/patina-recovery-code.txt",
     ] {
         denied(line);
     }
@@ -399,7 +425,13 @@ fn devices_are_writing() {
     assert_eq!(writes("head /dev/urandom"), Why::Device);
     assert_eq!(writes("cat ../../dev/sda"), Why::Device);
     assert_eq!(writes("cat /x/../dev/sda"), Why::Device);
+    // An option's value is a path too: `--file=/dev/zero` reads without end.
+    assert_eq!(writes("grep --file=/dev/zero x"), Why::Device);
+    assert_eq!(writes("git diff -O/dev/zero"), Why::Device);
+    assert_eq!(writes("head --bytes=1 /x/../dev/sda"), Why::Device);
+    assert_eq!(writes("grep --file=../../dev/zero x"), Why::Device);
     read("ls /home/u/dev/project");
+    read("grep --file=/home/u/dev/list x");
 }
 
 #[test]

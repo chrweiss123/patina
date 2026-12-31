@@ -230,6 +230,9 @@ impl Secrets {
     #[cfg(not(any(test, fuzzing)))]
     pub fn with_system(self) -> Self {
         use quick::{KeyringHolder, TpmHolder};
+        // From the start, not at the first unlock: the password is typed (and sits in the
+        // fields of the page) before the vault is opened.
+        super::vault2::harden_process();
         self.with_quick(QuickStore::system(Box::new(KeyringHolder::session())))
             .with_quick(QuickStore::system(Box::new(TpmHolder::system())))
     }

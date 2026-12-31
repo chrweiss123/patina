@@ -363,6 +363,7 @@ exec-timed-out = Der Befehl endete nicht rechtzeitig und wurde beendet.
 exec-too-large = Der Befehl gab zu viel aus und wurde beendet.
 exec-cancelled = Der Befehl wurde beendet.
 exec-not-started = { $program } konnte nicht gestartet werden.
+exec-repo-program = Dieses git-Repository richtet ein Filterprogramm ein, das git status oder git diff ausführen würde. Es lief nichts; führe den Befehl selbst aus, wenn du dem Repository vertraust.
 
 # tools, panic
 plugin-data-not-listed = Dieses Plugin steht nicht auf der Liste der Plugins, deren Daten der Agent lesen darf (Einstellungen → KI-Assistent).

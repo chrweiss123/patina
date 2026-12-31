@@ -67,7 +67,9 @@ question shows the arguments. The rights engine names them `commands.patina` and
 `commands.patina.risky`; the [policy](https://chrweiss123.github.io/patina/docs/policy.html)
 can lock, deny, or limit them like any right. `only` and `never` lines name the command id
 (`never = ["commands.patina.risky=hosts.connect"]`) and hold whatever the arguments are; the
-question card and a remembered answer for one run go by the id with its arguments.
+question card and a remembered answer for one run go by the id with its arguments. The card
+shows every argument whole, so a value of more than 80 characters is refused (`invalid`).
+An update that adds a command to `[commands] patina` asks for the right again, like a new right.
 
 ## Own sidebar view
 
@@ -198,8 +200,8 @@ default = ""                   # empty, or an address that fits the schema
   loopback, link-local, shared (CGNAT), documentation, multicast or reserved is refused, and so
   are `localhost` and `*.localhost`. When Patina connects it checks the addresses the name
   resolves to as well and drops the non-public ones (DNS rebinding); the connection fails if
-  none is left. Behind a configured proxy the proxy resolves the name again, so Patina checks
-  the name beforehand and the proxy's own rules remain the last line there.
+  none is left. Behind a configured proxy the proxy would resolve the name again, after any
+  check of Patina's, so a request to a name is refused there (an IP address is still allowed).
 - **The same gate as a `[net]` target.** The key is the name for `net.fetch`; the right
   `net.fetch` is needed (a manifest with the setting and without the right is refused), and
   the key must not also be a `[net]` name. The rights engine and the policy see the address

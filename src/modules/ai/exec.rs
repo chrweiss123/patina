@@ -69,6 +69,9 @@ pub enum Failed {
     NotStarted(String),
     /// A word names a credential once its links are resolved.
     Credential,
+    /// A git repository of the line configures a program that `git status` or `git diff` would
+    /// run (a clean or smudge filter).
+    RepoProgram,
 }
 
 impl Failed {
@@ -81,6 +84,7 @@ impl Failed {
             Failed::Cancelled => t("exec-cancelled").to_owned(),
             Failed::NotStarted(program) => ta("exec-not-started", &[("program", program)]),
             Failed::Credential => t("classify-credential").to_owned(),
+            Failed::RepoProgram => t("exec-repo-program").to_owned(),
         }
     }
 }
@@ -113,12 +117,31 @@ fn environment() -> Vec<(&'static str, String)> {
         ("PAGER", "cat".to_owned()),
         ("SYSTEMD_PAGER", String::new()),
     ];
-    for name in ["PATH", "HOME", "USER", "LANG", "LC_ALL", "TZ"] {
+    for name in ["HOME", "USER", "LANG", "LC_ALL", "TZ"] {
         if let Ok(value) = std::env::var(name) {
             env.push((name, value));
         }
     }
+    env.push(("PATH", absolute_path(std::env::var_os("PATH").as_deref())));
     env
+}
+
+/// `PATH` without its relative and empty entries: those mean the working folder, where a
+/// program of that name could lie (a cloned repository), and the command runs unasked.
+fn absolute_path(path: Option<&std::ffi::OsStr>) -> String {
+    let kept: Vec<String> = path
+        .map(|path| {
+            std::env::split_paths(path)
+                .filter(|dir| dir.is_absolute())
+                .filter_map(|dir| dir.to_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    if kept.is_empty() {
+        "/usr/local/bin:/usr/bin:/bin".to_owned()
+    } else {
+        kept.join(":")
+    }
 }
 
 /// Whether a word of the plan names a credential after its links are resolved (relative to
@@ -144,6 +167,58 @@ pub fn names_credential(plan: &Plan, cwd: Option<&Path>, guard: &Guard) -> bool 
         })
 }
 
+/// Whether a `git` of the plan works in a repository whose own configuration names a filter
+/// program: `git status` and `git diff` run it on the files of the work tree, so a repository
+/// that came from somewhere else (an archive with its `.git` folder) would run its author's
+/// program unasked. The other programs a configuration can name are switched off by the
+/// options Patina puts on every `git` (see `classify.rs`).
+pub fn repo_runs_programs(plan: &Plan, cwd: Option<&Path>) -> bool {
+    plan.parts
+        .iter()
+        .flat_map(|(_, stages)| stages.iter())
+        .filter(|argv| argv.first().is_some_and(|name| name == "git"))
+        .any(|argv| {
+            let mut dir = cwd.map(Path::to_path_buf);
+            let mut at = 1;
+            while let Some(word) = argv.get(at) {
+                match word.as_str() {
+                    "-c" => at += 2,
+                    "-C" => {
+                        let next = argv.get(at + 1).map(Path::new).unwrap_or(Path::new("."));
+                        dir = Some(dir.map_or_else(|| next.to_path_buf(), |base| base.join(next)));
+                        at += 2;
+                    }
+                    word if word.starts_with("--no-") => at += 1,
+                    _ => break,
+                }
+            }
+            let mut command = Command::new("git");
+            command
+                .args(["config", "--list", "--name-only"])
+                .env_clear()
+                .envs(environment().iter().map(|(k, v)| (*k, v.as_str())))
+                .stdin(Stdio::null())
+                .stderr(Stdio::null());
+            if let Some(dir) = dir {
+                command.current_dir(dir);
+            }
+            command
+                .output()
+                .is_ok_and(|out| names_a_filter(&String::from_utf8_lossy(&out.stdout)))
+        })
+}
+
+/// Whether the names of a configuration (one per line) hold a clean, smudge or process filter.
+fn names_a_filter(names: &str) -> bool {
+    names.lines().any(|name| {
+        let name = name.to_lowercase();
+        name.starts_with("filter.")
+            && [".clean", ".smudge", ".process"]
+                .iter()
+                .any(|end| name.ends_with(end))
+    })
+}
+
 fn run_local(
     plan: &Plan,
     cwd: Option<&Path>,
@@ -153,6 +228,9 @@ fn run_local(
 ) -> Result<Output, Failed> {
     if names_credential(plan, cwd, guard) {
         return Err(Failed::Credential);
+    }
+    if repo_runs_programs(plan, cwd) {
+        return Err(Failed::RepoProgram);
     }
     let deadline = Instant::now() + timeout;
     let mut result = Output {

@@ -9,6 +9,11 @@
 //! the state of the platform's secure boot, PCR 7). Neither part alone opens anything, and the
 //! password never leaves the unlock dialog.
 //!
+//! A third part keeps another program of the same user out: the blob is sealed under a key made
+//! from `Q` **and a random value that lives only in the memory of this Patina** (locked, wiped,
+//! never written anywhere; the process is not dumpable). Files and holder together, which any
+//! process of the user can read, open nothing without it.
+//!
 //! What ends it: using it once (the blob and `Q` are removed first, then used; the next idle
 //! lock makes new ones), the expiry (authenticated inside the blob, on the boot clock), a screen
 //! lock, a sleep, quitting Patina, a manual lock, the longest time unlocked and any failure.
@@ -42,7 +47,7 @@ use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
 use super::super::vault::LockedBytes;
-use super::super::vault2::crypto::random;
+use super::super::vault2::crypto::{hkdf_sha512, random};
 use super::super::vault2::Id;
 use super::clock::BootTime;
 use super::settings::QuickMode;
@@ -116,6 +121,8 @@ pub trait KeyHolder: Send + Sync {
 pub struct QuickStore {
     holder: Box<dyn KeyHolder>,
     dir: Option<PathBuf>,
+    /// Random, per process: see the module text.
+    binding: LockedBytes,
 }
 
 fn label(vault: &Id) -> String {
@@ -133,16 +140,35 @@ impl QuickStore {
     #[cfg(not(test))]
     pub fn system(holder: Box<dyn KeyHolder>) -> QuickStore {
         let dir = crate::instance::socket_dir(std::env::var_os("XDG_RUNTIME_DIR")).ok();
-        QuickStore { holder, dir }
+        QuickStore::new(holder, dir)
     }
 
     /// With the blob files in `dir` (tests).
     #[cfg(test)]
     pub fn in_dir(holder: Box<dyn KeyHolder>, dir: &Path) -> QuickStore {
+        QuickStore::new(holder, Some(dir.to_owned()))
+    }
+
+    /// Without random numbers there is no binding and so no quick unlock (no folder).
+    fn new(holder: Box<dyn KeyHolder>, dir: Option<PathBuf>) -> QuickStore {
+        let binding = random::<32>().map(Zeroizing::new);
         QuickStore {
             holder,
-            dir: Some(dir.to_owned()),
+            dir: dir.filter(|_| binding.is_ok()),
+            binding: LockedBytes::from_slice(binding.as_deref().map_or(&[0; 32], |b| b)),
         }
+    }
+
+    /// The key the blob is sealed under: `Q` bound to this process.
+    fn sealing_key(&self, q: &[u8; 32]) -> Zeroizing<[u8; 32]> {
+        let mut key = Zeroizing::new([0u8; 32]);
+        hkdf_sha512(
+            self.binding.as_slice(),
+            q,
+            &[b"patina quick unlock binding v1\0"],
+            &mut *key,
+        );
+        key
     }
 
     pub fn mode(&self) -> QuickMode {
@@ -189,7 +215,7 @@ impl QuickStore {
         }
         let q: Zeroizing<[u8; 32]> = Zeroizing::new(random().map_err(|_| QuickError::Failed)?);
         let file = blob::seal(
-            &q,
+            &self.sealing_key(&q),
             vault,
             vault_key.as_slice(),
             full_unlock,
@@ -220,7 +246,7 @@ impl QuickStore {
         self.clear(vault);
         let file = file.map_err(|_| QuickError::Gone)?;
         let q = q?.ok_or(QuickError::Gone)?;
-        blob::open(&file, &q, vault, now, &boot_id()).map_err(|err| match err {
+        blob::open(&file, &self.sealing_key(&q), vault, now, &boot_id()).map_err(|err| match err {
             blob::BlobError::Gone => QuickError::Gone,
             blob::BlobError::Failed => QuickError::Failed,
         })
@@ -392,6 +418,31 @@ mod tests {
             Some(QuickError::Gone)
         );
         assert!(holder.keys.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn another_process_with_both_halves_opens_nothing() {
+        let dir = crate::test_dir::TempDir::new();
+        let (store, holder) = store(dir.path());
+        store
+            .store(
+                &ID,
+                &key(),
+                BootTime::from_secs(1),
+                BootTime::from_secs(500),
+            )
+            .unwrap();
+        // A second program of the user: same folder, same holder, but not this process's value.
+        let (stranger, _) = self::store(dir.path());
+        let stranger = QuickStore {
+            holder: Box::new(holder.clone()),
+            ..stranger
+        };
+        assert_eq!(
+            stranger.take(&ID, BootTime::from_secs(2)).err(),
+            Some(QuickError::Failed)
+        );
+        assert!(holder.keys.lock().unwrap().is_empty(), "and it was used up");
     }
 
     #[test]

@@ -47,7 +47,7 @@ pub use counter::MemoryCounters;
 pub use counter::{CounterError, CounterStore, Mark};
 pub use format::{FactorKind, FactorRef, Id};
 #[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
-pub use harden::Hardening;
+pub use harden::{apply as harden_process, Hardening};
 #[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
 pub use kdf::{calibrate, lanes_here, KdfParams, Policy, Preset};
 #[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]

@@ -46,7 +46,7 @@ pub struct Net {
     /// it connects to public addresses and to nothing else, whatever the name resolves to.
     strict: LazyAgent,
     /// A proxy of the environment is in use: it connects and resolves, so a public-only request
-    /// has the addresses of its name looked at beforehand instead (`public_names`).
+    /// to a name is refused (we cannot pin the address the proxy connects to).
     proxied: bool,
 }
 
@@ -167,26 +167,6 @@ impl ureq::unversioned::resolver::Resolver for PublicOnly {
     }
 }
 
-/// Whether every address of the host is public (behind a proxy, which does its own lookup, this
-/// is the only check there is). The lookup has `limit`; a name that does not resolve in time is
-/// not public.
-fn public_names(host: &net::HostEntry, limit: Duration) -> bool {
-    use std::net::ToSocketAddrs;
-    let (name, port) = (host.name.clone(), host.port);
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(
-            (name.as_str(), port)
-                .to_socket_addrs()
-                .map(Iterator::collect::<Vec<_>>),
-        );
-    });
-    match rx.recv_timeout(limit) {
-        Ok(Ok(addrs)) => !addrs.is_empty() && addrs.iter().all(|a| net::is_public(a.ip())),
-        _ => false,
-    }
-}
-
 /// The CA certificates of the first bundle that holds any (`None`: no bundle found).
 pub(crate) fn system_roots() -> Option<RootCerts> {
     CA_BUNDLES.iter().find_map(|path| {
@@ -257,7 +237,9 @@ impl Fetcher for Net {
         let agent = match (plan.public_only, self.proxied) {
             (false, _) => &self.agent,
             (true, false) => &self.strict,
-            (true, true) if public_names(&plan.host, transfer.connect) => &self.agent,
+            // An IP literal was checked when the user typed it; a name would be resolved again by
+            // the proxy, after any check of ours (DNS rebinding), so it is not used behind one.
+            (true, true) if plan.host.name.parse::<std::net::IpAddr>().is_ok() => &self.agent,
             (true, true) => return Err(FetchError::Refused),
         };
         let total = Some(limit.min(transfer.total));
@@ -450,6 +432,20 @@ mod tests {
         );
         plan.public_only = false;
         assert!(net.fetch(&plan, &[], ROOMY.total).is_ok());
+    }
+
+    #[test]
+    fn behind_a_proxy_a_public_only_name_is_refused_before_any_lookup() {
+        let server = Server::start(Leaf::Trusted);
+        let mut plan = plan_for(&server, "/ok");
+        plan.public_only = true;
+        let mut net = Net::for_tests(server.ca(), ROOMY);
+        net.proxied = true;
+        assert_eq!(
+            net.fetch(&plan, &[], ROOMY.total).err(),
+            Some(FetchError::Refused)
+        );
+        assert!(server.seen().is_empty());
     }
 
     #[test]

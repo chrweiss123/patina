@@ -226,7 +226,12 @@ pub fn is_public(ip: std::net::IpAddr) -> bool {
         }
         IpAddr::V6(a) => {
             let s = a.segments();
-            !(a.is_loopback()
+            // `::/96` holds the deprecated IPv4-compatible form (`::10.0.0.1`), `100::/64` is
+            // discard-only and `2001::/23` is reserved for protocol use (Teredo, ORCHID, ...).
+            !(s[..6] == [0; 6]
+                || s[..4] == [0x0100, 0, 0, 0]
+                || (s[0] == 0x2001 && s[1] < 0x0200)
+                || a.is_loopback()
                 || a.is_unspecified()
                 || a.is_multicast()
                 || (s[0] & 0xfe00) == 0xfc00
@@ -569,6 +574,17 @@ mod tests {
             "localhost",
             "a.localhost",
             "a_b.example.org",
+            "a.example.org.",
+            "a..example.org",
+            ".a.example.org",
+            "\u{430}.example.org",
+            "a.example.org\u{200b}",
+            "a.example.org\u{202e}",
+            "a.example.org:+443",
+            "a.example.org:443:443",
+            "a.example.org%00",
+            "https://https://a.example.org",
+            "a.example.org\u{0}",
         ] {
             assert!(parse_target(bad, &s).is_err(), "{bad:?}");
         }
@@ -610,6 +626,11 @@ mod tests {
             "[fd00::1]",
             "[::ffff:10.0.0.1]",
             "[::ffff:127.0.0.1]",
+            "[::10.0.0.1]",
+            "[::7f00:1]",
+            "[100::1]",
+            "[2001::1]",
+            "[2001:1::1]",
         ] {
             assert!(parse_target(private, &public).is_err(), "{private}");
         }

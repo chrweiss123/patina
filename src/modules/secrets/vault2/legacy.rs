@@ -15,10 +15,14 @@
 
 use std::path::{Path, PathBuf};
 
+use zeroize::Zeroizing;
+
+use super::super::session::factors::Fido2Descriptor;
 use super::super::vault::{self, Fido2, Password};
 use super::aead::Cipher;
+use super::format::FactorRef;
 use super::kdf::KdfParams;
-use super::locks::NoFactors;
+use super::locks::{FactorError, FactorSecret, FactorSource, NewFactor, NoFactors};
 use super::store;
 use super::vault::{open_bytes, same_entries, suffixed, Credential, Env, Progress, Vault};
 use super::{Error, RecoveryCode};
@@ -94,19 +98,28 @@ pub fn migrate_legacy(
     if !exists {
         store::write_file(&backup, &bytes)?;
     }
-    let old = vault::legacy_entries(&bytes, password, fido).map_err(|err| match err {
-        vault::Error::Unlock => Error::Unlock,
-        vault::Error::Memory => Error::Memory {
-            needed_mib: 0,
-            available_mib: None,
-        },
-        vault::Error::Fido(_) => Error::Factor(super::FactorError::Failed),
-        vault::Error::KdfLimit => Error::Params,
-        _ => Error::Corrupt,
-    })?;
+    let old = vault::legacy_entries(&bytes, password, fido).map_err(legacy_error)?;
+    // The security key of the old vault stays a requirement of the new one (same credential,
+    // same salt, so the same answer): taking over never opens the vault to the password alone.
+    let (factor, known) = match vault::legacy_factor(&bytes, fido).map_err(legacy_error)? {
+        None => (None, None),
+        Some((credential, salt, answer)) => {
+            let secret: [u8; 32] = answer
+                .as_slice()
+                .try_into()
+                .map_err(|_| Error::Factor(FactorError::Failed))?;
+            let secret = Zeroizing::new(secret);
+            let reference = Fido2Descriptor { credential, salt }.reference();
+            let factor = NewFactor {
+                reference,
+                secret: FactorSecret::new(&secret),
+            };
+            (Some(factor), Some(Known(secret)))
+        }
+    };
     let result = (|| -> Result<(Vault, RecoveryCode), Error> {
         let (mut vault, code) =
-            Vault::create(env.clone(), new_path, password, cipher, kdf, None, "")?;
+            Vault::create(env.clone(), new_path, password, cipher, kdf, factor, "")?;
         vault.import(old.clone(), progress)?;
         // Read it back from the disk, not from memory.
         let file = store::read_file(new_path)?;
@@ -115,7 +128,10 @@ pub fn migrate_legacy(
             &env,
             &Credential::Password {
                 password,
-                factors: &NoFactors,
+                factors: match &known {
+                    Some(known) => known,
+                    None => &NoFactors,
+                },
             },
         )?;
         if !same_entries(&opened.entries, &vault.entries) || !same_fields(&old, &opened.entries) {
@@ -133,6 +149,29 @@ pub fn migrate_legacy(
             let _ = std::fs::remove_file(new_path);
             Err(err)
         }
+    }
+}
+
+fn legacy_error(err: vault::Error) -> Error {
+    match err {
+        vault::Error::Unlock => Error::Unlock,
+        vault::Error::Memory => Error::Memory {
+            needed_mib: 0,
+            available_mib: None,
+        },
+        vault::Error::Fido(_) => Error::Factor(FactorError::Failed),
+        vault::Error::KdfLimit => Error::Params,
+        _ => Error::Corrupt,
+    }
+}
+
+/// The answer of the old vault's key, already known: the read-back after the import uses it
+/// instead of asking for a third touch.
+struct Known(Zeroizing<[u8; 32]>);
+
+impl FactorSource for Known {
+    fn secret(&self, _: &FactorRef) -> Result<FactorSecret, FactorError> {
+        Ok(FactorSecret::new(&self.0))
     }
 }
 

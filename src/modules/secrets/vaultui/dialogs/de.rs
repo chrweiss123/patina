@@ -120,7 +120,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Checking and restoring the backup …", "Backup wird geprüft und wiederhergestellt …"),
     ("Patina found the vault of the earlier version. It can be taken over into the new format with stronger protection.", "Patina hat den Tresor der früheren Version gefunden. Er lässt sich mit stärkerem Schutz in das neue Format übernehmen."),
     ("The old vault: {size} KiB, key derivation {settings}.", "Der alte Tresor: {size} KiB, Schlüsselableitung {settings}."),
-    ("The old vault needs its security key: plug it in and touch it when it blinks.", "Der alte Tresor braucht seinen Sicherheitsschlüssel: Stecke ihn an und berühre ihn, wenn er blinkt."),
+    ("The old vault needs its security key: plug it in and touch it when it blinks (twice). The new vault needs the same key too.", "Der alte Tresor braucht seinen Sicherheitsschlüssel: Stecke ihn an und berühre ihn, wenn er blinkt (zweimal). Der neue Tresor braucht denselben Schlüssel ebenfalls."),
     ("A copy first", "Zuerst eine Kopie"),
     ("The old file is copied next to itself before anything else happens.", "Die alte Datei wird neben sich selbst kopiert, bevor irgendetwas anderes geschieht."),
     ("Your password stays", "Dein Passwort bleibt"),

@@ -621,6 +621,7 @@ fn factors<'a>(form: &'a Form, shown: &'a Shown, room: f32) -> El<'a> {
         "Security keys and key files are extra locks: the vault then opens only with the password and one of them.",
     ))]
     .spacing(look.space.m);
+    body = body.push(current_password(form));
     if let Some(text) = &form.done {
         body = body.push(notice(Severity::Success, text.clone()));
     }
@@ -753,6 +754,7 @@ fn recovery<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
         muted(tr(
             "A new recovery code opens the vault if the password is lost. It is shown once; write it down.",
         )),
+        current_password(form),
         tick(
             tr("I know that the old code stops working."),
             form.confirm,
@@ -936,7 +938,7 @@ fn migrate<'a>(form: &'a Form, shown: &'a Shown, room: f32) -> El<'a> {
         if old.security_key {
             body = body.push(notice(
                 Severity::Info,
-                tr("The old vault needs its security key: plug it in and touch it when it blinks."),
+                tr("The old vault needs its security key: plug it in and touch it when it blinks (twice). The new vault needs the same key too."),
             ));
         }
     }

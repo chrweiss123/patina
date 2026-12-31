@@ -163,7 +163,13 @@ pub fn needs_spare_key(locks: &[super::super::vault2::LockInfo]) -> bool {
 }
 
 fn key_file_secret(path: &Path, salt: &[u8; SALT_LEN]) -> Result<FactorSecret, EnrollError> {
-    let mut file = std::fs::File::open(path).map_err(|_| EnrollError::KeyFile)?;
+    use std::os::unix::fs::OpenOptionsExt;
+    // Not blocking: opening a FIFO would wait for a writer before the check below.
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|_| EnrollError::KeyFile)?;
     let meta = file.metadata().map_err(|_| EnrollError::KeyFile)?;
     if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_KEY_FILE {
         return Err(EnrollError::KeyFile);

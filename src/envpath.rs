@@ -63,6 +63,16 @@ pub fn find_in_path(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
         .find(|file| is_executable(file))
 }
 
+/// The folders only an administrator writes to: where the tools of the vault (security key, TPM)
+/// are looked for, never in the user's own `PATH` (a program planted there would see the
+/// salts and secrets those tools handle).
+pub const SYSTEM_BIN: &str = "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin:/run/wrappers/bin:/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin";
+
+/// [`find_in_path`] in [`SYSTEM_BIN`] only.
+pub fn find_system(name: &str) -> Option<PathBuf> {
+    find_in_path(name, Some(OsStr::new(SYSTEM_BIN)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,6 +136,23 @@ mod tests {
             Some(PathBuf::from("/home/u/.local/state"))
         );
         assert_eq!(state_home_from(None, None), None);
+    }
+
+    #[test]
+    fn the_tools_of_the_vault_come_from_administrator_folders_only() {
+        let dirs: Vec<_> = std::env::split_paths(SYSTEM_BIN).collect();
+        assert!(dirs.iter().all(|dir| dir.is_absolute()));
+        assert!(dirs
+            .iter()
+            .all(|dir| !dir.starts_with("/home") && !dir.starts_with("/tmp")));
+        // A tool of the user's own PATH is no tool of the vault, however it is named.
+        let temp = TempDir::new();
+        let tool = temp.0.join("fido2-assert");
+        std::fs::write(&tool, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(find_in_path("fido2-assert", Some(temp.0.as_os_str())).is_some());
+        assert!(find_system("fido2-assert").is_none_or(|found| found.parent() != Some(&temp.0)));
+        assert!(find_system("sh").is_some_and(|sh| dirs.iter().any(|dir| sh.starts_with(dir))));
     }
 
     #[test]

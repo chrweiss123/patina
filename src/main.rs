@@ -2598,7 +2598,8 @@ impl App {
         // The AI sessions end: the log stays, the conversations go (into the case file only as
         // the setting and the answer of the quit dialog say).
         self.agent_quit_sessions();
-        iced::exit()
+        // A secret that waits on the clipboard goes before Patina does.
+        self.secrets_quit_clip().chain(iced::exit())
     }
 
     /// Rebuilds the keymap from the config overrides (`settings.keys`); returns notices
@@ -5908,6 +5909,16 @@ impl App {
                 let workspaces = std::mem::take(&mut self.settings.workspaces);
                 let layouts = std::mem::take(&mut self.settings.layouts.list);
                 let old = std::mem::replace(&mut self.settings, report.settings);
+                // A file edited behind the running Patina's back may make the level for scripts
+                // stricter, never looser (that takes the settings page, with the vault unlocked,
+                // see `Message::SettingsChanged`). A key or section removed counts as looser.
+                if self.settings.secrets.script_access < old.secrets.script_access {
+                    self.settings.secrets.script_access = old.secrets.script_access;
+                    self.show_toast(
+                        tr("The config file cannot loosen the level for scripts; use the settings.")
+                            .to_owned(),
+                    );
+                }
                 self.settings.snippets = snippets;
                 self.settings.rules = rules;
                 self.settings.tunnels = tunnels;
@@ -15294,6 +15305,29 @@ mod tests {
         std::fs::write(&path, "[general]\ncheck_updates = false\n").unwrap();
         let _ = app.update(Message::ConfigPoll);
         assert_eq!(app.notices, ["Color scheme file x.toml: broken."]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_config_reload_never_loosens_the_level_for_scripts() {
+        use crate::modules::secrets::vault::Approval;
+        let dir = temp_dir("reload-script-access");
+        let path = dir.join("patina").join("settings.toml");
+        let mut app = app_with_config(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        app.settings.secrets.script_access = Approval::ConfirmTouch;
+        let poll = |app: &mut App, text: &str| {
+            std::fs::write(&path, text).unwrap();
+            let _ = app.update(Message::ConfigPoll);
+        };
+        // Looser, or the key left out (the default is "confirm"): the running level stays.
+        poll(&mut app, "[secrets]\nscript_access = \"free\"\n");
+        assert_eq!(app.settings.secrets.script_access, Approval::ConfirmTouch);
+        poll(&mut app, "[general]\ncheck_updates = false\n");
+        assert_eq!(app.settings.secrets.script_access, Approval::ConfirmTouch);
+        // Stricter is taken over.
+        poll(&mut app, "[secrets]\nscript_access = \"blocked\"\n");
+        assert_eq!(app.settings.secrets.script_access, Approval::Blocked);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

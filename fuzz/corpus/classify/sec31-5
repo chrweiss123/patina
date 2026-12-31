@@ -1,0 +1,1 @@
+cat /etc/wireguard/wg0.conf

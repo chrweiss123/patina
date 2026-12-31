@@ -508,6 +508,17 @@ fn a_security_key_and_a_spare_are_added_and_removed_with_a_second_press() {
     let mut rig = Rig::new();
     rig.make_vault();
     rig.open(Open::Factors);
+    // Every change of the locks asks for the vault password first.
+    rig.msg(Msg::AddKey);
+    assert_eq!(rig.error(), Some(tr("Type the vault password.")));
+    assert!(rig.shown().info.factors.is_empty());
+    rig.input(Field::Current, "not the password");
+    rig.msg(Msg::AddKey);
+    assert!(
+        rig.shown().info.factors.is_empty(),
+        "a wrong password adds nothing"
+    );
+    rig.input(Field::Current, PASSWORD);
     rig.msg(Msg::AddKey);
     assert_eq!(rig.shown().info.factors.len(), 1, "{:?}", rig.error());
     // With one key only, the dialog warns (the text is in the body).
@@ -516,6 +527,7 @@ fn a_security_key_and_a_spare_are_added_and_removed_with_a_second_press() {
     let seen = crate::present_view::take_shown().join("\n");
     assert!(seen.contains("Only one security key"), "{seen}");
     // A spare key.
+    rig.input(Field::Current, PASSWORD);
     rig.msg(Msg::AddKey);
     assert_eq!(rig.shown().info.factors.len(), 2);
     crate::present_view::start_recording();
@@ -524,12 +536,14 @@ fn a_security_key_and_a_spare_are_added_and_removed_with_a_second_press() {
     assert!(!seen.contains("Only one security key"), "{seen}");
     // Remove: the first press only marks it.
     let id = rig.shown().info.factors[0].id;
+    rig.input(Field::Current, PASSWORD);
     rig.msg(Msg::RemoveLock(id));
     assert_eq!(rig.shown().info.factors.len(), 2);
     assert_eq!(rig.dialogs().form.remove, Some(id));
     rig.msg(Msg::RemoveLock(id));
     assert_eq!(rig.shown().info.factors.len(), 1);
     // Remove every factor: needs the tick first.
+    rig.input(Field::Current, PASSWORD);
     rig.msg(Msg::RemoveFactors);
     assert!(rig.error().is_some());
     assert_eq!(rig.shown().info.factors.len(), 1);
@@ -546,11 +560,13 @@ fn a_key_file_is_added_by_its_full_path() {
     let file = rig.dir.path().join("vault.key");
     std::fs::write(&file, b"some bytes that make a key file").unwrap();
     rig.open(Open::Factors);
+    rig.input(Field::Current, PASSWORD);
     rig.input(Field::KeyFile, "relative.key");
     rig.msg(Msg::AddKeyFile);
     assert_eq!(rig.error(), Some(tr("Give the full path of the key file.")));
     assert!(rig.shown().info.factors.is_empty());
     rig.input(Field::KeyFile, file.to_str().unwrap());
+    rig.input(Field::Current, PASSWORD);
     rig.msg(Msg::AddKeyFile);
     assert_eq!(rig.shown().info.factors.len(), 1, "{:?}", rig.error());
     assert_eq!(
@@ -574,11 +590,19 @@ fn a_new_recovery_code_needs_the_tick_and_is_shown_once_like_the_first() {
     rig.msg(Msg::Submit);
     rig.open(Open::Recovery);
     rig.msg(Msg::Submit);
+    assert_eq!(rig.error(), Some(tr("Type the vault password.")));
+    rig.input(Field::Current, PASSWORD);
+    rig.msg(Msg::Submit);
     assert_eq!(
         rig.error(),
         Some(tr("Tick that the old code stops working."))
     );
     rig.tick(Tick::Confirm);
+    rig.input(Field::Current, "not the password");
+    rig.msg(Msg::Submit);
+    assert!(rig.error().is_some(), "a wrong password makes no code");
+    assert!(rig.shown().job.recovery_code.is_none());
+    rig.input(Field::Current, PASSWORD);
     rig.msg(Msg::Submit);
     assert_eq!(rig.step(), Step::Code, "{:?}", rig.error());
     assert_ne!(rig.code(), first);

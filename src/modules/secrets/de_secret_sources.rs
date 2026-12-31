@@ -110,4 +110,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Unlock the vault to loosen the level for scripts.",
         "Entsperre den Tresor, um die Stufe für Skripte zu lockern.",
     ),
+    (
+        "The config file cannot loosen the level for scripts; use the settings.",
+        "Die Konfigurationsdatei kann die Stufe für Skripte nicht lockern; nutze die Einstellungen.",
+    ),
 ];
