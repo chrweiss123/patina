@@ -46,9 +46,7 @@ fn run(app: &mut App, id: &str) -> Option<Task<Message>> {
 /// connection ends with it). The setting values stay.
 fn on_disable(app: &mut App) {
     for win in app.windows_mut() {
-        if win.sidebar.shows(Panel::Files) {
-            win.sidebar = Default::default();
-        }
+        win.sidebar.close(Panel::Files);
         win.files = Default::default();
     }
 }

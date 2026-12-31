@@ -80,11 +80,8 @@ fn on_disable(app: &mut App) {
         // The semantic search sends its embeddings through the gate: its update ends here (what
         // is indexed so far is saved) and its answers on the way are dropped.
         tasks.push(app.search_stop(None));
-        if matches!(
-            app.w.sidebar.open,
-            Some(Panel::Ai | Panel::Agent | Panel::Search)
-        ) {
-            app.close_sidebar();
+        for panel in [Panel::Ai, Panel::Agent, Panel::Search] {
+            app.w.sidebar.close(panel);
         }
     });
     app.command_tasks.extend(tasks);

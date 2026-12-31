@@ -15,8 +15,10 @@
 
 use iced::widget::mouse_area;
 use iced::{Element, Task};
-use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+use super::saved::MAX_PATH;
+use super::saved::{usable, Saved};
 use super::PANE_KIND;
 use crate::connection::Launch;
 use crate::i18n::tr;
@@ -28,9 +30,6 @@ use crate::session::PaneId;
 use crate::session_state::LaunchSnap;
 use crate::shell::style::outline_button;
 use crate::{grid_size_of, App, Message, Pane, PaneCtx};
-
-/// The longest path kept (a hostile session file or drop).
-const MAX_PATH: usize = 4096;
 
 #[derive(Clone, Debug)]
 pub enum Msg {
@@ -50,19 +49,6 @@ pub struct PreviewPane {
     connecting: bool,
     /// Read the file at the next chance (a restored local pane).
     due: bool,
-}
-
-/// What the pane is saved as.
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Saved {
-    path: String,
-    launch: Option<LaunchSnap>,
-}
-
-/// Whether `path` may be read at all: not empty, not absurdly long, no NUL.
-fn usable(path: &str) -> bool {
-    !path.is_empty() && path.len() <= MAX_PATH && !path.contains('\0')
 }
 
 /// `~` and `~/…` of this computer.
@@ -496,7 +482,7 @@ impl App {
         }
     }
 
-    /// Reads the file again (`quiet`: the follow timer, only when the size changed).
+    /// Reads the file again (`quiet`: the follow timer, only when the size, time or inode changed).
     fn preview_load(&mut self, id: PaneId, quiet: bool) -> Task<Message> {
         let settings = self.preview_settings();
         let Some(p) = self.previews.get_mut(&id) else {
@@ -517,7 +503,7 @@ impl App {
         if !quiet {
             p.state.start_loading();
         }
-        let known = quiet.then(|| p.state.known_size()).flatten();
+        let known = quiet.then(|| p.state.known_stamp()).flatten();
         let path = p.state.path.to_owned();
         view::load(fs, path, settings, known).map(move |m| Message::Preview(id, Msg::Ui(m)))
     }
@@ -672,6 +658,19 @@ mod tests {
         assert_eq!(app.tab().panes.len(), panes);
         // A palette entry asks for the path in a new pane.
         let _ = app.run_user_command("preview.open");
+        assert_eq!(app.tab().panes.len(), panes + 1);
+        assert!(app.previews[&app.focused().id].state.is_editing_path());
+    }
+
+    #[test]
+    fn the_shortcut_opens_a_preview_pane_with_the_path_field_ready() {
+        let mut app = app();
+        let panes = app.tab().panes.len();
+        let _ = app.update(key_press(
+            Key::Character("o".into()),
+            Modifiers::CTRL | Modifiers::SHIFT | Modifiers::ALT,
+            None,
+        ));
         assert_eq!(app.tab().panes.len(), panes + 1);
         assert!(app.previews[&app.focused().id].state.is_editing_path());
     }

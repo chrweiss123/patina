@@ -12,7 +12,7 @@ use patina_tokens::Tokens;
 
 use super::dashed::dashed;
 use super::drop_bar::drop_bar;
-use super::{available, payload_of, Entry, Msg, Sel, State};
+use super::{available, family, payload_of, Entry, Msg, Sel, State};
 use crate::bars_store::Place;
 use crate::fonts::{TERMINAL_FONT, UI_FONT, UI_MEDIUM, UI_SEMIBOLD};
 use crate::i18n::{fill, tr};
@@ -233,8 +233,7 @@ fn bar_box<'a>(d: &Data<'a>, bar: Bar, look: BarLook<'a>) -> Element<'a, Msg> {
         .state
         .drag
         .as_ref()
-        .and_then(|(r, _)| d.state.entries.iter().find(|e| &e.r == r))
-        .is_some_and(|e| e.bar == bar);
+        .is_some_and(|(r, _)| d.state.family_bars(r).contains(&bar));
     let edge = if marker_at.is_some() {
         c.accent
     } else if belongs {
@@ -262,8 +261,12 @@ fn list_row<'a>(d: &Data<'a>, e: &'a Entry) -> Element<'a, Msg> {
     } else {
         (c.surface_raised, c.border)
     };
+    let bars: Vec<&str> = family(&d.state.entries, &d.state.layout, e)
+        .into_iter()
+        .map(|o| bar_name(o.bar))
+        .collect();
     let tag = container(
-        text(bar_name(e.bar))
+        text(bars.join(" · "))
             .size(t.font.small)
             .font(UI_FONT)
             .color(color(c.text_muted))

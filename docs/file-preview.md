@@ -5,7 +5,7 @@ never runs anything and never changes anything on a host.
 
 ## Open a file
 
-- **Command palette**: "Open preview…", then type the path in the header of the new pane.
+- **Command palette or keyboard**: "Open preview…" (Ctrl+Shift+Alt+O), then type the path in the header of the new pane.
 - **File browser**: choose a file, then "Preview in pane". A file on a host is read over the
   connection the file browser already has.
 - **Terminal**: select a path (`/…` or `~/…`) and choose "Preview file" in the context menu.
@@ -20,12 +20,12 @@ again; a file on a host waits until you press **Reload** (Patina does not connec
 
 | Type | Shown as |
 |------|----------|
-| Markdown | Headings, lists, tables, code, quotes, links. "Source" shows the text. |
+| Markdown | Headings, lists, tables, fenced and indented code, quotes, links (also `[text][label]` with a `[label]: url` line). "Source" shows the text. |
 | JSON, YAML | A tree you can fold. "Source" shows the text. |
 | CSV, TSV | A table; the separator (`,` `;` tab `|`) is detected. |
 | Log | The end of the file, with the colours of [log highlighting](log-highlighting.md). |
 | PNG | The picture, fitted to the pane. |
-| Anything else that is text | Plain lines. |
+| Anything else that is text | Plain lines. UTF-8 and UTF-16 (with a byte order mark) are read; the header says which. |
 | Binary | A refusal and the first bytes as hex. |
 
 Other picture formats (JPEG, GIF, WebP, SVG, …) are refused with a message; only PNG is decoded.
@@ -40,6 +40,8 @@ Other picture formats (JPEG, GIF, WebP, SVG, …) are refused with a message; on
 | ↑ ↓ PageUp PageDown Home End | Scroll |
 
 The header also has buttons for the source view, line wrap, follow (logs) and fit (pictures).
+The follow timer checks the size, the time of the last change and the inode, so a log that is
+rotated or rewritten to the same length is read again.
 The same commands exist in the palette as `preview.*`.
 
 ## Limits
@@ -47,7 +49,7 @@ The same commands exist in the palette as `preview.*`.
 Only the first 8 MiB of a file are read (a log: the last 8 MiB), at most 100 000 lines, each
 line cut after 4000 characters. A tree has at most 64 levels and 200 000 values, a CSV 100 000
 rows and 256 columns, a picture 4096 px per side and 8 million pixels. When a limit applies, the
-footer says so. Text that is not valid UTF-8 is shown with replacement characters.
+footer says so. Text that is not valid UTF-8 (or UTF-16) is shown with replacement characters.
 
 ## Switching it off
 

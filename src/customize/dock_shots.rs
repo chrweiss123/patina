@@ -60,7 +60,7 @@ fn one_picture_per_dock_point() {
     pictures(&out);
 }
 
-/// The eleven pictures, one per dock point, into `out`.
+/// The twelve pictures, one per dock point, into `out`.
 pub(super) fn pictures(out: &Out) {
     let dir = out;
     let data = TempDir::sub("patina");
@@ -135,4 +135,15 @@ pub(super) fn pictures(out: &Out) {
         "Poll interval".to_owned(),
     )));
     write(&mut app, dir, "11-settings-section");
+
+    // 12 data channel: the counter of the head bar shows what its plugin publishes on the
+    // channel of the item (here 3 became 7, in another colour); the sidebar is open beside it.
+    let mut app = window(&data, out);
+    let _ = app.toggle_plugin_panel("alarms", "alarms");
+    rig::fetch_trees(&mut app);
+    assert!(app
+        .plugins
+        .counter_update("alarms", "count", r#"{"value": 7, "color": "purple"}"#));
+    app.plugin_sync_bars();
+    write(&mut app, dir, "12-data-channel");
 }

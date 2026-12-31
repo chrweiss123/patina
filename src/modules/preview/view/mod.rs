@@ -86,7 +86,7 @@ impl Reply {
 
 #[derive(Debug)]
 pub enum Answer {
-    Doc(Box<Document>, Option<u64>, bool),
+    Doc(Box<Document>, source::Stamp, bool),
     /// The size did not change since the last load (follow mode): nothing to do.
     Same,
 }
@@ -165,6 +165,7 @@ pub struct State {
     phase: Phase,
     doc: Option<Arc<Document>>,
     size: Option<u64>,
+    stamp: Option<source::Stamp>,
     tail: bool,
     mode: Mode,
     flat: Option<Flat>,
@@ -204,6 +205,7 @@ impl State {
             phase: Phase::Loading,
             doc: None,
             size: None,
+            stamp: None,
             tail: false,
             mode: Mode::Rendered,
             flat: None,
@@ -267,9 +269,10 @@ impl State {
         self.doc.as_ref().is_some_and(|d| d.kind == Kind::Log)
     }
 
-    /// The size shown last (the follow timer asks the host only whether it changed).
-    pub fn known_size(&self) -> Option<u64> {
-        self.size
+    /// The size, time and inode of the file shown last (the follow timer asks the host only
+    /// whether they changed).
+    pub fn known_stamp(&self) -> Option<source::Stamp> {
+        self.stamp
     }
 
     /// Says why nothing is shown.
@@ -426,10 +429,11 @@ impl State {
                     (none, Event::None)
                 }
                 Ok(Answer::Same) => (none, Event::None),
-                Ok(Answer::Doc(doc, size, tail)) => {
+                Ok(Answer::Doc(doc, stamp, tail)) => {
                     let first = self.doc.is_none();
                     let keep = (self.scroll.1, self.follow);
-                    self.size = *size;
+                    self.size = stamp.size;
+                    self.stamp = Some(*stamp);
                     self.tail = *tail;
                     self.doc = Some(Arc::new((**doc).clone()));
                     self.phase = Phase::Ready;
@@ -704,9 +708,9 @@ impl State {
     }
 }
 
-/// Reads the file in a thread. `known`: the size of the last load; with `Some`, a file whose
-/// size did not change answers [`Answer::Same`] (the follow timer's cheap check).
-pub fn load(fs: Fs, path: String, settings: Settings, known: Option<u64>) -> Task<Msg> {
+/// Reads the file in a thread. `known`: the stamp of the last load; with `Some`, a file whose
+/// size, time and inode did not change answers [`Answer::Same`] (the follow timer's cheap check).
+pub fn load(fs: Fs, path: String, settings: Settings, known: Option<source::Stamp>) -> Task<Msg> {
     let (tx, rx) = iced::futures::channel::oneshot::channel();
     std::thread::spawn(move || {
         let _ = tx.send(answer(&fs, &path, settings, known));
@@ -722,26 +726,32 @@ pub fn load(fs: Fs, path: String, settings: Settings, known: Option<u64>) -> Tas
 }
 
 /// [`load`] without the thread.
-pub fn answer(fs: &Fs, path: &str, settings: Settings, known: Option<u64>) -> Reply {
+pub fn answer(fs: &Fs, path: &str, settings: Settings, known: Option<source::Stamp>) -> Reply {
     Reply(Arc::new(read(fs, path, settings, known)))
 }
 
-fn read(fs: &Fs, path: &str, settings: Settings, known: Option<u64>) -> Result<Answer, String> {
+fn read(
+    fs: &Fs,
+    path: &str,
+    settings: Settings,
+    known: Option<source::Stamp>,
+) -> Result<Answer, String> {
     if let Some(known) = known {
-        if source::size_of(fs, path, true)? == Some(known) {
+        if source::stamp_of(fs, path, true)? == known {
             return Ok(Answer::Same);
         }
     }
     let tail = super::kind_of_name(path) == Kind::Log;
     let Loaded {
         bytes,
-        size,
+        stamp,
         truncated,
         tail,
+        ..
     } = source::load(fs, path, tail, true, settings.max_bytes)?;
     let name = path.to_owned();
     let doc = super::parse(&name, &bytes, truncated);
-    Ok(Answer::Doc(Box::new(doc), size, tail))
+    Ok(Answer::Doc(Box::new(doc), stamp, tail))
 }
 
 /// Loads the images a Markdown file names, next to it (never through a link, only PNG, small).
@@ -930,10 +940,11 @@ impl State {
             )),
             Body::Refused(_) => {}
             _ => {
-                let enc = if d.lossy {
-                    tr("UTF-8 (lossy)")
-                } else {
-                    tr("UTF-8")
+                let enc = match (d.utf16, d.lossy) {
+                    (true, true) => tr("UTF-16 (lossy)"),
+                    (true, false) => tr("UTF-16"),
+                    (false, true) => tr("UTF-8 (lossy)"),
+                    (false, false) => tr("UTF-8"),
                 };
                 if d.kind != Kind::Binary {
                     left.push(muted(t, enc));
