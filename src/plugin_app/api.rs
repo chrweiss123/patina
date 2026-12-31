@@ -37,6 +37,12 @@ pub const WAIT: Duration = Duration::from_secs(3);
 pub const LOG_LINES: usize = 200;
 /// At most this many requests to the network a minute for a plugin.
 pub const FETCHES_PER_MINUTE: usize = 60;
+/// What a plugin may show the user (a toast, a clipboard copy) in ten seconds: the queue to the
+/// UI thread has no other bound, and a script can make millions of calls in one turn.
+pub const NOTICES_PER_10S: usize = 10;
+/// Requests without an answer to the UI thread (events, refreshes, subscriptions, settings
+/// saved to disk) in ten seconds.
+pub const REQUESTS_PER_10S: usize = 200;
 /// What one request may take (the call's own limit is a little more).
 const FETCH_CONNECT: Duration = Duration::from_secs(2);
 const FETCH_TOTAL: Duration = Duration::from_secs(4);
@@ -137,6 +143,8 @@ pub struct PluginApi {
     logs: Mutex<VecDeque<String>>,
     declared: Mutex<Option<Declared>>,
     fetches: Mutex<RateLimit>,
+    notices: Mutex<RateLimit>,
+    requests: Mutex<RateLimit>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -181,6 +189,8 @@ impl PluginApi {
             logs: Mutex::new(VecDeque::new()),
             declared: Mutex::new(None),
             fetches: Mutex::new(RateLimit::new(FETCHES_PER_MINUTE, Duration::from_secs(60))),
+            notices: Mutex::new(RateLimit::new(NOTICES_PER_10S, Duration::from_secs(10))),
+            requests: Mutex::new(RateLimit::new(REQUESTS_PER_10S, Duration::from_secs(10))),
         })
     }
 
@@ -248,6 +258,17 @@ impl PluginApi {
                 "the application did not answer in time",
             )
         })?
+    }
+
+    /// Sends a request that waits for no answer, within `limit` (see [`NOTICES_PER_10S`]).
+    fn tell_ui_within(&self, limit: &Mutex<RateLimit>, request: Request) -> Result<(), Error> {
+        if !lock(limit).allow(Instant::now()) {
+            return Err(error(
+                ErrorCode::Unavailable,
+                "too many requests; try again in a moment",
+            ));
+        }
+        self.tell_ui(request)
     }
 
     fn tell_ui(&self, request: Request) -> Result<(), Error> {
@@ -560,36 +581,48 @@ impl HostApi for PluginApi {
                 ));
             }
         }
-        self.tell_ui(Request::Subscribe {
-            plugin: self.id.clone(),
-            kinds: kinds.to_vec(),
-        })
+        self.tell_ui_within(
+            &self.requests,
+            Request::Subscribe {
+                plugin: self.id.clone(),
+                kinds: kinds.to_vec(),
+            },
+        )
     }
 
     fn events_publish(&self, _: &Permit, name: &str, data: &str) -> Result<(), Error> {
         // Checked now, so the plugin learns of a bad name or too much data.
         patina_events::Event::custom(&format!("plugin.{}.{name}", self.id.0), data)
             .map_err(|e| error(ErrorCode::Invalid, e.to_string()))?;
-        self.tell_ui(Request::Publish {
-            plugin: self.id.clone(),
-            name: name.to_owned(),
-            data: data.to_owned(),
-        })
+        self.tell_ui_within(
+            &self.requests,
+            Request::Publish {
+                plugin: self.id.clone(),
+                name: name.to_owned(),
+                data: data.to_owned(),
+            },
+        )
     }
 
     fn toast(&self, _: &Permit, level: Level, text: &str) -> Result<(), Error> {
-        self.tell_ui(Request::Toast {
-            plugin: self.id.clone(),
-            level,
-            text: text.to_owned(),
-        })
+        self.tell_ui_within(
+            &self.notices,
+            Request::Toast {
+                plugin: self.id.clone(),
+                level,
+                text: text.to_owned(),
+            },
+        )
     }
 
     fn clipboard_write(&self, _: &Permit, text: &str) -> Result<(), Error> {
-        self.tell_ui(Request::Clipboard {
-            plugin: self.id.clone(),
-            text: text.to_owned(),
-        })
+        self.tell_ui_within(
+            &self.notices,
+            Request::Clipboard {
+                plugin: self.id.clone(),
+                text: text.to_owned(),
+            },
+        )
     }
 
     fn setting_get(&self, _: &Permit, key: &str) -> Result<Option<Value>, Error> {
@@ -605,6 +638,12 @@ impl HostApi for PluginApi {
     fn setting_set(&self, _: &Permit, key: &str, value: Value) -> Result<(), Error> {
         if self.secret_slot(key).is_some() {
             return Err(error(ErrorCode::Denied, "a secret is set by the user only"));
+        }
+        if !lock(&self.requests).allow(Instant::now()) {
+            return Err(error(
+                ErrorCode::Unavailable,
+                "too many requests; try again in a moment",
+            ));
         }
         self.set_setting(key, value_out(value))
             .map(|_| ())
@@ -650,9 +689,12 @@ impl HostApi for PluginApi {
     }
 
     fn refresh(&self, _: &Permit, id: &str) -> Result<(), Error> {
-        self.tell_ui(Request::Refresh {
-            plugin: self.id.clone(),
-            id: id.to_owned(),
-        })
+        self.tell_ui_within(
+            &self.requests,
+            Request::Refresh {
+                plugin: self.id.clone(),
+                id: id.to_owned(),
+            },
+        )
     }
 }

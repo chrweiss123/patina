@@ -1451,3 +1451,53 @@ fn the_shortcut_of_a_plugin_command_works_only_where_it_applies_and_carries_its_
         other => panic!("{other:?}"),
     }
 }
+
+/// What a script that only makes noise can do in one call: how many requests reach the UI.
+#[test]
+fn a_plugin_that_makes_noise_cannot_fill_the_queue_of_the_ui() {
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let rights = [
+        "dock.command",
+        "ui.toast",
+        "clipboard.write",
+        "events.publish",
+    ];
+    let script = r#"
+function init() patina.docks.register{commands = {{id = "go", title = "t", category = "demo"}}} end
+function on_command(id, args)
+  local big = string.rep("x", 1000)
+  for i = 1, 20000 do
+    pcall(patina.toast.show, "info", big)
+    pcall(patina.clipboard.write, big)
+    pcall(patina.events.publish, "tick", big)
+  end
+end
+"#;
+    let bytes = package(&manifest("noisy", &rights, "command = [\"go\"]"), script);
+    install(&mut app, &data, &bytes, &rights).expect("installed");
+    start(&mut app, "noisy").expect("runs");
+    app.plugins.take_requests();
+    let _ = call(
+        &app,
+        "noisy",
+        Call::Command {
+            id: "go".into(),
+            args: vec![],
+        },
+    );
+    let mut queued = 0;
+    loop {
+        let batch = app.plugins.take_requests().len();
+        queued += batch;
+        if batch == 0 {
+            break;
+        }
+    }
+    let most = super::api::NOTICES_PER_10S + super::api::REQUESTS_PER_10S;
+    assert!(queued <= most, "{queued} requests queued by one call");
+    assert!(
+        queued >= super::api::NOTICES_PER_10S,
+        "{queued}: the quiet ones still pass"
+    );
+}
