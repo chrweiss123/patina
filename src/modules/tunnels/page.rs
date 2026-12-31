@@ -407,7 +407,7 @@ impl State {
 pub fn ssh_hosts(hosts: Vec<crate::hosts::Host>) -> Vec<(String, Option<String>)> {
     let mut out: Vec<(String, Option<String>)> = Vec::new();
     for host in hosts {
-        if host.connect != crate::hosts::Connect::Ssh || !tunnels::valid_host(&host.name) {
+        if !host.connect.is_ssh() || !tunnels::valid_host(&host.name) {
             continue;
         }
         if out.iter().any(|(name, _)| *name == host.name) {
@@ -889,8 +889,21 @@ mod tests {
                 source: crate::hosts::SourceId::History,
                 connect: crate::hosts::Connect::Ssh,
             },
+            // A host with a port of its own is a host too.
+            crate::hosts::Host {
+                name: "nas".into(),
+                user: None,
+                source: crate::hosts::SourceId::History,
+                connect: crate::hosts::Connect::SshPort(2222),
+            },
         ]);
-        assert_eq!(hosts, [("web01".to_owned(), Some("root".to_owned()))]);
+        assert_eq!(
+            hosts,
+            [
+                ("web01".to_owned(), Some("root".to_owned())),
+                ("nas".to_owned(), None)
+            ]
+        );
         assert_eq!(state.update(Msg::Hosts(hosts), &settings), None);
         let changed = state.update(Msg::PickHost(0), &settings).unwrap();
         assert_eq!(changed.tunnels.list[0].host, "web01");

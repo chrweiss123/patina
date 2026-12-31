@@ -170,6 +170,117 @@ mod tests {
         assert!(rows(&app, &state).contains(&menu::Message::Choose(Action::OpenSnippets)));
     }
 
+    /// A menu of the focused pane with everything on that the app can offer.
+    fn full_menu(app: &mut App, block: Option<BlockId>) -> menu::State {
+        let mut state = right_click(app, block);
+        let pane = app.focused().id;
+        state.can_copy = true;
+        state.broadcast = Some((pane, false));
+        state.recording = Some((pane, false));
+        state.editor = Some((pane, false));
+        state.tunnels = Some(pane);
+        state.shared = Some(pane);
+        state.reset = Some(pane);
+        state.preview = Some(pane);
+        state.watch = Some((pane, false));
+        state.vpn = Some((pane, false));
+        state.share = Some((pane, false));
+        state.docs = Some(pane);
+        state.link = Some(pane);
+        state.ioc_mark = Some(pane);
+        state.block_output = true;
+        state.block_table = true;
+        state.block_compare = true;
+        state.rerun = true;
+        state.scrollback = Some(menu::Scrollback {
+            pane,
+            viewer: true,
+            line: Some(0),
+        });
+        state.setup = menu::Setup {
+            no_snippets: false,
+            no_rules: false,
+            plugin_commands: true,
+            ai: true,
+            ai_levels: true,
+        };
+        state
+    }
+
+    #[test]
+    fn every_row_of_a_full_context_menu_runs_and_leaves_the_app_whole() {
+        let mut seen = 0;
+        for over_block in [false, true] {
+            let probe = {
+                let mut app = quiet_app();
+                let block = over_block.then(|| finished_block(&app));
+                let state = full_menu(&mut app, block);
+                rows(&app, &state)
+            };
+            assert!(
+                probe.len() > 20,
+                "the full menu has many rows: {}",
+                probe.len()
+            );
+            for (index, row) in probe.iter().enumerate() {
+                // A new app per row: no row may depend on what another one did.
+                let mut app = quiet_app();
+                let block = over_block.then(|| finished_block(&app));
+                let state = full_menu(&mut app, block);
+                let rows = rows(&app, &state);
+                assert_eq!(rows.len(), probe.len(), "the same menu twice");
+                let message = rows[index];
+                assert_eq!(message, *row);
+                let _ = app.update(Message::Menu(message));
+                // Whatever the row did, the window is still a window with a focused pane.
+                assert!(!app.w.tabs.is_empty(), "{message:?}");
+                let tab = app.tab();
+                assert!(tab.panes.get(tab.focus()).is_some(), "{message:?}");
+                seen += 1;
+            }
+        }
+        assert!(seen > 40, "{seen}");
+    }
+
+    /// An app with a little of everything the palette lists.
+    fn busy_app() -> App {
+        let mut app = quiet_app();
+        app.settings.snippets.list.push(snippets::Snippet {
+            name: "Disk usage".into(),
+            text: "df -h".into(),
+            ..snippets::Snippet::default()
+        });
+        app.settings.rules.list.push(crate::rules::Spec {
+            name: "Disk".into(),
+            ..crate::rules::Spec::default()
+        });
+        let _ = app.run_action(Action::NewTab);
+        let _ = app.run_action(Action::SplitBeside);
+        let _ = app.run_action(Action::CloseTab);
+        app
+    }
+
+    #[test]
+    fn every_entry_of_the_palette_runs_and_leaves_the_app_whole() {
+        let ids: Vec<(String, palette_entries::Command)> = {
+            let app = busy_app();
+            palette_entries::build(&app.palette_snapshot())
+                .into_iter()
+                .map(|entry| (entry.id, entry.command))
+                .collect()
+        };
+        assert!(ids.len() > 100, "{}", ids.len());
+        for (id, command) in ids {
+            let mut app = busy_app();
+            let _ = app.run_palette_command(command);
+            assert!(!app.w.tabs.is_empty(), "{id}");
+            let tab = app.tab();
+            assert!(tab.panes.get(tab.focus()).is_some(), "{id}");
+            // Whatever it opened, the palette can be built again from the state it left.
+            let _ = palette_entries::build(&app.palette_snapshot());
+        }
+    }
+
     #[test]
     fn hidden_entries_leave_the_menus_but_keep_their_shortcuts_and_palette_entries() {
         let mut app = quiet_app();

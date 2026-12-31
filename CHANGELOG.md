@@ -58,6 +58,17 @@ Patina 3.0 is a rebuild around a modular core, without backward compatibility wi
 ### Fixed
 
 - A tab with a split after a stack of views (or the reverse) crashed with "Downcast on stateless state" when you switched tabs.
+- A first start never renames the old folders while an earlier Patina still runs on them (it hands its request on and ends), the renames are all or nothing, folders set to one path are renamed once, a start cut off halfway no longer sets aside the fresh folders of 3.0 at the next start, and `patina --first-start` and `--check-config` speak the language of the system.
+- A shortcut given to a second command goes to the newer choice instead of making both ambiguous; shortcuts of switched-off modules no longer show as conflicts; the keys page changes and resets the shortcuts of every command; the shortcut of a plugin command honours `applies` and its fixed arguments, and the palette lists plugin commands only where they apply.
+- Settings search hits follow module switches; text typed into a plugin setting is no longer lost; `settings.toml` is backed up to `settings.toml.bak` before it is rewritten.
+- The settings that guard features which run without their module (log highlighting, time hover, IOC files, CSV formula guard, live-host patterns) stay on the page when the module is off; the block start times follow the blocks module; the Secrets page goes away with the secrets module.
+- The relay emergency stop and the remote panel stay open to you under a policy against relays; the palette leaves out what the system policy closes; "Share pane" follows the sharing right, not the ssh right.
+- The block commands, "Broadcast to group" and the SOC IOC block command work from the palette and by shortcut; the status bar shows "Secrets open" while the vault is unlocked; a host with its own ssh port counts as ssh for tmux and connection sharing, and the history, the connection check and the tunnel list keep the port.
+- Saving a host list or tagging a host in the cockpit no longer creates a second host for a host whose address differs from its name; connection types and notes are found without regard to case, and IPv6 hosts keep theirs; the tag `live` is honoured for every name of an address.
+- Keys in a dock panel (Ctrl+Backspace, Ctrl+arrows) no longer reach the shell behind it; "focus follows the mouse" and Alt+arrow no longer leave the keyboard in a dock; with one pane or one tab, Alt+arrows and Ctrl+PageUp/PageDown reach the program.
+- Preview: a pane that stood as a placeholder while its module was off shows its file again; rotated logs (`syslog.1`) open as logs; `~/` paths work over SFTP and in `preview.open`; Markdown emphasis around a nested pair renders correctly.
+- Several plugins together can no longer overfill a bar and block customise mode; the trees of closed plugin panes are released; `patina --plugin-tool --help` works.
+- The RPM no longer leaves its documentation folders behind when removed.
 
 ### Removed
 
@@ -76,10 +87,18 @@ Patina 3.0 is a rebuild around a modular core, without backward compatibility wi
 - The ssh_config reader never leaves your home folder and `/etc/ssh` for `Include`, follows no link out, and bounds loops and depth.
 - Hostile files of every new format have hard limits and fuzz targets: layout trees, Fluent catalogues (malformed escapes that crashed the library are refused), settings, the inventory, rights, modules, bars, marks and previews.
 - The folders of 2.x are only renamed, never read or copied, so keys and the vault are not touched; a link is never followed and a folder of another user is left alone.
+- An earlier Patina can no longer write its files into the new folders of 3.0 after the upgrade.
+- Calls of a plugin that only tell the UI (toasts, clipboard copies, events, refreshes, settings) are rate-limited; plugin titles and hover cards always name the plugin; an unsigned or re-keyed plugin package no longer keeps the old consent, and a new plugin does not inherit the store, values or saved token of an earlier plugin with the same id; at most two plugin components compile at the same time.
+- The level for scripts of the secrets module can no longer be loosened while the vault is locked, whichever settings page changes it.
+- Presentation mode can be switched off by you only, never by a plugin, script or the AI; "run again" on a block needs the right to send to a pane.
+- A `never` line for a listen address also catches `::ffff:0.0.0.0`, and a trailing root dot (`evil.example.`) no longer gets around a `never` line for hosts, relays and servers.
+- A release is signed only for a tag commit that is on main. Tag runs and pull requests never run on the self-hosted CI runners; their hooks leave nothing of a job behind, and a job folder that cannot be emptied stops the next job.
 
 ### Known limitations
 
 - Settings, snippets and rules of 2.x are not carried over; take an export with 2.x before you upgrade, or copy values from the renamed folder.
+- The terminal canvas has no input method support (CJK input, Ctrl+Shift+U); dragging a selection past the pane edge does not scroll the history.
+- Plugins are switched on and off on the Plugins page, not on the Modules page.
 
 ## [2.6.0] - 2026-12-30
 

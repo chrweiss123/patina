@@ -1110,6 +1110,92 @@ mod tests {
 
     use crate::test_env::app;
 
+    /// Tabs and panes of every window, as the session file would hold them.
+    fn counts(app: &App) -> (usize, usize) {
+        let mut tabs = 0;
+        let mut panes = 0;
+        for key in app.window_keys() {
+            let win = app.win(key).unwrap();
+            tabs += win.tabs.len();
+            panes += win.tabs.iter().map(|tab| tab.panes.len()).sum::<usize>();
+        }
+        (tabs, panes)
+    }
+
+    #[test]
+    fn a_long_walk_over_tabs_splits_and_reopening_keeps_the_session_consistent() {
+        use crate::keymap::Action::*;
+        let ops = [
+            NewTab,
+            SplitBelow,
+            SplitBeside,
+            ClosePane,
+            CloseTab,
+            ReopenClosed,
+            ReopenClosed,
+            MoveTabLeft,
+            MoveTabRight,
+            NextTab,
+            PrevTab,
+            FocusLeft,
+            FocusRight,
+            FocusUp,
+            FocusDown,
+            MaximizePane,
+            MovePaneLeft,
+            MovePaneRight,
+            MovePaneUp,
+            MovePaneDown,
+            SplitBeside,
+            MaximizePane,
+            NewTab,
+            SplitBelow,
+        ];
+        for round in 0..4_u64 {
+            let (mut app, _first, _second) = two_windows();
+            let mut seed = 0x9e37_79b9_7f4a_7c15_u64 ^ (round * 0x1234_5678_9abc);
+            let mut log = Vec::new();
+            let mut most = (0, 0);
+            for step in 0..160 {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let op = ops[(seed >> 33) as usize % ops.len()];
+                log.push(op);
+                // Keep the walk within the app's own limits and away from the end of the last window.
+                if matches!(op, CloseTab | ClosePane)
+                    && counts(&app).0 <= 2
+                    && app.w.tabs.len() <= 1
+                {
+                    continue;
+                }
+                let _ = app.run_action(op);
+                let (tabs, panes) = counts(&app);
+                most = (most.0.max(tabs), most.1.max(panes));
+                let context = format!("step {step}: {log:?}");
+                assert!(!app.w.tabs.is_empty(), "{context}");
+                assert!(app.w.active < app.w.tabs.len(), "{context}");
+                let tab = app.w.tab();
+                assert!(tab.panes.get(tab.focus()).is_some(), "{context}");
+                let snapshot = app.snapshot();
+                assert_eq!(snapshot.tabs.len(), tabs, "{context}");
+                let saved: usize = snapshot.tabs.iter().map(|t| t.leaf_count()).sum();
+                assert_eq!(saved, panes, "{context}");
+                // What is written reads back whole.
+                let text = serde_json::to_string(&snapshot).unwrap();
+                let back: session_state::Snapshot = serde_json::from_str(&text).unwrap();
+                let back = session_state::sanitize(back).expect(&context);
+                assert_eq!(back.tabs.len(), tabs, "{context}");
+                assert_eq!(
+                    back.tabs.iter().map(|t| t.leaf_count()).sum::<usize>(),
+                    panes,
+                    "{context}"
+                );
+            }
+            assert!(most.0 >= 4 && most.1 >= 8, "the walk did little: {most:?}");
+        }
+    }
+
     #[test]
     fn a_message_of_another_window_is_dropped() {
         let mut app = app();
