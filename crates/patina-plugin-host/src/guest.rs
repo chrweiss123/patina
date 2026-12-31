@@ -79,6 +79,11 @@ pub trait Guest: Send {
     fn on_event(&mut self, event: &Event) -> CallResult<()>;
     /// `id` is the command id without the plugin prefix.
     fn on_command(&mut self, id: &str, args: &[(String, String)]) -> CallResult<()>;
+    /// A command that a plugin started with `commands.run`: no action of the user stands behind
+    /// it, so it is not `interactive` (see `Gated::open_view`).
+    fn on_plugin_command(&mut self, _id: &str, _args: &[(String, String)]) -> CallResult<()> {
+        Err(CallError::Unsupported)
+    }
     fn on_ui(&mut self, view: &str, event: &UiEvent) -> CallResult<()>;
     fn view(&mut self, id: &str, size: ViewSize) -> CallResult<TreeChange>;
     fn pane(&mut self, kind: &str, pane: u64, size: ViewSize) -> CallResult<TreeChange>;
@@ -93,6 +98,11 @@ pub enum Call {
     Init,
     Event(Event),
     Command {
+        id: String,
+        args: Vec<(String, String)>,
+    },
+    /// A command that a plugin ran with `commands.run` (its own or another's).
+    PluginCommand {
         id: String,
         args: Vec<(String, String)>,
     },
@@ -140,7 +150,9 @@ impl Call {
                 event: UiEvent::Change(c),
                 ..
             } => c.value.len(),
-            Call::Command { args, .. } => args.iter().map(|(k, v)| k.len() + v.len()).sum(),
+            Call::Command { args, .. } | Call::PluginCommand { args, .. } => {
+                args.iter().map(|(k, v)| k.len() + v.len()).sum()
+            }
             Call::SettingsChanged {
                 value: Value::Text(t),
                 ..
@@ -161,6 +173,9 @@ pub fn dispatch(guest: &mut dyn Guest, call: &Call) -> CallResult<Reply> {
         Call::Init => guest.init().map(|()| Reply::Done)?,
         Call::Event(e) => guest.on_event(e).map(|()| Reply::Done)?,
         Call::Command { id, args } => guest.on_command(id, args).map(|()| Reply::Done)?,
+        Call::PluginCommand { id, args } => {
+            guest.on_plugin_command(id, args).map(|()| Reply::Done)?
+        }
         Call::Ui { view, event } => guest.on_ui(view, event).map(|()| Reply::Done)?,
         Call::SettingsChanged { key, value } => {
             guest.settings_changed(key, value).map(|()| Reply::Done)?

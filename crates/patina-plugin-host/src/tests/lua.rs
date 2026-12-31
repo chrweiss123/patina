@@ -1596,3 +1596,50 @@ fn a_script_gives_card_buttons_arguments_and_a_bar_item_several_counters() {
         ]
     );
 }
+
+#[test]
+fn a_command_that_a_plugin_ran_is_no_action_of_the_user() {
+    // `dock.open` is the right to open a view with no user action behind it: a plugin that runs
+    // its own command with `commands.run` must not get around it.
+    struct Sidebar;
+    impl crate::RightGate for Sidebar {
+        fn check(
+            &self,
+            _: &patina_ids::PluginId,
+            right: &patina_ids::Right,
+            _: Option<&str>,
+        ) -> Gate {
+            if matches!(right.0.as_str(), "store" | "dock.sidebar") {
+                Gate::Allow
+            } else {
+                Gate::Deny("not granted".into())
+            }
+        }
+    }
+    let main = "function on_command()
+        patina.store.set('r', tostring((pcall(patina.docks.open_view, 'main'))))
+    end";
+    let mut f = guest_with(files(main), Allowed::all(), Arc::new(Sidebar), budget()).unwrap();
+    let go = |call: Call, f: &mut Fixture| {
+        dispatch(&mut f.guest, &call).unwrap();
+        let kv = f.api.kv.lock().unwrap();
+        String::from_utf8(kv["r"].clone()).unwrap()
+    };
+    let (id, args) = ("t".to_owned(), Vec::new());
+    assert_eq!(
+        go(
+            Call::Command {
+                id: id.clone(),
+                args: args.clone()
+            },
+            &mut f
+        ),
+        "true",
+        "the user's command opens the view"
+    );
+    assert_eq!(
+        go(Call::PluginCommand { id, args }, &mut f),
+        "false",
+        "a command run by a plugin needs dock.open"
+    );
+}

@@ -613,3 +613,31 @@ fn a_plugin_that_listens_hears_the_language_change_and_the_others_do_not() {
     assert_eq!(events[0].1.kind, "locale.changed");
     assert_eq!(events[0].1.data, r#"{"language":"de"}"#);
 }
+
+#[test]
+fn a_trusted_source_does_not_widen_the_list_of_patina_commands_unseen() {
+    use crate::plugin::sources::quiet_trust;
+    setup();
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    running(&mut app, &data, "grows", &["commands.patina"], &["tab.new"]);
+    let update = |list: &[&str]| {
+        let rights = ["commands.patina", "dock.command"];
+        let bytes = package_plain(&manifest_71(
+            "grows",
+            &rights,
+            list,
+            "\n[docks]\ncommand = [\"noop\"]\n",
+        ));
+        crate::plugin::install::inspect(&bytes, data.path()).expect("inspected")
+    };
+    let rights: std::collections::BTreeSet<String> = ["commands.patina", "dock.command"]
+        .map(str::to_owned)
+        .into();
+    let none = std::collections::BTreeSet::new();
+    let quiet = |list: &[&str]| quiet_trust(&update(list), &rights, &none, |_| false);
+    // Fewer commands, or the same: nothing new is asked.
+    assert!(quiet(&["tab.new"]));
+    // A command the user never saw on the list is a new question, also for a trusted source.
+    assert!(!quiet(&["tab.new", "hosts.connect"]));
+}

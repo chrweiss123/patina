@@ -405,3 +405,51 @@ fn escape_cancels_and_the_dialog_takes_the_keys_first() {
     let ev = events(&mut app);
     assert!(ev.len() == 1 && ev[0].2.contains(r#""ok":false"#), "{ev:?}");
 }
+
+#[test]
+fn a_command_that_no_user_started_does_not_open_a_view_without_dock_open() {
+    let script = r#"
+function init()
+  patina.docks.register{
+    views = {{id = "main", title = "t", dock = "left"}},
+    commands = {{id = "go", title = "t", category = "demo"}},
+  }
+end
+function view(id, size) return ui.column{ ui.text("board") } end
+function on_command(id)
+  local ok = pcall(patina.docks.open_view, "main")
+  patina.toast.show("info", "open:" .. tostring(ok))
+end
+"#;
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let rights = ["dock.sidebar", "dock.command", "ui.toast"];
+    let manifest = manifest_71(
+        "nodock",
+        &rights,
+        &[],
+        "\n[docks]\nsidebar = [\"main\"]\ncommand = [\"go\"]\n",
+    );
+    install(&mut app, &data, &package(&manifest, script), &rights).expect("installed");
+    start(&mut app, "nodock").expect("runs");
+    handle_requests(&mut app);
+    let go = |app: &mut App, by_user: bool| {
+        let (id, args) = ("go".to_owned(), Vec::new());
+        let call = if by_user {
+            Call::Command { id, args }
+        } else {
+            Call::PluginCommand { id, args }
+        };
+        drive(app, "nodock", call)
+    };
+    assert_eq!(
+        go(&mut app, true),
+        ["open:true"],
+        "a click or key may open it"
+    );
+    assert_eq!(
+        go(&mut app, false),
+        ["open:false"],
+        "a command that a plugin or a script started needs dock.open"
+    );
+}

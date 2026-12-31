@@ -616,6 +616,18 @@ impl App {
         command: &str,
         args: Vec<(String, String)>,
     ) -> Task<Message> {
+        self.run_plugin_command_as(plugin, command, args, true)
+    }
+
+    /// `by_user`: the user started it (palette, key, click). A command a script, the agent or
+    /// another plugin started is no user action (see `Gated::open_view`).
+    pub(crate) fn run_plugin_command_as(
+        &mut self,
+        plugin: &str,
+        command: &str,
+        args: Vec<(String, String)>,
+        by_user: bool,
+    ) -> Task<Message> {
         let known = self.plugins.find(plugin).is_some_and(|p| p.running())
             && self.plugins.active.commands.iter().any(|c| {
                 c.owner.as_str() == format!("plugin.{plugin}")
@@ -629,14 +641,13 @@ impl App {
             ));
             return Task::none();
         }
-        self.plugin_calls(vec![(
-            PluginId(plugin.to_owned()),
-            Call::Command {
-                id: command.to_owned(),
-                args,
-            },
-            Why::Command,
-        )])
+        let (id, args) = (command.to_owned(), args);
+        let call = if by_user {
+            Call::Command { id, args }
+        } else {
+            Call::PluginCommand { id, args }
+        };
+        self.plugin_calls(vec![(PluginId(plugin.to_owned()), call, Why::Command)])
     }
 
     /// A plugin runs a command through `commands.run`: a command of a plugin (its own or
@@ -684,7 +695,7 @@ impl App {
             Ok(()),
             self.plugin_calls(vec![(
                 PluginId(plugin),
-                Call::Command { id: command, args },
+                Call::PluginCommand { id: command, args },
                 Why::Command,
             )]),
         )

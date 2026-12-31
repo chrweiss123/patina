@@ -669,6 +669,21 @@ fn plugin_err<T>(r: Result<T, Error>) -> CallResult<T> {
     r.map_err(CallError::Plugin)
 }
 
+impl WasmGuest {
+    /// `on-command`; `interactive`: the user started it (see `Gated::open_view`).
+    fn command(
+        &mut self,
+        id: &str,
+        args: &[(String, String)],
+        interactive: bool,
+    ) -> CallResult<()> {
+        self.gated.set_interactive(interactive);
+        let r = self.run(|p, s| p.call_on_command(s, id, args));
+        self.gated.set_interactive(false);
+        plugin_err(r?)
+    }
+}
+
 impl Guest for WasmGuest {
     fn init(&mut self) -> CallResult<()> {
         self.gated.set_registering(true);
@@ -687,10 +702,11 @@ impl Guest for WasmGuest {
 
     fn on_command(&mut self, id: &str, args: &[(String, String)]) -> CallResult<()> {
         // A command is something the user did (or a rule the user made).
-        self.gated.set_interactive(true);
-        let r = self.run(|p, s| p.call_on_command(s, id, args));
-        self.gated.set_interactive(false);
-        plugin_err(r?)
+        self.command(id, args, true)
+    }
+
+    fn on_plugin_command(&mut self, id: &str, args: &[(String, String)]) -> CallResult<()> {
+        self.command(id, args, false)
     }
 
     fn on_ui(&mut self, view: &str, event: &UiEvent) -> CallResult<()> {
