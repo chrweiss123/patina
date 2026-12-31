@@ -45,6 +45,7 @@ mod export_file;
 mod extras;
 mod extras_app;
 mod failures;
+mod file_dialog;
 mod first_start;
 mod focus;
 mod fonts;
@@ -963,6 +964,8 @@ struct Win {
     pending_paste: Option<crate::modules::broadcast::ring::PendingPaste>,
     /// Input with a dangerous command for live hosts, held back until confirmed.
     pending_run: Option<guard::PendingRun>,
+    /// The file dialog of a plugin (API 7.1), otherwise `None` (see `plugin_app/files.rs`).
+    file_dialog: Option<file_dialog::State>,
     /// A link from a program (OSC 8) waiting for the answer to "open anyway?".
     link_confirm: Option<linkcard::Pending>,
     /// The link under the right click while the context menu is open (see `linkmenu.rs`).
@@ -1528,6 +1531,8 @@ enum Message {
     /// The timer that follows the end of a log shown in a preview pane.
     PreviewTick,
     LinkCard(linkcard::Msg),
+    /// The file dialog of a plugin.
+    FileDialog(file_dialog::Msg),
     /// A confirmed `file://` link was checked and opened, or refused, on a background thread.
     FileLinkOpened(links::FileOpen),
     /// Answer to the question before a snippet goes to panes it is not meant for.
@@ -4163,6 +4168,7 @@ impl App {
             Message::Plugin(message) => return self.plugin_message(message),
             Message::Transfer(message) => return self.transfer_message(message),
             Message::LinkCard(message) => return self.link_card_message(message),
+            Message::FileDialog(message) => return self.file_dialog_message(message),
             Message::FileLinkOpened(outcome) => self.file_link_opened(outcome),
             Message::SnippetScope(message) => return self.snippet_scope_message(message),
             Message::Connection(message) => return self.connection_message(message),
@@ -7108,6 +7114,12 @@ impl App {
             self.secret_access_card(appear(anim::Key::SecretAccess), win.confirm_focus.shown()),
         );
         layers.extend(self.rights_card(appear(anim::Key::RightsPrompt), win.confirm_focus.shown()));
+        // Above the questions that came before it: it takes the keys first (`Modal::KEY_ORDER`).
+        if let Some(dialog) = &win.file_dialog {
+            layers.push(
+                file_dialog::view(dialog, appear(anim::Key::FileDialog)).map(Message::FileDialog),
+            );
+        }
         if let Some(pending) = &win.snippet_scope_confirm {
             layers.push(
                 Element::from(snippet_scope::dialog(

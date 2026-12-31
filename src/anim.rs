@@ -106,6 +106,8 @@ impl Transition {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
     Settings,
+    /// The file dialog of a plugin.
+    FileDialog,
     HostDialog,
     Picker,
     Palette,

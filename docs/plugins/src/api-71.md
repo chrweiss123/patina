@@ -30,7 +30,7 @@ the key `[commands]`, `code_marks` and `[docks.enabled_by]` need `api = "7.1"`. 
 | Struck text, a check box | `strike` span style, `checkbox` node | none |
 | The host of a pane | `panes.host(pane)` | `pane.host` |
 | Time, time zone, language | `env.now()`, `env.language()`, event `locale.changed` | none |
-| A file the user picks | `files.open`, `files.save`, `files.take` (interface only: the dialog follows) | `files.dialog` |
+| A file the user picks | `files.open`, `files.save`, `files.take` | `files.dialog` |
 
 ## Patina commands
 
@@ -130,5 +130,29 @@ the event `locale.changed` with `{"language":"de"}` to every plugin that subscri
 
 ## Files the user picks
 
-See [Host functions](host.md#files). The plugin never learns a path and never lists a folder.
-The dialog is not built into Patina yet: until it is, the three calls return `unavailable`.
+Right `files.dialog`. See also [Host functions](host.md#files). The user alone chooses the path.
+The plugin never learns it and never lists a folder.
+
+- **Open.** `files.open(id, title, extensions)` opens a card that names the plugin, shows the
+  plugin's `title` below as a line of its own, and asks for a path (a full path or one starting
+  with `~/`). Patina reads the file: a regular file of at most 4 MiB (no folder, device or
+  pipe), with an ending from `extensions` when the call gave some. The bytes wait in the
+  plugin's API; `files.take(id)` hands them over once, within 60 seconds.
+- **Save.** `files.save(id, title, suggested, data)` offers `data` (at most 4 MiB). The field
+  starts with `~/<suggested>`, and the user may change all of it. `suggested` is a plain file
+  name, not a path. Patina writes a new file with mode 600, complete or not at all. A file that
+  exists is replaced only after the card asked and the user said yes; the old file stays whole
+  until the new one is written. A link, a folder or a device is never written to.
+- **The answer.** The event `file.chosen` (no subscription, no right) holds `id`, `kind`
+  (`open` or `save`), `name` (the file name without its folder), `size` and `ok`. A cancelled
+  dialog and a stopped plugin give `ok: false` and an empty name. A wrong choice (too large,
+  wrong ending, no such file) is shown on the card and the user tries again: the plugin hears
+  nothing until the dialog ends.
+- **Limits.** One dialog at a time in all windows, and none while another question is open (the
+  call returns `unavailable`; ask again later). Four calls a minute per plugin. The keyboard
+  starts on Cancel, so a stray Enter cancels. Presentation mode masks the path and the name on
+  the card and in the event. The path never goes into the event, a log or an error that the
+  plugin sees.
+
+There is no folder browser: the user types or pastes the path, as in every other dialog of
+Patina that takes a path.

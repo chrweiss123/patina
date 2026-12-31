@@ -64,6 +64,11 @@ const FETCH_TOTAL: Duration = Duration::from_secs(4);
 
 const TEN_SECONDS: Duration = Duration::from_secs(10);
 
+/// File dialogs a plugin may open in a minute (API 7.1), and how long a file the user opened
+/// waits for `files.take`.
+pub const FILE_DIALOGS_PER_MINUTE: usize = 4;
+pub const FILE_KEPT: Duration = Duration::from_secs(60);
+
 pub fn error(code: ErrorCode, message: impl Into<String>) -> Error {
     Error {
         code,
@@ -87,6 +92,22 @@ pub enum PaneAnswer {
     Maybe(Option<String>),
     Host(Option<patina_plugin_host::wit::patina::plugin::types::PaneHost>),
     Done,
+}
+
+/// What a plugin asks of a file dialog (API 7.1).
+#[derive(Debug)]
+pub enum FileAsk {
+    Open {
+        id: String,
+        title: String,
+        extensions: Vec<String>,
+    },
+    Save {
+        id: String,
+        title: String,
+        suggested: String,
+        data: Vec<u8>,
+    },
 }
 
 pub type Reply<T> = SyncSender<Result<T, Error>>;
@@ -124,6 +145,12 @@ pub enum Request {
         id: String,
         reply: Reply<()>,
     },
+    /// The plugin asks for a file dialog (API 7.1); the answer says whether it opened.
+    File {
+        plugin: PluginId,
+        ask: FileAsk,
+        reply: Reply<()>,
+    },
     Toast {
         plugin: PluginId,
         level: Level,
@@ -155,6 +182,7 @@ impl Request {
             Request::Pane { plugin, .. }
             | Request::Run { plugin, .. }
             | Request::OpenView { plugin, .. }
+            | Request::File { plugin, .. }
             | Request::SettingChanged { plugin }
             | Request::Toast { plugin, .. }
             | Request::Clipboard { plugin, .. }
@@ -238,6 +266,9 @@ pub struct PluginApi {
     declared: Mutex<Option<Declared>>,
     fetches: Mutex<RateLimit>,
     notices: Mutex<RateLimit>,
+    /// File dialogs asked for, and the file the user opened that waits for `files.take`.
+    dialogs: Mutex<RateLimit>,
+    taken: Mutex<Option<(String, Vec<u8>, Instant)>>,
     /// The budgets by kind of request; `requests` is the cap of all of them together.
     publishes: Mutex<RateLimit>,
     refreshes: Mutex<RateLimit>,
@@ -294,6 +325,11 @@ impl PluginApi {
             declared: Mutex::new(None),
             fetches: Mutex::new(RateLimit::new(FETCHES_PER_MINUTE, Duration::from_secs(60))),
             notices: Mutex::new(RateLimit::new(NOTICES_PER_10S, Duration::from_secs(10))),
+            dialogs: Mutex::new(RateLimit::new(
+                FILE_DIALOGS_PER_MINUTE,
+                Duration::from_secs(60),
+            )),
+            taken: Mutex::new(None),
             publishes: Mutex::new(RateLimit::new(PUBLISHES_PER_10S, TEN_SECONDS)),
             refreshes: Mutex::new(RateLimit::new(REFRESHES_PER_10S, TEN_SECONDS)),
             subscribes: Mutex::new(RateLimit::new(SUBSCRIBES_PER_10S, TEN_SECONDS)),
@@ -331,6 +367,13 @@ impl PluginApi {
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
         lock(&self.timers).clear();
+        lock(&self.taken).take();
+    }
+
+    /// The user opened a file for the request `id`: it waits for `files.take` (one file, for
+    /// [`FILE_KEPT`]; a newer one replaces it).
+    pub fn offer_file(&self, id: &str, data: Vec<u8>) {
+        *lock(&self.taken) = Some((id.to_owned(), data, Instant::now()));
     }
 
     pub fn setting(&self, key: &str) -> Option<SettingValue> {
@@ -356,6 +399,22 @@ impl PluginApi {
             .flat_map(|s| s.items.iter())
             .find(|i| i.key == name && matches!(i.kind, SettingKind::Text { secret: true, .. }))
             .map(|i| secret::slot(&self.id.0, Some(&i.key)))
+    }
+
+    /// A file dialog: counted against the budget of four a minute, then the UI thread opens it
+    /// (or says why not).
+    fn ask_file(&self, ask: FileAsk) -> Result<(), Error> {
+        if !lock(&self.dialogs).allow(Instant::now()) {
+            return Err(error(
+                ErrorCode::Unavailable,
+                "too many file dialogs; try again in a moment",
+            ));
+        }
+        self.ask_ui(|reply| Request::File {
+            plugin: self.id.clone(),
+            ask,
+            reply,
+        })
     }
 
     fn ask_ui<T>(&self, make: impl FnOnce(Reply<T>) -> Request) -> Result<T, Error> {
@@ -742,6 +801,49 @@ impl HostApi for PluginApi {
             id: id.to_owned(),
             reply,
         })
+    }
+
+    fn files_open(
+        &self,
+        _: &Permit,
+        id: &str,
+        title: &str,
+        extensions: &[String],
+    ) -> Result<(), Error> {
+        self.ask_file(FileAsk::Open {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            extensions: extensions.to_vec(),
+        })
+    }
+
+    fn files_save(
+        &self,
+        _: &Permit,
+        id: &str,
+        title: &str,
+        suggested: &str,
+        data: &[u8],
+    ) -> Result<(), Error> {
+        self.ask_file(FileAsk::Save {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            suggested: suggested.to_owned(),
+            data: data.to_vec(),
+        })
+    }
+
+    fn files_take(&self, _: &Permit, id: &str) -> Result<Option<Vec<u8>>, Error> {
+        let mut taken = lock(&self.taken);
+        match taken.take() {
+            Some((kept, data, at)) if kept == id && at.elapsed() <= FILE_KEPT => Ok(Some(data)),
+            // The file of another request stays for its own `take`.
+            Some((kept, data, at)) if kept != id && at.elapsed() <= FILE_KEPT => {
+                *taken = Some((kept, data, at));
+                Ok(None)
+            }
+            _ => Ok(None),
+        }
     }
 
     fn events_subscribe(&self, _: &[Permit], kinds: &[String]) -> Result<(), Error> {

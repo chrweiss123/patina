@@ -8,6 +8,8 @@
 --     Patina to connect to it. Patina asks the user first, and shows the host.
 --   * docks.open_view: the command "Open the board" opens the plugin's own view.
 --   * env.now: the board shows the local time of the last change.
+--   * files.save: "Save the task list as a file" opens a dialog of Patina; the user picks the
+--     path, and the plugin hears only the file name (event file.chosen).
 -- Every call runs in a fresh Lua state: the tasks live in patina.store.
 
 local TASKS = { "Write the report", "Check the backups", "Rotate the keys" }
@@ -28,6 +30,7 @@ function init()
     commands = {
       { id = "open-board", title = "cmd-open-board", category = "board" },
       { id = "reconnect", title = "cmd-reconnect", category = "board" },
+      { id = "export", title = "cmd-export", category = "board" },
     },
     bar_items = {
       { id = "tasks", bar = "status-bar", title = "bar-tasks", order = 30,
@@ -79,12 +82,23 @@ end
 function on_event(event)
   if event.kind == "focus.changed" and event.pane then
     patina.store.set("pane", tostring(event.pane))
+  elseif event.kind == "file.chosen" then
+    -- The answer of the file dialog: the file name, never the path.
+    local answer = patina.json.decode(event.data)
+    if answer.ok then patina.toast.show("info", "Saved " .. answer.name) end
   end
 end
 
 function on_command(id, args)
   if id == "open-board" then
     patina.docks.open_view("board")
+  elseif id == "export" then
+    -- The user picks the place in a dialog of Patina; the plugin never learns the path.
+    local lines = {}
+    for i, task in ipairs(TASKS) do
+      lines[#lines + 1] = (done(i) and "[x] " or "[ ] ") .. task
+    end
+    patina.files.save("export", "Save the task list", "tasks.txt", table.concat(lines, "\n") .. "\n")
   elseif id == "reconnect" then
     -- The host of the active pane is not a secret; it is masked while presenting.
     local pane = tonumber(patina.store.get("pane"))

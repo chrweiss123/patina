@@ -40,6 +40,7 @@ use crate::rights_gate::{AppGate, Consented, Engine, RightsApp};
 mod api;
 mod app;
 mod convert;
+mod files;
 pub(crate) mod marks;
 pub(crate) mod page;
 mod panes;
@@ -54,6 +55,8 @@ pub use panes::PaneOpen;
 mod tests;
 #[cfg(test)]
 mod tests_71;
+#[cfg(test)]
+mod tests_files;
 
 pub(crate) use api::Request;
 #[cfg(test)]
@@ -1022,6 +1025,21 @@ impl Plugins {
             }
         });
         out
+    }
+
+    /// The answer of a file dialog for `plugin` (the event `file.chosen`; no right, no
+    /// subscription: it answers the plugin's own call and holds no path).
+    pub fn file_chosen(&mut self, plugin: &PluginId, data: String) {
+        if self.direct.len() < 64 && self.find(&plugin.0).is_some_and(Plugin::running) {
+            self.direct.push((
+                plugin.clone(),
+                wit::Event {
+                    kind: patina_plugin_host::limits::FILE_EVENT.to_owned(),
+                    pane: None,
+                    data,
+                },
+            ));
+        }
     }
 
     /// The events and timers to deliver now, one batch per plugin that is not busy with an

@@ -356,4 +356,44 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "There are too many trusted sources.",
         "Es gibt zu viele vertrauenswürdige Quellen.",
     ),
+    (
+        "Plugin “{plugin}” asks for a file to read.",
+        "Das Plugin „{plugin}“ bittet um eine Datei zum Lesen.",
+    ),
+    (
+        "Plugin “{plugin}” offers a file to save.",
+        "Das Plugin „{plugin}“ bietet eine Datei zum Speichern an.",
+    ),
+    (
+        "Choose a file that ends in {extensions}.",
+        "Wähle eine Datei, die auf {extensions} endet.",
+    ),
+    (
+        "Only files that end in {extensions}.",
+        "Nur Dateien, die auf {extensions} enden.",
+    ),
+    (
+        "{file} is not a regular file.",
+        "{file} ist keine gewöhnliche Datei.",
+    ),
+    (
+        "{file} is larger than 4 MiB.",
+        "{file} ist größer als 4 MiB.",
+    ),
+    (
+        "{file} already exists. Replace it?",
+        "{file} gibt es schon. Ersetzen?",
+    ),
+    (
+        "The plugin offers {name}, {size} bytes.",
+        "Das Plugin bietet {name} an, {size} Bytes.",
+    ),
+    (
+        "Path of the file (a full path, or one starting with ~/):",
+        "Pfad der Datei (ein voller Pfad oder einer, der mit ~/ beginnt):",
+    ),
+    (
+        "The plugin gets the file name, never the path. Enter cancels.",
+        "Das Plugin erfährt den Dateinamen, nie den Pfad. Enter bricht ab.",
+    ),
 ];

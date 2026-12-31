@@ -25,6 +25,10 @@ id = "pane.host"
 why = "Reads the host of the active pane to offer a connection to it."
 
 [[rights]]
+id = "files.dialog"
+why = "Saves the task list as a file at a place you choose."
+
+[[rights]]
 id = "commands.patina"
 why = "Connects to the host of the active pane again when you ask for it."
 
@@ -34,7 +38,7 @@ why = "Adds the Board view."
 
 [[rights]]
 id = "dock.command"
-why = "Adds the commands Open board and Reconnect."
+why = "Adds the commands Open board, Reconnect and Export."
 
 [[rights]]
 id = "dock.statusbar"
@@ -50,14 +54,14 @@ why = "Redraws the board after a task changed."
 
 [[rights]]
 id = "ui.toast"
-why = "Tells the answer of the reconnect command."
+why = "Tells the answer of the reconnect and export commands."
 
 [commands]
 patina = ["hosts.connect"]
 
 [docks]
 sidebar = ["board"]
-command = ["open-board", "reconnect"]
+command = ["open-board", "reconnect", "export"]
 statusbar = ["tasks"]
 
 # The board, its command and its status bar item are gone while the switch is off.

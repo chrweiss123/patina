@@ -193,6 +193,16 @@ fn limit(what: &str, len: usize, max: usize) -> Result<(), Error> {
     }
 }
 
+/// The id of a file request: at most [`MAX_REQUEST_ID`] bytes, not empty, no control characters
+/// (it comes back in the event of the answer).
+fn request_id(id: &str) -> Result<(), Error> {
+    limit("the id", id.len(), MAX_REQUEST_ID)?;
+    if id.is_empty() || id.chars().any(char::is_control) {
+        return Err(err(ErrorCode::Invalid, "the id is not valid"));
+    }
+    Ok(())
+}
+
 /// The imports of one plugin, checked: the one place that turns a plugin's request into a
 /// [`HostApi`] call.
 pub struct Gated {
@@ -546,7 +556,7 @@ impl Gated {
     }
 
     pub fn files_open(&self, id: &str, title: &str, extensions: &[String]) -> Result<(), Error> {
-        limit("the id", id.len(), MAX_REQUEST_ID)?;
+        request_id(id)?;
         limit("the title", title.len(), MAX_TITLE)?;
         if extensions.len() > MAX_FILE_EXTENSIONS
             || extensions.iter().any(|e| {
@@ -569,16 +579,26 @@ impl Gated {
         suggested: &str,
         data: &[u8],
     ) -> Result<(), Error> {
-        limit("the id", id.len(), MAX_REQUEST_ID)?;
+        request_id(id)?;
         limit("the title", title.len(), MAX_TITLE)?;
         limit("the file name", suggested.len(), MAX_FILE_NAME)?;
+        // A name, not a path: the user chooses the folder.
+        if suggested.is_empty()
+            || suggested == "."
+            || suggested == ".."
+            || suggested
+                .chars()
+                .any(|c| c.is_control() || c == '/' || c == '\\')
+        {
+            return Err(err(ErrorCode::Invalid, "the file name is not a plain name"));
+        }
         limit("the data", data.len(), MAX_FILE)?;
         let p = self.permit("files.dialog", Some("save"))?;
         self.api.files_save(&p, id, title, suggested, data)
     }
 
     pub fn files_take(&self, id: &str) -> Result<Option<Vec<u8>>, Error> {
-        limit("the id", id.len(), MAX_REQUEST_ID)?;
+        request_id(id)?;
         let p = self.permit("files.dialog", Some("open"))?;
         self.api.files_take(&p, id)
     }

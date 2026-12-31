@@ -732,6 +732,13 @@ fn example_board_71() {
         "{calls:?}"
     );
     assert!(!calls.iter().any(|c| c.starts_with("run_command")));
+    // Export: the file dialog is asked for, with the right `files.dialog`.
+    p.command("export", &[]).unwrap();
+    assert!(
+        p.api.calls().iter().any(|c| c.starts_with("files_save")),
+        "{:?}",
+        p.api.calls()
+    );
     p.assert_only_declared_rights();
 }
 

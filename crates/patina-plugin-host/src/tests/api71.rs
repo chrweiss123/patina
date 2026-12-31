@@ -143,9 +143,19 @@ fn a_file_dialog_needs_its_right_and_is_bounded() {
         g.files_open("a", &"t".repeat(crate::limits::MAX_TITLE + 1), &[]),
         g.files_save("a", "t", &"n".repeat(crate::limits::MAX_FILE_NAME + 1), b""),
         g.files_save("a", "t", "x", &vec![0; crate::limits::MAX_FILE + 1]),
+        // A name is not a path, and the id is not empty or a control character.
+        g.files_save("a", "t", "../x", b""),
+        g.files_save("a", "t", "a/b.txt", b""),
+        g.files_save("a", "t", "a\\b", b""),
+        g.files_save("a", "t", "..", b""),
+        g.files_save("a", "t", "", b""),
+        g.files_save("a", "t", "x\n", b""),
+        g.files_open("", "t", &[]),
+        g.files_open("a\u{7}", "t", &[]),
     ] {
         assert!(bad.is_err(), "{bad:?}");
     }
+    assert!(g.files_take("").is_err());
     assert_eq!(
         api.calls().len(),
         3,

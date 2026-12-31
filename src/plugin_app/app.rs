@@ -296,6 +296,7 @@ impl App {
         }
         // A stopped plugin may have left a sidebar open that no longer exists.
         self.plugin_drop_gone_views();
+        self.plugin_drop_gone_file_dialog();
         tasks.push(self.plugin_fetch_trees());
         Task::batch(tasks)
     }
@@ -375,6 +376,12 @@ impl App {
                 let (answer, task) = self.plugin_open_view(&plugin, &id);
                 let _ = reply.send(answer);
                 task
+            }
+            Request::File { plugin, ask, reply } => {
+                let instance = self.plugins.instance_of(&plugin);
+                let answer = self.plugin_file_dialog(&plugin, instance, ask);
+                let _ = reply.send(answer);
+                Task::none()
             }
             Request::Toast {
                 plugin,
