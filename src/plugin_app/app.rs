@@ -475,7 +475,7 @@ impl App {
         self.run_plugin_command_with(plugin, command, Vec::new())
     }
 
-    fn run_plugin_command_with(
+    pub(crate) fn run_plugin_command_with(
         &mut self,
         plugin: &str,
         command: &str,
@@ -565,13 +565,15 @@ impl App {
                 let owner = c.owner.as_str().strip_prefix("plugin.")?;
                 let id = PluginId(owner.to_owned());
                 let command = super::convert::local(&id, c.value.id.as_str())?;
-                let default = self
+                let binding = self
                     .plugins
                     .active
                     .bindings
                     .iter()
                     .find(|b| b.owner == c.owner && b.value.command == c.value.id)
-                    .and_then(|b| crate::keymap::Chord::parse(&b.value.chord.to_string()).ok());
+                    .map(|b| &b.value);
+                let default =
+                    binding.and_then(|b| crate::keymap::Chord::parse(&b.chord.to_string()).ok());
                 Some(crate::keymap::PluginCommand {
                     plugin: owner.to_owned(),
                     command: command.to_owned(),
@@ -583,6 +585,10 @@ impl App {
                         ],
                     ),
                     default,
+                    when: c.value.when.clone(),
+                    specs: c.value.args.clone(),
+                    key_when: binding.map(|b| b.when.clone()).unwrap_or_default(),
+                    key_args: binding.map(|b| b.args.clone()).unwrap_or_default(),
                 })
             })
             .collect()

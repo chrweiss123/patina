@@ -691,7 +691,11 @@ mod tests {
         let store = open(data.path(), "demo", MAX_TOTAL);
         store.set("a", b"1").unwrap();
         assert!(!file(data.path()).exists());
-        std::thread::sleep(DEBOUNCE * 3);
+        // The write follows the pause; wait for it, however busy the machine is.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !file(data.path()).exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(DEBOUNCE);
+        }
         assert!(file(data.path()).exists());
         store.set("b", b"2").unwrap();
         flush_all();

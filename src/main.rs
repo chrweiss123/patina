@@ -5021,6 +5021,8 @@ impl App {
         let ai_page = message == settings_ui::Message::Select(settings_ui::Category::Ai)
             && dialog.category != settings_ui::Category::Ai;
         let outcome = dialog.update(message, &self.settings, &self.keymap);
+        // Texts of plugin settings that were flushed along (a page was left).
+        let flushed_plugins = dialog.take_plugin_changes();
         // A selection that moved out of its list box (added, copied, moved) is scrolled to.
         let reveal = dialog.take_reveal().map_or_else(Task::none, |(id, y)| {
             iced::widget::operation::scroll_to(
@@ -5095,7 +5097,8 @@ impl App {
             Task::none()
         };
         let repos = self.plugin_repos_load();
-        Task::batch([task, reveal, scroll, hosts, keys, repos])
+        let plugins = self.plugin_setting_changes(flushed_plugins);
+        Task::batch([task, reveal, scroll, hosts, keys, repos, plugins])
     }
 
     /// Closes the settings dialog; text edits that wait to be applied are applied first.
@@ -5106,13 +5109,17 @@ impl App {
 
     fn close_settings(&mut self) -> Task<Message> {
         self.settings_window = None;
-        let pending = self
-            .settings_dialog
-            .take()
-            .and_then(|mut dialog| dialog.finish(&self.settings));
-        pending.map_or_else(Task::none, |settings| {
+        let mut plugin_changes = Vec::new();
+        let pending = self.settings_dialog.take().and_then(|mut dialog| {
+            let pending = dialog.finish(&self.settings);
+            plugin_changes = dialog.take_plugin_changes();
+            pending
+        });
+        let plugins = self.plugin_setting_changes(plugin_changes);
+        let applied = pending.map_or_else(Task::none, |settings| {
             self.update_message(Message::settings_changed(settings))
-        })
+        });
+        Task::batch([plugins, applied])
     }
 
     /// Keys while the settings dialog is open: nothing reaches the shell. Escape and the

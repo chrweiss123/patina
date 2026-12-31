@@ -649,3 +649,62 @@ fn bindings_serialize() {
     let read = serde_json::from_str::<Binding>(&text).unwrap();
     assert!(Keymap::new().add(read).is_err());
 }
+
+#[test]
+fn a_chord_the_user_gives_twice_goes_to_the_newer_choice() {
+    let mut km = Keymap::new();
+    km.add(bind("ctrl+alt+a", "a.one", Source::Default))
+        .unwrap();
+    km.add(bind("ctrl+alt+b", "b.two", Source::Default))
+        .unwrap();
+    km.rebind(&cid("a.one"), Some(chord("ctrl+alt+x"))).unwrap();
+    km.rebind(&cid("b.two"), Some(chord("ctrl+alt+x"))).unwrap();
+    // Not ambiguous: the newer choice runs, the older one has no shortcut now.
+    assert_eq!(
+        km.lookup(&chord("ctrl+alt+x"), &Context::default()),
+        run("b.two")
+    );
+    assert!(km.conflicts().is_empty(), "{:?}", km.conflicts());
+    assert!(km.is_unbound(&cid("a.one")));
+    assert_eq!(km.chord_of(&cid("a.one")), None);
+    // What is stored reads back as the same keymap.
+    let stored = km.user_overrides();
+    assert_eq!(stored["a.one"], "");
+    assert_eq!(stored["b.two"], "ctrl+alt+x");
+    let mut again = Keymap::new();
+    again
+        .add(bind("ctrl+alt+a", "a.one", Source::Default))
+        .unwrap();
+    again
+        .add(bind("ctrl+alt+b", "b.two", Source::Default))
+        .unwrap();
+    assert!(again.apply_overrides(&stored).is_empty());
+    assert_eq!(again, km);
+    // A default on the chord is still only shadowed (the user's wins, the clash is shown).
+    let mut km = Keymap::new();
+    km.add(bind("ctrl+alt+x", "c.three", Source::Default))
+        .unwrap();
+    km.rebind(&cid("b.two"), Some(chord("ctrl+alt+x"))).unwrap();
+    assert_eq!(
+        km.lookup(&chord("ctrl+alt+x"), &Context::default()),
+        run("b.two")
+    );
+    assert!(!km.is_unbound(&cid("c.three")));
+    assert_eq!(km.conflicts().len(), 1);
+    // Where the two cannot apply together nothing is taken away.
+    let mut km = Keymap::new();
+    km.add(bind("ctrl+alt+a", "a.one", Source::Default).with_when(when("focus == \"input\"")))
+        .unwrap();
+    km.add(bind("ctrl+alt+b", "b.two", Source::Default).with_when(when("focus == \"terminal\"")))
+        .unwrap();
+    km.rebind(&cid("a.one"), Some(chord("ctrl+alt+x"))).unwrap();
+    km.rebind(&cid("b.two"), Some(chord("ctrl+alt+x"))).unwrap();
+    assert_eq!(
+        km.lookup(&chord("ctrl+alt+x"), &ctx(&[("focus", "input")])),
+        run("a.one")
+    );
+    assert_eq!(
+        km.lookup(&chord("ctrl+alt+x"), &ctx(&[("focus", "terminal")])),
+        run("b.two")
+    );
+}
