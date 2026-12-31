@@ -4728,6 +4728,10 @@ mod tests {
                 if matches!(key, "appearance.scheme" | "appearance.font_size") {
                     continue;
                 }
+                // The KeePass files are the rows of the "Sources" card of the Secrets page.
+                if key == "secrets.kdbx_files" {
+                    continue;
+                }
                 let title = state
                     .catalog
                     .shown(&state.schema.item(key).expect("in the schema").title);

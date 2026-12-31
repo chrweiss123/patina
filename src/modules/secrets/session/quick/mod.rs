@@ -26,6 +26,7 @@ pub mod blob;
         reason = "the tests use fake holders; the system holders are built by the app outside tests"
     )
 )]
+#[cfg(not(fuzzing))]
 mod keyring;
 #[cfg_attr(
     test,
@@ -54,6 +55,7 @@ pub use blob::Reopened;
         reason = "the tests use fake holders; the system holders are built by the app outside tests"
     )
 )]
+#[cfg(not(fuzzing))]
 pub use keyring::KeyringHolder;
 #[cfg_attr(
     test,

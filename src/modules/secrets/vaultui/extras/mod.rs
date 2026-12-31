@@ -14,6 +14,7 @@ use crate::modules::secrets::settings::{Shown, Typed};
 use crate::modules::secrets::tools::health::Report;
 use crate::settings_ui::Message;
 
+#[cfg(not(fuzzing))]
 pub mod app;
 pub mod de;
 mod generator;

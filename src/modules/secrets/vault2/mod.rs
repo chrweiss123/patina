@@ -14,14 +14,12 @@
 //!   the version 1 vault.
 
 pub mod aead;
-#[cfg(not(fuzzing))]
 mod backup;
 pub mod counter;
 pub mod crypto;
 pub mod de;
 pub mod entry;
 pub mod format;
-#[cfg(not(fuzzing))]
 mod harden;
 pub mod image;
 #[cfg(test)]
@@ -29,15 +27,12 @@ mod kat;
 #[cfg(test)]
 mod kat_data;
 pub mod kdf;
-#[cfg(not(fuzzing))]
 mod legacy;
 pub mod locks;
 pub mod recovery;
-#[cfg(not(fuzzing))]
 mod store;
 #[cfg(test)]
 mod tests;
-#[cfg(not(fuzzing))]
 mod vault;
 
 use std::fmt;
@@ -45,7 +40,6 @@ use std::io;
 
 pub use aead::Cipher;
 #[allow(unused_imports, reason = "for the pages of the UI stage")]
-#[cfg(not(fuzzing))]
 pub use backup::{BackupLocks, RestoreOptions};
 #[cfg(test)]
 pub use counter::MemoryCounters;
@@ -53,12 +47,10 @@ pub use counter::MemoryCounters;
 pub use counter::{CounterError, CounterStore, Mark};
 pub use format::{FactorKind, FactorRef, Id};
 #[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
-#[cfg(not(fuzzing))]
 pub use harden::Hardening;
 #[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
 pub use kdf::{calibrate, lanes_here, KdfParams, Policy, Preset};
 #[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
-#[cfg(not(fuzzing))]
 pub use legacy::{inspect_legacy, migrate_legacy, LegacyInfo, Migrated};
 #[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
 pub use locks::{FactorError, FactorSecret, FactorSource, NewFactor, NoFactors};
@@ -66,7 +58,6 @@ pub use recovery::RecoveryCode;
 #[cfg(all(test, not(fuzzing)))]
 pub use vault::test_env;
 #[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
-#[cfg(not(fuzzing))]
 pub use vault::{
     default_path, ChangeOptions, Credential, Env, KeyringState, LockInfo, LockType, MemoryLock,
     OpenOptions, Phase, Progress, RekeyReport, Status, Vault,

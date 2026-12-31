@@ -29,6 +29,7 @@ use crate::modules::secrets::vault::{Password, MIN_PASSWORD_CHARS};
 use crate::modules::secrets::vault2::{Cipher, Id, KdfParams, Policy, RecoveryCode};
 use crate::settings_ui::Message;
 
+#[cfg(not(fuzzing))]
 pub mod app;
 pub mod de;
 mod view;

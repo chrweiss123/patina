@@ -18,7 +18,9 @@ use crate::modules::secrets::session::{QuickMode, RuleId, Unavailable};
 use crate::settings_ui::Message;
 use crate::ui::{self, Hue};
 
+#[cfg(not(fuzzing))]
 pub mod app;
+#[cfg(not(fuzzing))]
 pub mod bar;
 pub mod de;
 pub mod page;

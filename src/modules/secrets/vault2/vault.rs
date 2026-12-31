@@ -43,7 +43,7 @@ impl Env {
     }
 
     /// The real limits and the keyring of the session.
-    #[cfg(not(test))]
+    #[cfg(not(any(test, fuzzing)))]
     pub fn system() -> Env {
         Env::new(
             Policy::CURRENT,

@@ -235,6 +235,22 @@ fn the_protection_bar_tells_the_truth_about_the_vault() {
     assert!(seen.contains("Change parameters"), "{seen}");
 }
 
+#[test]
+fn the_protection_bar_warns_when_the_key_is_not_fully_protected_in_memory() {
+    let mut rig = Rig::new();
+    rig.make_vault(false);
+    assert!(!rig.says("could not be fully protected in memory"));
+    rig.app
+        .settings_dialog
+        .as_mut()
+        .unwrap()
+        .secrets
+        .shown
+        .info
+        .memory_weak = true;
+    assert!(rig.says("could not be fully protected in memory"));
+}
+
 // ----- unlock and lock ------------------------------------------------------------------------
 
 #[test]
