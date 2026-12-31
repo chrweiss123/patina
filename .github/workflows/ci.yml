@@ -405,8 +405,12 @@ jobs:
     env:
       SHARD: ${{ matrix.shard }}
       SHARDS: 4
-      # Per target: 2 minutes, 15 in the nightly run.
-      SECONDS_PER_TARGET: ${{ inputs.nightly && 900 || 120 }}
+      # At most per target: 2 minutes, 15 in the nightly run. A shard's targets run one per
+      # core, so its time is rounds x per-target time; ci/fuzz-seconds.sh shortens the time per
+      # target until the fuzzing of a shard fits FUZZ_BUDGET (the job has 90 minutes, minus
+      # about 10 for the set-up, the cache and the crash report). 81 targets: 600 s each.
+      SECONDS_CAP: ${{ inputs.nightly && 900 || 120 }}
+      FUZZ_BUDGET: 3600
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -428,7 +432,9 @@ jobs:
           for i in "${!all[@]}"; do
             if (( i % SHARDS == SHARD - 1 )); then mine+=("${all[$i]}"); fi
           done
-          echo "Targets: ${mine[*]}"
+          SECONDS_PER_TARGET=$(ci/fuzz-seconds.sh "${#mine[@]}" "$(nproc)" "$FUZZ_BUDGET" "$SECONDS_CAP")
+          export SECONDS_PER_TARGET
+          echo "Targets (${SECONDS_PER_TARGET} s each): ${mine[*]}"
           mkdir -p fuzz-logs
           fuzz_one() {
             target=$1
