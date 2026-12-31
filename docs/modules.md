@@ -133,7 +133,7 @@ themes, the Modules page) and cannot be switched off. Two modules never own the 
 | `secrets` | `secrets.*` (`details`) | Secrets | `secrets.*` |
 | `checks` | none (a timer, no command) | Connection checks | none of its own |
 | `soc` | `soc.*` (`timeline`, `triage`, `decode`, `iocs.find`, `iocs.block`, `iocs.copy`, `iocs.copy-defanged`) | SOC tools | none of its own |
-| `relay` | `relay.*` (`share.pane`, `panel`, `stop`) | Remote access | `relay.*`, `remote.*`, `share.*`, `ssh.share` |
+| `relay` | `relay.*` (`share.pane`, `panel`, `stop`) | Remote access | `relay.*`, `remote.*`, `share.*` |
 | `broadcast` | `broadcast.*` (`menu`, `input.toggle`, `start.tab`, `start.group`, `stop`, `pick`, `click`, `result`, `copy-hosts`, `pane.toggle`) | Broadcast | none of its own |
 | `agents` | none | Coding agents | `ai.agent.*` |
 | `tunnels` | `tunnels.*` (`list`, `vpn`) | Tunnels, VPN | `tunnel.*`, `vpn.*` |

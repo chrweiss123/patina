@@ -23,7 +23,7 @@ run it? Then it runs.
   system policy still counts (see "Who may run a command").
   Most commands need `commands.invoke`; the ones that type into a pane, record, copy secrets or
   open connections name the right of that feature (`pane.send`, `evidence.record`,
-  `secrets.read`, `tunnel.start`, `ssh.share`, …, see the rights catalogue).
+  `secrets.read`, `tunnel.start`, `share.start`, …, see the rights catalogue).
 - **default shortcut**, if it has one. Where two commands share a chord, their `when` must tell
   them apart.
 
@@ -44,6 +44,9 @@ One rights engine (`rights_app`, see [Rights](rights.md)) decides for every call
   resources, which a command does not carry, so neither stops the user. `commands.invoke` is the
   right of plugins to run commands by name; a policy line against it never takes the menus and
   shortcuts away from the user.
+- **Two exceptions.** `presentation.toggle` is for the user only: no plugin, script or AI turns the
+  presentation mode off, whatever it was granted. `relay.stop` (the emergency stop) and `relay.panel`
+  only end or show things, so a policy against relays does not take them from the user.
 - **A module that is off** runs nothing for any caller, whatever the rights say: the command
   is not in the registry. The user is told that the module is off.
 

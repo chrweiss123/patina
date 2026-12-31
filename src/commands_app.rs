@@ -10,7 +10,7 @@
 
 use iced::Task;
 use patina_commands::{Args, Caller, Executor, Lookup, Outcome, RightCheck, RunError};
-use patina_ids::CommandId;
+use patina_ids::{CommandId, Right};
 use patina_when::Context;
 
 use crate::command_rights::CommandRights;
@@ -173,9 +173,16 @@ impl App {
         let ctx = self.command_context(false);
         let registry = self.keymap.registry();
         registry.authorize(id, args, &ctx, caller, rights)?;
+        if !caller.is_user() && USER_ONLY.contains(&id.as_str()) {
+            let right = registry.get(id).and_then(|c| c.right.clone());
+            return Err(RunError::Denied(
+                id.clone(),
+                right.unwrap_or_else(|| Right("commands.invoke".to_owned())),
+            ));
+        }
         // The registry asks only the other callers; the policy wins over the user as well.
         if let (true, Some(right)) = (
-            caller.is_user(),
+            caller.is_user() && !OPEN_TO_THE_USER.contains(&id.as_str()),
             registry.get(id).and_then(|c| c.right.as_ref()),
         ) {
             if !rights.allowed(caller, right) {
@@ -291,6 +298,14 @@ fn arg_text(value: &patina_commands::ArgValue) -> String {
         ArgValue::Host(key) => key.to_string(),
     }
 }
+
+/// Commands that only show or end things: the system policy never takes them from the user (the
+/// emergency stop works whatever it says); other callers still need their right.
+const OPEN_TO_THE_USER: &[&str] = &["relay.stop", "relay.panel"];
+
+/// Commands no plugin, script or AI runs, whatever it was granted: turning presentation mode off
+/// would show on a shared screen what it hides.
+const USER_ONLY: &[&str] = &["presentation.toggle"];
 
 /// Plugins, Lua, the AI and scripts run commands here. The task a handler returns is kept in
 /// `App::command_tasks` for `update` to hand to iced.

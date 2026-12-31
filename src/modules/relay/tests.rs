@@ -264,3 +264,55 @@ fn the_session_service_stays_down_for_a_module_that_is_off_in_the_file() {
     assert!(!crate::modules::store::switched_off(&file, "relay"));
     assert!(file.exists(), "the service only reads");
 }
+
+/// 2.4.0 offered "Show remote access" and the emergency stop whatever the policy said. They
+/// only show and end things, so a policy that closes the relays (and the direct path) must not
+/// refuse them to the user; a plugin or script still needs the relay right.
+#[test]
+fn the_emergency_stop_and_the_panel_stay_open_to_the_user_under_a_policy_against_relays() {
+    use crate::policy::{set_policy_for_test, Policy};
+    for deny in [
+        &["remote.relay.connect"][..],
+        &["remote.relay.connect", "remote.direct"][..],
+    ] {
+        let mut app = app();
+        set_policy_for_test(Policy::denying(deny));
+        for command in ["relay.stop", "relay.panel"] {
+            let run = |app: &mut App, caller: &Caller, allow: bool| {
+                app.run_command_with(
+                    &id(command),
+                    &patina_commands::Args::new(),
+                    caller,
+                    &|_: &Caller, _: &patina_ids::Right| allow,
+                )
+            };
+            let result = run(&mut app, &Caller::User, false);
+            assert!(result.is_ok(), "{command} under {deny:?}: {result:?}");
+            let plugin = Caller::Plugin(patina_ids::PluginId("demo".to_owned()));
+            assert!(run(&mut app, &plugin, false).is_err(), "{command}: a plugin needs the right");
+        }
+        set_policy_for_test(Policy::unrestricted());
+    }
+}
+
+/// "Share pane…" is the right `share.start`, not `ssh.share` (that is the sharing of ssh
+/// connections, a different feature): a policy against one must not decide for the other.
+#[test]
+fn sharing_a_pane_follows_the_sharing_right_and_not_the_ssh_connection_right() {
+    use crate::policy::{set_policy_for_test, Policy};
+    let run = |deny: &[&str]| {
+        let mut app = app();
+        set_policy_for_test(Policy::denying(deny));
+        let result = app.run_command_with(
+            &id("relay.share.pane"),
+            &patina_commands::Args::new(),
+            &Caller::User,
+            &crate::command_rights::CommandRights,
+        );
+        set_policy_for_test(Policy::unrestricted());
+        result.is_ok()
+    };
+    assert!(run(&["ssh.share"]), "no ssh connection sharing, pane sharing still open");
+    assert!(!run(&["share.start"]), "no sharing: the command is refused");
+    assert!(!run(&["share.*"]));
+}
