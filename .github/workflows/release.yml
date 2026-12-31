@@ -34,6 +34,15 @@ jobs:
         with:
           # The whole history: the last step checks that the tag commit is on main.
           fetch-depth: 0
+      # Before anything is signed or published: only a commit of main is released (publish.sh
+      # and the PKGBUILD step check it again, after the release exists; a tag on another branch
+      # would give a signed release without its repositories).
+      - name: The tag commit is on main
+        if: ${{ !inputs.dry_run }}
+        run: |
+          git fetch --no-tags -q origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD \
+            || { echo "::error::The tag commit is not on main: merge first, then tag the merge commit (RELEASING.md)."; exit 1; }
       - name: 'Dry run: the tag of the version in Cargo.toml'
         if: inputs.dry_run
         run: echo "DRY_RUN_TAG=v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)" >> "$GITHUB_ENV"
