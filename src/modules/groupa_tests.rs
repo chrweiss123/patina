@@ -141,3 +141,58 @@ fn the_level_for_scripts_is_never_loosened_while_the_vault_is_locked() {
     ))));
     assert_eq!(app.settings.secrets.script_access, Approval::Free);
 }
+
+#[test]
+fn started_with_all_of_them_off_nothing_of_them_shows_and_one_by_one_they_come_back() {
+    use crate::bars_store::Side;
+    let _reset = ResetLanguage;
+    let dir = crate::test_dir::TempDir::new();
+    let folder = dir.path().join("patina");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut toml = String::from("version = 1\n[modules]\n");
+    for owner in OWNERS {
+        toml.push_str(&format!("\"{owner}\" = false\n"));
+    }
+    std::fs::write(folder.join("modules.toml"), toml).unwrap();
+    let mut app = crate::test_env::app_with_config(dir.path());
+    assert!(app.modules.notices().is_empty(), "{:?}", app.modules.notices());
+    for lang in [Lang::En, Lang::De] {
+        i18n::set_language(lang);
+        for owner in OWNERS {
+            assert!(!app.modules.is_enabled(owner), "{owner}");
+        }
+        let palette = palette_ids(&app);
+        for owner in OWNERS {
+            let prefix = format!("cmd:{owner}.");
+            assert!(
+                !palette.iter().any(|p| p.starts_with(&prefix)),
+                "{owner}: {palette:?}"
+            );
+        }
+        for key in ["a", "f", "k", "v"] {
+            assert_eq!(key_command(&app, key, CSA), None, "{key}");
+        }
+        let docks: Vec<_> = app.dock_views(Side::Right).into_iter().map(|v| v.id).collect();
+        for view in ["files.tree", "ai.chat", "ai.agent", "search.panel"] {
+            assert!(!docks.contains(&view.to_owned()), "{view}");
+        }
+        for section in ["ai", "agents", "clipboard", "files", "blocks", "secrets"] {
+            assert!(!settings_has_section(&mut app, section), "{section}");
+        }
+        let _ = right_click(&mut app);
+        let _ = app.view();
+    }
+    // Back on one by one (the filler needs the secrets): every shortcut works again.
+    for owner in ["secrets", "filler", "ai", "agents", "files", "blocks", "clipboard"] {
+        let _ = app.switch_module(owner, true);
+        assert!(app.modules.is_enabled(owner), "{owner}");
+    }
+    for (key, command) in [
+        ("a", "ai.toggle"),
+        ("f", "files.toggle"),
+        ("v", "clipboard.history"),
+    ] {
+        assert_eq!(key_command(&app, key, CSA), Some(id(command)), "{command}");
+    }
+    let _ = app.view();
+}
