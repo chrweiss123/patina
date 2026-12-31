@@ -619,3 +619,75 @@ fn the_texts_of_the_page_are_in_german() {
     crate::i18n::tests::assert_translated(include_str!("page.rs"));
     crate::i18n::tests::assert_translated(include_str!("../settings.rs"));
 }
+
+/// The page in its states (no vault, locked, unlocked with the table, the menu, the editor,
+/// a question), both languages and schemes, to look at:
+/// `PATINA_SCREENS_DIR=… cargo test page_shots -- --ignored`.
+#[test]
+#[ignore = "writes pictures to PATINA_SCREENS_DIR, to look at"]
+fn page_shots() {
+    use crate::schemes::Scheme;
+    let Some(dir) = std::env::var_os("PATINA_SCREENS_DIR") else {
+        eprintln!("PATINA_SCREENS_DIR is not set: no pictures");
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let size = iced::Size::new(1360.0, 900.0);
+    for (lang, l) in [(Lang::En, "en"), (Lang::De, "de")] {
+        for (scheme, s) in [(Scheme::PatinaDark, "dark"), (Scheme::PatinaLight, "light")] {
+            let mut rig = Rig::new();
+            let mut shot = |rig: &mut Rig, name: &str| {
+                set_language(lang);
+                crate::colors::set_scheme(scheme);
+                rig.app.w.window_width = size.width;
+                rig.app.w.window_height = size.height;
+                rig.app.w.anims.settle(|_| true);
+                crate::shots::shot(&rig.app, size, &dir, &format!("{l}-{s}-{name}"));
+            };
+            shot(&mut rig, "no-vault");
+            rig.make_vault(true);
+            rig.put(
+                "db-backup",
+                "Quince-47",
+                Some("admin"),
+                Approval::Confirm,
+                &["admin@db.example.com", "backup job"],
+            );
+            rig.put(
+                "deploy-token",
+                "Tamarind-99",
+                Some("ci"),
+                Approval::ConfirmTouch,
+                &["deploy.sh"],
+            );
+            rig.put(
+                "grafana",
+                "Pomelo-12",
+                Some("ops"),
+                Approval::Free,
+                &["grafana.example.net"],
+            );
+            rig.put("old-api", "Rowan-31", None, Approval::Blocked, &[]);
+            shot(&mut rig, "unlocked");
+            rig.msg(Msg::Menu("db-backup".into()));
+            shot(&mut rig, "menu");
+            rig.msg(Msg::Reveal("grafana".into()));
+            rig.msg(Msg::Reveal("deploy-token".into()));
+            shot(&mut rig, "reveal");
+            rig.msg(Msg::CancelReveal);
+            rig.msg(Msg::Edit("db-backup".into()));
+            shot(&mut rig, "editor");
+            rig.msg(Msg::Extras(super::extras::Msg::GenOpen));
+            shot(&mut rig, "generator");
+            rig.msg(Msg::Extras(super::extras::Msg::GenClose));
+            rig.msg(Msg::CancelEdit);
+            rig.lock();
+            shot(&mut rig, "locked");
+            rig.msg(Msg::Options(true));
+            shot(&mut rig, "locked-options");
+        }
+    }
+    set_language(Lang::En);
+    crate::colors::set_scheme(Scheme::PatinaDark);
+}

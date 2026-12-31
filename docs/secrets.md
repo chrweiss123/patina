@@ -47,41 +47,82 @@ vault, so choose it short.
 ## The Secrets page
 
 Settings → Security & privacy → Secrets (or "Secret details…" in the command palette while no
-vault is unlocked).
+vault is unlocked). At the top right of the page stands the state of the vault ("Vault
+unlocked · locks in 8 min") and **Lock**.
 
-- **Create a vault**: the password twice (a hint says how strong it looks), optionally
-  **Use a security key** (and its PIN, if it has one), and the tick that a lost password or
-  key cannot be recovered.
-- **Unlock** asks for the password (and a touch of the security key, if the vault has one).
-  Unlocking and changing the password run in the background: Argon2 takes about half a second,
-  a security key waits for its touch.
-- Unlocked, the page lists the secrets with their user, where they are used and their level
-  for scripts, never their values. The search finds names, users and places. **New secret**,
-  **Edit** and **Delete** (after a question) change the vault at once; **Lock** locks it;
-  **Change password** changes the password and, if you want, the security key.
-- **Show** reveals a value for 5 seconds; **Copy** puts it on the clipboard once. While
-  presentation mode is on, Show stays closed (values stay hidden); Copy still copies the real
-  value, as you asked for it by name. Copies of vault values never go into the
-  clipboard history (with presentation mode on or off), and the evidence log writes such a
-  value as `[SECRET]` when it shows up in a pane. The copy itself stays on the system
-  clipboard until something else is copied: locking the vault does not take it back, and every
-  program of your desktop session can read the clipboard.
-- "Where used" takes places separated by commas. A place written as a host (`db01`,
-  `admin@db01.example.com`, `ssh://admin@db01:22`) is what the password filler matches.
+**No vault yet.** The page offers **Create vault …**, which opens the [dialog](#dialogs-of-the-vault)
+with the protection levels. If Patina finds the vault of 3.0, a banner asks whether to take it over.
 
-- **Sources** (below the list, while the vault is unlocked) shows the
-  [password managers](#password-managers-read-only) Patina reads: their entries with user, URL
-  and the name scripts use, never values. **Unlock** and **Lock** act on a click only;
-  **Add KeePass file** takes the path of a `.kdbx` file and its password and/or key file
-  (Patina remembers the paths in `kdbx_files` of the [`[secrets]` section](configuration.md),
-  never the password); **Remove** takes a file off the list (the file stays).
-- **Scripts** sets the level for every script access (`script_access`) and shows the recent
-  accesses of the [access log](#scripts), with **Clear log**. While the vault is locked the
-  level can only be made stricter; loosening it needs the vault unlocked.
+**Locked.** The password (and a touch of the security key, if the vault has one) opens it:
+**Unlock**, or Enter in the field. "Key file or recovery code …" opens the other ways in. With
+"Quick unlock" switched on in [Locking & notices](secrets-locking.md), a button opens the vault
+again without the password for a while after an idle lock. Unlocking runs in the background:
+Argon2 takes about a second, a security key waits for its touch. What you type is wiped from
+Patina's memory once it was used, also when the password was wrong.
 
-What you type into the page's password and value fields is wiped from Patina's memory once it
-was used or the dialog closes; a wrong password leaves the field empty. The toolkit keeps short
-copies of its own while you type, which Patina cannot reach.
+**Unlocked.** From top to bottom:
+
+- **Protection.** What protects this vault: the key derivation (Argon2id, memory and passes), the
+  cipher, each security key or key file, whether a recovery code exists, how long one unlock takes on
+  this computer, and that the encryption is symmetric only (256-bit keys, no public-key part to
+  break, so quantum computers do not change the picture). A warning appears when no keyring holds
+  the counter that tells an old copy of the vault from the current one. The links open the dialogs:
+  **Change parameters …**, **Password …**, **Security keys …**, **Recovery code …**, **New key …**,
+  **Backup …**, **Restore …**.
+- **Secrets.** A table with name and user, where it is used and the level for scripts, never the
+  value. The search finds names, users and places. **New secret** opens the editor: name, value
+  (with the generator button, see [below](#extras)), user, where used, a note, how soon to change it,
+  and the level for scripts. The **eye** shows the value for 10 seconds, after the question the
+  level asks: free shows it at once; confirm and blocked ask first; confirm and touch asks, then
+  waits for a touch of the vault's security key. The **…** menu has **Edit**, **Copy**,
+  **Rename**, **Rotate** (the editor with a new generated value, shown once, to put where the old
+  one is used) and **Delete** (after a question). Everything in the vault is written at once.
+  **Copy** puts the value on the clipboard once and clears it again after the time of
+  `clipboard_clear_seconds` (30 seconds), only if it is still there.
+- **Sources** shows the [password managers](#password-managers-read-only) Patina reads: their
+  entries with user, URL and the name scripts use, never values. **Unlock** and **Lock** act on a
+  click only; **Add KeePass file** takes the path of a `.kdbx` file and its password and/or key
+  file (Patina remembers the paths in `kdbx_files` of the [`[secrets]` section](configuration.md),
+  never the password). Bitwarden is unlocked here, but logged in once in a terminal (`bw login`):
+  Patina does not log in for you. **Remove** takes a KeePass file off the list (the file stays);
+  like the level for scripts it waits for **Apply**.
+- **Scripts** sets the level for every script access (`script_access`): free, ask, ask and
+  touch, never. The stricter level wins: a secret's own level counts where it is stricter. The
+  last accesses are listed; more in the access log. While the vault is locked the level can only
+  be made stricter; loosening it needs the vault unlocked.
+- **Health check** and **Access log** (see [Extras](#extras)).
+
+Changes of settings on this page (the level for scripts, removing a KeePass file) collect in
+the bar at the bottom ("2 changes … Discard, Apply"), as everywhere in the sensitive pages.
+Steps that act on the vault itself (saving or deleting a secret, rekeying, a backup) are not
+settings: they ask on their own and run at once.
+
+Presentation mode masks names, users and places on the page, keeps every value hidden and the
+eye closed; the password fields and the recovery code show dots.
+
+Keyboard: Tab and Shift+Tab move through the controls, Enter presses a button or sends a field,
+the arrow keys choose in a row of options, Escape closes the generator, then a dialog, then the
+settings. Every icon button names itself in a tooltip.
+
+### Extras
+
+- **Password generator.** The button next to the value field opens a small box: a random
+  password (length, which kinds of characters, leave out look-alikes such as `O` and `0`) or a
+  passphrase of random words (count, separator, capital, number), with an estimate of its
+  strength in bits. **New** draws again, **Copy** puts it on the clipboard (cleared again after
+  a while), **Use** fills the value field. Nothing is drawn from a fixed list of patterns:
+  the characters come from the system's random generator.
+- **Change after.** In the editor, each secret follows the global limit
+  (`rotation_days` in the [`[secrets]` section](configuration.md), 0 is off), has a limit of
+  its own (1 to 3650 days) or never gets a reminder. The choice is one line `rotate: 90d` in
+  the note. An overdue secret carries a badge in the table.
+- **Health check.** The card lists what looks neglected, by name and number, never a value:
+  secrets that share one value, values that are old, secrets nobody has read for half a year
+  (judged by the access log, and skipped when the log does not reach back that far) and
+  secrets with no place of use. A click on a finding opens the entry.
+- **Access log.** The card shows the requests scripts made, newest first, filtered by secret,
+  program and outcome, with **Refresh** and **Clear log** (after a question). Names and programs
+  only, never a value; hidden in presentation mode.
 
 ## Dialogs of the vault
 
@@ -107,7 +148,7 @@ wipes what you typed; **Tab** moves only between the controls of the dialog.
 
 "Secret details…" in the command palette lists the names of the unlocked vault; choosing one
 opens a small card with its name, user, where it is used and its level for scripts, the value
-as dots, **Show** (5 seconds) and **Copy**. Escape or a click beside it closes the card; it
+as dots, **Show** (10 seconds) and **Copy**. Escape or a click beside it closes the card; it
 also closes when the vault locks.
 
 ## Password managers (read only)
@@ -298,15 +339,18 @@ plugin.
 
 ## How it is protected
 
-- The key (256 bits) comes from your password through Argon2id (RFC 9106) with 512 MiB of
-  memory and 3 passes (about 0.6 seconds on a current laptop; never less than 256 MiB and 3
-  passes), with a random salt. A vault file that asks for more than twice that (1 GiB, 6 passes,
-  8 lanes) is refused before any work: a damaged or hostile file cannot make Patina allocate
-  gigabytes or compute for minutes. With a security key, its `hmac-secret` answer is mixed in
-  (HKDF-SHA-512): neither the password nor the key alone opens the vault.
-- The file is encrypted and authenticated with XChaCha20-Poly1305, with a new random nonce for
-  every write; the header is authenticated too. A wrong password and a changed file give the
-  same message.
+- The key (256 bits) comes from your password through Argon2id (RFC 9106) with a random salt.
+  Three ready-made levels: Standard (256 MiB, 3 passes), High (1 GiB, 4 passes, the default) and
+  Maximum (2 GiB, 6 passes); your own values are held to a floor of 64 MiB and 3 passes. The time
+  one unlock takes is measured on this computer and shown. A vault file that asks for more than
+  the ceiling (4 GiB, 16 passes, 8 lanes) is refused before any work: a damaged or hostile file
+  cannot make Patina allocate gigabytes or compute for minutes. With a security key, its
+  `hmac-secret` answer is mixed in (HKDF-SHA-512): neither the password nor the key alone opens
+  the vault.
+- The file is encrypted and authenticated with XChaCha20-Poly1305, AES-256-GCM-SIV or both one
+  inside the other (your choice), with a new random nonce for every write; the header is
+  authenticated too. A wrong password and a changed file give the same message. The details are
+  in [The vault format 2](vault-format.md).
 - In memory, the key and the values sit in pages that are locked into RAM (never swapped, as
   far as the system's limit for locked memory allows), left out of core dumps and wiped after
   use. Values never appear in logs or error messages.

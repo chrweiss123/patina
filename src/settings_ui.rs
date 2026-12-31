@@ -2542,7 +2542,7 @@ impl State {
                         ]
                     ),
                 ]
-                .spacing(dim::space_xxl())
+                .spacing(ui::tokens().space.l)
                 .width(Length::Fill)
                 .into()
             }

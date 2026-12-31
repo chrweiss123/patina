@@ -325,6 +325,11 @@ pub fn approval_label(level: Approval) -> &'static str {
 impl State {
     /// What the application has now (after it opened the page, after every step, after a lock).
     pub fn show(&mut self, shown: Shown) {
+        // A message of the step before does not stay when the vault changes its phase (an old
+        // "created and unlocked" over the unlock form).
+        if shown.phase != self.shown.phase {
+            self.result = None;
+        }
         if shown.phase != Phase::Unlocked {
             // Locked: nothing of the vault stays on the page.
             self.editor = None;

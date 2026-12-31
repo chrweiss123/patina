@@ -65,6 +65,16 @@ fn press<'a>(label: &str, kind: Kind, msg: Option<Msg>) -> Element<'a, Message> 
     )
 }
 
+/// A text link in the accent colour, in the keyboard focus.
+fn link<'a>(label: &str, msg: Msg) -> Element<'a, Message> {
+    let message = send(msg);
+    focus::control(
+        ui::link(label.to_owned(), message.clone()),
+        Spec::press(Some(message)),
+        ui::tokens().radius.s,
+    )
+}
+
 /// [`press`] with an icon before the label.
 fn press_icon<'a>(name: Name, label: &str, kind: Kind, msg: Option<Msg>) -> Element<'a, Message> {
     let message = msg.map(send);
@@ -277,13 +287,13 @@ fn unlock_card(state: &State) -> Element<'_, Message> {
             (!busy).then_some(Msg::QuickUnlock),
         ));
     }
-    body = body.push(ui::link(
+    body = body.push(link(
         if state.options {
             tr("Fewer options")
         } else {
             tr("Key file or recovery code …")
         },
-        send(Msg::Options(!state.options)),
+        Msg::Options(!state.options),
     ));
     if state.options {
         let recovery_ready = !busy && !state.recovery.is_empty();
@@ -397,27 +407,15 @@ fn protection_card(state: &State) -> Element<'_, Message> {
         Hue::Success,
     ));
     let links = row![
-        press(
-            tr("Change parameters …"),
-            Kind::Ghost,
-            Some(open(Open::Params))
-        ),
-        press(tr("Password …"), Kind::Ghost, Some(open(Open::Password))),
-        press(
-            tr("Security keys …"),
-            Kind::Ghost,
-            Some(open(Open::Factors))
-        ),
-        press(
-            tr("Recovery code …"),
-            Kind::Ghost,
-            Some(open(Open::Recovery))
-        ),
-        press(tr("New key …"), Kind::Ghost, Some(open(Open::NewKey))),
-        press(tr("Backup …"), Kind::Ghost, Some(open(Open::Backup))),
-        press(tr("Restore …"), Kind::Ghost, Some(open(Open::Restore))),
+        link(tr("Change parameters …"), open(Open::Params)),
+        link(tr("Password …"), open(Open::Password)),
+        link(tr("Security keys …"), open(Open::Factors)),
+        link(tr("Recovery code …"), open(Open::Recovery)),
+        link(tr("New key …"), open(Open::NewKey)),
+        link(tr("Backup …"), open(Open::Backup)),
+        link(tr("Restore …"), open(Open::Restore)),
     ]
-    .spacing(look.space.xs)
+    .spacing(look.space.m)
     .wrap();
     let mut body = column![row(chips).spacing(look.space.s).wrap(), links].spacing(look.space.m);
     if info.counter_missing {

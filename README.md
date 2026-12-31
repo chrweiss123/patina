@@ -210,7 +210,10 @@ A short tour: [First steps](docs/getting-started.md). More in
   with approval levels, and the [password filler](docs/password-filler.md) – [Secrets](docs/secrets.md);
   3.1: [dialogs](docs/secrets.md#dialogs-of-the-vault) for protection levels with measured unlock times,
   cipher and second factor, a recovery code that is shown once and checked, encrypted backups
-  (weekly, optional) and restore, and taking over the vault of 3.0
+  (weekly, optional) and restore, and taking over the vault of 3.0; a new Secrets page with a
+  protection bar, the table of secrets with reveal by level, rename and rotate, a password
+  generator, a health check, the access log and a status pill; [locking and notices](docs/secrets-locking.md)
+  (the bar after an automatic lock, waiting accesses)
 - **Connection checks** (2.5): opt-in health badges in the pane header for Linux servers and
   Junos, Cisco, Aruba, Comware, VyOS and UniFi devices, read-only over the shared ssh connection,
   with your own profiles – [Connection checks](docs/connection-checks.md),

@@ -1761,6 +1761,33 @@ but too large to lock; sub-keys of single entries are wiped but live on the stac
 - **Wording.** The vault uses symmetric ciphers with 256-bit keys, so quantum computers do not weaken it
   meaningfully; it has no public-key part. The dialog says exactly that, not "post-quantum-safe".
 
+### The Secrets page (3.1)
+
+The page ([description](docs/secrets.md#the-secrets-page)) shows only what the application gives it:
+names, users, places and levels, never a value. A value comes to the page only for the eye and the
+editor, and leaves it again.
+
+- **Reveal.** The eye shows one value for 10 seconds, after the question its level asks (free: none;
+  confirm and blocked: one; confirm and touch: the question, then a touch of the vault's security key, and
+  an error when the vault has none). The value is wiped when the time is up, when the vault locks and when
+  the page closes. In presentation mode there is no reveal at all, and the editor's value stays dots.
+- **Copy** goes through the secret copy (never into the clipboard history, cleared again after the rule's
+  time only while it is still on the clipboard).
+- **Unlock form.** The password, the key file path and the recovery code are wiped buffers shown as dots,
+  taken out at the moment of the step and empty afterwards, whether it worked or not. A change of the vault's
+  state clears the last message, so an old "unlocked" does not stand over the form.
+- **Looser, never while locked.** The level for scripts can be made stricter at a locked vault, never
+  looser: the page offers no looser level and the application refuses one again (a toast says why), whatever
+  asks (page, import, reset).
+- **Settings wait, the vault does not.** The level for scripts and the removal of a KeePass file wait for
+  "Apply" with their own line; saving or deleting a secret, a new key or a backup act on the vault and ask
+  on their own.
+- **Presentation mode** masks names, users and places of the page; the password fields and the recovery
+  code are dots; the access log card and the health check use the same masking.
+- **What the page says of the protection** comes from the open vault (key derivation, cipher, factors,
+  measured unlock time); the line on quantum computers is the one of the dialogs, true for symmetric
+  256-bit keys only.
+
 ## Patina Secrets: scripts (2.4)
 
 `patina secret get` and `patina run` ask the running Patina for secrets
