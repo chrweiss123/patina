@@ -230,6 +230,11 @@ mod tests {
             .into_iter()
             .map(|(_, source)| source)
             .collect();
+        // Every id-like word of the sources once: a search of the whole text for each message
+        // takes a minute in a debug build.
+        let words: std::collections::HashSet<&str> = sources
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .collect();
         for builtin in BUILTINS {
             for ftl in [builtin.en, builtin.de] {
                 for line in ftl.lines().filter(|l| !l.starts_with(['#', ' '])) {
@@ -238,7 +243,7 @@ mod tests {
                     };
                     let id = id.trim();
                     assert!(
-                        id.starts_with("cmd-") || sources.contains(id),
+                        id.starts_with("cmd-") || words.contains(id),
                         "{}: the message `{id}` is used by no code",
                         builtin.id
                     );
