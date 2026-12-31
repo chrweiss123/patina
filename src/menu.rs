@@ -1373,9 +1373,7 @@ pub fn overlay<'a>(
             shown,
             edge_gap(),
             Message::Close,
-            move || {
-                menu_widget(&items, &extras, &plugins, &modules, shown, anim, highlight)
-            },
+            move || menu_widget(&items, &extras, &plugins, &modules, shown, anim, highlight),
         )
     })
     .into()
@@ -1664,15 +1662,7 @@ mod tests {
                 Vec::new(),
             );
             let items = items(true, &keymap);
-            let _ = menu_widget(
-                &items,
-                &[],
-                &[],
-                &[],
-                size_of(&items, &[]),
-                1.0,
-                highlight,
-            );
+            let _ = menu_widget(&items, &[], &[], &[], size_of(&items, &[]), 1.0, highlight);
         }
     }
 
