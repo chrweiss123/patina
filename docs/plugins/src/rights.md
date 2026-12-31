@@ -10,7 +10,7 @@ script gets `denied` for it. Every call is checked again at run time.
 | Right | Resource | What it opens |
 |---|---|---|
 | `log` | | the plugin's log lines |
-| `net.fetch` | the target (`[net]` name) | https requests to the approved targets |
+| `net.fetch` | the target (`[net]` name or `net_target` key) | https requests to the approved targets, and to the address the user typed in a `net_target` setting |
 | `store` | | the plugin's own key-value store |
 | `secrets.use` | the secret's name | naming a secret in a request; Patina adds the value, the plugin never sees it |
 | `secrets.list` | | which secret names exist, never a value |

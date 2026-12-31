@@ -367,6 +367,7 @@ fn get(
             connect: net::CONNECT,
             total,
         },
+        public_only: false,
     };
     let got = client.fetch(&plan, &[], total).map_err(fetch_text)?;
     if got.status != 200 {

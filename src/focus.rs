@@ -305,6 +305,8 @@ pub enum Scope {
     Decoder,
     /// The IOC card (SOC tools).
     Iocs,
+    /// The file dialog of a plugin.
+    FileDialog,
     /// The card "Documentation from command blocks".
     Docs,
     /// The card of watch mode.

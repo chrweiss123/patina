@@ -14,7 +14,8 @@ component to the new interface when it loads it.
 The text form is the minimum: a Patina that only knows 7.0 refuses `api = "7.1"` with "api must
 be the number 7", so a store or repository can keep a plugin of 7.1 away from an older Patina by
 the manifest alone. The new rights (`commands.patina`, `dock.open`, `pane.host`, `files.dialog`),
-the key `[commands]`, `code_marks` and `[docks.enabled_by]` need `api = "7.1"`. The WIT package is
+the key `[commands]`, `code_marks`, `[docks.enabled_by]` and the setting kinds `net_target`, `button` and `tree`, and
+the `color` of a choice need `api = "7.1"`. The WIT package is
 `patina:plugin@7.1.0`; the 7.0 file is kept as `wit/v7.0/patina-plugin.wit`.
 
 ## What a plugin can do now
@@ -30,7 +31,9 @@ the key `[commands]`, `code_marks` and `[docks.enabled_by]` need `api = "7.1"`. 
 | Struck text, a check box | `strike` span style, `checkbox` node | none |
 | The host of a pane | `panes.host(pane)` | `pane.host` |
 | Time, time zone, language | `env.now()`, `env.language()`, event `locale.changed` | none |
-| A file the user picks | `files.open`, `files.save`, `files.take` (interface only: the dialog follows) | `files.dialog` |
+| A file the user picks | `files.open`, `files.save`, `files.take` | `files.dialog` |
+| An address the user types | setting kind `net_target`, used as a `net.fetch` target | `net.fetch` |
+| Coloured values, a button and rows on the settings page | `color` of a choice, setting kinds `button` and `tree` | `dock.settings` (`dock.command` for a button) |
 
 ## Patina commands
 
@@ -130,5 +133,114 @@ the event `locale.changed` with `{"language":"de"}` to every plugin that subscri
 
 ## Files the user picks
 
-See [Host functions](host.md#files). The plugin never learns a path and never lists a folder.
-The dialog is not built into Patina yet: until it is, the three calls return `unavailable`.
+Right `files.dialog`. See also [Host functions](host.md#files). The user alone chooses the path.
+The plugin never learns it and never lists a folder.
+
+- **Open.** `files.open(id, title, extensions)` opens a card that names the plugin, shows the
+  plugin's `title` below as a line of its own, and asks for a path (a full path or one starting
+  with `~/`). Patina reads the file: a regular file of at most 4 MiB (no folder, device or
+  pipe), with an ending from `extensions` when the call gave some. The bytes wait in the
+  plugin's API; `files.take(id)` hands them over once, within 60 seconds.
+- **Save.** `files.save(id, title, suggested, data)` offers `data` (at most 4 MiB). The field
+  starts with `~/<suggested>`, and the user may change all of it. `suggested` is a plain file
+  name, not a path. Patina writes a new file with mode 600, complete or not at all. A file that
+  exists is replaced only after the card asked and the user said yes; the old file stays whole
+  until the new one is written. A link, a folder or a device is never written to.
+- **The answer.** The event `file.chosen` (no subscription, no right) holds `id`, `kind`
+  (`open` or `save`), `name` (the file name without its folder), `size` and `ok`. A cancelled
+  dialog and a stopped plugin give `ok: false` and an empty name. A wrong choice (too large,
+  wrong ending, no such file) is shown on the card and the user tries again: the plugin hears
+  nothing until the dialog ends.
+- **Limits.** One dialog at a time in all windows, and none while another question is open (the
+  call returns `unavailable`; ask again later). Four calls a minute per plugin. The keyboard
+  starts on Cancel, so a stray Enter cancels. Presentation mode masks the path and the name on
+  the card and in the event. The path never goes into the event, a log or an error that the
+  plugin sees.
+
+There is no folder browser: the user types or pastes the path, as in every other dialog of
+Patina that takes a path.
+
+## An address the user types
+
+Until 7.0 every network target stood in `plugin.toml`, so a plugin for a server the user runs
+(a monitoring system, a wiki) could not know the address. A setting of the kind `net_target`
+holds an address the user types, **inside a schema that `plugin.toml` declares and the user
+approved at install**:
+
+```toml
+[[rights]]
+id = "net.fetch"
+why = "Reads the alarms of the monitoring server you enter."
+
+[[settings.items]]
+key = "server"                 # also the target name for net.fetch
+title = "setting-server"
+kind = "net_target"
+host = "*.example.org"         # a name or *.suffix (two labels behind *.); omit with ip = true
+ports = [443, 8443]            # 1 to 8 ports, default [443]
+ip = false                     # accept IP address literals (default false)
+private = false                # accept private and local addresses (default false)
+default = ""                   # empty, or an address that fits the schema
+```
+
+- **The user approves the schema at install.** With the right `net.fetch` the install review has
+  a tick "May contact a server you type for *key*: *schema*" for each such setting, like the
+  ticks of the `[net]` servers. Without the tick the typed address is no target. An update that
+  changes the schema (another host, port, `ip` or `private`) asks again.
+- **The user types it, the plugin cannot.** `settings.set` on the key is `denied`. The Plugins
+  page stages the change and shows old and new value in the confirm bar; nothing is used until
+  the user presses Apply.
+- **What is accepted.** `host`, `host:port` or `https://host[:port][/]`, an IPv6 literal in
+  brackets. No user name, path, query or fragment, no other scheme. The port must be one of
+  `ports`. The name must match `host`. Patina stores the normal form (lower case, no scheme, no
+  `:443`). Anything else is refused on the page and the old value stays.
+- **Public addresses only, unless the schema says `private = true`.** A literal that is private,
+  loopback, link-local, shared (CGNAT), documentation, multicast or reserved is refused, and so
+  are `localhost` and `*.localhost`. When Patina connects it checks the addresses the name
+  resolves to as well and drops the non-public ones (DNS rebinding); the connection fails if
+  none is left. Behind a configured proxy the proxy resolves the name again, so Patina checks
+  the name beforehand and the proxy's own rules remain the last line there.
+- **The same gate as a `[net]` target.** The key is the name for `net.fetch`; the right
+  `net.fetch` is needed (a manifest with the setting and without the right is refused), and
+  the key must not also be a `[net]` name. The rights engine and the policy see the address
+  (`only = ["net.fetch=a.example.org:8443"]`, `never` too), not the key, and a changed or
+  cleared address takes effect at once. Over https only, like every target. At most 8 `net_target`
+  settings (besides the 8 `[net]` targets).
+- **Presenting.** The field on the page is masked like every other text while presentation mode
+  is on (names with dots and IP addresses; a one-word name only when it is a host Patina knows).
+- **In `init`.** Register the item as `kind = "text"` in Lua (`text` in Rust); the manifest alone
+  knows the schema. The plugin reads the value with `settings.get` (right `settings`).
+
+## Settings pages with colours, buttons and rows
+
+A plugin's settings page is built by Patina from `plugin.toml` ([Settings pages](dock-settings.md)).
+API 7.1 adds three things to it. Everything stays inside the page's own look: a plugin names
+**design tokens**, never a raw colour, and draws nothing itself.
+
+- **Coloured choices.** `choices = [{ value = "ok", label = "state-ok", color = "success" }, ...]`.
+  The colour is `accent`, `success`, `warning`, `danger`, `info` or `purple`; the page shows a dot
+  of that colour before the choice in force. A choice without `color` looks as before.
+- **A button.** `kind = "button"`, `command = "<id>"`, optional `label = "<message id>"` (without
+  one the button says "Run"). `command` must be one of the plugin's own commands in
+  `[docks] command`. Pressing the button does what choosing that command in the palette does,
+  with the same checks and limits; a button needs no right of its own beyond `dock.command`, and
+  it holds no value (`default` is left out, `settings.set` on it is `invalid`).
+- **Rows to read.** `kind = "tree"` shows a list of up to three levels that the plugin writes
+  with `settings.set(key, json)` (right `settings`) and the user only reads. The text is
+  `[{"label":"web-01","value":"3 open","color":"danger","children":[{"label":"disk full"}]}]`:
+  at most 200 rows, 120 characters a label or value, 32 KiB, no control or hidden characters,
+  `color` as above. Anything else is refused as `invalid` and the old rows stay. The page shows
+  the new rows at once. The rows are no setting the user can change: they never count as
+  "changed" and "Reset" leaves them alone.
+
+In `init`, register a button and a tree as `kind = "text"` with `default = ""` (the manifest knows
+what they are), and a coloured choice with the same `color` as plugin.toml: what `init` registers
+must still be what plugin.toml declares.
+
+**Why not an embedded plugin view.** The page could have shown a view of the plugin (the UI tree
+of API 5). That would put code-drawn content, its events and its size and focus rules inside the
+settings window, and every plugin could then draw anything there. The three small kinds cover
+what the plugins asked for (a state in colour, an action, a list to read), keep Patina's own
+design, search and keyboard focus, and give the plugin nothing it cannot already do. A plugin
+that needs more still has its own sidebar view ([Own sidebar view](#own-sidebar-view)), which a
+button can open: the button's command calls `docks.open-view`.

@@ -60,7 +60,8 @@ These rules tie the lists together:
 - A list needs its right and a right needs its list: `sidebar` needs `dock.sidebar`, `pane` needs
   `dock.pane`, and so on (`dock.pane.header`, `dock.pane.footer`, `dock.mark`, `dock.hover`,
   `dock.menu`, `dock.command`, `dock.topbar`, `dock.statusbar`). `[[settings]]` needs
-  `dock.settings`, and the other way round. `net.fetch` needs a `[net]` target and the right
+  `dock.settings`, and the other way round. `net.fetch` needs a `[net]` target (or a `net_target`
+  setting) and the right
   `settings` a `[[settings]]` page, both ways too. `dock.refresh` needs no list.
 - When the plugin starts, Patina compares what `init` registers with `[docks]` and the settings
   pages. More, less or other ids refuse the plugin, and the message lists every difference. The
@@ -73,10 +74,12 @@ has `patina`, the list of Patina commands the plugin may start (at most 16) with
 
 ## `[net]`
 
+`net.fetch` needs a `[net]` target or a `net_target` setting, and the other way round.
 `net.fetch` and `[net]` belong together. Each target is `name = "host"` or `name = "host:port"`:
 a lower-case DNS name, no IP address, no wildcard, no scheme, no path. Requests go over https only,
 and only to targets the user approved. The plugin names a target by its `name`
-([`net.fetch`](host.md#net)). At most 8 targets.
+([`net.fetch`](host.md#net)). At most 8 targets. Since 7.1 a target can also be an address the user
+types in a [`net_target` setting](api-71.md#an-address-the-user-types).
 
 ## `[[settings]]`
 
@@ -91,7 +94,7 @@ title = "settings-general"            # message ids of l10n/en.ftl
 key = "interval"                      # a-z, 0-9, . _ -
 title = "setting-interval"
 help = "setting-interval-help"        # optional
-kind = "integer"                      # flag, integer, number, text, choice or color
+kind = "integer"                      # flag, integer, number, text, choice, color, net_target, button or tree
 min = 5
 max = 3600
 step = 5                              # optional, default 1
@@ -106,8 +109,11 @@ restart = false                       # optional: a change needs a restart of th
 | `integer` | `min`, `max`, `step` | a whole number inside the bounds |
 | `number` | `min`, `max`, `step` | a number inside the bounds |
 | `text` | `secret`, `multiline` | a short text (empty for a `secret`) |
-| `choice` | `choices = [{ value = "a", label = "msg-id" }, ...]`, 1 to 32 | the `value` of one choice |
+| `choice` | `choices = [{ value = "a", label = "msg-id", color = "success" }, ...]`, 1 to 32; `color` (7.1) is `accent`, `success`, `warning`, `danger`, `info` or `purple` | the `value` of one choice |
 | `color` | | a colour name such as `"accent"` |
+| `button` (7.1) | `command` (one of `[docks] command`), `label` (message id, optional) | none |
+| `tree` (7.1) | | none (the plugin writes the rows, [details](api-71.md#settings-pages-with-colours-buttons-and-rows)) |
+| `net_target` (7.1) | `host`, `ports`, `ip`, `private` ([details](api-71.md#an-address-the-user-types)) | `""` or an address that fits the schema |
 
 An extra key on the wrong kind is an error. Limits: 8 pages, 32 items each, every key unique in
 the plugin.

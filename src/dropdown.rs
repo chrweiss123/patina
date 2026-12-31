@@ -230,6 +230,7 @@ impl App {
                 .collect();
         }
         self.w.pending_run.take();
+        self.file_dialog_cancel();
         let win = &mut self.w;
         win.focused = false;
         win.menu = None;

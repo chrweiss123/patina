@@ -29,6 +29,10 @@ pub enum Value {
 pub struct Choice {
     pub value: String,
     pub title: MsgRef,
+    /// The name of a design token (`success`, `danger`, ...) the value is shown in; never a raw
+    /// colour. Older data has none, and none is written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 impl Choice {
@@ -36,7 +40,15 @@ impl Choice {
         Self {
             value: value.to_owned(),
             title: MsgRef::new(title),
+            color: None,
         }
+    }
+
+    /// The choice shown in the design token `color`.
+    #[must_use]
+    pub fn coloured(mut self, color: &str) -> Self {
+        self.color = Some(color.to_owned());
+        self
     }
 }
 
@@ -66,6 +78,12 @@ pub enum Kind {
     /// `ctrl+shift+t`; the empty text is "no shortcut".
     Chord,
     Path,
+    /// A button that runs an action of the owner and holds no value (the value is the empty
+    /// text). Plugin pages use it for a command of the plugin.
+    Button(Option<MsgRef>),
+    /// Rows the owner writes and the user only reads: the value is the rows as plain text (the
+    /// owner's format, size limited like any text). Plugin pages use it for a list or tree.
+    Tree,
     /// Drawn by the module (the view); any value that is plain data (size and depth limited).
     Custom(ViewId),
 }
@@ -199,6 +217,11 @@ fn check(kind: &Kind, v: &Value, depth: usize) -> Result<Value, Invalid> {
             }
         }
         (Kind::Color | Kind::Chord | Kind::Path, _) => Err(wrong("text")),
+        (Kind::Button(_), Value::Text(s)) if s.is_empty() => Ok(v.clone()),
+        (Kind::Button(_), _) => Err(wrong("no value")),
+        (Kind::Tree, Value::Text(s)) if s.len() <= MAX_TEXT => Ok(v.clone()),
+        (Kind::Tree, Value::Text(_)) => Err(Invalid::TooLong),
+        (Kind::Tree, _) => Err(wrong("text")),
         (Kind::Custom(_), _) => plain_data(v, depth).map(|()| v.clone()),
     }
 }

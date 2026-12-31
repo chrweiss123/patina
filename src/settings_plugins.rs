@@ -18,6 +18,7 @@ use iced::{Alignment, Element, Length};
 use crate::config::Settings;
 use crate::i18n::{fill, tr};
 use crate::plugin::install::{Need, Review};
+use crate::plugin::net::NetSchema;
 use crate::plugin::repo::{self, IndexEntry, Offer};
 use crate::plugin::sources::{self, RepoUrl};
 use crate::plugin::trust::Trust;
@@ -56,6 +57,8 @@ pub enum Request {
         trust_key: bool,
     },
     SetEnabled(String, bool),
+    /// The user pressed a button on a plugin's settings page (the key in the schema).
+    Press(String),
     /// The rights and servers the user keeps for an installed plugin.
     SetConsent {
         id: String,
@@ -627,6 +630,35 @@ impl State {
     }
 }
 
+/// The tick of a network target in the install review: a server of `plugin.toml`, or the schema
+/// of an address the user types later (`key=~schema`, see `NetSchema::key`).
+fn target_label(id: &str) -> String {
+    let typed = id
+        .split_once("=~")
+        .and_then(|(key, schema)| Some((key, NetSchema::from_key(schema)?)));
+    match typed {
+        Some((key, schema)) => {
+            let ports: Vec<String> = schema.ports.iter().map(u16::to_string).collect();
+            let mut what = format!(
+                "{}:{}",
+                schema.host.as_deref().unwrap_or("-"),
+                ports.join("/")
+            );
+            if schema.ip {
+                what += tr(", IP addresses");
+            }
+            if schema.private {
+                what += tr(", also private and local addresses");
+            }
+            fill(
+                tr("May contact a server you type for {setting}: {schema}"),
+                &[("setting", key), ("schema", &what)],
+            )
+        }
+        None => fill(tr("May contact {server}"), &[("server", id)]),
+    }
+}
+
 fn set(into: &mut BTreeSet<String>, value: String, on: bool) {
     if on {
         into.insert(value);
@@ -789,9 +821,8 @@ fn review_section<'a>(
         }));
     }
     if r.granted.contains("net.fetch") {
-        for target in &m.net {
-            let id = target.id();
-            let label = fill(tr("May contact {server}"), &[("server", &id)]);
+        for id in m.consent_targets() {
+            let label = target_label(&id);
             rows.push(tick(&label, r.targets.contains(&id), move |on| {
                 msg(Msg::ReviewTarget(id.clone(), on))
             }));
@@ -1181,7 +1212,7 @@ fn plugin_row<'a>(state: &'a State, p: &'a Row) -> Element<'a, Message> {
         if p.granted.contains("net.fetch") {
             for target in &p.targets {
                 let (plugin, name) = (id.clone(), target.clone());
-                let label = fill(tr("May contact {server}"), &[("server", target)]);
+                let label = target_label(target);
                 body = body.push(tick(&label, p.approved.contains(target), move |on| {
                     msg(Msg::Target(plugin.clone(), name.clone(), on))
                 }));

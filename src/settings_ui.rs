@@ -1004,6 +1004,10 @@ impl State {
     /// A message of a generated page. Changes go along with the text edits that wait on other
     /// pages, so they are not undone.
     fn item_message(&mut self, msg: items::Msg, current: &Settings) -> Outcome {
+        // A button of a plugin's page: the application runs the command.
+        if let items::Msg::Press(key) = &msg {
+            return Outcome::Plugins(settings_plugins::Request::Press((*key).to_owned()));
+        }
         let base = matches!(msg, items::Msg::Set(..) | items::Msg::ResetGroup(..))
             .then(|| self.flush_pending(current))
             .flatten();
@@ -4692,6 +4696,79 @@ mod tests {
                 }
             }
         }
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
+    fn a_plugin_page_with_coloured_choices_a_button_and_rows_draws_and_a_press_goes_to_plugins() {
+        use patina_settings::{Choice, Item, Kind, Section, Value};
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        let settings = Settings::default();
+        let keymap = Keymap::default();
+        let mut state = state();
+        let rows = r#"[{"label":"web-01","value":"3","color":"danger","children":[{"label":"disk full"}]}]"#;
+        let section = Section::new("plugin.demo.general", "plugin.demo", "demo.title", 900)
+            .item(Item::new(
+                "plugin.demo.state",
+                "demo.state",
+                Kind::Choice(vec![
+                    Choice::new("ok", "demo.ok").coloured("success"),
+                    Choice::new("bad", "demo.bad").coloured("danger"),
+                    Choice::new("plain", "demo.plain"),
+                ]),
+                Value::Text("ok".into()),
+            ))
+            .item(Item::new(
+                "plugin.demo.go",
+                "demo.go",
+                Kind::Button(None),
+                Value::Text(String::new()),
+            ))
+            .item(Item::new(
+                "plugin.demo.rows",
+                "demo.rows",
+                Kind::Tree,
+                Value::Text(String::new()),
+            ));
+        let mut active = patina_docks::ActiveContributions::default();
+        active.settings.push(patina_docks::Owned {
+            owner: patina_ids::ModuleId::parse("plugin.demo").unwrap(),
+            value: section,
+        });
+        let texts = [
+            ("demo.title", "Demo"),
+            ("demo.state", "State"),
+            ("demo.ok", "Fine"),
+            ("demo.bad", "Broken"),
+            ("demo.plain", "Plain"),
+            ("demo.go", "Go"),
+            ("demo.rows", "Alarms"),
+        ]
+        .map(|(a, b)| (a.to_owned(), b.to_owned()));
+        let errors = state.set_active(
+            &active,
+            &texts,
+            &settings,
+            &crate::commands_facts::ModuleSet::default(),
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        state
+            .extra_values
+            .insert("plugin.demo.rows".to_owned(), Value::Text(rows.to_owned()));
+        let _ = state.update(Message::Select(Category::Plugins), &settings, &keymap);
+        state.rebuild(&settings, &keymap);
+        // The press of the button is for the plugins, not a change of a setting.
+        let out = state.update(
+            Message::Item(items::Msg::Press("plugin.demo.go")),
+            &settings,
+            &keymap,
+        );
+        assert!(
+            matches!(&out, Outcome::Plugins(settings_plugins::Request::Press(k)) if k == "plugin.demo.go"),
+            "{out:?}"
+        );
+        // Neither the button nor the rows ever count as a changed value.
+        assert!(state.take_plugin_changes().is_empty());
         focus::clear(Scope::Settings);
     }
 

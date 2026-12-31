@@ -8,6 +8,12 @@
 --     Patina to connect to it. Patina asks the user first, and shows the host.
 --   * docks.open_view: the command "Open the board" opens the plugin's own view.
 --   * env.now: the board shows the local time of the last change.
+--   * files.save: "Save the task list as a file" opens a dialog of Patina; the user picks the
+--     path, and the plugin hears only the file name (event file.chosen).
+--   * net_target: the setting "tracker" holds a server address the user types (inside the schema
+--     of plugin.toml); "Check tracker" asks it for /status.
+--   * Settings page: a coloured choice ("level"), a button that runs the command "export", and
+--     rows the plugin writes with settings.set ("summary", a tree the user only reads).
 -- Every call runs in a fresh Lua state: the tasks live in patina.store.
 
 local TASKS = { "Write the report", "Check the backups", "Rotate the keys" }
@@ -20,6 +26,16 @@ local function counts()
   return #TASKS - d, d
 end
 
+-- The rows of the "summary" tree on the settings page: one per task, in the colour of its state.
+local function publish_summary()
+  local rows = {}
+  for i, task in ipairs(TASKS) do
+    rows[#rows + 1] = { label = task, value = done(i) and "done" or "open",
+                        color = done(i) and "success" or "warning" }
+  end
+  pcall(patina.settings.set, "summary", patina.json.encode(rows))
+end
+
 function init()
   patina.events.subscribe{ "focus.changed" }
   local open, closed = counts()
@@ -28,6 +44,8 @@ function init()
     commands = {
       { id = "open-board", title = "cmd-open-board", category = "board" },
       { id = "reconnect", title = "cmd-reconnect", category = "board" },
+      { id = "export", title = "cmd-export", category = "board" },
+      { id = "check", title = "cmd-check", category = "board" },
     },
     bar_items = {
       { id = "tasks", bar = "status-bar", title = "bar-tasks", order = 30,
@@ -40,9 +58,22 @@ function init()
       { id = "general", title = "settings-general", settings = {
         { key = "show-board", title = "setting-show-board", help = "setting-show-board-help",
           kind = "flag", default = true },
+        -- The schema (host, ports) is in plugin.toml; a script registers the kind as text.
+        { key = "tracker", title = "setting-tracker", help = "setting-tracker-help",
+          kind = "text", default = "" },
+        -- A choice with colours; the same colours as in plugin.toml.
+        { key = "level", title = "setting-level", default = "calm",
+          kind = { choice = {
+            { value = "calm", label = "level-calm", color = "success" },
+            { value = "busy", label = "level-busy", color = "warning" },
+            { value = "late", label = "level-late", color = "danger" } } } },
+        -- A button and a tree are registered as text; plugin.toml says what they are.
+        { key = "save-now", title = "setting-save-now", kind = "text", default = "" },
+        { key = "summary", title = "setting-summary", kind = "text", default = "" },
       } },
     },
   }
+  publish_summary()
 end
 
 function view(id, size)
@@ -70,6 +101,7 @@ function on_ui(view_id, event)
   if event.kind == "change" and i then
     patina.store.set("done" .. i, event.value == "true" and "1" or "0")
     local open, closed = counts()
+    publish_summary()
     patina.events.publish("tasks", patina.json.encode({ open, closed }))
     pcall(patina.docks.refresh, "board-71.board")
   end
@@ -79,12 +111,32 @@ end
 function on_event(event)
   if event.kind == "focus.changed" and event.pane then
     patina.store.set("pane", tostring(event.pane))
+  elseif event.kind == "file.chosen" then
+    -- The answer of the file dialog: the file name, never the path.
+    local answer = patina.json.decode(event.data)
+    if answer.ok then patina.toast.show("info", "Saved " .. answer.name) end
   end
 end
 
 function on_command(id, args)
   if id == "open-board" then
     patina.docks.open_view("board")
+  elseif id == "export" then
+    -- The user picks the place in a dialog of Patina; the plugin never learns the path.
+    local lines = {}
+    for i, task in ipairs(TASKS) do
+      lines[#lines + 1] = (done(i) and "[x] " or "[ ] ") .. task
+    end
+    patina.files.save("export", "Save the task list", "tasks.txt", table.concat(lines, "\n") .. "\n")
+  elseif id == "check" then
+    -- "tracker" is the key of the net_target setting. Until the user has typed an address the
+    -- call is refused.
+    local ok, r = pcall(patina.net.fetch, { target = "tracker", method = "get", path = "/status" })
+    if ok then
+      patina.toast.show("info", "Tracker answered: " .. r.status)
+    else
+      patina.toast.show("warn", "Type the address of the tracker on the settings page first.")
+    end
   elseif id == "reconnect" then
     -- The host of the active pane is not a secret; it is masked while presenting.
     local pane = tonumber(patina.store.get("pane"))

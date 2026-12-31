@@ -19,7 +19,7 @@ use crate::test_dir::TempDir;
 use crate::App;
 
 /// A manifest of API 7.1 with the rights and the Patina commands given.
-fn manifest_71(id: &str, rights: &[&str], commands: &[&str], extra: &str) -> String {
+pub(super) fn manifest_71(id: &str, rights: &[&str], commands: &[&str], extra: &str) -> String {
     let mut m = format!(
         "id = \"{id}\"\nname = \"Demo\"\nversion = \"1.0.0\"\napi = \"7.1\"\nauthors = [\"Jane Doe\"]\nlicense = \"MIT\"\ndescription = \"A demo plugin.\"\nscript = \"main.lua\"\n"
     );

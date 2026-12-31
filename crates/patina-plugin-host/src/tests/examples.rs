@@ -732,6 +732,32 @@ fn example_board_71() {
         "{calls:?}"
     );
     assert!(!calls.iter().any(|c| c.starts_with("run_command")));
+    // Export: the file dialog is asked for, with the right `files.dialog`.
+    p.command("export", &[]).unwrap();
+    assert!(
+        p.api.calls().iter().any(|c| c.starts_with("files_save")),
+        "{:?}",
+        p.api.calls()
+    );
+    // The page: the task summary is written as rows, once at start and after a change.
+    assert!(
+        p.api
+            .calls()
+            .iter()
+            .any(|c| c.starts_with("setting_set settings[summary]")),
+        "{:?}",
+        p.api.calls()
+    );
+    // Check: the setting `tracker` is the target of net.fetch.
+    p.command("check", &[]).unwrap();
+    assert!(
+        p.api
+            .calls()
+            .iter()
+            .any(|c| c.starts_with("fetch net.fetch[tracker]")),
+        "{:?}",
+        p.api.calls()
+    );
     p.assert_only_declared_rights();
 }
 

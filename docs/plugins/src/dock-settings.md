@@ -24,8 +24,10 @@ step = 5
 default = 60
 ```
 
-The kinds are `flag`, `integer`, `number`, `text` (`secret`, `multiline`), `choice` and `color`;
-every field is in [plugin.toml](plugin-toml.md#settings). All texts are message ids.
+The kinds are `flag`, `integer`, `number`, `text` (`secret`, `multiline`), `choice`, `color` and (7.1) `net_target`, `button` and `tree`;
+every field is in [plugin.toml](plugin-toml.md#settings). All texts are message ids. Since 7.1 a
+choice can have a colour, a `button` runs a command of the plugin and a `tree` shows rows the
+plugin writes ([details](api-71.md#settings-pages-with-colours-buttons-and-rows)).
 
 `init` registers the pages exactly as `plugin.toml` defines them (titles, keys, kinds, bounds
 and defaults must be the same): in Rust as `settings` of the contributions, in Lua as `settings`

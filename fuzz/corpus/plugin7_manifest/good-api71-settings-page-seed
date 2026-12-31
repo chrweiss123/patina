@@ -1,0 +1,50 @@
+id = "demo"
+name = "Demo"
+version = "1.0.0"
+api = "7.1"
+authors = ["Jane Doe <jane@example.org>"]
+license = "MIT OR Apache-2.0"
+description = "A demo plugin."
+script = "main.lua"
+
+[[rights]]
+id = "dock.settings"
+why = "Because."
+
+[[rights]]
+id = "dock.command"
+why = "Because."
+
+[docks]
+command = ["refresh"]
+
+[[settings]]
+id = "general"
+title = "settings-general"
+
+[[settings.items]]
+key = "state"
+title = "setting-state"
+kind = "choice"
+choices = [
+  { value = "ok", label = "state-ok", color = "success" },
+  { value = "bad", label = "state-bad", color = "danger" },
+  { value = "plain", label = "state-plain" },
+]
+default = "ok"
+
+[[settings.items]]
+key = "refresh-now"
+title = "setting-refresh"
+kind = "button"
+command = "refresh"
+label = "button-refresh"
+
+[[settings.items]]
+key = "alarms"
+title = "setting-alarms"
+help = "setting-alarms-help"
+kind = "tree"
+
+[l10n]
+files = ["l10n/en.ftl"]

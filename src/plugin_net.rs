@@ -42,6 +42,12 @@ const DEFAULT_TIMEOUTS: Timeouts = Timeouts {
 /// The client (one for all plugins; it keeps connections for a short while).
 pub struct Net {
     agent: LazyAgent,
+    /// For a request to an address the user typed that may be public only (`Plan::public_only`):
+    /// it connects to public addresses and to nothing else, whatever the name resolves to.
+    strict: LazyAgent,
+    /// A proxy of the environment is in use: it connects and resolves, so a public-only request
+    /// has the addresses of its name looked at beforehand instead (`public_names`).
+    proxied: bool,
 }
 
 /// Made on the first request (on the worker of the plugin that asks): most runs never fetch,
@@ -52,26 +58,54 @@ impl Net {
     /// The client for plugins: the system's trusted certificates, the proxy of the environment.
     /// Reads the CA bundle with the first request: not on the UI thread.
     pub fn new() -> Net {
+        let proxy = ureq::Proxy::try_from_env();
+        let proxied = proxy.is_some();
+        let roots = || system_roots().unwrap_or(RootCerts::WebPki);
         Net {
-            agent: LazyAgent::new(Box::new(|| {
-                let roots = system_roots().unwrap_or(RootCerts::WebPki);
+            agent: LazyAgent::new(Box::new(move || {
                 Net::build(
-                    roots,
-                    ureq::Proxy::try_from_env(),
+                    roots(),
+                    proxy,
                     ureq::config::IpFamily::Any,
                     DEFAULT_TIMEOUTS,
+                    false,
                 )
             })),
+            strict: LazyAgent::new(Box::new(move || {
+                Net::build(
+                    roots(),
+                    None,
+                    ureq::config::IpFamily::Any,
+                    DEFAULT_TIMEOUTS,
+                    true,
+                )
+            })),
+            proxied,
         }
     }
 
     /// A client that trusts only `ca` (DER), uses no proxy and IPv4 only (the local test server).
     #[cfg(test)]
     pub fn for_tests(ca: &[u8], timeouts: Timeouts) -> Net {
-        let roots = RootCerts::new_with_certs(&[Certificate::from_der(ca).to_owned()]);
-        let agent = Net::build(roots, None, ureq::config::IpFamily::Ipv4Only, timeouts);
+        let roots = || RootCerts::new_with_certs(&[Certificate::from_der(ca).to_owned()]);
+        let agent = Net::build(
+            roots(),
+            None,
+            ureq::config::IpFamily::Ipv4Only,
+            timeouts,
+            false,
+        );
+        let strict = Net::build(
+            roots(),
+            None,
+            ureq::config::IpFamily::Ipv4Only,
+            timeouts,
+            true,
+        );
         Net {
             agent: LazyAgent::new(Box::new(move || agent)),
+            strict: LazyAgent::new(Box::new(move || strict)),
+            proxied: false,
         }
     }
 
@@ -80,6 +114,7 @@ impl Net {
         proxy: Option<ureq::Proxy>,
         family: ureq::config::IpFamily,
         timeouts: Timeouts,
+        public_only: bool,
     ) -> ureq::Agent {
         let builder = ureq::Agent::config_builder()
             .tls_config(tls_config(roots))
@@ -90,11 +125,65 @@ impl Net {
             .save_redirect_history(false)
             .http_status_as_error(false)
             .max_response_header_size(net::MAX_RESPONSE_HEADER);
-        timeouts
+        let config = timeouts
             .apply(builder)
             .user_agent(format!("patina/{} plugin", env!("CARGO_PKG_VERSION")))
-            .build()
-            .new_agent()
+            .build();
+        if public_only {
+            ureq::Agent::with_parts(
+                config,
+                ureq::unversioned::transport::DefaultConnector::default(),
+                PublicOnly,
+            )
+        } else {
+            config.new_agent()
+        }
+    }
+}
+
+/// The default resolver with the addresses that are not public taken out: a name that points
+/// into a private network, now or after its DNS answer changed, gets no connection.
+#[derive(Debug)]
+struct PublicOnly;
+
+impl ureq::unversioned::resolver::Resolver for PublicOnly {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        use ureq::unversioned::resolver::DefaultResolver;
+        let all = DefaultResolver::default().resolve(uri, config, timeout)?;
+        let mut out = self.empty();
+        for addr in all.iter().filter(|a| net::is_public(a.ip())) {
+            out.push(*addr);
+        }
+        if out.is_empty() {
+            Err(ureq::Error::HostNotFound)
+        } else {
+            Ok(out)
+        }
+    }
+}
+
+/// Whether every address of the host is public (behind a proxy, which does its own lookup, this
+/// is the only check there is). The lookup has `limit`; a name that does not resolve in time is
+/// not public.
+fn public_names(host: &net::HostEntry, limit: Duration) -> bool {
+    use std::net::ToSocketAddrs;
+    let (name, port) = (host.name.clone(), host.port);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(
+            (name.as_str(), port)
+                .to_socket_addrs()
+                .map(Iterator::collect::<Vec<_>>),
+        );
+    });
+    match rx.recv_timeout(limit) {
+        Ok(Ok(addrs)) => !addrs.is_empty() && addrs.iter().all(|a| net::is_public(a.ip())),
+        _ => false,
     }
 }
 
@@ -165,6 +254,12 @@ impl Fetcher for Net {
     ) -> Result<Fetched, FetchError> {
         let url = plan.url();
         let transfer = plan.transfer;
+        let agent = match (plan.public_only, self.proxied) {
+            (false, _) => &self.agent,
+            (true, false) => &self.strict,
+            (true, true) if public_names(&plan.host, transfer.connect) => &self.agent,
+            (true, true) => return Err(FetchError::Refused),
+        };
         let total = Some(limit.min(transfer.total));
         let gzip = transfer.gzip.then_some(("accept-encoding", "gzip"));
         let headers = plan
@@ -177,9 +272,9 @@ impl Fetcher for Net {
         let result = match plan.method {
             Method::Get | Method::Delete => {
                 let mut request = if plan.method == Method::Delete {
-                    self.agent.delete(&url)
+                    agent.delete(&url)
                 } else {
-                    self.agent.get(&url)
+                    agent.get(&url)
                 };
                 for (name, value) in headers {
                     request = request.header(name, value);
@@ -188,9 +283,9 @@ impl Fetcher for Net {
             }
             Method::Post | Method::Put => {
                 let mut request = if plan.method == Method::Put {
-                    self.agent.put(&url)
+                    agent.put(&url)
                 } else {
-                    self.agent.post(&url)
+                    agent.post(&url)
                 };
                 for (name, value) in headers {
                     request = request.header(name, value);
@@ -319,6 +414,7 @@ mod tests {
             headers: vec![("accept".into(), "application/json".into())],
             body: None,
             transfer,
+            public_only: false,
         }
     }
 
@@ -339,6 +435,21 @@ mod tests {
     fn fetch_with(server: &Server, path: &str, transfer: Transfer) -> Result<Fetched, FetchError> {
         let plan = plan_at(host(server), path, transfer);
         Net::for_tests(server.ca(), SHORT).fetch(&plan, &[], transfer.total)
+    }
+
+    #[test]
+    fn a_public_only_plan_never_reaches_a_loopback_server() {
+        let server = Server::start(Leaf::Trusted);
+        let mut plan = plan_for(&server, "/ok");
+        plan.public_only = true;
+        let net = Net::for_tests(server.ca(), ROOMY);
+        assert!(net.fetch(&plan, &[], ROOMY.total).is_err());
+        assert!(
+            server.seen().is_empty(),
+            "the server must not see a request"
+        );
+        plan.public_only = false;
+        assert!(net.fetch(&plan, &[], ROOMY.total).is_ok());
     }
 
     #[test]
