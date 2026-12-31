@@ -129,6 +129,12 @@ pub enum ItemContent {
         label: MsgRef,
         channel: String,
     },
+    /// Several numbers of the owner, each with its own label and colour (a counter per
+    /// category), read from one data channel as a list.
+    Counters {
+        labels: Vec<MsgRef>,
+        channel: String,
+    },
     /// A view tree drawn by the owner.
     View(ViewId),
 }

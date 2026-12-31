@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Patina plugin API 7.
+// Patina plugin API 7.1 (additive to 7.0; the frozen 7.0 file is wit/v7.0/patina-plugin.wit and
+// components built for it still load: the host adapts them).
 //
 // A plugin is a WebAssembly component of the world `plugin`. It exports what Patina calls
 // (`init`, `view`, `on-command`, ...) and may import what Patina offers (`host` interfaces). Every
@@ -14,7 +15,7 @@
 // l10n/*.ftl; what the plugin returns at run time (trees, cards) carries ready display text.
 // Colours are names of design tokens, never RGB. Ids are `[a-z0-9._-]`; a plugin names its
 // ids without its own prefix, Patina adds `plugin.<id>.`.
-package patina:plugin@7.0.0;
+package patina:plugin@7.1.0;
 
 interface types {
     enum error-code {
@@ -102,6 +103,8 @@ interface types {
         small: bool,
         large: bool,
         color: color,
+        /// Struck through (7.1).
+        strike: bool,
     }
 
     record stack {
@@ -171,6 +174,15 @@ interface types {
         multi(multi),
         segment(segment),
         keyed-list(list-node),
+        /// A check box (7.1).
+        checkbox(checkbox),
+    }
+
+    /// A check box with its state; the user's click is a `change` event of the node with the
+    /// value `true` or `false`, and the plugin sends the new state in the next tree (7.1).
+    record checkbox {
+        label: string,
+        checked: bool,
     }
 
     record row {
@@ -371,6 +383,9 @@ interface types {
         counter(counter),
         /// The tree of the view with this id.
         view(string),
+        /// Several coloured counters in one item (7.1): the starting values; the plugin updates
+        /// them with `events.publish` on the channel of the item (a JSON list).
+        counters(list<counter>),
     }
 
     record command-button {
@@ -416,6 +431,8 @@ interface types {
     record card-button {
         label: string,
         command: string,
+        /// Handed to the command as its arguments (7.1; at most 8, names `[a-z0-9_-]`).
+        args: list<tuple<string, string>>,
     }
 
     record card {
@@ -519,6 +536,17 @@ interface types {
         data: option<string>,
     }
 
+    /// The host a pane connects to, as far as the plugin may know it (7.1).
+    record pane-host {
+        /// The host name or address as the connection uses it.
+        name: string,
+        /// The login name, when the connection names one.
+        user: option<string>,
+        /// `ssh`, `mosh` or `telnet`.
+        protocol: string,
+        port: option<u16>,
+    }
+
     record hover-ctx {
         pane: option<u64>,
         /// The marked text.
@@ -592,14 +620,18 @@ interface secrets {
 
 /// Rights `pane.read`, `pane.selection`, `pane.cwd`, `pane.send`, one for each function.
 interface panes {
-    use types.{error};
+    use types.{error, pane-host};
     /// The last `lines` lines of the screen and scrollback (at most 1000).
     read-text: func(pane: u64, lines: u32) -> result<string, error>;
     selection: func(pane: u64) -> result<option<string>, error>;
     cwd: func(pane: u64) -> result<option<string>, error>;
     /// Types the text into the pane's program, like the user would.
     send-text: func(pane: u64, text: string) -> result<_, error>;
+    /// The host the pane connects to (7.1, right `pane.host`): never a secret, never a password;
+    /// `none` for a pane without a host. Not given while presenting.
+    host: func(pane: u64) -> result<option<pane-host>, error>;
 }
+
 
 /// Right `commands.run`, resource = the command id. The command goes through the rights check of
 /// its own `right` as well.
@@ -654,6 +686,43 @@ interface docks {
     register: func(contributions: contributions) -> result<_, error>;
     /// Asks Patina to call `view` of this view or bar item again.
     refresh: func(id: string) -> result<_, error>;
+    /// Opens the plugin's own sidebar view `id` (7.1): only one it registered, at most ten times
+    /// a minute, and only while the plugin handles something the user did (a command, a click
+    /// in a view, a button of a card); at any other time it needs the right `dock.open`.
+    open-view: func(id: string) -> result<_, error>;
+}
+
+/// Language, time and time zone (7.1). No right: none of it is sensitive.
+interface env {
+    record clock {
+        /// Seconds since 1970-01-01 00:00 UTC.
+        unix: s64,
+        /// Seconds the local time is ahead of UTC (negative: behind).
+        utc-offset: s32,
+        /// The IANA name of the time zone (`Europe/Berlin`); empty when Patina does not know it.
+        zone: string,
+    }
+    now: func() -> clock;
+    /// The language of the interface: `en` or `de`. When it changes, the plugin gets an event of
+    /// the kind `locale` (data `{"language":"de"}`) without asking for it.
+    language: func() -> string;
+}
+
+/// Right `files.dialog` (7.1): files the user picks in a dialog of Patina, nothing else. The
+/// plugin never learns a path and never lists a folder. Both calls return at once; the dialog
+/// stays open as long as the user likes, and the answer is an event of the kind `file`
+/// (`{"id":..,"kind":"open"|"save","name":..,"size":..,"ok":..}`; `name` is the file name
+/// without its folder). At most one dialog at a time and four a minute per plugin.
+interface files {
+    use types.{error};
+    /// Asks the user for a file to read (at most 4 MiB). `extensions` filters the dialog
+    /// (`["csv", "txt"]`, at most 8, letters and digits).
+    open: func(id: string, title: string, extensions: list<string>) -> result<_, error>;
+    /// Asks the user where to save `data` (at most 4 MiB); `suggested` is the file name offered.
+    save: func(id: string, title: string, suggested: string, data: list<u8>) -> result<_, error>;
+    /// The content of the file the user opened for the request `id`, once; it is gone after
+    /// this call (and when 60 seconds have passed).
+    take: func(id: string) -> result<option<list<u8>>, error>;
 }
 
 world plugin {
@@ -669,6 +738,8 @@ world plugin {
     import settings;
     import timer;
     import docks;
+    import env;
+    import files;
 
     use types.{error, event, ui-event, view-size, tree-change, mark, card, hover-ctx, value};
 

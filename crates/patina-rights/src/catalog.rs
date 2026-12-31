@@ -202,6 +202,8 @@ const ROWS: &[Row] = &[
     ("dock.topbar",      A, K, D, D, 0, NO_ROLES),
     ("dock.statusbar",   A, K, D, D, 0, NO_ROLES),
     ("dock.settings",    A, K, D, D, 0, NO_ROLES),
+    // Plugin API 7.1: a plugin opens its own sidebar view without a click of the user.
+    ("dock.open",        A, K, D, D, 0, NO_ROLES),
     ("data.channel.publish", A, K, D, D, POWERFUL | NAMED, NO_ROLES),
     // Events a plugin or script may receive (`Output` never carries text).
     ("events.pane",    A, K, D, D, 0, NO_ROLES),
@@ -220,6 +222,13 @@ const ROWS: &[Row] = &[
     ("pane.host",      A, K, D, D, READS, NO_ROLES),
     ("pane.send",      A, E, D, D, POWERFUL, NO_ROLES),
     ("commands.invoke", A, K, D, D, NAMED, NO_ROLES),
+    // Plugin API 7.1: a plugin starts a command of Patina; the user confirms each run on a card
+    // that names the command and its arguments. "Risky" commands (they take text, reach a host or
+    // type into a pane) can be confirmed for one run only.
+    ("commands.patina",       A, K, D, D, NAMED, NO_ROLES),
+    ("commands.patina.risky", A, E, D, D, POWERFUL | NAMED, NO_ROLES),
+    // Plugin API 7.1: the user picks one file in a dialog of Patina; the plugin gets only that file.
+    ("files.dialog",    A, K, D, D, NAMED, NO_ROLES),
     // Clipboard, notifications, store, network.
     ("clipboard.write",   A, K, D, D, 0, NO_ROLES),
     ("clipboard.history", A, D, D, D, USER_ONLY, NO_ROLES),

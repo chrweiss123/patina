@@ -49,6 +49,7 @@ fn span(text: &str) -> Span {
         mono: false,
         small: false,
         large: false,
+        strike: false,
         color: Color::Default,
     }
 }
@@ -359,6 +360,7 @@ fn cards_and_contributions_have_limits() {
             .map(|_| CardButton {
                 label: "l".into(),
                 command: "c".into(),
+                args: vec![],
             })
             .collect(),
     };
@@ -408,6 +410,98 @@ fn cards_and_contributions_have_limits() {
         min_width: 10,
     });
     assert!(check_contributions(&c).is_err());
+}
+
+#[test]
+fn a_checkbox_needs_an_id_and_a_label_of_bounded_length() {
+    let boxed = |id: Option<&str>, label: &str| {
+        let mut n = node(
+            Kind::Checkbox(Checkbox {
+                label: label.into(),
+                checked: true,
+            }),
+            vec![],
+        );
+        n.id = id.map(str::to_owned);
+        tree(vec![column(vec![1]), n])
+    };
+    check_tree(&boxed(Some("done"), "Done")).unwrap();
+    refused(&boxed(None, "Done"), "needs an id");
+    refused(&boxed(Some("done"), &"x".repeat(10_000)), "label");
+}
+
+#[test]
+fn the_arguments_of_a_card_button_are_bounded_and_cannot_name_the_marked_text() {
+    let button = |args: Vec<(&str, String)>| CardButton {
+        label: "l".into(),
+        command: "c".into(),
+        args: args.into_iter().map(|(a, b)| (a.to_owned(), b)).collect(),
+    };
+    let card = |b: CardButton| Card {
+        title: "t".into(),
+        body: vec![],
+        buttons: vec![b],
+    };
+    check_card(&card(button(vec![
+        ("host", "web01".into()),
+        ("n", "3".into()),
+    ])))
+    .unwrap();
+    let long = "v".repeat(1025);
+    let mut many: Vec<(&str, String)> = vec![];
+    for name in ["a", "b", "c", "d", "e", "f", "g", "h", "i"] {
+        many.push((name, "1".into()));
+    }
+    for bad in [
+        vec![("match", "x".to_owned())],
+        vec![("Host", "x".to_owned())],
+        vec![("", "x".to_owned())],
+        vec![("a b", "x".to_owned())],
+        vec![("a", "x".to_owned()), ("a", "y".to_owned())],
+        vec![("a", "x\ny".to_owned())],
+        vec![("a", "x\u{1b}[31m".to_owned())],
+        vec![("a", long)],
+        many,
+    ] {
+        assert!(check_card(&card(button(bad.clone()))).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn counters_of_a_bar_item_are_one_to_sixteen_with_short_labels() {
+    let item = |n: usize, label: &str| BarItem {
+        id: "t".into(),
+        bar: Bar::StatusBar,
+        title: "t".into(),
+        applies: String::new(),
+        default_on: true,
+        order: 0,
+        content: ItemContent::Counters(
+            (0..n)
+                .map(|_| Counter {
+                    label: label.into(),
+                    value: 1,
+                    color: Color::Default,
+                })
+                .collect(),
+        ),
+    };
+    let with = |b: BarItem| Contributions {
+        views: vec![],
+        pane_types: vec![],
+        bar_items: vec![b],
+        marks: vec![],
+        hovers: vec![],
+        menu: vec![],
+        commands: vec![],
+        bindings: vec![],
+        settings: vec![],
+    };
+    check_contributions(&with(item(2, "a"))).unwrap();
+    check_contributions(&with(item(16, "a"))).unwrap();
+    assert!(check_contributions(&with(item(0, "a"))).is_err());
+    assert!(check_contributions(&with(item(17, "a"))).is_err());
+    assert!(check_contributions(&with(item(2, &"a".repeat(1000)))).is_err());
 }
 
 /// A guest that answers with whatever it was given.

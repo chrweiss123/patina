@@ -39,6 +39,12 @@ pub trait Engine: Send + Sync {
     /// (events, the data of a mark), which must stop when the user takes a right back or the
     /// policy forbids it.
     fn permits(&self, subject: &Subject, right: &str) -> bool;
+    /// Whether the system policy leaves `right` open for some resource (nothing is logged or
+    /// asked). For a right whose use the app confirms with the user itself, so that the engine
+    /// is not asked at the gate: a policy against it still ends the use here.
+    fn open(&self, _right: &str) -> bool {
+        true
+    }
 }
 
 /// The one engine of the app.
@@ -85,6 +91,10 @@ impl Engine for RightsApp {
         rights_app::with(|engine| matches!(engine.decide(&request), Decision::Allow))
     }
 
+    fn open(&self, right: &str) -> bool {
+        rights_app::may_ever(right)
+    }
+
     fn revoke(&self, subject: &Subject, right: &str, resource: Option<&str>) {
         rights_app::revoke(
             &Who::Subject(subject.clone()),
@@ -128,10 +138,12 @@ pub struct Consented {
     pub rights: BTreeSet<String>,
     /// Approved network targets: name → `host:port`.
     pub targets: BTreeMap<String, String>,
+    /// The Patina commands the manifest lists for `commands.patina` (API 7.1).
+    pub commands: BTreeSet<String>,
 }
 
 impl Consented {
-    fn subject(&self, id: &PluginId) -> Subject {
+    pub(crate) fn subject(&self, id: &PluginId) -> Subject {
         if self.lua {
             Subject::Lua(id.clone())
         } else {
@@ -156,7 +168,8 @@ impl Consented {
         let mut out: BTreeSet<(String, Option<String>)> = BTreeSet::new();
         for right in &self.rights {
             // Asked at every use, whatever the user granted at install.
-            if right == "pane.send" {
+            // `commands.patina` too: the app asks the user on a card for every run.
+            if right == "pane.send" || right == "commands.patina" {
                 continue;
             }
             if right == "net.fetch" {
@@ -227,6 +240,7 @@ impl AppGate {
         match engine_right(right) {
             None => true,
             Some(engine) if engine == "net.fetch" => true,
+            Some(engine) if engine == "commands.patina" => self.engine.open(&engine),
             Some(engine) => self.engine.permits(&consent.subject(id), &engine),
         }
     }
@@ -256,6 +270,22 @@ impl RightGate for AppGate {
         let name = right.0.as_str();
         if !consent.covers(name) {
             return Gate::Deny(format!("the right {name} was not granted to this plugin"));
+        }
+        // A command of Patina: on the manifest's list, and not closed by the policy. The user is
+        // asked by the app on a card with the arguments, not here (`plugin_app/patina_run.rs`).
+        if name == "commands.patina" {
+            return match resource {
+                Some(id) if consent.commands.contains(id) => {
+                    if self.engine.open(name) {
+                        Gate::Allow
+                    } else {
+                        Gate::Deny("the system policy does not allow this".to_owned())
+                    }
+                }
+                _ => {
+                    Gate::Deny("this command is not on the plugin's list in plugin.toml".to_owned())
+                }
+            };
         }
         let Some(engine) = engine_right(name) else {
             return Gate::Allow;

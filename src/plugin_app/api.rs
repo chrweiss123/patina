@@ -112,6 +112,16 @@ pub enum Request {
         args: Vec<(String, String)>,
         reply: Reply<()>,
     },
+    /// A setting the plugin changed itself: contributions it switches may have to change.
+    SettingChanged {
+        plugin: PluginId,
+    },
+    /// The plugin opens its own sidebar view (API 7.1).
+    OpenView {
+        plugin: PluginId,
+        id: String,
+        reply: Reply<()>,
+    },
     Toast {
         plugin: PluginId,
         level: Level,
@@ -142,6 +152,8 @@ impl Request {
         match self {
             Request::Pane { plugin, .. }
             | Request::Run { plugin, .. }
+            | Request::OpenView { plugin, .. }
+            | Request::SettingChanged { plugin }
             | Request::Toast { plugin, .. }
             | Request::Clipboard { plugin, .. }
             | Request::Publish { plugin, .. }
@@ -690,6 +702,14 @@ impl HostApi for PluginApi {
         })
     }
 
+    fn open_view(&self, _: &Permit, id: &str) -> Result<(), Error> {
+        self.ask_ui(|reply| Request::OpenView {
+            plugin: self.id.clone(),
+            id: id.to_owned(),
+            reply,
+        })
+    }
+
     fn events_subscribe(&self, _: &[Permit], kinds: &[String]) -> Result<(), Error> {
         for kind in kinds {
             if patina_events::EventKind::parse(kind).is_none() {
@@ -761,9 +781,17 @@ impl HostApi for PluginApi {
             return Err(error(ErrorCode::Unavailable, "the plugin is stopped"));
         }
         self.within(&self.saves)?;
-        self.set_setting(key, value_out(value))
-            .map(|_| ())
-            .map_err(|m| error(ErrorCode::Invalid, m))
+        let changed = self
+            .set_setting(key, value_out(value))
+            .map_err(|m| error(ErrorCode::Invalid, m))?;
+        if changed && !self.manifest.docks.enabled_by.is_empty() {
+            // Best effort: the value is saved either way; the contributions follow on the
+            // next change of anything if the queue is full.
+            let _ = self.tell_ui(Request::SettingChanged {
+                plugin: self.id.clone(),
+            });
+        }
+        Ok(())
     }
 
     fn timer_start(

@@ -235,7 +235,8 @@ impl Guest for LuaGuest {
     }
 
     fn on_command(&mut self, id: &str, args: &[(String, String)]) -> CallResult<()> {
-        self.call(
+        self.gated.set_interactive(true);
+        let r = self.call(
             "on_command",
             true,
             |lua| {
@@ -246,11 +247,14 @@ impl Guest for LuaGuest {
                 Ok(MultiValue::from_vec(vec![text(lua, id)?, Value::Table(a)]))
             },
             nothing,
-        )
+        );
+        self.gated.set_interactive(false);
+        r
     }
 
     fn on_ui(&mut self, view: &str, event: &UiEvent) -> CallResult<()> {
-        self.call(
+        self.gated.set_interactive(true);
+        let r = self.call(
             "on_ui",
             true,
             |lua| {
@@ -289,7 +293,9 @@ impl Guest for LuaGuest {
                 ]))
             },
             nothing,
-        )
+        );
+        self.gated.set_interactive(false);
+        r
     }
 
     fn view(&mut self, id: &str, size: ViewSize) -> CallResult<TreeChange> {

@@ -9,7 +9,7 @@ use wit_component::{embed_component_metadata, ComponentEncoder, StringEncoding};
 use crate::api::HostApi;
 use crate::gate::{Gate, Permit, RightGate};
 use crate::wit::patina::plugin::net::{Request, Response};
-use crate::wit::patina::plugin::types::{Contributions, Error, Level, Value};
+use crate::wit::patina::plugin::types::{Contributions, Error, Level, PaneHost, Value};
 
 /// The WIT package of the repository.
 fn resolve() -> (wit_parser::Resolve, wit_parser::WorldId) {
@@ -154,6 +154,11 @@ impl HostApi for Recorder {
         refresh(id: &str) -> Result<(), Error> = Ok(());
         timer_start(id: &str, interval_ms: u32, repeat: bool) -> Result<(), Error> = Ok(());
         timer_cancel(id: &str) -> Result<(), Error> = Ok(());
+        pane_host(pane: u64) -> Result<Option<PaneHost>, Error> = Ok(None);
+        open_view(id: &str) -> Result<(), Error> = Ok(());
+        files_open(id: &str, title: &str, extensions: &[String]) -> Result<(), Error> = Ok(());
+        files_save(id: &str, title: &str, suggested: &str, data: &[u8]) -> Result<(), Error> = Ok(());
+        files_take(id: &str) -> Result<Option<Vec<u8>>, Error> = Ok(None);
     }
     fn store_get(&self, p: &Permit, key: &str) -> Result<Option<Vec<u8>>, Error> {
         self.note(p, "store_get");

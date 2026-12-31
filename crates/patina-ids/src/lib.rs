@@ -8,9 +8,14 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// The plugin API of this Patina: the one number `plugin.toml` (`api = 7`), the WIT package
-/// (`patina:plugin@7.0.0`), the package format and the repository list name. Plugins of Patina
+/// (`patina:plugin@7.1.0`), the package format and the repository list name. Plugins of Patina
 /// 2.x had APIs 1 to 6 and never pass for this one.
 pub const PLUGIN_API: u32 = 7;
+
+/// The minor version of the plugin API: 7.1 added to 7.0 without taking anything away, so that a
+/// plugin of API 7.0 runs as before. A plugin that uses what came with 7.1 says `api = "7.1"` in
+/// plugin.toml, which an older Patina (or a repository for it) refuses.
+pub const PLUGIN_API_MINOR: u32 = 1;
 
 /// A numeric id: stable for the life of a session, never reused.
 macro_rules! numeric_id {

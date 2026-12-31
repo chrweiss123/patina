@@ -165,6 +165,8 @@ entries!(
     ai_reply,
     lua_script_load,
     plugin_counter,
+    plugin_patina_args,
+    plugin_card_args,
 );
 
 #[test]

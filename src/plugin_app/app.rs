@@ -147,15 +147,14 @@ impl App {
                 plugin,
                 command,
                 text,
+                args: button_args,
             } => {
                 self.w.plugin_card = None;
-                // The marked text is output of the terminal: it goes to the command only with
-                // the right to read panes.
-                let args = if self.plugin_may(&plugin, "pane.read") {
-                    vec![("match".to_owned(), text)]
-                } else {
-                    Vec::new()
-                };
+                // The arguments of the button first (checked when the card came in; `match` is
+                // never one of them). The marked text is output of the terminal: it goes to the
+                // command only with the right to read panes.
+                let args =
+                    card_command_args(button_args, text, self.plugin_may(&plugin, "pane.read"));
                 self.run_plugin_command_with(&plugin, &command, args)
             }
         }
@@ -364,6 +363,16 @@ impl App {
                 reply,
             } => {
                 let (answer, task) = self.plugin_run_by_plugin(&plugin, &id, args);
+                let _ = reply.send(answer);
+                task
+            }
+            Request::SettingChanged { plugin } => {
+                let _ = plugin;
+                self.plugins.rebuild();
+                Task::none()
+            }
+            Request::OpenView { plugin, id, reply } => {
+                let (answer, task) = self.plugin_open_view(&plugin, &id);
                 let _ = reply.send(answer);
                 task
             }
@@ -581,8 +590,9 @@ impl App {
         )])
     }
 
-    /// A plugin runs a command through `commands.run`: only commands of plugins (its own or
-    /// another's, the latter only when it holds the right the command names).
+    /// A plugin runs a command through `commands.run`: a command of a plugin (its own or
+    /// another's, the latter only when it holds the right the command names), or one of Patina
+    /// (API 7.1, with the user's confirmation).
     fn plugin_run_by_plugin(
         &mut self,
         caller: &PluginId,
@@ -590,6 +600,11 @@ impl App {
         args: Vec<(String, String)>,
     ) -> (Result<(), wit::Error>, Task<Message>) {
         let refused = |m: &str| (Err(error(wit::ErrorCode::Denied, m)), Task::none());
+        // A command of Patina itself: the right `commands.patina`, the manifest's list and the
+        // user's confirmation (`patina_run.rs`).
+        if !id.starts_with("plugin.") {
+            return self.plugin_run_patina(caller, id, args);
+        }
         let Some((plugin, command)) = id.strip_prefix("plugin.").and_then(|rest| {
             self.plugins.list.iter().find_map(|p| {
                 rest.strip_prefix(p.id())?
@@ -912,4 +927,23 @@ impl App {
             Err(Outcome::Refused)
         }
     }
+}
+
+/// What a button of a hover card hands to its command: the arguments the plugin put on the
+/// button (never one named `match`), then the marked text as `match` when the plugin may read
+/// panes. The marked text is output of the terminal, so it is not given to a plugin that may not
+/// read it, and a button cannot pass its own text off as it.
+pub(super) fn card_command_args(
+    button: Vec<(String, String)>,
+    marked: String,
+    may_read: bool,
+) -> Vec<(String, String)> {
+    let mut args: Vec<(String, String)> = button
+        .into_iter()
+        .filter(|(name, _)| name != "match")
+        .collect();
+    if may_read {
+        args.push(("match".to_owned(), marked));
+    }
+    args
 }

@@ -43,6 +43,7 @@ mod convert;
 pub(crate) mod marks;
 pub(crate) mod page;
 mod panes;
+mod patina_run;
 pub(crate) mod producers;
 pub(crate) mod repos;
 mod send;
@@ -51,6 +52,8 @@ pub use panes::PaneOpen;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_71;
 
 pub(crate) use api::Request;
 #[cfg(test)]
@@ -168,6 +171,8 @@ pub(crate) enum Msg {
         plugin: String,
         command: String,
         text: String,
+        /// The arguments the plugin put on the button of a card it built at run time (API 7.1).
+        args: Vec<(String, String)>,
     },
     /// The Plugins page of the settings.
     Page(page::Msg),
@@ -356,6 +361,8 @@ pub struct Plugins {
     pub(crate) held_toasts: std::collections::VecDeque<(PluginId, String)>,
     /// How much a plugin may type into panes, by plugin.
     sends: BTreeMap<String, crate::ratelimit::RateLimit>,
+    /// How often a plugin opens its own sidebar view by itself, by plugin.
+    opens: BTreeMap<String, crate::ratelimit::RateLimit>,
     /// The marks plugins decided in code, by pane and plugin (see `marks.rs`).
     pub(crate) code_marks: BTreeMap<(u64, String), crate::plugin_marks::CodeMarks>,
     pub(crate) code_jobs: marks::CodeJobs,
@@ -364,6 +371,8 @@ pub struct Plugins {
     hover_limits: BTreeMap<String, crate::ratelimit::RateLimit>,
     /// Output counted per pane when it was last looked at (see `producers.rs`).
     pub(crate) output_seen: BTreeMap<u64, producers::OutputSeen>,
+    /// Runs of Patina commands that wait for the user (see `patina_run.rs`).
+    pub(crate) patina_held: Vec<patina_run::Held>,
 }
 
 impl Plugins {
@@ -417,11 +426,13 @@ impl Plugins {
             direct: Vec::new(),
             held_toasts: std::collections::VecDeque::new(),
             sends: BTreeMap::new(),
+            opens: BTreeMap::new(),
             code_marks: BTreeMap::new(),
             code_jobs: BTreeMap::new(),
             hover_busy: BTreeSet::new(),
             hover_limits: BTreeMap::new(),
             output_seen: BTreeMap::new(),
+            patina_held: Vec::new(),
         }
     }
 
@@ -537,6 +548,13 @@ impl Plugins {
                 BTreeSet::new()
             },
             targets,
+            commands: installed
+                .package
+                .manifest
+                .patina_commands
+                .iter()
+                .cloned()
+                .collect(),
         }
     }
 
@@ -707,7 +725,25 @@ impl Plugins {
     /// A plugin published `data` on its channel `name`: when that is the channel of one of its
     /// counters, the counter shows it. Anything else (and data that is no number) changes nothing.
     pub fn counter_update(&mut self, plugin: &str, name: &str, data: &str) -> bool {
-        let Some(reading) = self.counters.get_mut(&format!("plugin.{plugin}.{name}")) else {
+        let channel = format!("plugin.{plugin}.{name}");
+        // An item with several counters takes a list.
+        let several: Vec<String> = (0..crate::plugin::counter::MAX_COUNTERS)
+            .map(|i| crate::plugin::counter::slot(&channel, i))
+            .take_while(|slot| self.counters.contains_key(slot))
+            .collect();
+        if !several.is_empty() {
+            let before: Vec<_> = several.iter().map(|s| self.counters[s].clone()).collect();
+            return match crate::plugin::counter::parse_list(data, &before) {
+                Some(after) if after != before => {
+                    for (slot, reading) in several.iter().zip(after) {
+                        self.counters.insert(slot.clone(), reading);
+                    }
+                    true
+                }
+                _ => false,
+            };
+        }
+        let Some(reading) = self.counters.get_mut(&channel) else {
             return false;
         };
         match crate::plugin::counter::parse(data, reading.color) {
@@ -756,6 +792,7 @@ impl Plugins {
         self.held.retain(|(held, _)| *held != plugin_id);
         self.direct.retain(|(to, _)| *to != plugin_id);
         self.held_toasts.retain(|(from, _)| *from != plugin_id);
+        self.patina_held.retain(|held| held.plugin != plugin_id);
         self.trees.retain(|k, _| k.plugin != id);
         let own = format!("plugin.{id}.");
         self.counters
@@ -771,6 +808,7 @@ impl Plugins {
     /// The contributions of the running plugins, after a change.
     pub fn rebuild(&mut self) {
         self.active = self.registry.active();
+        self.apply_enabled_by();
         let _ = self.registry.refresh();
         self.generation += 1;
         self.marker = Some(crate::plugin_marks::Marker::new(
@@ -794,6 +832,80 @@ impl Plugins {
             }),
         ))
         .filter(|m| !m.is_empty());
+    }
+
+    /// Takes out the contributions a plugin's own switch turned off (`[docks.enabled_by]` of
+    /// plugin.toml, API 7.1: a flag setting). The plugin registered them; the switch decides
+    /// whether Patina shows them. A bool is all there is to read: nothing the plugin computes.
+    fn apply_enabled_by(&mut self) {
+        // (kind, id) of what is off; ids of views, panes and commands are global, the others
+        // local to their owner.
+        let mut off: Vec<(String, String, String)> = Vec::new();
+        for p in &self.list {
+            let Some(api) = &p.api else { continue };
+            let plugin = PluginId(p.id().to_owned());
+            for (key, setting) in &p.installed.package.manifest.docks.enabled_by {
+                if !matches!(
+                    api.setting(setting),
+                    Some(crate::plugin::manifest::SettingValue::Flag(false))
+                ) {
+                    continue;
+                }
+                let Some((kind, id)) = key.split_once('.') else {
+                    continue;
+                };
+                let owner = format!("plugin.{}", plugin.0);
+                // `plugin_item_views` and the marks use local ids; views, panes and commands the
+                // global ones.
+                let id = match kind {
+                    "sidebar" | "pane" | "command" => convert::global(&plugin, id),
+                    _ => id.to_owned(),
+                };
+                off.push((owner, kind.to_owned(), id));
+            }
+        }
+        if off.is_empty() {
+            return;
+        }
+        let is_off = |owner: &patina_ids::ModuleId, kind: &str, id: &str| {
+            off.iter()
+                .any(|(o, k, i)| o == owner.as_str() && k == kind && i == id)
+        };
+        let a = &mut self.active;
+        a.views
+            .retain(|v| !is_off(&v.owner, "sidebar", v.value.id.as_str()));
+        a.pane_types
+            .retain(|v| !is_off(&v.owner, "pane", v.value.kind.as_str()));
+        a.header_items
+            .retain(|v| !is_off(&v.owner, "pane_header", &v.value.id));
+        a.footer_items
+            .retain(|v| !is_off(&v.owner, "pane_footer", &v.value.id));
+        a.top_items
+            .retain(|v| !is_off(&v.owner, "topbar", &v.value.id));
+        a.status_items
+            .retain(|v| !is_off(&v.owner, "statusbar", &v.value.id));
+        a.marks.retain(|v| !is_off(&v.owner, "mark", &v.value.id));
+        a.hovers.retain(|v| !is_off(&v.owner, "hover", &v.value.id));
+        a.menu.retain(|v| !is_off(&v.owner, "menu", &v.value.id));
+        let gone: Vec<(patina_ids::ModuleId, String)> = a
+            .commands
+            .iter()
+            .filter(|v| is_off(&v.owner, "command", v.value.id.as_str()))
+            .map(|v| (v.owner.clone(), v.value.id.as_str().to_owned()))
+            .collect();
+        a.commands
+            .retain(|v| !is_off(&v.owner, "command", v.value.id.as_str()));
+        a.bindings.retain(|b| {
+            !gone
+                .iter()
+                .any(|(o, c)| *o == b.owner && c == b.value.command.as_str())
+        });
+        // A menu entry or a bar button of a command that is off has nothing to run.
+        a.menu.retain(|m| {
+            !gone
+                .iter()
+                .any(|(o, c)| *o == m.owner && c == m.value.command.as_str())
+        });
     }
 
     /// The marks of the plugins in the terminal text.
@@ -978,6 +1090,13 @@ impl Plugins {
     /// The limit of text a plugin may type: 10 sends a minute.
     pub fn send_limit(&mut self, plugin: &str) -> &mut crate::ratelimit::RateLimit {
         self.sends
+            .entry(plugin.to_owned())
+            .or_insert_with(|| crate::ratelimit::RateLimit::new(10, Duration::from_secs(60)))
+    }
+
+    /// The limit of the sidebar views a plugin opens by itself: 10 a minute.
+    pub fn open_limit(&mut self, plugin: &str) -> &mut crate::ratelimit::RateLimit {
+        self.opens
             .entry(plugin.to_owned())
             .or_insert_with(|| crate::ratelimit::RateLimit::new(10, Duration::from_secs(60)))
     }

@@ -22,7 +22,7 @@ use crate::test_dir::TempDir;
 use crate::{App, Message};
 
 /// An engine that allows everything: what the consent does not grant never reaches it.
-struct AllowAll;
+pub(super) struct AllowAll;
 
 impl Engine for AllowAll {
     fn check(&self, _: &patina_rights::Subject, _: &str, _: Option<&str>) -> Gate {
@@ -35,9 +35,9 @@ impl Engine for AllowAll {
     }
 }
 
-const WAIT: Duration = Duration::from_secs(60);
+pub(super) const WAIT: Duration = Duration::from_secs(60);
 
-fn manifest(id: &str, rights: &[&str], docks: &str) -> String {
+pub(super) fn manifest(id: &str, rights: &[&str], docks: &str) -> String {
     let mut m = format!(
         "id = \"{id}\"\nname = \"Demo\"\nversion = \"1.0.0\"\napi = 7\nauthors = [\"Jane Doe\"]\nlicense = \"MIT\"\ndescription = \"A demo plugin.\"\nscript = \"main.lua\"\n"
     );
@@ -48,7 +48,7 @@ fn manifest(id: &str, rights: &[&str], docks: &str) -> String {
     m
 }
 
-fn package(manifest: &str, script: &str) -> Vec<u8> {
+pub(super) fn package(manifest: &str, script: &str) -> Vec<u8> {
     let files = [
         ("main.lua".to_owned(), script.as_bytes().to_vec()),
         ("l10n/en.ftl".to_owned(), b"t = Title\n".to_vec()),
@@ -60,7 +60,7 @@ fn package(manifest: &str, script: &str) -> Vec<u8> {
         .expect("bytes")
 }
 
-fn app(data: &TempDir) -> App {
+pub(super) fn app(data: &TempDir) -> App {
     let mut app = crate::test_env::app();
     let deps = Deps {
         engine: Arc::new(AllowAll),
@@ -71,7 +71,7 @@ fn app(data: &TempDir) -> App {
 }
 
 /// The user installs `bytes` and grants `granted`, then the plugins are listed again.
-fn install(
+pub(super) fn install(
     app: &mut App,
     data: &TempDir,
     bytes: &[u8],
@@ -94,7 +94,7 @@ fn install(
 }
 
 /// Loads the plugin and runs its `init`, as the app does in the background.
-fn start(app: &mut App, id: &str) -> Result<(), String> {
+pub(super) fn start(app: &mut App, id: &str) -> Result<(), String> {
     let job = app.plugins.prepare_load(id).ok_or("it does not load")?;
     let instance = job.instance();
     let result = job.run();
@@ -106,7 +106,7 @@ fn start(app: &mut App, id: &str) -> Result<(), String> {
     }
 }
 
-fn call(app: &App, id: &str, call: Call) -> Result<Reply, CallError> {
+pub(super) fn call(app: &App, id: &str, call: Call) -> Result<Reply, CallError> {
     app.plugins
         .runtime_handle()
         .expect("a worker")
