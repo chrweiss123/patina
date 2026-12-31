@@ -295,3 +295,43 @@ fn the_window_and_every_settings_page_build_with_a_module_off_and_with_all_off()
     }
     builds_without(&ids());
 }
+
+/// A `modules.toml` that is not a file of text starts the defaults, whatever it is, and a later
+/// switch writes a good file.
+#[test]
+fn a_modules_toml_of_any_shape_starts_the_defaults_and_the_next_switch_writes_a_good_one() {
+    use std::os::unix::fs::symlink;
+    type Make = fn(&std::path::Path);
+    let cases: [(&str, Make); 5] = [
+        ("too large", |p| {
+            let mut text = String::from("version = 1\n[modules]\n");
+            text.push_str(&"# padding\n".repeat(8000));
+            std::fs::write(p, text).unwrap();
+        }),
+        ("not UTF-8", |p| std::fs::write(p, b"version = 1\n\xff\xfe\n").unwrap()),
+        ("a folder", |p| std::fs::create_dir(p).unwrap()),
+        ("a link to nowhere", |p| symlink("/nonexistent/modules", p).unwrap()),
+        ("a link to a device", |p| symlink("/dev/zero", p).unwrap()),
+    ];
+    for (name, make) in cases {
+        let dir = TempDir::new();
+        let folder = dir.join("patina");
+        std::fs::create_dir_all(&folder).unwrap();
+        make(&folder.join("modules.toml"));
+        let mut app = crate::test_env::app_with_config(dir.path());
+        assert!(
+            BUILTINS
+                .iter()
+                .all(|b| app.modules.is_enabled(b.id) == b.default_on),
+            "{name}: the defaults"
+        );
+        let _ = app.switch_module("clipboard", false);
+        let text = std::fs::read_to_string(folder.join("modules.toml"));
+        assert!(
+            text.as_deref().is_ok_and(|t| t.contains("\"clipboard\" = false")),
+            "{name}: {text:?}"
+        );
+        let again = crate::test_env::app_with_config(dir.path());
+        assert!(!again.modules.is_enabled("clipboard"), "{name}");
+    }
+}
