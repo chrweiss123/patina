@@ -112,10 +112,16 @@ password, recovery code or security key, or the file was changed").
 | Memory disclosure | keys in `mlock`ed, `MADV_DONTDUMP` pages, wiped on drop; process undumpable (`PR_SET_DUMPABLE 0`, soft `RLIMIT_CORE` 0) |
 | Two Patinas writing | `<vault>.lock` and a digest check (`ChangedElsewhere`) |
 
-The counter protects against an attacker who can write the file but not the keyring. Without a keyring
+The first file a keyring sees of a vault is trusted (it learns the counter then). The counter protects
+against an attacker who can write the file but not the keyring. Without a keyring
 (`KeyringState::Missing`) only the file's own counter and mark exist and an old copy cannot be told; the
 UI shows that warning. A restore from a backup writes a counter above everything seen, it never lowers
 the keyring.
+
+**Limits.** Argon2's working memory is wiped but too large to lock; the lanes are computed one after
+another by the library (they change the result, not the speed); the sub-keys of one entry are wiped but
+live on the stack for microseconds; the recovery code opens the vault without password and factor (its
+purpose).
 
 ## API (for the settings page, the command line and the device code)
 
