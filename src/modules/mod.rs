@@ -148,9 +148,27 @@ pub(crate) fn command(
         title: MsgRef::new(&format!("cmd-{}", id.replace('.', "-"))),
         category: owner,
         args: Vec::new(),
-        when: When::parse(when).unwrap_or_else(|_| When::always()),
+        when: command_when(id, when),
         right: Some(Right(right.to_owned())),
         repeats,
+    }
+}
+
+/// The `when` of a command. An expression that does not parse hides the command (it is never
+/// true) and is logged once, so a typo cannot make a command show up where it must not.
+fn command_when(id: &str, when: &str) -> When {
+    use std::sync::{Mutex, PoisonError};
+    static REPORTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    match When::parse(when) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            let mut reported = REPORTED.lock().unwrap_or_else(PoisonError::into_inner);
+            if !reported.iter().any(|seen| seen == id) {
+                reported.push(id.to_owned());
+                log::warn!("the command {id} is hidden: its `when` {when:?} is not valid ({err})");
+            }
+            When::never()
+        }
     }
 }
 

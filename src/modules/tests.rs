@@ -732,3 +732,19 @@ fn the_commands_page_lists_exactly_the_commands_of_the_registry() {
         .collect();
     assert_eq!(have, want, "docs/commands.md, section All commands");
 }
+
+#[test]
+fn a_mistyped_when_hides_the_command() {
+    use patina_when::Context;
+    let ctx = Context::default();
+    let good = command("clipboard", "clipboard.x", "commands.invoke", "", false);
+    assert!(good.when.eval(&ctx), "no expression: everywhere");
+    for typo in ["pane.is_ssh &&", "focus ==", "(a", "a b"] {
+        let c = command("clipboard", "clipboard.x", "commands.invoke", typo, false);
+        assert!(!c.when.eval(&ctx), "{typo}");
+        let mut ctx = Context::default();
+        ctx.set("pane.is_ssh", patina_when::Value::Bool(true));
+        ctx.set("focus", patina_when::Value::Text("terminal".into()));
+        assert!(!c.when.eval(&ctx), "{typo}: also with everything set");
+    }
+}
