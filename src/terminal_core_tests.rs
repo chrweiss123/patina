@@ -1099,3 +1099,20 @@ fn escape_and_tab_reach_the_program_with_a_dock_open_but_not_holding_the_keyboar
         assert_eq!(sent(&app), bytes, "{key:?}");
     }
 }
+
+#[test]
+fn a_pane_whose_program_ended_gets_no_typed_bytes() {
+    let mut app = app();
+    app.focused_mut().status = crate::connection::Status::Ended { code: Some(0) };
+    let _ = sent(&app);
+    for (key, modifiers, text) in [
+        (Key::Named(Named::ArrowLeft), Modifiers::CTRL, None),
+        (Key::Named(Named::Backspace), Modifiers::CTRL, None),
+        (Key::Character("a".into()), Modifiers::empty(), Some("a")),
+        (Key::Character("c".into()), Modifiers::CTRL, Some("\u{3}")),
+    ] {
+        let _ = app.update(key_press(key, modifiers, text));
+    }
+    let _ = app.update(Message::Paste(Some("echo x\n".into())));
+    assert_eq!(sent(&app), b"");
+}
