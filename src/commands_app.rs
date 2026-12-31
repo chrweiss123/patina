@@ -261,6 +261,30 @@ impl App {
         })
     }
 
+    /// Opens a pane to the host `text` names: an entry of the inventory (by its key or its
+    /// name), or an address typed as in the quick connect (`user@host`, `ssh://host:port`, ...)
+    /// that passes the same checks. Anything else is refused with a toast; nothing runs through
+    /// a shell.
+    fn connect_named_host(&mut self, text: &str) -> Task<Message> {
+        let (rows, keys) = self.inventory.rows(true, true);
+        let text = text.trim();
+        let known = keys
+            .iter()
+            .position(|k| k.as_str() == text)
+            .or_else(|| rows.iter().position(|r| r.name == text))
+            .or_else(|| rows.iter().position(|r| r.name.eq_ignore_ascii_case(text)));
+        let host = known
+            .and_then(|i| rows.get(i).cloned())
+            .or_else(|| crate::picker::typed_host(text, &rows));
+        match host {
+            Some(host) => self.open_hosts(host.name.clone(), vec![host], None),
+            None => {
+                self.show_toast(tr("This is not a host Patina can connect to.").to_owned());
+                Task::none()
+            }
+        }
+    }
+
     /// Runs the handler of `id`; `None` when no code answers to that id.
     fn handler(&mut self, id: &str, args: &Args) -> Option<Task<Message>> {
         if let Some(name) = id.strip_prefix("preview.") {
@@ -268,6 +292,12 @@ impl App {
                 "selection" => self.preview_selection(self.focused().id),
                 _ => self.preview_command(name, args.text("path")),
             });
+        }
+        // `hosts.connect` with a host: the one plugins (API 7.1) and keys can give it.
+        if id == "hosts.connect" {
+            if let Some(text) = args.text("host") {
+                return Some(self.connect_named_host(text));
+            }
         }
         if let Some(action) = Action::from_id(id) {
             return Some(self.run_action_handler(action));
@@ -317,7 +347,7 @@ pub(crate) const OPEN_TO_THE_USER: &[&str] = &["relay.stop", "relay.panel", "ai.
 
 /// Commands no plugin, script or AI runs, whatever it was granted: turning presentation mode off
 /// would show on a shared screen what it hides.
-const USER_ONLY: &[&str] = &["presentation.toggle", "ai.panic"];
+pub(crate) const USER_ONLY: &[&str] = &["presentation.toggle", "ai.panic"];
 
 /// Plugins, Lua, the AI and scripts run commands here. The task a handler returns is kept in
 /// `App::command_tasks` for `update` to hand to iced.

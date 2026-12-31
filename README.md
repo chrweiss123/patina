@@ -350,14 +350,18 @@ and shortcuts, items in the top and status bar, and pages in the settings.
 They run in a sandbox without files, programs or network of their own. You tick
 each right they ask for at install, they reach only the servers you approve, and
 a policy can restrict all of it. Packages carry a hybrid post-quantum
-signature; an unsigned plugin or a changed key needs your explicit yes.
+signature; an unsigned plugin or a changed key needs your explicit yes. Plugin
+API 7.1 lets a plugin start commands of Patina (every run asks you and shows
+the arguments), open its own sidebar view, learn the host of a pane, the time
+zone and the language, and draw check boxes, struck text and several coloured
+counters; plugins of API 7.0 run unchanged.
 
 Install them from a file or from signed plugin repositories
 ([Plugins](docs/plugins.md), [Plugin sidebars](docs/plugin-sidebars.md)). To
 write your own, see the
 [plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/) and
 the examples in [`examples/plugins`](examples/plugins/README.md) (`alarm-list`
-in Rust, a JavaScript and a Lua plugin).
+in Rust, a JavaScript and two Lua plugins, `board-71` for API 7.1).
 
 ## Roadmap
 

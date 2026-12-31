@@ -21,6 +21,7 @@ pub mod archive;
 pub mod counter;
 pub mod manifest;
 pub mod net;
+pub mod patina_args;
 pub mod repo;
 pub mod secret;
 pub mod sign;

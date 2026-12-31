@@ -140,7 +140,9 @@ fn rights_known_to_the_manifest_are_the_rights_of_the_host_interfaces() {
     for r in RIGHTS {
         assert!(Iface::of_right(&Right((*r).to_owned())).is_some(), "{r}");
     }
-    for i in Iface::ALL {
+    // `env` (time, time zone, language) needs no right: it is read-only and tells nothing a
+    // plugin could not know.
+    for i in Iface::ALL.into_iter().filter(|i| *i != Iface::Env) {
         assert!(
             RIGHTS
                 .iter()
@@ -150,4 +152,36 @@ fn rights_known_to_the_manifest_are_the_rights_of_the_host_interfaces() {
     }
     assert!(right_known("events.pane-opened") && right_known("events.publish"));
     assert!(!right_known("events.") && !right_known("events.A") && !right_known("dock.*"));
+}
+
+#[test]
+fn the_api_line_says_the_minor_version_a_plugin_needs() {
+    let base = std::fs::read_to_string(dir("good").join("minimal.toml")).unwrap();
+    let with = |api: &str| base.replace("api = 7", &format!("api = {api}"));
+    assert_eq!(parse(&with("7")).unwrap().api_minor, 0);
+    assert_eq!(parse(&with("\"7.1\"")).unwrap().api_minor, 1);
+    for bad in [
+        "\"7.0\"",
+        "\"7.2\"",
+        "\"7.1.0\"",
+        "\"7.\"",
+        "\"7.-1\"",
+        "\"7.+1\"",
+        "\" 7.1\"",
+        "7.1",
+        "true",
+        "[7]",
+    ] {
+        assert!(parse(&with(bad)).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn every_right_of_api_71_needs_the_api_line_that_says_so() {
+    for right in RIGHTS_71 {
+        assert!(right_known(right), "{right}");
+        assert!(RIGHTS.contains(right), "{right}");
+    }
+    // The 7.0 rights are exactly the ones before 7.1.
+    assert_eq!(RIGHTS.len() - RIGHTS_71.len(), 27);
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Bytes to lines of text: UTF-8 (a byte order mark is dropped, bad bytes become U+FFFD),
+//! Bytes to lines of text: UTF-8 (a byte order mark is dropped, bad bytes become U+FFFD; UTF-16
+//! with a byte order mark is converted first, see [`from_utf16`]),
 //! control and invisible characters made visible as U+FFFD, tabs to spaces, and the limits on
 //! lines and their length. Binary data is told apart first.
 
@@ -26,6 +27,52 @@ pub fn is_binary(data: &[u8]) -> bool {
         .filter(|&&b| b < 0x20 && !matches!(b, b'\n' | b'\r' | b'\t' | 0x0c | 0x1b | 0x08))
         .count();
     bad * 20 > head.len().max(1)
+}
+
+/// `data` as UTF-8 when it is UTF-16 text: it starts with a byte order mark (FF FE little endian,
+/// FE FF big endian). The flag tells that bad units became U+FFFD. `data_cut`: the data is the
+/// start of a longer file, so a half unit or a high surrogate at its end is dropped. `None` for
+/// anything else, also for a file with such a mark that decodes to mostly control characters
+/// (that is a binary file that happens to start so).
+pub fn from_utf16(data: &[u8], data_cut: bool) -> Option<(Vec<u8>, bool)> {
+    let little = match data.get(..2)? {
+        [0xff, 0xfe] => true,
+        [0xfe, 0xff] => false,
+        _ => return None,
+    };
+    let units: Vec<u16> = data[2..]
+        .chunks_exact(2)
+        .map(|c| {
+            if little {
+                u16::from_le_bytes([c[0], c[1]])
+            } else {
+                u16::from_be_bytes([c[0], c[1]])
+            }
+        })
+        .collect();
+    let mut units = &units[..];
+    if data_cut {
+        if let Some(last) = units.last() {
+            if (0xd800..0xdc00).contains(last) {
+                units = &units[..units.len() - 1];
+            }
+        }
+    }
+    let mut lossy = false;
+    let text: String = char::decode_utf16(units.iter().copied())
+        .map(|c| {
+            c.unwrap_or_else(|_| {
+                lossy = true;
+                '\u{fffd}'
+            })
+        })
+        .collect();
+    let head: Vec<char> = text.chars().take(SNIFF).collect();
+    let bad = head
+        .iter()
+        .filter(|&&c| c < ' ' && !matches!(c, '\n' | '\r' | '\t' | '\u{c}' | '\u{1b}' | '\u{8}'))
+        .count();
+    (bad * 20 <= head.len().max(1)).then(|| (text.into_bytes(), lossy))
 }
 
 pub struct Text {

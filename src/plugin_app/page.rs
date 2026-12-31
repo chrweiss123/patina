@@ -664,6 +664,14 @@ impl App {
             };
             match api.set_setting(local, new) {
                 Ok(true) => {
+                    // A flag that switches contributions on or off (`[docks.enabled_by]`).
+                    if self
+                        .plugins
+                        .find(plugin)
+                        .is_some_and(|p| !p.installed.package.manifest.docks.enabled_by.is_empty())
+                    {
+                        self.plugins.rebuild();
+                    }
                     if let Some(saved) = api.setting(local) {
                         calls.push((
                             patina_ids::PluginId(plugin.to_owned()),

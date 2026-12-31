@@ -411,6 +411,98 @@ pub(super) fn build(
     reg(lua, &h, "refresh", move |_, id: mlua::LuaString| {
         g.refresh(&s(&id)?)
     })?;
+    let g = gated.clone();
+    reg(lua, &h, "open_view", move |_, id: mlua::LuaString| {
+        g.open_view(&s(&id)?)
+    })?;
+    let g = gated.clone();
+    reg(lua, &h, "pane_host", move |lua, pane: u64| {
+        Ok(match g.pane_host(pane)? {
+            Some(host) => {
+                let t = lua.create_table().map_err(|e| invalid(e.to_string()))?;
+                let set = |k: &str, v: Value| t.set(k, v).map_err(|e| invalid(e.to_string()));
+                set(
+                    "name",
+                    Value::String(
+                        lua.create_string(&host.name)
+                            .map_err(|e| invalid(e.to_string()))?,
+                    ),
+                )?;
+                if let Some(user) = &host.user {
+                    set(
+                        "user",
+                        Value::String(
+                            lua.create_string(user)
+                                .map_err(|e| invalid(e.to_string()))?,
+                        ),
+                    )?;
+                }
+                set(
+                    "protocol",
+                    Value::String(
+                        lua.create_string(&host.protocol)
+                            .map_err(|e| invalid(e.to_string()))?,
+                    ),
+                )?;
+                if let Some(port) = host.port {
+                    set("port", Value::Integer(i64::from(port)))?;
+                }
+                Value::Table(t)
+            }
+            None => Value::Nil,
+        })
+    })?;
+    // No right, no error: the time and the language are open to every script.
+    let g = gated.clone();
+    h.set(
+        "clock",
+        lua.create_function(move |lua, ()| {
+            let c = g.clock();
+            let t = lua.create_table()?;
+            t.set("unix", c.unix)?;
+            t.set("utc_offset", c.utc_offset)?;
+            t.set("zone", lua.create_string(&c.zone)?)?;
+            Ok(t)
+        })?,
+    )?;
+    let g = gated.clone();
+    h.set(
+        "language",
+        lua.create_function(move |lua, ()| lua.create_string(g.language()))?,
+    )?;
+    let g = gated.clone();
+    reg(
+        lua,
+        &h,
+        "files_open",
+        move |_, (id, title, ext): (mlua::LuaString, mlua::LuaString, Option<Table>)| {
+            let ext = match ext {
+                Some(t) => texts(&t, "extensions")?,
+                None => vec![],
+            };
+            g.files_open(&s(&id)?, &s(&title)?, &ext)
+        },
+    )?;
+    let g = gated.clone();
+    reg(
+        lua,
+        &h,
+        "files_save",
+        move |_,
+              (id, title, name, data): (
+            mlua::LuaString,
+            mlua::LuaString,
+            mlua::LuaString,
+            Value,
+        )| { g.files_save(&s(&id)?, &s(&title)?, &s(&name)?, &bytes_of(&data, "data")?) },
+    )?;
+    let g = gated.clone();
+    reg(lua, &h, "files_take", move |lua, id: mlua::LuaString| {
+        Ok(match g.files_take(&s(&id)?)? {
+            Some(v) => Value::String(lua.create_string(&v).map_err(|e| invalid(e.to_string()))?),
+            None => Value::Nil,
+        })
+    })?;
     Ok(h)
 }
 

@@ -209,6 +209,11 @@ fn ip_marks() {
 }
 
 #[test]
+fn board_71() {
+    check("board-71", None);
+}
+
+#[test]
 #[ignore]
 fn alarm_list() {
     check("alarm-list", Some(wasm("alarm-list")));

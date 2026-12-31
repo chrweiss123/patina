@@ -232,7 +232,7 @@ const SWITCH: &str = "\r\x1b[2K\x1b]133;A\x07netops@sw-core-02> \x1b]133;B\x07sh
 \x1b]133;A\x07netops@sw-core-02> \x1b]133;B\x07";
 
 /// Mockup 1: the file dock on the left, two panes, then the alarm dock on the right with the
-/// hover card. The window shows one dock at a time, so the two docks are two pictures.
+/// hover card: the second picture has both docks open, as the mockup shows them.
 fn mockup_one(out: &Out, size: Size, suffix: &str) {
     out.prepare();
     let mut s = scene(out, size);
@@ -297,7 +297,7 @@ fn mockup_one(out: &Out, size: Size, suffix: &str) {
             at: Point::new(176.0, 96.0),
         },
     ));
-    out.put(app, size, &format!("m1-alarms-right{suffix}"));
+    out.put(app, size, &format!("m1-both-docks{suffix}"));
 }
 
 /// The pane menu and the palette in a small window.

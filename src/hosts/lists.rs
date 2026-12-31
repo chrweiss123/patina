@@ -29,6 +29,11 @@
 //! 2.0.0-alpha.3 and adds nothing an older Patina must understand: it ignores the table (and
 //! backs the file up before it rewrites it).
 //!
+//! A `[[host]]` table (3.1) carries what a typed-in host has besides its groups: the ssh port, a
+//! default user and tags (`host = "10.0.0.7"`, `port = 2222`, `user = "admin"`,
+//! `tags = ["prod"]`, each but `host` optional). It belongs to a host name as a note does and is
+//! cleaned by [`clean_details`]; an older Patina ignores the table.
+//!
 //! A list's user is [`ListUser`]: none (ssh decides), "own" (the local login name, looked up on
 //! the computer the list is opened on, so an exported list works elsewhere) or a given name.
 //! A host's own `user@host` always wins over it. With both `own_user = true` and `user`,
@@ -65,6 +70,8 @@ pub const MAX_HOSTS: usize = 10_000;
 pub const MAX_NOTE_CHARS: usize = 120;
 /// Most host notes in the file (later ones are dropped).
 pub const MAX_NOTES: usize = 10_000;
+/// Most tags of one `[[host]]` table.
+pub const MAX_TAGS: usize = 32;
 
 /// The user of every host of a list that has no user of its own.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -246,6 +253,53 @@ impl HostConnection {
     }
 }
 
+/// What a typed-in host has besides its groups (a `[[host]]` table), as written in the file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HostDetail {
+    pub host: String,
+    pub port: Option<i64>,
+    pub user: Option<String>,
+    pub tags: Vec<String>,
+}
+
+impl HostDetail {
+    /// Whether it says anything besides the host.
+    pub fn is_empty(&self) -> bool {
+        self.port.is_none() && self.user.is_none() && self.tags.is_empty()
+    }
+
+    /// The port as a port number; `None` when there is none or it is out of range.
+    pub fn port_number(&self) -> Option<u16> {
+        self.port
+            .and_then(|port| u16::try_from(port).ok())
+            .filter(|port| *port > 0)
+    }
+
+    fn valid(&self) -> bool {
+        validate_host(&self.host)
+            && self.port.is_none_or(|_| self.port_number().is_some())
+            && self.user.as_deref().is_none_or(validate_user)
+            && self.tags.len() <= MAX_TAGS
+            && self
+                .tags
+                .iter()
+                .all(|tag| patina_inventory::valid_label(tag))
+    }
+}
+
+/// The details as Patina keeps them: a valid host name, a port in range, a valid user and valid
+/// tags (at most `MAX_TAGS`); entries that say nothing, later entries for a host that has one
+/// and those beyond `MAX_NOTES` are dropped, as for notes. The order stays.
+pub fn clean_details(details: Vec<HostDetail>) -> Vec<HostDetail> {
+    let mut seen = std::collections::HashSet::new();
+    details
+        .into_iter()
+        .filter(|entry| entry.valid() && !entry.is_empty())
+        .filter(|entry| seen.insert(note_key(&entry.host)))
+        .take(MAX_NOTES)
+        .collect()
+}
+
 /// The connections as Patina keeps them: a valid host name and a connection it knows (see
 /// [`HostConnection::connect`]); later entries for a host that has one and those beyond
 /// `MAX_NOTES` are dropped, as for notes. The order stays.
@@ -284,6 +338,8 @@ pub struct HostsFile {
     pub lists: Vec<HostList>,
     pub notes: Vec<HostNote>,
     pub connections: Vec<HostConnection>,
+    /// What typed-in hosts have besides their groups (the port, the user, tags).
+    pub details: Vec<HostDetail>,
 }
 
 /// A note text as Patina keeps it: one plain line (white space collapsed, control and
@@ -415,6 +471,7 @@ pub fn kept(file: HostsFile) -> HostsFile {
         lists: named_once(file.lists),
         notes: clean_notes(file.notes),
         connections: clean_connections(file.connections),
+        details: clean_details(file.details),
     }
 }
 
@@ -438,6 +495,7 @@ fn loses(text: &str) -> bool {
         || kept.lists.len() != file.lists.len()
         || kept.notes != file.notes
         || kept.connections != file.connections
+        || kept.details != file.details
         || crate::config::has_own_comments(text, &serialize(&kept), &[HEADER])
 }
 
@@ -486,6 +544,20 @@ pub fn serialize(file: &HostsFile) -> String {
         }
         if let Some(serial) = &entry.serial {
             out.push_str(&format!("serial = {}\n", quote(serial)));
+        }
+    }
+    for entry in &file.details {
+        out.push_str("\n[[host]]\n");
+        out.push_str(&format!("host = {}\n", quote(&entry.host)));
+        if let Some(port) = entry.port {
+            out.push_str(&format!("port = {port}\n"));
+        }
+        if let Some(user) = &entry.user {
+            out.push_str(&format!("user = {}\n", quote(user)));
+        }
+        if !entry.tags.is_empty() {
+            let tags: Vec<String> = entry.tags.iter().map(|tag| quote(tag)).collect();
+            out.push_str(&format!("tags = [{}]\n", tags.join(", ")));
         }
     }
     out
@@ -547,6 +619,7 @@ enum Table {
     List,
     Note,
     Connection,
+    Detail,
     Other,
 }
 
@@ -652,6 +725,7 @@ impl Parser {
                         }
                         Table::Note => file.notes.push(HostNote::default()),
                         Table::Connection => file.connections.push(HostConnection::default()),
+                        Table::Detail => file.details.push(HostDetail::default()),
                         Table::Other => self.ignored += 1,
                         Table::Root => {}
                     }
@@ -705,6 +779,17 @@ impl Parser {
                             }
                             _ => self.ignored += 1,
                         }
+                    } else if let (Table::Detail, Some(entry)) = (&table, file.details.last_mut()) {
+                        match (key.as_str(), value) {
+                            ("host", Value::Str(host)) => entry.host = host,
+                            ("port", Value::Int(port)) => entry.port = Some(port),
+                            ("user", Value::Str(user)) => entry.user = Some(user),
+                            ("tags", Value::Array(tags)) => entry.tags = tags,
+                            ("host" | "port" | "user" | "tags", _) => {
+                                return Err(self.error_at(value_line, tr("unexpected value type")))
+                            }
+                            _ => self.ignored += 1,
+                        }
                     } else if matches!(table, Table::Root) {
                         // The version line of this or an older format; anything else before
                         // the first table (also a newer format) is dropped by a rewrite. Keys of
@@ -748,6 +833,7 @@ impl Parser {
             (true, "list") => Table::List,
             (true, "note") => Table::Note,
             (true, "connection") => Table::Connection,
+            (true, "host") => Table::Detail,
             _ => Table::Other,
         })
     }
@@ -898,6 +984,7 @@ mod tests {
             lists,
             notes: Vec::new(),
             connections: Vec::new(),
+            details: Vec::new(),
         }
     }
 
@@ -906,6 +993,26 @@ mod tests {
             host: host.to_owned(),
             text: text.to_owned(),
         }
+    }
+
+    #[test]
+    fn host_details_are_written_read_and_cleaned() {
+        let text = "[[host]]\nhost = \"10.0.0.7\"\nport = 2222\nuser = \"admin\"\ntags = [\"prod\", \"db\"]\n\n[[host]]\nhost = \"10.0.0.7\"\nport = 80\n\n[[host]]\nhost = \"a\"\nport = 70000\n\n[[host]]\nhost = \"b\"\ntags = [\"bad tag\"]\n\n[[host]]\nhost = \"c\"\n\n[[host]]\nhost = \"-oX=y\"\nport = 22\n";
+        let file = parse_file(text).unwrap();
+        assert_eq!(file.details.len(), 6);
+        let kept = kept(file.clone());
+        assert_eq!(
+            kept.details,
+            [HostDetail {
+                host: "10.0.0.7".into(),
+                port: Some(2222),
+                user: Some("admin".into()),
+                tags: vec!["prod".into(), "db".into()],
+            }],
+            "a second entry, a port out of range, a bad tag, an empty entry and a bad host go"
+        );
+        assert!(loses(text));
+        assert_eq!(parse_file(&serialize(&kept)).unwrap(), kept);
     }
 
     #[test]
@@ -1013,6 +1120,7 @@ hosts = [
             };
             let file = HostsFile {
                 connections: Vec::new(),
+                details: Vec::new(),
                 lists: vec![HostList {
                     name,
                     user,

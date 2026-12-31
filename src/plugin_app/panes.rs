@@ -219,6 +219,27 @@ impl App {
             ));
             return Task::none();
         }
+        // A view placed as a pane or a tab is one place of the window: a second toggle shows the
+        // one that is open instead of adding another.
+        if view {
+            let open = self
+                .w
+                .tabs
+                .iter()
+                .enumerate()
+                .flat_map(|(index, tab)| tab.panes.iter().map(move |(_, p)| (index, p)))
+                .find(|(_, p)| {
+                    p.plugin_view
+                        .as_ref()
+                        .is_some_and(|o| o.view && o.plugin == plugin && o.kind == kind)
+                })
+                .map(|(index, p)| (index, p.id));
+            if let Some((index, id)) = open {
+                self.select_tab(index);
+                self.plugin_view_focus(id);
+                return Task::none();
+            }
+        }
         let size = grid_size_of(&self.focused().session);
         let Some(pane) = self.plugin_pane_new(size, plugin, kind, view) else {
             return Task::none();

@@ -293,6 +293,7 @@ mod patina {
             pub mod doc;
             pub mod json;
             pub mod markdown;
+            pub mod saved;
             pub mod text;
             pub mod tree;
             pub mod yaml;
@@ -338,6 +339,7 @@ mod patina {
     pub mod settings_profiles;
     pub mod settings_rights;
     pub mod settings_rules;
+    pub mod settings_save;
     pub mod settings_search;
     pub mod settings_selections;
     pub mod settings_snippets;
@@ -370,6 +372,7 @@ mod patina {
     pub mod toolcheck;
     pub mod transfer;
     pub mod tzif;
+    pub mod ui;
     pub mod update_check;
     pub mod updater;
     pub mod urlhost;
@@ -405,6 +408,7 @@ mod layout_json;
 mod library_files;
 mod link;
 mod plugin7_files;
+mod plugin_calls;
 mod plugin_counter;
 mod plugin_repos;
 mod plugin_stores;
@@ -463,6 +467,7 @@ pub use preview_files::{preview_markdown, preview_structured};
 pub fn lua_script_load(data: &[u8]) {
     patina_plugin_host::lua::fuzz::script(data);
 }
+pub use plugin_calls::{plugin_card_args, plugin_patina_args};
 pub use plugin_counter::plugin_counter;
 pub use plugin_repos::plugin_repos;
 pub use plugin_stores::plugin_store;

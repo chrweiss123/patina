@@ -55,8 +55,12 @@ A new plugin starts switched on. An update keeps the switch: a plugin you switch
 | `net.fetch` | https requests to the targets you approved |
 | `secrets.use`, `secrets.list` | naming one of your secrets in a request (the plugin never sees it), knowing which names exist |
 | `pane.read`, `pane.selection`, `pane.cwd` | reading what a pane shows, its selection, its folder |
+| `pane.host` | the host, user and protocol of a pane's connection (never a password; masked while presenting) |
 | `pane.send` | typing text into a pane |
-| `commands.run` | running Patina commands |
+| `commands.run` | running commands of other plugins |
+| `commands.patina` | starting the Patina commands the plugin lists; every run asks you and shows the arguments |
+| `dock.open` | opening its own sidebar view without a click of yours |
+| `files.dialog` | one file you pick in a dialog of Patina; the plugin never gets a path (the dialog is not built in yet) |
 | `events.<kind>`, `events.publish` | receiving events (a pane opened, a command finished ...), sending its own |
 | `ui.toast`, `clipboard.write` | a short notice, putting text on the clipboard |
 | `store`, `settings`, `timer`, `log` | its own storage and settings, timers, its log lines |
@@ -64,6 +68,13 @@ A new plugin starts switched on. An update keeps the switch: a plugin you switch
 
 Text a plugin types into a pane always needs your answer first, and the question shows the
 whole text. A plugin never reads a secret: it names it in a request, and Patina adds the value.
+
+Plugin API 7.1 added the rows `commands.patina`, `pane.host`, `dock.open` and `files.dialog`
+(a plugin that needs them says `api = "7.1"` and an older Patina refuses it). Every run of a
+Patina command by a plugin is a question to you with the plugin, the command and its arguments;
+for a command that takes a host or a text (`hosts.connect`) you answer each time, there is no
+"always". The system policy can deny or limit `commands.patina`, `commands.patina.risky`,
+`pane.host`, `dock.open` and `files.dialog` like every right.
 
 ## How Patina asks
 

@@ -337,6 +337,16 @@ fn plugin_counter() {
 }
 
 #[test]
+fn plugin_patina_args() {
+    run("plugin_patina_args", patina_fuzz::plugin_patina_args);
+}
+
+#[test]
+fn plugin_card_args() {
+    run("plugin_card_args", patina_fuzz::plugin_card_args);
+}
+
+#[test]
 fn plugin_repos() {
     run("plugin_repos", patina_fuzz::plugin_repos);
 }

@@ -79,6 +79,7 @@ mod de_panels;
 mod de_panes;
 mod de_picker;
 mod de_plugin7;
+mod de_plugin71;
 mod de_plugin_display;
 mod de_plugin_extend;
 mod de_plugin_net;
@@ -193,6 +194,7 @@ const TABLES: &[&[(&str, &str)]] = &[
     de_groups::ENTRIES,
     de_transfer::ENTRIES,
     de_plugin7::ENTRIES,
+    de_plugin71::ENTRIES,
     de_plugin_net::ENTRIES,
     de_plugin_repos::ENTRIES,
     de_display::ENTRIES,

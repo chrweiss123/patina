@@ -9,7 +9,7 @@ SSH tunnels, Workspaces, VPN profiles (without keys)), check the file name (sugg
 `~/patina-export-<date>.patina-export`) and press "Export". The result is one
 `.patina-export` file: a tar archive with plain text inside
 (`patina-export.toml` first, then `config.toml`, `snippets.toml`,
-`rules.toml`, `layouts.toml`, `hosts.toml` (the host lists, notes and connection types of the inventory, in the format of 2.x), `broadcast-selections.json`, `themes/<name>.toml`,
+`rules.toml`, `layouts.toml`, `hosts.toml` (the host lists, notes and connection types of the inventory, in the format of 2.x, plus a `[[host]]` table with the port, user and tags of the typed-in hosts the lists name), `broadcast-selections.json`, `themes/<name>.toml`,
 `tunnels.toml`,
 `workspaces.toml` and `vpn.toml`). It is
 written with mode 600, never over an existing file and never through a link;

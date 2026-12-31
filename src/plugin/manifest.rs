@@ -10,7 +10,7 @@
 //! id = "alarm-list"                  # [a-z0-9-], at most 40 characters; the folder name
 //! name = "Alarm list"
 //! version = "1.2.0"                  # X.Y.Z
-//! api = 7
+//! api = 7                           # or api = "7.1" for a plugin that needs the 7.1 additions
 //! authors = ["Jane Doe <jane@example.org>"]
 //! license = "MIT OR Apache-2.0"
 //! description = "Shows the open alarms of a monitoring server."
@@ -54,6 +54,8 @@ use crate::cleantext::is_hidden;
 /// The API this module reads and writes: the one constant of the plugin interface
 /// (`patina_ids::PLUGIN_API`).
 pub const API: u32 = patina_ids::PLUGIN_API;
+/// The newest minor version of the API this Patina runs (`api = "7.1"`).
+pub const API_MINOR: u32 = patina_ids::PLUGIN_API_MINOR;
 pub const MAX_MANIFEST: usize = 64 << 10;
 pub const MAX_ID: usize = 40;
 pub const MAX_NAME: usize = 60;
@@ -76,6 +78,10 @@ pub const MAX_MSG_ID: usize = 64;
 pub const MAX_TEXT_DEFAULT: usize = 1024;
 /// A key of a setting, as everywhere (`[a-z0-9._-]`).
 pub const MAX_KEY: usize = 64;
+/// Patina commands a plugin may name in `[commands] patina`.
+pub const MAX_PATINA_COMMANDS: usize = 16;
+/// Entries of `[docks.enabled_by]`.
+pub const MAX_ENABLED_BY: usize = 64;
 
 /// A problem in plugin.toml: where, and what to change.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,6 +123,9 @@ pub struct Manifest {
     pub authors: Vec<String>,
     pub license: String,
     pub description: String,
+    /// The minor version of API 7 the plugin needs: 0 for `api = 7`, 1 for `api = "7.1"`. A
+    /// plugin of 7.0 runs unchanged; the additions of 7.1 (see [`RIGHTS_71`]) need 1.
+    pub api_minor: u32,
     pub entry: Entry,
     /// More Lua files the script may `require` (flat names), only with `script`.
     pub modules: Vec<String>,
@@ -124,6 +133,9 @@ pub struct Manifest {
     /// In the order of the file, each right once.
     pub rights: Vec<RightAsk>,
     pub docks: Docks,
+    /// The Patina commands the plugin may ask to run (`[commands] patina`), with the right
+    /// `commands.patina`; the user still confirms each run.
+    pub patina_commands: Vec<String>,
     /// The targets of `net.fetch`, by name.
     pub net: Vec<NetTarget>,
     pub settings: Vec<SettingsSection>,
@@ -167,9 +179,29 @@ pub struct Docks {
     pub command: Vec<String>,
     pub topbar: Vec<String>,
     pub statusbar: Vec<String>,
+    /// The plugin marks text with the `marks` export, without a declared rule (7.1).
+    pub code_marks: bool,
+    /// `kind.id` of a contribution → the key of a flag setting that switches it on (7.1).
+    pub enabled_by: BTreeMap<String, String>,
 }
 
 impl Docks {
+    /// The lists of ids by the name `enabled_by` uses for them.
+    fn lists(&self) -> [(&'static str, &Vec<String>); 10] {
+        [
+            ("sidebar", &self.sidebar),
+            ("pane", &self.pane),
+            ("pane_header", &self.pane_header),
+            ("pane_footer", &self.pane_footer),
+            ("mark", &self.mark),
+            ("hover", &self.hover),
+            ("menu", &self.menu),
+            ("command", &self.command),
+            ("topbar", &self.topbar),
+            ("statusbar", &self.statusbar),
+        ]
+    }
+
     /// The right each non-empty list needs, with the list.
     pub fn used(&self) -> Vec<(&'static str, &[String])> {
         [
@@ -185,7 +217,7 @@ impl Docks {
             ("dock.statusbar", &self.statusbar),
         ]
         .into_iter()
-        .filter(|(_, ids)| !ids.is_empty())
+        .filter(|(right, ids)| !ids.is_empty() || (*right == "dock.mark" && self.code_marks))
         .map(|(right, ids)| (right, ids.as_slice()))
         .collect()
     }
@@ -292,8 +324,20 @@ impl Manifest {
         if let Some(icon) = &self.icon {
             out += &format!("icon: {icon}\n");
         }
+        if self.api_minor > 0 {
+            out += &format!("api-minor: {}\n", self.api_minor);
+        }
         for r in &self.rights {
             out += &format!("right: {}\n", r.id);
+        }
+        if !self.patina_commands.is_empty() {
+            out += &format!("patina commands: {}\n", self.patina_commands.join(", "));
+        }
+        if self.docks.code_marks {
+            out += "code marks\n";
+        }
+        for (key, setting) in &self.docks.enabled_by {
+            out += &format!("enabled by: {key} = {setting}\n");
         }
         for (right, ids) in self.docks.used() {
             out += &format!("{right}: {}\n", ids.join(", "));
@@ -345,8 +389,15 @@ pub const RIGHTS: &[&str] = &[
     "dock.statusbar",
     "dock.settings",
     "dock.refresh",
+    // API 7.1
+    "commands.patina",
+    "dock.open",
+    "pane.host",
+    "files.dialog",
 ];
 
+/// The rights added in API 7.1: a manifest that asks for one says `api = "7.1"`.
+pub const RIGHTS_71: &[&str] = &["commands.patina", "dock.open", "pane.host", "files.dialog"];
 /// Whether `id` is a right a plugin may ask for.
 pub fn right_known(id: &str) -> bool {
     if RIGHTS.contains(&id) {
@@ -402,7 +453,7 @@ struct Raw {
     name: String,
     version: String,
     #[allow(dead_code, reason = "checked in the first pass")]
-    api: u32,
+    api: toml::Value,
     authors: Vec<String>,
     license: String,
     description: String,
@@ -415,6 +466,8 @@ struct Raw {
     rights: Vec<RawRight>,
     #[serde(default)]
     docks: RawDocks,
+    #[serde(default)]
+    commands: RawCommands,
     #[serde(default)]
     net: BTreeMap<String, String>,
     #[serde(default)]
@@ -452,6 +505,17 @@ struct RawDocks {
     topbar: Vec<String>,
     #[serde(default)]
     statusbar: Vec<String>,
+    #[serde(default)]
+    code_marks: bool,
+    #[serde(default)]
+    enabled_by: BTreeMap<String, String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCommands {
+    #[serde(default)]
+    patina: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -623,6 +687,59 @@ fn dock_ids(at: &str, ids: &[String]) -> Result<(), ManifestError> {
     Ok(())
 }
 
+/// `[docks.enabled_by]`: each key `kind.id` names a contribution the manifest declares.
+fn enabled_by(d: &Docks) -> Result<(), ManifestError> {
+    if d.enabled_by.len() > MAX_ENABLED_BY {
+        return fail(
+            "docks.enabled_by",
+            format!("has more than {MAX_ENABLED_BY} entries"),
+        );
+    }
+    for (key, setting) in &d.enabled_by {
+        let at = format!("docks.enabled_by.{key}");
+        let declared = key.split_once('.').is_some_and(|(kind, id)| {
+            d.lists()
+                .iter()
+                .any(|(name, ids)| *name == kind && ids.iter().any(|i| i == id))
+        });
+        if !declared {
+            return fail(at, "is not `kind.id` of a contribution declared in [docks] (kinds: sidebar, pane, pane_header, pane_footer, mark, hover, menu, command, topbar, statusbar)");
+        }
+        if setting.len() > MAX_KEY || !patina_ids::valid_id(setting) {
+            return fail(at, format!("{setting:?} is no valid setting key"));
+        }
+    }
+    Ok(())
+}
+
+/// `[commands] patina`: ids of Patina's own commands. Whether a command exists, and whether it is
+/// one a plugin may ask for, is decided when it runs (the registry is not known here).
+fn patina_commands(ids: Vec<String>) -> Result<Vec<String>, ManifestError> {
+    if ids.len() > MAX_PATINA_COMMANDS {
+        return fail(
+            "commands.patina",
+            format!("lists more than {MAX_PATINA_COMMANDS} commands"),
+        );
+    }
+    let mut seen = BTreeSet::new();
+    for (i, id) in ids.iter().enumerate() {
+        let at = format!("commands.patina[{i}]");
+        if id.len() > MAX_DOCK_ID || !patina_ids::valid_id(id) {
+            return fail(at, format!("{id:?} is no command id (a-z, 0-9, . _ -)"));
+        }
+        if id.starts_with("plugin.") {
+            return fail(
+                at,
+                format!("{id:?} is the command of a plugin; plugin commands need the right \"commands.run\" and no entry here"),
+            );
+        }
+        if !seen.insert(id) {
+            return fail(at, format!("{id:?} is listed twice"));
+        }
+    }
+    Ok(ids)
+}
+
 fn position(text: &str, offset: usize) -> String {
     let offset = offset.min(text.len());
     let before = &text[..offset];
@@ -654,8 +771,8 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
     }
     // The API first: a manifest of another API is told so, not told about its unknown keys.
     let head: Head = toml::from_str(text).map_err(|e| toml_error(text, &e))?;
-    match head.api {
-        Some(toml::Value::Integer(n)) if n == i64::from(API) => {}
+    let api_minor = match head.api {
+        Some(toml::Value::Integer(n)) if n == i64::from(API) => 0,
         // Patina 2.x ran APIs 1 to 6; a package of any of them never runs here.
         Some(toml::Value::Integer(n)) if n < i64::from(API) => {
             return fail(
@@ -666,14 +783,38 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
         Some(toml::Value::Integer(n)) => {
             return fail("api", format!("api = {n} needs a newer Patina than this one (this one runs API {API})"))
         }
-        Some(_) => return fail("api", format!("must be the number {API}")),
+        // `"7.1"`: the plugin needs at least that minor version. A Patina of 3.0 (API 7.0) does
+        // not know the form and refuses the file, so a store or a repository can keep it from
+        // an older Patina.
+        Some(toml::Value::String(v)) => match api_minor(&v) {
+            Some(minor) if (1..=API_MINOR).contains(&minor) => minor,
+            Some(0) => return fail("api", format!("write api = {API} for a plugin of API {API}.0")),
+            Some(minor) => {
+                return fail("api", format!("api = \"{API}.{minor}\" needs a newer Patina than this one (this one runs API {API}.{API_MINOR})"))
+            }
+            None => return fail("api", format!("must be the number {API} or a text like \"{API}.{API_MINOR}\"")),
+        },
+        Some(_) => return fail("api", format!("must be the number {API} or a text like \"{API}.{API_MINOR}\"")),
         None => return fail("", format!("api = {API} is missing")),
-    }
+    };
     let raw: Raw = toml::from_str(text).map_err(|e| toml_error(text, &e))?;
-    build(raw)
+    build(raw, api_minor)
 }
 
-fn build(raw: Raw) -> Result<Manifest, ManifestError> {
+/// `7.N` of `api = "7.N"`.
+fn api_minor(v: &str) -> Option<u32> {
+    let minor = v.strip_prefix(&format!("{API}."))?;
+    if minor.is_empty() || minor.len() > 3 || !minor.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // No leading zero: one way to write a version.
+    if minor.len() > 1 && minor.starts_with('0') {
+        return None;
+    }
+    minor.parse().ok()
+}
+
+fn build(raw: Raw, api_minor: u32) -> Result<Manifest, ManifestError> {
     if !valid_plugin_id(&raw.id) {
         return fail(
             "id",
@@ -758,6 +899,12 @@ fn build(raw: Raw) -> Result<Manifest, ManifestError> {
                 .map_or_else(String::new, |k| format!(" (did you mean {k:?}?)"));
             return fail(at, format!("{:?} is not a right of API 7{hint}", r.id));
         }
+        if api_minor < 1 && RIGHTS_71.contains(&r.id.as_str()) {
+            return fail(
+                at,
+                format!("{:?} is a right of API 7.1; write api = \"7.1\" (Patina 3.0 does not know it and refuses the plugin)", r.id),
+            );
+        }
         if rights.iter().any(|known| known.id == r.id) {
             return fail(at, format!("{:?} is asked for twice", r.id));
         }
@@ -784,6 +931,12 @@ fn build(raw: Raw) -> Result<Manifest, ManifestError> {
     ] {
         dock_ids(at, ids)?;
     }
+    if api_minor < 1 && (d.code_marks || !d.enabled_by.is_empty()) {
+        return fail(
+            "docks",
+            "code_marks and enabled_by are API 7.1; write api = \"7.1\"",
+        );
+    }
     let docks = Docks {
         sidebar: d.sidebar,
         pane: d.pane,
@@ -795,7 +948,16 @@ fn build(raw: Raw) -> Result<Manifest, ManifestError> {
         command: d.command,
         topbar: d.topbar,
         statusbar: d.statusbar,
+        code_marks: d.code_marks,
+        enabled_by: d.enabled_by,
     };
+    enabled_by(&docks)?;
+
+    // Patina commands.
+    if api_minor < 1 && !raw.commands.patina.is_empty() {
+        return fail("commands", "is API 7.1; write api = \"7.1\"");
+    }
+    let patina_commands = patina_commands(raw.commands.patina)?;
 
     // Network targets.
     if raw.net.len() > MAX_TARGETS {
@@ -858,11 +1020,13 @@ fn build(raw: Raw) -> Result<Manifest, ManifestError> {
         authors: raw.authors,
         license: raw.license,
         description: raw.description,
+        api_minor,
         entry,
         modules: raw.modules,
         icon: raw.icon,
         rights,
         docks,
+        patina_commands,
         net: targets,
         settings,
         l10n,
@@ -894,6 +1058,7 @@ fn consistent(m: &Manifest) -> Result<(), ManifestError> {
         let dock_use = match r.id.as_str() {
             "dock.settings" => Some(settings_used),
             "dock.refresh" => None,
+            "dock.open" => Some(!m.docks.sidebar.is_empty()),
             id if id.starts_with("dock.") => Some(used.contains(id)),
             _ => None,
         };
@@ -909,6 +1074,34 @@ fn consistent(m: &Manifest) -> Result<(), ManifestError> {
             "settings",
             "defines settings pages but plugin.toml does not ask for the right \"dock.settings\"; add it to [[rights]]",
         );
+    }
+    if !m.patina_commands.is_empty() && !m.asks("commands.patina") {
+        return fail("commands", "names Patina commands but plugin.toml does not ask for the right \"commands.patina\"; add it to [[rights]]");
+    }
+    if m.patina_commands.is_empty() && m.asks("commands.patina") {
+        return fail(
+            right_at("commands.patina"),
+            "asks for \"commands.patina\" but [commands] patina lists no command; add the ids or remove the right",
+        );
+    }
+    if m.docks.code_marks && !(m.asks("dock.mark") && m.asks("pane.read")) {
+        return fail(
+            "docks.code_marks",
+            "needs the rights \"dock.mark\" and \"pane.read\": the `marks` export reads the text of a pane",
+        );
+    }
+    for (key, setting) in &m.docks.enabled_by {
+        let flag = m
+            .settings
+            .iter()
+            .flat_map(|s| &s.items)
+            .any(|i| i.key == *setting && matches!(i.kind, SettingKind::Flag));
+        if !flag {
+            return fail(
+                format!("docks.enabled_by.{key}"),
+                format!("{setting:?} is no setting of kind \"flag\" in [[settings]]"),
+            );
+        }
     }
     if !m.net.is_empty() && !m.asks("net.fetch") {
         return fail("net", "names targets but plugin.toml does not ask for the right \"net.fetch\"; add it to [[rights]]");

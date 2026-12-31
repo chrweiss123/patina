@@ -1,0 +1,69 @@
+id = "demo"
+name = "Demo"
+version = "1.0.0"
+api = "7.1"
+authors = ["Jane Doe <jane@example.org>"]
+license = "MIT OR Apache-2.0"
+description = "A demo plugin."
+script = "main.lua"
+
+[[rights]]
+id = "commands.patina"
+why = "Because."
+
+[[rights]]
+id = "dock.command"
+why = "Because."
+
+[[rights]]
+id = "dock.settings"
+why = "Because."
+
+[[rights]]
+id = "dock.sidebar"
+why = "Because."
+
+[[rights]]
+id = "dock.open"
+why = "Because."
+
+[[rights]]
+id = "dock.mark"
+why = "Because."
+
+[[rights]]
+id = "pane.read"
+why = "Because."
+
+[[rights]]
+id = "pane.host"
+why = "Because."
+
+[[rights]]
+id = "files.dialog"
+why = "Because."
+
+[commands]
+patina = ["hosts.connect", "tab.new"]
+
+[docks]
+sidebar = ["board"]
+command = ["go"]
+code_marks = true
+
+[docks.enabled_by]
+"sidebar.board" = "show-board"
+"command.go" = "show-board"
+
+[[settings]]
+id = "general"
+title = "settings-general"
+
+[[settings.items]]
+key = "show-board"
+title = "setting-show"
+kind = "flag"
+default = true
+
+[l10n]
+files = ["l10n/en.ftl"]

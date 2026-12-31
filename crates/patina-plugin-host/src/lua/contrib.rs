@@ -79,8 +79,26 @@ fn content(o: &Obj) -> R<ItemContent> {
             color: c.color_or("color")?,
         }));
     }
+    if let Some(t) = sub("counters")? {
+        let at = o.path("counters");
+        return Ok(ItemContent::Counters(
+            array(&t, &at)?
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    let at = format!("{at}[{}]", i + 1);
+                    let c = Obj::new(table_at(v, &at)?, at);
+                    Ok(Counter {
+                        label: c.str("label")?,
+                        value: c.opt_int("value")?.unwrap_or(0),
+                        color: c.color_or("color")?,
+                    })
+                })
+                .collect::<R<_>>()?,
+        ));
+    }
     Err(format!(
-        "{}: one of text, view, badge, button, counter",
+        "{}: one of text, view, badge, button, counter, counters",
         o.at
     ))
 }
@@ -299,5 +317,9 @@ pub(super) fn card_button(o: &Obj) -> R<CardButton> {
     Ok(CardButton {
         label: o.str("label")?,
         command: o.str("command")?,
+        args: match o.opt_table("args")? {
+            Some(a) => string_map(&a, &o.path("args"))?,
+            None => vec![],
+        },
     })
 }

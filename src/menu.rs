@@ -1311,6 +1311,69 @@ fn edge_gap() -> f32 {
     dim::space_s()
 }
 
+/// The id of the scrollable of a menu that is taller than the window.
+const SCROLL_ID: &str = "context-menu-scroll";
+
+/// The scroll offset that puts row `index` (a position in [`choices`]) in the middle of the
+/// shown part of the menu, as far as the content allows. Zero when the whole menu is shown.
+fn scroll_offset_of(items: &[Item], extras: &[Extra], index: usize, shown: f32) -> f32 {
+    let mut top = 0.0;
+    let mut seen = 0;
+    let mut row = None;
+    for item in items {
+        match item {
+            Item::Entry(_) if seen == index => {
+                row = Some(top);
+                break;
+            }
+            Item::Entry(_) => {
+                seen += 1;
+                top += item_height();
+            }
+            Item::Separator => top += separator_height(),
+        }
+    }
+    if row.is_none() && !extras.is_empty() {
+        top += if items.is_empty() {
+            0.0
+        } else {
+            separator_height()
+        };
+        row = Some(top + (index - seen).min(extras.len() - 1) as f32 * item_height());
+    }
+    let content = items_height(items) + extras_height(extras, !items.is_empty());
+    let middle = row.unwrap_or(0.0) + item_height() / 2.0 - shown / 2.0;
+    middle.clamp(0.0, (content - shown).max(0.0))
+}
+
+fn items_height(items: &[Item]) -> f32 {
+    menu_size(items).height - 2.0 * menu_padding()
+}
+
+/// Scrolls the open menu so that the highlighted row `index` is in view: nothing to do when the
+/// whole menu fits the window.
+pub fn scroll_to_row<M: 'static>(
+    state: &State,
+    keymap: &Keymap,
+    window: Size,
+    index: usize,
+) -> iced::Task<M> {
+    let (items, extras) = (state_items(state, keymap), extras(state));
+    let full = size_of(&items, &extras);
+    let shown = fit(full, window, edge_gap());
+    if shown.height >= full.height {
+        return iced::Task::none();
+    }
+    let offset = scroll_offset_of(&items, &extras, index, shown.height - 2.0 * menu_padding());
+    iced::widget::operation::scroll_to(
+        iced::widget::Id::new(SCROLL_ID),
+        iced::widget::operation::AbsoluteOffset {
+            x: None,
+            y: Some(offset),
+        },
+    )
+}
+
 /// What each selectable row sends, in display order (separators do not count); `None` for a
 /// disabled entry. The keyboard highlight is an index into this list.
 pub fn choices(state: &State, keymap: &Keymap) -> Vec<Option<Message>> {
@@ -1439,6 +1502,7 @@ fn menu_widget<'a>(
             right: 10.0,
             ..Padding::ZERO
         }))
+        .id(iced::widget::Id::new(SCROLL_ID))
         .into()
     } else {
         column(rows).spacing(0).into()
@@ -1643,6 +1707,44 @@ mod tests {
             0,
             "the marker menu has only its block entries"
         );
+    }
+
+    #[test]
+    fn the_highlighted_row_of_a_scrolled_menu_is_scrolled_into_view() {
+        let items = items(true, &Keymap::default());
+        let full = menu_size(&items).height - 2.0 * menu_padding();
+        // A window that shows about half of the menu.
+        let shown = full / 2.0;
+        let rows = items
+            .iter()
+            .filter(|item| matches!(item, Item::Entry(_)))
+            .count();
+        let top = scroll_offset_of(&items, &[], 0, shown);
+        let bottom = scroll_offset_of(&items, &[], rows - 1, shown);
+        assert_eq!(top, 0.0, "the first row needs no scrolling");
+        assert!(
+            (bottom - (full - shown)).abs() < 0.01,
+            "the last row shows at the end"
+        );
+        // Every row is inside the shown part after the scroll (top of the row ... its bottom).
+        let mut at = 0.0;
+        let mut index = 0;
+        for item in &items {
+            match item {
+                Item::Separator => at += separator_height(),
+                Item::Entry(_) => {
+                    let offset = scroll_offset_of(&items, &[], index, shown);
+                    assert!(
+                        at >= offset - 0.01 && at + item_height() <= offset + shown + 0.01,
+                        "row {index} at {at} is out of view at offset {offset}"
+                    );
+                    at += item_height();
+                    index += 1;
+                }
+            }
+        }
+        // A menu that fits needs none.
+        assert_eq!(scroll_offset_of(&items, &[], rows - 1, full + 10.0), 0.0);
     }
 
     #[test]

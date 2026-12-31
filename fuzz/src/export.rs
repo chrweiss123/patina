@@ -85,6 +85,7 @@ fn current() -> Current {
             lists: vec![list("web", "web1", false), list("lab", "lab1", true)],
             notes: vec![note("web1"), note("lab1")],
             connections: Vec::new(),
+            details: Vec::new(),
         },
         selections: vec![crate::modules::broadcast::saved::Selection {
             name: "web".into(),

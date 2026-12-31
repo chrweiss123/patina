@@ -409,16 +409,23 @@ fn command_of(row: &Row) -> Option<Command> {
         owner: ModuleId::parse(row.owner).ok()?,
         title: MsgRef::new(&row.title_key()),
         category: row.category(),
-        // The one command of the table that takes an argument: the path `preview.open` shows.
-        args: if row.id == "preview.open" {
-            vec![patina_commands::ArgSpec::new(
+        // The commands of the table that take an argument: the path `preview.open` shows and the
+        // host `hosts.connect` opens.
+        args: match row.id {
+            "preview.open" => vec![patina_commands::ArgSpec::new(
                 "path",
                 MsgRef::new("cmd-preview-open-path"),
                 patina_commands::ArgKind::Text { max_len: 4096 },
             )
-            .optional()]
-        } else {
-            Vec::new()
+            .optional()],
+            // A host of the inventory or an address typed as in the quick connect (API 7.1).
+            "hosts.connect" => vec![patina_commands::ArgSpec::new(
+                "host",
+                MsgRef::new("cmd-hosts-connect-host"),
+                patina_commands::ArgKind::Text { max_len: 300 },
+            )
+            .optional()],
+            _ => Vec::new(),
         },
         when: When::parse(row.when).ok()?,
         right: Some(Right(row.right.to_owned())),

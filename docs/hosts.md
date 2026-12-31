@@ -20,15 +20,24 @@ configuration: its row is left out and a notice names it.
 Every host can have **tags** and **groups** (spaces and commas are not part of one; at most
 64 characters). They are Patina's own: for a host of your ssh configuration they are kept
 beside it and survive a rescan, nothing is written to `~/.ssh/config`. A host list of
-earlier versions is a group now. The tag `live` marks a live host like the
+earlier versions is a group now. A `# patina: group name` comment above a `Host` line in
+the ssh configuration makes the group too; the host list dialogs show it with its hosts (to
+change it, edit the comment). The tag `live` marks a live host like the
 [live pattern](live-hosts.md) does.
 
 The hosts, their labels, groups, notes, connection types and the
 [host info](host-info.md) are in `inventory.json` next to `config.toml`
 (mode 600, at most 8 MiB, written atomically). A file Patina cannot read is never
 overwritten; entries it cannot use are left out with a notice, and the file is copied to
-`inventory.json.bak` before it is rewritten. Patina 3.0 does not read the `hosts.toml`,
+`inventory.json.bak` before it is rewritten (also when an earlier copy exists). Before
+every save Patina checks that the file is still the one it read: if another Patina process
+wrote it meanwhile, nothing is overwritten, the other version is loaded, and a notice asks you
+to make your change again. Patina 3.0 does not read the `hosts.toml`,
 `host-info.toml` and `host-tags.txt` of earlier versions.
+
+Two names for one address are two hosts, but the old views (the cockpit, the lists) know a typed-in
+host by its address only: there the tags and groups of both names are joined, so the tag `live` is
+never lost.
 
 Host names, users and ports go to ssh as separate arguments, never through a shell. A port you
 typed in is passed as `-p`; a host from your ssh configuration gets its port from ssh itself.

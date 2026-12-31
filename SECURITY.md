@@ -120,6 +120,24 @@ Patina has: code from someone else that runs inside it. They are kept small:
   limited per plugin (16 MiB at most; `[plugins] store_mib` in the system
   policy lowers it or turns it off), removed with the plugin, and the keys
   and values have size limits.
+- **Patina commands (API 7.1).** A plugin starts a command of Patina only with the
+  right `commands.patina`, for an id in the `[commands] patina` list of its manifest,
+  and only after the user confirmed that run in the question card of the rights
+  engine (plugin, command and every argument shown; masked while presenting).
+  The arguments are typed by the command's schema, never run through a shell, and
+  a host is taken from the inventory or passes the checks of the quick connect line.
+  A command with a text or host argument, or with a right of its own, is *risky*:
+  it asks every time and has no "always". `presentation.toggle` is never open to a
+  plugin. The policy can close `commands.patina` and `commands.patina.risky`;
+  a "no" holds for the session. At most eight confirmations wait at a time.
+- **Other 7.1 rights.** `pane.host` returns the host, user, protocol and port of a
+  pane (never a secret; masked while presenting). `dock.open` is the only way for a
+  plugin to open its own sidebar view without a user action (own views only, ten a
+  minute). `files.dialog` is limited to the one file the user picks and never gives
+  a path; the dialog is not built in yet, so the calls answer `unavailable`. Time,
+  time zone and language need no right. A card button's arguments are bounded and
+  the name `match` is reserved for Patina. A 7.0 component is adapted by the host
+  to the new interface and gets nothing it did not have.
 - **Off switches.** `patina --no-plugins` or `PATINA_NO_PLUGINS=1` start a
   separate Patina without any plugin; `[plugins] enabled = false` switches
   all of them off.

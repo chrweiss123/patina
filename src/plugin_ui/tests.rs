@@ -56,6 +56,7 @@ fn span(text: &str) -> wit::Span {
         mono: false,
         small: false,
         large: false,
+        strike: false,
         color: wit::Color::Default,
     }
 }
@@ -1136,6 +1137,7 @@ fn everything() -> Vec<wit::Node> {
             mono: i % 4 == 0,
             small: i % 5 == 0,
             large: i == 7,
+            strike: i % 6 == 0,
             color: *c,
         })
         .collect();
@@ -1692,4 +1694,69 @@ fn every_icon_of_the_list_has_its_own_glyph() {
         assert_eq!(own, *name != "list", "{name}");
     }
     assert!(matches!(super::view::glyph("not-an-icon"), Glyph::List));
+}
+
+#[test]
+fn a_checkbox_reports_the_state_the_user_asked_for_and_nothing_else_changes_locally() {
+    let state = state_of(vec![
+        col(None, &[1]),
+        node(
+            Some("done"),
+            K::Checkbox(wit::Checkbox {
+                label: "Done".into(),
+                checked: false,
+            }),
+            &[],
+        ),
+    ]);
+    for checked in [true, false] {
+        assert_eq!(
+            UiMsg::Check {
+                slot: slot("done"),
+                checked
+            }
+            .to_event(&state),
+            Some(wit::UiEvent::Change(wit::UiChange {
+                target: target("done", None),
+                value: checked.to_string(),
+            }))
+        );
+    }
+    // A box that is not in the tree (any more) sends nothing.
+    assert_eq!(
+        UiMsg::Check {
+            slot: slot("gone"),
+            checked: true
+        }
+        .to_event(&state),
+        None
+    );
+    // The state of the box is the plugin's: what the tree says stays until a new tree comes.
+    let K::Checkbox(c) = &state.find("done").expect("the box").kind else {
+        panic!("not a checkbox")
+    };
+    assert!(!c.checked);
+}
+
+#[test]
+fn a_label_of_a_checkbox_is_cleaned_like_any_text() {
+    let state = state_of(vec![
+        col(None, &[1]),
+        node(
+            Some("c"),
+            K::Checkbox(wit::Checkbox {
+                label: "a\u{202e}b\nc".into(),
+                checked: true,
+            }),
+            &[],
+        ),
+    ]);
+    let K::Checkbox(c) = &state.find("c").expect("the box").kind else {
+        panic!("not a checkbox")
+    };
+    assert!(
+        !c.label.contains('\u{202e}') && !c.label.contains('\n'),
+        "{:?}",
+        c.label
+    );
 }

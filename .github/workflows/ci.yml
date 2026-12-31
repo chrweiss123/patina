@@ -902,6 +902,7 @@ jobs:
               --key "$keys/example.key" --component "$RUNNER_TEMP/components/$name.wasm"
           done
           "$patina" --plugin-tool pack ip-marks out/ip-marks.patina-plugin --key "$keys/example.key"
+          "$patina" --plugin-tool pack board-71 out/board-71.patina-plugin --key "$keys/example.key"
           ls -la out
           for file in out/*.patina-plugin; do
             "$patina" --plugin-tool verify "$file"
@@ -920,7 +921,7 @@ jobs:
           # The raw examples as the release job gets them: one folder per plugin with plugin.toml,
           # the texts and plugin.wasm (or main.lua).
           mkdir -p raw
-          for name in hello alarm-list status-counter ip-marks; do
+          for name in hello alarm-list status-counter ip-marks board-71; do
             mkdir "raw/$name"
             cp "$name/plugin.toml" "raw/$name/"
             cp -R "$name/l10n" "raw/$name/l10n"

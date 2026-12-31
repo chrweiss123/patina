@@ -1485,3 +1485,114 @@ fn a_value_with_metamethods_cannot_run_code_inside_the_host_functions() {
         );
     }
 }
+
+#[test]
+fn a_script_builds_struck_text_and_a_checkbox() {
+    let main = r#"
+      function view(id, size)
+        return ui.column {
+          ui.text { "plain ", ui.span("gone", { strike = true }), id = "t" },
+          ui.text("all struck", { strike = true }),
+          ui.checkbox { id = "done", label = "Done", checked = true },
+          ui.checkbox { id = "todo", label = "Todo" },
+        }
+      end"#;
+    let (rt, _) = lua_runtime(main, Allowed::all(), allow());
+    let r = rt
+        .call(
+            &pid("lua"),
+            Call::View {
+                id: "v".into(),
+                size: SIZE,
+            },
+            WAIT,
+        )
+        .unwrap();
+    let Reply::Tree(TreeChange::Full(tree)) = r else {
+        panic!("{r:?}")
+    };
+    let spans: Vec<(String, bool)> = tree
+        .nodes
+        .iter()
+        .filter_map(|n| match &n.kind {
+            Kind::Text(t) => Some(t.spans.iter().map(|s| (s.text.clone(), s.strike))),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(
+        spans,
+        vec![
+            ("plain ".to_owned(), false),
+            ("gone".to_owned(), true),
+            ("all struck".to_owned(), true)
+        ]
+    );
+    let boxes: Vec<(Option<String>, String, bool)> = tree
+        .nodes
+        .iter()
+        .filter_map(|n| match &n.kind {
+            Kind::Checkbox(c) => Some((n.id.clone(), c.label.clone(), c.checked)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        boxes,
+        vec![
+            (Some("done".to_owned()), "Done".to_owned(), true),
+            (Some("todo".to_owned()), "Todo".to_owned(), false)
+        ]
+    );
+}
+
+#[test]
+fn a_script_gives_card_buttons_arguments_and_a_bar_item_several_counters() {
+    let main = r#"
+      function init()
+        patina.docks.register{
+          bar_items = {{ id = "t", bar = "status-bar", title = "t", content = { counters = {
+            { label = "a", value = 3, color = "danger" }, { label = "b", value = 0 } } } }},
+        }
+      end
+      function hover(id, ctx)
+        return { title = "t", body = {}, buttons = {
+          { label = "Go", command = "c", args = { host = "web01", n = "2" } } } }
+      end"#;
+    let (rt, api) = lua_runtime(main, Allowed::all(), allow());
+    let id = pid("lua");
+    rt.call(&id, Call::Init, WAIT).unwrap();
+    let registered = api.registered.lock().unwrap();
+    let ItemContent::Counters(list) = &registered[0].bar_items[0].content else {
+        panic!("{:?}", registered[0].bar_items[0].content)
+    };
+    assert_eq!(list.len(), 2);
+    assert_eq!((list[0].value, list[0].color), (3, Color::Danger));
+    assert_eq!((list[1].value, list[1].color), (0, Color::Default));
+    drop(registered);
+    let r = rt
+        .call(
+            &id,
+            Call::Hover {
+                id: "h".into(),
+                ctx: HoverCtx {
+                    pane: Some(1),
+                    text: "x".into(),
+                    data: None,
+                },
+            },
+            WAIT,
+        )
+        .unwrap();
+    let Reply::Card(card) = r else {
+        panic!("{r:?}")
+    };
+    let mut args = card.buttons[0].args.clone();
+    args.sort();
+    assert_eq!(
+        args,
+        vec![
+            ("host".to_owned(), "web01".to_owned()),
+            ("n".to_owned(), "2".to_owned())
+        ]
+    );
+}

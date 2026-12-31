@@ -148,15 +148,29 @@ pub fn counters(
 ) -> Vec<(String, crate::plugin::counter::Reading)> {
     c.bar_items
         .iter()
-        .filter_map(|b| match &b.content {
-            wit::ItemContent::Counter(counter) => Some((
+        .flat_map(|b| match &b.content {
+            wit::ItemContent::Counter(counter) => vec![(
                 global(id, &b.id),
                 crate::plugin::counter::Reading {
                     value: counter.value,
                     color: api_color(counter.color),
                 },
-            )),
-            _ => None,
+            )],
+            // One reading for each of the counters of an item: `channel#index`.
+            wit::ItemContent::Counters(list) => list
+                .iter()
+                .enumerate()
+                .map(|(i, counter)| {
+                    (
+                        crate::plugin::counter::slot(&global(id, &b.id), i),
+                        crate::plugin::counter::Reading {
+                            value: counter.value,
+                            color: api_color(counter.color),
+                        },
+                    )
+                })
+                .collect(),
+            _ => Vec::new(),
         })
         .collect()
 }
@@ -197,6 +211,10 @@ pub fn contributions(id: &PluginId, c: &wit::Contributions) -> Result<Contributi
             },
             wit::ItemContent::Counter(counter) => ItemContent::Counter {
                 label: msg(&counter.label),
+                channel: global(id, &b.id),
+            },
+            wit::ItemContent::Counters(list) => ItemContent::Counters {
+                labels: list.iter().map(|c| msg(&c.label)).collect(),
                 channel: global(id, &b.id),
             },
             wit::ItemContent::View(v) => ItemContent::View(ViewId(global(id, v))),
@@ -249,8 +267,19 @@ pub fn contributions(id: &PluginId, c: &wit::Contributions) -> Result<Contributi
             buttons: h
                 .buttons
                 .iter()
-                .map(|b| (msg(&b.label), CommandId(global(id, &b.command))))
-                .collect(),
+                .map(|b| {
+                    // A declared card is static: arguments belong to the card a plugin builds at
+                    // run time (`hover`).
+                    if b.args.is_empty() {
+                        Ok((msg(&b.label), CommandId(global(id, &b.command))))
+                    } else {
+                        Err(format!(
+                            "hover card {}: a declared card's button has no arguments; build the card in `hover`",
+                            h.id
+                        ))
+                    }
+                })
+                .collect::<Result<_, String>>()?,
         });
     }
     for m in &c.menu {

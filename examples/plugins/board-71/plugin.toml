@@ -1,0 +1,81 @@
+# Board 7.1: an example of the additions of plugin API 7.1, as a plain Lua script.
+id = "board-71"
+name = "Board 7.1"
+version = "1.0.0"
+api = "7.1"
+authors = ["The Patina authors"]
+license = "MIT OR Apache-2.0"
+description = "A small task board that shows the additions of plugin API 7.1, in Lua"
+script = "main.lua"
+
+[[rights]]
+id = "store"
+why = "Remembers which tasks are done."
+
+[[rights]]
+id = "events.focus"
+why = "Learns which pane has the focus."
+
+[[rights]]
+id = "events.publish"
+why = "Updates the counters of the status bar item."
+
+[[rights]]
+id = "pane.host"
+why = "Reads the host of the active pane to offer a connection to it."
+
+[[rights]]
+id = "commands.patina"
+why = "Connects to the host of the active pane again when you ask for it."
+
+[[rights]]
+id = "dock.sidebar"
+why = "Adds the Board view."
+
+[[rights]]
+id = "dock.command"
+why = "Adds the commands Open board and Reconnect."
+
+[[rights]]
+id = "dock.statusbar"
+why = "Shows the open and done tasks as two coloured counters."
+
+[[rights]]
+id = "dock.settings"
+why = "Adds the settings page with the switch."
+
+[[rights]]
+id = "dock.refresh"
+why = "Redraws the board after a task changed."
+
+[[rights]]
+id = "ui.toast"
+why = "Tells the answer of the reconnect command."
+
+[commands]
+patina = ["hosts.connect"]
+
+[docks]
+sidebar = ["board"]
+command = ["open-board", "reconnect"]
+statusbar = ["tasks"]
+
+# The board, its command and its status bar item are gone while the switch is off.
+[docks.enabled_by]
+"sidebar.board" = "show-board"
+"command.open-board" = "show-board"
+"statusbar.tasks" = "show-board"
+
+[[settings]]
+id = "general"
+title = "settings-general"
+
+[[settings.items]]
+key = "show-board"
+title = "setting-show-board"
+help = "setting-show-board-help"
+kind = "flag"
+default = true
+
+[l10n]
+files = ["l10n/en.ftl", "l10n/de.ftl"]

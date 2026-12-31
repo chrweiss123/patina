@@ -30,6 +30,19 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Read the host of a pane", "Den Host eines Panes lesen"),
     ("Type into a pane", "In ein Pane tippen"),
     ("Run a command of Patina", "Einen Befehl von Patina ausführen"),
+    (
+        "Run a command of Patina after you confirm it",
+        "Einen Befehl von Patina nach deiner Bestätigung ausführen",
+    ),
+    (
+        "Run a risky command of Patina after you confirm it",
+        "Einen heiklen Befehl von Patina nach deiner Bestätigung ausführen",
+    ),
+    (
+        "Open or save one file that you choose",
+        "Eine Datei öffnen oder speichern, die du auswählst",
+    ),
+    ("Open its own sidebar view", "Die eigene Seitenleisten-Ansicht öffnen"),
     ("Copy to the clipboard", "In die Zwischenablage kopieren"),
     ("Keep a clipboard history", "Einen Zwischenablage-Verlauf führen"),
     ("Show messages in the window", "Meldungen im Fenster zeigen"),

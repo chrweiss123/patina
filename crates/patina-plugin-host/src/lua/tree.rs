@@ -149,6 +149,10 @@ impl Flat {
                 options: choices(&o, "options")?,
                 value: multi_value(&o)?,
             }),
+            "checkbox" => Kind::Checkbox(Checkbox {
+                label: o.str_or("label", "")?,
+                checked: o.bool_or("checked", false)?,
+            }),
             "list" => {
                 let items = o.list("items")?;
                 let mut out = Vec::with_capacity(items.len());
@@ -321,6 +325,7 @@ fn text(o: &Obj) -> R<TextNode> {
             small: s.bool_or("small", false)?,
             large: s.bool_or("large", false)?,
             color: s.color_or("color")?,
+            strike: s.bool_or("strike", false)?,
         })
     };
     let base = defaults(o)?;
@@ -349,6 +354,7 @@ fn spans(items: &[Value], base: &Span, at: &str) -> R<Vec<Span>> {
                         small: s.bool_or("small", base.small)?,
                         large: s.bool_or("large", base.large)?,
                         color: s.color("color")?.unwrap_or(base.color),
+                        strike: s.bool_or("strike", base.strike)?,
                     })
                 }
                 v => Ok(Span {
@@ -484,6 +490,7 @@ pub(super) fn card(v: &Value) -> R<Card> {
         small: false,
         large: false,
         color: Color::Default,
+        strike: false,
     };
     let body = o
         .list("body")?

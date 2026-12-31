@@ -39,6 +39,7 @@ Defaults; all of them can be changed (see [Changing shortcuts](#changing-shortcu
 | Ctrl+Shift+Alt+G        | Show or hide a [plugin sidebar](plugin-sidebars.md) (the one shown last) | `panel.plugin.toggle` |
 | Ctrl+Shift+Alt+K        | Insert the saved password offered at a [password prompt](password-filler.md) (only there; elsewhere the key reaches the program) | `filler.insert` |
 | Ctrl+Shift+Alt+V        | Choose one of Patina's recent copies to copy again ([clipboard history](clipboard-history.md)) | `clipboard.history` |
+| Ctrl+Shift+Alt+O        | Open a [file preview](file-preview.md) in a new pane (type the path in its header) | `preview.open` |
 | Ctrl+Backspace          | Delete the word to the left                    | `input.word.delete-left` |
 | Ctrl+Delete             | Delete the word to the right                   | `input.word.delete-right` |
 | Ctrl+Left / Right       | Move one word left / right                     | `input.word.left`, `input.word.right` |
