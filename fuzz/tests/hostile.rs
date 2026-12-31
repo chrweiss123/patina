@@ -163,8 +163,11 @@ entries!(
     sftp_replies,
     confluence_storage,
     ai_reply,
+    classify_command,
     lua_script_load,
     plugin_counter,
+    plugin_patina_args,
+    plugin_card_args,
 );
 
 #[test]

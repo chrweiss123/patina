@@ -518,6 +518,44 @@ fn the_removal_of_a_keepass_file_waits_in_the_confirm_bar_with_its_own_line() {
     }
 }
 
+#[test]
+fn the_level_for_scripts_waits_in_the_confirm_bar_until_apply_and_discard_drops_it() {
+    let mut rig = Rig::new();
+    rig.make_vault(false);
+    let before = rig.app.settings.secrets.script_access;
+    let set = |rig: &mut Rig, level: &str| {
+        let _ = rig.app.update(Message::Settings(SettingsMessage::Item(
+            crate::settings_app::items::Msg::Set(
+                "secrets.script_access",
+                patina_settings::Value::Text(level.to_owned()),
+            ),
+        )));
+    };
+    set(&mut rig, "blocked");
+    let dialog = rig.app.settings_dialog.as_ref().unwrap();
+    assert_eq!(dialog.pending.count(), 1);
+    assert_eq!(
+        rig.app.settings.secrets.script_access, before,
+        "nothing yet"
+    );
+    // The page shows the staged value and says it is not applied yet.
+    assert!(
+        rig.says(tr("changed (not applied yet)")),
+        "{:?}",
+        rig.seen(false)
+    );
+    let _ = rig
+        .app
+        .update(Message::Settings(SettingsMessage::DiscardPending));
+    assert_eq!(rig.app.settings_dialog.as_ref().unwrap().pending.count(), 0);
+    assert_eq!(rig.app.settings.secrets.script_access, before);
+    set(&mut rig, "blocked");
+    let _ = rig
+        .app
+        .update(Message::Settings(SettingsMessage::ApplyPending));
+    assert_eq!(rig.app.settings.secrets.script_access, Approval::Blocked);
+}
+
 // ----- the keyboard ---------------------------------------------------------------------------
 
 #[test]
@@ -637,7 +675,7 @@ fn page_shots() {
     for (lang, l) in [(Lang::En, "en"), (Lang::De, "de")] {
         for (scheme, s) in [(Scheme::PatinaDark, "dark"), (Scheme::PatinaLight, "light")] {
             let mut rig = Rig::new();
-            let mut shot = |rig: &mut Rig, name: &str| {
+            let shot = |rig: &mut Rig, name: &str| {
                 set_language(lang);
                 crate::colors::set_scheme(scheme);
                 rig.app.w.window_width = size.width;
@@ -670,6 +708,17 @@ fn page_shots() {
             );
             rig.put("old-api", "Rowan-31", None, Approval::Blocked, &[]);
             shot(&mut rig, "unlocked");
+            // A change of the level waits in the confirm bar.
+            let _ = rig.app.update(Message::Settings(SettingsMessage::Item(
+                crate::settings_app::items::Msg::Set(
+                    "secrets.script_access",
+                    patina_settings::Value::Text("free".to_owned()),
+                ),
+            )));
+            shot(&mut rig, "staged");
+            let _ = rig
+                .app
+                .update(Message::Settings(SettingsMessage::DiscardPending));
             rig.msg(Msg::Menu("db-backup".into()));
             shot(&mut rig, "menu");
             rig.msg(Msg::Reveal("grafana".into()));

@@ -147,6 +147,11 @@ fn rules_toml() {
 }
 
 #[test]
+fn classify() {
+    run("classify", patina_fuzz::classify_command);
+}
+
+#[test]
 fn ai_reply() {
     run("ai_reply", patina_fuzz::ai_reply);
 }
@@ -257,6 +262,11 @@ fn vault2() {
 }
 
 #[test]
+fn vault_factors() {
+    run("vault_factors", patina_fuzz::vault_factors);
+}
+
+#[test]
 fn instance() {
     run("instance", patina_fuzz::instance_request);
 }
@@ -329,6 +339,16 @@ fn export_file() {
 #[test]
 fn plugin_counter() {
     run("plugin_counter", patina_fuzz::plugin_counter);
+}
+
+#[test]
+fn plugin_patina_args() {
+    run("plugin_patina_args", patina_fuzz::plugin_patina_args);
+}
+
+#[test]
+fn plugin_card_args() {
+    run("plugin_card_args", patina_fuzz::plugin_card_args);
 }
 
 #[test]

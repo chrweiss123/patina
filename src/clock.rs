@@ -153,6 +153,39 @@ pub fn now_millis() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// The name of the computer's time zone (`Europe/Berlin`): `TZ`, else the zone file
+/// `/etc/localtime` points to; empty when neither says. Nothing is read from the zone file
+/// itself, and only a name of letters, digits and `_ + - /` is given back.
+pub fn zone_name() -> String {
+    zone_name_of(
+        std::env::var("TZ").ok().as_deref(),
+        std::fs::read_link("/etc/localtime")
+            .ok()
+            .and_then(|p| p.to_str().map(str::to_owned))
+            .as_deref(),
+    )
+}
+
+/// [`zone_name`] from the value of `TZ` and the target of the link `/etc/localtime`.
+pub fn zone_name_of(tz: Option<&str>, link: Option<&str>) -> String {
+    let named = tz
+        .map(|t| t.trim().trim_start_matches(':'))
+        .filter(|t| !t.is_empty())
+        .map(|t| t.rsplit_once("zoneinfo/").map_or(t, |(_, name)| name))
+        .or_else(|| link.and_then(|l| l.rsplit_once("zoneinfo/").map(|(_, name)| name)));
+    named
+        .filter(|n| {
+            !n.is_empty()
+                && n.len() <= 64
+                && !n.starts_with('/')
+                && !n.contains("..")
+                && n.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-' | b'/'))
+        })
+        .unwrap_or_default()
+        .to_owned()
+}
+
 /// Offset of the local time zone from UTC at `unix`, in seconds east (0 if it is not known).
 pub fn local_offset(unix: u64) -> i32 {
     let Ok(time) = libc::time_t::try_from(unix) else {
@@ -332,5 +365,42 @@ mod tests {
         assert_eq!(ClockZone::Utc.offset(1_798_082_100), 0);
         // The local offset is within the real range, whatever zone the machine has.
         assert!(local_offset(1_798_082_100).abs() <= 26 * 3600);
+    }
+}
+
+#[cfg(test)]
+mod zone_name_tests {
+    use super::zone_name_of;
+
+    #[test]
+    fn the_zone_comes_from_tz_or_the_link_and_is_only_a_plain_name() {
+        assert_eq!(zone_name_of(Some("Europe/Berlin"), None), "Europe/Berlin");
+        assert_eq!(zone_name_of(Some(":Europe/Berlin"), None), "Europe/Berlin");
+        assert_eq!(
+            zone_name_of(Some("/usr/share/zoneinfo/Asia/Tokyo"), None),
+            "Asia/Tokyo"
+        );
+        assert_eq!(
+            zone_name_of(None, Some("/usr/share/zoneinfo/America/New_York")),
+            "America/New_York"
+        );
+        assert_eq!(
+            zone_name_of(Some("UTC"), Some("/usr/share/zoneinfo/Europe/Berlin")),
+            "UTC"
+        );
+        assert_eq!(zone_name_of(None, Some("/etc/other")), "");
+        assert_eq!(zone_name_of(None, None), "");
+        // Whatever else: nothing (a path out of the zone folder, control or odd characters).
+        for bad in [
+            "../../etc/passwd",
+            "/etc/passwd",
+            "a b",
+            "a\nb",
+            "é",
+            &"x".repeat(65),
+            "CET-1CEST,M3.5.0",
+        ] {
+            assert_eq!(zone_name_of(Some(bad), None), "", "{bad:?}");
+        }
     }
 }

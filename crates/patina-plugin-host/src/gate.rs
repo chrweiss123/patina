@@ -15,7 +15,7 @@ use patina_ids::{PluginId, Right};
 
 use crate::api::HostApi;
 use crate::limits::*;
-use crate::wit::patina::plugin::{net, types::*};
+use crate::wit::patina::plugin::{env::Clock, net, types::*};
 
 /// What the rights engine says about one use of a right.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,10 +70,14 @@ pub enum Iface {
     Settings,
     Timer,
     Docks,
+    /// Language, time and time zone (7.1): no right, always open.
+    Env,
+    /// Files the user picks in a dialog (7.1).
+    Files,
 }
 
 impl Iface {
-    pub const ALL: [Iface; 12] = [
+    pub const ALL: [Iface; 14] = [
         Iface::Log,
         Iface::Net,
         Iface::Store,
@@ -86,6 +90,8 @@ impl Iface {
         Iface::Settings,
         Iface::Timer,
         Iface::Docks,
+        Iface::Env,
+        Iface::Files,
     ];
 
     /// The name in the WIT file.
@@ -103,6 +109,8 @@ impl Iface {
             Iface::Settings => "settings",
             Iface::Timer => "timer",
             Iface::Docks => "docks",
+            Iface::Env => "env",
+            Iface::Files => "files",
         }
     }
 
@@ -123,6 +131,8 @@ impl Iface {
             Iface::Settings => "settings",
             Iface::Timer => "timer",
             Iface::Docks => "dock",
+            Iface::Env => "env",
+            Iface::Files => "files",
         }
     }
 
@@ -135,7 +145,7 @@ impl Iface {
         })
     }
 
-    /// The interface of an import name such as `patina:plugin/net@7.0.0`.
+    /// The interface of an import name such as `patina:plugin/net@7.1.0`.
     pub fn of_import(name: &str) -> Option<Iface> {
         let rest = name.strip_prefix("patina:plugin/")?;
         let rest = rest.split('@').next()?;
@@ -155,8 +165,9 @@ impl Allowed {
     pub fn from_rights<'a>(rights: impl IntoIterator<Item = &'a Right>) -> Allowed {
         Allowed(rights.into_iter().filter_map(Iface::of_right).collect())
     }
+    /// `env` is open to every plugin: it holds nothing sensitive (language, time, time zone).
     pub fn contains(&self, i: Iface) -> bool {
-        self.0.contains(&i)
+        i == Iface::Env || self.0.contains(&i)
     }
 }
 
@@ -190,6 +201,9 @@ pub struct Gated {
     gate: Arc<dyn RightGate>,
     /// Whether `docks.register` is open (only during `init`).
     registering: AtomicBool,
+    /// Whether the call that runs now began with something the user did (a command, a click in
+    /// a view): `docks.open-view` needs no extra right then.
+    interactive: AtomicBool,
     /// The timers started and not cancelled (ids), for the limit.
     timers: Mutex<BTreeMap<String, bool>>,
 }
@@ -201,6 +215,7 @@ impl Gated {
             api,
             gate,
             registering: AtomicBool::new(false),
+            interactive: AtomicBool::new(false),
             timers: Mutex::new(BTreeMap::new()),
         }
     }
@@ -212,6 +227,11 @@ impl Gated {
     /// Opens or closes `docks.register` (the guest does it around `init`).
     pub fn set_registering(&self, on: bool) {
         self.registering.store(on, Ordering::SeqCst);
+    }
+
+    /// The guest says that the call it runs now was started by the user (`on-command`, `on-ui`).
+    pub fn set_interactive(&self, on: bool) {
+        self.interactive.store(on, Ordering::SeqCst);
     }
 
     fn permit(&self, right: &str, resource: Option<&str>) -> Result<Permit, Error> {
@@ -328,12 +348,24 @@ impl Gated {
         self.api.pane_send_text(&p, pane, text)
     }
 
+    pub fn pane_host(&self, pane: u64) -> Result<Option<PaneHost>, Error> {
+        let p = self.permit("pane.host", Some(&pane.to_string()))?;
+        self.api.pane_host(&p, pane)
+    }
+
     pub fn run_command(&self, id: &str, args: &[(String, String)]) -> Result<(), Error> {
         limit("the command id", id.len(), MAX_KEY)?;
         if args.len() > MAX_COMMAND_ARGS {
             return Err(too_large("the arguments", MAX_COMMAND_ARGS));
         }
-        let p = self.permit("commands.run", Some(id))?;
+        // A command of a plugin needs `commands.run`; one of Patina itself needs `commands.patina`
+        // and is on the plugin's list in plugin.toml (checked by the gate on the resource).
+        let right = if id.starts_with("plugin.") {
+            "commands.run"
+        } else {
+            "commands.patina"
+        };
+        let p = self.permit(right, Some(id))?;
         self.api.run_command(&p, id, args)
     }
 
@@ -345,6 +377,10 @@ impl Gated {
         let mut permits = Vec::with_capacity(kinds.len());
         for k in kinds {
             limit("a kind", k.len(), MAX_KEY)?;
+            // The language of the interface changing is no secret and needs no right (API 7.1).
+            if k == LOCALE_EVENT {
+                continue;
+            }
             permits.push(self.permit(&format!("events.{k}"), None)?);
         }
         self.api.events_subscribe(&permits, kinds)
@@ -488,5 +524,62 @@ impl Gated {
         limit("the id", id.len(), MAX_KEY)?;
         let p = self.permit("dock.refresh", Some(id))?;
         self.api.refresh(&p, id)
+    }
+
+    /// Opens one of the plugin's own sidebar views: the right to have a sidebar, and after
+    /// something the user did, nothing more; at any other time `dock.open` too.
+    pub fn open_view(&self, id: &str) -> Result<(), Error> {
+        limit("the id", id.len(), MAX_KEY)?;
+        let p = self.permit("dock.sidebar", Some(id))?;
+        if !self.interactive.load(Ordering::SeqCst) {
+            self.permit("dock.open", Some(id))?;
+        }
+        self.api.open_view(&p, id)
+    }
+
+    pub fn clock(&self) -> Clock {
+        self.api.clock()
+    }
+
+    pub fn language(&self) -> String {
+        self.api.language()
+    }
+
+    pub fn files_open(&self, id: &str, title: &str, extensions: &[String]) -> Result<(), Error> {
+        limit("the id", id.len(), MAX_REQUEST_ID)?;
+        limit("the title", title.len(), MAX_TITLE)?;
+        if extensions.len() > MAX_FILE_EXTENSIONS
+            || extensions.iter().any(|e| {
+                e.is_empty() || e.len() > 16 || !e.bytes().all(|b| b.is_ascii_alphanumeric())
+            })
+        {
+            return Err(err(
+                ErrorCode::Invalid,
+                "the extensions are letters and digits",
+            ));
+        }
+        let p = self.permit("files.dialog", Some("open"))?;
+        self.api.files_open(&p, id, title, extensions)
+    }
+
+    pub fn files_save(
+        &self,
+        id: &str,
+        title: &str,
+        suggested: &str,
+        data: &[u8],
+    ) -> Result<(), Error> {
+        limit("the id", id.len(), MAX_REQUEST_ID)?;
+        limit("the title", title.len(), MAX_TITLE)?;
+        limit("the file name", suggested.len(), MAX_FILE_NAME)?;
+        limit("the data", data.len(), MAX_FILE)?;
+        let p = self.permit("files.dialog", Some("save"))?;
+        self.api.files_save(&p, id, title, suggested, data)
+    }
+
+    pub fn files_take(&self, id: &str) -> Result<Option<Vec<u8>>, Error> {
+        limit("the id", id.len(), MAX_REQUEST_ID)?;
+        let p = self.permit("files.dialog", Some("open"))?;
+        self.api.files_take(&p, id)
     }
 }

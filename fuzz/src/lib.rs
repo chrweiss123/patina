@@ -121,6 +121,7 @@ mod patina {
     };
     pub mod modules {
         pub mod ai {
+            pub mod classify;
             pub mod client;
             pub mod confluence;
             pub mod extract;
@@ -192,7 +193,12 @@ mod patina {
             // The lock rules and the settings of the vault, the descriptors of the second
             // factors and the sealed blob of quick unlock (no clock, no D-Bus, no keyring).
             pub mod session {
+                pub mod clock;
                 pub mod factors;
+                pub mod quick {
+                    pub mod blob;
+                    pub use blob::Reopened;
+                }
                 pub mod settings;
                 pub use settings::{
                     LockRules, QuickCeiling, QuickMode, Rule, RuleId, RuleValue, SecretSettings,
@@ -328,6 +334,7 @@ mod patina {
     pub mod serial_port;
     pub mod session;
     pub mod session_state;
+    pub mod settings_agent;
     pub mod settings_app;
     pub mod settings_conn;
     pub mod settings_editor;
@@ -344,6 +351,7 @@ mod patina {
     pub mod settings_profiles;
     pub mod settings_rights;
     pub mod settings_rules;
+    pub mod settings_save;
     pub mod settings_search;
     pub mod settings_selections;
     pub mod settings_snippets;
@@ -376,6 +384,7 @@ mod patina {
     pub mod toolcheck;
     pub mod transfer;
     pub mod tzif;
+    pub mod ui;
     pub mod update_check;
     pub mod updater;
     pub mod urlhost;
@@ -392,6 +401,7 @@ mod ai_replies;
 mod blocks_marks;
 mod broadcasting;
 mod case_files;
+mod classify_command;
 mod confluence_pages;
 mod core_commands;
 mod core_crates;
@@ -409,6 +419,7 @@ mod layout_json;
 mod library_files;
 mod link;
 mod plugin7_files;
+mod plugin_calls;
 mod plugin_counter;
 mod plugin_repos;
 mod plugin_stores;
@@ -432,6 +443,7 @@ mod times;
 mod tmux;
 mod tunnel_files;
 mod vault2_files;
+mod vault_factors;
 mod vault_files;
 mod wireguard;
 mod workspace_file;
@@ -440,6 +452,7 @@ pub use ai_replies::ai_reply;
 pub use blocks_marks::blocks;
 pub use broadcasting::{broadcast_filter, compare_output};
 pub use case_files::case_file;
+pub use classify_command::classify_command;
 pub use confluence_pages::confluence_storage;
 pub use core_commands::{core_args, core_chord};
 pub use core_crates::{fluent_text, when_expr};
@@ -465,6 +478,7 @@ pub use preview_files::{preview_markdown, preview_structured};
 pub fn lua_script_load(data: &[u8]) {
     patina_plugin_host::lua::fuzz::script(data);
 }
+pub use plugin_calls::{plugin_card_args, plugin_patina_args};
 pub use plugin_counter::plugin_counter;
 pub use plugin_repos::plugin_repos;
 pub use plugin_stores::plugin_store;
@@ -487,6 +501,7 @@ pub use times::{timestamp, tzif};
 pub use tmux::tmux_control;
 pub use tunnel_files::tunnels_toml;
 pub use vault2_files::vault2;
+pub use vault_factors::vault_factors;
 pub use vault_files::vault;
 pub use wireguard::wireguard_conf;
 pub use workspace_file::workspace_file;

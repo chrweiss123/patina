@@ -17,7 +17,7 @@ and the host flattens them.
 | `scroll` | one child that scrolls | |
 | `section` | a heading with children; `collapsible`, `open` | `toggle` |
 | `spacer`, `separator` | empty room, a line | |
-| `text` | styled `spans` (bold, dim, mono, small, large, colour), `wrap`, `max-lines` | |
+| `text` | styled `spans` (bold, dim, mono, small, large, `strike`, colour), `wrap`, `max-lines` | |
 | `badge` | a short coloured text | |
 | `chip` | a coloured label; may be `active`, `dashed`, `removable` | `click`, `remove` |
 | `tile` | a label with a value, like a counter | |
@@ -25,6 +25,7 @@ and the host flattens them.
 | `button` | `label` and/or `icon`; style `secondary`, `primary`, `danger`; look `solid`, `soft`, `ghost` | `click` |
 | `since` | a moment (unix seconds) shown as an age that counts up by itself | |
 | `input` | a text field with `placeholder`, `icon`, `debounce-ms` | `change` |
+| `checkbox` | (7.1) `label` and `checked`; needs an `id` | `change` (`true` or `false`) |
 | `select`, `multi`, `segment` | one of, several of, or one of few options | `change` |
 | `keyed-list` | a list of items by `key`; each item is a node, optionally with an expanded node | `click`, `toggle` |
 

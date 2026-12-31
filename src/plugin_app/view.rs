@@ -172,6 +172,53 @@ impl App {
         let _ = closed;
     }
 
+    /// A plugin opens its own sidebar view (API 7.1; the gate asked for the rights): only a view
+    /// it registered, ten times a minute, and a view that is open stays as it is (the plugin
+    /// cannot close one, and not open another plugin's).
+    pub(crate) fn plugin_open_view(
+        &mut self,
+        plugin: &PluginId,
+        view: &str,
+    ) -> (
+        Result<(), patina_plugin_host::wit::patina::plugin::types::Error>,
+        Task<Message>,
+    ) {
+        use patina_plugin_host::wit::patina::plugin::types::ErrorCode;
+        let global = super::global(plugin, view);
+        let own = self.plugins.active.views.iter().any(|v| {
+            v.owner.as_str() == format!("plugin.{}", plugin.0) && v.value.id.as_str() == global
+        });
+        if !own {
+            return (
+                Err(super::api::error(
+                    ErrorCode::NotFound,
+                    "no such view of this plugin",
+                )),
+                Task::none(),
+            );
+        }
+        if !self
+            .plugins
+            .open_limit(&plugin.0)
+            .allow(std::time::Instant::now())
+        {
+            return (
+                Err(super::api::error(
+                    ErrorCode::Unavailable,
+                    "the view was opened too often in a short time",
+                )),
+                Task::none(),
+            );
+        }
+        let target = (plugin.0.clone(), view.to_owned());
+        if self.w.plugin_side.open.as_ref() == Some(&target)
+            && self.w.sidebar.shows(sidebar::Panel::Plugin)
+        {
+            return (Ok(()), Task::none());
+        }
+        (Ok(()), self.toggle_plugin_panel(&plugin.0, view))
+    }
+
     /// Shows the view `view` of `plugin` in the sidebar, or closes it when it shows already.
     pub(crate) fn toggle_plugin_panel(&mut self, plugin: &str, view: &str) -> Task<Message> {
         // A view the user made a pane or a tab (customise mode) opens as that, not in the sidebar.
@@ -293,8 +340,55 @@ impl App {
             .active
             .visible_items(bar, &self.bars.stored.layout, &self.plugin_when_context())
             .into_iter()
-            .filter_map(|owned| self.plugin_item_view(owned))
+            .flat_map(|owned| self.plugin_item_views(owned))
             .take(MAX_BAR_ITEMS)
+            .collect()
+    }
+
+    /// What one item of a plugin draws: one pill, or one for each counter of an item with several.
+    pub(crate) fn plugin_item_views(&self, owned: &Owned<BarItem>) -> Vec<BarView> {
+        let ItemContent::Counters { labels, channel } = &owned.value.content else {
+            return self.plugin_item_view(owned).into_iter().collect();
+        };
+        let Some(plugin) = owned.owner.as_str().strip_prefix("plugin.") else {
+            return Vec::new();
+        };
+        if self
+            .settings
+            .meter
+            .hidden_plugins
+            .iter()
+            .any(|h| h == plugin)
+        {
+            return Vec::new();
+        }
+        let item = &owned.value;
+        let tip = self.present_text(format!(
+            "{}: {}",
+            self.plugin_title(plugin),
+            self.plugins.text(plugin, item.title.as_str())
+        ));
+        labels
+            .iter()
+            .enumerate()
+            .filter_map(|(i, label)| {
+                let reading = self
+                    .plugins
+                    .counters
+                    .get(&crate::plugin::counter::slot(channel, i))?;
+                let label = self.plugins.text(plugin, label.as_str());
+                let text = format!("{label} {}", reading.value).trim().to_owned();
+                Some(BarView {
+                    plugin: plugin.to_owned(),
+                    id: item.id.clone(),
+                    text: self.present_text(crate::plugin::shown(&text, ITEM_CHARS)),
+                    tip: tip.clone(),
+                    kind: pill_kind(reading.color),
+                    command: None,
+                    tree: None,
+                    icon: None,
+                })
+            })
             .collect()
     }
 
@@ -339,6 +433,8 @@ impl App {
                     None,
                 )
             }
+            // Drawn by `plugin_item_views`.
+            ItemContent::Counters { .. } => return None,
             ItemContent::View(view) => {
                 let local = super::convert::local(&id, view.as_str())?;
                 let key = TreeKey::item(plugin, local);
@@ -555,7 +651,7 @@ impl App {
             let args = patina_fluent::Args::new().text("match", mark.text.clone());
             crate::cleantext::one_line(&self.plugins.text_with(plugin, id, args))
         };
-        let button = |label: String, command: &str| {
+        let button = |label: String, command: &str, args: Vec<(String, String)>| {
             crate::overlay::compact_action(
                 label,
                 theme::ButtonKind::Secondary,
@@ -563,6 +659,7 @@ impl App {
                     plugin: plugin.to_owned(),
                     command: command.to_owned(),
                     text: mark.text.clone(),
+                    args,
                 })),
             )
         };
@@ -595,6 +692,7 @@ impl App {
                         button(
                             self.present_text(crate::cleantext::one_line(&b.label)),
                             &b.command,
+                            b.args.clone(),
                         )
                     })
                     .collect();
@@ -616,7 +714,7 @@ impl App {
                     .filter_map(|(label, command)| {
                         let local =
                             super::convert::local(&PluginId(plugin.to_owned()), command.as_str())?;
-                        Some(button(say(label.as_str()), local))
+                        Some(button(say(label.as_str()), local, Vec::new()))
                     })
                     .collect();
                 (body, buttons)

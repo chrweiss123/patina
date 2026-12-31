@@ -77,6 +77,10 @@ enabled = false            # true: index history, evidence logs and case files, 
 provider = ""              # id of the AI provider for the embeddings (a local Ollama); empty = the first that may
 model = "nomic-embed-text" # the embedding model
 
+[agent]                    # the AI agent, see ai-agent.md; what it may do is chosen in its panel
+place = "channel"          # where read commands run: "channel" (beside the pane, invisible) or "pane" (typed into it)
+plugins = []               # ids of plugins whose published ai.* data the agent may read (at most 16)
+
 [shell]
 integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
 

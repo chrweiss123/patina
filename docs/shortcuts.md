@@ -35,6 +35,7 @@ Defaults; all of them can be changed (see [Changing shortcuts](#changing-shortcu
 | Ctrl+Shift+Alt+H        | Show or hide the [host cockpit](host-cockpit.md) in the sidebar | `cockpit.toggle` |
 | Ctrl+Shift+Alt+F        | Show or hide the [file browser](file-browser.md) in the sidebar | `files.toggle` |
 | Ctrl+Shift+Alt+A        | Show or hide the [AI assistant](ai-assistant.md) in the sidebar | `ai.toggle` |
+| Ctrl+Shift+Alt+S        | [Panic button](ai-agent.md#panic) of the AI agent: stop everything, work in every window and with a dialog open | `ai.panic` |
 | Ctrl+Shift+Alt+G        | Show or hide a [plugin sidebar](plugin-sidebars.md) (the one shown last) | `panel.plugin.toggle` |
 | Ctrl+Shift+Alt+K        | Insert the saved password offered at a [password prompt](password-filler.md) (only there; elsewhere the key reaches the program) | `filler.insert` |
 | Ctrl+Shift+Alt+V        | Choose one of Patina's recent copies to copy again ([clipboard history](clipboard-history.md)) | `clipboard.history` |

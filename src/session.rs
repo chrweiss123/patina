@@ -1182,6 +1182,28 @@ impl Session {
         blocks::lock(&self.blocks).output_text(&term, id, cap)
     }
 
+    /// The `nth` newest finished command (0 is the newest): what was typed, its exit code and
+    /// its output cut at `cap` bytes (and whether it was). `None` without such a block, and
+    /// while a full-screen program has the screen.
+    pub fn finished_command(
+        &self,
+        nth: usize,
+        cap: usize,
+    ) -> Option<(String, Option<i32>, String, bool)> {
+        let term = self.term.lock();
+        let mut blocks = blocks::lock(&self.blocks);
+        let id = blocks
+            .iter()
+            .rev()
+            .filter(|block| block.state() == blocks::State::Finished)
+            .nth(nth)?
+            .id;
+        let exit = blocks.get(id)?.exit;
+        let command = blocks.typed(&term, id)?.text;
+        let (output, cut) = blocks.output_text(&term, id, cap).unwrap_or_default();
+        Some((command, exit, output, cut))
+    }
+
     /// Selects the output of a finished block like a mouse selection would.
     pub fn select_block_output(&self, id: BlockId) -> bool {
         let mut term = self.term.lock();

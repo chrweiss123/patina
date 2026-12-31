@@ -110,6 +110,8 @@ pub struct Settings {
     pub plugins: PluginSettings,
     /// The context menu: the entries the user hid (see `menu.rs`).
     pub menu: MenuSettings,
+    /// The AI agent (see `modules/ai/agent`).
+    pub agent: AgentSettings,
     /// The `[[profile]]` entries and `general.default_profile` (see `profiles.rs`).
     pub profiles: Profiles,
     /// The command snippets. They live in their own file (`snippets.toml`, see
@@ -181,6 +183,19 @@ pub struct MenuSettings {
     /// well-formed ids are kept (entries of other versions).
     pub hidden: Vec<String>,
 }
+
+/// The AI agent (Settings → AI assistant): where its read commands run and which plugins'
+/// data it may read. What it may do is chosen in its panel, never here.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgentSettings {
+    /// Where read commands run (`channel`: beside the pane; `pane`: typed into it).
+    pub place: crate::modules::ai::rights::ExecPlace,
+    /// Ids of the plugins whose published `ai.*` data the agent may read.
+    pub plugins: Vec<String>,
+}
+
+/// The most plugins `[agent] plugins` names.
+pub const MAX_AGENT_PLUGINS: usize = 16;
 
 /// The most ids `[menu] hidden` keeps.
 pub const MAX_MENU_HIDDEN: usize = 64;
@@ -1653,6 +1668,7 @@ fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
                         | "extras"
                         | "plugins"
                         | "menu"
+                        | "agent"
                         | "sharing"
                         | "secrets"
                         | "checks"
@@ -2245,6 +2261,20 @@ impl Reader<'_> {
             }
             ("menu", "hidden") => {
                 self.out.menu.hidden = self.menu_hidden(&name, value, &base.menu.hidden);
+                true
+            }
+            ("agent", "place") => {
+                let fallback = base.agent.place;
+                self.out.agent.place = self.choice(
+                    &name,
+                    &value,
+                    crate::modules::ai::rights::ExecPlace::from_id,
+                    fallback,
+                );
+                true
+            }
+            ("agent", "plugins") => {
+                self.out.agent.plugins = self.agent_plugins(&name, value, &base.agent.plugins);
                 true
             }
             ("dropdown", "hide_on_unfocus") => {
@@ -2878,6 +2908,27 @@ impl Reader<'_> {
     /// `[menu] hidden`: the well-formed ids (kept even when unknown, for other versions), each
     /// once, at most [`MAX_MENU_HIDDEN`]; a malformed one is left out with a notice; `fallback`
     /// for a value that is not a list.
+    /// The plugins the agent may read: valid plugin ids only, repeats dropped.
+    fn agent_plugins(&mut self, name: &str, value: Value, fallback: &[String]) -> Vec<String> {
+        let Value::Array(items) = value else {
+            self.invalid(name);
+            return fallback.to_vec();
+        };
+        let mut ids: Vec<String> = Vec::new();
+        for item in items.iter().map(|item| item.trim()) {
+            if !crate::plugin::manifest::valid_plugin_id(item) {
+                self.notice(fill(
+                    tr("Setting '{name}': '{value}' is not known and was left out."),
+                    &[("name", name), ("value", &shown_name(item))],
+                ));
+            } else if !ids.iter().any(|id| id == item) {
+                ids.push(item.to_owned());
+            }
+        }
+        self.cut_list(name, &mut ids, MAX_AGENT_PLUGINS);
+        ids
+    }
+
     fn menu_hidden(&mut self, name: &str, value: Value, fallback: &[String]) -> Vec<String> {
         let Value::Array(items) = value else {
             self.invalid(name);
@@ -3615,6 +3666,17 @@ pub fn serialize(settings: &Settings) -> String {
         .take(MAX_MENU_HIDDEN)
         .cloned()
         .collect();
+    out.push_str("[agent]\n");
+    out.push_str(&format!("place = {}\n", quote(settings.agent.place.id())));
+    let plugins: Vec<String> = settings
+        .agent
+        .plugins
+        .iter()
+        .filter(|id| crate::plugin::manifest::valid_plugin_id(id))
+        .take(MAX_AGENT_PLUGINS)
+        .cloned()
+        .collect();
+    out.push_str(&format!("plugins = {}\n\n", array(&plugins)));
     out.push_str("[menu]\n");
     out.push_str(&format!("hidden = {}\n\n", array(&hidden)));
 
@@ -5900,6 +5962,26 @@ mod tests {
         settings.notifications.finished_after_secs = 0;
         assert!(serialize(&settings).contains("finished_after_secs = 1\n"));
         assert_eq!(settings.clamped().notifications.finished_after_secs, 1);
+    }
+
+    #[test]
+    fn the_agent_settings_default_to_the_channel_and_round_trip() {
+        use crate::modules::ai::rights::ExecPlace;
+        let defaults = Settings::default();
+        assert_eq!(defaults.agent.place, ExecPlace::Channel);
+        assert!(defaults.agent.plugins.is_empty());
+        let report = parse("[agent]\nplace = \"pane\"\nplugins = [\"weather\", \"ops-tools\"]\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert_eq!(report.settings.agent.place, ExecPlace::Pane);
+        assert_eq!(report.settings.agent.plugins, ["weather", "ops-tools"]);
+        let again = parse(&serialize(&report.settings));
+        assert_eq!(again.settings.agent.place, ExecPlace::Pane);
+        assert_eq!(again.settings.agent.plugins, ["weather", "ops-tools"]);
+        // A value that is no place, and a plugin name that is no id, are refused with a notice.
+        let report = parse("[agent]\nplace = \"elsewhere\"\nplugins = [\"../x\", \"ok\"]\n");
+        assert_eq!(report.settings.agent.place, ExecPlace::Channel);
+        assert_eq!(report.settings.agent.plugins, ["ok"]);
+        assert!(!report.notices.is_empty());
     }
 
     #[test]

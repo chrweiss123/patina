@@ -25,6 +25,7 @@
 # Writing the code
 
 - [The interface](interface.md)
+- [What is new in API 7.1](api-71.md)
 - [The UI tree](ui-tree.md)
 - [Host functions](host.md)
 - [Limits](limits.md)

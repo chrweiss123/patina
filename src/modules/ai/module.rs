@@ -42,9 +42,12 @@ fn contributes() -> Contributions {
             command(ID, "ai.log", "ai.chat", "", false),
             command(ID, "ai.docs", "ai.chat", "", false),
             command(ID, "ai.agent", "ai.agent.suggest", "", false),
+            // Open to the user whatever the policy says (`commands_app::OPEN_TO_THE_USER`).
+            command(ID, "ai.panic", "ai.agent.read", "", false),
         ],
         bindings: binding("ai.toggle", "ctrl+shift+alt+a")
             .into_iter()
+            .chain(binding("ai.panic", "ctrl+shift+alt+s"))
             .collect(),
         ..Contributions::default()
     }
@@ -56,6 +59,7 @@ fn run(app: &mut App, id: &str) -> Option<Task<Message>> {
         "ai.log" => app.ai_show_log(),
         "ai.docs" => app.docs_message(docs_card::Msg::Open(None)),
         "ai.agent" => app.agent_message(agent::app::Msg::Open),
+        "ai.panic" => app.agent_panic(),
         _ => return None,
     })
 }

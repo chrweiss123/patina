@@ -2,17 +2,39 @@
 //! The rights of the AI agent: what it may do with the commands it proposes. See
 //! `docs/ai-agent.md#rights`.
 //!
-//! At every level only commands that pass the read-only check (`agent/readonly.rs`) are
-//! offered, and on a live host every command needs the approval dialog.
+//! Commands that only read (`classify.rs`) run alone from "Run after approval" up; others ask
+//! until "Autonomous". On a live host, in a broadcast and for a command that names a
+//! credential nothing runs alone, at any level.
 //!
 //! Plain Rust (compiled in the fuzz crate too, through the policy).
 
-use std::time::Duration;
-
 use crate::i18n::tr;
 
-/// How long autonomous mode lasts after it was switched on.
-pub const AUTONOMOUS_FOR: Duration = Duration::from_secs(15 * 60);
+/// Where the agent's read commands run (`[agent] place`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ExecPlace {
+    /// Beside the pane, over an invisible second channel (the pane is not touched); commands
+    /// that may change something are typed into the pane after the approval.
+    #[default]
+    Channel,
+    /// Everything is typed into the pane, where the user sees it.
+    Pane,
+}
+
+impl ExecPlace {
+    pub fn id(self) -> &'static str {
+        match self {
+            ExecPlace::Channel => "channel",
+            ExecPlace::Pane => "pane",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<ExecPlace> {
+        [ExecPlace::Channel, ExecPlace::Pane]
+            .into_iter()
+            .find(|place| place.id() == id)
+    }
+}
 
 /// What the agent may do, lowest first.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -21,12 +43,14 @@ pub enum Rights {
     Read,
     /// Commands are shown; the user may put them into the input line.
     Suggest,
-    /// Each command runs after the approval dialog (2.1's agent).
+    /// Commands that only read run at once; the others after the approval dialog.
     #[default]
     Confirm,
     /// Commands on the allow list run without the dialog; the others as with `Confirm`.
     AllowList,
-    /// Every command runs without the dialog, for [`AUTONOMOUS_FOR`] after the warning.
+    /// Every command runs without the dialog (also writing ones and redirections), until the
+    /// user ends it. Switched on only by the user's answer to a warning, for this session
+    /// alone; live hosts still ask.
     Autonomous,
 }
 

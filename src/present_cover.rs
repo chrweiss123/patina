@@ -1046,9 +1046,7 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
             let _ = app.toggle_sidebar(panel);
         }
         (Panel::Agent, 1) => {
-            use crate::modules::ai::agent::{
-                folder, readonly, Output, Phase, Proposal, ProposalState,
-            };
+            use crate::modules::ai::agent::{folder, Output, Phase, Proposal, ProposalState};
             use crate::modules::ai::agent::{ReplyState, Run, Step, Target};
             let _ = app.toggle_sidebar(panel);
             let dir = crate::test_dir::TempDir::new();
@@ -1110,7 +1108,7 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                     proposal(format!("grep {SAMPLE} a.log"), Ok(()), ProposalState::Open),
                     proposal(
                         format!("rm {SAMPLE}"),
-                        Err(readonly::Refusal::NotListed(SAMPLE.into())),
+                        Err(crate::modules::ai::classify::Why::NotListed(SAMPLE.into())),
                         ProposalState::Open,
                     ),
                     proposal(
@@ -1140,6 +1138,12 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                 received: 300,
                 suspect: false,
                 levels: Vec::new(),
+                hints: Default::default(),
+                watched: Default::default(),
+                unclassified: false,
+                case_entries: 0,
+                ran: Vec::new(),
+                results_waiting: false,
             });
             // The folder goes with the test (the panel only shows its path).
             std::mem::forget(dir);

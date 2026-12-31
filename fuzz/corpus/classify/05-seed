@@ -1,0 +1,1 @@
+journalctl -u nginx -n 50 --no-pager

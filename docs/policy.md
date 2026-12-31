@@ -109,6 +109,10 @@ this list; a policy with `deny = ["net.*"]` refuses `net.fetch` and `net.token`.
 | `pane.host` | Read the host of a pane |
 | `pane.send` | Type into a pane |
 | `commands.invoke` | Run a command of Patina |
+| `commands.patina` | Run a command of Patina after you confirm it |
+| `commands.patina.risky` | Run a risky command of Patina after you confirm it |
+| `files.dialog` | Open or save one file that you choose |
+| `dock.open` | Open its own sidebar view |
 | `clipboard.write` | Copy to the clipboard |
 | `clipboard.history` | Keep a clipboard history |
 | `notify.toast` | Show messages in the window |
@@ -123,11 +127,11 @@ this list; a policy with `deny = ["net.*"]` refuses `net.fetch` and `net.token`.
 | `secrets.read` | Read a secret |
 | `secrets.list` | List the names of secrets |
 | `ai.chat` | Send requests to an AI provider |
-| `ai.agent.read` | Let the agent read |
+| `ai.agent.read` | Let the agent read panes and run commands that only read (see [AI agent](ai-agent.md#rights)) |
 | `ai.agent.suggest` | Let the agent suggest commands |
 | `ai.agent.confirm` | Let the agent run commands you confirm |
 | `ai.agent.allowlist` | Let the agent run allow-listed commands |
-| `ai.agent.autonomous` | Let the agent run commands on its own |
+| `ai.agent.autonomous` | Let the agent run every command on its own (autonomous mode) |
 | `plugin.install` | Install plugins |
 | `plugin.run` | Run plugins |
 | `plugin.trust.repo` | Trust a plugin repository |

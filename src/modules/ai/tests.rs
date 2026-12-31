@@ -9,7 +9,7 @@ use crate::settings_ui::Category;
 use crate::sidebar::Panel;
 use crate::test_env::app;
 
-const COMMANDS: [&str; 4] = ["ai.toggle", "ai.log", "ai.docs", "ai.agent"];
+const COMMANDS: [&str; 5] = ["ai.toggle", "ai.log", "ai.docs", "ai.agent", "ai.panic"];
 
 #[test]
 fn the_manifest_has_its_commands_and_shortcut_and_needs_nothing() {
@@ -23,8 +23,8 @@ fn the_manifest_has_its_commands_and_shortcut_and_needs_nothing() {
         .map(|c| c.id.as_str())
         .collect();
     // The two menu-only commands are rows of the command table with this module as owner.
-    assert_eq!(&ids[..4], COMMANDS);
-    assert_eq!(manifest.contributes.bindings.len(), 1);
+    assert_eq!(&ids[..5], COMMANDS);
+    assert_eq!(manifest.contributes.bindings.len(), 2);
     let rows: Vec<_> = crate::keymap::table_parts("ai")
         .0
         .iter()

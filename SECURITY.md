@@ -120,6 +120,24 @@ Patina has: code from someone else that runs inside it. They are kept small:
   limited per plugin (16 MiB at most; `[plugins] store_mib` in the system
   policy lowers it or turns it off), removed with the plugin, and the keys
   and values have size limits.
+- **Patina commands (API 7.1).** A plugin starts a command of Patina only with the
+  right `commands.patina`, for an id in the `[commands] patina` list of its manifest,
+  and only after the user confirmed that run in the question card of the rights
+  engine (plugin, command and every argument shown; masked while presenting).
+  The arguments are typed by the command's schema, never run through a shell, and
+  a host is taken from the inventory or passes the checks of the quick connect line.
+  A command with a text or host argument, or with a right of its own, is *risky*:
+  it asks every time and has no "always". `presentation.toggle` is never open to a
+  plugin. The policy can close `commands.patina` and `commands.patina.risky`;
+  a "no" holds for the session. At most eight confirmations wait at a time.
+- **Other 7.1 rights.** `pane.host` returns the host, user, protocol and port of a
+  pane (never a secret; masked while presenting). `dock.open` is the only way for a
+  plugin to open its own sidebar view without a user action (own views only, ten a
+  minute). `files.dialog` is limited to the one file the user picks and never gives
+  a path; the dialog is not built in yet, so the calls answer `unavailable`. Time,
+  time zone and language need no right. A card button's arguments are bounded and
+  the name `match` is reserved for Patina. A 7.0 component is adapted by the host
+  to the new interface and gets nothing it did not have.
 - **Off switches.** `patina --no-plugins` or `PATINA_NO_PLUGINS=1` start a
   separate Patina without any plugin; `[plugins] enabled = false` switches
   all of them off.
@@ -867,27 +885,41 @@ every key.
   sends it for that step. All agent requests pass the same provider approval and
   request log as the chat; `[ai] agent = false` in the system policy switches
   agent mode off.
-- **AI agent rights (2.2).** The rights "Allow list" and "Autonomous" let read-only
-  commands run without the dialog, and send their output by itself. "Allow list"
-  matches a command only word for word and never one with `;`, `&`, `|`,
-  redirections, `$`, backquotes, parentheses, braces, backslashes or line breaks.
-  "Autonomous" starts only after a warning, lasts at most 15 minutes (checked
-  right before each command, so it never runs past its time), ends with Stop, and
-  marks the panes of the run in red. On a live host and in a broadcast every
-  command needs the dialog at every level. After a possible prompt injection in a
-  file or output (also one hidden with invisible characters or lookalike letters,
-  in English or German), no command of the run runs without the dialog. With
-  `[rules] allow_automatic = false` neither "Allow list" nor "Autonomous" is offered, and a run that
-  stops at its limits ends "Autonomous" as Stop does. The read-only check refuses
-  tabs (a shell without bracketed paste completes at them and joins words), and a
-  command with letters beyond ASCII only goes to a shell with bracketed paste (an
-  older line editor in a C locale reads such bytes as Meta keys that edit the
-  line). The same holds for every text a rule, runbook step, snippet or plugin
-  sends with Enter into a shell without bracketed paste: tabs go as spaces, text
-  with letters beyond ASCII is not sent. The read-only
-  check and the final check before writing apply at every level, and
-  `[ai] agent_forbid` in the system policy forbids levels (a value it does not
-  understand forbids all but "read").
+- **AI agent rights (3.1).** The agent runs a command without the dialog only in these
+  cases. (1) It only reads: `ai/classify.rs` is a parser, not a pattern. It splits the
+  line like a POSIX shell, accepts a bare program name with options from a per-program
+  allow-list, and refuses everything it does not understand (redirections, `$`,
+  backquotes, `&`, globs, `~`, tabs, control and invisible characters, several lines,
+  assignments); what runs is the parsed argument list, not the model's text. It runs beside
+  the pane without a shell or terminal, with a cleaned environment, a time limit and an
+  output cap, or, on an ssh host, as one more session of the shared connection (nothing is
+  installed). The pane is not touched. An administrator can make reads ask too
+  (`ceiling = ["ai.agent.read=ask"]`). (2) The line is word for word on the allow list
+  ("Allow list"; never with `;`, `&`, `|`, redirections, `$`, backquotes, parentheses,
+  braces, backslashes or line breaks). (3) "Autonomous", which runs every command, with
+  no time limit; the user switches it on per window after a warning, it is never stored
+  or set by configuration, the panes show it in red, and the system policy can forbid it
+  (`deny = ["ai.agent.autonomous"]`). A live host, a broadcast, a run after a possible
+  prompt injection (also one hidden with invisible characters or lookalike letters, in
+  English or German) and a command that names a credential are asked or refused at every
+  level. Credentials (`~/.ssh`, `.gnupg`, cloud and token files, `.kdbx`, `/proc/*/environ`,
+  Patina's own configuration, secrets and rights) are a hard deny at every level for
+  every command, `cat` included; on this computer the words are resolved against the
+  pane's folder and followed through links before they are checked again. Residual risk: in
+  autonomous mode a command that builds a credential's name at run time cannot be told
+  from another one; the git option check is a deny-list of the options that write or run
+  something (git is also started with its pager, external diff, text conversion and
+  file-system monitor switched off). The panic button (`ai.panic`, Ctrl+Shift+Alt+S, works
+  with any dialog open) cancels the request, kills the processes beside the pane,
+  interrupts a command the agent typed, ends the run and takes back every right (autonomous
+  mode, allow list, grants); its report and log line hold counts, never text. Event hints
+  between answers say only that something happened, never what. The agent reads plugin data
+  only of plugins the user lists, only text published under `ai.`, held in memory, and
+  counts as the highest classification level afterwards. Notes the agent adds to the case
+  file are marked "AI agent" and never change an earlier entry. A tab is refused by the
+  check (a shell without bracketed paste completes at it), and a command with letters
+  beyond ASCII only goes to a shell with bracketed paste. `[ai] agent_forbid` in the
+  system policy still forbids levels.
 - **Classification levels and redaction.** With classification levels on, Patina
   sends a request only when the provider's level is at least the level of the
   data, which is the highest level of the panes, hosts, broadcast groups and
@@ -1733,10 +1765,45 @@ Patina 3.1 stores the vault in a new format ([description](docs/vault-format.md)
 - **Memory.** Keys in `mlock`ed, wiped pages; no core dumps and no debugger attach once a vault is
   used (`PR_SET_DUMPABLE 0`, soft `RLIMIT_CORE` 0).
 
+- **Second factors.** A security key is one more lock: the FIDO2 `hmac-secret` answer is mixed into the
+  key of a password lock or opens a lock of its own. The descriptor (credential id, public key, salt) is
+  decoded strictly and sits in the authenticated part of the file. The libfido2 client is the same
+  as in format 1 (answer, relying party, user-presence flag and ES256 signature are checked). A key
+  file adds `HKDF-SHA-512(salt, SHA-512(file))` as a factor; the vault stores only a random salt, neither
+  the file's hash nor its path, because a stored hash would let an attacker test guesses of the file
+  offline. A vault with a password and one key asks for a spare key (or an explicit decision) before it is
+  created.
+- **Lock rules.** The vault locks on idle time, on the screen lock (logind `Lock`, `ScreenSaver`), before
+  sleep (a delay inhibitor holds the suspend until the keys are wiped), at quit, and at the latest after
+  the maximum unlocked time (4, 8, 12 or 24 h). Idle time and the maximum use the boot clock, so sleep
+  counts. An organisation can tighten every rule in `/etc/patina/policy.toml` `[secrets]`, never loosen it;
+  a value that does not parse counts as the strictest one. After an automatic lock the user sees a notice.
+- **Quick unlock** (off by default). Only after the idle lock, the vault key is sealed under a fresh random
+  key that lives in the system keyring (Secret Service) or in the TPM (bound to PCR 7), and the sealed blob is
+  put in `$XDG_RUNTIME_DIR` (mode 600, a tmpfs, gone at reboot). The blob has an expiry and the boot id
+  as authenticated data, is used once (the key and the blob are removed on the first try, successful or not),
+  and is removed on a screen lock, sleep, quit, a manual lock, the maximum unlocked time, a change of the rules
+  and at start-up. The blob also carries the time of the last full unlock, so quick unlocks cannot extend the
+  maximum unlocked time. The TPM path is written against the `tpm2-tools` command line and tested with a fake
+  only; it is switched off when the TPM or the tools are missing.
+- **Pending accesses.** A script or filler that asks while the vault is locked waits (1 to 30 min, default
+  10). After the unlock it is shown with who, what and when, and is released only by an explicit click on
+  the front card, one at a time, even for a secret whose level is "free". A request never gets a value before
+  that, and it is dropped when the wait ends, the vault locks again or the asker goes away.
+- **Clipboard.** After a copy Patina clears the clipboard after the configured time, but only if it still
+  holds the copied text. It keeps an HMAC-SHA-256 digest under a random key instead of the value, and compares
+  it in constant time.
+- **Generator.** Passwords come from the kernel's random source with rejection sampling (no modulo bias) and a
+  shuffle; passphrases use a word list of 2048 words written for Patina (about 11 bits each, the estimate is
+  shown). The generator does not log or store what it makes.
+
 Accepted limits: the first file a keyring sees of a vault is trusted; an attacker who can change both the
 file and the keyring (a session of yours) can roll back; the recovery code opens the vault without the
 password and the second factor (that is its purpose: keep it elsewhere); Argon2's working memory is wiped
-but too large to lock; sub-keys of single entries are wiped but live on the stack for microseconds.
+but too large to lock; sub-keys of single entries are wiped but live on the stack for microseconds; a quick
+unlock trades some protection for comfort: while the blob exists, code running as you can read the key from the
+keyring and open the vault (that is why it is off by default, single use, short and removed on every lock
+event); the clipboard is not cleared when Patina quits.
 
 ### The vault dialogs (3.1)
 

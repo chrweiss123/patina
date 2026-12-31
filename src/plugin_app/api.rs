@@ -77,13 +77,15 @@ pub enum PaneOp {
     Read { pane: u64, lines: u32 },
     Selection { pane: u64 },
     Cwd { pane: u64 },
+    Host { pane: u64 },
     Send { pane: u64, text: String },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PaneAnswer {
     Text(String),
     Maybe(Option<String>),
+    Host(Option<patina_plugin_host::wit::patina::plugin::types::PaneHost>),
     Done,
 }
 
@@ -110,6 +112,16 @@ pub enum Request {
         plugin: PluginId,
         id: String,
         args: Vec<(String, String)>,
+        reply: Reply<()>,
+    },
+    /// A setting the plugin changed itself: contributions it switches may have to change.
+    SettingChanged {
+        plugin: PluginId,
+    },
+    /// The plugin opens its own sidebar view (API 7.1).
+    OpenView {
+        plugin: PluginId,
+        id: String,
         reply: Reply<()>,
     },
     Toast {
@@ -142,6 +154,8 @@ impl Request {
         match self {
             Request::Pane { plugin, .. }
             | Request::Run { plugin, .. }
+            | Request::OpenView { plugin, .. }
+            | Request::SettingChanged { plugin }
             | Request::Toast { plugin, .. }
             | Request::Clipboard { plugin, .. }
             | Request::Publish { plugin, .. }
@@ -669,6 +683,21 @@ impl HostApi for PluginApi {
         }
     }
 
+    fn pane_host(
+        &self,
+        _: &Permit,
+        pane: u64,
+    ) -> Result<Option<patina_plugin_host::wit::patina::plugin::types::PaneHost>, Error> {
+        match self.ask_ui(|reply| Request::Pane {
+            plugin: self.id.clone(),
+            op: PaneOp::Host { pane },
+            reply,
+        })? {
+            PaneAnswer::Host(host) => Ok(host),
+            _ => Err(error(ErrorCode::Failed, "unexpected answer")),
+        }
+    }
+
     fn pane_send_text(&self, _: &Permit, pane: u64, text: &str) -> Result<(), Error> {
         self.ask_ui(|reply| Request::Pane {
             plugin: self.id.clone(),
@@ -690,9 +719,36 @@ impl HostApi for PluginApi {
         })
     }
 
+    fn clock(&self) -> patina_plugin_host::wit::patina::plugin::env::Clock {
+        let unix = crate::clock::now_millis() / 1000;
+        patina_plugin_host::wit::patina::plugin::env::Clock {
+            unix: i64::try_from(unix).unwrap_or(i64::MAX),
+            utc_offset: crate::clock::local_offset(unix),
+            zone: crate::clock::zone_name(),
+        }
+    }
+
+    fn language(&self) -> String {
+        match crate::i18n::language() {
+            crate::i18n::Lang::De => "de",
+            crate::i18n::Lang::En => "en",
+        }
+        .to_owned()
+    }
+
+    fn open_view(&self, _: &Permit, id: &str) -> Result<(), Error> {
+        self.ask_ui(|reply| Request::OpenView {
+            plugin: self.id.clone(),
+            id: id.to_owned(),
+            reply,
+        })
+    }
+
     fn events_subscribe(&self, _: &[Permit], kinds: &[String]) -> Result<(), Error> {
         for kind in kinds {
-            if patina_events::EventKind::parse(kind).is_none() {
+            if kind != patina_plugin_host::limits::LOCALE_EVENT
+                && patina_events::EventKind::parse(kind).is_none()
+            {
                 return Err(error(
                     ErrorCode::Invalid,
                     format!("{kind} is not a kind of event"),
@@ -761,9 +817,17 @@ impl HostApi for PluginApi {
             return Err(error(ErrorCode::Unavailable, "the plugin is stopped"));
         }
         self.within(&self.saves)?;
-        self.set_setting(key, value_out(value))
-            .map(|_| ())
-            .map_err(|m| error(ErrorCode::Invalid, m))
+        let changed = self
+            .set_setting(key, value_out(value))
+            .map_err(|m| error(ErrorCode::Invalid, m))?;
+        if changed && !self.manifest.docks.enabled_by.is_empty() {
+            // Best effort: the value is saved either way; the contributions follow on the
+            // next change of anything if the queue is full.
+            let _ = self.tell_ui(Request::SettingChanged {
+                plugin: self.id.clone(),
+            });
+        }
+        Ok(())
     }
 
     fn timer_start(

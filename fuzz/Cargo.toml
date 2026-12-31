@@ -158,6 +158,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "classify"
+path = "fuzz_targets/classify.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ai_reply"
 path = "fuzz_targets/ai_reply.rs"
 test = false
@@ -599,6 +606,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "vault_factors"
+path = "fuzz_targets/vault_factors.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "when_expr"
 path = "fuzz_targets/when_expr.rs"
 test = false
@@ -692,6 +706,20 @@ bench = false
 [[bin]]
 name = "modules_toml"
 path = "fuzz_targets/modules_toml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plugin_patina_args"
+path = "fuzz_targets/plugin_patina_args.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plugin_card_args"
+path = "fuzz_targets/plugin_card_args.rs"
 test = false
 doc = false
 bench = false

@@ -319,6 +319,10 @@ const WORDS: &[(&str, &str)] = &[
     ("hosts", "Hosts"),
     ("custom", "Custom"),
 ];
+const AGENT_PLACE: &[(&str, &str)] = &[
+    ("channel", "Beside the pane (invisible)"),
+    ("pane", "In the pane (visible)"),
+];
 const CATEGORIES: &[(&str, &str)] = &[
     ("ip", "IP addresses"),
     ("host", "Host names"),
@@ -735,6 +739,17 @@ pub(super) const ROWS: &[Row] = &[
         .when("ai.provider")
         .group("Semantic search")
         .help("Embedding models the provider listed (List models above). Another model builds the index again."),
+    row("agent.place", "ai", C::Ai, "Where the agent runs read commands")
+        .kind(K::Choice(AGENT_PLACE))
+        .when("ai.provider")
+        .group("AI agent")
+        .words("agent execution place channel pane ausführungsort")
+        .help("Beside the pane: commands that only read run as a separate process on this computer or over the pane's shared ssh connection, and the pane is not touched. In the pane: every command is typed there, where you see it. Commands that change something are always typed into the pane, after your approval."),
+    row("agent.plugins", "ai", C::Ai, "Plugins whose data the agent may read")
+        .kind(K::Texts)
+        .when("ai.provider")
+        .group("AI agent")
+        .help("A plugin on this list may publish data under a name that starts with ai. for the agent; nothing else of a plugin reaches it."),
     // Plugins
     row("plugins.enabled", "plugins", C::Plugins, "Plugins")
         .lock("settings.pin.plugins")

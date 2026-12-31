@@ -18,6 +18,7 @@
 //! `Q` and the vault key are in wiped, locked memory (`LockedBytes`, `Zeroizing`); nothing here
 //! is logged but the mode and the kind of failure.
 
+pub mod blob;
 mod keyring;
 mod tpm;
 
@@ -32,15 +33,9 @@ use super::super::vault2::Id;
 use super::clock::BootTime;
 use super::settings::QuickMode;
 
+pub use blob::Reopened;
 pub use keyring::KeyringHolder;
 pub use tpm::{TpmHolder, TpmTools};
-
-const MAGIC: &[u8; 4] = b"PTQ1";
-const AAD_PREFIX: &[u8] = b"patina quick unlock v1\0";
-/// Header: magic, expiry on the boot clock (u64), blob id (16).
-const HEADER_LEN: usize = 4 + 8 + 16;
-/// The vault key and the boot time of the last full unlock.
-const PAYLOAD_LEN: usize = 32 + 8;
 
 /// Why quick unlock is not possible (the page says it next to the choice).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,12 +83,6 @@ pub trait KeyHolder: Send + Sync {
     fn delete(&self, label: &str);
 }
 
-/// The key and the time of the last full unlock, as a quick unlock gives them back.
-pub struct Reopened {
-    pub vault_key: LockedBytes,
-    pub full_unlock: BootTime,
-}
-
 /// The two halves of quick unlock for one vault.
 pub struct QuickStore {
     holder: Box<dyn KeyHolder>,
@@ -108,15 +97,6 @@ fn boot_id() -> String {
     std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
         .map(|id| id.trim().to_owned())
         .unwrap_or_default()
-}
-
-fn aad(vault: &Id, expiry: u64, boot: &str) -> Vec<u8> {
-    let mut aad = Vec::with_capacity(AAD_PREFIX.len() + 16 + 8 + boot.len());
-    aad.extend_from_slice(AAD_PREFIX);
-    aad.extend_from_slice(vault);
-    aad.extend_from_slice(&expiry.to_be_bytes());
-    aad.extend_from_slice(boot.as_bytes());
-    aad
 }
 
 impl QuickStore {
@@ -178,24 +158,15 @@ impl QuickStore {
             return Err(QuickError::Failed);
         }
         let q: Zeroizing<[u8; 32]> = Zeroizing::new(random().map_err(|_| QuickError::Failed)?);
-        let blob_id: Id = random().map_err(|_| QuickError::Failed)?;
-        let expiry = expires.as_secs();
-        let mut payload = Zeroizing::new(Vec::with_capacity(PAYLOAD_LEN));
-        payload.extend_from_slice(vault_key.as_slice());
-        payload.extend_from_slice(&full_unlock.as_secs().to_be_bytes());
-        let aad = aad(vault, expiry, &boot_id());
-        let ctx = Context {
-            vault_id: vault,
-            id: &blob_id,
-            aad: &aad,
-        };
-        let sealed = aead::seal(Cipher::XChaCha20Poly1305, &q[..], &ctx, &payload)
-            .map_err(|_| QuickError::Failed)?;
-        let mut file = Vec::with_capacity(HEADER_LEN + sealed.len());
-        file.extend_from_slice(MAGIC);
-        file.extend_from_slice(&expiry.to_be_bytes());
-        file.extend_from_slice(&blob_id);
-        file.extend_from_slice(&sealed);
+        let file = blob::seal(
+            &q,
+            vault,
+            vault_key.as_slice(),
+            full_unlock,
+            expires,
+            &boot_id(),
+        )
+        .ok_or(QuickError::Failed)?;
         self.holder.put(&label(vault), &q)?;
         write_atomic(&path, &file).map_err(|_| QuickError::Failed)
     }
@@ -204,8 +175,7 @@ impl QuickStore {
     /// check is [`QuickStore::take`]).
     pub fn expires(&self, vault: &Id) -> Option<BootTime> {
         let bytes = read_private(&self.file(vault)?).ok()?;
-        let header = parse_header(&bytes)?;
-        Some(BootTime::from_secs(header.0))
+        blob::expiry(&bytes).map(BootTime::from_secs)
     }
 
     /// Uses it up: the file and `Q` are removed first, then opened. `Gone` when nothing is
@@ -220,25 +190,9 @@ impl QuickStore {
         self.clear(vault);
         let file = file.map_err(|_| QuickError::Gone)?;
         let q = q?.ok_or(QuickError::Gone)?;
-        let (expiry, blob_id) = parse_header(&file).ok_or(QuickError::Failed)?;
-        if now >= BootTime::from_secs(expiry) {
-            return Err(QuickError::Gone);
-        }
-        let aad = aad(vault, expiry, &boot_id());
-        let ctx = Context {
-            vault_id: vault,
-            id: &blob_id,
-            aad: &aad,
-        };
-        let payload = aead::open(Cipher::XChaCha20Poly1305, &q[..], &ctx, &file[HEADER_LEN..])
-            .map_err(|_| QuickError::Failed)?;
-        if payload.len() != PAYLOAD_LEN {
-            return Err(QuickError::Failed);
-        }
-        let full = u64::from_be_bytes(payload[32..].try_into().map_err(|_| QuickError::Failed)?);
-        Ok(Reopened {
-            vault_key: LockedBytes::from_slice(&payload[..32]),
-            full_unlock: BootTime::from_secs(full),
+        blob::open(&file, &q, vault, now, &boot_id()).map_err(|err| match err {
+            blob::BlobError::Gone => QuickError::Gone,
+            blob::BlobError::Failed => QuickError::Failed,
         })
     }
 
@@ -271,15 +225,6 @@ impl QuickStore {
         }
         self.holder.delete(&label(vault));
     }
-}
-
-fn parse_header(bytes: &[u8]) -> Option<(u64, Id)> {
-    if bytes.len() <= HEADER_LEN || &bytes[..4] != MAGIC {
-        return None;
-    }
-    let expiry = u64::from_be_bytes(bytes[4..12].try_into().ok()?);
-    let id: Id = bytes[12..28].try_into().ok()?;
-    Some((expiry, id))
 }
 
 /// Reads a file of ours: a regular file, not a link, at most 1 KiB.

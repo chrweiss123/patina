@@ -31,6 +31,31 @@ fn check_manifest(m: &Manifest) {
         assert!(ids.len() <= manifest::MAX_DOCK_IDS);
     }
     assert_eq!(m.asks("net.fetch"), !m.net.is_empty());
+    // API 7.1: what only 7.1 knows says so; the list of Patina commands and its right agree;
+    // every `enabled_by` names a declared contribution and a flag of the manifest.
+    assert!(m.api_minor <= manifest::API_MINOR);
+    if m.api_minor == 0 {
+        assert!(m
+            .rights
+            .iter()
+            .all(|r| !manifest::RIGHTS_71.contains(&r.id.as_str())));
+        assert!(m.patina_commands.is_empty() && !m.docks.code_marks);
+        assert!(m.docks.enabled_by.is_empty());
+    }
+    assert_eq!(m.asks("commands.patina"), !m.patina_commands.is_empty());
+    assert!(m.patina_commands.len() <= manifest::MAX_PATINA_COMMANDS);
+    assert!(m.patina_commands.iter().all(|c| !c.starts_with("plugin.")));
+    if m.docks.code_marks {
+        assert!(m.asks("dock.mark") && m.asks("pane.read"));
+    }
+    assert!(m.docks.enabled_by.len() <= manifest::MAX_ENABLED_BY);
+    for setting in m.docks.enabled_by.values() {
+        assert!(m
+            .settings
+            .iter()
+            .flat_map(|s| &s.items)
+            .any(|i| { i.key == *setting && matches!(i.kind, manifest::SettingKind::Flag) }));
+    }
     assert_eq!(m.asks("dock.settings"), !m.settings.is_empty());
     assert!(m.net.len() <= manifest::MAX_TARGETS);
     assert!(m.settings.len() <= manifest::MAX_SECTIONS);

@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Patina Secrets: the vault core.
+//! Patina Secrets: the vault of format 1 (3.0 and older) and the types shared with format 2.
+//!
+//! Since 3.1 the vault is written by `super::vault2`; this module reads a vault of 3.0 for the
+//! one-time import and keeps the model types (entries, names, approvals, locked memory) and the
+//! security key client that format 2 uses too.
 //!
 //! One encrypted file (`$XDG_DATA_HOME/patina/secrets/vault`, folder 700, file 600, written
 //! atomically) holds named secrets. The key comes from the vault password through Argon2id

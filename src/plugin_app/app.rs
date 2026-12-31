@@ -147,15 +147,14 @@ impl App {
                 plugin,
                 command,
                 text,
+                args: button_args,
             } => {
                 self.w.plugin_card = None;
-                // The marked text is output of the terminal: it goes to the command only with
-                // the right to read panes.
-                let args = if self.plugin_may(&plugin, "pane.read") {
-                    vec![("match".to_owned(), text)]
-                } else {
-                    Vec::new()
-                };
+                // The arguments of the button first (checked when the card came in; `match` is
+                // never one of them). The marked text is output of the terminal: it goes to the
+                // command only with the right to read panes.
+                let args =
+                    card_command_args(button_args, text, self.plugin_may(&plugin, "pane.read"));
                 self.run_plugin_command_with(&plugin, &command, args)
             }
         }
@@ -367,6 +366,16 @@ impl App {
                 let _ = reply.send(answer);
                 task
             }
+            Request::SettingChanged { plugin } => {
+                let _ = plugin;
+                self.plugins.rebuild();
+                Task::none()
+            }
+            Request::OpenView { plugin, id, reply } => {
+                let (answer, task) = self.plugin_open_view(&plugin, &id);
+                let _ = reply.send(answer);
+                task
+            }
             Request::Toast {
                 plugin,
                 level,
@@ -390,6 +399,13 @@ impl App {
                 self.copy_to_clipboard(text)
             }
             Request::Publish { plugin, name, data } => {
+                // Data for the AI agent: kept only for the plugins the user listed.
+                if name.starts_with(crate::modules::ai::plugindata::PREFIX) {
+                    self.ai.plugin_data.retain(&self.settings.agent.plugins);
+                    if self.settings.agent.plugins.contains(&plugin.0) {
+                        self.ai.plugin_data.publish(&plugin.0, &name, &data);
+                    }
+                }
                 if let Ok(event) = BusEvent::custom(&format!("plugin.{}.{name}", plugin.0), &data) {
                     self.plugins.publish(event);
                     if self.plugins.counter_update(&plugin.0, &name, &data) {
@@ -469,10 +485,45 @@ impl App {
                     p.session.reported_cwd().map(|r| r.cwd.path),
                 ))
             }
+            PaneOp::Host { pane } => {
+                let p = self
+                    .any_pane(pane)
+                    .ok_or_else(|| unavailable("no such pane"))?;
+                Ok(PaneAnswer::Host(self.plugin_pane_host(p)))
+            }
             PaneOp::Send { pane, text } => self
                 .plugin_send(plugin, pane, &text)
                 .map(|()| PaneAnswer::Done),
         }
+    }
+
+    /// The host a pane connects to, for a plugin with the right `pane.host`: what the connection
+    /// is (the name, the login name when it names one, the kind, a port other than the standard
+    /// one) and nothing of how it logs in. Masked as the screen is while presenting.
+    fn plugin_pane_host(&self, pane: &crate::Pane) -> Option<wit::PaneHost> {
+        use crate::hosts::Connect;
+        let (name, user, connect) = match &pane.connection {
+            Some(seen) => (seen.host.clone(), seen.user.clone(), seen.connect),
+            None => (
+                pane.host.clone().filter(|h| !h.is_empty())?,
+                None,
+                Connect::Ssh,
+            ),
+        };
+        let (protocol, port) = match connect {
+            Connect::SshPort(port) => ("ssh", Some(port)),
+            Connect::Telnet(port) => ("telnet", Some(port)),
+            Connect::Mosh => ("mosh", None),
+            // `tsh ssh` is ssh; a serial console has no host to tell.
+            Connect::Ssh | Connect::Tsh => ("ssh", None),
+            Connect::Serial => return None,
+        };
+        Some(wit::PaneHost {
+            name: self.present_text(name),
+            user: user.map(|u| self.present_text(u)),
+            protocol: protocol.to_owned(),
+            port,
+        })
     }
 
     /// The commands of the plugins as the palette lists them.
@@ -581,8 +632,9 @@ impl App {
         )])
     }
 
-    /// A plugin runs a command through `commands.run`: only commands of plugins (its own or
-    /// another's, the latter only when it holds the right the command names).
+    /// A plugin runs a command through `commands.run`: a command of a plugin (its own or
+    /// another's, the latter only when it holds the right the command names), or one of Patina
+    /// (API 7.1, with the user's confirmation).
     fn plugin_run_by_plugin(
         &mut self,
         caller: &PluginId,
@@ -590,6 +642,11 @@ impl App {
         args: Vec<(String, String)>,
     ) -> (Result<(), wit::Error>, Task<Message>) {
         let refused = |m: &str| (Err(error(wit::ErrorCode::Denied, m)), Task::none());
+        // A command of Patina itself: the right `commands.patina`, the manifest's list and the
+        // user's confirmation (`patina_run.rs`).
+        if !id.starts_with("plugin.") {
+            return self.plugin_run_patina(caller, id, args);
+        }
         let Some((plugin, command)) = id.strip_prefix("plugin.").and_then(|rest| {
             self.plugins.list.iter().find_map(|p| {
                 rest.strip_prefix(p.id())?
@@ -912,4 +969,23 @@ impl App {
             Err(Outcome::Refused)
         }
     }
+}
+
+/// What a button of a hover card hands to its command: the arguments the plugin put on the
+/// button (never one named `match`), then the marked text as `match` when the plugin may read
+/// panes. The marked text is output of the terminal, so it is not given to a plugin that may not
+/// read it, and a button cannot pass its own text off as it.
+pub(super) fn card_command_args(
+    button: Vec<(String, String)>,
+    marked: String,
+    may_read: bool,
+) -> Vec<(String, String)> {
+    let mut args: Vec<(String, String)> = button
+        .into_iter()
+        .filter(|(name, _)| name != "match")
+        .collect();
+    if may_read {
+        args.push(("match".to_owned(), marked));
+    }
+    args
 }

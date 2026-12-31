@@ -1,4 +1,4 @@
-# Plugins of API 7: SDK and examples
+# Plugins of API 7 (7.0 and 7.1): SDK and examples
 
 Plugins of API 7 are WebAssembly components of the world `plugin`
 ([`wit/patina-plugin.wit`](../../wit/patina-plugin.wit), explained in
@@ -10,11 +10,12 @@ its own `package.json`.
 
 | Folder | What |
 |---|---|
-| `sdk` | `patina-plugin-sdk` 1.0 (Rust): the bindings (`Guest`, the host interfaces) and `Ui`, a builder for UI trees |
+| `sdk` | `patina-plugin-sdk` 1.1 (Rust): the bindings of API 7.1 (`Guest`, the host interfaces, `env`, `files`) and `Ui`, a builder for UI trees (with `checkbox`; a `Span` has `strike`) |
 | `componentize` | wraps the module that `cargo build` makes into a component |
 | `hello` | the smallest plugin (Rust): a sidebar view, a command and a status bar item |
 | `alarm-list` | **Rust**, invented data: an alarm list as a sidebar view (tiles, search, filter chips, a list whose items open in place and hold a button) and as a pane type with a terminal below the table, a status bar item, a pane header badge, commands with shortcuts, a settings page, l10n en and de |
 | `status-counter` | **JavaScript** (jco): a counter in the status bar, a command with a toast, a setting |
+| `board-71` | **Lua**, API 7.1: check boxes and struck text, several counters in one status bar item, `[docks.enabled_by]`, `docks.open_view`, `panes.host` and `commands.run` of a Patina command (`hosts.connect`, confirmed by the user), `env.now` |
 | `ip-marks` | **Lua**, no build step: a mark rule for IPv4 addresses with a hover card, a command, a status bar item |
 
 Every plugin folder has a `plugin.toml` (rights with a reason, `[docks]`, settings pages, l10n

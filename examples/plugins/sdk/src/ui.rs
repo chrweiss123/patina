@@ -97,6 +97,7 @@ impl Ui {
             mono: false,
             small: false,
             large: false,
+            strike: false,
             color,
         };
         let t = TextNode {
@@ -116,6 +117,19 @@ impl Ui {
             }),
             vec![],
         )
+    }
+
+    /// A check box (API 7.1); a click is a `change` event of `id` with the value `true` or
+    /// `false`, and the next tree carries the new state.
+    pub fn checkbox(&mut self, id: &str, label: &str, checked: bool) -> u32 {
+        let n = self.add(
+            Kind::Checkbox(Checkbox {
+                label: label.to_owned(),
+                checked,
+            }),
+            vec![],
+        );
+        self.id(n, id)
     }
 
     /// A button; `id` comes back in `on-ui` as a click.
@@ -320,6 +334,7 @@ pub fn span(text: &str) -> Span {
         mono: false,
         small: false,
         large: false,
+        strike: false,
         color: Color::Default,
     }
 }

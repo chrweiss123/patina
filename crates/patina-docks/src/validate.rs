@@ -27,6 +27,8 @@ pub mod limits {
     /// Settings items over all sections of one owner.
     pub const SETTINGS_ITEMS: usize = 256;
     pub const HOVER_LINES: usize = 16;
+    /// Counters in one bar item.
+    pub const COUNTERS_PER_ITEM: usize = 16;
     pub const HOVER_BUTTONS: usize = 4;
     pub const MIN_VIEW_WIDTH: f32 = 120.0;
     pub const MAX_VIEW_WIDTH: f32 = 1000.0;
@@ -211,6 +213,17 @@ impl Check<'_> {
             }
             ItemContent::Counter { label, channel } => {
                 self.msg(p, &it.id, label);
+                if !valid_id(channel) {
+                    self.err(p, &it.id, Problem::BadReference);
+                }
+            }
+            ItemContent::Counters { labels, channel } => {
+                if labels.is_empty() || labels.len() > limits::COUNTERS_PER_ITEM {
+                    self.err(p, &it.id, Problem::BadReference);
+                }
+                for label in labels {
+                    self.msg(p, &it.id, label);
+                }
                 if !valid_id(channel) {
                     self.err(p, &it.id, Problem::BadReference);
                 }

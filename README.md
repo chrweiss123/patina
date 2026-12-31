@@ -204,16 +204,16 @@ A short tour: [First steps](docs/getting-started.md). More in
   [host cockpit](docs/host-cockpit.md)
 - **File preview** (3.0): Markdown, JSON, YAML, CSV, logs and PNG in a read-only pane, for
   files of this computer and of ssh hosts – [File preview](docs/file-preview.md)
-- **Secrets** (2.4): an encrypted vault of your own for passwords and tokens (Argon2id,
-  XChaCha20-Poly1305, optionally a security key), read-only password managers (system keyring,
-  KeePassXC and `.kdbx` files, Bitwarden), `patina secret get` and `patina run --env` for scripts
-  with approval levels, and the [password filler](docs/password-filler.md) – [Secrets](docs/secrets.md);
-  3.1: [dialogs](docs/secrets.md#dialogs-of-the-vault) for protection levels with measured unlock times,
-  cipher and second factor, a recovery code that is shown once and checked, encrypted backups
-  (weekly, optional) and restore, and taking over the vault of 3.0; a new Secrets page with a
-  protection bar, the table of secrets with reveal by level, rename and rotate, a password
-  generator, a health check, the access log and a status pill; [locking and notices](docs/secrets-locking.md)
-  (the bar after an automatic lock, waiting accesses)
+- **Secrets** (2.4, vault format 2 in 3.1): an encrypted vault of your own for passwords and tokens
+  (Argon2id, XChaCha20-Poly1305 or AES-256-GCM-SIV, security keys and a key file as extra factors,
+  lock rules, optional quick unlock, a password generator, rotation reminders and a health check),
+  read-only password managers (system keyring, KeePassXC and `.kdbx` files, Bitwarden),
+  `patina secret get` and `patina run --env` for scripts with approval levels (requests that wait
+  for the unlock are released one by one), and the [password filler](docs/password-filler.md) –
+  [Secrets](docs/secrets.md); 3.1: [dialogs](docs/secrets.md#dialogs-of-the-vault) for protection levels with
+  measured unlock times, a recovery code shown once, encrypted backups (weekly, optional), restore and the
+  take-over of the vault of 3.0, a new Secrets page (protection bar, table with reveal by level, rename and
+  rotate, health check, access log, status pill) and [locking and notices](docs/secrets-locking.md)
 - **Connection checks** (2.5): opt-in health badges in the pane header for Linux servers and
   Junos, Cisco, Aruba, Comware, VyOS and UniFi devices, read-only over the shared ssh connection,
   with your own profiles – [Connection checks](docs/connection-checks.md),
@@ -230,7 +230,8 @@ A short tour: [First steps](docs/getting-started.md). More in
   with Ollama or an OpenAI-compatible API, answers in Markdown, a
   [prompt injection](docs/ai-assistant.md#prompt-injection) notice, [agent
   mode](docs/ai-agent.md) with [rights](docs/ai-agent.md#rights) from read only
-  to a time-limited autonomous mode, for one, several or all panes,
+  to an autonomous mode (session only, with a [panic button](docs/ai-agent.md#panic)), reading
+  panes itself and running read commands beside the pane, for one, several or all panes,
   [classification levels](docs/ai-assistant.md#classification-levels),
   [semantic search](docs/semantic-search.md) and [runbooks or wiki pages from
   sessions](docs/ai-docs.md) for BookStack and Confluence
@@ -355,14 +356,18 @@ and shortcuts, items in the top and status bar, and pages in the settings.
 They run in a sandbox without files, programs or network of their own. You tick
 each right they ask for at install, they reach only the servers you approve, and
 a policy can restrict all of it. Packages carry a hybrid post-quantum
-signature; an unsigned plugin or a changed key needs your explicit yes.
+signature; an unsigned plugin or a changed key needs your explicit yes. Plugin
+API 7.1 lets a plugin start commands of Patina (every run asks you and shows
+the arguments), open its own sidebar view, learn the host of a pane, the time
+zone and the language, and draw check boxes, struck text and several coloured
+counters; plugins of API 7.0 run unchanged.
 
 Install them from a file or from signed plugin repositories
 ([Plugins](docs/plugins.md), [Plugin sidebars](docs/plugin-sidebars.md)). To
 write your own, see the
 [plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/) and
 the examples in [`examples/plugins`](examples/plugins/README.md) (`alarm-list`
-in Rust, a JavaScript and a Lua plugin).
+in Rust, a JavaScript and two Lua plugins, `board-71` for API 7.1).
 
 ## Roadmap
 
