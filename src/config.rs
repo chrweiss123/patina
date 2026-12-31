@@ -4750,6 +4750,25 @@ pub(crate) fn write_atomic_as(
     fsync: bool,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
 ) -> io::Result<()> {
+    write_atomic_with(path, fsync, true, write)
+}
+
+/// [`write_atomic_as`] that never replaces: a file or a link at `path` (also one that appears
+/// while this runs) gives `AlreadyExists` and stays as it is.
+pub(crate) fn write_atomic_new(
+    path: &Path,
+    fsync: bool,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
+    write_atomic_with(path, fsync, false, write)
+}
+
+fn write_atomic_with(
+    path: &Path,
+    fsync: bool,
+    replace: bool,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
     let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
     if let Some(dir) = dir {
         // `mode` only applies to directories this call creates.
@@ -4785,7 +4804,11 @@ pub(crate) fn write_atomic_as(
         if fsync {
             file.sync_all()?;
         }
-        fs::rename(&temp, path)
+        if replace {
+            fs::rename(&temp, path)
+        } else {
+            crate::first_start::rename_noreplace(&temp, path)
+        }
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp);

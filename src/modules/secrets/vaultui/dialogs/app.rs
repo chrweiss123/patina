@@ -286,6 +286,15 @@ impl App {
         {
             return Task::none();
         }
+        if matches!(self.secrets.state(), VaultState::Unreadable(_)) {
+            // No question to ask (nothing can be taken over): the toast says where to look.
+            self.secrets_ui.migration_toasted = true;
+            self.secrets_ui.migration_opened = true;
+            self.show_toast(
+                tr("Vault found, but it cannot be read. Settings → Secrets says more.").to_owned(),
+            );
+            return Task::none();
+        }
         if self.secrets.legacy_info().is_none() {
             // Nothing to take over (and nothing will appear in this run).
             self.secrets_ui.migration_toasted = true;

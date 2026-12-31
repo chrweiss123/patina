@@ -2,7 +2,7 @@
 //! The vault file on disk: reading, writing atomically, and the lock between two Patinas.
 
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use aws_lc_rs::digest;
 
@@ -37,6 +37,30 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>, Error> {
     Ok(bytes)
 }
 
+/// Whether the file at `path` can be a vault of this format: it reads, and its structure parses
+/// (the key derivation settings are not judged here: the unlock says what is wrong with them).
+/// A file that is gone counts as fine (somebody else decides what no file means).
+pub fn is_readable_vault(path: &Path) -> bool {
+    use super::kdf::{KdfParams, Policy};
+    const ANY: Policy = Policy {
+        floor: KdfParams {
+            mem_kib: 8,
+            passes: 1,
+            lanes: 1,
+        },
+        ceiling: KdfParams {
+            mem_kib: u32::MAX,
+            passes: u32::MAX,
+            lanes: u32::MAX,
+        },
+    };
+    match read_file(path) {
+        Ok(bytes) => super::format::parse(&bytes, &ANY).is_ok(),
+        Err(Error::NoVault) => true,
+        Err(_) => false,
+    }
+}
+
 /// Writes the file atomically: temporary file (600) in the same folder, flushed, renamed over the
 /// target, then the folder flushed (so the rename survives a power cut). The folder of the
 /// vault is made 700; a link in its place is refused.
@@ -45,6 +69,49 @@ pub fn write_file(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     crate::logging::write_state_file(path, true, |out| out.write_all(bytes))?;
     sync_dir(path);
     Ok(())
+}
+
+/// Like [`write_file`] for a file that must be new: whatever is at `path` (a file, a damaged
+/// vault, a folder, a link, also one that appears while this runs) stays as it is and the call
+/// fails with [`Error::Exists`]. The file appears whole or not at all (the name is taken by
+/// `renameat2(RENAME_NOREPLACE)`, no look-then-write).
+pub fn write_file_new(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    use std::io::Write;
+    let dir = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .ok_or(Error::Io(io::ErrorKind::InvalidInput))?;
+    crate::logging::make_state_dir(dir)?;
+    match crate::config::write_atomic_new(path, true, |out| out.write_all(bytes)) {
+        Ok(()) => {}
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => return Err(Error::Exists),
+        Err(err) => return Err(err.into()),
+    }
+    sync_dir(path);
+    Ok(())
+}
+
+/// Keeps `bytes` under the first free name of `path`, `path.1`, `path.2` ...: nothing is ever
+/// replaced (mode 600, whole or not at all). With `reuse` a file with the same bytes already
+/// there counts as the copy. Returns the name used.
+pub fn keep_copy(path: &Path, bytes: &[u8], reuse: bool) -> Result<PathBuf, Error> {
+    for n in 0..100 {
+        let candidate = if n == 0 {
+            path.to_owned()
+        } else {
+            super::vault::suffixed(path, &format!(".{n}"))
+        };
+        match write_file_new(&candidate, bytes) {
+            Ok(()) => return Ok(candidate),
+            Err(Error::Exists) => {
+                if reuse && read_file(&candidate).is_ok_and(|existing| existing == bytes) {
+                    return Ok(candidate);
+                }
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Err(Error::Exists)
 }
 
 /// Like [`write_file`] for a file in a folder the user chose (a backup): a missing folder is made
@@ -76,16 +143,15 @@ pub fn write_file_in_folder(path: &Path, bytes: &[u8]) -> Result<(), Error> {
             .open(&temp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        // Never over another file (a backup is not replaced). No hard link for this: a USB stick
-        // with a FAT file system has none.
-        if std::fs::symlink_metadata(path).is_ok() {
-            return Err(io::Error::from(io::ErrorKind::AlreadyExists));
-        }
-        std::fs::rename(&temp, path)?;
-        Ok(())
+        // Never over another file (a backup is not replaced), also not one that appears now.
+        crate::first_start::rename_noreplace(&temp, path)
     })();
     let _ = std::fs::remove_file(&temp);
-    result?;
+    match result {
+        Ok(()) => {}
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => return Err(Error::Exists),
+        Err(err) => return Err(err.into()),
+    }
     sync_dir(path);
     Ok(())
 }

@@ -55,6 +55,7 @@ pub use legacy::{inspect_legacy, migrate_legacy, LegacyInfo, Migrated};
 #[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
 pub use locks::{FactorError, FactorSecret, FactorSource, NewFactor, NoFactors};
 pub use recovery::RecoveryCode;
+pub use store::is_readable_vault;
 #[cfg(all(test, not(fuzzing)))]
 pub use vault::test_env;
 #[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]

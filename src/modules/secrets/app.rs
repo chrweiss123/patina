@@ -435,6 +435,17 @@ impl App {
                         .map(|dialog| dialog.secrets.shown.clone())
                         .unwrap_or_default()
                 },
+                VaultState::Unreadable(_) => Shown {
+                    phase: Phase::Unreadable,
+                    unreadable: self.secrets.unreadable_path().map(|(path, which)| {
+                        settings_secrets::UnreadableFile {
+                            path: path.display().to_string(),
+                            legacy: which == crate::modules::secrets::session::Which::Legacy,
+                        }
+                    }),
+                    job,
+                    ..Shown::default()
+                },
                 VaultState::NoVault | VaultState::MigrationPending(_) => Shown {
                     job,
                     ..Shown::default()
@@ -485,6 +496,18 @@ impl App {
             self.secrets_finished(tr("There is no vault yet."), true);
             return Task::none();
         };
+        // Nothing is made over a file that is there (also one the page does not offer to
+        // replace); the vault itself refuses again at the moment it writes.
+        if matches!(
+            self.secrets.state(),
+            VaultState::Locked
+                | VaultState::Busy
+                | VaultState::Unlocked
+                | VaultState::Unreadable(crate::modules::secrets::session::Which::Current)
+        ) {
+            self.secrets_finished(&Error::Exists.to_string(), true);
+            return Task::none();
+        }
         self.secrets_ui.working = Some(Working::Creating);
         let fido = self.secrets_fido();
         let make = move || {

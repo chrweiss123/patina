@@ -495,7 +495,12 @@ impl Vault {
             by_key: false,
             keyring: KeyringState::Present(0),
         };
-        vault.save()?;
+        // A file that appeared while the key derivation ran is another vault (or a damaged one):
+        // it stays, and the user is told that a vault exists.
+        vault.save().map_err(|err| match err {
+            Error::ChangedElsewhere => Error::Exists,
+            other => other,
+        })?;
         Ok((vault, code))
     }
 
@@ -784,7 +789,12 @@ impl Vault {
             })
         };
         let file = image::build(preamble, &state, slots, entries, vk, &mut report)?;
-        store::write_file(&self.path, &file)?;
+        match self.digest {
+            // A vault that was never written (a new one, a restore onto nothing) takes its name
+            // only if it is free: a file that came after the check above stays.
+            None => store::write_file_new(&self.path, &file)?,
+            Some(_) => store::write_file(&self.path, &file)?,
+        }
         let state = State {
             entries: entries.len() as u32,
             locks: slots.len() as u8,
@@ -1124,8 +1134,8 @@ impl Vault {
         let entries = clone_entries(&self.entries);
         let total = entries.len();
         let previous = store::read_file(&self.path)?;
-        let prev_path = suffixed(&self.path, ".prev");
-        store::write_file(&prev_path, &previous)?;
+        // An older `.prev` (a rekey that did not finish) is somebody's last copy: never replaced.
+        let prev_path = store::keep_copy(&suffixed(&self.path, ".prev"), &previous, false)?;
         let written =
             self.write_out(&preamble, &vk, &slots, &entries, MarkRule::Raise, progress)?;
         // Read back what is on the disk and compare it with what was meant.

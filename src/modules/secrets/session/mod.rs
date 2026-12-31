@@ -118,11 +118,68 @@ pub enum VaultState {
     Unavailable,
     /// There is a vault of 3.0: the question "Take over the vault?" comes first.
     MigrationPending(LegacyInfo),
+    /// A vault file is there (the current one, or the one of 3.0) but cannot be read: damaged,
+    /// cut off, not a file, or no right to read it. Never taken for "no vault": nothing is
+    /// offered that could replace it.
+    Unreadable(Which),
     NoVault,
     Locked,
     Unlocked,
     /// Unlocked, and a slow job has the vault ([`Secrets::start_job`]).
     Busy,
+}
+
+/// Which file [`VaultState::Unreadable`] is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Which {
+    /// The vault of 3.1 (`secrets/vault2`).
+    Current,
+    /// The vault of 3.0 (`secrets/vault`).
+    Legacy,
+}
+
+/// What a file looked like when it was judged: if this is the same, so is the verdict.
+type Seen = Option<(u64, u64, u64, i64, i64, u32)>;
+
+fn seen(path: &Path) -> Seen {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    Some((
+        meta.dev(),
+        meta.ino(),
+        meta.len(),
+        meta.mtime_nsec() + meta.mtime() * 1_000_000_000,
+        meta.ctime_nsec() + meta.ctime() * 1_000_000_000,
+        meta.mode(),
+    ))
+}
+
+/// What is at `path`, short of reading it.
+enum Entry {
+    Nothing,
+    /// A regular file.
+    File,
+    /// Anything else (a folder, a link, a pipe), or something that cannot even be looked at.
+    Odd,
+}
+
+fn entry(path: &Path) -> Entry {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => Entry::File,
+        Ok(_) => Entry::Odd,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Entry::Nothing,
+        Err(_) => Entry::Odd,
+    }
+}
+
+/// What the file of 3.0 is, as far as the page needs to know.
+#[derive(Clone, Copy, Debug)]
+enum Legacy {
+    Nothing,
+    /// A vault of 3.0 that can be taken over.
+    Offer(LegacyInfo),
+    /// There is a file, and it is no vault of 3.0 that can be read (damaged, cut off, ...).
+    Broken,
 }
 
 /// A quick unlock to run on a thread (it may wait for the TPM): see [`QuickJob::run`].
@@ -159,7 +216,9 @@ pub struct Secrets {
     /// The vault file of 3.0 (format 1), if there may be one: offered for import until the new
     /// vault exists.
     legacy: Option<PathBuf>,
-    legacy_info: std::cell::OnceCell<Option<LegacyInfo>>,
+    legacy_info: std::cell::RefCell<Option<(Seen, Legacy)>>,
+    /// Whether the vault file passed the structure check, for the file as it was seen.
+    file_ok: std::cell::RefCell<Option<(Seen, bool)>>,
     /// An unlock is on its way ([`Secrets::begin_unlock`]): a screen lock meanwhile counts.
     unlocking: bool,
     /// The vault may have changed since the masking got its values ([`Secrets::sync_mask`]).
@@ -190,7 +249,8 @@ impl Secrets {
             away: false,
             dead: false,
             legacy: None,
-            legacy_info: std::cell::OnceCell::new(),
+            legacy_info: std::cell::RefCell::new(None),
+            file_ok: std::cell::RefCell::new(None),
             unlocking: false,
             mask_stale: false,
             mask_seen: 0,
@@ -265,15 +325,38 @@ impl Secrets {
     }
 
     /// The 3.0 vault that can be imported: there is such a file and no vault of the new kind
-    /// yet. (Read once; [`Secrets::imported`] forgets it.)
+    /// yet. (Judged again when the file changes; [`Secrets::imported`] forgets it.)
     pub fn legacy_info(&self) -> Option<LegacyInfo> {
-        if self.exists() {
-            return None;
+        match self.legacy_verdict() {
+            Legacy::Offer(info) => Some(info),
+            _ => None,
         }
-        *self.legacy_info.get_or_init(|| {
-            let path = self.legacy.as_deref()?;
-            super::vault2::inspect_legacy(path).ok()
-        })
+    }
+
+    fn legacy_verdict(&self) -> Legacy {
+        let Some(path) = self.legacy.as_deref() else {
+            return Legacy::Nothing;
+        };
+        // A file of the new kind, however it looks, comes first: nothing of 3.0 is offered.
+        if !matches!(self.current(), Entry::Nothing) {
+            return Legacy::Nothing;
+        }
+        let now = seen(path);
+        if let Some((then, verdict)) = &*self.legacy_info.borrow() {
+            if *then == now && now.is_some() {
+                return *verdict;
+            }
+        }
+        let verdict = match entry(path) {
+            Entry::Nothing => Legacy::Nothing,
+            _ => match super::vault2::inspect_legacy(path) {
+                Ok(info) => Legacy::Offer(info),
+                Err(super::vault2::Error::NoVault) => Legacy::Nothing,
+                Err(_) => Legacy::Broken,
+            },
+        };
+        *self.legacy_info.borrow_mut() = Some((now, verdict));
+        verdict
     }
 
     pub fn legacy_path(&self) -> Option<&Path> {
@@ -282,25 +365,63 @@ impl Secrets {
 
     /// The import is done (or the vault exists otherwise): nothing is offered any more.
     pub fn imported(&mut self) {
-        self.legacy_info = std::cell::OnceCell::new();
+        *self.legacy_info.borrow_mut() = None;
+    }
+
+    fn current(&self) -> Entry {
+        self.path.as_deref().map_or(Entry::Nothing, entry)
+    }
+
+    /// Whether the vault file passes the structure check (judged again when the file changes).
+    fn file_readable(&self, path: &Path) -> bool {
+        let now = seen(path);
+        if let Some((then, ok)) = &*self.file_ok.borrow() {
+            if *then == now && now.is_some() {
+                return *ok;
+            }
+        }
+        let ok = super::vault2::is_readable_vault(path);
+        *self.file_ok.borrow_mut() = Some((now, ok));
+        ok
+    }
+
+    /// The file [`VaultState::Unreadable`] is about.
+    pub fn unreadable_path(&self) -> Option<(&Path, Which)> {
+        match self.state() {
+            VaultState::Unreadable(Which::Current) => {
+                self.path.as_deref().map(|path| (path, Which::Current))
+            }
+            VaultState::Unreadable(Which::Legacy) => {
+                self.legacy.as_deref().map(|path| (path, Which::Legacy))
+            }
+            _ => None,
+        }
     }
 
     /// Where the vault stands, for the page and the dialogs.
     pub fn state(&self) -> VaultState {
         if self.is_unlocked() {
-            if self.away {
-                VaultState::Busy
-            } else {
-                VaultState::Unlocked
-            }
-        } else if self.path.is_none() {
-            VaultState::Unavailable
-        } else if self.exists() {
-            VaultState::Locked
-        } else if let Some(info) = self.legacy_info() {
-            VaultState::MigrationPending(info)
+            return self.unlocked_state();
+        }
+        let Some(path) = self.path.as_deref() else {
+            return VaultState::Unavailable;
+        };
+        match entry(path) {
+            Entry::File if self.file_readable(path) => VaultState::Locked,
+            Entry::File | Entry::Odd => VaultState::Unreadable(Which::Current),
+            Entry::Nothing => match self.legacy_verdict() {
+                Legacy::Offer(info) => VaultState::MigrationPending(info),
+                Legacy::Broken => VaultState::Unreadable(Which::Legacy),
+                Legacy::Nothing => VaultState::NoVault,
+            },
+        }
+    }
+
+    fn unlocked_state(&self) -> VaultState {
+        if self.away {
+            VaultState::Busy
         } else {
-            VaultState::NoVault
+            VaultState::Unlocked
         }
     }
 

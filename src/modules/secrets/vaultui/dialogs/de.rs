@@ -141,6 +141,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Closing now wipes the code; the vault stays as it is.", "Schließen löscht den Code jetzt; der Tresor bleibt, wie er ist."),
     ("Done.", "Fertig."),
     ("Take over …", "Übernehmen …"),
+    ("Vault found, but it cannot be read. Settings → Secrets says more.", "Tresor gefunden, aber nicht lesbar. Einstellungen → Secrets sagt mehr."),
     ("Create a new vault instead", "Stattdessen einen neuen Tresor anlegen"),
     ("The vault of the earlier version is not taken over yet. It stays untouched until you do.", "Der Tresor der früheren Version ist noch nicht übernommen. Er bleibt unberührt, bis du es tust."),
     ("your own values", "eigene Werte"),

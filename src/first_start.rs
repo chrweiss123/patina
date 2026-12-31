@@ -187,7 +187,7 @@ fn lock(config_home: &Path) -> Option<fs::File> {
 }
 
 /// `rename(from, to)` that never replaces `to`: `AlreadyExists` instead.
-fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(test)]
     if tests::FAIL_FROM.with(|fail| fail.borrow().as_deref() == Some(from)) {
         return Err(io::Error::from_raw_os_error(libc::EBUSY));

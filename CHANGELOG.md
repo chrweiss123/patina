@@ -56,6 +56,7 @@ Patina 3.1 gives the settings window and the vault a new look and rebuilds the v
 
 ### Fixed
 
+- A 3.0 vault whose header is damaged, a cut-off or unreadable vault file of either version, and a folder or link in the place of the vault no longer show as "no vault": the Secrets page says "Vault found, but it cannot be read" with the path, and offers nothing that could replace the file.
 - Customise: an item that fits several bars is one row of the list and lands in the bar it is dropped on. Saving a layout keeps preview panes and plugin views.
 - The keyboard highlight of a long context menu scrolls into view; the rights card scrolls its text so the Allow buttons stay in view in small windows.
 - Plugins: a result of an earlier load is no longer applied to a plugin that was switched off and on again, a stopped plugin runs nothing, a plugin hears that its pane closed, chatty events are merged, plugin notices yield to system notices, and the request limit is counted per kind.
@@ -71,6 +72,7 @@ Patina 3.1 gives the settings window and the vault a new look and rebuilds the v
 
 ### Security
 
+- Creating, taking over or restoring a vault, a backup and every copy Patina keeps (`.vor-3.1`, `.vor-restore-…`, `.prev`) never replace a file that is there, also one that appears at the same moment: the name is taken atomically or the action stops. A failed takeover no longer removes a file it did not write.
 - Vault format 2 authenticates its header, binds every entry to its place with sub-keys of HKDF-SHA-512, checks a key commitment before it decrypts, refuses a rolled-back file and clears keys from memory. The vault key is locked in memory, core dumps are switched off, and the Secrets page warns when either fails.
 - The AI runs on its own only commands that a parser calls read-only, and never reads credential files; live hosts always ask, autonomous mode is never stored and the policy can forbid it, and the panic button works with dialogs open. Documents the AI drafts are new files only and need your click.
 - A plugin never sees the path of a file dialog and cannot set a server address you type, and an update that widens the address schema asks again; only public addresses are used unless the schema allows private ones, with a resolver filter against DNS rebinding. Policy lines that name a Patina command hold whatever its arguments are.

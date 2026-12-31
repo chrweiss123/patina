@@ -383,6 +383,151 @@ fn the_state_follows_the_files() {
     assert_eq!(secrets.state(), VaultState::Locked);
 }
 
+/// The bytes of a valid vault of 3.1 and of 3.0.
+fn valid_files(dir: &Path) -> (Vec<u8>, Vec<u8>) {
+    drop(testing::create(&dir.join("new"), PASSWORD));
+    drop(crate::modules::secrets::vault::test_vault(&dir.join("old")));
+    (
+        std::fs::read(dir.join("new")).unwrap(),
+        std::fs::read(dir.join("old")).unwrap(),
+    )
+}
+
+/// What can be at a vault path besides a good file (`valid` is one).
+fn put_at(kind: &str, path: &Path, valid: &[u8]) {
+    use std::os::unix::fs::PermissionsExt;
+    match kind {
+        "garbage" => std::fs::write(path, b"not a vault at all").unwrap(),
+        "empty" => std::fs::write(path, b"").unwrap(),
+        "header" => std::fs::write(path, &valid[..12]).unwrap(),
+        "truncated" => std::fs::write(path, &valid[..valid.len() - 20]).unwrap(),
+        "damaged-header" => {
+            let mut bytes = valid.to_vec();
+            bytes[..8].fill(0x55);
+            std::fs::write(path, bytes).unwrap();
+        }
+        "folder" => std::fs::create_dir(path).unwrap(),
+        "dangling-link" => {
+            std::os::unix::fs::symlink(path.with_extension("nowhere"), path).unwrap()
+        }
+        "unreadable" => {
+            std::fs::write(path, valid).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o0)).unwrap();
+        }
+        other => panic!("{other}"),
+    }
+}
+
+const BAD: [&str; 8] = [
+    "garbage",
+    "empty",
+    "header",
+    "truncated",
+    "damaged-header",
+    "folder",
+    "dangling-link",
+    "unreadable",
+];
+
+fn is_root() -> bool {
+    // Root reads a file without rights: that case cannot be made.
+    // SAFETY: `geteuid` has no preconditions and cannot fail.
+    unsafe { libc::geteuid() == 0 }
+}
+
+#[test]
+fn a_damaged_vault_of_3_1_is_unreadable_never_no_vault() {
+    for kind in BAD {
+        if kind == "unreadable" && is_root() {
+            continue;
+        }
+        let dir = crate::test_dir::TempDir::new();
+        let (valid, _) = valid_files(dir.path());
+        let path = dir.path().join("vault2");
+        put_at(kind, &path, &valid);
+        let secrets = Secrets::new(Some(path.clone())).with_legacy(Some(dir.path().join("old")));
+        assert_eq!(
+            secrets.state(),
+            VaultState::Unreadable(Which::Current),
+            "{kind}: the vault of 3.0 next to it is not offered over it"
+        );
+        assert_eq!(
+            secrets.unreadable_path(),
+            Some((path.as_path(), Which::Current))
+        );
+        assert_eq!(secrets.legacy_info(), None, "{kind}");
+    }
+}
+
+#[test]
+fn a_damaged_vault_of_3_0_is_unreadable_and_a_good_one_is_offered() {
+    for kind in BAD {
+        if kind == "unreadable" && is_root() {
+            continue;
+        }
+        let dir = crate::test_dir::TempDir::new();
+        let (_, valid) = valid_files(dir.path());
+        let old = dir.path().join("legacy");
+        put_at(kind, &old, &valid);
+        let secrets = Secrets::new(Some(dir.path().join("vault2"))).with_legacy(Some(old.clone()));
+        assert_eq!(
+            secrets.state(),
+            VaultState::Unreadable(Which::Legacy),
+            "{kind}"
+        );
+        assert_eq!(
+            secrets.unreadable_path(),
+            Some((old.as_path(), Which::Legacy))
+        );
+    }
+    let dir = crate::test_dir::TempDir::new();
+    let (_, valid) = valid_files(dir.path());
+    let old = dir.path().join("old");
+    let secrets = Secrets::new(Some(dir.path().join("vault2"))).with_legacy(Some(old));
+    assert!(matches!(secrets.state(), VaultState::MigrationPending(_)));
+    // No file of 3.0 at all is the ordinary "no vault"; so is no place for it.
+    let secrets =
+        Secrets::new(Some(dir.path().join("vault2"))).with_legacy(Some(dir.path().join("missing")));
+    assert_eq!(secrets.state(), VaultState::NoVault);
+    assert!(!valid.is_empty());
+}
+
+#[test]
+fn the_verdict_follows_the_file_when_it_is_repaired_or_replaced() {
+    let dir = crate::test_dir::TempDir::new();
+    let (valid, old_valid) = valid_files(dir.path());
+    let path = dir.path().join("vault2");
+    let old = dir.path().join("legacy");
+    let secrets = Secrets::new(Some(path.clone())).with_legacy(Some(old.clone()));
+    assert_eq!(secrets.state(), VaultState::NoVault);
+    std::fs::write(&old, &old_valid[..20]).unwrap();
+    assert_eq!(secrets.state(), VaultState::Unreadable(Which::Legacy));
+    std::fs::write(&old, &old_valid).unwrap();
+    assert!(matches!(secrets.state(), VaultState::MigrationPending(_)));
+    std::fs::write(&path, &valid[..20]).unwrap();
+    assert_eq!(secrets.state(), VaultState::Unreadable(Which::Current));
+    std::fs::write(&path, &valid).unwrap();
+    assert_eq!(secrets.state(), VaultState::Locked);
+    // The file goes bad under a running Patina: it is noticed at the next look.
+    std::fs::write(&path, &valid[..valid.len() / 2]).unwrap();
+    assert_eq!(secrets.state(), VaultState::Unreadable(Which::Current));
+    std::fs::remove_file(&path).unwrap();
+    assert!(matches!(secrets.state(), VaultState::MigrationPending(_)));
+}
+
+#[test]
+fn a_vault_that_parses_but_does_not_open_is_locked_not_unreadable() {
+    // The structure is fine; only the unlock can tell more.
+    let dir = crate::test_dir::TempDir::new();
+    let (mut valid, _) = valid_files(dir.path());
+    let path = dir.path().join("vault2");
+    // The same file with a flipped byte in the sealed part: it parses, it does not open.
+    let last = valid.len() - 1;
+    valid[last] ^= 1;
+    std::fs::write(&path, &valid).unwrap();
+    assert_eq!(Secrets::new(Some(path)).state(), VaultState::Locked);
+}
+
 #[test]
 fn the_policy_only_tightens_and_says_what_it_holds() {
     let own = SecretSettings {
