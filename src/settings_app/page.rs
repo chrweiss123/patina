@@ -599,7 +599,7 @@ pub fn core_page<'a>(v: &View<'a>, category: Category) -> Element<'a, Message> {
     }
     let mut all = vec![columns];
     all.extend(rest);
-    pages::page(all)
+    pages::column_of(all)
 }
 
 /// The rows of some items of a custom page that the page does not draw itself.

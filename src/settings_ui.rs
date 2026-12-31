@@ -216,6 +216,24 @@ impl Category {
         }
     }
 
+    /// Whether the cards of the page may stand in two columns: not the pages that are a list
+    /// beside its editor, which need the width.
+    pub const fn two_columns(self) -> bool {
+        !matches!(
+            self,
+            Category::Profiles
+                | Category::Snippets
+                | Category::Layouts
+                | Category::Rules
+                | Category::Tunnels
+                | Category::Vpn
+                | Category::Keys
+                | Category::Library
+                | Category::Plugins
+                | Category::Rights
+        )
+    }
+
     /// The icon of the page in the navigation (a sub-page shows it, a group its own).
     pub const fn icon(self) -> ui::Name {
         match self {
@@ -2100,7 +2118,11 @@ impl State {
                     target,
                     changed: self.changed_rows(settings),
                     pending: self.pending.keyed(),
-                    columns: if wide { 2 } else { 1 },
+                    columns: if wide && self.category.two_columns() {
+                        2
+                    } else {
+                        1
+                    },
                     ..build
                 };
                 let (page, ctx) =

@@ -120,6 +120,7 @@
 - [Building from source](building.md)
 - [Architecture of 3.0](architecture-3.md)
 - [UI foundation](ui-foundation.md)
+- [Settings pages: the save rules](settings-pages.md)
 - [Modules and dock points](modules.md)
 - [Customise the window](customize.md)
 - [Rights of 3.0](rights.md)

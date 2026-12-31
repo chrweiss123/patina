@@ -551,8 +551,14 @@ fn rule_line<'a>() -> Element<'a, Message> {
         .into()
 }
 
-/// A page: its sections one below the other.
+/// A page: its cards one below the other, or in two columns where the page allows them (see
+/// `Category::two_columns`) and the window is wide.
 pub(crate) fn page<'a>(sections: Vec<Element<'a, Message>>) -> Element<'a, Message> {
+    page_weighted(sections.into_iter().map(|e| (1.0, e)).collect())
+}
+
+/// Cards below one another, whatever the window.
+pub(crate) fn column_of<'a>(sections: Vec<Element<'a, Message>>) -> Element<'a, Message> {
     column(sections)
         .spacing(ui::tokens().space.l)
         .width(Length::Fill)
@@ -565,7 +571,7 @@ pub(crate) fn page_weighted<'a>(
     sections: Vec<(f32, Element<'a, Message>)>,
 ) -> Element<'a, Message> {
     if columns() < 2 || sections.len() < 2 {
-        return page(sections.into_iter().map(|(_, e)| e).collect());
+        return column_of(sections.into_iter().map(|(_, e)| e).collect());
     }
     let gap = ui::tokens().space.l;
     let (mut left, mut right) = (Vec::new(), Vec::new());
@@ -751,17 +757,19 @@ fn step_button<'a>(
         .padding(0)
         .on_press_maybe(message)
         .style(|_, status| {
-            let t = theme::tokens();
+            let look = ui::tokens();
             let (background, text_color) = match status {
-                button::Status::Disabled => (None, t.text_weak),
-                button::Status::Hovered | button::Status::Pressed => (Some(t.fill_subtle), t.text),
-                button::Status::Active => (None, t.text_icon),
+                button::Status::Disabled => (None, look.c.disabled),
+                button::Status::Hovered | button::Status::Pressed => {
+                    (Some(look.c.raised), look.c.text)
+                }
+                button::Status::Active => (None, look.c.muted),
             };
             button::Style {
                 background: background.map(Background::Color),
                 text_color,
                 border: Border {
-                    radius: dim::radius_button_large().into(),
+                    radius: look.radius.l.into(),
                     ..Border::default()
                 },
                 ..button::Style::default()
@@ -798,19 +806,23 @@ pub(crate) fn stepper<'a>(
         .height(Length::Fixed(dim::field_height()))
         .align_y(iced::alignment::Vertical::Center)
         .style(move |_| {
-            let t = theme::tokens();
+            let look = ui::tokens();
             container::Style {
-                background: Some(Background::Color(t.fill_subtle)),
+                background: Some(Background::Color(look.c.inset)),
                 border: Border {
-                    color: if invalid { t.live_text } else { t.line },
-                    width: dim::border_width(),
-                    radius: dim::radius_button_large().into(),
+                    color: if invalid {
+                        look.c.danger.solid
+                    } else {
+                        look.c.border_strong
+                    },
+                    width: 1.0,
+                    radius: look.radius.l.into(),
                 },
                 ..container::Style::default()
             }
         });
     // Left and Down make less, Right and Up more.
-    focus::control(frame, keys, dim::radius_button_large())
+    focus::control(frame, keys, ui::tokens().radius.l)
 }
 
 /// The typable value of a stepper: centred, without a frame of its own. `id` names the field
@@ -826,7 +838,7 @@ pub(crate) fn value_input<'a>(
 
 /// A read-only stepper value: `shown` centred in a slot `width` wide.
 pub(crate) fn stepper_value<'a>(shown: String, width: f32) -> Element<'a, Message> {
-    container(text(shown).size(dim::font_ui()).color(theme::tokens().text))
+    container(text(shown).size(dim::font_ui()).color(ui::tokens().c.text))
         .center_x(Length::Fixed(dim::scaled(width)))
         .into()
 }
@@ -887,8 +899,8 @@ fn field_of<'a>(
         .size(dim::font_ui())
         .padding([dim::space_m(), dim::space_l()])
         .width(width)
-        .style(overlay::input_style(dim::radius_button_large()));
-    focus::control(input, Spec::text(id.into()), dim::radius_button_large())
+        .style(ui::input_style(ui::tokens().radius.l));
+    focus::control(input, Spec::text(id.into()), ui::tokens().radius.l)
 }
 
 /// A multi-line editor `height` high (the keyboard stop `id`; Tab moves on, it never inserts
@@ -923,10 +935,16 @@ pub(crate) fn button_of<'a>(
     kind: ButtonKind,
     on_press: Option<Message>,
 ) -> Element<'a, Message> {
+    let kind = match kind {
+        ButtonKind::Primary => ui::Kind::Primary,
+        ButtonKind::Danger => ui::Kind::Danger,
+        ButtonKind::Ghost => ui::Kind::Ghost,
+        _ => ui::Kind::Secondary,
+    };
     focus::control(
-        overlay::compact_action(label.to_owned(), kind, on_press.clone()),
+        ui::button_of(label.to_owned(), kind).on_press_maybe(on_press.clone()),
         Spec::press(on_press),
-        dim::radius_button(),
+        ui::tokens().radius.l,
     )
 }
 
@@ -1749,43 +1767,45 @@ fn blur_offered() -> bool {
 }
 
 pub(crate) fn pick_style(_: &iced::Theme, status: pick_list::Status) -> pick_list::Style {
-    let t = theme::tokens();
+    let look = ui::tokens();
+    let c = &look.c;
     let (hovered, opened) = match status {
         pick_list::Status::Active => (false, false),
         pick_list::Status::Hovered => (true, false),
         pick_list::Status::Opened { .. } => (false, true),
     };
     pick_list::Style {
-        text_color: t.text,
-        placeholder_color: t.text_weak,
-        handle_color: t.text_tertiary,
-        background: Background::Color(t.fill_subtle),
+        text_color: c.text,
+        placeholder_color: c.muted,
+        handle_color: c.muted,
+        background: Background::Color(c.inset),
         border: Border {
             color: if opened {
-                t.verdigris_border_soft
+                c.accent.base
             } else if hovered {
-                t.line_strong
+                c.muted
             } else {
-                t.line
+                c.border_strong
             },
-            width: dim::border_width(),
-            radius: dim::radius_button_large().into(),
+            width: 1.0,
+            radius: look.radius.l.into(),
         },
     }
 }
 
 pub(crate) fn pick_menu_style(_: &iced::Theme) -> iced::overlay::menu::Style {
-    let t = theme::tokens();
+    let look = ui::tokens();
+    let c = &look.c;
     iced::overlay::menu::Style {
-        background: Background::Color(t.card),
+        background: Background::Color(c.raised),
         border: Border {
-            color: t.line,
-            width: dim::border_width(),
-            radius: dim::radius_button_large().into(),
+            color: c.border_strong,
+            width: 1.0,
+            radius: look.radius.l.into(),
         },
-        text_color: t.text_secondary,
-        selected_text_color: t.text,
-        selected_background: Background::Color(t.verdigris_soft_strong),
+        text_color: c.muted,
+        selected_text_color: c.text,
+        selected_background: Background::Color(c.accent.soft),
         shadow: theme::shadow_menu(),
     }
 }
