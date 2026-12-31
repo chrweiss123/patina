@@ -148,7 +148,7 @@ editor, hosts, snippets, themes, the Modules page) and cannot be switched off.
 | `secrets` | `secrets.*` (`details`) | Secrets | `secrets.*` | moved |
 | `checks` | none (a timer, no command) | Connection checks | none of its own | moved |
 | `soc` | `soc.*` (`timeline`, `triage`, `decode`, `iocs.find`, `iocs.block`, `iocs.copy`, `iocs.copy-defanged`) | SOC tools | `ioc.*` | moved |
-| `relay` | `relay.*` (`share.pane`, `panel`, `stop`) | Remote access | `relay.*`, `remote.*`, `share.*`, `ssh.share` | moved |
+| `relay` | `relay.*` (`share.pane`, `panel`, `stop`) | Remote access | `relay.*`, `remote.*`, `share.*` | moved |
 | `broadcast` | `broadcast.*` (`menu`, `input.toggle`, `start.tab`, `start.group`, `stop`, `pick`, `click`, `result`, `copy-hosts`, `pane.toggle`) | Broadcast | none of its own | moved |
 | `agents` | `agents.*` (none yet) | Coding agents | `ai.agent.*` | moved |
 | `tunnels` | `tunnels.*` (`list`, `vpn`) | Tunnels, VPN | `tunnel.*`, `vpn.*` | moved |

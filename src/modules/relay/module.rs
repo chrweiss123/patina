@@ -37,7 +37,7 @@ pub(crate) const MODULE: Builtin = Builtin {
 fn contributes() -> Contributions {
     Contributions {
         commands: vec![
-            command(ID, "relay.share.pane", "ssh.share", "", false),
+            command(ID, "relay.share.pane", "share.start", "", false),
             // Both only show or end things: a policy against relays must not take them from the
             // user (the emergency stop works whatever the policy says), so no feature right.
             command(ID, "relay.panel", "commands.invoke", "", false),

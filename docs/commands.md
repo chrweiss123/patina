@@ -23,7 +23,7 @@ run it? Then it runs.
   system policy still counts (see "Who may run a command").
   Most commands need `commands.invoke`; the ones that type into a pane, record, copy secrets or
   open connections name the right of that feature (`pane.send`, `evidence.record`,
-  `secrets.read`, `tunnel.start`, `ssh.share`, …, see the rights catalogue).
+  `secrets.read`, `tunnel.start`, `share.start`, …, see the rights catalogue).
 - **default shortcut**, if it has one. Where two commands share a chord, their `when` must tell
   them apart.
 

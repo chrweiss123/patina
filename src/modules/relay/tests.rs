@@ -289,3 +289,25 @@ fn the_emergency_stop_and_the_panel_stay_open_to_the_user_under_a_policy_against
         set_policy_for_test(Policy::unrestricted());
     }
 }
+
+/// "Share pane…" is the right `share.start`, not `ssh.share` (that is the sharing of ssh
+/// connections, a different feature): a policy against one must not decide for the other.
+#[test]
+fn sharing_a_pane_follows_the_sharing_right_and_not_the_ssh_connection_right() {
+    use crate::policy::{set_policy_for_test, Policy};
+    let run = |deny: &[&str]| {
+        let mut app = app();
+        set_policy_for_test(Policy::denying(deny));
+        let result = app.run_command_with(
+            &id("relay.share.pane"),
+            &patina_commands::Args::new(),
+            &Caller::User,
+            &crate::command_rights::CommandRights,
+        );
+        set_policy_for_test(Policy::unrestricted());
+        result.is_ok()
+    };
+    assert!(run(&["ssh.share"]), "no ssh connection sharing, pane sharing still open");
+    assert!(!run(&["share.start"]), "no sharing: the command is refused");
+    assert!(!run(&["share.*"]));
+}
