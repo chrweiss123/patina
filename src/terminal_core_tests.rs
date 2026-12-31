@@ -1000,3 +1000,81 @@ fn keys_that_move_between_panes_and_tabs_reach_the_program_while_there_is_nothin
         assert_eq!(sent(&app), b"", "{key:?}");
     }
 }
+
+#[test]
+fn random_mouse_and_commands_through_the_widgets_keep_the_tabs_consistent() {
+    use iced::mouse::{Button, Event, ScrollDelta};
+    const IDS: &[&str] = &[
+        "tab.new",
+        "pane.split.right",
+        "pane.split.down",
+        "pane.close",
+        "pane.maximize",
+        "files.toggle",
+        "runbooks.toggle",
+        "ui.customize",
+        "settings.open",
+        "palette.open",
+        "search.pane",
+        "tab.next",
+        "tab.close",
+        "reopen.closed",
+        "broadcast.start.tab",
+        "broadcast.stop",
+    ];
+    for seed in 1..=seeds() {
+        let mut rng = Rng(0x0F0F_1234_ABCD_9876 ^ (seed * 48_271));
+        let mut app = app();
+        let mut log = Vec::new();
+        for step in 0..40 {
+            if rng.next(5) == 0 {
+                let id = IDS[rng.next(IDS.len())];
+                let _ = app.run_user_command(id);
+                log.push(id.to_owned());
+            } else {
+                let mut events = Vec::new();
+                let mut at = iced::Point::new(rng.next(800) as f32, rng.next(600) as f32);
+                for _ in 0..1 + rng.next(5) {
+                    if rng.next(3) == 0 {
+                        at = iced::Point::new(rng.next(800) as f32, rng.next(600) as f32);
+                    }
+                    let button = [Button::Left, Button::Right, Button::Middle][rng.next(3)];
+                    let event = match rng.next(5) {
+                        0 => Event::CursorMoved { position: at },
+                        1 => Event::ButtonPressed(button),
+                        2 => Event::ButtonReleased(button),
+                        3 => Event::WheelScrolled {
+                            delta: ScrollDelta::Lines {
+                                x: 0.0,
+                                y: rng.next(7) as f32 - 3.0,
+                            },
+                        },
+                        _ => Event::CursorLeft,
+                    };
+                    events.push((at, mouse(event)));
+                }
+                log.push(format!("mouse {events:?}"));
+                let size = [
+                    SIZE,
+                    iced::Size::new(300.0, 200.0),
+                    iced::Size::new(1600.0, 1000.0),
+                ][rng.next(3)];
+                let messages = frame_with(&app, size, &events);
+                for m in messages {
+                    let _ = app.update(m);
+                }
+            }
+            for _ in 0..3 {
+                if app.top_modal(false).is_some() {
+                    let _ = app.update(key_press(
+                        Key::Named(Named::Escape),
+                        Modifiers::empty(),
+                        None,
+                    ));
+                }
+            }
+            let _ = app.previews_due();
+            check_tabs(&app, &format!("seed {seed} step {step}: {log:?}"));
+        }
+    }
+}
