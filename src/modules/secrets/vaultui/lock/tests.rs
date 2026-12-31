@@ -483,7 +483,10 @@ fn quick_unlock_asks_and_is_offered_only_where_it_works() {
     let mut rig = rig();
     open_page(&mut rig.app);
     let dialog = rig.app.settings_dialog.as_ref().unwrap();
-    assert!(dialog.secrets_lock.support.checked, "the page asked what works here");
+    assert!(
+        dialog.secrets_lock.support.checked,
+        "the page asked what works here"
+    );
     let _ = rig
         .app
         .update(Message::Settings(SettingsMessage::SecretsLock(Msg::Ask(
@@ -539,4 +542,57 @@ fn every_text_has_a_german_one() {
     crate::i18n::set_language(Lang::En);
     assert_eq!(text, "Sperren & Hinweise");
     assert!(description.starts_with("Wann der Tresor"), "{description}");
+}
+
+// ---------------------------------------------------------------------------
+// Pictures
+// ---------------------------------------------------------------------------
+
+/// The page, the bar (closed and open with two waiting accesses) and the warning dialog in both
+/// languages and both schemes, to look at: `PATINA_SCREENS_DIR=… cargo test lock_shots -- --ignored`.
+#[test]
+#[ignore = "writes pictures to PATINA_SCREENS_DIR, to look at"]
+fn lock_shots() {
+    use crate::schemes::Scheme;
+    let Some(dir) = std::env::var_os("PATINA_SCREENS_DIR") else {
+        eprintln!("PATINA_SCREENS_DIR is not set: no pictures");
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let size = iced::Size::new(1180.0, 760.0);
+    for (lang, l) in [(Lang::En, "en"), (Lang::De, "de")] {
+        for (scheme, s) in [(Scheme::PatinaDark, "dark"), (Scheme::PatinaLight, "light")] {
+            let mut rig = rig();
+            // After the app: building it resets both.
+            crate::i18n::set_language(lang);
+            crate::colors::set_scheme(scheme);
+            rig.app.w.window_width = size.width;
+            rig.app.w.window_height = size.height;
+            // The bar over the terminal: an idle lock, then two accesses that wait.
+            rig.unlock();
+            rig.tick_after(16);
+            crate::shots::shot(&rig.app, size, &dir, &format!("{l}-{s}-bar"));
+            let _first = rig.request(true);
+            let _second = rig.request(true);
+            let _ = rig
+                .app
+                .update(Message::Secrets(crate::modules::secrets::app::Msg::Bar(
+                    BarMsg::Toggle,
+                )));
+            crate::shots::shot(&rig.app, size, &dir, &format!("{l}-{s}-bar-open"));
+            // The page, and the warning in front of it.
+            open_page(&mut rig.app);
+            rig.app.w.anims.settle(|_| true);
+            crate::shots::shot(&rig.app, size, &dir, &format!("{l}-{s}-page"));
+            let _ = rig
+                .app
+                .update(Message::Settings(SettingsMessage::SecretsLock(Msg::Ask(
+                    Ask::ScreenLockOff,
+                ))));
+            crate::shots::shot(&rig.app, size, &dir, &format!("{l}-{s}-warning"));
+        }
+    }
+    crate::i18n::set_language(Lang::En);
+    crate::colors::set_scheme(Scheme::PatinaDark);
 }
