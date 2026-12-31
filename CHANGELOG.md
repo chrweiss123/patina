@@ -50,6 +50,7 @@ Patina 3.1 gives the settings window and the vault a new look and rebuilds the v
 - The status bar starts with the item "AI agent" (hidden while idle).
 - `patina-settings` gains `Choice.color`, `Kind::Button` and `Kind::Tree`; existing settings files are unaffected.
 - The nightly fuzz shards divide a one-hour budget among their targets.
+- The tools `tpm2-tools` and `fido2-tools` are looked for only in administrator folders, never in your `PATH` (a copy in `~/.local/bin` is no longer used). A name-based `net_target` that must be public does not work behind a proxy.
 
 ### Fixed
 
@@ -73,7 +74,13 @@ Patina 3.1 gives the settings window and the vault a new look and rebuilds the v
 - A plugin never sees the path of a file dialog and cannot set a server address you type, and an update that widens the address schema asks again; only public addresses are used unless the schema allows private ones, with a resolver filter against DNS rebinding. Policy lines that name a Patina command hold whatever its arguments are.
 - The triage allow list never reads credential files; relay host names with a numeric last label are refused; IP literals are compared as addresses.
 - The password prompt, the recovery code, typed server addresses and the rows of plugin pages are masked in presentation mode.
-- The review of the new cryptography and AI rights is in `docs/security-review-3.1.md`.
+- Vault: after a quick unlock, "change password" and "new key" ask for the real password; a new recovery code and any change of the security keys, key files or locks ask for the vault password.
+- Vault: quick unlock is also sealed under a random value that lives only in the memory of the running Patina, so other programs of the user that read the file and the keyring (or the TPM) open nothing.
+- Vault: taking over a 3.0 vault with a security key keeps the key as a requirement (two touches). A copied secret that waits to be cleared leaves the clipboard when Patina quits. Core dumps and debugger attach are off from the start of Patina. A key file that is a FIFO no longer blocks.
+- AI agent: read commands no longer run a program from the pane's folder; `ip link s …` is no longer read-only; `git status` and `git diff` refuse repositories with filter programs; option values that name devices are refused; many more credential stores are denied; case notes are redacted like drafts; the panic button also takes back a standing "Allow list" level.
+- Plugins: a name-based server address that must be public is refused behind a proxy (DNS rebinding), more non-public IPv6 ranges are refused, the confirmation card shows every argument whole (over 80 characters are refused), an update that adds Patina commands asks again, and hidden characters in suggested file names are refused.
+- Settings: editing `config.toml` while Patina runs can no longer loosen the level for scripts, and closing the settings window no longer applies text typed on a confirm page.
+- The review of the new cryptography and AI rights, with its findings, fixes and remaining limits, is in `docs/security-review-3.1.md`.
 
 ## [3.0.0] - 2026-12-31
 
