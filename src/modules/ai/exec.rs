@@ -24,8 +24,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-pub use crate::modules::checks::engine::Cancel;
 use crate::modules::ai::classify::{credential, Guard, Link, Plan};
+pub use crate::modules::checks::engine::Cancel;
 use crate::modules::checks::engine::{self, Remote};
 
 /// How long one line may run.
@@ -123,8 +123,10 @@ fn environment() -> Vec<(&'static str, String)> {
 
 /// Whether a word of the plan names a credential after its links are resolved (relative to
 /// `cwd`), also in the part after an `=`.
-fn names_credential(plan: &Plan, cwd: Option<&Path>, guard: &Guard) -> bool {
-    let base = cwd.map(Path::to_path_buf).or_else(|| std::env::current_dir().ok());
+pub fn names_credential(plan: &Plan, cwd: Option<&Path>, guard: &Guard) -> bool {
+    let base = cwd
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::current_dir().ok());
     plan.parts
         .iter()
         .flat_map(|(_, stages)| stages.iter())
@@ -219,7 +221,9 @@ fn run_pipeline(
     if let Some(mut last) = previous.take() {
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
-            let cap = u64::try_from(MAX_OUTPUT).unwrap_or(u64::MAX).saturating_add(1);
+            let cap = u64::try_from(MAX_OUTPUT)
+                .unwrap_or(u64::MAX)
+                .saturating_add(1);
             let _ = (&mut last).take(cap).read_to_end(&mut bytes);
             let _ = tx.send(bytes);
         });

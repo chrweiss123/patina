@@ -9,8 +9,8 @@ you attach by hand, together with your question.
 It never runs anything. A command in an answer gets a **Put into input** button that puts it
 into the pane's input line, without Enter; you read it and press Enter yourself.
 
-For a task in several steps (reading a folder's files, proposing read-only commands you
-approve one by one) see [AI agent](ai-agent.md).
+For a task in several steps (reading panes and files, running commands that only read, and
+asking before it changes anything) see [AI agent](ai-agent.md).
 
 ## Setting it up
 
@@ -126,8 +126,8 @@ least the data's level.
   privacy → Privacy (by name); a pane from its context menu, **AI level for this pane…**, which opens the chat
   with the pane's level to choose (it lasts until Patina ends and is not saved with the
   session: a restored pane starts unclassified).
-- An [AI agent](ai-agent.md) run with a folder counts as the highest level (its files are
-  unclassified).
+- An [AI agent](ai-agent.md) run with a folder or with plugin data counts as the highest level
+  (those texts are unclassified).
 - Levels are given by name. A renamed level, group, workspace or host counts as
   unclassified until it gets its level again: the safe side.
 
@@ -148,8 +148,9 @@ places were redacted; the chat itself keeps what you typed and attached.
 ## Request log
 
 Every request is logged, also refused ones: the time (UTC), provider, model, level (`-`
-while classification levels are off), purpose (`chat`, `models`, `docs`, `agent`, or `embed`
-for the [semantic search](semantic-search.md)), bytes sent and received, and the result (`ok`,
+while classification levels are off), purpose (`chat`, `models`, `docs`, `agent`, `exec`, `panic`, or `embed`
+for the [semantic search](semantic-search.md); `exec` and `panic` are commands of the
+[agent](ai-agent.md) with counts only), bytes sent and received, and the result (`ok`,
 `cancelled`, `refused`, `keyring` or an error such as `unreachable`, `timeout`, `tls`,
 `error-status`). Never what was sent or answered. The palette entry
 **AI request log** shows it in the sidebar.

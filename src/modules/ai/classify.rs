@@ -53,10 +53,13 @@ pub enum Link {
     Or,
 }
 
+/// The pipelines of a line, each with the link to the one before.
+pub type Parts = Vec<(Link, Vec<Vec<String>>)>;
+
 /// Pipelines (each a list of argument vectors joined by `|`) and how they join.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
-    pub parts: Vec<(Link, Vec<Vec<String>>)>,
+    pub parts: Parts,
 }
 
 impl Plan {
@@ -94,6 +97,7 @@ impl Plan {
     }
 
     /// The names of the programs, in order.
+    #[cfg(any(test, fuzzing))]
     pub fn programs(&self) -> Vec<String> {
         self.parts
             .iter()
@@ -146,7 +150,10 @@ pub enum Why {
     Path(String),
     NotListed(String),
     /// An option this program may not get (or not understood).
-    Option { program: String, option: String },
+    Option {
+        program: String,
+        option: String,
+    },
     /// More or other arguments than the program may get for reading.
     Operands(String),
     /// A path that may name a device.
@@ -174,9 +181,10 @@ impl Why {
             Why::Syntax => t("classify-syntax").to_owned(),
             Why::Path(program) => ta("classify-path", &[("program", program)]),
             Why::NotListed(program) => ta("classify-not-listed", &[("program", program)]),
-            Why::Option { program, option } => {
-                ta("classify-option", &[("program", program), ("option", option)])
-            }
+            Why::Option { program, option } => ta(
+                "classify-option",
+                &[("program", program), ("option", option)],
+            ),
             Why::Operands(program) => ta("classify-operands", &[("program", program)]),
             Why::Device => t("classify-device").to_owned(),
             Why::Credential => t("classify-credential").to_owned(),
@@ -211,6 +219,10 @@ pub fn classify_with(line: &str, guard: &Guard) -> Class {
                 .any(|word| credential(word, guard));
             if named {
                 Class::Denied(Why::Credential)
+            } else if plan.line_for_pane().len() > MAX_LINE {
+                // What is typed (quotes, spaces, `command `, git's options) is longer than
+                // what was read: it must fit the limit too.
+                Class::Write(Why::TooLong)
             } else {
                 Class::Read(plan)
             }
@@ -257,9 +269,7 @@ pub fn credential(raw: &str, guard: &Guard) -> bool {
     let lowered = raw.to_lowercase();
     lowered
         .split(|c: char| {
-            c.is_whitespace()
-                || "'\"`;|&<>(){}$=,:*?[]#!^\\".contains(c)
-                || is_hidden(c)
+            c.is_whitespace() || "'\"`;|&<>(){}$=,:*?[]#!^\\".contains(c) || is_hidden(c)
         })
         .filter(|piece| !piece.is_empty())
         .any(|piece| piece_is_credential(piece, guard))
@@ -289,7 +299,17 @@ fn piece_is_credential(piece: &str, guard: &Guard) -> bool {
     let own = segments.windows(2).any(|pair| {
         matches!(pair[0], ".config" | ".cache" | "share" | "state") && pair[1].starts_with("patina")
     });
-    own || segments.iter().any(|segment| {
+    // The words as written count too: `link/..` is not the folder above `link` when `link` is
+    // a symbolic link, so a credential's name before a `..` is no way out of the check.
+    let written: Vec<&str> = piece
+        .split('/')
+        .filter(|s| !s.is_empty() && *s != "." && *s != "..")
+        .collect();
+    own || segments_name_credential(&segments) || segments_name_credential(&written)
+}
+
+fn segments_name_credential(segments: &[&str]) -> bool {
+    segments.iter().any(|segment| {
         SEGMENTS.contains(segment)
             || segment.starts_with("id_")
             || segment.starts_with("ssh_host_")
@@ -299,8 +319,17 @@ fn piece_is_credential(piece: &str, guard: &Guard) -> bool {
             || segment.contains("secret")
             || segment.contains("private")
             || [
-                ".kdbx", ".kdb", ".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".gpg",
-                ".pgp", ".token",
+                ".kdbx",
+                ".kdb",
+                ".pem",
+                ".key",
+                ".p12",
+                ".pfx",
+                ".jks",
+                ".keystore",
+                ".gpg",
+                ".pgp",
+                ".token",
             ]
             .iter()
             .any(|ext| segment.ends_with(ext))
@@ -465,14 +494,14 @@ fn lex(line: &str) -> Result<Vec<Token>, Why> {
 }
 
 /// The commands of `line`: operators checked, every word free of quotes.
-fn words(line: &str) -> Result<Vec<(Link, Vec<Vec<String>>)>, Why> {
+fn words(line: &str) -> Result<Parts, Why> {
     if line.trim().is_empty() {
         return Err(Why::Empty);
     }
     if line.len() > MAX_LINE {
         return Err(Why::TooLong);
     }
-    let mut parts: Vec<(Link, Vec<Vec<String>>)> = Vec::new();
+    let mut parts: Parts = Vec::new();
     let mut link = Link::Seq;
     let mut stages: Vec<Vec<String>> = Vec::new();
     let mut argv: Vec<String> = Vec::new();
@@ -692,7 +721,13 @@ const SPECS: &[Spec] = &[
         short: "nsz",
         short_val: "bcdf",
         long: &["complement", "only-delimited", "zero-terminated"],
-        long_val: &["bytes", "characters", "delimiter", "fields", "output-delimiter"],
+        long_val: &[
+            "bytes",
+            "characters",
+            "delimiter",
+            "fields",
+            "output-delimiter",
+        ],
         ..spec("cut")
     },
     Spec {
@@ -876,15 +911,27 @@ const SPECS: &[Spec] = &[
         short: "AadefFHjlLmMTwXyZ",
         short_val: "oOpCgGuUst",
         long: &["forest", "headers", "no-headers", "cumulative", "info"],
-        long_val: &["sort", "pid", "ppid", "user", "group", "format", "cols", "width"],
+        long_val: &[
+            "sort", "pid", "ppid", "user", "group", "format", "cols", "width",
+        ],
         max_operands: 1,
         ..spec("ps")
     },
     Spec {
         short: "aeklqrxb",
         long: &[
-            "no-pager", "no-hostname", "utc", "reverse", "dmesg", "catalog", "all", "quiet",
-            "list-boots", "disk-usage", "pager-end", "no-tail",
+            "no-pager",
+            "no-hostname",
+            "utc",
+            "reverse",
+            "dmesg",
+            "catalog",
+            "all",
+            "quiet",
+            "list-boots",
+            "disk-usage",
+            "pager-end",
+            "no-tail",
         ],
         short_val: "unpSUtgoFc",
         long_val: &[
@@ -1097,8 +1144,8 @@ fn check_spec(spec: &Spec, args: &[String]) -> Result<Vec<String>, Why> {
                 Some((name, value)) => (name, Some(value)),
                 None => (&arg[2..], None),
             };
-            if spec.long.contains(&name) && value.is_none() {
-            } else if spec.long_opt.contains(&name) {
+            if (spec.long.contains(&name) && value.is_none()) || spec.long_opt.contains(&name) {
+                // A flag, or one whose value is optional and must be given with `=`.
             } else if spec.long_val.contains(&name) {
                 if value.is_none() {
                     if i >= args.len() {
@@ -1153,8 +1200,8 @@ fn check_spec(spec: &Spec, args: &[String]) -> Result<Vec<String>, Why> {
 /// `find` may print and test, never run or write.
 fn check_find(args: &[String]) -> Result<(), Why> {
     const DENIED: &[&str] = &[
-        "-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf",
-        "-fls", "-fdebug",
+        "-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls",
+        "-fdebug",
     ];
     for arg in args {
         if DENIED.contains(&arg.as_str()) {
@@ -1214,7 +1261,10 @@ fn check_ip(args: &[String]) -> Result<(), Why> {
 
 /// `ps` takes BSD letters as an operand: never `e` (it prints the environment).
 fn check_ps(operands: &[String]) -> Result<(), Why> {
-    match operands.iter().find(|op| !op.chars().all(|c| "aAxuwfljHmTLrhZ".contains(c))) {
+    match operands
+        .iter()
+        .find(|op| !op.chars().all(|c| "aAxuwfljHmTLrhZ".contains(c)))
+    {
         Some(bad) => Err(option_error("ps", bad)),
         None => Ok(()),
     }
@@ -1264,7 +1314,10 @@ fn check_git(args: &[String]) -> Result<Vec<String>, Why> {
             if name.is_empty() || GIT_DENY.iter().any(|denied| denied.starts_with(name)) {
                 flags_ok = false;
             }
-            if matches!(name, "list" | "show-current" | "contains" | "merged" | "no-merged") {
+            if matches!(
+                name,
+                "list" | "show-current" | "contains" | "merged" | "no-merged"
+            ) {
                 listing = true;
             }
             if sub == "branch"

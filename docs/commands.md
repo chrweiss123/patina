@@ -197,6 +197,7 @@ add `plugin.<plugin>.<command>` ids on top.
 | `ai.log` | AI request log |  | `ai` |
 | `ai.docs` | Create documentation from blocks… |  | `ai` |
 | `ai.agent` | AI agent |  | `ai` |
+| `ai.panic` | AI agent: panic (stop everything) | `Ctrl+Shift+Alt+S` | `ai` |
 | `blocks.copy-output` | Command block: copy output |  | `blocks` |
 | `blocks.copy-command` | Command block: copy command |  | `blocks` |
 | `blocks.copy-block` | Command block: copy command and output |  | `blocks` |

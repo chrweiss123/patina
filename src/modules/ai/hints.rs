@@ -48,7 +48,10 @@ impl Hints {
     /// Notes a hint; the same kind in the same pane replaces the earlier one (the newest exit
     /// code counts), so a flood stays one line.
     pub fn push(&mut self, hint: Hint) {
-        let same = |h: &Hint| h.pane == hint.pane && std::mem::discriminant(&h.kind) == std::mem::discriminant(&hint.kind);
+        let same = |h: &Hint| {
+            h.pane == hint.pane
+                && std::mem::discriminant(&h.kind) == std::mem::discriminant(&hint.kind)
+        };
         if let Some(at) = self.pending.iter().position(same) {
             self.pending[at] = hint;
         } else if self.pending.len() < MAX_PENDING {
@@ -56,6 +59,7 @@ impl Hints {
         }
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.pending.is_empty()
     }
@@ -63,7 +67,11 @@ impl Hints {
     /// The message for the next request, if hints wait and the gap since the last message is
     /// over; the hints are then used up.
     pub fn take(&mut self, now: Instant) -> Option<String> {
-        if self.pending.is_empty() || self.last.is_some_and(|last| now.duration_since(last) < MIN_GAP) {
+        if self.pending.is_empty()
+            || self
+                .last
+                .is_some_and(|last| now.duration_since(last) < MIN_GAP)
+        {
             return None;
         }
         self.last = Some(now);

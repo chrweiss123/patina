@@ -281,8 +281,14 @@ fn git_runs_with_the_programs_of_a_repository_switched_off() {
     let argv = &plan.parts[0].1[0];
     let line = argv.join(" ");
     assert!(line.contains("core.fsmonitor=false"), "{line}");
-    assert!(line.contains("gpg.program=false") && line.contains("--no-pager"), "{line}");
-    assert!(line.contains("log --no-ext-diff --no-textconv -n 3"), "{line}");
+    assert!(
+        line.contains("gpg.program=false") && line.contains("--no-pager"),
+        "{line}"
+    );
+    assert!(
+        line.contains("log --no-ext-diff --no-textconv -n 3"),
+        "{line}"
+    );
     let plan = read("git status");
     assert!(plan.parts[0].1[0].contains(&"--no-optional-locks".to_owned()));
     assert!(!plan.parts[0].1[0].contains(&"--no-ext-diff".to_owned()));
@@ -294,7 +300,10 @@ fn a_pager_is_never_started() {
     assert_eq!(plan.parts[0].1[0][..2], ["journalctl", "--no-pager"]);
     let plan = read("systemctl status x --no-pager");
     assert_eq!(
-        plan.parts[0].1[0].iter().filter(|w| *w == "--no-pager").count(),
+        plan.parts[0].1[0]
+            .iter()
+            .filter(|w| *w == "--no-pager")
+            .count(),
         1
     );
 }
@@ -375,7 +384,10 @@ fn patinas_own_folders_are_named_by_the_guard() {
         classify_with("cat /data/ODD/../odd/x", &guard),
         Class::Denied(_)
     ));
-    assert!(matches!(classify_with("cat /data/odds", &guard), Class::Read(_)));
+    assert!(matches!(
+        classify_with("cat /data/odds", &guard),
+        Class::Read(_)
+    ));
     // The project folder of a developer is no credential.
     read("ls /home/u/projects/patina/src");
     read("cat /home/u/projects/patina/Cargo.toml");
@@ -399,7 +411,10 @@ fn the_canonical_line_is_what_was_checked() {
         "command grep -n 'out of memory' 'file x' | command head -5"
     );
     assert_eq!(plan.programs(), ["grep", "head"]);
-    assert_eq!(read("df;uptime&&id||whoami").line(), "df ; uptime && id || whoami");
+    assert_eq!(
+        read("df;uptime&&id||whoami").line(),
+        "df ; uptime && id || whoami"
+    );
     assert_eq!(read("echo ''").line(), "echo ''");
     assert_eq!(read("echo '$x'").line(), "echo '$x'");
     // The canonical line reads as itself and is a fixed point.
@@ -419,7 +434,19 @@ fn the_canonical_line_is_what_was_checked() {
 fn limits_hold() {
     let many = vec!["ls"; MAX_COMMANDS + 1].join(" | ");
     assert_eq!(writes(&many), Why::Syntax);
-    read(&vec!["ls"; MAX_COMMANDS].join(" | "));
+    read(&["ls"; MAX_COMMANDS].join(" | "));
+}
+
+#[test]
+fn the_line_that_is_typed_fits_the_limit_too() {
+    // Git is started with options of Patina's own, and a pane gets `command` in front: what is
+    // typed is longer than what was read, and a line that would not fit is not a read command.
+    let fits = format!("git log {}", "a ".repeat(300));
+    assert!(fits.len() < MAX_LINE);
+    assert!(read(&fits).line_for_pane().len() <= MAX_LINE);
+    let long = format!("git log {}", "a ".repeat(450));
+    assert!(long.len() < MAX_LINE);
+    assert_eq!(writes(&long), Why::TooLong);
 }
 
 #[test]
@@ -449,7 +476,10 @@ fn every_reason_has_a_text() {
         Why::Credential,
     ] {
         let text = why.message();
-        assert!(!text.is_empty() && !text.starts_with("classify-"), "{why:?}: {text}");
+        assert!(
+            !text.is_empty() && !text.starts_with("classify-"),
+            "{why:?}: {text}"
+        );
     }
 }
 
@@ -471,7 +501,12 @@ fn the_reference_never_meets_a_read_command() {
         assert!(dangerous_reference(line).is_some(), "{line}");
         assert!(!matches!(classify(line), Class::Read(_)), "{line}");
     }
-    for line in ["ls -la", "echo 'a $b'", "grep \"a b\" f | wc -l", "df && uptime"] {
+    for line in [
+        "ls -la",
+        "echo 'a $b'",
+        "grep \"a b\" f | wc -l",
+        "df && uptime",
+    ] {
         assert_eq!(dangerous_reference(line), None, "{line}");
     }
 }
@@ -481,7 +516,12 @@ fn seeded_variations_of_dangerous_lines_never_read() {
     // A cheap stand-in for the fuzz target: every mutation of dangerous seeds, with the
     // reference as the judge.
     let seeds = [
-        "ls", "cat x", "echo 'a'", "grep -n x f | head", "df && uptime", "find . -name 'x'",
+        "ls",
+        "cat x",
+        "echo 'a'",
+        "grep -n x f | head",
+        "df && uptime",
+        "find . -name 'x'",
     ];
     let inserts = [
         ">", "<", "`", "$(", "${", "\\", "!", "&", "(", "{", "*", "?", "[", "#", "~", "\n", "\t",
@@ -496,9 +536,27 @@ fn seeded_variations_of_dangerous_lines_never_read() {
                 }
                 let line = format!("{}{}{}", &seed[..at], insert, &seed[at..]);
                 if let Class::Read(_) = classify(&line) {
-                    assert_eq!(dangerous_reference(&line), None, "{line:?} reads but is dangerous");
+                    assert_eq!(
+                        dangerous_reference(&line),
+                        None,
+                        "{line:?} reads but is dangerous"
+                    );
                 }
             }
         }
     }
+}
+
+#[test]
+fn a_credential_before_a_dot_dot_still_counts() {
+    // `link/..` is the folder above the link's target, not above `link`.
+    for line in [
+        "ls .ssh/..",
+        "cat keys/.kdbx/../x",
+        "ls ~/.aws/../x",
+        "cat .gnupg/../../y",
+    ] {
+        assert!(matches!(classify(line), Class::Denied(_)), "{line}");
+    }
+    read("ls docs/../src");
 }

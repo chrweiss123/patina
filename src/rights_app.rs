@@ -569,19 +569,29 @@ pub enum AgentRun {
     Refused,
 }
 
+/// What a command of the agent is, for the rights (see `ai::classify`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentCmd {
+    /// It only reads.
+    Reads,
+    /// It may change something; `on_allow_list`: it is word for word on the list of automatic
+    /// runs.
+    Other { on_allow_list: bool },
+}
+
 /// The right a command of the agent needs at `level`, and the grants the user's choice of the
-/// level means for this one decision: "Allow list" (for a command on the list) and "Autonomous"
-/// (for `left`, the time that remains) allow without the dialog; every other level asks for
-/// each command (the default of the catalogue). `None`: this level runs no commands.
+/// level means for this one decision: a command that only reads is free from "Run after
+/// approval" up (`ai.agent.read`, which the policy can lower to asking); "Allow list" frees a
+/// listed command, "Autonomous" every one (until the user ends it); every other command asks
+/// (the default of the catalogue). `None`: this level runs no commands.
 fn agent_standing(
     level: crate::modules::ai::rights::Rights,
-    on_allow_list: bool,
-    left: std::time::Duration,
+    cmd: AgentCmd,
 ) -> Option<(&'static str, Vec<GrantRecord>)> {
     use crate::modules::ai::rights::Rights;
     // `Always` (not `Session`): a session answer holds against a ceiling of `ask`, the user's
     // standing choice of a level must not.
-    let standing = |right: &str, until: Option<u64>| GrantRecord {
+    let standing = |right: &str| GrantRecord {
         key: patina_rights::GrantKey {
             who: Who::Kind(patina_rights::SubjectKind::Ai),
             right: NewRight(right.to_owned()),
@@ -590,24 +600,23 @@ fn agent_standing(
         grant: Grant {
             level: Level::Allow,
             scope: Scope::Always,
-            until,
+            until: None,
         },
     };
-    match level {
-        Rights::Read | Rights::Suggest => None,
-        Rights::Confirm => Some(("ai.agent.confirm", Vec::new())),
-        Rights::AllowList if on_allow_list => Some((
-            "ai.agent.allowlist",
-            vec![standing("ai.agent.allowlist", None)],
-        )),
-        Rights::AllowList => Some(("ai.agent.confirm", Vec::new())),
-        Rights::Autonomous => Some((
-            "ai.agent.autonomous",
-            vec![standing(
-                "ai.agent.autonomous",
-                Some(now() + left.as_secs()),
-            )],
-        )),
+    match (level, cmd) {
+        (Rights::Read | Rights::Suggest, _) => None,
+        (_, AgentCmd::Reads) => Some(("ai.agent.read", Vec::new())),
+        (Rights::Confirm, _) => Some(("ai.agent.confirm", Vec::new())),
+        (
+            Rights::AllowList,
+            AgentCmd::Other {
+                on_allow_list: true,
+            },
+        ) => Some(("ai.agent.allowlist", vec![standing("ai.agent.allowlist")])),
+        (Rights::AllowList, _) => Some(("ai.agent.confirm", Vec::new())),
+        (Rights::Autonomous, _) => {
+            Some(("ai.agent.autonomous", vec![standing("ai.agent.autonomous")]))
+        }
     }
 }
 
@@ -622,12 +631,8 @@ fn agent_request(right: &str) -> Request {
 
 /// How a command of the agent runs at `level` now. Not logged (the window asks while it draws
 /// and while it goes on by itself); [`agent_run_checked`] is the one that is.
-pub fn agent_run(
-    level: crate::modules::ai::rights::Rights,
-    on_allow_list: bool,
-    left: std::time::Duration,
-) -> AgentRun {
-    let Some((right, standing)) = agent_standing(level, on_allow_list, left) else {
+pub fn agent_run(level: crate::modules::ai::rights::Rights, cmd: AgentCmd) -> AgentRun {
+    let Some((right, standing)) = agent_standing(level, cmd) else {
         return AgentRun::Refused;
     };
     match with(|engine| engine.decide_with(&agent_request(right), &standing)) {
@@ -642,11 +647,10 @@ pub fn agent_run(
 /// consumes); without it only a command that may run alone passes.
 pub fn agent_run_checked(
     level: crate::modules::ai::rights::Rights,
-    on_allow_list: bool,
-    left: std::time::Duration,
+    cmd: AgentCmd,
     approved: bool,
 ) -> bool {
-    let Some((right, standing)) = agent_standing(level, on_allow_list, left) else {
+    let Some((right, standing)) = agent_standing(level, cmd) else {
         return false;
     };
     with_service(|service| {
@@ -668,6 +672,12 @@ pub fn agent_run_checked(
             _ => false,
         }
     })
+}
+
+/// Forgets every grant the engine holds for the agent (an approval of one use that was not
+/// used, a grant for this session): the panic button.
+pub fn agent_forget() {
+    with_service(|service| service.engine.forget_subject(&agent_subject()));
 }
 
 /// What the engine says about a script's request for one secret.

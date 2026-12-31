@@ -74,7 +74,12 @@ fn nothing_of_patinas_environment_reaches_a_program() {
     // `ps` shows no environment (`e` is refused), so a helper reads it: a plan of `printenv`
     // cannot be classified, which is the point; the environment function is checked directly.
     let names: Vec<&str> = environment().iter().map(|(k, _)| *k).collect();
-    for secret in ["SSH_AUTH_SOCK", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "DISPLAY"] {
+    for secret in [
+        "SSH_AUTH_SOCK",
+        "GITHUB_TOKEN",
+        "AWS_SECRET_ACCESS_KEY",
+        "DISPLAY",
+    ] {
         assert!(!names.contains(&secret));
     }
     assert!(names.contains(&"TERM") && names.contains(&"GIT_CONFIG_GLOBAL"));

@@ -69,6 +69,7 @@ pub mod levels;
 mod levels_app;
 pub mod log;
 mod module;
+pub mod plugindata;
 pub mod provider;
 pub mod rights;
 pub mod settings;
@@ -126,6 +127,8 @@ pub struct Ai {
     pub levels_path: Option<PathBuf>,
     /// The levels given to panes (by "AI level for this pane…"), for as long as Patina runs.
     pub pane_levels: BTreeMap<crate::session::PaneId, String>,
+    /// What plugins published for the agent (see `plugindata.rs`).
+    pub plugin_data: plugindata::Store,
     /// The keyring work of the providers' keys and the wiki tokens, in order (see
     /// [`keys::Queue`]).
     pub key_queue: Arc<keys::Queue>,
@@ -155,6 +158,7 @@ impl Default for Ai {
             levels: levels::Settings::default(),
             levels_path: None,
             pane_levels: BTreeMap::new(),
+            plugin_data: plugindata::Store::default(),
             key_queue: Arc::default(),
             key_changes: 0,
             key_changed: BTreeMap::new(),

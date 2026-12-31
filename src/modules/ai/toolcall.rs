@@ -2,7 +2,8 @@
 //! The tools the model calls (see `docs/ai-agent.md#tools`) and the texts that go back.
 //!
 //! The providers speak plain chat, so a call is text: a fenced block of the language `tool`
-//! in the model's answer, one JSON object per line:
+//! in the model's answer, one JSON object per line (a line that starts with `{"tool"` counts
+//! outside a block too):
 //!
 //! ```text
 //! {"tool":"read_pane","pane":1,"last":80}
@@ -99,7 +100,8 @@ pub enum Call {
 }
 
 impl Call {
-    /// The short name shown in the step log and the bar.
+    /// The short name of the tool.
+    #[cfg(test)]
     pub fn name(&self) -> &'static str {
         match self {
             Call::ReadPane { .. } => "read_pane",
@@ -124,6 +126,14 @@ pub fn parse(reply: &str, panes: usize) -> Vec<Result<Call, String>> {
                 if let Some(opened) = ["```", "~~~"].into_iter().find(|f| trimmed.starts_with(f)) {
                     fence = Some(opened);
                     tool_block = trimmed[opened.len()..].trim() == "tool";
+                } else if trimmed.starts_with("{\"tool\"") {
+                    // Models often leave out the fence (seen live); the line is still the
+                    // model's own call, with the same rights as one in a block.
+                    if calls.len() == MAX_CALLS {
+                        calls.push(Err(format!("at most {MAX_CALLS} calls per answer")));
+                        return calls;
+                    }
+                    calls.push(one(trimmed, panes));
                 }
             }
             Some(opened) => {
@@ -164,8 +174,14 @@ fn one(line: &str, panes: usize) -> Result<Call, String> {
         Ok(number)
     };
     let allowed = |keys: &[&str]| -> Result<(), String> {
-        match map.keys().find(|k| *k != "tool" && !keys.contains(&k.as_str())) {
-            Some(key) => Err(format!("unknown field \"{}\"", key.chars().take(30).collect::<String>())),
+        match map
+            .keys()
+            .find(|k| *k != "tool" && !keys.contains(&k.as_str()))
+        {
+            Some(key) => Err(format!(
+                "unknown field \"{}\"",
+                key.chars().take(30).collect::<String>()
+            )),
             None => Ok(()),
         }
     };

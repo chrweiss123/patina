@@ -648,7 +648,11 @@ fn run_program_with(
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(if stderr { Stdio::piped() } else { Stdio::null() })
+        .stderr(if stderr {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .process_group(0);
     let Ok(mut child) = crate::subprocess::retry_busy(|| command.spawn()) else {
         return Ended::NotStarted;
@@ -763,15 +767,22 @@ pub fn exec_agent(
 ) -> Remote {
     let program = &target.program;
     let resolve = resolve_argv(dir, target);
-    let (socket, new_options) = match run_program(program, &resolve, MASTER_TIMEOUT, MAX_OUTPUT, cancel) {
-        Ended::Exit(Some(0), output) => (socket_from(&output, dir), knows_new_options(&output)),
-        Ended::Cancelled => return Remote::Cancelled,
-        _ => (None, false),
-    };
+    let (socket, new_options) =
+        match run_program(program, &resolve, MASTER_TIMEOUT, MAX_OUTPUT, cancel) {
+            Ended::Exit(Some(0), output) => (socket_from(&output, dir), knows_new_options(&output)),
+            Ended::Cancelled => return Remote::Cancelled,
+            _ => (None, false),
+        };
     let Some(socket) = socket else {
         return Remote::NoShared;
     };
-    match run_program(program, &master_argv(&socket, target), MASTER_TIMEOUT, 4096, cancel) {
+    match run_program(
+        program,
+        &master_argv(&socket, target),
+        MASTER_TIMEOUT,
+        4096,
+        cancel,
+    ) {
         Ended::Exit(Some(0), _) => {}
         Ended::Cancelled => return Remote::Cancelled,
         _ => return Remote::NoShared,
@@ -2028,6 +2039,115 @@ mod tests {
         assert_eq!(state(&shown, "load"), Level::Unknown);
         assert_eq!(state(&shown, "filesystems"), Level::Unknown);
         assert_eq!(state(&shown, "failed-units"), Level::Bad);
+    }
+
+    fn agent_target(ssh: &str) -> Target {
+        let mut target = target(&launch("web01.example.com", Some("ops"))).unwrap();
+        target.program = ssh.to_owned();
+        target
+    }
+
+    #[test]
+    fn an_agent_command_is_one_more_session_of_the_shared_connection() {
+        let dir = TempDir::for_programs();
+        let replies = vec![(
+            "uptime".to_owned(),
+            "echo ' 10:00 up 3 days'; echo oops >&2; exit 0".to_owned(),
+        )];
+        let ssh = fake_ssh(&dir, "exit 0", &replies);
+        let target = agent_target(&ssh);
+        let run_dir = PathBuf::from("/run/user/1000/patina/ssh");
+        let got = exec_agent(
+            &target,
+            &run_dir,
+            "uptime",
+            Duration::from_secs(5),
+            4096,
+            &Cancel::default(),
+        );
+        let Remote::Done(Some(0), text) = got else {
+            panic!("{got:?}");
+        };
+        assert!(text.contains("up 3 days") && text.contains("[stderr]") && text.contains("oops"));
+        // Every call goes through the master (no login of its own), and only the last call
+        // carries the command, as one argument.
+        let calls = calls(&dir);
+        let last = calls.last().unwrap();
+        assert_eq!(last.last().unwrap(), "uptime");
+        assert!(calls
+            .iter()
+            .all(|call| !call.iter().any(|a| a.contains("uptime")) || call == last));
+        assert!(last.iter().any(|a| a.starts_with("ControlPath=")));
+    }
+
+    #[test]
+    fn an_agent_command_without_a_master_runs_nothing() {
+        let dir = TempDir::for_programs();
+        let replies = vec![(
+            "uptime".to_owned(),
+            "echo ran > ran-marker; exit 0".to_owned(),
+        )];
+        let ssh = fake_ssh(&dir, "exit 255", &replies);
+        let got = exec_agent(
+            &agent_target(&ssh),
+            &PathBuf::from("/run/user/1000/patina/ssh"),
+            "uptime",
+            Duration::from_secs(5),
+            4096,
+            &Cancel::default(),
+        );
+        assert_eq!(got, Remote::NoShared);
+        assert!(!calls(&dir)
+            .iter()
+            .any(|call| call.last().is_some_and(|a| a == "uptime")));
+    }
+
+    #[test]
+    fn an_agent_command_that_floods_or_hangs_is_cut_off_and_can_be_cancelled() {
+        let dir = TempDir::for_programs();
+        let replies = vec![
+            ("flood".to_owned(), "head -c 2000000 /dev/zero".to_owned()),
+            ("hang".to_owned(), "exec sleep 30".to_owned()),
+        ];
+        let ssh = fake_ssh(&dir, "exit 0", &replies);
+        let target = agent_target(&ssh);
+        let run_dir = PathBuf::from("/run/user/1000/patina/ssh");
+        let flood = exec_agent(
+            &target,
+            &run_dir,
+            "flood",
+            Duration::from_secs(5),
+            4096,
+            &Cancel::default(),
+        );
+        assert_eq!(flood, Remote::TooLarge);
+        let started = Instant::now();
+        let hang = exec_agent(
+            &target,
+            &run_dir,
+            "hang",
+            Duration::from_millis(500),
+            4096,
+            &Cancel::default(),
+        );
+        assert_eq!(hang, Remote::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let cancel = Cancel::default();
+        let stopper = cancel.clone();
+        let thread = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            stopper.cancel();
+        });
+        let hang = exec_agent(
+            &target,
+            &run_dir,
+            "hang",
+            Duration::from_secs(20),
+            4096,
+            &cancel,
+        );
+        thread.join().unwrap();
+        assert_eq!(hang, Remote::Cancelled);
     }
 
     #[test]

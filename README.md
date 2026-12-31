@@ -224,7 +224,8 @@ A short tour: [First steps](docs/getting-started.md). More in
   with Ollama or an OpenAI-compatible API, answers in Markdown, a
   [prompt injection](docs/ai-assistant.md#prompt-injection) notice, [agent
   mode](docs/ai-agent.md) with [rights](docs/ai-agent.md#rights) from read only
-  to a time-limited autonomous mode, for one, several or all panes,
+  to an autonomous mode (session only, with a [panic button](docs/ai-agent.md#panic)), reading
+  panes itself and running read commands beside the pane, for one, several or all panes,
   [classification levels](docs/ai-assistant.md#classification-levels),
   [semantic search](docs/semantic-search.md) and [runbooks or wiki pages from
   sessions](docs/ai-docs.md) for BookStack and Confluence
