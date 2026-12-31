@@ -93,17 +93,60 @@ impl Failed {
 pub fn run(plan: &Plan, place: &Place, guard: &Guard, cancel: &Cancel) -> Result<Output, Failed> {
     match place {
         Place::Local { cwd } => run_local(plan, cwd.as_deref(), guard, cancel, TIMEOUT),
-        Place::Ssh { target, dir } => {
-            match engine::exec_agent(target, dir, &plan.line(), TIMEOUT, MAX_OUTPUT, cancel) {
-                Remote::NoShared => Err(Failed::NoSharedConnection),
-                Remote::Done(exit, text) => Ok(Output { text, exit }),
-                Remote::TimedOut => Err(Failed::TimedOut),
-                Remote::TooLarge => Err(Failed::TooLarge),
-                Remote::Cancelled => Err(Failed::Cancelled),
-                Remote::NoAnswer => Err(Failed::NoSharedConnection),
+        Place::Ssh { target, dir } => run_ssh(plan, |line| {
+            engine::exec_agent(target, dir, line, TIMEOUT, MAX_OUTPUT, cancel)
+        }),
+    }
+}
+
+/// The most bytes of words asked to be resolved on a host (a line that needs more is refused).
+const MAX_RESOLVE: usize = 16 << 10;
+
+/// The line that resolves every path a word of `plan` may name on the host (`readlink -f`), or
+/// `None` when no word is left. `Err`: too many to ask.
+fn resolve_line(plan: &Plan) -> Result<Option<String>, Failed> {
+    let mut seen: Vec<&str> = Vec::new();
+    for word in plan
+        .parts
+        .iter()
+        .flat_map(|(_, stages)| stages.iter())
+        .flat_map(|argv| argv.iter().skip(1))
+    {
+        let values = [Some(word.as_str()), word.split_once('=').map(|(_, v)| v)];
+        for candidate in values.into_iter().flatten().chain(glued_values(word)) {
+            if !candidate.is_empty() && !seen.contains(&candidate) {
+                seen.push(candidate);
             }
         }
     }
+    if seen.is_empty() {
+        return Ok(None);
+    }
+    if seen.iter().map(|word| word.len() + 3).sum::<usize>() > MAX_RESOLVE {
+        return Err(Failed::Credential);
+    }
+    let words: Vec<String> = seen.iter().map(|word| format!("'{word}'")).collect();
+    Ok(Some(format!("readlink -f -- {}", words.join(" "))))
+}
+
+/// A line on an ssh host: first the links its words name are resolved there (the host's own
+/// `readlink`, nothing installed), and a word that leads to a credential ends it, as on this
+/// computer. A host without `readlink -f` (nothing printed) cannot be asked: the line runs.
+fn run_ssh(plan: &Plan, mut remote: impl FnMut(&str) -> Remote) -> Result<Output, Failed> {
+    let done = |answer: Remote| match answer {
+        Remote::NoShared | Remote::NoAnswer => Err(Failed::NoSharedConnection),
+        Remote::Done(exit, text) => Ok(Output { text, exit }),
+        Remote::TimedOut => Err(Failed::TimedOut),
+        Remote::TooLarge => Err(Failed::TooLarge),
+        Remote::Cancelled => Err(Failed::Cancelled),
+    };
+    if let Some(line) = resolve_line(plan)? {
+        let resolved = done(remote(&line))?;
+        if credential(&resolved.text, &Guard::default()) {
+            return Err(Failed::Credential);
+        }
+    }
+    done(remote(&plan.line()))
 }
 
 /// The environment of a local program: nothing of Patina's own.

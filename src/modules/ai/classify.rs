@@ -1409,8 +1409,10 @@ fn check_git(args: &[String]) -> Result<Vec<String>, Why> {
     let mut operands = 0;
     let mut listing = false;
     let mut writes_branch = false;
-    for arg in &rest[1..] {
+    for (at, arg) in rest[1..].iter().enumerate() {
         if arg == "--" {
+            // What follows are operands (`git branch -- name` makes a branch), no options.
+            operands += rest.len() - 2 - at;
             break;
         }
         if let Some(long) = arg.strip_prefix("--") {

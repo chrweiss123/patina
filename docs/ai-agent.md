@@ -368,7 +368,9 @@ alias of the pane's shell does not apply).
   or the folders of Patina itself (its configuration, secrets, rights and logs) refuses the
   command, `cat` included and also in autonomous mode. On this computer every word is
   resolved against the pane's folder and its links are followed before it is checked again,
-  so a relative path or a link to a key is no way around it.
+  so a relative path or a link to a key is no way around it. On an ssh host the links are
+  resolved by the host's own `readlink -f` in one more read-only call over the same channel
+  before the command runs (a host without `readlink -f` cannot be asked).
 
 The check runs when the model proposes a command and again right before it runs.
 A command with letters beyond ASCII (such as `grep 'Prüfung'`) only goes to a shell that takes

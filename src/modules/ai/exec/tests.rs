@@ -255,3 +255,46 @@ fn a_submodule_filter_program_never_runs() {
     }
     assert!(!matches!(classify("git describe --dirty"), Class::Read(_)));
 }
+
+#[test]
+fn a_link_on_an_ssh_host_is_resolved_there_before_the_line_runs() {
+    let mut sent: Vec<String> = Vec::new();
+    // The host says `harmless.txt` is a link to a key.
+    let answer = |line: &str, sent: &mut Vec<String>| {
+        sent.push(line.to_owned());
+        if line.starts_with("readlink") {
+            Remote::Done(Some(0), "/home/u/.ssh/id_x\n".to_owned())
+        } else {
+            Remote::Done(Some(0), "ran".to_owned())
+        }
+    };
+    let result = run_ssh(&plan("cat harmless.txt"), |line| answer(line, &mut sent));
+    assert_eq!(result, Err(Failed::Credential));
+    assert_eq!(
+        sent,
+        ["readlink -f -- 'harmless.txt'"],
+        "the line never ran"
+    );
+    // The flags of a short option hide a value too.
+    sent.clear();
+    let _ = run_ssh(&plan("grep -nfharmless.txt x"), |line| {
+        answer(line, &mut sent)
+    });
+    assert!(
+        sent[0].contains("'harmless.txt'") && sent.len() == 1,
+        "{sent:?}"
+    );
+    // Links that lead nowhere dangerous: the line runs after the question.
+    sent.clear();
+    let plain = |line: &str, sent: &mut Vec<String>| {
+        sent.push(line.to_owned());
+        Remote::Done(Some(0), "/var/log/x\n".to_owned())
+    };
+    assert!(run_ssh(&plan("cat x.log"), |line| plain(line, &mut sent)).is_ok());
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1], "cat x.log");
+    // A line without words has nothing to resolve.
+    sent.clear();
+    assert!(run_ssh(&plan("uptime"), |line| plain(line, &mut sent)).is_ok());
+    assert_eq!(sent, ["uptime"]);
+}
