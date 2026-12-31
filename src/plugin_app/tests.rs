@@ -1415,3 +1415,89 @@ fn a_counter_shows_what_its_plugin_publishes_and_a_view_item_shows_the_whole_vie
     assert!(app.plugins.counters.is_empty());
     assert!(!app.plugins.counter_update("meter", "n", "1"));
 }
+
+const KEYED: &str = r#"
+function init()
+  patina.docks.register{
+    commands = {{id = "go", title = "t", applies = "pane.is_ssh", args = {{name = "mode", kind = "text"}}}},
+    bindings = {{chord = "ctrl+alt+r", command = "go", applies = "pane.is_ssh", args = {mode = "fast"}}},
+  }
+end
+function on_command(id, args) end
+"#;
+
+#[test]
+fn the_shortcut_of_a_plugin_command_works_only_where_it_applies_and_carries_its_arguments() {
+    use iced::keyboard::{Key, Modifiers};
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let rights = &["dock.command"];
+    let bytes = package(&manifest("keyed", rights, "command = [\"go\"]"), KEYED);
+    install(&mut app, &data, &bytes, rights).expect("installed");
+    start(&mut app, "keyed").expect("runs");
+    app.sync_plugin_keys();
+    let key = Key::Character("r".into());
+    let mods = Modifiers::CTRL | Modifiers::ALT;
+    // A local pane: the shortcut is not there, the key goes to the program.
+    assert!(app.key_command(&key, mods, None).is_none());
+    // An ssh pane: it runs the command with the arguments of the shortcut.
+    let mut ctx = app.command_context(false);
+    ctx.set("pane.is_ssh", patina_when::Value::Bool(true));
+    match app.keymap.lookup_event(&key, mods, None, &ctx) {
+        patina_commands::Lookup::Run(id, args) => {
+            assert_eq!(id.as_str(), "plugin.keyed.go");
+            assert_eq!(args.text("mode"), Some("fast"));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// What a script that only makes noise can do in one call: how many requests reach the UI.
+#[test]
+fn a_plugin_that_makes_noise_cannot_fill_the_queue_of_the_ui() {
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let rights = [
+        "dock.command",
+        "ui.toast",
+        "clipboard.write",
+        "events.publish",
+    ];
+    let script = r#"
+function init() patina.docks.register{commands = {{id = "go", title = "t", category = "demo"}}} end
+function on_command(id, args)
+  local big = string.rep("x", 1000)
+  for i = 1, 20000 do
+    pcall(patina.toast.show, "info", big)
+    pcall(patina.clipboard.write, big)
+    pcall(patina.events.publish, "tick", big)
+  end
+end
+"#;
+    let bytes = package(&manifest("noisy", &rights, "command = [\"go\"]"), script);
+    install(&mut app, &data, &bytes, &rights).expect("installed");
+    start(&mut app, "noisy").expect("runs");
+    app.plugins.take_requests();
+    let _ = call(
+        &app,
+        "noisy",
+        Call::Command {
+            id: "go".into(),
+            args: vec![],
+        },
+    );
+    let mut queued = 0;
+    loop {
+        let batch = app.plugins.take_requests().len();
+        queued += batch;
+        if batch == 0 {
+            break;
+        }
+    }
+    let most = super::api::NOTICES_PER_10S + super::api::REQUESTS_PER_10S;
+    assert!(queued <= most, "{queued} requests queued by one call");
+    assert!(
+        queued >= super::api::NOTICES_PER_10S,
+        "{queued}: the quiet ones still pass"
+    );
+}

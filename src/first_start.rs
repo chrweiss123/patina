@@ -13,6 +13,10 @@
 //!   in the user's home; a folder of another user is not touched. Where one such problem or a
 //!   rename that fails is found, nothing is renamed or only what was done stays; the next start
 //!   goes on, and the notice says what is open.
+//! * All or nothing: a rename that fails takes back the ones before it (a folder that is a mount
+//!   point, for example), so 3.0 never starts with half of the old folders renamed.
+//! * While a Patina runs on the old folders (it holds the session lock of the old state folder),
+//!   nothing is renamed: that Patina would write its files into the new folders again.
 //! * Without an absolute `HOME` nothing is touched.
 
 use std::ffi::{CString, OsString};
@@ -29,6 +33,9 @@ use crate::i18n::{fill, tr};
 
 /// The file in the config folder that says the folders are 3.0's.
 pub const MARKER: &str = "format-3";
+/// A file in a fresh folder of 3.0 (the config folder has the marker): a later start never
+/// renames such a folder, also when an earlier start was cut off after it made the folder.
+const TAG: &str = ".format-3";
 /// Appended to the name of a renamed folder.
 const SUFFIX: &str = ".vor-3.0";
 /// Most names tried for one folder.
@@ -94,6 +101,8 @@ pub enum Problem {
     LinkOutsideHome,
     /// It belongs to another user.
     NotYours,
+    /// A Patina runs on the old folders (it holds the session lock): they stay for now.
+    Running,
     /// The system refused (the text of the error).
     Failed(String),
 }
@@ -124,10 +133,28 @@ fn found(bases: &Bases) -> (Vec<PathBuf>, Vec<(PathBuf, Problem)>) {
             Ok(meta) if meta.is_symlink() && !folder.starts_with(&bases.home) => {
                 problems.push((folder, Problem::LinkOutsideHome));
             }
+            Ok(_) if folder.join(TAG).symlink_metadata().is_ok() => {}
+            // Looked at first: a parent that refuses is found before the first rename.
+            Ok(_) if !parent_is_writable(&folder) => problems.push((
+                folder,
+                Problem::Failed(io::Error::from_raw_os_error(libc::EACCES).to_string()),
+            )),
             Ok(_) => folders.push(folder),
         }
     }
     (folders, problems)
+}
+
+/// Whether new names can be made in the folder that holds `folder`.
+fn parent_is_writable(folder: &Path) -> bool {
+    let Some(parent) = folder
+        .parent()
+        .and_then(|parent| CString::new(parent.as_os_str().as_bytes()).ok())
+    else {
+        return false;
+    };
+    // SAFETY: a NUL-terminated path that lives for the call.
+    unsafe { libc::access(parent.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
 }
 
 /// Whether the folders of an earlier version wait for the first start (nothing is changed).
@@ -161,6 +188,10 @@ fn lock(config_home: &Path) -> Option<fs::File> {
 
 /// `rename(from, to)` that never replaces `to`: `AlreadyExists` instead.
 fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if tests::FAIL_FROM.with(|fail| fail.borrow().as_deref() == Some(from)) {
+        return Err(io::Error::from_raw_os_error(libc::EBUSY));
+    }
     let cstr = |path: &Path| {
         CString::new(path.as_os_str().as_bytes())
             .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
@@ -225,24 +256,43 @@ pub fn run_in(bases: &Bases) -> Report {
         report.problems = problems;
         return report;
     }
+    let state = bases.state.join("patina");
+    if !folders.is_empty()
+        && !crate::session_state::lock_is_free(&state.join(crate::session_state::FILE_NAME))
+    {
+        report.problems.push((state, Problem::Running));
+        return report;
+    }
     for folder in folders {
         match rename_aside(&folder) {
             Ok(to) => report.renamed.push((folder, to)),
+            // Gone since it was looked at: two homes set to one folder (XDG_STATE_HOME = XDG_DATA_HOME).
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => {
                 report
                     .problems
                     .push((folder, Problem::Failed(error.to_string())));
-                return report;
+                // All or nothing: what was renamed goes back (what cannot go back stays listed).
+                report
+                    .renamed
+                    .retain(|(from, to)| rename_noreplace(to, from).is_err());
+                break;
             }
         }
     }
-    // The fresh folders; the config folder comes with the marker.
+    // The fresh folders, also after a rename that failed (the next start must not take what
+    // 3.0 puts there meanwhile for an old folder); the config folder comes with the marker.
     for (old, _) in report
         .renamed
         .iter()
         .filter(|(old, _)| *old != bases.config.join("patina"))
     {
-        let _ = fs::DirBuilder::new().mode(0o700).create(old);
+        if fs::DirBuilder::new().mode(0o700).create(old).is_ok() {
+            let _ = crate::config::write_new(&old.join(TAG), b"");
+        }
+    }
+    if !report.problems.is_empty() {
+        return report;
     }
     let text = report.renamed.iter().fold(
         "Patina 3.0 started on these folders. The folders of an earlier version were renamed:\n"
@@ -264,6 +314,8 @@ static REPORT: OnceLock<Report> = OnceLock::new();
 /// The first start of this process (once; the same report for every call).
 pub fn run() -> &'static Report {
     REPORT.get_or_init(|| {
+        // The settings are not 3.0's yet: the language of the system (the start sets its own later).
+        crate::i18n::set_language(crate::i18n::detect_system_language());
         let Some(bases) = Bases::from_env() else {
             return Report::default();
         };
@@ -319,6 +371,10 @@ fn lines(report: &Report, home: Option<&Path>) -> Vec<String> {
     }
     for (folder, problem) in &report.problems {
         let reason = match problem {
+            Problem::Running => {
+                out.push(tr("Patina 3.0 did not rename the folders of your earlier version because a Patina still runs on them: close all its windows, then start Patina again").to_owned());
+                continue;
+            }
             Problem::LinkOutsideHome => {
                 tr("it is a link that does not lie in your home folder").to_owned()
             }
@@ -591,6 +647,29 @@ mod tests {
     }
 
     #[test]
+    fn a_start_cut_off_halfway_never_renames_what_3_0_made_meanwhile() {
+        let temp = TempDir::new();
+        let b = bases(&temp);
+        put(&b.config.join("patina/config.toml"), "old\n", 0o600);
+        put(&b.state.join("patina/y"), "old\n", 0o600);
+        // A start that was cut off: the data folder was renamed and 3.0 made a fresh one
+        // (with its tag) and keeps a file there; the config folder is still the old one.
+        put(&b.data.join("patina.vor-3.0/x"), "old\n", 0o600);
+        put(&b.data.join("patina/vault"), "new\n", 0o600);
+        put(&b.data.join("patina").join(TAG), "", 0o600);
+        let second = run_in(&b);
+        assert_eq!(second.problems, vec![]);
+        assert!(
+            b.data.join("patina/vault").is_file(),
+            "3.0's data stays: {second:?}"
+        );
+        assert!(!b.data.join("patina.vor-3.0-2").exists());
+        assert!(b.state.join("patina.vor-3.0/y").is_file());
+        assert!(b.marker().is_file());
+        assert_eq!(run_in(&b), Report::default());
+    }
+
+    #[test]
     fn two_starts_at_once_rename_once() {
         let temp = TempDir::new();
         let b = bases(&temp);
@@ -618,6 +697,115 @@ mod tests {
         assert_eq!(renamed, 3, "{reports:?}");
         assert!(!b.config.join("patina.vor-3.0-2").exists());
         assert!(b.config.join("patina.vor-3.0/config.toml").is_file());
+        assert!(b.marker().is_file());
+    }
+
+    thread_local! {
+        /// A folder whose rename fails (a mount point, for example).
+        pub(super) static FAIL_FROM: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    }
+
+    #[test]
+    fn a_failed_rename_takes_back_the_ones_before_it() {
+        let temp = TempDir::new();
+        let b = bases(&temp);
+        old_folders(&b);
+        // The state folder is the second to go: the data folder was renamed by then.
+        FAIL_FROM.with(|fail| *fail.borrow_mut() = Some(b.state.join("patina")));
+        let report = run_in(&b);
+        FAIL_FROM.with(|fail| *fail.borrow_mut() = None);
+        assert_eq!(
+            report.problems,
+            vec![(
+                b.state.join("patina"),
+                Problem::Failed(io::Error::from_raw_os_error(libc::EBUSY).to_string())
+            )]
+        );
+        assert_eq!(report.renamed, vec![]);
+        // Everything is where it was, the marker is not there, and the next start does it all.
+        assert!(b.data.join("patina/secrets/vault").is_file());
+        assert!(b.config.join("patina/config.toml").is_file());
+        assert!(!b.data.join("patina.vor-3.0").exists() && !b.marker().exists());
+        assert_eq!(run_in(&b).renamed.len(), 3);
+        assert!(!b.data.join("patina.vor-3.0-2").exists());
+    }
+
+    #[test]
+    fn a_config_home_that_refuses_is_found_before_anything_is_renamed() {
+        // A user that may write anywhere (root) cannot show it.
+        // SAFETY: plain system call without arguments.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let temp = TempDir::new();
+        let b = bases(&temp);
+        old_folders(&b);
+        fs::set_permissions(&b.config, fs::Permissions::from_mode(0o555)).unwrap();
+        let report = run_in(&b);
+        fs::set_permissions(&b.config, fs::Permissions::from_mode(0o755)).unwrap();
+        // The config folder is the last to be renamed; the data and state folders stay too.
+        assert_eq!(report.renamed, vec![]);
+        assert_eq!(report.problems.len(), 1, "{report:?}");
+        assert!(b.data.join("patina/secrets/vault").is_file());
+        assert!(b.state.join("patina/session.json").is_file());
+        assert!(!b.data.join("patina.vor-3.0").exists());
+    }
+
+    #[test]
+    fn homes_set_to_the_same_folder_are_renamed_once() {
+        let temp = TempDir::new();
+        let mut b = bases(&temp);
+        b.state = b.data.clone();
+        put(&b.data.join("patina/vault"), "old\n", 0o600);
+        put(&b.config.join("patina/config.toml"), "old\n", 0o600);
+        let report = run_in(&b);
+        assert_eq!(report.problems, vec![]);
+        assert_eq!(report.renamed.len(), 2, "{report:?}");
+        assert!(b.data.join("patina.vor-3.0/vault").is_file());
+        assert!(b.marker().is_file());
+    }
+
+    /// Holds the session lock of the state folder, as a running Patina does.
+    fn hold_session_lock(b: &Bases) -> fs::File {
+        use std::os::fd::AsRawFd;
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(b.state.join("patina/session.json.lock"))
+            .unwrap();
+        // SAFETY: `flock` on a descriptor that `file` owns.
+        let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        assert_eq!(locked, 0);
+        file
+    }
+
+    #[test]
+    fn a_running_patina_keeps_the_old_folders_until_it_ends() {
+        let temp = TempDir::new();
+        let b = bases(&temp);
+        old_folders(&b);
+        let running = hold_session_lock(&b);
+        let report = run_in(&b);
+        assert_eq!(
+            report.problems,
+            vec![(b.state.join("patina"), Problem::Running)]
+        );
+        assert_eq!(report.renamed, vec![]);
+        assert!(b.config.join("patina/config.toml").is_file());
+        assert!(b.data.join("patina/secrets/vault").is_file());
+        assert!(!b.marker().exists());
+        // The notice says what to do, in both languages.
+        assert!(lines(&report, Some(&b.home))[0].contains("close all its windows"));
+        crate::i18n::set_language(crate::i18n::Lang::De);
+        let de = lines(&report, Some(&b.home)).join("\n");
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        assert!(de.contains("Schließe alle seine Fenster"), "{de}");
+        // Once it has ended, the next start renames.
+        drop(running);
+        let report = run_in(&b);
+        assert_eq!(report.problems, vec![]);
+        assert_eq!(report.renamed.len(), 3);
         assert!(b.marker().is_file());
     }
 

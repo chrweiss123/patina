@@ -666,3 +666,40 @@ fn bindings_of_one_owner_are_told_apart_by_command_and_chord() {
     c.bindings.push(again);
     assert!(problems(&c).contains(&Problem::Duplicate));
 }
+
+#[test]
+fn many_default_on_items_never_overfill_a_bar() {
+    // Five modules with 20 items each (the owner's limit is 64 over all bars): together more
+    // than a bar holds. What does not fit stays out of the bar, and the layout stays valid, so
+    // that an edit of it (and the file) is still possible.
+    let parts: Vec<(String, Contributions)> = (0..5)
+        .map(|m| {
+            let items = (0..20)
+                .map(|i| item(&format!("i{i}"), Bar::StatusBar, i, true))
+                .collect();
+            (
+                format!("m{m}"),
+                Contributions {
+                    status_items: items,
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    let parts: Vec<(&str, Contributions)> = parts
+        .iter()
+        .map(|(id, c)| (id.as_str(), c.clone()))
+        .collect();
+    let act = active_with(&parts);
+    let res = BarLayout::default().resolve(&act);
+    assert_eq!(res.layout.status.len(), MAX_PER_BAR);
+    assert!(res.layout.validate().is_ok());
+    // An item the user put in is never the one that is left out.
+    let user = BarLayout {
+        status: vec![r("m4", "i19")],
+        ..Default::default()
+    };
+    let res = user.resolve(&act);
+    assert_eq!(res.layout.status[0], r("m4", "i19"));
+    assert_eq!(res.layout.status.len(), MAX_PER_BAR);
+}

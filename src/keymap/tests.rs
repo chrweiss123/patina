@@ -521,6 +521,7 @@ fn plugin_commands() -> Vec<PluginCommand> {
             command: command.into(),
             title: format!("Alarms: {command}"),
             default: Some(chord(default)),
+            ..PluginCommand::default()
         })
         .collect()
 }
@@ -603,4 +604,102 @@ fn every_command_has_a_title_in_both_languages() {
         assert_eq!(keymap.title_of(id.as_str()), row.english, "{id}");
         assert!(crate::i18n::tests::has_german(row.english), "{id}");
     }
+}
+
+mod modules_and_overrides {
+    use super::*;
+    use crate::i18n::Lang;
+    use crate::modules::ModulesApp;
+
+    fn with_modules(off: &[&str]) -> Keymap {
+        let mut modules = ModulesApp::open(None);
+        for id in off {
+            modules.switch(id, false).unwrap();
+        }
+        let mut keymap = Keymap::default();
+        let problems = modules.apply(&mut keymap);
+        assert!(problems.is_empty(), "{problems:?}");
+        keymap
+    }
+
+    #[test]
+    fn titles_of_every_command_in_both_languages() {
+        let keymap = Keymap::with_builtin_modules();
+        for lang in [Lang::En, Lang::De] {
+            crate::i18n::set_language(lang);
+            for id in keymap.ids() {
+                let title = keymap.title_of(id.as_str());
+                assert!(
+                    !title.is_empty() && title != id.as_str() && !title.contains('{'),
+                    "{lang:?} {id}: {title:?}"
+                );
+            }
+        }
+        crate::i18n::set_language(Lang::En);
+    }
+
+    #[test]
+    fn a_user_chord_of_a_module_that_is_off_is_no_conflict() {
+        let mut keymap = Keymap::with_builtin_modules();
+        keymap.set_id("ai.toggle", chord("ctrl+shift+x")).unwrap();
+        assert_eq!(keymap.conflicts_of("pane.maximize").len(), 1);
+        let mut modules = ModulesApp::open(None);
+        modules.switch("ai", false).unwrap();
+        let problems = modules.apply(&mut keymap);
+        assert!(problems.is_empty());
+        assert!(keymap.overrides().contains_key("ai.toggle"));
+        assert!(
+            keymap.conflicts_of("pane.maximize").is_empty(),
+            "{:?}",
+            keymap.conflicts_of("pane.maximize")
+        );
+        assert!(!keymap.has_conflicts());
+        assert!(keymap
+            .clashes("pane.maximize", &chord("ctrl+shift+x"))
+            .is_empty());
+    }
+
+    #[test]
+    fn overrides_of_a_module_off_at_start_come_back_with_it() {
+        let mut overrides = BTreeMap::new();
+        overrides.insert("ai.toggle".to_owned(), "ctrl+shift+alt+q".to_owned());
+        overrides.insert("filler.insert".to_owned(), "ctrl+alt+9".to_owned());
+        overrides.insert("clipboard.history".to_owned(), String::new());
+        let (mut keymap, notices) =
+            Keymap::from_overrides_on(with_modules(&["ai", "filler", "clipboard"]), &overrides);
+        assert!(notices.is_empty(), "{notices:?}");
+        assert_eq!(keymap.overrides(), overrides);
+        let modules = ModulesApp::open(None);
+        assert!(modules.apply(&mut keymap).is_empty());
+        assert_eq!(
+            keymap.chord_of("ai.toggle"),
+            Some(chord("ctrl+shift+alt+q"))
+        );
+        assert_eq!(keymap.chord_of("filler.insert"), Some(chord("ctrl+alt+9")));
+        assert_eq!(keymap.chord_of("clipboard.history"), None);
+        assert!(!keymap.has_conflicts());
+        assert_eq!(keymap.overrides(), overrides);
+    }
+}
+
+#[test]
+fn a_chord_given_to_two_commands_goes_to_the_one_set_last_and_survives_a_restart() {
+    let mut keymap = Keymap::default();
+    let ctrl_alt = Modifiers::CTRL | Modifiers::ALT;
+    keymap.set(Action::Copy, chord("ctrl+alt+x")).unwrap();
+    let others = keymap.set(Action::Paste, chord("ctrl+alt+x")).unwrap();
+    assert_eq!(others, [Action::Copy.command()]);
+    assert_eq!(
+        pressed(&keymap, character("x"), ctrl_alt),
+        Some(Action::Paste)
+    );
+    assert_eq!(keymap.chord(Action::Copy), None);
+    assert!(!keymap.has_conflicts());
+    let (again, notices) = Keymap::from_overrides(&keymap.overrides());
+    assert!(notices.is_empty(), "{notices:?}");
+    assert_eq!(again, keymap);
+    assert_eq!(
+        pressed(&again, character("x"), ctrl_alt),
+        Some(Action::Paste)
+    );
 }

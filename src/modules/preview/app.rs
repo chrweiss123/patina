@@ -121,8 +121,42 @@ impl App {
         let Some(Foreign { kind, state }) = pane.foreign.as_ref() else {
             return;
         };
-        if kind.as_str() != PANE_KIND || !self.preview_enabled() {
+        if kind.as_str() != PANE_KIND {
             return;
+        }
+        let state = state.clone();
+        if let Some(title) = self.preview_attach_state(pane.id, &state) {
+            pane.title = title;
+        }
+    }
+
+    /// The module went on: every preview pane that stood as a placeholder while it was off gets
+    /// its view and reads its file again.
+    pub(crate) fn preview_reattach(&mut self) {
+        let waiting: Vec<(PaneId, serde_json::Value)> = self
+            .all_panes()
+            .filter(|pane| !self.previews.contains_key(&pane.id))
+            .filter_map(|pane| match &pane.foreign {
+                Some(Foreign { kind, state }) if kind.as_str() == PANE_KIND => {
+                    Some((pane.id, state.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        for (id, state) in waiting {
+            if let Some(title) = self.preview_attach_state(id, &state) {
+                if let Some(pane) = self.any_pane_mut(id) {
+                    pane.title = title;
+                }
+            }
+        }
+    }
+
+    /// The view of the preview pane `id` saved as `state`; its title. `None` while the module is
+    /// off.
+    fn preview_attach_state(&mut self, id: PaneId, state: &serde_json::Value) -> Option<String> {
+        if !self.preview_enabled() {
+            return None;
         }
         let saved: Saved = serde_json::from_value(state.clone()).unwrap_or_default();
         let had_host = saved.launch.is_some();
@@ -138,7 +172,7 @@ impl App {
             String::new()
         };
         let host = launch.as_ref().map(Launch::title);
-        let mut state = view::State::new(pane.id, &path, host.as_deref(), self.preview_settings());
+        let mut state = view::State::new(id, &path, host.as_deref(), self.preview_settings());
         let mut due = false;
         if path.is_empty() {
             // nothing to read: the path field waits
@@ -147,13 +181,13 @@ impl App {
         } else {
             due = true;
         }
-        pane.title = if path.is_empty() {
+        let title = if path.is_empty() {
             tr("Preview").to_owned()
         } else {
             file_name(&path)
         };
         self.previews.insert(
-            pane.id,
+            id,
             PreviewPane {
                 state,
                 launch,
@@ -162,6 +196,7 @@ impl App {
                 due,
             },
         );
+        Some(title)
     }
 
     /// What the pane is saved as now.
@@ -188,6 +223,12 @@ impl App {
             self.show_toast(tr("This path cannot be shown.").to_owned());
             return Task::none();
         }
+        // A path of this computer may start with `~/` (the command `preview.open` takes one too).
+        let path = &if launch.is_none() {
+            expand_tilde(path)
+        } else {
+            path.to_owned()
+        };
         let saved = Saved {
             path: path.to_owned(),
             launch: launch
@@ -849,5 +890,16 @@ mod tests {
         );
         let _ = app.previews_due();
         assert!(app.previews.is_empty());
+    }
+    #[test]
+    fn a_path_with_a_tilde_opens_from_the_home_folder_for_the_command_too() {
+        let mut app = app();
+        let _ = app.open_preview("~/notes.md", None);
+        let id = app.focused().id;
+        let shown = app.previews[&id].state.path.clone();
+        assert_eq!(shown, expand_tilde("~/notes.md"));
+        if crate::envpath::home().is_some() {
+            assert!(!shown.starts_with('~'), "{shown}");
+        }
     }
 }

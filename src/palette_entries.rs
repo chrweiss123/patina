@@ -806,7 +806,10 @@ fn commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             .palette
             .and_then(|expr| When::parse(expr).ok())
             .is_some_and(|when| when.eval(&ctx));
-        if !offered || registry.resolve(id, &ctx).is_err() {
+        if !offered
+            || registry.resolve(id, &ctx).is_err()
+            || !crate::commands_app::policy_leaves_open(snapshot.keymap, id)
+        {
             continue;
         }
         let (english, value) = match title_now(row.id, snapshot) {
@@ -843,7 +846,9 @@ fn module_command(
     out: &mut Vec<PaletteEntry>,
 ) {
     let keymap = snapshot.keymap;
-    if keymap.registry().resolve(id, ctx).is_err() {
+    if keymap.registry().resolve(id, ctx).is_err()
+        || !crate::commands_app::policy_leaves_open(keymap, id)
+    {
         return;
     }
     // A context menu entry that the palette lists under entries of its own (the VPN profiles).
@@ -1079,6 +1084,7 @@ const MAX_PLUGIN_COMMANDS: usize = 200;
 /// One entry per command of a running plugin; the hint always names the plugin (a plugin cannot
 /// pass a command off as one of Patina's own) and marks a powerful one.
 fn plugin_commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let ctx = snapshot.context();
     for command in snapshot.plugin_commands.iter().take(MAX_PLUGIN_COMMANDS) {
         let title = plain(&command.title);
         if title.is_empty() {
@@ -1118,6 +1124,14 @@ fn plugin_commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             });
             continue;
         }
+        // The command's own `applies`: it is offered only where it holds (a command the keymap
+        // does not know yet is offered).
+        let global = crate::keymap::plugin_id(&command.plugin, &command.id);
+        let global_id = patina_ids::CommandId(global.clone());
+        let registry = snapshot.keymap.registry();
+        if registry.get(&global_id).is_some() && registry.resolve(&global_id, &ctx).is_err() {
+            continue;
+        }
         let hint = fill(
             match command.powerful {
                 Powerful::No => tr("Plugin: {plugin}"),
@@ -1138,7 +1152,7 @@ fn plugin_commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             title,
             alt_title: None,
             hint: Some(hint),
-            shortcut: None,
+            shortcut: Some(snapshot.keymap.label_of(&global)).filter(|key| !key.is_empty()),
             command: Command::Plugin {
                 plugin: command.plugin.clone(),
                 command: command.id.clone(),

@@ -1751,6 +1751,69 @@ mod tests {
         assert!(imported.problems.is_empty());
     }
 
+    /// An export of 2.4 (the settings of the fixture of its last release) is what the upgrade
+    /// page promises can be loaded: the preview names what changes, the import takes the values
+    /// 3.0 knows and leaves out what it does not, and writes a backup first.
+    #[test]
+    fn an_export_made_with_2_4_can_be_imported() {
+        let dir = TempDir::new();
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/upgrade/2.4.x/config/config.toml");
+        let text = fs::read_to_string(fixture).unwrap();
+        let bundle = Bundle {
+            meta: bundle::Meta {
+                format: 5,
+                patina: "2.4.0".into(),
+                created: 1_700_000_000,
+                areas: [Area::Settings].into_iter().collect(),
+            },
+            texts: [(Area::Settings, text)].into_iter().collect(),
+            themes: Vec::new(),
+        };
+        let path = dir.0.join("old.patina-export");
+        fs::write(&path, bundle::write(&bundle).unwrap()).unwrap();
+        let loaded = load(&path, &sources()).unwrap();
+        // Nothing of the file is refused or dropped silently.
+        assert!(
+            loaded.imported.problems.is_empty(),
+            "{:?}",
+            loaded.imported.problems
+        );
+        assert!(
+            loaded.imported.notices.is_empty(),
+            "{:?}",
+            loaded.imported.notices
+        );
+        let choices = [(Area::Settings, Mode::Merge)].into_iter().collect();
+        let preview =
+            crate::transfer::preview::preview(&loaded.imported, &loaded.current, &choices);
+        assert!(preview[0].problem.is_none() && preview[0].changes.len() > 50);
+        let applied = apply(
+            &loaded.imported,
+            &choices,
+            &sources(),
+            Some(&dir.0.join("backups")),
+            1_700_000_100,
+        )
+        .unwrap();
+        let settings = applied.settings.unwrap();
+        assert_eq!(
+            settings.general.language,
+            crate::config::LanguageSetting::German
+        );
+        assert!(!settings.general.check_updates && settings.general.persistent_sessions);
+        assert_eq!(
+            settings.appearance.font_family.as_deref(),
+            Some("Fira \"Code\" \\ Mono")
+        );
+        assert_eq!(settings.secrets.lock_after_minutes, 45);
+        assert_eq!(settings.secrets.kdbx_files.len(), 2);
+        // The settings of this device (the font size here) stay as they are.
+        assert!((settings.appearance.font_size - 21.0).abs() < f32::EPSILON);
+        assert_eq!(settings.profiles.list.len(), 2);
+        assert!(applied.backup.is_some_and(|backup| backup.is_file()));
+    }
+
     #[test]
     fn only_the_newest_backups_are_kept() {
         let dir = TempDir::new();

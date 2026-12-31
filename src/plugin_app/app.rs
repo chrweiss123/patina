@@ -262,11 +262,13 @@ impl App {
         Task::batch(tasks)
     }
 
-    /// The title of a plugin for texts to the user.
+    /// The title of a plugin for texts to the user, with its id (the folder name, which no plugin
+    /// can choose twice) unless the title is the id: a plugin titled like another one, or like
+    /// Patina, cannot pass for it in a toast or a question.
     pub(crate) fn plugin_title(&self, id: &str) -> String {
         self.plugins
             .find(id)
-            .map(|p| crate::plugin::shown(p.title(), 60))
+            .map(|p| crate::plugin::labelled(p.title(), id))
             .unwrap_or_else(|| id.to_owned())
     }
 
@@ -475,7 +477,7 @@ impl App {
         self.run_plugin_command_with(plugin, command, Vec::new())
     }
 
-    fn run_plugin_command_with(
+    pub(crate) fn run_plugin_command_with(
         &mut self,
         plugin: &str,
         command: &str,
@@ -565,13 +567,15 @@ impl App {
                 let owner = c.owner.as_str().strip_prefix("plugin.")?;
                 let id = PluginId(owner.to_owned());
                 let command = super::convert::local(&id, c.value.id.as_str())?;
-                let default = self
+                let binding = self
                     .plugins
                     .active
                     .bindings
                     .iter()
                     .find(|b| b.owner == c.owner && b.value.command == c.value.id)
-                    .and_then(|b| crate::keymap::Chord::parse(&b.value.chord.to_string()).ok());
+                    .map(|b| &b.value);
+                let default =
+                    binding.and_then(|b| crate::keymap::Chord::parse(&b.chord.to_string()).ok());
                 Some(crate::keymap::PluginCommand {
                     plugin: owner.to_owned(),
                     command: command.to_owned(),
@@ -583,6 +587,10 @@ impl App {
                         ],
                     ),
                     default,
+                    when: c.value.when.clone(),
+                    specs: c.value.args.clone(),
+                    key_when: binding.map(|b| b.when.clone()).unwrap_or_default(),
+                    key_args: binding.map(|b| b.args.clone()).unwrap_or_default(),
                 })
             })
             .collect()
@@ -675,6 +683,11 @@ impl App {
 
     /// Asks the plugins that have a tree open for a new one.
     pub(crate) fn plugin_fetch_trees(&mut self) -> Task<Message> {
+        // The tree of a pane that is closed is not kept (pane numbers are never used twice).
+        let open = self.plugin_pane_keys();
+        self.plugins
+            .trees
+            .retain(|key, _| key.kind != super::TreeKind::Pane || open.contains(key));
         let keys = self.plugin_wanted_trees();
         self.plugin_refresh_trees(keys)
     }

@@ -358,7 +358,7 @@ pub fn plugin_id(plugin: &str, command: &str) -> String {
 }
 
 /// A command of a plugin as the app hands it over (API 4 and later).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PluginCommand {
     pub plugin: String,
     pub command: String,
@@ -366,6 +366,12 @@ pub struct PluginCommand {
     pub title: String,
     /// The shortcut the manifest asks for; only given when the plugin may have shortcuts.
     pub default: Option<Chord>,
+    /// Where the command is offered (`applies`) and the arguments it takes.
+    pub when: When,
+    pub specs: Vec<patina_commands::ArgSpec>,
+    /// Where the shortcut works (`applies` of the shortcut) and the arguments it passes.
+    pub key_when: When,
+    pub key_args: patina_commands::Args,
 }
 
 impl PluginCommand {
@@ -377,6 +383,23 @@ impl PluginCommand {
 /// The module that owns the commands of a plugin.
 fn plugin_owner(plugin: &str) -> String {
     format!("{PLUGIN_PREFIX}{plugin}")
+}
+
+/// Whether the line of the shortcut `id` is kept although no command of this run has it: a plugin
+/// that is not loaded now, a module that is switched off. Saving must not lose it.
+fn is_kept_id(id: &str) -> bool {
+    valid_id(id)
+        && (id.starts_with(PLUGIN_PREFIX)
+            || id.split('.').next().is_some_and(|word| {
+                crate::commands_facts::MODULES.contains(&word) && id.contains('.')
+            }))
+}
+
+/// Whether a line of `[keys]` is one of this version: a command of the table, of a plugin or of a
+/// module. Other lines (ids of another version) are not read and not touched when the shortcuts
+/// are saved.
+pub fn is_own_id(id: &str) -> bool {
+    commands_table::row_of(id).is_some() || is_kept_id(id)
 }
 
 /// The command a table row stands for.
@@ -508,14 +531,7 @@ impl Keymap {
         let mut taken: BTreeSet<Chord> = BTreeSet::new();
         for (id, text) in lines {
             let known = keymap.registry.get(&CommandId(id.clone())).is_some();
-            // A plugin that is not loaded now keeps its line (saving must not lose it); so does
-            // a module that is switched off.
-            let plugin = valid_id(id)
-                && (id.starts_with(PLUGIN_PREFIX)
-                    || id.split('.').next().is_some_and(|word| {
-                        crate::commands_facts::MODULES.contains(&word) && id.contains('.')
-                    }));
-            if !known && !plugin {
+            if !known && !is_kept_id(id) {
                 notices.push(fill(
                     tr("Unknown shortcut action \"{id}\" ignored."),
                     &[("id", &id.chars().take(64).collect::<String>())],
@@ -717,14 +733,33 @@ impl Keymap {
     /// The other commands that already use `chord` where a binding of `id` could apply: what
     /// the settings page warns about.
     pub fn clashes(&self, id: &str, chord: &Chord) -> Vec<CommandId> {
-        self.map
-            .would_conflict(&CommandId(id.to_owned()), chord, &When::always())
+        let mut others = self
+            .map
+            .would_conflict(&CommandId(id.to_owned()), chord, &When::always());
+        others.retain(|other| self.offered(other));
+        others
+    }
+
+    /// Whether the command is offered now: known, and its module is on. The shortcut of a command
+    /// that is not (its module is off, its plugin is not loaded) takes no key from anyone, so it
+    /// is no conflict either; the user's line for it stays and counts again when it is back.
+    fn offered(&self, id: &CommandId) -> bool {
+        self.registry
+            .get(id)
+            .is_some_and(|command| self.registry.is_owner_enabled(&command.owner))
+    }
+
+    /// The conflicts of the commands that are offered now.
+    fn live_conflicts(&self) -> Vec<patina_commands::Conflict> {
+        let mut conflicts = self.map.conflicts();
+        conflicts.retain(|c| self.offered(&c.first.command) && self.offered(&c.second.command));
+        conflicts
     }
 
     /// The commands that share a chord with `id` right now (the red marker of the settings).
     pub fn conflicts_of(&self, id: &str) -> Vec<CommandId> {
         let mut out = BTreeSet::new();
-        for conflict in self.map.conflicts() {
+        for conflict in self.live_conflicts() {
             for (mine, other) in [
                 (&conflict.first, &conflict.second),
                 (&conflict.second, &conflict.first),
@@ -740,7 +775,7 @@ impl Keymap {
     /// Whether any two live bindings clash.
     #[cfg(test)]
     pub fn has_conflicts(&self) -> bool {
-        !self.map.conflicts().is_empty()
+        !self.live_conflicts().is_empty()
     }
 
     /// Gives a command a chord of the user's. Reserved chords are refused; a chord another
@@ -820,12 +855,10 @@ impl Keymap {
                 // user's and those of plugins loaded before win.
                 let taken = self.map.all().iter().any(|binding| binding.chord == chord);
                 let source = Source::Plugin(PluginId(command.plugin.clone()));
-                if taken
-                    || self
-                        .map
-                        .add(Binding::new(chord, id.clone(), source))
-                        .is_err()
-                {
+                let binding = Binding::new(chord, id.clone(), source)
+                    .with_when(command.key_when.clone())
+                    .with_args(command.key_args.clone());
+                if taken || self.map.add(binding).is_err() {
                     log::warn!("the shortcut of the plugin command {id} was refused");
                 }
             }
@@ -843,8 +876,8 @@ impl Keymap {
             owner,
             title: MsgRef::new(&format!("cmd-{}", id.as_str().replace('.', "-"))),
             category: "plugin",
-            args: Vec::new(),
-            when: When::always(),
+            args: command.specs.clone(),
+            when: command.when.clone(),
             right: Some(Right("commands.invoke".to_owned())),
             repeats: false,
         });

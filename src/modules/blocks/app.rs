@@ -217,6 +217,13 @@ impl App {
         self.add_notice(notice);
     }
 
+    /// The zone the start times of commands are shown in (`None`: off). They are part of what the
+    /// module shows, so the setting has no effect while the module is off (its row is gone then).
+    pub(crate) fn block_stamps(&self) -> Option<crate::clock::ClockZone> {
+        (self.settings.extras.block_timestamps && self.modules.is_enabled(super::ID))
+            .then_some(self.settings.meter.clock)
+    }
+
     /// "Run again": the block's command goes into the shell's command line like a snippet
     /// that does not press Enter (bracketed paste; the live-host guard asks when the user
     /// presses Enter). Only into the block's own pane, never to the other panes of a broadcast:

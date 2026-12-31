@@ -261,3 +261,18 @@ fn the_texts_are_in_german_and_english() {
     assert_eq!(entry.title, "Befehlsblock: Befehl kopieren");
     let _ = app.switch_module("blocks", false);
 }
+
+/// The start time at a command block is shown by this module: off, the row of the setting is
+/// gone and the times must be gone too (the feature must not run without a way to switch it).
+#[test]
+fn the_start_times_follow_the_module_with_their_setting() {
+    let mut app = crate::test_env::app();
+    assert!(app.block_stamps().is_none(), "off by default");
+    app.settings.extras.block_timestamps = true;
+    assert!(app.block_stamps().is_some());
+    let _ = app.switch_module("blocks", false);
+    assert!(app.block_stamps().is_none());
+    assert!(app.settings.extras.block_timestamps, "the setting stays");
+    let _ = app.switch_module("blocks", true);
+    assert!(app.block_stamps().is_some());
+}

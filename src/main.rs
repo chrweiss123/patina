@@ -219,6 +219,8 @@ mod table_app;
 mod table_card;
 mod tabmenu;
 mod tap;
+#[cfg(test)]
+mod terminal_core_tests;
 mod terminal_settings;
 #[cfg(test)]
 mod test_dir;
@@ -474,7 +476,22 @@ fn main() -> iced::Result {
         }
     };
     // The folders of an earlier version are renamed before anything reads or writes one.
-    first_start::run();
+    // A Patina that still runs on them keeps them: the request of this start goes to it, as
+    // before the upgrade, and this start ends (it must not read the old folders).
+    if first_start::run()
+        .problems
+        .iter()
+        .any(|(_, problem)| *problem == first_start::Problem::Running)
+    {
+        if instance::uses_socket(toggle, new_instance, true) {
+            let _ = instance::start(if toggle {
+                instance::Command::ToggleDropdown
+            } else {
+                instance::Command::OpenWindow
+            });
+        }
+        std::process::exit(1);
+    }
     // The system policy is read once, before anything it limits starts.
     policy::init();
     rights_app::init();
@@ -3889,6 +3906,16 @@ impl App {
             Message::In(..) | Message::For(..) => {}
             Message::SettingsChanged(settings) => {
                 let mut settings = (*settings).clamped();
+                // Looser only with the vault unlocked, whichever page, import or reset asks:
+                // whoever sits at a locked Patina may make it stricter, not open it for scripts.
+                if settings.secrets.script_access < self.settings.secrets.script_access
+                    && !self.secrets.is_unlocked()
+                {
+                    settings.secrets.script_access = self.settings.secrets.script_access;
+                    self.show_toast(
+                        tr("Unlock the vault to loosen the level for scripts.").to_owned(),
+                    );
+                }
                 // A renamed layout keeps its workspaces.
                 workspaces::follow_layout_renames(
                     &mut settings.workspaces.list,
@@ -5014,6 +5041,8 @@ impl App {
         let ai_page = message == settings_ui::Message::Select(settings_ui::Category::Ai)
             && dialog.category != settings_ui::Category::Ai;
         let outcome = dialog.update(message, &self.settings, &self.keymap);
+        // Texts of plugin settings that were flushed along (a page was left).
+        let flushed_plugins = dialog.take_plugin_changes();
         // A selection that moved out of its list box (added, copied, moved) is scrolled to.
         let reveal = dialog.take_reveal().map_or_else(Task::none, |(id, y)| {
             iced::widget::operation::scroll_to(
@@ -5088,7 +5117,8 @@ impl App {
             Task::none()
         };
         let repos = self.plugin_repos_load();
-        Task::batch([task, reveal, scroll, hosts, keys, repos])
+        let plugins = self.plugin_setting_changes(flushed_plugins);
+        Task::batch([task, reveal, scroll, hosts, keys, repos, plugins])
     }
 
     /// Closes the settings dialog; text edits that wait to be applied are applied first.
@@ -5099,13 +5129,17 @@ impl App {
 
     fn close_settings(&mut self) -> Task<Message> {
         self.settings_window = None;
-        let pending = self
-            .settings_dialog
-            .take()
-            .and_then(|mut dialog| dialog.finish(&self.settings));
-        pending.map_or_else(Task::none, |settings| {
+        let mut plugin_changes = Vec::new();
+        let pending = self.settings_dialog.take().and_then(|mut dialog| {
+            let pending = dialog.finish(&self.settings);
+            plugin_changes = dialog.take_plugin_changes();
+            pending
+        });
+        let plugins = self.plugin_setting_changes(plugin_changes);
+        let applied = pending.map_or_else(Task::none, |settings| {
             self.update_message(Message::settings_changed(settings))
-        })
+        });
+        Task::batch([plugins, applied])
     }
 
     /// Keys while the settings dialog is open: nothing reaches the shell. Escape and the
@@ -6590,11 +6624,7 @@ impl App {
             host_links: self.settings.extras.ctrl_click_hosts,
             link_modifier: self.settings.terminal.link_modifier,
             dim: extras_app::pane_dim(&self.settings.extras, ctx.several, focused),
-            stamps: self
-                .settings
-                .extras
-                .block_timestamps
-                .then_some(self.settings.meter.clock),
+            stamps: self.block_stamps(),
             flash: extras_app::flashing(pane, ctx.now),
             follow_focus: self.settings.extras.focus_follows_mouse,
             pane_zoom: self.settings.extras.pane_zoom,

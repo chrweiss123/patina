@@ -19,7 +19,7 @@ docker network inspect ghci-net >/dev/null 2>&1 || docker network create --drive
 docker build -q -t patina-gh-runner:1 "$here" >/dev/null
 systemctl daemon-reload
 systemctl enable --now ghci-firewall.service
-for n in 1 2 3; do
+for n in 1 2 3 4; do
   install -d -m 755 "/srv/ghci/work$n"
   if [ ! -f "/srv/ghci/work$n.img" ]; then
     truncate -s 30G "/srv/ghci/work$n.img"
@@ -37,7 +37,7 @@ for n in 1 2 3; do
   umask 022
   systemctl enable --now "ghci-runner@$n.service"
 done
-for n in 1 2 3; do
+for n in 1 2 3 4; do
   for _ in $(seq 90); do [ -f "/srv/ghci/work$n/runner/.runner" ] && break; sleep 2; done
   [ -f "/srv/ghci/work$n/runner/.runner" ] || { echo "runner $n did not register" >&2; docker logs "ghci-runner-$n" 2>&1 | tail -20; exit 1; }
   # The token is spent: it does not stay on the disk.

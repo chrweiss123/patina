@@ -48,7 +48,7 @@ What Patina enforces, so you know what you can rely on and what a user can rely 
 
 ## For authors
 
-- Ask only for what you use; `plugin.toml` refuses a right without a use. Give each right an
+- Ask only for what you use; `plugin.toml` refuses a dock, network or settings right that it declares nothing for. Give each right an
   honest `why`.
 - Treat everything from a pane, a server or an event as untrusted text: show it, never run it.
 - Keep secrets in Patina's secret store and name them in requests; never put one in a setting

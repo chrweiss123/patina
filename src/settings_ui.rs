@@ -189,6 +189,7 @@ impl Category {
             Category::Ai => "ai",
             Category::Tunnels | Category::Vpn => "tunnels",
             Category::Remote => "relay",
+            Category::Secrets => "secrets",
             _ => "core",
         }
     }
@@ -454,7 +455,7 @@ impl Change {
                 let foreign: Vec<(String, String)> = settings
                     .keys
                     .iter()
-                    .filter(|(id, _)| crate::keymap::Action::from_id(id).is_none())
+                    .filter(|(id, _)| !crate::keymap::is_own_id(id))
                     .map(|(id, chord)| (id.clone(), chord.clone()))
                     .collect();
                 settings.keys = value;
@@ -883,7 +884,30 @@ impl State {
         self.catalog = catalog;
         let values = self.values(settings);
         self.items.clear(&self.schema, &values);
+        // The hits of a search that is shown follow the modules that are on now.
+        self.refresh_hits(settings);
         errors
+    }
+
+    /// The hits of the query in the box, looked for anew (it was typed, or the pages changed).
+    fn refresh_hits(&mut self, current: &Settings) {
+        let values = self.values(current);
+        let when = app_page::when_of(&values, self.ready(terms::Feature::AiProvider));
+        let mut hits = app_search::find(
+            &self.schema,
+            &self.catalog,
+            &when,
+            &self.search,
+            |feature| self.ready(feature),
+        );
+        hits.retain(|hit| self.page_on(hit.page));
+        self.hits = hits;
+    }
+
+    /// The labels of the search hits (tests).
+    #[cfg(test)]
+    pub(crate) fn hit_labels(&self) -> Vec<&str> {
+        self.hits.iter().map(|hit| hit.label.as_str()).collect()
     }
 
     /// The pages the search hits lead to (tests).
@@ -1163,15 +1187,8 @@ impl State {
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Modules),
             Message::SearchInput(text) => {
-                let values = self.values(current);
-                let when = app_page::when_of(&values, self.ready(terms::Feature::AiProvider));
-                let mut hits =
-                    app_search::find(&self.schema, &self.catalog, &when, &text, |feature| {
-                        self.ready(feature)
-                    });
-                hits.retain(|hit| self.page_on(hit.page));
-                self.hits = hits;
                 self.search = text;
+                self.refresh_hits(current);
                 Outcome::Nothing
             }
             Message::DragStart(kind) => {
@@ -1391,6 +1408,16 @@ impl State {
         self.meter.settings_reloaded(settings);
         self.extras.settings_reloaded();
         self.rules.settings_reloaded(settings);
+    }
+
+    /// The values of modules and plugins that edits flushed along with other changes (a page was
+    /// left, the dialog closes): for the app to hand to their owners.
+    pub fn take_plugin_changes(&mut self) -> Vec<(String, patina_settings::Value)> {
+        let changes = self.items.take_extra();
+        for (key, value) in &changes {
+            self.extra_values.insert(key.clone(), value.clone());
+        }
+        changes
     }
 
     /// The dialog closes: the settings with the edits that are still pending, if any.
@@ -2193,6 +2220,46 @@ mod tests {
         let applied = apply(&mut state, Message::Set(switched), &current);
         assert_eq!(applied.extras.word_separators, ",;");
         assert!(applied.extras.visual_bell);
+    }
+
+    #[test]
+    fn keys_page_changes_and_resets_commands_that_are_not_2x_actions() {
+        let current = Settings {
+            keys: [
+                ("foo", "ctrl+alt+f"),
+                ("tab.pin.toggle", "ctrl+alt+1"),
+                ("ai.toggle", "ctrl+alt+3"),
+                ("plugin.demo.run", "ctrl+alt+4"),
+            ]
+            .into_iter()
+            .map(|(id, chord)| (id.to_owned(), chord.to_owned()))
+            .collect(),
+            ..Settings::default()
+        };
+        // The page sends all lines of this version; the line of another version stays.
+        let page = |lines: &[(&str, &str)]| {
+            Change::Keys(
+                lines
+                    .iter()
+                    .map(|(id, chord)| ((*id).to_owned(), (*chord).to_owned()))
+                    .collect(),
+            )
+            .applied_to(&current)
+            .keys
+        };
+        let changed = page(&[
+            ("tab.pin.toggle", "ctrl+alt+2"),
+            ("ai.toggle", "ctrl+alt+3"),
+            ("plugin.demo.run", "ctrl+alt+4"),
+        ]);
+        assert_eq!(changed["tab.pin.toggle"], "ctrl+alt+2");
+        assert_eq!(changed["foo"], "ctrl+alt+f");
+        // Reset of two of them: their lines are gone, not put back.
+        let reset = page(&[("plugin.demo.run", "ctrl+alt+4")]);
+        assert_eq!(
+            reset.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["foo", "plugin.demo.run"]
+        );
     }
 
     #[test]

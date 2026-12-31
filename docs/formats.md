@@ -33,6 +33,12 @@ rename or delete one (see [Drag and drop](drag-and-drop.md) and the
 | File | Folder | What it holds | Format version | Stable | Exported | Since |
 |---|---|---|---|---|---|---|
 | `config.toml` | config | settings, shortcuts, profiles | `version = 1` | yes | yes | 0.4.0 |
+| `settings.toml` | config | the plain settings of the settings window: only the values that differ from the default; a key Patina does not know is kept | none | yes | yes (with `config.toml`, as the settings of an export) | 3.0.0 |
+| `modules.toml` | config | the modules you switched on or off (only those that differ from what the module brings) | `version = 1` | yes | no | 3.0.0 |
+| `bars.toml` | config | the items of the head bar, pane header, pane footer and status bar, the places of the sidebar views and the widths of the docks ([customise mode](customize.md#the-file)) | `version = 1` | yes | no | 3.0.0 |
+| `rights.toml` | config | the answers "Always" and the levels of the [Rights page](rights.md) | `version = 1` | yes | no | 3.0.0 |
+| `check-profiles/<name>.toml` | config | your own [check profiles](check-profiles.md) | none | yes | no | 2.5.0 |
+| `triage/<name>.toml` | config | your own [triage sets](soc-timeline-triage.md) | none | yes | no | 2.6.0 |
 | `inventory.json` | config | the [host inventory](hosts.md#the-host-inventory): typed-in hosts, tags and groups, host notes, connection types and host info | `"version": 1` | yes | partly (host lists, notes and connection types) | 3.0.0 |
 | `snippets.toml` | config | snippets | `version = 1` | yes | yes | 0.6.0 |
 | `layouts.toml` | config | saved layouts | `version = 1` | yes | yes | 0.7.0 |
@@ -55,6 +61,7 @@ rename or delete one (see [Drag and drop](drag-and-drop.md) and the
 | `<name>.patina-export` | where you save it | an export | `format = 1` to `5` | yes | – | 0.9.0 |
 | `<label>-<time>.log` | recording folder | an evidence log (never rewritten) | first line `# Patina evidence log 1` | yes | no | 0.13.0 |
 | `session.json` (+ `session.json.lock`) | state | windows, tabs, panes (a layout page per tab), folders of the last session | `"version": 2` | internal | no | 0.4.0 |
+| `secrets-access.log` | state | the [access log](secrets.md) of script requests to the secrets socket, three files of 256 KiB, never a value | none | – | no | 2.4.0 |
 | `host-history.json` | state | recently used hosts | `"version": 1` | internal | no | 0.5.0 |
 | `broadcast-history.json` | state | recently broadcast commands | `"version": 1` | internal | no | 0.9.0 |
 | `input-history.json` | state | the history of the input editor | `"version": 1` | internal | no | 0.13.0 |
@@ -213,9 +220,12 @@ exported.
 | 2.1.0 | `host-info.toml`; new keys in `config.toml` |
 | 2.2.0 | new keys in `config.toml` |
 | 2.3.0 | `team/<relay>.log`, `team/<relay>.objects` and the relay team item in the keyring; in `config.toml` the keys `[notifications] agents` and `agent_quiet_secs`, `[terminal] files_follow` and `link_modifier`; in `session.json` the optional `agent` of a pane (the coding agent to offer to resume) |
-| 3.0.0 | `format-3` (the marker of the first start, in the config folder); `session.json` and `recovery.json` (`"version": 2`) keep a layout page per tab instead of a tree of splits; `layouts.toml` has a `page` per tab instead of `split` and `[[layout.tab.pane]]`. Files of 2.x are not read, their folders are renamed to `<name>.vor-3.0`; `inventory.json` holds the hosts, tags, groups, notes, connection types and host info, and `hosts.toml`, `host-info.toml` and `host-tags.txt` are not read (a host list is a group); plugins of API 7: `plugin-consent/<plugin>.toml` and `plugin-settings/<plugin>.toml` in the data folder (what 2.x kept in `grants.toml` and in the config folder is not read), and `plugin-repos.toml` gets the repositories looked at daily and the trusted sources |
+| 2.4.0 | `secrets/vault`, `secrets-access.log`; the `[secrets]` keys |
+| 2.5.0 | `check-profiles/<name>.toml`; the `[checks]` keys |
+| 2.6.0 | `triage/<name>.toml`; the key `mark_iocs` |
+| 3.0.0 | `format-3` (the marker of the first start, in the config folder); `settings.toml` (the plain settings), `modules.toml`, `bars.toml` and `rights.toml`; `session.json` and `recovery.json` (`"version": 2`) keep a layout page per tab instead of a tree of splits; `layouts.toml` has a `page` per tab instead of `split` and `[[layout.tab.pane]]`. Files of 2.x are not read, their folders are renamed to `<name>.vor-3.0`; `inventory.json` holds the hosts, tags, groups, notes, connection types and host info, and `hosts.toml`, `host-info.toml` and `host-tags.txt` are not read (a host list is a group); plugins of API 7: `plugin-consent/<plugin>.toml` and `plugin-settings/<plugin>.toml` in the data folder (what 2.x kept in `grants.toml` and in the config folder is not read), and `plugin-repos.toml` gets the repositories looked at daily and the trusted sources |
 
-Every change from 0.4.0 to 2.3 added keys or files. 3.0 has no backward compatibility: it reads no
+Every change from 0.4.0 to 2.6 added keys or files. 3.0 has no backward compatibility: it reads no
 file of 2.x or 1.x, and at its first start it renames the old folders (see
 [Upgrading to 3.0](upgrading-to-3.md)). The test files in `testdata/formats/pinned/` hold what this version
 writes; a change of them is made on purpose.

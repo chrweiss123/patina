@@ -19,14 +19,34 @@ test-group = 'keyring'
 [[profile.default.overrides]]
 # The remote tests wait up to 60 s for a state (shells_client.rs, tests::wait: the German job
 # is slow); 120 s lets that wait end with its own message.
-filter = 'test(/^remote::(paths|shells_app)::/)'
+filter = 'test(/^modules::relay::(paths|shells_app)::/)'
 slow-timeout = { period = "30s", terminate-after = 4 }
 
 [[profile.default.overrides]]
-# The two IOC scan tests run about 6 s of work in a debug build on an idle machine; a runner
+# The IOC scan and decoder tests run about 6 s of work in a debug build on an idle machine; a runner
 # shared with other jobs needs ten times that.
-filter = 'test(/^iocs::tests::(scans_are_bounded|hostile_terminal_output_is_searched_in_linear_time)$/)'
+filter = 'test(/^modules::soc::(iocs|decoder)::tests::(scans_are_bounded|hostile_terminal_output_is_searched_in_linear_time|hostile_text_takes_linear_time_in_every_decoder)$/)'
 slow-timeout = { period = "30s", terminate-after = 6 }
+
+[[profile.default.overrides]]
+# The saved-selections test saves until the file reaches its 1 MiB limit: about 20 s of work in
+# a debug build on an idle machine, so a shared runner needs several times that.
+filter = 'test(/::saved::tests::the_store_writes_a_private_file_and_never_overwrites_a_broken_one$/)'
+slow-timeout = { period = "30s", terminate-after = 6 }
+
+[[profile.default.overrides]]
+# Opens every card and panel in presentation mode: about 17 s in a debug build on an idle
+# machine.
+filter = 'test(/^present_cover::presentation_mode_masks_every_card_and_panel$/)'
+slow-timeout = { period = "30s", terminate-after = 6 }
+
+[[profile.default.overrides]]
+# The random-operation and odd-session tests of customise mode run 40 s of work in a debug
+# build on a busy machine (a runner shared with other jobs): twice the usual time. The store
+# tests of the broadcast module and the relay team's share tests (slow crypto in a debug build)
+# are slow under load in the same way.
+filter = 'test(/^customize::b1_tests::/) | test(/^modules::broadcast::saved::tests::/) | test(/^modules::relay::team::share_tests::/)'
+slow-timeout = { period = "30s", terminate-after = 4 }
 
 [profile.ci]
 # Every failure of a run, not only the first.

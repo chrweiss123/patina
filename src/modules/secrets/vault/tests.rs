@@ -567,7 +567,7 @@ fn a_change_by_another_patina_is_not_overwritten() {
 }
 
 /// Attack (race): two Patinas write the same vault at the same moment. Each write either
-/// lands or is refused as changed elsewhere; a write that reported success is never lost.
+/// lands or is refused (changed elsewhere, or the lock was busy); a write that reported success is never lost.
 #[test]
 fn two_writers_at_once_never_lose_a_change() {
     let dir = TempDir::missing("secrets");
@@ -592,7 +592,14 @@ fn two_writers_at_once_never_lose_a_change() {
         for (key, result) in &results {
             match result {
                 Ok(()) => assert!(now.get(key).is_some(), "round {round}: {key} was lost"),
-                Err(err) => assert_eq!(*err, Error::ChangedElsewhere, "round {round}"),
+                // Refused: the other writer held the lock at that moment, or had written first.
+                Err(err) => assert!(
+                    matches!(
+                        err,
+                        Error::ChangedElsewhere | Error::Io(io::ErrorKind::WouldBlock)
+                    ),
+                    "round {round}: {err:?}"
+                ),
             }
         }
         assert!(results.iter().any(|(_, result)| result.is_ok()));
@@ -935,4 +942,26 @@ fn every_text_has_a_german_translation() {
     ] {
         crate::i18n::tests::assert_translated(source);
     }
+}
+
+/// The upgrade page promises that the vault file of 2.x, copied into the data folder of 3.0,
+/// opens with the same password (the fixture is what 2.4.0 wrote: Argon2id 512 MiB, 3 passes).
+#[test]
+fn the_vault_of_2_4_opens_in_3_0_with_its_password() {
+    let dir = TempDir::new();
+    let file = dir.0.join("vault");
+    let old = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("testdata/upgrade/2.4.x/data/secrets/vault");
+    std::fs::copy(old, &file).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(
+        Vault::unlock(&file, &pw("fixture passphrase 2.5"), &NoFido).err(),
+        Some(Error::Unlock)
+    );
+    let vault = Vault::unlock(&file, &pw("fixture passphrase 2.4"), &NoFido).unwrap();
+    assert_eq!(vault.len(), 4, "{vault:?}");
+    // What a successful open may have rewritten (stronger parameters) is still this vault.
+    drop(vault);
+    let again = Vault::unlock(&file, &pw("fixture passphrase 2.4"), &NoFido).unwrap();
+    assert_eq!(again.len(), 4);
 }

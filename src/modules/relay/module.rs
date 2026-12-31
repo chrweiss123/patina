@@ -37,7 +37,9 @@ pub(crate) const MODULE: Builtin = Builtin {
 fn contributes() -> Contributions {
     Contributions {
         commands: vec![
-            command(ID, "relay.share.pane", "ssh.share", "", false),
+            command(ID, "relay.share.pane", "share.start", "", false),
+            // Plugins, scripts and the AI need the relay right; the user keeps both whatever the
+            // policy says (`commands_app::OPEN_TO_THE_USER`).
             command(ID, "relay.panel", "remote.relay.connect", "", false),
             command(ID, "relay.stop", "remote.relay.connect", "", false),
         ],
