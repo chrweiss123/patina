@@ -30,8 +30,10 @@ use crate::cleantext::same_name;
 use crate::config::{self, Line, OnStart, Value};
 use crate::formats::{self, Kind as Format};
 use crate::i18n::{count_text, fill, tr};
-use crate::session_state::{self, PaneSnap, Snapshot, TabColor, TabOptions, TabSnap, WindowSnap};
-use patina_layout::Page;
+use crate::session_state::{
+    self, PaneSnap, Snapshot, TabColor, TabOptions, TabSnap, ViewSnap, WindowSnap,
+};
+use patina_layout::{Leaf, Page};
 
 /// Most layouts kept from the file.
 pub const MAX_LAYOUTS: usize = 100;
@@ -344,10 +346,7 @@ impl SavedLayout {
             let mut page = tab.page.clone();
             page.title = None;
             page.zoom = None;
-            crate::pages::map_leaves(&mut page.root, &mut |leaf| {
-                let id = leaf.id.0;
-                *leaf = layout_pane(PaneSnap::of_leaf(leaf)).leaf(id);
-            });
+            crate::pages::map_leaves(&mut page.root, &mut |leaf| *leaf = layout_leaf(leaf));
             let mut options = tab.options.clone().sanitized();
             // The fixed title of a group tab ("name (1/2)") is kept as its name.
             options.name = options.name.or_else(|| {
@@ -570,13 +569,27 @@ pub fn start(
 }
 
 /// A pane as a layout keeps it: what the file reader accepts (a layout opens fresh shells, so
-/// no agent is resumed and no plugin view comes back).
+/// no agent is resumed). A plugin view stays, by its two names; one with odd names goes.
 fn layout_pane(pane: PaneSnap) -> PaneSnap {
+    let plugin_view = pane.plugin_view.clone().filter(ViewSnap::is_valid);
     PaneSnap {
         agent: None,
-        plugin_view: None,
+        plugin_view,
         ..session_state::clean_pane(pane)
     }
+}
+
+/// The leaf of `leaf` as a layout keeps it: a preview pane stays one (its path and host, cleaned
+/// like the session does), every other pane is a terminal (see [`layout_pane`]).
+fn layout_leaf(leaf: &Leaf) -> Leaf {
+    let id = leaf.id.0;
+    if leaf.kind.as_str() == crate::modules::preview::saved::PANE_KIND {
+        return Leaf {
+            state: crate::modules::preview::saved::clean_saved(&leaf.state),
+            ..leaf.clone()
+        };
+    }
+    layout_pane(PaneSnap::of_leaf(leaf)).leaf(id)
 }
 
 // ---------------------------------------------------------------------------
@@ -998,6 +1011,15 @@ fn check_page(text: &str) -> Result<Page, Fault> {
     let mut fault = None;
     crate::pages::map_leaves(&mut page.root, &mut |leaf| {
         let id = leaf.id.0;
+        if leaf.kind.as_str() == crate::modules::preview::saved::PANE_KIND {
+            // A preview pane: what the session keeps of it, nothing else.
+            let clean = layout_leaf(leaf);
+            if clean.state != leaf.state {
+                fault.get_or_insert(Fault::Value);
+            }
+            *leaf = clean;
+            return;
+        }
         let wanted = if leaf.kind.as_str() == crate::pages::TERMINAL {
             serde_json::from_value::<PaneSnap>(leaf.state.clone()).ok()
         } else {
@@ -1013,7 +1035,6 @@ fn check_page(text: &str) -> Result<Page, Fault> {
             fault.get_or_insert(Fault::Host);
         } else if (PaneSnap {
             agent: None,
-            plugin_view: None,
             ..pane
         }) != clean
         {
@@ -1429,6 +1450,84 @@ mod tests {
         });
         let parsed = parse(&layout(tab_entry(&page.to_json())));
         assert_eq!(parsed.report.faults.get(&Fault::Value), Some(&1));
+    }
+
+    #[test]
+    fn preview_and_plugin_view_panes_survive_saving_a_layout() {
+        let view = |plugin: &str| PaneSnap {
+            plugin_view: Some(ViewSnap {
+                plugin: plugin.into(),
+                panel: "alarms".into(),
+                view: true,
+                terminal: false,
+            }),
+            ..PaneSnap::default()
+        };
+        let mut page = testing::page(
+            split(
+                SplitAxis::Vertical,
+                0.5,
+                split(
+                    SplitAxis::Horizontal,
+                    0.5,
+                    leaf(view("alarms")),
+                    leaf(view("Bad Name")),
+                ),
+                leaf(PaneSnap::default()),
+            ),
+            0,
+        );
+        // The third leaf is a preview pane (kind `preview`, saved as its path and host).
+        crate::pages::map_leaves(&mut page.root, &mut |leaf| {
+            if leaf.id.0 == 3 {
+                leaf.kind =
+                    patina_ids::PaneKind::parse(crate::modules::preview::saved::PANE_KIND).unwrap();
+                leaf.state = serde_json::json!({"path": "/etc/hostname", "launch": null});
+            }
+        });
+        let tab = TabSnap {
+            title: None,
+            page,
+            group: None,
+            options: TabOptions::default(),
+        };
+        let saved = SavedLayout::from_tabs("Work".into(), 0, &[tab]).unwrap();
+        let kinds: Vec<String> = saved.tabs[0]
+            .page
+            .root
+            .leaves()
+            .iter()
+            .map(|l| l.kind.as_str().to_owned())
+            .collect();
+        assert_eq!(kinds, ["terminal", "terminal", "preview"]);
+        let views: Vec<Option<ViewSnap>> = saved.tabs[0]
+            .page
+            .root
+            .leaves()
+            .iter()
+            .filter(|l| l.kind.as_str() == "terminal")
+            .map(|l| PaneSnap::of_leaf(l).plugin_view)
+            .collect();
+        assert_eq!(views[0].as_ref().map(|v| v.plugin.as_str()), Some("alarms"));
+        assert_eq!(views[1], None, "odd names do not come back as a view");
+        // It reads back from the file the way it was written, and the preview keeps its file.
+        let text = serialize(&Layouts {
+            list: vec![saved.clone()],
+            ..Layouts::default()
+        });
+        let parsed = parse(&text);
+        assert!(!parsed.lossy(), "{text}");
+        assert_eq!(parsed.layouts.list[0].tabs[0].page, saved.tabs[0].page);
+        let leaves = parsed.layouts.list[0].tabs[0].page.root.leaves();
+        assert_eq!(leaves[2].state["path"], "/etc/hostname");
+        // A preview whose host does not pass the checks loses it (never a path on this computer
+        // by another route), and a NUL in the path is dropped.
+        let bad = crate::modules::preview::saved::clean_saved(&serde_json::json!({
+            "path": "a\u{0}b",
+            "launch": {"host": "-oProxyCommand=x", "connect": "ssh"}
+        }));
+        assert_eq!(bad["path"], "");
+        assert!(bad["launch"].is_null());
     }
 
     #[test]

@@ -6,6 +6,8 @@
 use super::tree::{cut, err, Budget, ParseError, Value, Why, MAX_DEPTH};
 
 pub fn parse(text: &str) -> Result<Value, ParseError> {
+    // A byte order mark is no part of the document (JSON from Windows tools starts with one).
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut p = P {
         s: text.as_bytes(),
         at: 0,
@@ -260,6 +262,13 @@ impl P<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_byte_order_mark_before_the_document_is_not_a_syntax_error() {
+        assert!(parse("\u{feff}{\"a\": 1}").is_ok());
+        // Only at the very start; inside the document it is still a stray character.
+        assert!(parse("{\u{feff}\"a\": 1}").is_err());
+    }
 
     #[test]
     fn reads_everything_json_has_in_file_order() {

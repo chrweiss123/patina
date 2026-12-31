@@ -163,7 +163,8 @@ fn cards() {
                 armed: true,
                 waiting: 3,
             };
-            let card = iced::widget::container(dialog(&view, 1.0, None)).center(iced::Length::Fill);
+            let card =
+                iced::widget::container(dialog(&view, 1.0, None, h)).center(iced::Length::Fill);
             let theme = if scheme.light() {
                 iced::Theme::Light
             } else {

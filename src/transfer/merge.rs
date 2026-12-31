@@ -205,6 +205,12 @@ pub fn exported_hosts(file: &HostsFile) -> HostsFile {
             .filter(|entry| !private.contains(&lists::note_key(&entry.host)))
             .cloned()
             .collect(),
+        details: file
+            .details
+            .iter()
+            .filter(|entry| !private.contains(&lists::note_key(&entry.host)))
+            .cloned()
+            .collect(),
     }
 }
 
@@ -253,6 +259,7 @@ pub fn backed_up_hosts(file: &HostsFile) -> HostsFile {
             .collect(),
         notes: file.notes.clone(),
         connections: file.connections.clone(),
+        details: file.details.clone(),
     }
 }
 
@@ -762,8 +769,17 @@ fn merge_hosts(
         .connections
         .iter()
         .filter(|entry| !private.contains(&lists::note_key(&entry.host)));
+    let file_details = file
+        .details
+        .iter()
+        .filter(|entry| !private.contains(&lists::note_key(&entry.host)));
     match mode {
         Mode::Merge => HostsFile {
+            details: lists::clean_details(upsert_by(
+                current.details.clone(),
+                file_details.cloned(),
+                |entry| lists::note_key(&entry.host),
+            )),
             lists: upsert_by(current.lists.clone(), incoming, |list| {
                 list.name.to_lowercase()
             }),
@@ -801,7 +817,15 @@ fn merge_hosts(
                 .cloned()
                 .collect();
             connections.extend(file_connections.cloned());
+            let mut details: Vec<lists::HostDetail> = current
+                .details
+                .iter()
+                .filter(|entry| private.contains(&lists::note_key(&entry.host)))
+                .cloned()
+                .collect();
+            details.extend(file_details.cloned());
             HostsFile {
+                details: lists::clean_details(details),
                 lists: all,
                 notes: lists::clean_notes(notes),
                 connections: lists::clean_connections(connections),
@@ -935,6 +959,7 @@ pub(crate) mod tests {
             settings,
             hosts: HostsFile {
                 connections: Vec::new(),
+                details: Vec::new(),
                 lists: vec![
                     list("web", &["web1", "web2"], false),
                     list("lab", &["lab1", "web1"], true),
@@ -1523,6 +1548,7 @@ pub(crate) mod tests {
         // A host with its own user in a device-only list makes the host private.
         let file = HostsFile {
             connections: Vec::new(),
+            details: Vec::new(),
             lists: vec![
                 list("web", &["web1"], false),
                 list("home", &["admin@NAS", "root@web1"], true),

@@ -223,6 +223,23 @@ pub fn hosts_toml(data: &[u8]) {
         notes,
         "cleaning twice changes notes"
     );
+    // The details (port, user, tags of typed-in hosts) as Patina keeps them are usable and stay so.
+    let details = lists::clean_details(parsed.details);
+    assert!(details.len() <= lists::MAX_NOTES);
+    for entry in &details {
+        assert!(crate::hosts::validate_host(&entry.host), "{entry:?}");
+        assert!(
+            entry.port.is_none() || entry.port_number().is_some(),
+            "{entry:?}"
+        );
+        assert!(entry.tags.len() <= lists::MAX_TAGS, "{entry:?}");
+        assert!(!entry.is_empty(), "{entry:?}");
+    }
+    assert_eq!(
+        lists::clean_details(details.clone()),
+        details,
+        "cleaning twice changes details"
+    );
 }
 
 /// `snippets.toml`: parse, write, parse again; match the scopes against a few panes.

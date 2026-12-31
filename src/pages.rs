@@ -208,6 +208,15 @@ impl<T> Panes<T> {
         Ok(())
     }
 
+    /// Whether the tree is nested as deeply as it may be at `target`: another split there is
+    /// refused (see `patina_layout::MAX_DEPTH`).
+    pub fn too_deep_to_split(&self, target: PaneId) -> bool {
+        self.page
+            .root
+            .path_to(leaf_id(target))
+            .is_some_and(|path| path.len() + 2 > patina_layout::MAX_DEPTH)
+    }
+
     /// `split_beside` after the target.
     pub fn split(&mut self, axis: Axis, target: PaneId, id: PaneId, content: T) -> Result<(), T> {
         self.split_beside(axis, target, id, content, true)

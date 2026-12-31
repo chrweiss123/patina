@@ -12,7 +12,10 @@ entry of the same name at the end of the pane menu. **Esc** or **Done** leaves i
 ## What you see
 
 - **Left**: the available items, grouped by what they come from (Patina, a module, a plugin),
-  with a search field. An item that is in a bar is not listed.
+  with a search field. An item that is in a bar is not listed. An item that fits several bars
+  (the clock for the head bar and for the status bar) is one row with the bars named at its
+  right; drop it on the bar you want, or press Enter to put it into the first one. When one of
+  them is in a bar the row stays for the other.
 - **Middle**: the four bars as dashed drop zones, with a sample terminal between the pane header
   and footer. While you drag, the zone under the pointer shows **drop here**. A chip has the
   colour of its role (a warning is orange, an alarm red). The pane header reads "for all ssh
@@ -30,12 +33,18 @@ leaf of the layout, split off the focused pane) or a **Tab** of its own. The bui
 (runbooks, hosts, files, AI, agent, search, relay) take the left or right dock only.
 
 - Views in the same dock are tabs: the sidebar shows a row of tabs above the open view as soon as
-  two views stand at its edge. One view is open at a time.
+  two views stand at its edge. One view is open at a time per dock; the left and the right dock
+  can be open together (the files at the left and the alarms at the right, as in the mockups). Each
+  dock has its own close button; a click into a dock gives it the keyboard; Esc gives the keyboard
+  back to the terminal and leaves both docks open. A window shows at most one plugin view at a
+  time, and with both docks open each takes at most two fifths of the window.
+- The files start in the left dock, everything else in the right one, until you move a view.
 - The handle on the inner edge of a dock sets its width: drag it. The width is kept per side
   (240 to 1200 pixels; a small window leaves the panes their room). A double click gives the
   usual width back.
 - A view that is a pane or a tab opens as that when you open it (palette, shortcut) and not in
-  the sidebar; the plugin draws the same view for all places. The place of an open pane is
+  the sidebar; when it is open already (in any tab of the window) it is shown instead of opening
+  another one; the plugin draws the same view for all places. The place of an open pane is
   kept with the session.
 - Not every view has a sidebar: the clipboard history is an overlay, so it has no place.
 

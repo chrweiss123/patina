@@ -68,9 +68,7 @@ fn on_disable(app: &mut App) {
     app.remote_shells_halt();
     // The panel of the module closes in every window.
     app.for_each_window(|app| {
-        if app.w.sidebar.shows(crate::sidebar::Panel::Remote) {
-            app.w.sidebar.open = None;
-        }
+        app.w.sidebar.close(crate::sidebar::Panel::Remote);
     });
 }
 
