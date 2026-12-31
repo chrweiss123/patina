@@ -507,3 +507,65 @@ fn the_plugins_folder_as_a_link_loads_nothing() {
     let (listed, problems) = list(&data);
     assert!(listed.is_empty() && problems.len() == 1);
 }
+
+#[test]
+fn a_new_plugin_does_not_inherit_the_data_of_an_earlier_one_of_the_name() {
+    let data = TempDir::missing("patina");
+    let k = key();
+    // The folder of an earlier plugin was deleted outside Patina; its store and values stayed.
+    let store = crate::plugin::store::dir(&data, "demo");
+    fs::create_dir_all(&store).unwrap();
+    fs::write(
+        store.join(crate::plugin::store::FILE),
+        b"{\"old\":\"secret\"}",
+    )
+    .unwrap();
+    let values = crate::plugin::values::path(&data, "demo");
+    fs::create_dir_all(values.parent().unwrap()).unwrap();
+    fs::write(&values, b"interval = 7\n").unwrap();
+    install(&data, &v("1.0.0", &["log"], &[], Some(&k)), &["log"], &[]).unwrap();
+    assert!(!store.exists() && !values.exists());
+    // An update of what is installed keeps its data.
+    fs::create_dir_all(&store).unwrap();
+    fs::write(store.join(crate::plugin::store::FILE), b"{}").unwrap();
+    install(&data, &v("1.0.1", &["log"], &[], Some(&k)), &["log"], &[]).unwrap();
+    assert!(store.join(crate::plugin::store::FILE).exists());
+}
+
+#[test]
+fn the_token_of_an_earlier_plugin_is_forgotten_for_a_package_nobody_vouches_for() {
+    let with_token = |version: &str, k: Option<&SigningKey>| {
+        let text = format!(
+            "{}\n[[settings]]\nid = \"general\"\ntitle = \"s-general\"\n\n[[settings.items]]\nkey = \"token\"\ntitle = \"s-token\"\nkind = \"text\"\nsecret = true\ndefault = \"\"\n\n[l10n]\nfiles = [\"l10n/en.ftl\"]\n",
+            manifest(version, &["dock.settings"], &[])
+        );
+        let files = std::collections::BTreeMap::from([
+            (
+                "plugin.wasm".to_owned(),
+                crate::plugin::fixtures::component(),
+            ),
+            (
+                "l10n/en.ftl".to_owned(),
+                b"s-general = G\ns-token = T\n".to_vec(),
+            ),
+        ]);
+        crate::plugin::archive::pack(&text, files, k)
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+    };
+    let data = TempDir::missing("patina");
+    let k = key();
+    let slots = |bytes: &[u8]| token_slots_to_forget(&inspect(bytes, &data).unwrap());
+    // A first install of a signed plugin: the token is bound to the key, nothing to clear.
+    let first = with_token("1.0.0", Some(&k));
+    assert!(slots(&first).is_empty());
+    install(&data, &first, &["dock.settings"], &[]).unwrap();
+    assert!(
+        slots(&with_token("1.0.1", Some(&k))).is_empty(),
+        "the same key"
+    );
+    // Unsigned or another key: the saved token does not go with it.
+    assert_eq!(slots(&with_token("1.0.2", None)), ["demo/token"]);
+    assert_eq!(slots(&with_token("1.0.2", Some(&key()))), ["demo/token"]);
+}

@@ -444,6 +444,12 @@ pub fn commit(
     {
         return Err(InstallError::TooMany);
     }
+    // Nothing of this id is installed: what an earlier plugin of the name left (its store and
+    // setting values, when its folder was deleted outside Patina) is not for the new one.
+    if fs::symlink_metadata(&target).is_err() {
+        super::store::remove(data_dir, id).map_err(io_error)?;
+        super::values::remove(data_dir, id).map_err(io_error)?;
+    }
     let tmp = plugins.join(format!(".tmp-{id}-{}", std::process::id()));
     remove_entry(&tmp).map_err(io_error)?;
     fs::DirBuilder::new()
@@ -482,6 +488,24 @@ pub fn commit(
         package: review.package.clone(),
         consent,
     })
+}
+
+/// The keyring slots of the secret settings of a package that its install must clear first:
+/// those of a package nobody vouches for (unsigned, or another key than before: the saved token
+/// is bound to the plugin's key, and every unsigned plugin has the same one), whenever it
+/// decides every right again.
+pub fn token_slots_to_forget(review: &Review) -> Vec<String> {
+    if (review.package.signer.is_some() && !review.danger()) || !matches!(review.need, Need::Fresh)
+    {
+        return Vec::new();
+    }
+    let m = &review.package.manifest;
+    m.settings
+        .iter()
+        .flat_map(|s| &s.items)
+        .filter(|i| super::values::is_secret(i))
+        .map(|i| super::secret::slot(&m.id, Some(&i.key)))
+        .collect()
 }
 
 /// A directory builder with mode 700 (the folders of the data directory).
