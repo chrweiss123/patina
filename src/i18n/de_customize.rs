@@ -79,6 +79,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Tunnels {active} of {total}", "Tunnel {active} von {total}"),
     ("SSH tunnels that run", "SSH-Tunnel, die laufen"),
     ("Secrets open", "Secrets offen"),
+    ("Secrets open · {minutes} min", "Secrets offen · {minutes} Min."),
+    ("Secrets locked · {count} waiting", "Secrets gesperrt · {count} warten"),
     ("Secrets locked", "Secrets gesperrt"),
     (
         "State of the secret sources",
