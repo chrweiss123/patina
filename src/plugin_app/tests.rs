@@ -96,8 +96,9 @@ fn install(
 /// Loads the plugin and runs its `init`, as the app does in the background.
 fn start(app: &mut App, id: &str) -> Result<(), String> {
     let job = app.plugins.prepare_load(id).ok_or("it does not load")?;
+    let instance = job.instance();
     let result = job.run();
-    app.plugins.finish_load(id, result);
+    app.plugins.finish_load(id, instance, result);
     match &app.plugins.find(id).expect("listed").state {
         State::Running => Ok(()),
         State::Failed(why) => Err(why.clone()),
@@ -1366,7 +1367,8 @@ fn a_plugin_busy_with_its_events_holds_up_only_itself() {
     assert_eq!(blocks_of(&now, "slow"), [1, 2, 3]);
     assert_eq!(blocks_of(&now, "quick"), [1, 2, 3]);
     // `quick` answered, `slow` has not yet.
-    app.plugins.events_done(&quick);
+    let run = |app: &App, id: &PluginId| app.plugins.instance_of(id);
+    app.plugins.events_done(&quick, run(&app, &quick));
     for n in 4..=5 {
         app.plugin_event(block(n));
     }
@@ -1374,7 +1376,7 @@ fn a_plugin_busy_with_its_events_holds_up_only_itself() {
     assert_eq!(blocks_of(&now, "quick"), [4, 5]);
     assert!(blocks_of(&now, "slow").is_empty(), "{now:?}");
     // `slow` answers: what waited comes in order, with what came meanwhile.
-    app.plugins.events_done(&slow);
+    app.plugins.events_done(&slow, run(&app, &slow));
     app.plugin_event(block(6));
     let now = app.plugins.events_to_deliver(Vec::new());
     assert_eq!(blocks_of(&now, "slow"), [4, 5, 6]);
@@ -1387,7 +1389,7 @@ fn a_plugin_busy_with_its_events_holds_up_only_itself() {
         }
     }
     let _ = app.plugins.events_to_deliver(Vec::new());
-    app.plugins.events_done(&slow);
+    app.plugins.events_done(&slow, run(&app, &slow));
     let now = app.plugins.events_to_deliver(Vec::new());
     assert!(
         blocks_of(&now, "slow").len() <= super::MAX_HELD,
@@ -1396,7 +1398,7 @@ fn a_plugin_busy_with_its_events_holds_up_only_itself() {
     );
     // Switched off, nothing waits for it any more.
     app.plugins.stop("slow");
-    app.plugins.events_done(&quick);
+    app.plugins.events_done(&quick, run(&app, &quick));
     assert!(blocks_of(&app.plugins.events_to_deliver(Vec::new()), "slow").is_empty());
 }
 
@@ -1423,10 +1425,13 @@ fn a_tree_that_arrives_after_its_plugin_was_stopped_leaves_nothing() {
     ) else {
         panic!("no tree");
     };
+    let first_run = app.plugins.instance_of(&PluginId("treed".to_owned()));
+    assert_ne!(first_run, 0);
     app.plugins.stop("treed");
     let answer = |result| {
         Message::Plugin(super::Msg::Answered(vec![super::Answer {
             plugin: PluginId("treed".to_owned()),
+            instance: first_run,
             why: Why::Tree(key.clone()),
             result,
             took: Duration::ZERO,
@@ -1454,10 +1459,12 @@ fn a_plugin_switched_off_while_it_loads_leaves_no_worker() {
     let bytes = package(&manifest("slowload", &[], ""), "function init() end");
     install(&mut app, &data, &bytes, &[]).expect("installed");
     let job = app.plugins.prepare_load("slowload").expect("loads");
+    let instance = job.instance();
     app.plugins.stop("slowload");
+    // The load of a stopped plugin does not even start a worker.
     let result = job.run();
-    assert!(result.is_ok(), "{result:?}");
-    app.plugins.finish_load("slowload", result);
+    assert!(result.is_err(), "{result:?}");
+    app.plugins.finish_load("slowload", instance, result);
     assert_eq!(
         app.plugins.find("slowload").expect("listed").state,
         State::Off
@@ -1743,5 +1750,294 @@ end
     assert!(
         queued >= super::api::NOTICES_PER_10S,
         "{queued}: the quiet ones still pass"
+    );
+}
+
+fn go() -> Call {
+    Call::Command {
+        id: "go".into(),
+        args: vec![],
+    }
+}
+
+fn kinds_of(requests: &[super::Request]) -> (usize, usize, usize) {
+    let count = |f: fn(&super::Request) -> bool| requests.iter().filter(|r| f(r)).count();
+    (
+        count(|r| matches!(r, super::Request::Publish { .. })),
+        count(|r| matches!(r, super::Request::Refresh { .. })),
+        count(|r| matches!(r, super::Request::Toast { .. })),
+    )
+}
+
+fn take_all(app: &App) -> Vec<super::Request> {
+    let mut all = Vec::new();
+    loop {
+        let batch = app.plugins.take_requests();
+        if batch.is_empty() {
+            return all;
+        }
+        all.extend(batch);
+    }
+}
+
+const BARE: &str = r#"
+function init() patina.docks.register{commands = {{id = "go", title = "t", category = "demo"}}} end
+function on_command(id, args) patina.toast.show("info", "ran") end
+"#;
+
+fn bare(app: &mut App, data: &TempDir, id: &str) {
+    let rights = ["dock.command", "ui.toast"];
+    let bytes = package(&manifest(id, &rights, "command = [\"go\"]"), BARE);
+    install(app, data, &bytes, &rights).expect("installed");
+}
+
+/// The result of an earlier load never reaches a plugin that was switched off and on again
+/// while it loaded: not while the later run loads, not after it runs, and the later run keeps
+/// its worker.
+#[test]
+fn the_result_of_an_earlier_load_is_not_applied_to_a_later_run() {
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    bare(&mut app, &data, "twice");
+    let first = app.plugins.prepare_load("twice").expect("loads");
+    let first_run = first.instance();
+    app.plugins.stop("twice");
+    let second = app.plugins.prepare_load("twice").expect("loads again");
+    let second_run = second.instance();
+    assert!(second_run > first_run);
+    // The first load comes back while the second one is under way.
+    let late = Err("init failed: the first run".to_owned());
+    app.plugins.finish_load("twice", first_run, late.clone());
+    assert_eq!(
+        app.plugins.find("twice").expect("listed").state,
+        State::Loading,
+        "the old result did not fail the new run"
+    );
+    let result = second.run();
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(app.plugins.runtime_handle().expect("a worker").workers(), 1);
+    app.plugins.finish_load("twice", second_run, result);
+    assert!(app.plugins.find("twice").expect("listed").running());
+    // The first result once more, with the later run in place: nothing changes, no worker goes.
+    app.plugins.finish_load("twice", first_run, late);
+    app.plugins.finish_load("twice", first_run, Ok(Vec::new()));
+    assert!(app.plugins.find("twice").expect("listed").running());
+    assert_eq!(app.plugins.runtime_handle().expect("a worker").workers(), 1);
+    assert!(call(&app, "twice", go()).is_ok(), "it still answers");
+}
+
+/// The answer to the events of an earlier run does not free the plugin of the later run, which
+/// is busy with its own.
+#[test]
+fn the_end_of_the_events_of_an_earlier_run_does_not_free_the_later_run() {
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let bytes = package(&manifest("again", DEMO_RIGHTS, DEMO_DOCKS), DEMO);
+    install(&mut app, &data, &bytes, DEMO_RIGHTS).expect("installed");
+    let id = PluginId("again".to_owned());
+    start(&mut app, "again").expect("runs");
+    // What `init` asked for (the subscription) is taken up.
+    for request in app.plugins.take_requests() {
+        let _ = app.plugin_request_handle(request);
+    }
+    app.plugin_event(block(1));
+    assert_eq!(
+        blocks_of(&app.plugins.events_to_deliver(Vec::new()), "again"),
+        [1]
+    );
+    let first_run = app.plugins.instance_of(&id);
+    app.plugins.stop("again");
+    start(&mut app, "again").expect("runs again");
+    for request in app.plugins.take_requests() {
+        let _ = app.plugin_request_handle(request);
+    }
+    let second_run = app.plugins.instance_of(&id);
+    assert_ne!(first_run, second_run);
+    app.plugin_event(block(2));
+    assert_eq!(
+        blocks_of(&app.plugins.events_to_deliver(Vec::new()), "again"),
+        [2]
+    );
+    // The first run answers late.
+    app.plugins.events_done(&id, first_run);
+    app.plugin_event(block(3));
+    assert!(
+        blocks_of(&app.plugins.events_to_deliver(Vec::new()), "again").is_empty(),
+        "the second run is still busy"
+    );
+    app.plugins.events_done(&id, second_run);
+    assert_eq!(
+        blocks_of(&app.plugins.events_to_deliver(Vec::new()), "again"),
+        [3]
+    );
+}
+
+/// A request still queued when its plugin was stopped never runs, also when the plugin runs
+/// again by the time the UI looks at the queue.
+#[test]
+fn requests_of_a_stopped_plugin_are_not_executed() {
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    bare(&mut app, &data, "gone");
+    start(&mut app, "gone").expect("runs");
+    let _ = take_all(&app);
+    assert!(call(&app, "gone", go()).is_ok());
+    app.plugins.stop("gone");
+    assert!(
+        take_all(&app).is_empty(),
+        "a stopped plugin's toast is dropped"
+    );
+    // The same with the plugin started again before the UI took the request.
+    start(&mut app, "gone").expect("runs");
+    let _ = take_all(&app);
+    assert!(call(&app, "gone", go()).is_ok());
+    app.plugins.stop("gone");
+    start(&mut app, "gone").expect("runs again");
+    assert!(take_all(&app).is_empty(), "the old run's toast is dropped");
+    assert!(call(&app, "gone", go()).is_ok());
+    assert_eq!(
+        take_all(&app).len(),
+        1,
+        "the new run's request goes through"
+    );
+}
+
+/// The kinds of request have budgets of their own: several counters published at 10 Hz leave
+/// room for refreshes, and all kinds together are still capped.
+#[test]
+fn every_kind_of_request_has_its_own_budget_and_all_have_a_cap() {
+    use super::api::{PUBLISHES_PER_10S, REQUESTS_PER_10S};
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let script = r#"
+function init() patina.docks.register{commands = {{id = "go", title = "t", category = "demo"}}} end
+function on_command(id, args)
+  for i = 1, 650 do pcall(patina.events.publish, "tick", "{}") end
+  for i = 1, 50 do pcall(patina.docks.refresh, "go") end
+  for i = 1, 400 do pcall(patina.docks.refresh, "go") end
+end
+"#;
+    let rights = ["dock.command", "events.publish", "dock.refresh"];
+    let bytes = package(&manifest("budget", &rights, "command = [\"go\"]"), script);
+    install(&mut app, &data, &bytes, &rights).expect("installed");
+    start(&mut app, "budget").expect("runs");
+    let _ = take_all(&app);
+    assert!(call(&app, "budget", go()).is_ok());
+    let (published, refreshed, _) = kinds_of(&take_all(&app));
+    assert_eq!(published, PUBLISHES_PER_10S, "the budget of publishing");
+    // 50 refreshes came after the publishes and were not starved by them; of the next 400 only
+    // what the cap of all kinds together leaves is taken.
+    assert_eq!(refreshed, REQUESTS_PER_10S - PUBLISHES_PER_10S);
+}
+
+/// A notice of a plugin does not take the toast slot while a notice of Patina is shown; it waits
+/// for it. A notice of Patina replaces one of a plugin at once.
+#[test]
+fn a_plugin_notice_waits_for_a_system_notice() {
+    use std::time::Instant;
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    bare(&mut app, &data, "chatty");
+    start(&mut app, "chatty").expect("runs");
+    let _ = take_all(&app);
+    let id = PluginId("chatty".to_owned());
+    let toast = |text: &str| super::Request::Toast {
+        plugin: id.clone(),
+        level: wit::Level::Info,
+        text: text.to_owned(),
+    };
+    app.show_toast("Saved".to_owned());
+    let _ = app.plugin_request_handle(toast("one"));
+    let _ = app.plugin_request_handle(toast("two"));
+    assert_eq!(app.w.toast.as_ref().expect("shown").text, "Saved");
+    assert_eq!(app.plugins.held_toasts.len(), 2);
+    // The system notice ends: the plugin's follow, one at a time.
+    app.w.toast.as_mut().expect("shown").until = Instant::now();
+    let _ = app.plugin_tick_calls();
+    let shown = app.w.toast.as_ref().expect("the plugin's notice");
+    assert!(
+        shown.from_plugin && shown.text.ends_with("one"),
+        "{shown:?}"
+    );
+    assert_eq!(app.plugins.held_toasts.len(), 1);
+    // A notice of Patina takes the slot from a plugin's at once.
+    app.show_toast("Copied".to_owned());
+    assert_eq!(app.w.toast.as_ref().expect("shown").text, "Copied");
+    // Stopping the plugin drops what it still waited with.
+    app.plugins.stop("chatty");
+    assert!(app.plugins.held_toasts.is_empty());
+}
+
+/// A plugin hears that a pane of its own closed, also when it subscribed to nothing.
+#[test]
+fn a_plugin_is_told_when_its_pane_closed() {
+    use super::{Seen, SeenPane};
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    bare(&mut app, &data, "owner");
+    start(&mut app, "owner").expect("runs");
+    let _ = take_all(&app);
+    // The look at the panes saw pane 4077 of this plugin; now no such pane is there.
+    app.plugins.seen = Some(Seen {
+        panes: [(
+            4077,
+            SeenPane {
+                title: String::new(),
+                cwd: None,
+                host: None,
+                owner: Some(("owner".to_owned(), "board".to_owned())),
+            },
+        )]
+        .into(),
+        focus: None,
+    });
+    assert!(!app.plugins.listening(), "it listens to nothing");
+    app.plugin_poll_events();
+    let due = app.plugins.events_to_deliver(Vec::new());
+    let (to, event) = due.first().expect("told");
+    assert_eq!(to.0, "owner");
+    assert_eq!(
+        (event.kind.as_str(), event.pane),
+        ("pane.closed", Some(4077))
+    );
+    assert!(event.data.contains("board"), "{}", event.data);
+    assert_eq!(due.len(), 1);
+}
+
+/// The chatty kinds of events are merged while they wait; the others keep every one.
+#[test]
+fn events_that_only_say_something_changed_are_merged() {
+    let event = |kind: &str, pane: Option<u64>, data: &str| {
+        (
+            PluginId("p".to_owned()),
+            wit::Event {
+                kind: kind.to_owned(),
+                pane,
+                data: data.to_owned(),
+            },
+        )
+    };
+    let merged = super::coalesce(vec![
+        event("output", Some(1), "a"),
+        event("block.finished", Some(1), "x"),
+        event("output", Some(2), "b"),
+        event("output", Some(1), "c"),
+        event("block.finished", Some(1), "y"),
+        event("title.changed", Some(1), "t1"),
+        event("title.changed", Some(1), "t2"),
+    ]);
+    let seen: Vec<(&str, Option<u64>, &str)> = merged
+        .iter()
+        .map(|(_, e)| (e.kind.as_str(), e.pane, e.data.as_str()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("output", Some(1), "c"),
+            ("block.finished", Some(1), "x"),
+            ("output", Some(2), "b"),
+            ("block.finished", Some(1), "y"),
+            ("title.changed", Some(1), "t2"),
+        ]
     );
 }

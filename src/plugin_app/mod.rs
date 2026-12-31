@@ -69,6 +69,8 @@ pub const CALL_TICKS: u64 = 50;
 /// Events that wait for a plugin that is still busy with the last ones; more are dropped (the
 /// bus does the same with its own queue).
 pub const MAX_HELD: usize = 256;
+/// Notices of plugins that wait for the toast slot; more are dropped.
+pub const MAX_HELD_TOASTS: usize = 8;
 /// After this many failed calls in a row a plugin is stopped until it is switched on again.
 pub const MAX_FAILURES: u32 = 5;
 
@@ -141,6 +143,9 @@ pub(crate) enum Msg {
     /// A plugin was loaded and its `init` ran (the texts of the plugin), or it failed.
     Loaded {
         id: String,
+        /// The run this load belongs to (`Plugin::instance`): the result of an earlier run is
+        /// never applied to a later one.
+        instance: u64,
         result: Result<Vec<(String, String)>, String>,
     },
     /// Every 100 ms while a plugin runs.
@@ -189,6 +194,13 @@ pub struct Plugin {
     pub failures: u32,
     /// How long the plugin ran lately (see [`Used`]).
     pub used: Used,
+    /// The number of the current run: every load counts one up (`Plugins::prepare_load`), so
+    /// answers, requests and results of an earlier run, of the same plugin switched off and on
+    /// again, are told apart. 0: not loaded.
+    pub instance: u64,
+    /// The same number for the load running on its own thread, which looks whether it is still
+    /// the run the app wants (0 once the plugin is stopped).
+    live: Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// The time one plugin may hold the worker, which all plugins share: no more than
@@ -259,6 +271,8 @@ pub enum Why {
 #[derive(Clone, Debug)]
 pub struct Answer {
     pub plugin: PluginId,
+    /// The run of the plugin the call was made for; an answer of an earlier run is dropped.
+    pub instance: u64,
     pub why: Why,
     pub result: Result<Reply, CallError>,
     /// How long the plugin itself ran (not the time it waited in the queue).
@@ -301,8 +315,10 @@ pub struct Plugins {
     runtime: Option<Runtime>,
     gate: Arc<AppGate>,
     deps: Deps,
-    requests: mpsc::Receiver<Request>,
-    requests_tx: mpsc::Sender<Request>,
+    requests: mpsc::Receiver<api::Queued>,
+    requests_tx: mpsc::Sender<api::Queued>,
+    /// The runs counted so far (see [`Plugin::instance`]).
+    runs: u64,
     waiting: api::Waiting,
     registry: Registry,
     pub active: ActiveContributions,
@@ -313,9 +329,9 @@ pub struct Plugins {
     /// What the counter items of the bars show, by their channel (`plugin.<id>.<item>`).
     pub counters: BTreeMap<String, crate::plugin::counter::Reading>,
     catalog: Catalog,
-    /// Plugins with events under way: a plugin gets its events one batch at a time, in order,
-    /// and a slow one holds up only itself (`held`).
-    pub events_busy: BTreeSet<PluginId>,
+    /// Plugins with events under way, with the run they were handed to: a plugin gets its events
+    /// one batch at a time, in order, and a slow one holds up only itself (`held`).
+    pub events_busy: BTreeMap<PluginId, u64>,
     /// Events for plugins that are busy, in order; at most [`MAX_HELD`] per plugin.
     held: Vec<(PluginId, wit::Event)>,
     /// The listing of the folder is under way.
@@ -336,6 +352,8 @@ pub struct Plugins {
     marker: Option<crate::plugin_marks::Marker>,
     /// Events for one plugin only (the user's rules hand them over), delivered on the next tick.
     direct: Vec<(PluginId, wit::Event)>,
+    /// Notices of plugins that wait for the slot of the toast while one of the system is shown.
+    pub(crate) held_toasts: std::collections::VecDeque<(PluginId, String)>,
     /// How much a plugin may type into panes, by plugin.
     sends: BTreeMap<String, crate::ratelimit::RateLimit>,
     /// The marks plugins decided in code, by pane and plugin (see `marks.rs`).
@@ -377,6 +395,7 @@ impl Plugins {
             deps,
             requests,
             requests_tx,
+            runs: 0,
             waiting: api::Waiting::default(),
             registry,
             active: ActiveContributions::default(),
@@ -385,7 +404,7 @@ impl Plugins {
             trees: BTreeMap::new(),
             counters: BTreeMap::new(),
             catalog: Catalog::new(Locale::new("en")),
-            events_busy: BTreeSet::new(),
+            events_busy: BTreeMap::new(),
             held: Vec::new(),
             listing: false,
             pending_input: BTreeMap::new(),
@@ -396,6 +415,7 @@ impl Plugins {
             marks_seen: 0,
             marker: None,
             direct: Vec::new(),
+            held_toasts: std::collections::VecDeque::new(),
             sends: BTreeMap::new(),
             code_marks: BTreeMap::new(),
             code_jobs: BTreeMap::new(),
@@ -486,6 +506,8 @@ impl Plugins {
                         api: None,
                         failures: 0,
                         used: Used::default(),
+                        instance: 0,
+                        live: Arc::default(),
                     });
                 }
             }
@@ -558,6 +580,8 @@ impl Plugins {
             None => crate::plugin::values::Values::defaults(&manifest),
         };
         self.waiting.reset(id);
+        self.runs += 1;
+        let instance = self.runs;
         let api = api::PluginApi::new(api::Parts {
             manifest: manifest.clone(),
             key: installed.package.signer.clone(),
@@ -569,6 +593,7 @@ impl Plugins {
             approved: installed.consent.targets.iter().cloned().collect(),
             ui: self.requests_tx.clone(),
             waiting: self.waiting.clone(),
+            instance,
         });
         self.gate.set(&plugin_id, consented);
         let l10n = installed
@@ -578,12 +603,18 @@ impl Plugins {
             .filter(|(name, _)| name.starts_with("l10n/"))
             .map(|(name, bytes)| (name.clone(), String::from_utf8_lossy(bytes).into_owned()))
             .collect();
+        let mut live = Arc::default();
         if let Some(p) = self.find_mut(id) {
             p.state = State::Loading;
             p.api = Some(api.clone());
             p.failures = 0;
+            p.instance = instance;
+            p.live.store(instance, std::sync::atomic::Ordering::SeqCst);
+            live = p.live.clone();
         }
         Some(LoadJob {
+            instance,
+            live,
             runtime,
             id: plugin_id,
             package: installed.package,
@@ -594,18 +625,30 @@ impl Plugins {
         })
     }
 
-    /// The result of a load (and `init`): the plugin runs and its contributions are taken, or it
-    /// failed with a reason.
-    pub fn finish_load(&mut self, id: &str, result: Result<Vec<(String, String)>, String>) {
-        let loading = self.find(id).is_some_and(|p| p.state == State::Loading);
+    /// The result of a load (and `init`) of the run `instance`: the plugin runs and its
+    /// contributions are taken, or it failed with a reason. The result of an earlier run (the
+    /// plugin was switched off and on again while it loaded) is not applied to the later one.
+    pub fn finish_load(
+        &mut self,
+        id: &str,
+        instance: u64,
+        result: Result<Vec<(String, String)>, String>,
+    ) {
+        let current = self
+            .find(id)
+            .is_some_and(|p| p.instance == instance && p.state == State::Loading);
         let Some(api) = self
             .find(id)
             .and_then(|p| p.api.clone())
-            .filter(|_| loading)
+            .filter(|_| current)
         else {
-            // Switched off (or removed) while it loaded: the worker that the load made has no
-            // owner and no one to ask for anything; it goes.
-            if self.find(id).is_none_or(|p| p.state != State::Running) {
+            // Switched off (or removed, or started again) while it loaded. When nothing runs or
+            // loads under this name now, the worker that the load made has no owner and no one
+            // to ask for anything; it goes. A later run owns the worker of its own.
+            let owned = self
+                .find(id)
+                .is_some_and(|p| matches!(p.state, State::Running | State::Loading));
+            if !owned {
                 if let Some(runtime) = &self.runtime {
                     runtime.unload(&PluginId(id.to_owned()));
                 }
@@ -699,14 +742,20 @@ impl Plugins {
         }
         if let Some(p) = self.find_mut(id) {
             if let Some(api) = p.api.take() {
-                api.stop_timers();
+                api.stop();
             }
+            // Nothing of this run counts any more: answers, requests and a load that is still
+            // under way find another number (or none).
+            p.instance = 0;
+            p.live.store(0, std::sync::atomic::Ordering::SeqCst);
         }
         self.gate.forget(&plugin_id);
         self.bus.unsubscribe_plugin(&plugin_id);
         self.subscribed.remove(id);
         self.events_busy.remove(&plugin_id);
         self.held.retain(|(held, _)| *held != plugin_id);
+        self.direct.retain(|(to, _)| *to != plugin_id);
+        self.held_toasts.retain(|(from, _)| *from != plugin_id);
         self.trees.retain(|k, _| k.plugin != id);
         let own = format!("plugin.{id}.");
         self.counters
@@ -753,11 +802,57 @@ impl Plugins {
     }
 
     /// Takes the requests of plugins waiting for the UI thread.
+    ///
+    /// A request of a run that is over (its plugin was stopped, or stopped and started again
+    /// after the request was made) is taken from the queue and dropped: it never runs.
     pub fn take_requests(&self) -> Vec<Request> {
         std::iter::from_fn(|| self.requests.try_recv().ok())
             .take(256)
-            .inspect(|request| self.waiting.left(&request.plugin().0))
+            .inspect(|queued| self.waiting.left(&queued.request.plugin().0))
+            .filter(|queued| {
+                queued.instance != 0 && queued.instance == self.instance_of(queued.request.plugin())
+            })
+            .map(|queued| queued.request)
             .collect()
+    }
+
+    /// The number of the current run of a plugin (0: it is not loaded).
+    pub fn instance_of(&self, plugin: &PluginId) -> u64 {
+        self.find(&plugin.0).map_or(0, |p| p.instance)
+    }
+
+    /// Tells the plugin that a pane of its own closed (the event `pane.closed` with its `kind`),
+    /// also when it did not subscribe: a plugin must be able to let go of what the pane held.
+    /// Only the plugin that owns the pane hears of it, and only while it runs; a plugin that
+    /// listens to `pane.closed` and may hear it gets the event from the bus and not twice.
+    pub fn pane_closed(&mut self, plugin: &str, local_kind: &str, pane: u64) {
+        let id = PluginId(plugin.to_owned());
+        if !self.find(plugin).is_some_and(Plugin::running) {
+            return;
+        }
+        let hears_anyway = self
+            .subscribed
+            .get(plugin)
+            .is_some_and(|kinds| kinds.contains(&EventKind::PaneClosed))
+            && self.gate.granted(&id, "events.pane");
+        if hears_anyway || self.direct.len() >= 64 {
+            return;
+        }
+        self.direct.push((
+            id.clone(),
+            wit::Event {
+                kind: EventKind::PaneClosed.name().to_owned(),
+                pane: Some(pane),
+                data: serde_json::json!({ "kind": convert::global(&id, local_kind) }).to_string(),
+            },
+        ));
+    }
+
+    /// A notice of a plugin waits for the slot of the toast.
+    pub fn hold_toast(&mut self, plugin: &PluginId, text: String) {
+        if self.held_toasts.len() < MAX_HELD_TOASTS {
+            self.held_toasts.push_back((plugin.clone(), text));
+        }
     }
 
     /// A kind of event a plugin wants (the gate checks the right when the event is delivered).
@@ -817,9 +912,10 @@ impl Plugins {
         let mut all = std::mem::take(&mut self.held);
         all.extend(timers);
         all.extend(self.due_events());
+        let all = coalesce(all);
         let mut out = Vec::new();
         for (id, event) in all {
-            if self.events_busy.contains(&id) {
+            if self.events_busy.contains_key(&id) {
                 if self.held.iter().filter(|(held, _)| *held == id).count() < MAX_HELD {
                     self.held.push((id, event));
                 }
@@ -827,14 +923,19 @@ impl Plugins {
                 out.push((id, event));
             }
         }
-        self.events_busy
-            .extend(out.iter().map(|(id, _)| id.clone()));
+        for (id, _) in &out {
+            let run = self.instance_of(id);
+            self.events_busy.insert(id.clone(), run);
+        }
         out
     }
 
-    /// The events handed to `plugin` were answered: the next ones may go.
-    pub fn events_done(&mut self, plugin: &PluginId) {
-        self.events_busy.remove(plugin);
+    /// The events handed to `plugin` in the run `instance` were answered: the next ones may go.
+    /// The answer of an earlier run does not free the later one.
+    pub fn events_done(&mut self, plugin: &PluginId, instance: u64) {
+        if self.events_busy.get(plugin) == Some(&instance) {
+            self.events_busy.remove(plugin);
+        }
     }
 
     /// An event for one plugin: only when it runs and the user allowed it events of this kind.
@@ -948,6 +1049,29 @@ impl Plugins {
     }
 }
 
+/// Kinds of events that say "something changed" and nothing more: of several of one pane that
+/// wait for a plugin, only the newest is delivered (in the place of the first).
+const COALESCED: [&str; 4] = ["output", "title.changed", "cwd.changed", "focus.changed"];
+
+/// The events with the chatty ones merged: of the same kind, plugin and pane the newest data in
+/// the place of the first. The order of all others is kept.
+fn coalesce(events: Vec<(PluginId, wit::Event)>) -> Vec<(PluginId, wit::Event)> {
+    let mut at: BTreeMap<(String, String, Option<u64>), usize> = BTreeMap::new();
+    let mut out: Vec<(PluginId, wit::Event)> = Vec::with_capacity(events.len());
+    for (id, event) in events {
+        if COALESCED.contains(&event.kind.as_str()) {
+            let key = (id.0.clone(), event.kind.clone(), event.pane);
+            if let Some(&i) = at.get(&key) {
+                out[i].1 = event;
+                continue;
+            }
+            at.insert(key, out.len());
+        }
+        out.push((id, event));
+    }
+    out
+}
+
 /// A network that refuses everything (a state that never loads anything).
 struct NoNet;
 
@@ -1013,6 +1137,10 @@ impl SecretStore for NoSecrets {
 
 /// A load, ready to run on a thread.
 pub struct LoadJob {
+    /// The run this load is for, and the number the plugin has now: when they differ the plugin
+    /// was stopped meanwhile and the load does not start (see `Plugin::live`).
+    instance: u64,
+    live: Arc<std::sync::atomic::AtomicU64>,
     runtime: Runtime,
     id: PluginId,
     package: Package,
@@ -1023,8 +1151,16 @@ pub struct LoadJob {
 }
 
 impl LoadJob {
+    /// The run of the plugin this load is for.
+    pub fn instance(&self) -> u64 {
+        self.instance
+    }
+
     /// Loads the plugin and runs its `init`; the texts of the plugin on success.
     pub fn run(self) -> Result<Vec<(String, String)>, String> {
+        if self.live.load(std::sync::atomic::Ordering::SeqCst) != self.instance {
+            return Err("stopped before it loaded".to_owned());
+        }
         let manifest = &self.package.manifest;
         let api: Arc<dyn patina_plugin_host::api::HostApi> = self.api.clone();
         let gate: Arc<dyn patina_plugin_host::RightGate> = self.gate.clone();
@@ -1160,6 +1296,8 @@ pub struct SeenPane {
     pub cwd: Option<String>,
     /// The host of a pane that runs, if it has one.
     pub host: Option<String>,
+    /// The plugin and the local kind of a pane of a plugin.
+    pub owner: Option<(String, String)>,
 }
 
 /// The panes of all windows at the last look, and the focused one.

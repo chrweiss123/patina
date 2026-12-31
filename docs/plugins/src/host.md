@@ -70,7 +70,8 @@ arguments (at most 32). The command goes through the rights check of its own `ri
 
 ## toast
 
-Right `ui.toast`. `show(level, text)` shows a short notice (at most 1 KiB).
+Right `ui.toast`. `show(level, text)` shows a short notice (at most 1 KiB). A notice of Patina
+itself is never pushed out by one of a plugin: the plugin's notice waits until it is gone.
 
 ## clipboard
 

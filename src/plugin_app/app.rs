@@ -26,10 +26,12 @@ fn plugin_ticks() -> impl iced::futures::Stream<Item = Message> {
     crate::ticker::every(TICK, || Message::Plugin(Msg::Tick))
 }
 
-/// The calls of a batch, one after the other; the answers in the same order.
+/// The calls of a batch, one after the other; the answers in the same order, each marked with
+/// the run of the plugin (`instance`) the calls were made for.
 pub(crate) fn run_calls(
     runtime: patina_plugin_host::Runtime,
     calls: Vec<(PluginId, Call, Why)>,
+    instance: u64,
 ) -> Vec<Answer> {
     calls
         .into_iter()
@@ -37,6 +39,7 @@ pub(crate) fn run_calls(
             let (result, took) = runtime.call_timed(&plugin, call, CALL_WAIT);
             Answer {
                 plugin,
+                instance,
                 why,
                 result,
                 took,
@@ -87,9 +90,11 @@ impl App {
             return Task::none();
         };
         let id = id.to_owned();
+        let instance = job.instance();
         Task::perform(crate::updater::blocking(move || job.run()), move |result| {
             Message::Plugin(Msg::Loaded {
                 id: id.clone(),
+                instance,
                 result: result.unwrap_or_else(Err),
             })
         })
@@ -116,8 +121,12 @@ impl App {
                 self.plugins.set_listed(installed, problems);
                 self.plugin_start_enabled()
             }
-            Msg::Loaded { id, result } => {
-                self.plugins.finish_load(&id, result);
+            Msg::Loaded {
+                id,
+                instance,
+                result,
+            } => {
+                self.plugins.finish_load(&id, instance, result);
                 self.sync_plugin_keys();
                 self.plugin_fetch_trees()
             }
@@ -173,13 +182,15 @@ impl App {
         }
         Task::batch(groups.into_iter().map(|(plugin, group)| {
             let runtime = runtime.clone();
+            let instance = self.plugins.instance_of(&plugin);
             Task::perform(
-                crate::updater::blocking(move || run_calls(runtime, group)),
+                crate::updater::blocking(move || run_calls(runtime, group, instance)),
                 move |answers| {
                     // A group that never answered must not leave its plugin deaf to events.
                     Message::Plugin(Msg::Answered(answers.unwrap_or_else(|_| {
                         vec![Answer {
                             plugin: plugin.clone(),
+                            instance,
                             why: Why::Event,
                             result: Err(CallError::Crashed),
                             took: Duration::ZERO,
@@ -199,6 +210,7 @@ impl App {
     /// The tick without the calls: what it did on the UI thread (the task) and the calls into
     /// plugins it wants made (timers, events, marks), which the caller runs off the UI thread.
     pub(crate) fn plugin_tick_calls(&mut self) -> (Task<Message>, Vec<(PluginId, Call, Why)>) {
+        self.plugin_flush_toasts();
         self.plugin_poll_events();
         self.plugin_poll_streams(Instant::now());
         let mut tasks = Vec::new();
@@ -231,6 +243,11 @@ impl App {
     fn plugin_answered_calls(&mut self, answers: Vec<Answer>) -> Task<Message> {
         let mut tasks = Vec::new();
         for answer in answers {
+            // The answer of a run that is over (the plugin was stopped, maybe started again):
+            // it belongs to nothing that exists now.
+            if answer.instance != self.plugins.instance_of(&answer.plugin) {
+                continue;
+            }
             self.plugins
                 .note_result(&answer.plugin, &answer.result, answer.took);
             if let Why::Tree(key) = &answer.why {
@@ -243,7 +260,7 @@ impl App {
                 self.plugins.trees.entry(key.clone()).or_default();
             }
             match (&answer.why, answer.result) {
-                (Why::Event, _) => self.plugins.events_done(&answer.plugin),
+                (Why::Event, _) => self.plugins.events_done(&answer.plugin, answer.instance),
                 (Why::Marks { pane, shown }, result) => {
                     self.plugin_marks_answered(&answer.plugin, *pane, shown, &result);
                 }
@@ -284,6 +301,40 @@ impl App {
         Task::batch(tasks)
     }
 
+    /// A notice of a plugin in the toast. It never takes the place of a notice of Patina that is
+    /// shown: it waits (a few at most, in order) until the slot is free.
+    pub(crate) fn show_plugin_toast(&mut self, plugin: &PluginId, text: String) {
+        if self
+            .w
+            .toast
+            .as_ref()
+            .is_some_and(|toast| !toast.from_plugin && toast.shown_at(Instant::now()))
+        {
+            self.plugins.hold_toast(plugin, text);
+        } else {
+            self.w.toast = Some(crate::toast::Toast::from_plugin(text, Instant::now()));
+        }
+    }
+
+    /// The next waiting notice of a plugin goes to the slot when no notice of Patina is in it.
+    fn plugin_flush_toasts(&mut self) {
+        if self.plugins.held_toasts.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        if self
+            .w
+            .toast
+            .as_ref()
+            .is_some_and(|toast| toast.shown_at(now))
+        {
+            return;
+        }
+        if let Some((_, text)) = self.plugins.held_toasts.pop_front() {
+            self.w.toast = Some(crate::toast::Toast::from_plugin(text, now));
+        }
+    }
+
     /// The title of a plugin for texts to the user, with its id (the folder name, which no plugin
     /// can choose twice) unless the title is the id: a plugin titled like another one, or like
     /// Patina, cannot pass for it in a toast or a question.
@@ -322,18 +373,20 @@ impl App {
                 text,
             } => {
                 let _ = level;
-                self.show_toast(format!(
+                let text = format!(
                     "{}: {}",
                     self.plugin_title(&plugin.0),
                     crate::plugin::shown(&text, 200)
-                ));
+                );
+                self.show_plugin_toast(&plugin, text);
                 Task::none()
             }
             Request::Clipboard { plugin, text } => {
-                self.show_toast(fill(
+                let notice = fill(
                     tr("Plugin “{plugin}” copied text to the clipboard."),
                     &[("plugin", &self.plugin_title(&plugin.0))],
-                ));
+                );
+                self.show_plugin_toast(&plugin, notice);
                 self.copy_to_clipboard(text)
             }
             Request::Publish { plugin, name, data } => {
@@ -629,7 +682,15 @@ impl App {
     pub(crate) fn plugin_poll_events(&mut self) {
         use super::{Seen, SeenPane};
         use patina_ids::{HostKey, PaneKind};
-        if !self.plugins.listening() {
+        // Looks while a plugin listens, and while a pane of a plugin is (or was) open: the plugin
+        // is told when that pane closes, whatever it subscribed to.
+        let plugin_panes = self.all_panes().any(|pane| pane.plugin_view.is_some())
+            || self
+                .plugins
+                .seen
+                .as_ref()
+                .is_some_and(|seen| seen.panes.values().any(|pane| pane.owner.is_some()));
+        if !self.plugins.listening() && !plugin_panes {
             self.plugins.seen = None;
             return;
         }
@@ -650,6 +711,10 @@ impl App {
                     title: pane.title.clone(),
                     cwd: pane.session.reported_cwd().map(|r| r.cwd.path),
                     host: pane.host.clone().filter(|_| pane.status.is_running()),
+                    owner: pane
+                        .plugin_view
+                        .as_deref()
+                        .map(|open| (open.plugin.clone(), open.kind.clone())),
                 },
             );
         }
@@ -690,8 +755,15 @@ impl App {
                 }
             }
         }
-        for id in before.panes.keys().filter(|id| !now.panes.contains_key(id)) {
+        for (id, old) in before
+            .panes
+            .iter()
+            .filter(|(id, _)| !now.panes.contains_key(id))
+        {
             events.push(BusEvent::PaneClosed { pane: PaneId(*id) });
+            if let Some((plugin, kind)) = &old.owner {
+                self.plugins.pane_closed(plugin, kind, *id);
+            }
         }
         if before.focus != now.focus {
             events.push(BusEvent::FocusChanged {

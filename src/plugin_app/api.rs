@@ -10,6 +10,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -41,8 +42,18 @@ pub const FETCHES_PER_MINUTE: usize = 60;
 /// UI thread has no other bound, and a script can make millions of calls in one turn.
 pub const NOTICES_PER_10S: usize = 10;
 /// Requests without an answer to the UI thread (events, refreshes, subscriptions, settings
-/// saved to disk) in ten seconds.
-pub const REQUESTS_PER_10S: usize = 200;
+/// saved to disk) in ten seconds, all kinds together. Each kind has a budget of its own below,
+/// so a plugin that publishes the numbers of several counters at 10 Hz does not use up what a
+/// refresh or a setting needs.
+pub const REQUESTS_PER_10S: usize = 700;
+/// Published events in ten seconds: up to six counters at 10 Hz.
+pub const PUBLISHES_PER_10S: usize = 600;
+/// Asks to draw a view again in ten seconds.
+pub const REFRESHES_PER_10S: usize = 200;
+/// Subscriptions (each replaces the last one) in ten seconds.
+pub const SUBSCRIBES_PER_10S: usize = 20;
+/// Settings written to disk in ten seconds.
+pub const SETTING_SAVES_PER_10S: usize = 60;
 /// How many requests of one plugin may wait for the UI thread at once (the UI takes 256 of all
 /// plugins' requests every 100 ms): a plugin in a loop for the whole time of a call must not fill
 /// the memory, and one that does gets errors, the others are not slowed down.
@@ -50,6 +61,8 @@ pub const MAX_WAITING: usize = 1024;
 /// What one request may take (the call's own limit is a little more).
 const FETCH_CONNECT: Duration = Duration::from_secs(2);
 const FETCH_TOTAL: Duration = Duration::from_secs(4);
+
+const TEN_SECONDS: Duration = Duration::from_secs(10);
 
 pub fn error(code: ErrorCode, message: impl Into<String>) -> Error {
     Error {
@@ -75,6 +88,15 @@ pub enum PaneAnswer {
 }
 
 pub type Reply<T> = SyncSender<Result<T, Error>>;
+
+/// A request with the run of the plugin that made it (see `Plugins::prepare_load`): a request
+/// still queued when its plugin was stopped, or stopped and started again, is dropped by the UI
+/// thread and never executed.
+#[derive(Debug)]
+pub struct Queued {
+    pub instance: u64,
+    pub request: Request,
+}
 
 /// A request of a plugin to the UI thread.
 #[derive(Debug)]
@@ -191,13 +213,22 @@ pub struct PluginApi {
     secrets: Arc<dyn SecretStore>,
     net: Arc<dyn Fetcher>,
     targets: BTreeMap<String, HostEntry>,
-    ui: mpsc::Sender<Request>,
+    /// The run of the plugin this is the API of (`Plugins::prepare_load` counts them).
+    instance: u64,
+    /// The plugin was stopped: nothing it calls reaches the UI thread any more.
+    stopped: AtomicBool,
+    ui: mpsc::Sender<Queued>,
     waiting: Waiting,
     timers: Mutex<BTreeMap<String, Timer>>,
     logs: Mutex<VecDeque<String>>,
     declared: Mutex<Option<Declared>>,
     fetches: Mutex<RateLimit>,
     notices: Mutex<RateLimit>,
+    /// The budgets by kind of request; `requests` is the cap of all of them together.
+    publishes: Mutex<RateLimit>,
+    refreshes: Mutex<RateLimit>,
+    subscribes: Mutex<RateLimit>,
+    saves: Mutex<RateLimit>,
     requests: Mutex<RateLimit>,
 }
 
@@ -216,8 +247,9 @@ pub struct Parts {
     pub net: Arc<dyn Fetcher>,
     /// The approved network targets of the consent (`name=host[:port]`).
     pub approved: Vec<String>,
-    pub ui: mpsc::Sender<Request>,
+    pub ui: mpsc::Sender<Queued>,
     pub waiting: Waiting,
+    pub instance: u64,
 }
 
 impl PluginApi {
@@ -239,6 +271,8 @@ impl PluginApi {
             secrets: parts.secrets,
             net: parts.net,
             targets,
+            instance: parts.instance,
+            stopped: AtomicBool::new(false),
             ui: parts.ui,
             waiting: parts.waiting,
             timers: Mutex::new(BTreeMap::new()),
@@ -246,7 +280,11 @@ impl PluginApi {
             declared: Mutex::new(None),
             fetches: Mutex::new(RateLimit::new(FETCHES_PER_MINUTE, Duration::from_secs(60))),
             notices: Mutex::new(RateLimit::new(NOTICES_PER_10S, Duration::from_secs(10))),
-            requests: Mutex::new(RateLimit::new(REQUESTS_PER_10S, Duration::from_secs(10))),
+            publishes: Mutex::new(RateLimit::new(PUBLISHES_PER_10S, TEN_SECONDS)),
+            refreshes: Mutex::new(RateLimit::new(REFRESHES_PER_10S, TEN_SECONDS)),
+            subscribes: Mutex::new(RateLimit::new(SUBSCRIBES_PER_10S, TEN_SECONDS)),
+            saves: Mutex::new(RateLimit::new(SETTING_SAVES_PER_10S, TEN_SECONDS)),
+            requests: Mutex::new(RateLimit::new(REQUESTS_PER_10S, TEN_SECONDS)),
         })
     }
 
@@ -274,7 +312,10 @@ impl PluginApi {
         due
     }
 
-    pub fn stop_timers(&self) {
+    /// The plugin is stopped: its timers end and what it still calls reaches nobody. A call
+    /// into the UI thread fails; a setting is not saved.
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
         lock(&self.timers).clear();
     }
 
@@ -314,25 +355,41 @@ impl PluginApi {
         })?
     }
 
-    /// Sends a request that waits for no answer, within `limit` (see [`NOTICES_PER_10S`]).
+    /// Sends a request that waits for no answer, within the budget of its kind (`limit`) and the
+    /// cap of all kinds together (see [`REQUESTS_PER_10S`]).
     fn tell_ui_within(&self, limit: &Mutex<RateLimit>, request: Request) -> Result<(), Error> {
-        if !lock(limit).allow(Instant::now()) {
-            return Err(error(
-                ErrorCode::Unavailable,
-                "too many requests; try again in a moment",
-            ));
-        }
+        self.within(limit)?;
         self.tell_ui(request)
     }
 
+    /// Counts one request against `limit` and the overall cap.
+    fn within(&self, limit: &Mutex<RateLimit>) -> Result<(), Error> {
+        let now = Instant::now();
+        // The overall cap is asked only for a request the budget of its kind let through.
+        if lock(limit).allow(now) && lock(&self.requests).allow(now) {
+            return Ok(());
+        }
+        Err(error(
+            ErrorCode::Unavailable,
+            "too many requests; try again in a moment",
+        ))
+    }
+
     fn tell_ui(&self, request: Request) -> Result<(), Error> {
+        if self.stopped.load(Ordering::SeqCst) {
+            return Err(error(ErrorCode::Unavailable, "the plugin is stopped"));
+        }
         if !self.waiting.enter(&self.id.0) {
             return Err(error(
                 ErrorCode::Unavailable,
                 "too many requests wait for the application; try again in a moment",
             ));
         }
-        self.ui.send(request).map_err(|_| {
+        let queued = Queued {
+            instance: self.instance,
+            request,
+        };
+        self.ui.send(queued).map_err(|_| {
             self.waiting.left(&self.id.0);
             error(ErrorCode::Unavailable, "the application is closing")
         })
@@ -643,7 +700,7 @@ impl HostApi for PluginApi {
             }
         }
         self.tell_ui_within(
-            &self.requests,
+            &self.subscribes,
             Request::Subscribe {
                 plugin: self.id.clone(),
                 kinds: kinds.to_vec(),
@@ -656,7 +713,7 @@ impl HostApi for PluginApi {
         patina_events::Event::custom(&format!("plugin.{}.{name}", self.id.0), data)
             .map_err(|e| error(ErrorCode::Invalid, e.to_string()))?;
         self.tell_ui_within(
-            &self.requests,
+            &self.publishes,
             Request::Publish {
                 plugin: self.id.clone(),
                 name: name.to_owned(),
@@ -700,12 +757,10 @@ impl HostApi for PluginApi {
         if self.secret_slot(key).is_some() {
             return Err(error(ErrorCode::Denied, "a secret is set by the user only"));
         }
-        if !lock(&self.requests).allow(Instant::now()) {
-            return Err(error(
-                ErrorCode::Unavailable,
-                "too many requests; try again in a moment",
-            ));
+        if self.stopped.load(Ordering::SeqCst) {
+            return Err(error(ErrorCode::Unavailable, "the plugin is stopped"));
         }
+        self.within(&self.saves)?;
         self.set_setting(key, value_out(value))
             .map(|_| ())
             .map_err(|m| error(ErrorCode::Invalid, m))
@@ -751,7 +806,7 @@ impl HostApi for PluginApi {
 
     fn refresh(&self, _: &Permit, id: &str) -> Result<(), Error> {
         self.tell_ui_within(
-            &self.requests,
+            &self.refreshes,
             Request::Refresh {
                 plugin: self.id.clone(),
                 id: id.to_owned(),

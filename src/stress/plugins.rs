@@ -257,16 +257,17 @@ impl Drive {
         }
     }
 
-    fn launch(&mut self, calls: Vec<(PluginId, Call, Why)>) {
+    fn launch(&mut self, plugins: &Plugins, calls: Vec<(PluginId, Call, Why)>) {
         let mut groups: BTreeMap<PluginId, Vec<(PluginId, Call, Why)>> = BTreeMap::new();
         for call in calls {
             groups.entry(call.0.clone()).or_default().push(call);
         }
-        for (_, group) in groups {
+        for (plugin, group) in groups {
             let (runtime, tx) = (self.runtime.clone(), self.tx.clone());
+            let instance = plugins.instance_of(&plugin);
             self.pending += 1;
             std::thread::spawn(move || {
-                let _ = tx.send(run_calls(runtime, group));
+                let _ = tx.send(run_calls(runtime, group, instance));
             });
         }
     }
@@ -335,15 +336,16 @@ fn load_all(h: &mut Harness, ids: &[String]) -> Result<(), String> {
             .prepare_load(id)
             .ok_or_else(|| format!("{id} does not load"))?;
         let (tx, id) = (tx.clone(), id.clone());
+        let instance = job.instance();
         std::thread::spawn(move || {
-            let _ = tx.send((id, job.run()));
+            let _ = tx.send((id, instance, job.run()));
         });
     }
     for _ in ids {
-        let (id, result) = rx
+        let (id, instance, result) = rx
             .recv_timeout(Duration::from_secs(120))
             .map_err(|_| "a plugin did not load in time".to_owned())?;
-        h.app.plugins.finish_load(&id, result);
+        h.app.plugins.finish_load(&id, instance, result);
     }
     h.app.sync_plugin_keys();
     Ok(())
@@ -432,7 +434,7 @@ fn step_of(
         calls.extend(h.app.plugin_tree_calls(keys));
     }
     calls.extend(h.app.plugin_tree_calls(h.app.plugin_wanted_trees()));
-    drive.launch(calls);
+    drive.launch(&h.app.plugins, calls);
     // Panes come and go, which the plugins hear of.
     if step % 10 == 5 {
         h.action(crate::keymap::Action::NewTab);
@@ -548,7 +550,7 @@ pub(crate) fn round(h: &mut Harness, index: usize) -> Result<(), String> {
             Why::Command,
         ));
     }
-    drive.launch(calls);
+    drive.launch(&h.app.plugins, calls);
     drive.slice(h, Duration::from_millis(50))?;
     for id in &ids {
         h.app.plugins.stop(id);
