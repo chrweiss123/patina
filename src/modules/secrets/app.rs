@@ -1394,28 +1394,22 @@ mod tests {
         &app.settings_dialog.as_ref().unwrap().secrets
     }
 
-    /// Runs the background step of the page here: what `Request::Create`/`Unlock` start.
+    /// A vault through the dialog "Create vault" (its steps run in place, with a key in memory).
     fn create(app: &mut App, password: &str) {
-        page_msg(app, PageMsg::Input(Field::Password, typed(password)));
-        page_msg(app, PageMsg::Input(Field::Repeat, typed(password)));
-        page_msg(app, PageMsg::Understood(true));
-        page_msg(app, PageMsg::Create);
-        assert_eq!(page(app).busy, Some(settings_secrets::Busy::Creating));
-        // The task took the password out of the page.
-        assert!(page(app).password.is_empty() && page(app).repeat.is_empty());
-        let path = app.secrets.path().unwrap().to_path_buf();
-        let result = ops::create(
-            env(),
-            &path,
-            CreateSpec::standard(Password::new(password.as_bytes())),
-        )
-        .map(|(vault, recovery)| Opened {
-            vault,
-            recovery,
-            full_unlock: None,
-            backup: None,
-        });
-        app.secrets_opened(How::Created, result);
+        use crate::modules::secrets::vaultui::dialogs::{Field as DField, Msg as DMsg, Open, Tick};
+        app.secrets_ui.inline = Some(std::sync::Arc::new(
+            crate::modules::secrets::session::testing::fake_key::FakeKey::new(7),
+        ));
+        let mut dialog = |msg: DMsg| page_msg(app, PageMsg::Dialog(msg));
+        dialog(DMsg::Open(Open::Create));
+        dialog(DMsg::Input(DField::Password, typed(password)));
+        dialog(DMsg::Input(DField::Repeat, typed(password)));
+        dialog(DMsg::Tick(Tick::Recovery, false));
+        dialog(DMsg::Tick(Tick::Understood, true));
+        dialog(DMsg::Submit);
+        dialog(DMsg::Submit);
+        assert!(app.secrets.is_unlocked());
+        assert!(!page(app).dialogs.is_open());
     }
 
     fn unlock(app: &mut App, password: &str) {
@@ -1658,55 +1652,6 @@ mod tests {
         app.secrets_page_refresh();
         assert!(page(&app).revealed.is_none());
         assert_eq!(page(&app).shown.phase, Phase::Locked);
-    }
-
-    #[test]
-    fn the_password_changes_off_the_ui_thread_and_the_old_one_stops_working() {
-        let dir = crate::test_dir::TempDir::new();
-        let mut app = app_in(&dir);
-        create(&mut app, "correct horse battery");
-        page_msg(&mut app, PageMsg::OpenRekey);
-        page_msg(
-            &mut app,
-            PageMsg::Input(Field::Current, typed("correct horse battery")),
-        );
-        page_msg(
-            &mut app,
-            PageMsg::Input(Field::New, typed("new horse battery")),
-        );
-        page_msg(
-            &mut app,
-            PageMsg::Input(Field::NewRepeat, typed("new horse battery")),
-        );
-        // What the task does, here.
-        let page_state = &mut app.settings_dialog.as_mut().unwrap().secrets;
-        assert_eq!(page_state.update(PageMsg::Rekey), Some(Request::Rekey));
-        let (current, new, _, _) = page_state.take_rekey().unwrap();
-        let mut vault = app.secrets.start_job().unwrap();
-        let result = ops::run(
-            &mut vault,
-            Op::ChangePassword {
-                current: Some(current),
-                new,
-                params: None,
-                allow_weaker: false,
-                drop_unavailable: false,
-            },
-            None,
-            &app.secrets_ui.progress.clone(),
-        );
-        let done = JobDone {
-            vault: Some(vault),
-            result: result.map(|done| vec![done]),
-        };
-        let _ = app.update(Message::Secrets(Msg::Job(Handoff::new(done))));
-        assert!(page(&app).rekey.is_none(), "{:?}", page(&app).rekey);
-        app.secrets.lock();
-        app.secrets_page_refresh();
-        unlock(&mut app, "correct horse battery");
-        assert!(!app.secrets.is_unlocked());
-        unlock(&mut app, "new horse battery");
-        assert!(app.secrets.is_unlocked());
     }
 
     #[test]

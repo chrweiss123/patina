@@ -17,3 +17,6 @@ pub mod dialogs;
 pub mod extras;
 pub mod lock;
 pub mod page;
+
+#[cfg(test)]
+mod tests;

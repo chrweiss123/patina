@@ -2626,6 +2626,13 @@ impl State {
         let _ = self.panel(settings, keymap, &idle, preferred_size(), 1.0, false);
     }
 
+    /// [`State::rebuild`] with the two-column layout of a wide window.
+    #[cfg(test)]
+    pub fn rebuild_wide(&self, settings: &Settings, keymap: &Keymap) {
+        let idle = ManualCheck::Idle;
+        let _ = self.panel(settings, keymap, &idle, preferred_size(), 1.0, true);
+    }
+
     /// Builds the panel like `rebuild` and returns what the page builders made.
     #[cfg(test)]
     pub fn rebuild_recorded(

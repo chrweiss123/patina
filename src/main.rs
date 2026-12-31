@@ -3959,6 +3959,10 @@ impl App {
                     }
                     self.save_config_and_layouts(&old);
                     self.apply_settings();
+                    if old.secrets != self.settings.secrets {
+                        // The page shows the level for scripts and the lock rules as set.
+                        self.secrets_page_refresh();
+                    }
                     self.apply_extras(&old.extras, old.meter.clock);
                     self.sync_editor_settings(&old.editor, true);
                     self.plugin_setting_changed(&old);
