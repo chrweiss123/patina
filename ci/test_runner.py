@@ -54,7 +54,8 @@ class Hooks(unittest.TestCase):
             os.environ, GHCI_WORK=self.work, GHCI_TMP=self.tmp, GITHUB_WORKSPACE=self.workspace
         )
         return subprocess.run(
-            ["bash", os.path.join(HOOKS, name)], env=env, capture_output=True, text=True
+            # the runner starts the hooks with -e
+            ["bash", "-e", os.path.join(HOOKS, name)], env=env, capture_output=True, text=True
         )
 
     def test_a_job_starts_on_empty_folders_whatever_the_last_one_left(self):
@@ -73,6 +74,24 @@ class Hooks(unittest.TestCase):
             )
         self.assertEqual(os.listdir(self.tmp), [])
         self.assertEqual(os.stat(os.path.join(self.work, "job")).st_mode & 0o777, 0o700)
+
+    def test_a_tmp_folder_that_belongs_to_root_does_not_stop_the_hook(self):
+        # On the runner /tmp is root's tmpfs: chmod on the folder itself fails, and the runner starts
+        # the hook with `bash -e`. A stub chmod refuses exactly that folder.
+        stub = os.path.join(self.root, "bin")
+        os.makedirs(stub)
+        with open(os.path.join(stub, "chmod"), "w") as file:
+            file.write('#!/bin/sh\nfor a in "$@"; do [ "$a" = "$GHCI_TMP" ] && exit 1; done\n'
+                       'exec /bin/chmod "$@"\n')
+        os.chmod(os.path.join(stub, "chmod"), 0o755)
+        with open(os.path.join(self.tmp, "t"), "w") as file:
+            file.write("x")
+        env = dict(os.environ, GHCI_WORK=self.work, GHCI_TMP=self.tmp,
+                   PATH=stub + os.pathsep + os.environ["PATH"])
+        done = subprocess.run(["bash", "-e", os.path.join(HOOKS, "job-started.sh")],
+                              env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(os.listdir(self.tmp), [])
 
     def test_the_end_of_a_job_removes_its_folders_and_the_downloaded_actions(self):
         if os.geteuid() == 0:
