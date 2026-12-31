@@ -20,7 +20,7 @@ use iced::Task;
 use patina_commands::{Args, Caller, RightCheck};
 use patina_ids::{CommandId, PluginId, Right};
 use patina_plugin_host::wit::patina::plugin::types as wit;
-use patina_rights::Request;
+use patina_rights::{Decision, Request};
 
 use super::api::error;
 use crate::plugin::patina_args;
@@ -88,6 +88,25 @@ impl App {
         } else {
             "commands.patina"
         };
+        // A policy line (`never`, `only`) names the command, not its arguments: ask with the plain
+        // id as well, under both rights, so that such a line cannot be dodged by an argument.
+        let policy_closes = ["commands.patina", "commands.patina.risky"]
+            .iter()
+            .any(|right| {
+                let plain = Request {
+                    subject: consent.subject(caller),
+                    right: Right((*right).to_owned()),
+                    resource: Some(id.to_owned()),
+                    why: None,
+                };
+                rights_app::with(|engine| matches!(engine.decide(&plain), Decision::Deny(_)))
+            });
+        if policy_closes {
+            return refused(
+                wit::ErrorCode::Denied,
+                "the policy does not allow this command",
+            );
+        }
         let title = self.keymap.title_of(id);
         let request = Request {
             subject: consent.subject(caller),

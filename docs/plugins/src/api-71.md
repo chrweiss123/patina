@@ -62,8 +62,9 @@ own beyond starting a command. For every other command (the *risky* ones: a host
 text to send, a command that needs a right of its own) the user answers each time, and the
 question shows the arguments. The rights engine names them `commands.patina` and
 `commands.patina.risky`; the [policy](https://chrweiss123.github.io/patina/docs/policy.html)
-can lock, deny, or limit them like any right (`only`/`never` lines match the resource
-`id?name=value`).
+can lock, deny, or limit them like any right. `only` and `never` lines name the command id
+(`never = ["commands.patina.risky=hosts.connect"]`) and hold whatever the arguments are; the
+question card and a remembered answer for one run go by the id with its arguments.
 
 ## Own sidebar view
 

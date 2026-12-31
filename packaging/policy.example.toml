@@ -49,6 +49,7 @@ deny = []
 #   "*"                     every resource
 # net.fetch (what plugins may reach) needs the port in the entry.
 # only = ["net.fetch=api.example.com:443", "net.fetch=*.corp.example:443"]
+# never = ["commands.patina.risky=hosts.connect"]   # plugins never connect to hosts (API 7.1)
 # only = ["ai.chat=ai.example.org:443", "ai.chat=localhost:11434"]
 # only = ["tunnel.start=local", "tunnel.start=socks"]
 # only = ["tunnel.listen=127.0.0.1", "tunnel.listen=::1"]

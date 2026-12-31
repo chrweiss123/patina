@@ -246,6 +246,41 @@ fn the_policy_closes_patina_commands_and_the_commands_only_the_user_runs_stay_cl
 }
 
 #[test]
+fn a_policy_line_that_names_the_command_holds_whatever_the_arguments_are() {
+    setup();
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    running(
+        &mut app,
+        &data,
+        "lined",
+        &["commands.patina"],
+        &["tab.new", "hosts.connect"],
+    );
+    // `never` on the command: a call with an argument is refused as well, and nothing is asked.
+    set_policy_for_test(Policy::rules(
+        "never = [\"commands.patina.risky=hosts.connect\", \"commands.patina=tab.new\"]",
+    ));
+    assert!(denied(&run(
+        &mut app,
+        "lined",
+        "hosts.connect",
+        &[("host", "web01")]
+    )));
+    assert!(denied(&run(&mut app, "lined", "tab.new", &[])));
+    assert!(!rights_app::asking());
+    // `only` on the other command: this one is refused.
+    set_policy_for_test(Policy::rules("only = [\"commands.patina=tab.new\"]"));
+    assert!(denied(&run(
+        &mut app,
+        "lined",
+        "hosts.connect",
+        &[("host", "web01")]
+    )));
+    set_policy_for_test(Policy::unrestricted());
+}
+
+#[test]
 fn hosts_connect_takes_a_host_of_the_inventory_or_a_checked_address_only() {
     setup();
     let data = TempDir::sub("patina");
