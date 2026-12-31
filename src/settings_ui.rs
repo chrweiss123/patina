@@ -189,6 +189,7 @@ impl Category {
             Category::Ai => "ai",
             Category::Tunnels | Category::Vpn => "tunnels",
             Category::Remote => "relay",
+            Category::Secrets => "secrets",
             _ => "core",
         }
     }

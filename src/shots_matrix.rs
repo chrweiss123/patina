@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Tests only: the main window, every settings page and the customise mode in both languages,
+//! both colour schemes and small window sizes, drawn with the software renderer into
+//! `PATINA_SCREENS_DIR` (to look for cut or overflowing texts; not to compare).
+
+use crate::i18n::Lang;
+use crate::schemes::Scheme;
+use crate::settings_ui::{Category, State};
+use crate::shots::{shot, terminal_lines};
+use crate::Message;
+use iced::Size;
+
+const MAIN: [(f32, f32); 5] = [
+    (1440.0, 900.0),
+    (1100.0, 700.0),
+    (900.0, 600.0),
+    (760.0, 480.0),
+    (640.0, 360.0),
+];
+const DIALOG: [(f32, f32); 2] = [(1180.0, 760.0), (700.0, 460.0)];
+
+fn variants() -> Vec<(Lang, Scheme, String)> {
+    let mut all = Vec::new();
+    for (lang, l) in [(Lang::En, "en"), (Lang::De, "de")] {
+        for (scheme, s) in [(Scheme::PatinaDark, "dark"), (Scheme::PatinaLight, "light")] {
+            all.push((lang, scheme, format!("{l}-{s}")));
+        }
+    }
+    all
+}
+
+#[test]
+#[ignore = "writes pictures to PATINA_SCREENS_DIR, to look at"]
+fn matrix() {
+    let Some(dir) = std::env::var_os("PATINA_SCREENS_DIR") else {
+        eprintln!("PATINA_SCREENS_DIR is not set: no pictures");
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (lang, scheme, tag) in variants() {
+        crate::i18n::set_language(lang);
+        crate::colors::set_scheme(scheme);
+        for (w, h) in MAIN {
+            let size = Size::new(w, h);
+            let mut app = crate::test_env::app();
+            // Building an app applies the language of its settings: set ours after it.
+            crate::i18n::set_language(lang);
+            crate::colors::set_scheme(scheme);
+            app.w.window_width = w;
+            app.w.window_height = h;
+            terminal_lines(&app);
+            shot(&app, size, &dir, &format!("main-{tag}-{w}x{h}"));
+            let _ = app.customize_open();
+            shot(&app, size, &dir, &format!("custom-{tag}-{w}x{h}"));
+        }
+        // PATINA_ONLY=main skips the settings pages.
+        if std::env::var_os("PATINA_ONLY").is_some() {
+            continue;
+        }
+        for (w, h) in DIALOG {
+            let size = Size::new(w, h);
+            let mut app = crate::test_env::app();
+            crate::i18n::set_language(lang);
+            crate::colors::set_scheme(scheme);
+            app.w.window_width = w;
+            app.w.window_height = h;
+            let _ = app.update(Message::Title(crate::titlebar::Event::OpenSettings));
+            for category in Category::ALL {
+                let mut dialog =
+                    State::with_hosts(crate::settings_hosts::State::with_paths(None, None));
+                dialog.category = category;
+                app.settings_dialog = Some(dialog);
+                app.w.anims.settle(|_| true);
+                shot(
+                    &app,
+                    size,
+                    &dir,
+                    &format!("set-{tag}-{w}x{h}-{:?}", category),
+                );
+            }
+        }
+    }
+    crate::i18n::set_language(Lang::En);
+    crate::colors::set_scheme(Scheme::PatinaDark);
+}

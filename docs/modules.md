@@ -5,13 +5,14 @@ Every feature of Patina is a **module**. A module adds things to the window at f
 palette, the bars, the settings and the shortcuts. Its background work stops. Its data stays, so
 switching it on again brings everything back.
 
-Plugins are modules too (`plugin.<id>`). They appear on the same page and follow the same rules,
-plus one more: a plugin gets a dock point only when you have granted it the right for it.
+Plugins are modules too (`plugin.<id>`), but you switch them on and off on the **Plugins** page,
+not here. They follow the same rules for dock points, plus one more: a plugin gets a dock point
+only when you have granted it the right for it.
 
 ## Switch a module off
 
 Open **Settings → Modules**. Every module is listed with its name, a short help, what it needs,
-what it adds and a switch. The built-in modules come first, plugins follow.
+what it adds and a switch. Only the built-in modules are listed.
 
 - Turning a module off takes effect at once, with the window open. Its commands do not run any
   more (a shortcut of it reaches the program again, the command palette and the menus do not list
@@ -23,20 +24,20 @@ what it adds and a switch. The built-in modules come first, plugins follow.
   tells afterwards what was switched off.
 - To switch a module on, the modules it needs must be on first. Patina never switches a module on
   by itself; it tells you which one to switch on ("Switch on first: …").
-- A plugin shows which dock points it asked for and which it was refused.
+- The Plugins page shows which dock points a plugin asked for and which it was refused.
 
 ### modules.toml
 
 Your choice is kept in `modules.toml`, beside `config.toml`. It lists only the modules whose state
-differs from what the module brings (built-in modules are on by default, plugins are off), so a
-module that is new in a later version starts as it should.
+differs from what the module brings, so a module that is new in a later version starts as it
+should.
 
 ```toml
 version = 1
 
 [modules]
 "clipboard" = false
-"plugin.alarm-list" = true
+"files" = false
 ```
 
 The file is not trusted. It may be at most 64 KiB and hold 512 entries. An entry with a bad id or
@@ -44,7 +45,7 @@ a value that is not `true` or `false` is dropped and counted in a start-up notic
 twice is off. A file with bad syntax, of another `version` or with too many entries is not read at
 all: it is renamed to `modules.toml.broken`, Patina starts with the defaults and says so. A module
 that you switched on but whose needs are off stays off, with a notice. The file is written
-atomically with mode 600. The line of a plugin that is not installed (yet) is kept.
+atomically with mode 600.
 
 ## What a module adds
 

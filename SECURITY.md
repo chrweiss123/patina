@@ -2057,8 +2057,11 @@ for a change to the documentation alone only the documentation checks):
 - Where the fast checks run: on GitHub's runners, or, when the repository variable `CI_RUNNER`
   is set, on self-hosted runners of the build VM (`ci/runner/`): locked-down containers (no
   capabilities, read-only root file system, only TCP 80 and 443 and DNS out, an empty home for
-  every job) that get no secret, only push events of this repository and never a pull request.
-  Nothing that goes into a release is built there.
+  every job) that get no secret, only push events of this repository, never a pull request and
+  never a tag run. Nothing that goes into a release is built there, and what decides a release
+  is checked on GitHub's runners. A job shares its user with the runner, so a hostile build
+  script could make the green mark of a branch run false until the next restart (see
+  `ci/runner/README.md`); it finds no secret.
 - The test suite (cargo-nextest, every test in a process of its own, a time limit per
   test), with zsh and fish installed for the shell
   integration tests, and again on Arch Linux with German as the system

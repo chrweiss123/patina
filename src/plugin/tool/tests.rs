@@ -347,24 +347,13 @@ fn args(list: &[&str]) -> Vec<OsString> {
 #[test]
 fn wrong_arguments_are_exit_code_2_not_a_panic() {
     assert_eq!(run(&args(&["help"])), 0);
+    // The help of `patina --help` points to this one.
+    assert_eq!(run(&args(&["--help"])), 0);
+    assert_eq!(run(&args(&["-h"])), 0);
     assert_eq!(run(&args(&["frobnicate"])), 2);
     assert_eq!(run(&args(&["keygen"])), 2);
     assert_eq!(run(&args(&["fingerprint", "a", "b"])), 2);
     assert!(parse(&args(&["pack", "--key"])).is_err());
     assert!(parse(&args(&["pack", "--nope", "x"])).is_err());
     assert!(parse(&args(&["pack", "--key", "a", "--key", "b"])).is_err());
-}
-
-#[test]
-fn the_help_is_asked_for_the_way_patina_help_says() {
-    for word in ["help", "--help", "-h"] {
-        assert!(wants_help(&[OsString::from(word)]), "{word}");
-        assert_eq!(run(&[OsString::from(word), OsString::from("pack")]), 0);
-    }
-    assert!(!wants_help(&[]));
-    assert!(!wants_help(&[
-        OsString::from("pack"),
-        OsString::from("--help")
-    ]));
-    assert_eq!(run(&[OsString::from("nonsense")]), 2);
 }

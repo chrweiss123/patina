@@ -117,7 +117,8 @@ pub fn settings_file(data: &[u8]) {
     let (again, issues) = Store::from_toml(&schema, &written);
     for issue in &issues {
         assert!(
-            issue.kind == IssueKind::UnknownKey,
+            // Many kept unknown keys are many problems: the reader says so once.
+            matches!(issue.kind, IssueKind::UnknownKey | IssueKind::TooMany),
             "what is written must read back: {issue} in {written:?}"
         );
     }

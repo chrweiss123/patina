@@ -262,7 +262,12 @@ fn the_first_start_renames_everything_old_and_speaks_german() {
     for folder in [sandbox.config(), sandbox.data(), sandbox.state()] {
         assert_eq!(mode(&folder.join("patina")), 0o700);
     }
-    assert!(snapshot(&sandbox.data().join("patina")).is_empty());
+    // The data folder holds only the tag that keeps a later start from renaming it.
+    let data = snapshot(&sandbox.data().join("patina"));
+    assert!(
+        data.len() == 1 && data[0].starts_with(".format-3 600 "),
+        "{data:?}"
+    );
     assert!(!sandbox.config().join("patina/config.toml").exists());
     // No cache folder existed: none was made.
     assert!(!sandbox.home().join(".cache/patina").exists());
@@ -555,8 +560,8 @@ fn the_session_service_takes_the_first_step_before_it_writes_its_log() {
     assert_eq!(output.status.code(), Some(0));
     assert!(!sandbox.state().join("patina.vor-3.0-2").exists());
     // SAFETY: plain system call for the service this test started.
-    let killed = unsafe { libc::kill(daemon.0.id() as i32, libc::SIGTERM) };
-    assert_eq!(killed, 0);
+    let sent = unsafe { libc::kill(daemon.0.id() as i32, libc::SIGTERM) };
+    assert_eq!(sent, 0);
     let end = Instant::now() + Duration::from_secs(30);
     while daemon.0.try_wait().unwrap().is_none() {
         assert!(Instant::now() < end, "the service did not end");
