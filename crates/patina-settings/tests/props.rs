@@ -367,3 +367,97 @@ fn switching_modules_keeps_the_values_of_the_ones_that_are_off() {
         );
     }
 }
+
+// ---- search ----
+
+struct Words;
+impl Titles for Words {
+    fn text(&self, _owner: &patina_ids::ModuleId, id: &patina_ids::MsgRef) -> String {
+        // the message id stands for its text: "title-Größe-ä" shows as "Größe ä"
+        id.as_str().replace('-', " ")
+    }
+}
+
+#[test]
+fn search_finds_what_contains_every_word_and_ignores_case_and_accents() {
+    let mut r = Rng(6);
+    let words = [
+        "Größe", "grosse", "Schrift", "schrift", "Café", "cafe", "Ärger", "arger", "font", "Size",
+        "ZOOM", "x",
+    ];
+    let owner = ModuleId("m".into());
+    for n in 0..300 {
+        let mut sec = Section::new("s", "m", "Section-Größe", 1);
+        for i in 0..1 + r.below(12) {
+            let title = format!(
+                "{}-{}",
+                words[r.below(words.len())],
+                words[r.below(words.len())]
+            );
+            sec = sec.item(Item::new(
+                &format!("m.k{i}"),
+                &title,
+                Kind::Bool,
+                Value::Bool(false),
+            ));
+        }
+        let schema = Schema::builder().section(sec).build().unwrap();
+        for _ in 0..10 {
+            let q: Vec<&str> = (0..r.below(3))
+                .map(|_| words[r.below(words.len())])
+                .collect();
+            let q = q.join(" ");
+            let hits = search(&schema, &Words, &q);
+            assert!(hits.len() <= MAX_HITS, "#{n}");
+            assert!(
+                hits.windows(2).all(|w| w[0].score >= w[1].score),
+                "#{n}: sorted"
+            );
+            // case and accents do not matter
+            let plain = q.to_uppercase().replace('ä', "a").replace('Ä', "A");
+            assert_eq!(
+                search(&schema, &Words, &plain),
+                hits,
+                "#{n}: {q:?} vs {plain:?}"
+            );
+            let folded: Vec<String> = fold(&q).split_whitespace().map(str::to_owned).collect();
+            for item in schema.items() {
+                let title = fold(&Words.text(&owner, &item.title));
+                let fields = [title.clone(), fold(&item.key), fold("Section Größe")];
+                let found = hits.iter().any(|h| h.key == item.key);
+                // a hit has every word in some field
+                if found {
+                    assert!(
+                        folded
+                            .iter()
+                            .all(|w| fields.iter().any(|f| f.contains(w.as_str()))),
+                        "#{n}: {q:?} found {}",
+                        item.key
+                    );
+                }
+                // every item whose title holds all the words is found
+                if !folded.is_empty() && folded.iter().all(|w| title.contains(w.as_str())) {
+                    assert!(found, "#{n}: {q:?} misses {}", item.key);
+                }
+            }
+        }
+    }
+    assert!(search(&Schema::default(), &Words, "x").is_empty());
+    assert!(search(&Schema::default(), &Words, "   ").is_empty());
+}
+
+#[test]
+fn fold_is_stable_and_never_panics() {
+    let mut r = Rng(7);
+    let pool = [
+        "a", "Ä", "ß", "É", "İ", "ǅ", "\u{301}", "\u{0}", "💥", "ŉ", "Σ", "ς", " ", "Ⅷ", "ﬃ",
+    ];
+    for _ in 0..20000 {
+        let s: String = (0..r.below(12))
+            .map(|_| pool[r.below(pool.len())])
+            .collect();
+        let f = fold(&s);
+        assert_eq!(fold(&f), f, "{s:?}");
+        let _ = Store::search(&Schema::default(), &Words, &s);
+    }
+}
