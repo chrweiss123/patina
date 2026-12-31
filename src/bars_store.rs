@@ -535,4 +535,105 @@ mod tests {
         std::fs::write(&path, [0xff, 0xfe]).unwrap();
         assert!(load(&path).unusable);
     }
+
+    /// A small deterministic generator (no extra crate): the same sequence on every run.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n.max(1) as u64) as usize
+        }
+    }
+
+    #[test]
+    fn any_state_that_fits_is_written_and_read_back_exactly() {
+        let mut r = Rng(1);
+        let owners = ["core", "ai", "plugin.alarm-list", "files"];
+        for n in 0..500 {
+            let mut s = Stored::default();
+            let mut used = HashSet::new();
+            for list in 0..4 {
+                for _ in 0..r.below(6) {
+                    let item = ItemRef {
+                        owner: ModuleId(owners[r.below(4)].to_owned()),
+                        item: format!("i{}", r.below(20)),
+                    };
+                    if used.insert(item.clone()) {
+                        match list {
+                            0 => s.layout.top.push(item),
+                            1 => s.layout.pane_header.push(item),
+                            2 => s.layout.pane_footer.push(item),
+                            _ => s.layout.status.push(item),
+                        }
+                    }
+                }
+            }
+            for _ in 0..r.below(4) {
+                let item = ItemRef {
+                    owner: ModuleId(owners[r.below(4)].to_owned()),
+                    item: format!("i{}", r.below(20)),
+                };
+                if used.insert(item.clone()) {
+                    s.layout.removed.push(item);
+                }
+            }
+            for _ in 0..r.below(5) {
+                s.docks.insert(
+                    format!("{}.v{}", owners[r.below(4)], r.below(4)),
+                    Place::ALL[r.below(4)],
+                );
+            }
+            for w in &mut s.width {
+                if r.below(2) == 0 {
+                    *w = Some(MIN_WIDTH + r.below((MAX_WIDTH - MIN_WIDTH) as usize + 1) as u32);
+                }
+            }
+            let read = parse(&serialize(&s));
+            assert_eq!(read.stored, s, "#{n}");
+            assert!(!read.unusable && read.dropped == 0, "#{n}");
+        }
+    }
+
+    #[test]
+    fn a_damaged_file_gives_a_valid_state_that_writes_back_the_same() {
+        let mut r = Rng(2);
+        let mut s = sample();
+        s.width = [Some(300), Some(500)];
+        let base = serialize(&s);
+        let bytes = base.as_bytes();
+        for i in 0..bytes.len() {
+            for edit in 0..3 {
+                let mut v = bytes.to_vec();
+                match edit {
+                    0 => v[i] = b"\"=[]#\n.0x:\xc3"[r.below(11)],
+                    1 => {
+                        v.remove(i);
+                    }
+                    _ => v.truncate(i),
+                }
+                let Ok(text) = String::from_utf8(v) else {
+                    continue;
+                };
+                let read = parse(&text);
+                read.stored
+                    .layout
+                    .validate()
+                    .expect("a kept layout is valid");
+                for w in read.stored.width.iter().flatten() {
+                    assert!((MIN_WIDTH..=MAX_WIDTH).contains(w));
+                }
+                if read.unusable {
+                    assert_eq!(read.stored, Stored::default());
+                }
+                let again = parse(&serialize(&read.stored));
+                assert_eq!(again.stored, read.stored, "from {text:?}");
+                assert_eq!(again.dropped, 0);
+            }
+        }
+    }
 }

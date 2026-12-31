@@ -541,4 +541,110 @@ mod tests {
             .unwrap()
             .contains("version = 1"));
     }
+
+    /// A small deterministic generator (no extra crate): the same sequence on every run.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n.max(1) as u64) as usize
+        }
+    }
+
+    #[test]
+    fn grants_with_names_that_fit_are_written_and_read_back_exactly() {
+        let mut r = Rng(1);
+        let cat = catalog();
+        let rights: Vec<Right> = cat.entries().map(|e| e.right.clone()).collect();
+        let names = [
+            "a", "my agent", "q\"uote", "b\\s", "ü€", "x#y", "p:q", "a b c", "'s'",
+        ];
+        let resources = [
+            "db",
+            "api.example.com:443",
+            "a\"b",
+            "c:\\d",
+            "ä ö",
+            "#x",
+            "[x]",
+            "x = 1",
+        ];
+        let (mut kept, mut lost) = (0, 0);
+        for n in 0..400 {
+            let mut records: Vec<GrantRecord> = Vec::new();
+            for _ in 0..r.below(10) {
+                let name = names[r.below(names.len())];
+                let who = match r.below(7) {
+                    0 => Who::Subject(Subject::User),
+                    1 => Who::Subject(Subject::Plugin(PluginId("alarm-list".into()))),
+                    2 => Who::Subject(Subject::Lua(PluginId("x".into()))),
+                    3 => Who::Subject(Subject::Ai { agent: name.into() }),
+                    4 => Who::Subject(Subject::Script { name: name.into() }),
+                    5 => Who::Subject(Subject::Relay { role: name.into() }),
+                    _ => Who::Kind(SubjectKind::ALL[r.below(6)]),
+                };
+                let key = GrantKey {
+                    who,
+                    right: rights[r.below(rights.len())].clone(),
+                    resource: (r.below(2) == 0)
+                        .then(|| resources[r.below(resources.len())].to_owned()),
+                };
+                if records.iter().any(|x| x.key == key) {
+                    continue;
+                }
+                records.push(GrantRecord {
+                    key,
+                    grant: Grant {
+                        level: Level::ALL[r.below(4)],
+                        scope: Scope::Always,
+                        until: (r.below(3) == 0).then(|| r.next() >> 2),
+                    },
+                });
+            }
+            let read = parse(&serialize(&records), &cat);
+            assert!(!read.unusable, "#{n}");
+            kept += read.records.len();
+            lost += records.len() - read.records.len();
+            // what is read is exactly what was written, in order, except nothing is invented
+            assert_eq!(read.records, records, "#{n}\n{}", serialize(&records));
+        }
+        assert!(kept > 500 && lost == 0, "{kept} {lost}");
+    }
+
+    #[test]
+    fn a_grant_the_file_cannot_hold_is_dropped_and_never_misread() {
+        // names with control or invisible characters, or too long, are not written as someone else
+        let cat = catalog();
+        let right = Right("net.fetch".into());
+        for name in ["", "a\nb", "a\u{202e}b", "a\u{7}", &"n".repeat(500)] {
+            for who in [
+                Who::Subject(Subject::Script { name: name.into() }),
+                Who::Subject(Subject::Ai { agent: name.into() }),
+                Who::Subject(Subject::Relay { role: name.into() }),
+            ] {
+                let rec = GrantRecord {
+                    key: GrantKey {
+                        who: who.clone(),
+                        right: right.clone(),
+                        resource: None,
+                    },
+                    grant: Grant {
+                        level: Level::Allow,
+                        scope: Scope::Always,
+                        until: None,
+                    },
+                };
+                let read = parse(&serialize(&[rec]), &cat);
+                // either it is gone, or it is the same subject: never another one
+                for got in &read.records {
+                    assert_eq!(got.key.who, who, "{name:?}");
+                }
+            }
+        }
+    }
 }
