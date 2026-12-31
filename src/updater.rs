@@ -30,7 +30,7 @@ const API_URL: &str = "https://api.github.com/repos/chrweiss123/patina/releases/
 /// Packages are only downloaded from here.
 const DOWNLOAD_PREFIX: &str = "https://github.com/chrweiss123/patina/releases/download/";
 /// Release page URL for manual updates.
-const RELEASES_URL: &str = "https://github.com/chrweiss123/patina/releases";
+pub const RELEASES_URL: &str = "https://github.com/chrweiss123/patina/releases";
 /// The built-in public key.
 const PUBLIC_KEY: &str = include_str!("../assets/minisign.pub");
 

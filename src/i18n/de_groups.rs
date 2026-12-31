@@ -74,6 +74,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("This device", "Dieses Gerät"),
     ("Host notes", "Host-Notizen"),
+    ("Host details (port, user, tags)", "Host-Details (Port, Benutzer, Tags)"),
     (
         "One note per line: the host name, then the note (at most 120 characters). It is shown beside the host.",
         "Eine Notiz pro Zeile: erst der Hostname, dann die Notiz (höchstens 120 Zeichen). Sie wird neben dem Host gezeigt.",

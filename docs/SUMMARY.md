@@ -114,6 +114,7 @@
 
 - [Keyboard shortcuts](shortcuts.md)
 - [Keyboard operation](keyboard-operation.md)
+- [Accessibility](accessibility.md)
 - [Compatibility](compatibility.md)
 - [Security](security.md)
 - [Protocol of remote access](protocol.md)

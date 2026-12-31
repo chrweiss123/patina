@@ -67,6 +67,7 @@ mod de_link_paths;
 mod de_link_share;
 mod de_links;
 mod de_loghl;
+mod de_look;
 mod de_menu_settings;
 mod de_meter;
 mod de_misc;
@@ -138,6 +139,7 @@ const TABLES: &[&[(&str, &str)]] = &[
     de_docs::ENTRIES,
     de_confluence::ENTRIES,
     de_levels::ENTRIES,
+    de_look::ENTRIES,
     de_search::ENTRIES,
     de_allsearch::ENTRIES,
     de_alpha2_fixes::ENTRIES,

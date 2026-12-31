@@ -660,6 +660,8 @@ pub struct General {
     pub on_start: OnStart,
     /// Subtle fades and slides (overlays, tabs); also off when the system turns animations off.
     pub animations: bool,
+    /// Show "What's new" once after an update (never on the first start).
+    pub whats_new: bool,
     /// How much `patina.log` records (the environment variable `PATINA_LOG` overrides it).
     pub log_level: LogLevelSetting,
     /// Size and place of the settings dialog, as it was left.
@@ -709,6 +711,8 @@ pub struct Appearance {
     /// (bars and menus stay opaque, see `theme::surface_alpha`). Clamped to
     /// `MIN_OPACITY..=MAX_OPACITY`.
     pub background_opacity: u32,
+    /// The accent colour: empty (the scheme's own), a preset name or `#rrggbb` (see `accent.rs`).
+    pub accent: String,
     /// Ask the desktop to blur what is behind a see-through window (only KDE Plasma on
     /// Wayland offers it).
     pub blur: bool,
@@ -976,6 +980,7 @@ impl Default for General {
             single_instance: true,
             on_start: OnStart::Session,
             animations: true,
+            whats_new: true,
             log_level: LogLevelSetting::Info,
             settings_dialog: DialogPlace::default(),
         }
@@ -991,6 +996,7 @@ impl Default for Appearance {
             ligatures: false,
             ui_scale: UI_SCALE_DEFAULT,
             background_opacity: MAX_OPACITY,
+            accent: String::new(),
             blur: false,
             software_rendering: false,
         }
@@ -1888,6 +1894,10 @@ impl Reader<'_> {
                 self.out.general.animations = self.boolean(&name, &value, base.general.animations);
                 true
             }
+            ("general", "whats_new") => {
+                self.out.general.whats_new = self.boolean(&name, &value, base.general.whats_new);
+                true
+            }
             ("general", "persistent_sessions") => {
                 self.out.general.persistent_sessions =
                     self.boolean(&name, &value, base.general.persistent_sessions);
@@ -2027,6 +2037,28 @@ impl Reader<'_> {
                     (MIN_OPACITY, MAX_OPACITY),
                     base.appearance.background_opacity,
                 );
+                true
+            }
+            ("appearance", "accent") => {
+                match &value {
+                    Value::Str(text) => match crate::accent::normalize(text) {
+                        Some(accent) => self.out.appearance.accent = accent,
+                        None => {
+                            self.invalid(&name);
+                            self.out
+                                .appearance
+                                .accent
+                                .clone_from(&base.appearance.accent);
+                        }
+                    },
+                    _ => {
+                        self.invalid(&name);
+                        self.out
+                            .appearance
+                            .accent
+                            .clone_from(&base.appearance.accent);
+                    }
+                }
                 true
             }
             ("appearance", "blur") => {
@@ -3405,6 +3437,7 @@ pub fn serialize(settings: &Settings) -> String {
         ));
     }
     out.push_str(&format!("animations = {}\n", settings.general.animations));
+    out.push_str(&format!("whats_new = {}\n", settings.general.whats_new));
     out.push_str(&format!(
         "persistent_sessions = {}\n",
         settings.general.persistent_sessions
@@ -3451,6 +3484,12 @@ pub fn serialize(settings: &Settings) -> String {
         "background_opacity = {}\n",
         clamp_opacity(settings.appearance.background_opacity)
     ));
+    if !settings.appearance.accent.is_empty() {
+        out.push_str(&format!(
+            "accent = {}\n",
+            quote(&settings.appearance.accent)
+        ));
+    }
     out.push_str(&format!("blur = {}\n", settings.appearance.blur));
     out.push_str(&format!(
         "software_rendering = {}\n\n",
@@ -4759,12 +4798,14 @@ mod tests {
         settings.general.restore_session = false;
         settings.general.single_instance = false;
         settings.general.animations = false;
+        settings.general.whats_new = false;
         settings.general.log_level = LogLevelSetting::Debug;
         settings.appearance.scheme = SchemeSetting::System;
         settings.appearance.font_family = Some("Fira \"Code\" \\ Mono".to_owned());
         settings.appearance.font_size = 12.5;
         settings.appearance.ui_scale = 130;
         settings.appearance.background_opacity = 85;
+        settings.appearance.accent = "violet".to_owned();
         settings.appearance.blur = true;
         settings.terminal.cursor_shape = CursorShapeSetting::Underline;
         settings.terminal.cursor_blink = true;
@@ -4841,6 +4882,7 @@ mod tests {
                 single_instance: true,
                 on_start: OnStart::Session,
                 animations: true,
+                whats_new: true,
                 log_level: LogLevelSetting::Info,
                 settings_dialog: DialogPlace {
                     width: 0,
@@ -4859,6 +4901,7 @@ mod tests {
                 ligatures: false,
                 ui_scale: 100,
                 background_opacity: 100,
+                accent: String::new(),
                 blur: false,
                 software_rendering: false
             }
@@ -7234,6 +7277,7 @@ mod tests {
             light: true,
             tokens: *Scheme::Paper.tokens(),
             palette: Scheme::Paper.palette().clone(),
+            semantic: schemes::Semantic::NONE,
         })
         .unwrap();
         schemes::set_custom(vec![custom]);

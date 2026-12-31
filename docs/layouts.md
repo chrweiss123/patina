@@ -3,7 +3,9 @@
 A layout is a tab, a whole window or all windows kept under a name: its tabs, splits with
 their ratios, and per pane the working directory, name and profile, plus the
 tab names and tab options. Host panes keep only host, user and
-[connection type](connection-types.md).
+[connection type](connection-types.md). A [file preview](file-preview.md) pane keeps its file (and
+its host) and a plugin view pane keeps the plugin and the view; both open again as what they
+were (a plugin view shows a notice while its plugin is off).
 
 * Save one from the [command palette](command-palette.md): "Save tab as
   layout…", "Save window as layout…" or, with several windows, "Save all

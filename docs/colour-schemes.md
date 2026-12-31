@@ -98,10 +98,12 @@ copper_border = "#c98a4bb3"
 copper_border_soft = "#c98a4b80"
 copper_glow = "#c98a4b1f"
 on_copper = "#0a101e"
-danger = "#ff9a8f"          # warning and live text
+success = "#7ee08f"         # new in 3.1: the green of "done" notices and badges
+warning = "#f0c674"         # new in 3.1: the amber of warnings
+danger = "#ff9a8f"          # warning and live text; also the red of errors in the 3.1 look
 danger_soft = "#ff7b6e29"
 danger_soft_strong = "#ff7b6e3d"
-info = "#7fd0e8"
+info = "#7fd0e8"            # also the blue of information notices in the 3.1 look
 info_soft = "#5fb8d624"
 shadow = "#0000008c"
 
@@ -130,6 +132,27 @@ most 32 files are used; files that do not end in `.toml` and folders are
 ignored. A scheme whose text, accent text, warning text or terminal colours fall
 below 4.5:1 is still used, with a warning in the notice. Symbolic links are not
 followed (a link is reported).
+
+## Theme editor and accent colour
+
+You do not have to write the file by hand. **Settings → Appearance → Theme**
+lists your own schemes and opens an editor for one: window, card, text, border,
+accent and the four status colours (success, warning, danger, info), each with
+the base value to start from and a reset. While you edit, the whole interface
+(not the terminal area) shows the draft, a preview gallery shows cards, buttons,
+notices and badges, and every colour pair that falls below WCAG AA (4.5:1 for
+text, 3:1 for the accent) is listed with its ratio. Patina still keeps text
+readable: it adjusts such colours when it draws them, and the list says what is
+shown instead. **Save and use** writes the file (mode 600) into the themes
+folder and switches to it. Duplicate, delete (after a confirmation), import and
+export work on these files. Import is strict: the file must have no problem at
+all (the rules above), it is limited to 32 KB and it never runs anything;
+export never overwrites an existing file. Paths are typed as full paths.
+
+**Settings → Appearance → Accent color** replaces the accent of every scheme
+(`accent = "#RRGGBB"` in `[appearance]`, or empty for the scheme's own accent).
+Patina adjusts an accent that would be unreadable on the card colour and shows
+the adjusted result next to your choice.
 
 ## Transparency
 

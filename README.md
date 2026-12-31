@@ -277,9 +277,11 @@ A short tour: [First steps](docs/getting-started.md). More in
   [Snippets](docs/snippets.md),
   [Profiles](docs/profiles.md),
   [Bookmarks](docs/recording.md#bookmarks-and-the-scrollback)
-- **Looks:** seven colour schemes and your own, transparency, bundled fonts,
-  images (kitty graphics, Sixel), a performance meter –
-  [Colour schemes](docs/colour-schemes.md), [Images](docs/images.md),
+- **Looks:** seven colour schemes and your own, an accent colour, a theme editor
+  with live preview and contrast checks, transparency, bundled fonts,
+  images (kitty graphics, Sixel), a performance meter, a "What's new" window after
+  updates –
+  [Colour schemes](docs/colour-schemes.md), [Updates](docs/updates.md#whats-new), [Images](docs/images.md),
   [Performance meter](docs/performance-meter.md), [Font](docs/fonts.md)
 - **Plugins:** sidebar views, pane types, pane headers and footers, marks and hover
   cards, menu entries, commands, bars (counters, whole views) and settings pages; sandboxed, signed, installed from a

@@ -25,6 +25,7 @@
 
 #[path = "../../src"]
 mod patina {
+    pub mod accent;
     pub mod anim;
     pub mod bars_store;
     pub mod base64;
@@ -306,6 +307,7 @@ mod patina {
             pub mod doc;
             pub mod json;
             pub mod markdown;
+            pub mod saved;
             pub mod text;
             pub mod tree;
             pub mod yaml;
@@ -372,6 +374,7 @@ mod patina {
     pub mod tabmenu;
     pub mod tap;
     pub mod theme;
+    pub mod theme_editor;
     pub mod themefile;
     pub mod ticker;
     pub mod timestamp;
@@ -392,6 +395,7 @@ mod patina {
     pub mod ustar;
     pub mod view;
     pub mod whatsnew;
+    pub mod whatsnew_data;
     pub mod workspaces;
 }
 

@@ -149,7 +149,7 @@ impl Entry {
 use Category::{
     Ai, Appearance, Extras, General, Hosts, Keys, Layouts, Library, Meter, Modules, Plugins,
     Policy, Privacy, Profiles, Remote, Rights, Rules, Secrets, SecretsLock, Snippets, System,
-    Terminal, Transfer, Tunnels, Vpn,
+    Terminal, Theme, Transfer, Tunnels, Vpn,
 };
 
 const IMAGES: &str = "Show images in the terminal (kitty graphics, Sixel)";
@@ -166,7 +166,16 @@ pub const ENTRIES: &[Entry] = &[
     part(General, "Dropdown window").keywords(&["quake", "toggle"]),
     // Appearance
     whole(Appearance),
+    whole(Theme).keywords(&[
+        "theme editor",
+        "color scheme",
+        "farbschema",
+        "farben",
+        "kontrast",
+        "contrast",
+    ]),
     part(Appearance, "Color scheme").keywords(&["theme", "dark", "light", "thema", "farben"]),
+    part(Appearance, "Accent color").keywords(&["colour", "accent", "akzent", "farbe"]),
     part(Appearance, "Font").keywords(&["font size", "family", "schrift"]),
     part(Appearance, "Transparency").keywords(&["opacity", "deckkraft"]),
     // Terminal

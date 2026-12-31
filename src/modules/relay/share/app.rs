@@ -527,7 +527,7 @@ impl App {
                 Effect::Notice(text) => self.show_toast(text),
                 Effect::Attention => {
                     if !self.w.sidebar.shows(Panel::Remote) {
-                        self.w.sidebar.open = Some(Panel::Remote);
+                        self.show_sidebar(Panel::Remote);
                     }
                 }
                 Effect::Note { pane, text } => {

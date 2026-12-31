@@ -386,7 +386,31 @@ pub enum Selecting {
         point: GridPoint,
         side: Side,
     },
+    /// The pointer is above (`lines` > 0) or below (`lines` < 0) the pane while the selection is
+    /// dragged, that many cells away (at most [`EDGE_LINES`]); 0: back inside. The window scrolls
+    /// the history on a timer and keeps the selection at the edge row in `column`.
+    Edge {
+        lines: i32,
+        column: usize,
+        side: Side,
+    },
     End,
+}
+
+/// The fastest scrolling of a selection dragged past the edge of the pane, in lines per step.
+pub const EDGE_LINES: i32 = 4;
+
+/// How many lines a selection scrolls per step with the pointer at height `y` of a pane that is
+/// `height` high (cells `cell` high): positive above the pane, negative below, 0 inside.
+fn edge_lines(y: f32, height: f32, cell: f32) -> i32 {
+    let (over, sign) = if y < 0.0 {
+        (-y, 1)
+    } else if y > height {
+        (y - height, -1)
+    } else {
+        return 0;
+    };
+    sign * ((over / cell.max(1.0)).ceil() as i32).clamp(1, EDGE_LINES)
 }
 
 /// Canvas for a terminal.
@@ -463,6 +487,9 @@ pub struct ViewState {
     dragging: bool,
     /// Cell and half of the last reported selection position (saves redraws).
     drag_cell: Option<(GridPoint, Side)>,
+    /// How far the pointer is above (+) or below (-) the pane while dragging (see
+    /// [`Selecting::Edge`]).
+    drag_edge: i32,
     /// Time, grid cell and count of the last click (for double/triple click).
     last_click: Option<(Instant, GridPoint, u8)>,
     /// Fractions of lines from scrolling that have not been applied yet.
@@ -645,6 +672,15 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 let absolute = cursor.position()?;
                 let position = Point::new(absolute.x - bounds.x, absolute.y - bounds.y);
                 let cell = self.grid_position(position);
+                let edge = edge_lines(position.y, bounds.height, self.metrics.height);
+                if edge != state.drag_edge {
+                    state.drag_edge = edge;
+                    return Some(Action::publish(ViewEvent::Select(Selecting::Edge {
+                        lines: edge,
+                        column: cell.0.column.0,
+                        side: cell.1,
+                    })));
+                }
                 if state.drag_cell == Some(cell) {
                     return None;
                 }
@@ -657,6 +693,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
             }
             mouse::Event::ButtonReleased(mouse::Button::Left) if state.dragging => {
                 state.dragging = false;
+                state.drag_edge = 0;
                 let clicked = state
                     .copy_press
                     .take()
@@ -2493,6 +2530,19 @@ impl RowPainter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_distance_past_the_pane_edge_sets_the_scroll_speed() {
+        // Inside: none. Above: positive; below: negative; at least one line, at most EDGE_LINES.
+        assert_eq!(edge_lines(0.0, 400.0, 20.0), 0);
+        assert_eq!(edge_lines(400.0, 400.0, 20.0), 0);
+        assert_eq!(edge_lines(-1.0, 400.0, 20.0), 1);
+        assert_eq!(edge_lines(-30.0, 400.0, 20.0), 2);
+        assert_eq!(edge_lines(-500.0, 400.0, 20.0), EDGE_LINES);
+        assert_eq!(edge_lines(401.0, 400.0, 20.0), -1);
+        assert_eq!(edge_lines(1000.0, 400.0, 20.0), -EDGE_LINES);
+        assert_eq!(edge_lines(f32::NAN, 400.0, 20.0), 0);
+    }
 
     thread_local! {
         /// The texts drawn in this thread while a test records them: (row, column, text).

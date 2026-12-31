@@ -163,9 +163,7 @@ impl App {
                 .is_some_and(|open| !alive.contains(open))
             {
                 win.plugin_side.open = None;
-                if win.sidebar.open == Some(sidebar::Panel::Plugin) {
-                    win.sidebar = sidebar::Slot::default();
-                }
+                win.sidebar.close(sidebar::Panel::Plugin);
                 closed = true;
             }
         }
@@ -250,6 +248,9 @@ impl App {
             ));
             return Task::none();
         }
+        // One plugin view at a time per window: it takes the place of the one shown, even in the
+        // other dock.
+        self.w.sidebar.close(sidebar::Panel::Plugin);
         self.w.plugin_side.open = Some(target);
         self.focus_sidebar(sidebar::Panel::Plugin);
         // Shown again: the plugin draws it anew.
@@ -606,9 +607,6 @@ impl App {
         let Some((plugin, view)) = &win.plugin_side.open else {
             return false;
         };
-        if win.sidebar.open != Some(sidebar::Panel::Plugin) {
-            return false;
-        }
         let global = super::global(&PluginId(plugin.clone()), view);
         self.plugins.active.views.iter().any(|v| {
             v.owner.as_str() == format!("plugin.{plugin}")

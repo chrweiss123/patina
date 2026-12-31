@@ -33,6 +33,7 @@ pub mod notice;
 pub mod page;
 pub mod segmented;
 pub mod style;
+pub mod switch;
 pub mod toggle;
 pub mod tokens;
 
@@ -52,5 +53,6 @@ pub use segmented::Segmented;
 pub use style::{boxed, label, ring, Hue};
 pub use toggle::{toggle, toggle_labeled, toggle_locked};
 pub use tokens::{
-    reduce_motion, resolve, set_accent, set_reduce_motion, tokens, Look, Motion, Tone,
+    reduce_motion, resolve, resolve_def, set_accent, set_preview, set_reduce_motion, tokens, Look,
+    Motion, Tone,
 };

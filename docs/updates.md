@@ -43,11 +43,25 @@ What is renamed, what to set up again and how to go back is on the page
 
 ## What's new
 
-After an update Patina shows a card once with the changes since the version you
-used before (Esc or Enter closes it, the arrow keys, Page Up/Down, Home and End
-scroll). Open it again any time from the command palette ("What's new"); it then
-shows the current and the previous release. The notes are the built-in
-[`CHANGELOG.md`](https://github.com/chrweiss123/patina/blob/main/CHANGELOG.md) (English only; nothing is fetched from the
-network). The version it was last shown for is kept in `last-seen-version` in the
-state folder (`$XDG_STATE_HOME/patina`, mode 600). A first start shows nothing,
-since nothing is new.
+After an update Patina opens the "What's new" window once, with the changes
+since the version you used before. It is a resizable window inside Patina: on a
+wide window a list of versions (newest first, the new ones marked) sits on the
+left, on a narrow one two arrow buttons step through the versions. A version
+that has highlights shows them as cards with an icon, a short text and a "Try it"
+button that opens the settings page or runs the command the card is about;
+below them every version lists its changes from the built-in
+[`CHANGELOG.md`](https://github.com/chrweiss123/patina/blob/main/CHANGELOG.md)
+(English; nothing is fetched from the network). The highlights are data in the
+program (`src/whatsnew_data.rs`), in English and German.
+
+Keys: Left / Right step to the older / newer version, Tab moves through the "Try it"
+buttons, the switch and the link, Page Up/Down, Home and End scroll, Esc or
+Enter closes. Open it again any time from the command palette ("What's new"),
+or after "Show automatically after updates" (Settings > General, `general.whats_new`,
+on by default) is off. With that switch off the window never opens by itself,
+but the version is still remembered. "All changes on GitHub" opens the release
+page, but only after you click it and through the usual link confirmation.
+
+The version it was last shown for is kept in `last-seen-version` in the state
+folder (`$XDG_STATE_HOME/patina`, mode 600). A first start shows nothing, since
+nothing is new.

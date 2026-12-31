@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Patina - a lean terminal with split panes.
 
+mod accent;
 mod allsearch;
 mod anim;
 mod bars_store;
@@ -90,6 +91,8 @@ mod listwindow;
 mod logging;
 mod loghl;
 mod loghl_app;
+#[cfg(test)]
+mod look_shots;
 mod menu;
 mod menu_app;
 mod meter;
@@ -231,6 +234,7 @@ mod test_env;
 #[cfg(test)]
 mod test_https;
 mod theme;
+mod theme_editor;
 mod themefile;
 mod ticker;
 mod timestamp;
@@ -259,6 +263,7 @@ mod watch;
 mod watch_app;
 mod watch_card;
 mod whatsnew;
+mod whatsnew_data;
 mod windows;
 mod workspaces;
 mod workspaces_app;
@@ -1042,6 +1047,9 @@ struct Win {
     hover_focus: Option<(PaneId, Instant)>,
     /// A selection is being dragged with the mouse (from its start to the button's release).
     selecting: bool,
+    /// While a selection is dragged past the edge of a pane: the pane and what its drag said
+    /// (see `Selecting::Edge`); a timer scrolls the history.
+    select_scroll: Option<(PaneId, i32, usize, alacritty_terminal::index::Side)>,
     /// Keys whose press reached programs using the kitty keyboard protocol, until their
     /// release (see `kitty_app.rs`).
     keys_down: Vec<kitty_app::KeyDown>,
@@ -1574,6 +1582,8 @@ enum Message {
     BellTick,
     /// Time to look whether the pointer rested on a pane long enough to focus it.
     FocusFollowTick,
+    /// A step of the history scrolling of a selection dragged past a pane's edge.
+    SelectScrollTick,
     /// "Follow system" is active and there is no portal to listen to: time to ask the desktop again.
     SchemeTick,
     /// The desktop's answer to a question (`None`: no answer).
@@ -2033,6 +2043,7 @@ impl App {
         notices.truncate(MAX_NOTICES);
         apply_language(settings.general.language);
         theme::dim::set_ui_scale(settings.appearance.ui_scale);
+        accent::apply(&settings.appearance.accent);
         let metrics = measure_cell(settings.appearance.font_size);
         let (tx, rx) = mpsc::unbounded();
         // The AI assistant's settings (`ai.toml`) and request log; tests have neither.
@@ -2881,6 +2892,10 @@ impl App {
         if self.tmux_split(axis) {
             return;
         }
+        if self.tab().panes.too_deep_to_split(self.tab().focus()) {
+            self.show_toast(split_too_deep());
+            return;
+        }
         let focused = self.focused();
         let size = half_grid(&focused.session, axis);
         let cwd = focused.session.working_directory();
@@ -2907,6 +2922,8 @@ impl App {
             if ring.is_some() {
                 self.set_ring(&[id], ring);
             }
+        } else {
+            self.show_toast(split_too_deep());
         }
     }
 
@@ -3117,8 +3134,10 @@ impl App {
         self.w.active = index;
         self.w.tabs[index].finished = None;
         self.w.tabs[index].bell = false;
-        // The input line of the tab shown before loses the keyboard focus.
+        // The input line of the tab shown before loses the keyboard focus, and so does a dock:
+        // the keys go to the tab that was switched to.
         self.w.input_line_focused = false;
+        self.w.sidebar.focused = false;
         // The tab's drawing areas are rebuilt.
         for (_, pane) in self.w.tabs[index].panes.iter() {
             pane.cache.clear();
@@ -4021,6 +4040,10 @@ impl App {
             // Nothing to change: the redraw after it ends the flashes that are over (see
             // `extras_app::flashing`), and the timer stops with the last one.
             Message::BellTick => return Task::none(),
+            Message::SelectScrollTick => {
+                self.for_each_window(|app| app.select_scroll_step());
+                return Task::none();
+            }
             Message::FocusFollowTick => {
                 self.follow_focus_tick(Instant::now());
                 return Task::none();
@@ -4978,6 +5001,7 @@ impl App {
             dialog.selections.open(&self.selections.list);
             dialog.editor.file_left = self.editor_history.file_left();
             dialog.editor.show(self.editor_history.hosts());
+            dialog.theme.dir.clone_from(&self.themes_dir.path);
             self.settings_dialog = Some(dialog);
             self.update_check = self.update_check.reopened();
         }
@@ -5157,6 +5181,7 @@ impl App {
             settings_ui::Outcome::Broadcast(request) => self.broadcast_settings_request(request),
             settings_ui::Outcome::Editor(request) => self.editor_settings_request(request),
             settings_ui::Outcome::Transfer(request) => self.transfer_request(request),
+            settings_ui::Outcome::Theme(request) => self.theme_request(request),
             settings_ui::Outcome::DeleteSearchIndex => self.search_delete_index(),
             settings_ui::Outcome::Vpn(request) => self.vpn_request(request),
             settings_ui::Outcome::Secrets(request) => self.secrets_request(request),
@@ -5341,6 +5366,11 @@ impl App {
                 return Some(self.menu_message(message));
             }
             _ => return None,
+        }
+        // A menu taller than the window scrolls with the highlight.
+        if let Some(index) = self.w.menu_highlight {
+            let window = Size::new(self.w.window_width, self.w.window_height);
+            return Some(menu::scroll_to_row(&state, &self.keymap, window, index));
         }
         Some(Task::none())
     }
@@ -5547,6 +5577,7 @@ impl App {
         self.sync_history_file(true);
         logging::set_setting(self.settings.general.log_level);
         theme::dim::set_ui_scale(self.settings.appearance.ui_scale);
+        accent::apply(&self.settings.appearance.accent);
         let size = self.settings.appearance.font_size;
         if size != self.metrics.font_size {
             self.apply_font_size(size);
@@ -5751,6 +5782,30 @@ impl App {
             config::SavedFile::Workspaces => self.workspaces_edited_on_disk(),
         }
         true
+    }
+
+    /// The theme editor changed the files: read the folder now, and use the theme if asked.
+    fn theme_request(&mut self, request: theme_editor::Request) -> Task<Message> {
+        let theme_editor::Request::Reload { select } = request;
+        let Some(dir) = self.themes_dir.path.clone() else {
+            return Task::none();
+        };
+        for notice in themefile::reload(Some(&dir)) {
+            self.add_notice(notice);
+        }
+        self.themes_dir.stamp = themefile::dir_stamp(&dir);
+        if let Some(stem) = select {
+            if let Some(setting) =
+                config::SchemeSetting::from_id(&format!("{}{stem}", schemes::CUSTOM_PREFIX))
+            {
+                self.settings.appearance.scheme = setting;
+            }
+        }
+        self.refresh_scheme_settings();
+        self.apply_settings();
+        self.save_settings();
+        self.dialog_reload();
+        Task::none()
     }
 
     /// Re-reads the color scheme files if the folder changed. A scheme that is in use and was edited
@@ -6273,7 +6328,21 @@ impl App {
                 return Task::batch([end, self.copy_log_match(text)]);
             }
             ViewEvent::Select(Selecting::Start { .. }) => self.w.selecting = true,
-            ViewEvent::Select(Selecting::End) => self.w.selecting = false,
+            ViewEvent::Select(Selecting::Edge {
+                lines,
+                column,
+                side,
+            }) => {
+                self.w.select_scroll = (lines != 0).then_some((id, lines, column, side));
+                if lines != 0 {
+                    self.select_scroll_step();
+                }
+                return Task::none();
+            }
+            ViewEvent::Select(Selecting::End) => {
+                self.w.selecting = false;
+                self.w.select_scroll = None;
+            }
             _ => {}
         }
         // A click, middle click or right click in a pane gives it the focus.
@@ -6350,6 +6419,8 @@ impl App {
                     pane.session.update_selection(point, side);
                     pane.cache.clear();
                 }
+                // Handled above: the timer scrolls.
+                Selecting::Edge { .. } => {}
                 Selecting::End => match pane.session.copy_text(strip) {
                     // Selected text lands in the primary selection as usual. Blank cells only
                     // replace nothing there (as "Copy" is greyed out for them).
@@ -6452,6 +6523,13 @@ impl App {
 
     /// What the window `win` shows.
     fn render<'a>(&'a self, win: &'a Win) -> Element<'a, Message> {
+        // An open draft of the theme editor is what the interface shows meanwhile.
+        ui::set_preview(
+            self.settings_dialog
+                .as_ref()
+                .filter(|dialog| dialog.category == settings_ui::Category::Theme)
+                .and_then(|dialog| dialog.theme.preview_look()),
+        );
         self.present_view_begin();
         if let Some(custom) = &win.customize {
             return self.customize_render(win, custom);
@@ -6579,10 +6657,11 @@ impl App {
             }
             None => grid,
         };
-        let grid: Element<'_, Message> = match self.sidebar_view(win) {
-            Some(sidebar) if self.sidebar_side(win) == bars_store::Side::Left => {
-                iced::widget::row![sidebar, grid].into()
-            }
+        let grid: Element<'_, Message> = match self.sidebar_view(win, bars_store::Side::Left) {
+            Some(sidebar) => iced::widget::row![sidebar, grid].into(),
+            None => grid,
+        };
+        let grid: Element<'_, Message> = match self.sidebar_view(win, bars_store::Side::Right) {
             Some(sidebar) => iced::widget::row![grid, sidebar].into(),
             None => grid,
         };
@@ -7068,6 +7147,7 @@ impl App {
                 hint,
                 Message::ToastDismiss,
                 hint.action.map(Message::ToastJump),
+                appear(anim::Key::Toast),
             ));
         }
         // The context menu covers the whole window view (mouse position = window coordinates).
@@ -7150,7 +7230,11 @@ impl App {
         layers.extend(
             self.secret_access_card(appear(anim::Key::SecretAccess), win.confirm_focus.shown()),
         );
-        layers.extend(self.rights_card(appear(anim::Key::RightsPrompt), win.confirm_focus.shown()));
+        layers.extend(self.rights_card(
+            appear(anim::Key::RightsPrompt),
+            win.confirm_focus.shown(),
+            win.window_height,
+        ));
         if let Some(pending) = &win.snippet_scope_confirm {
             layers.push(
                 Element::from(snippet_scope::dialog(
@@ -7610,6 +7694,9 @@ impl App {
         }
         if self.windows().any(|win| win.hover_focus.is_some()) {
             subscriptions.push(Subscription::run(extras_app::focus_follow_ticks));
+        }
+        if self.windows().any(|win| win.select_scroll.is_some()) {
+            subscriptions.push(Subscription::run(extras_app::select_scroll_ticks));
         }
         // The comparison of a broadcast command looks at its panes only while it collects.
         if self.compare.run.is_some() {
@@ -10993,30 +11080,37 @@ fn reason_text(reason: &str) -> String {
     .to_owned()
 }
 
-/// The "What's new" card.
+/// The "What's new" window.
 impl App {
-    /// The start-up check (see `whatsnew::decide`): opens the card if the version changed.
-    /// `dir` is the state folder (`None`: nothing can be remembered, nothing is shown).
+    /// The start-up check (see `whatsnew::decide`): opens the window if the version changed and
+    /// the setting allows it. `dir` is the state folder (`None`: nothing can be remembered,
+    /// nothing is shown).
     fn check_whats_new(&mut self, dir: Option<&Path>, used_before: bool, current: &str) {
-        let releases = whatsnew::on_start(dir, used_before, current, &changelog::embedded());
+        let all = changelog::embedded();
+        let wanted = self.settings.general.whats_new;
+        let releases = whatsnew::on_start(dir, used_before, current, &all, wanted);
         if !releases.is_empty() {
             self.w.menu = None;
             self.w.profile_menu = None;
-            self.w.whats_new = Some(whatsnew::State::new(releases));
+            self.w.whats_new = Some(whatsnew::State::open(&all, current, wanted));
         }
     }
 
-    /// Opens the card by hand: the current release and the one before it.
+    /// Opens the window by hand, on the running version.
     fn open_whats_new(&mut self) -> Task<Message> {
-        let releases = changelog::latest(env!("CARGO_PKG_VERSION"), whatsnew::MANUAL_RELEASES);
-        if releases.is_empty() {
+        let state = whatsnew::State::open(
+            &changelog::embedded(),
+            env!("CARGO_PKG_VERSION"),
+            self.settings.general.whats_new,
+        );
+        if state.entries().is_empty() {
             return Task::none();
         }
         self.w.menu = None;
         self.w.profile_menu = None;
         self.w.input_line_focused = false;
         focus::clear(focus::Scope::WhatsNew);
-        self.w.whats_new = Some(whatsnew::State::new(releases));
+        self.w.whats_new = Some(state);
         Task::none()
     }
 
@@ -11033,19 +11127,79 @@ impl App {
                     card.set_viewport(height);
                 }
             }
+            whatsnew::Msg::Select(index) => {
+                return self.whats_new_page(|card| card.select(index));
+            }
+            whatsnew::Msg::Step(delta) => {
+                return self.whats_new_page(|card| card.step(delta));
+            }
+            whatsnew::Msg::Try(index) => {
+                let Some(action) = self.w.whats_new.as_ref().and_then(|c| c.action(index)) else {
+                    return Task::none();
+                };
+                self.close_whats_new();
+                return match action {
+                    whatsnew_data::Action::Settings(category) => {
+                        self.open_settings();
+                        self.settings_message(settings_ui::Message::Select(category))
+                    }
+                    whatsnew_data::Action::Command(id) => self.run_user_command(id),
+                };
+            }
+            whatsnew::Msg::Auto(on) => {
+                if let Some(card) = &mut self.w.whats_new {
+                    card.set_auto(on);
+                }
+                self.settings.general.whats_new = on;
+                self.save_settings();
+                self.dialog_reload();
+            }
+            whatsnew::Msg::Releases => {
+                let url = whatsnew::RELEASES_URL;
+                self.open_hyperlink(url, url, url, false, true);
+            }
         }
         Task::none()
     }
 
-    /// Keys while the card is open; none of them reaches a shell.
+    /// Changes the shown version with `change` (true: it changed); the page starts at its top.
+    fn whats_new_page(
+        &mut self,
+        change: impl FnOnce(&mut whatsnew::State) -> bool,
+    ) -> Task<Message> {
+        let Some(card) = self.w.whats_new.as_mut() else {
+            return Task::none();
+        };
+        if !change(card) {
+            return Task::none();
+        }
+        focus::clear(focus::Scope::WhatsNew);
+        iced::widget::operation::snap_to(
+            card.scroll_id.clone(),
+            iced::widget::operation::RelativeOffset::START,
+        )
+    }
+
+    /// Keys while the window is open; none of them reaches a shell.
     fn whats_new_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
         let Some(card) = self.w.whats_new.as_mut() else {
             return Task::none();
         };
-        match whatsnew::key_command(key, modifiers) {
+        // Enter and Space press the control that has the ring; without a shown ring they close
+        // the window, as Esc does.
+        let ring_on = card.focus.shown().is_some();
+        let command = match key {
+            Key::Named(Named::Space) if !ring_on => Some(whatsnew::KeyCommand::Close),
+            Key::Named(Named::Enter) if ring_on => None,
+            _ => whatsnew::key_command(key, modifiers),
+        };
+        match command {
             Some(whatsnew::KeyCommand::Close) => {
                 self.close_whats_new();
                 Task::none()
+            }
+            Some(whatsnew::KeyCommand::Version(delta)) => {
+                self.whats_new_page(|card| card.step(delta))
             }
             Some(whatsnew::KeyCommand::Home) => iced::widget::operation::snap_to(
                 card.scroll_id.clone(),
@@ -11061,14 +11215,13 @@ impl App {
                 ),
                 None => Task::none(),
             },
-            // Tab and Space: the focus ring (the close button is its only stop; before the first
-            // frame, Space takes it).
+            // Tab, Space and Enter on a control: the focus ring.
             None => match focus::card_key(
                 &mut card.focus,
                 focus::Scope::WhatsNew,
                 key,
                 modifiers,
-                (Named::Space, whatsnew::Msg::Close),
+                (Named::Escape, whatsnew::Msg::Close),
             ) {
                 Some(message) => self.whats_new_message(message),
                 None => Task::none(),
@@ -11142,6 +11295,9 @@ impl App {
             || self.w.tab_menu.is_some()
         {
             keys.push(Key::Menu);
+        }
+        if self.w.toast.is_some() {
+            keys.push(Key::Toast);
         }
         keys.extend(
             Modal::KEY_ORDER
@@ -11791,6 +11947,14 @@ fn pressed_key(
         return Key::Named(Named::Help);
     }
     keys::effective_key(key, modified_key, physical, location, modifiers)
+}
+
+/// The notice for a split the layout's depth limit refuses.
+fn split_too_deep() -> String {
+    i18n::fill(
+        tr("This pane cannot be split any further: the layout is nested {depth} levels deep."),
+        &[("depth", &(patina_layout::MAX_DEPTH - 1).to_string())],
+    )
 }
 
 /// Half the grid of `session` along `axis` (at least the smallest grid), for the pane a split
@@ -13064,6 +13228,13 @@ mod tests {
         assert_eq!(app.tab().id, before);
     }
 
+    /// An app whose animations are off by the setting.
+    fn app_with_animations_off() -> App {
+        let mut app = animated_app();
+        app.settings.general.animations = false;
+        app
+    }
+
     /// An app whose animations are allowed (setting on, system agrees), whatever the environment says.
     fn animated_app() -> App {
         let mut app = app();
@@ -13071,6 +13242,23 @@ mod tests {
         app.settings.general.animations = true;
         app.system_animations = Some(true);
         app
+    }
+
+    #[test]
+    fn a_short_hint_fades_in_unless_animations_are_off() {
+        let mut app = animated_app();
+        let _ = app.update(Message::AnimTick);
+        app.show_toast("hello".into());
+        let _ = app.update(Message::AnimTick);
+        assert!(app.w.anims.value(anim::Key::Toast, Instant::now(), 1.0) < 1.0);
+        let _ = app.view();
+        let mut quiet = app_with_animations_off();
+        quiet.show_toast("hello".into());
+        let _ = quiet.update(Message::AnimTick);
+        assert_eq!(
+            quiet.w.anims.value(anim::Key::Toast, Instant::now(), 1.0),
+            1.0
+        );
     }
 
     #[test]
@@ -18597,7 +18785,7 @@ mod tests {
             }
         }
         assert_eq!(
-            flipped, 31,
+            flipped, 32,
             "every switch of the General, Terminal and Hosts pages"
         );
     }
@@ -20086,12 +20274,10 @@ mod tests {
             .whats_new
             .as_ref()
             .expect("an older version was remembered");
-        assert_eq!(card.releases()[0].version, THIS_VERSION, "newest first");
-        assert!(
-            card.releases()
-                .iter()
-                .all(|release| release.version != "0.5.1"),
-            "only what is newer"
+        assert_eq!(
+            card.shown().map(|e| e.version.as_str()),
+            Some(THIS_VERSION),
+            "opens on the running version"
         );
         // Remembered as soon as it is shown: the next start is quiet, also if it was never dismissed.
         assert_eq!(
@@ -20124,16 +20310,13 @@ mod tests {
         // An update from a version that did not remember anything: this version's notes.
         let other = whats_new_dir("quiet-upgrade");
         app.check_whats_new(Some(&other), true, THIS_VERSION);
-        let versions: Vec<_> = app
+        let shown = app
             .w
             .whats_new
             .as_ref()
-            .expect("used before")
-            .releases()
-            .iter()
-            .map(|release| release.version.clone())
-            .collect();
-        assert_eq!(versions, [THIS_VERSION]);
+            .and_then(|card| card.shown())
+            .map(|entry| entry.version.clone());
+        assert_eq!(shown.as_deref(), Some(THIS_VERSION));
         // No state folder: nothing.
         let mut nowhere = self::app();
         nowhere.check_whats_new(None, true, THIS_VERSION);
@@ -20154,8 +20337,7 @@ mod tests {
             .whats_new
             .as_ref()
             .expect("the palette entry opens the card");
-        assert_eq!(card.releases()[0].version, THIS_VERSION);
-        assert!(card.releases().len() <= whatsnew::MANUAL_RELEASES);
+        assert_eq!(card.shown().map(|e| e.version.as_str()), Some(THIS_VERSION));
         let _ = app.view();
         named_key(&mut app, Named::Escape, Modifiers::empty());
         assert!(app.w.whats_new.is_none());
@@ -20218,6 +20400,75 @@ mod tests {
         enter(&mut app);
         assert!(wait_for(&app, "shown-61"), "{}", screen(&app));
         assert!(!screen(&app).contains("leaked"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn the_whats_new_buttons_pages_and_switch_work() {
+        let mut app = app();
+        app.w.menu = None;
+        let _ = app.open_whats_new();
+        let _ = app.view();
+        // Left and right page through the versions.
+        let before = app
+            .w
+            .whats_new
+            .as_ref()
+            .unwrap()
+            .shown()
+            .unwrap()
+            .version
+            .clone();
+        named_key(&mut app, Named::ArrowLeft, Modifiers::empty());
+        let older = app
+            .w
+            .whats_new
+            .as_ref()
+            .unwrap()
+            .shown()
+            .unwrap()
+            .version
+            .clone();
+        assert_ne!(before, older);
+        named_key(&mut app, Named::ArrowRight, Modifiers::empty());
+        assert_eq!(
+            app.w.whats_new.as_ref().unwrap().shown().unwrap().version,
+            before
+        );
+        // The switch is the setting, and it is saved with it.
+        assert!(app.settings.general.whats_new);
+        let _ = app.update(Message::WhatsNew(whatsnew::Msg::Auto(false)));
+        assert!(!app.settings.general.whats_new);
+        // The button of a card opens its settings page and closes the window.
+        let _ = app.update(Message::WhatsNew(whatsnew::Msg::Select(0)));
+        let index = {
+            let card = app.w.whats_new.as_ref().unwrap();
+            let notes = card.shown().unwrap().notes.expect("highlights");
+            notes
+                .highlights
+                .iter()
+                .position(|h| matches!(h.action, whatsnew_data::Action::Settings(_)))
+                .expect("a card that opens a page")
+        };
+        let _ = app.update(Message::WhatsNew(whatsnew::Msg::Try(index)));
+        assert!(app.w.whats_new.is_none());
+        assert!(app.settings_dialog.is_some(), "the settings are open");
+        // A late "Try" for a closed window does nothing.
+        let _ = app.update(Message::WhatsNew(whatsnew::Msg::Try(0)));
+    }
+
+    #[test]
+    fn the_whats_new_link_goes_through_the_link_rules() {
+        let mut app = app_with_fake_opener();
+        let before = opened().len();
+        let _ = app.open_whats_new();
+        let _ = app.update(Message::WhatsNew(whatsnew::Msg::Releases));
+        // The address is the releases page; it opens only through the opener (or asks first).
+        let asked = app.w.link_confirm.is_some();
+        let new: Vec<String> = opened().into_iter().skip(before).collect();
+        assert!(
+            asked || new == [whatsnew::RELEASES_URL.to_owned()],
+            "asked {asked}, opened {new:?}"
+        );
     }
 
     #[test]

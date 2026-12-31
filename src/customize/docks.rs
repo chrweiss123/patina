@@ -25,6 +25,8 @@ pub struct Builtin {
     /// The module whose switch removes it (`""`: Patina itself).
     pub module: &'static str,
     pub panel: Panel,
+    /// The dock it stands in until the user moves it.
+    pub default_side: Side,
 }
 
 pub const BUILTIN: &[Builtin] = &[
@@ -33,42 +35,49 @@ pub const BUILTIN: &[Builtin] = &[
         title: "Runbooks",
         module: "",
         panel: Panel::Runbooks,
+        default_side: Side::Right,
     },
     Builtin {
         view: "hosts.cockpit",
         title: "Hosts",
         module: "",
         panel: Panel::Hosts,
+        default_side: Side::Right,
     },
     Builtin {
         view: "files.tree",
         title: "Files",
         module: "files",
         panel: Panel::Files,
+        default_side: Side::Left,
     },
     Builtin {
         view: "ai.chat",
         title: "AI assistant",
         module: "ai",
         panel: Panel::Ai,
+        default_side: Side::Right,
     },
     Builtin {
         view: "ai.agent",
         title: "AI agent",
         module: "ai",
         panel: Panel::Agent,
+        default_side: Side::Right,
     },
     Builtin {
         view: "search.panel",
         title: "Semantic search",
         module: "ai",
         panel: Panel::Search,
+        default_side: Side::Right,
     },
     Builtin {
         view: "remote.panel",
         title: "Remote access",
         module: "relay",
         panel: Panel::Remote,
+        default_side: Side::Right,
     },
 ];
 
@@ -117,11 +126,15 @@ pub fn width_after(current: f32, delta: f32, side: Side) -> u32 {
 }
 
 impl App {
-    /// The edge the sidebar of `win` is at now.
+    /// The edge the active sidebar of `win` is at now.
     pub(crate) fn sidebar_side(&self, win: &Win) -> Side {
-        let Some(panel) = win.sidebar.open else {
-            return Side::Right;
-        };
+        win.sidebar
+            .open
+            .map_or(Side::Right, |panel| self.panel_side(win, panel))
+    }
+
+    /// The edge `panel` stands at: the user's choice, or where it asks.
+    pub(crate) fn panel_side(&self, win: &Win, panel: Panel) -> Side {
         if panel == Panel::Plugin {
             return if self.plugin_side_left(win) {
                 Side::Left
@@ -129,18 +142,48 @@ impl App {
                 Side::Right
             };
         }
-        builtin_of(panel)
-            .and_then(|b| self.bars.side_of(b.view))
-            .unwrap_or(Side::Right)
+        builtin_of(panel).map_or(Side::Right, |b| {
+            self.bars.side_of(b.view).unwrap_or(b.default_side)
+        })
     }
 
-    /// The width of the sidebar of `win` (unscaled pixels).
+    /// The width of the active sidebar of `win` (unscaled pixels).
+    #[cfg(test)]
     pub(crate) fn sidebar_width(&self, win: &Win) -> f32 {
-        width_of(
-            &self.bars.stored,
-            self.sidebar_side(win),
-            win.window_width / dim::scaled(1.0),
-        )
+        self.dock_width(win, self.sidebar_side(win))
+    }
+
+    /// The width of the dock at `side` (unscaled pixels). With two docks open each keeps to
+    /// two fifths of the window, so the panes keep their room.
+    pub(crate) fn dock_width(&self, win: &Win, side: Side) -> f32 {
+        let window = win.window_width / dim::scaled(1.0);
+        let width = width_of(&self.bars.stored, side, window);
+        let both = self.dock_panel(win, Side::Left).is_some()
+            && self.dock_panel(win, Side::Right).is_some();
+        if both && window > 0.0 {
+            width.min((window * 0.4).max(bars_store::MIN_WIDTH as f32))
+        } else {
+            width
+        }
+    }
+
+    /// Where the panels of two docks stand after a change of the docks (customise mode): a panel
+    /// that now shares its edge with the active one goes.
+    pub(crate) fn docks_settle(&mut self) {
+        let sides: Vec<(Option<Side>, Option<Side>)> = self
+            .windows()
+            .map(|w| {
+                (
+                    w.sidebar.open.map(|p| self.panel_side(w, p)),
+                    w.sidebar.back.map(|p| self.panel_side(w, p)),
+                )
+            })
+            .collect();
+        for (win, (open, back)) in self.windows_mut().zip(sides) {
+            if open.is_some() && open == back {
+                win.sidebar.back = None;
+            }
+        }
     }
 
     /// The views that stand at `side`: the panels of the modules that are on, the plugins' views
@@ -149,7 +192,7 @@ impl App {
         let mut out = Vec::new();
         for b in BUILTIN {
             let on = b.module.is_empty() || self.modules.is_enabled(b.module);
-            if on && self.bars.side_of(b.view).unwrap_or(Side::Right) == side {
+            if on && self.bars.side_of(b.view).unwrap_or(b.default_side) == side {
                 out.push(DockView {
                     id: b.view.to_owned(),
                     title: self.present_text(tr(b.title).to_owned()),
@@ -201,20 +244,21 @@ impl App {
         self.bars.stored.width[side.index()] = width;
     }
 
-    /// Shows the view `id` of the sidebar (a click on its tab); it stays when it shows already.
+    /// Shows the view `id` of a dock (a click on its tab): it takes its dock's place and the
+    /// keyboard; the panel of the other dock stays.
     pub(crate) fn dock_show(&mut self, id: &str) -> iced::Task<Message> {
-        let side = self.sidebar_side(&self.w);
-        let Some(view) = self.dock_views(side).into_iter().find(|v| v.id == id) else {
+        let Some(view) = [Side::Left, Side::Right]
+            .into_iter()
+            .flat_map(|side| self.dock_views(side))
+            .find(|v| v.id == id)
+        else {
             return iced::Task::none();
         };
-        let showing = match &view.target {
-            Target::Panel(panel) => self.w.sidebar.shows(*panel),
-            Target::Plugin(plugin, local) => {
-                self.w.sidebar.shows(Panel::Plugin)
-                    && self.w.plugin_side.open.as_ref() == Some(&(plugin.clone(), local.clone()))
+        if self.dock_view_open(&self.w, &view) {
+            if let Target::Panel(panel) = view.target {
+                self.w.sidebar.activate(panel);
             }
-        };
-        if showing {
+            self.w.sidebar.focused = true;
             return iced::Task::none();
         }
         match view.target {
@@ -223,22 +267,35 @@ impl App {
         }
     }
 
-    /// The tabs of the dock the open sidebar stands in: `None` while one view stands there.
-    pub(crate) fn dock_tabs<'a>(&'a self, win: &Win) -> Option<Element<'a, Message>> {
-        let side = self.sidebar_side(win);
-        let views = self.dock_views(side);
-        if views.len() < 2 {
-            return None;
-        }
-        let open = |v: &DockView| match &v.target {
+    /// Whether `view` is the one its dock shows.
+    fn dock_view_open(&self, win: &Win, view: &DockView) -> bool {
+        match &view.target {
             Target::Panel(panel) => win.sidebar.shows(*panel),
             Target::Plugin(plugin, local) => {
                 win.sidebar.shows(Panel::Plugin)
                     && win.plugin_side.open.as_ref() == Some(&(plugin.clone(), local.clone()))
             }
-        };
+        }
+    }
+
+    /// The tabs of the dock the active sidebar stands in: `None` while one view stands there.
+    #[cfg(test)]
+    pub(crate) fn dock_tabs<'a>(&'a self, win: &Win) -> Option<Element<'a, Message>> {
+        self.dock_tabs_at(win, self.sidebar_side(win))
+    }
+
+    /// The tabs of the dock at `side`: `None` while one view stands there.
+    pub(crate) fn dock_tabs_at<'a>(
+        &'a self,
+        win: &Win,
+        side: Side,
+    ) -> Option<Element<'a, Message>> {
+        let views = self.dock_views(side);
+        if views.len() < 2 {
+            return None;
+        }
         let tabs = views.into_iter().map(|v| {
-            let kind = if open(&v) {
+            let kind = if self.dock_view_open(win, &v) {
                 ButtonKind::Secondary
             } else {
                 ButtonKind::Ghost
