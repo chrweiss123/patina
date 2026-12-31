@@ -777,6 +777,89 @@ mod tests {
         }
     }
 
+    /// Every subcommand has its man page, and the three completion files know the options and
+    /// subcommands of the help (and nothing the help does not have).
+    #[test]
+    fn the_man_pages_and_completions_follow_the_help() {
+        let page = |text: &str| text.replace("\\-", "-");
+        let secret = page(include_str!("../packaging/patina-secret.1"));
+        let run = page(include_str!("../packaging/patina-run.1"));
+        let tool = page(include_str!("../packaging/patina-plugin-tool.1"));
+        assert!(secret.contains("patina secret get") && secret.contains("patina-run"));
+        assert!(
+            run.contains("patina run") && run.contains("--env") && run.contains("patina-secret")
+        );
+        for command in ["keygen", "fingerprint", "pack", "sign", "index", "verify"] {
+            assert!(
+                crate::plugin::tool::USAGE.contains(command),
+                "{command}: not in the help"
+            );
+            assert!(tool.contains(command), "{command}: not in its man page");
+        }
+        // The pages name the exit codes the help names.
+        for code in ["64", "126", "127"] {
+            assert!(
+                crate::modules::secrets::access::cli::USAGE.contains(code),
+                "{code}"
+            );
+            assert!(run.contains(code), "{code}: not in patina-run(1)");
+        }
+        let all_help = format!("{USAGE}{}", crate::modules::secrets::access::cli::USAGE);
+        let all_help = format!("{all_help}{}", crate::plugin::tool::USAGE);
+        let words = |text: &str, dashes: &str| -> std::collections::BTreeSet<String> {
+            text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+                .filter(|word| word.starts_with(dashes) && word.len() > dashes.len() + 1)
+                .map(str::to_owned)
+                .collect()
+        };
+        let options = words(&all_help, "--");
+        let (bash, zsh, fish) = (
+            include_str!("../packaging/completions/patina.bash"),
+            include_str!("../packaging/completions/_patina"),
+            include_str!("../packaging/completions/patina.fish"),
+        );
+        // fish writes `-l name` for `--name`.
+        let fish_long: std::collections::BTreeSet<String> = fish
+            .split_whitespace()
+            .zip(fish.split_whitespace().skip(1))
+            .filter(|(flag, _)| *flag == "-l")
+            .map(|(_, name)| format!("--{name}"))
+            .collect();
+        for (name, file, found) in [
+            ("bash", bash, words(bash, "--")),
+            ("zsh", zsh, words(zsh, "--")),
+            ("fish", fish, fish_long),
+        ] {
+            for option in &found {
+                assert!(
+                    options.contains(option),
+                    "{name}: {option} is not in the help"
+                );
+            }
+            for option in words(USAGE, "--") {
+                if option != "--env" {
+                    assert!(
+                        found.contains(&option),
+                        "{name}: no completion for {option}"
+                    );
+                }
+            }
+            for word in [
+                "secret",
+                "run",
+                "get",
+                "keygen",
+                "fingerprint",
+                "pack",
+                "sign",
+                "index",
+                "verify",
+            ] {
+                assert!(file.contains(word), "{name}: no completion for {word}");
+            }
+        }
+    }
+
     #[test]
     fn the_help_keeps_its_indentation() {
         let lines: Vec<&str> = USAGE.lines().collect();

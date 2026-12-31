@@ -1,0 +1,41 @@
+#compdef patina
+# SPDX-License-Identifier: GPL-3.0-or-later
+# zsh completion for patina (installed as /usr/share/zsh/site-functions/_patina).
+local -a first
+first=(
+    '--toggle[show or hide the dropdown window]'
+    '--new-instance[start a Patina of its own instead]'
+    '--no-plugins[start a Patina of its own without plugins (safe mode)]'
+    '--check-policy[check the system policy (or a draft file)]:policy file:_files'
+    '--check-config[read your settings, lists and plugins and print any problem]'
+    '--first-start[rename the folders of an earlier Patina]'
+    '--plugin-tool[make keys, pack and sign plugins, build and check plugin repositories]:command:(keygen fingerprint pack sign index verify)'
+    '(- *)'{--version,-V}'[print the version]'
+    '(- *)'{--help,-h}'[print this help]'
+    'secret:print a secret of the running Patina'
+    'run:start a program with secrets in its environment'
+)
+case $words[2] in
+    secret)
+        if (( CURRENT == 3 )); then
+            _values 'command' 'get[print the value of a secret]' '--help[print the help]'
+        fi ;;
+    run)
+        if (( ${words[(i)--]} < CURRENT )); then
+            _command_names -e
+        else
+            _arguments '*--env[give a variable the value of a secret]:VAR=secret\:NAME:' '--help[print the help]'
+        fi ;;
+    --plugin-tool)
+        if (( CURRENT == 3 )); then
+            compadd keygen fingerprint pack sign index verify
+        else
+            _files
+        fi ;;
+    --check-policy)
+        _files ;;
+    *)
+        if (( CURRENT == 2 )); then
+            _describe -t options 'option' first
+        fi ;;
+esac

@@ -21,8 +21,15 @@ for size in 16 24 32 48 64 128 256 512; do
     install -Dm644 "$logo/png/patina-icon-$size.png" \
         "$dest/usr/share/icons/hicolor/${size}x${size}/apps/$app_id.png"
 done
-# The man page (patina.1; its test in src/instance.rs keeps it in step with `patina --help`).
-install -Dm644 "$root/packaging/patina.1" "$dest/usr/share/man/man1/patina.1"
+# The man pages (patina.1 and one for each subcommand; the tests in src/instance.rs keep them
+# in step with `patina --help`) and the shell completions (the same tests; the file names are
+# the ones the shells look for).
+for page in patina patina-secret patina-run patina-plugin-tool; do
+    install -Dm644 "$root/packaging/$page.1" "$dest/usr/share/man/man1/$page.1"
+done
+install -Dm644 "$root/packaging/completions/patina.bash" "$dest/usr/share/bash-completion/completions/patina"
+install -Dm644 "$root/packaging/completions/_patina" "$dest/usr/share/zsh/site-functions/_patina"
+install -Dm644 "$root/packaging/completions/patina.fish" "$dest/usr/share/fish/vendor_completions.d/patina.fish"
 install -Dm644 "$root/README.md" "$dest/usr/share/doc/patina/README.md"
 # The user documentation the README links to (docs/<topic>.md; not the plugin book below it).
 for page in "$root"/docs/*.md; do

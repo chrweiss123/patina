@@ -32,7 +32,8 @@ A graphics driver (Vulkan or OpenGL) and Wayland or X11 must be present.
 | `patina run --env VAR=secret:NAME … -- PROGRAM` | Start a program with secrets in its environment, without a shell (see [Secrets](secrets.md#scripts)) |
 | `patina --version`, `--help` | Print the version or the help |
 
-The packages also install the manual page: `man patina`.
+The packages also install the manual pages (`man patina`, `man patina-secret`, `man patina-run`,
+`man patina-plugin-tool`) and the completions of bash, zsh and fish for the commands above.
 
 ## Arch Linux and CachyOS
 

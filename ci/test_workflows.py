@@ -249,6 +249,45 @@ class Workflows(unittest.TestCase):
         self.assertTrue(glob_regex("docs/**").fullmatch("docs/plugins/x.toml"))
 
 
+class FuzzBudget(unittest.TestCase):
+    """A shard of fuzz targets never outruns its job: the time per target follows the count."""
+
+    SCRIPT = os.path.join(ROOT, "ci", "fuzz-seconds.sh")
+
+    def seconds(self, count, cores, budget, cap):
+        run = subprocess.run([self.SCRIPT, str(count), str(cores), str(budget), str(cap)],
+                             capture_output=True, text=True)
+        return run.returncode, run.stdout.strip()
+
+    def test_a_shard_fits_its_budget_however_many_targets_there_are(self):
+        for count in (1, 4, 5, 20, 21, 81, 120):
+            code, out = self.seconds(count, 4, 3600, 900)
+            self.assertEqual(code, 0, count)
+            rounds = -(-count // 4)
+            self.assertLessEqual(rounds * int(out), 3600, count)
+            self.assertLessEqual(int(out), 900, count)
+
+    def test_the_cap_stays_when_the_budget_is_ample(self):
+        self.assertEqual(self.seconds(21, 4, 3600, 120), (0, "120"))
+        self.assertEqual(self.seconds(0, 4, 3600, 900), (0, "900"))
+
+    def test_too_many_targets_for_the_budget_fail_loudly(self):
+        self.assertEqual(self.seconds(1000, 4, 3600, 900)[0], 1)
+
+    def test_the_workflow_fuzzes_with_the_budget_of_the_job(self):
+        job_text = job(read("ci.yml"), "fuzz")
+        budget = int(re.search(r"(?m)^      FUZZ_BUDGET: (\d+)$", job_text).group(1))
+        minutes = int(re.search(r"(?m)^    timeout-minutes: (\d+)$", job_text).group(1))
+        self.assertIn("ci/fuzz-seconds.sh", job_text)
+        # What is left for the set-up, the cache and the crash report.
+        self.assertGreaterEqual(minutes * 60 - budget, 15 * 60)
+        # The shards split the targets as the script does (index modulo 4): the largest.
+        targets = len(glob.glob(os.path.join(ROOT, "fuzz", "fuzz_targets", "*.rs")))
+        largest = -(-targets // 4)
+        code, out = self.seconds(largest, 4, budget, 900)
+        self.assertEqual(code, 0, f"{targets} targets: {out}")
+
+
 class CiLocal(unittest.TestCase):
     def test_its_temporary_folders_are_removed(self):
         with open(os.path.join(ROOT, "scripts", "ci-local.sh"), encoding="utf-8") as file:

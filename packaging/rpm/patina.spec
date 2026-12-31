@@ -73,6 +73,12 @@ fi
 /usr/share/icons/hicolor/*/apps/io.github.chrweiss123.Patina.*
 /usr/share/terminfo/p/patina
 /usr/share/man/man1/patina.1*
+/usr/share/man/man1/patina-secret.1*
+/usr/share/man/man1/patina-run.1*
+/usr/share/man/man1/patina-plugin-tool.1*
+/usr/share/bash-completion/completions/patina
+/usr/share/zsh/site-functions/_patina
+/usr/share/fish/vendor_completions.d/patina.fish
 %config(noreplace) /etc/apparmor.d/patina
 
 %changelog
