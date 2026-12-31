@@ -262,6 +262,11 @@ fn vault2() {
 }
 
 #[test]
+fn vault_factors() {
+    run("vault_factors", patina_fuzz::vault_factors);
+}
+
+#[test]
 fn instance() {
     run("instance", patina_fuzz::instance_request);
 }

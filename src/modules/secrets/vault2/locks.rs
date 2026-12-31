@@ -12,7 +12,7 @@
 use zeroize::Zeroizing;
 
 use super::super::vault::{LockedBytes, Password};
-use super::aead::{self, Cipher, Context};
+use super::aead::{self, Context};
 use super::crypto::{hkdf_sha512, KEY_LEN};
 use super::format::{FactorRef, Id, Preamble, SlotHeader, SlotKind};
 use super::kdf::{self, Policy};

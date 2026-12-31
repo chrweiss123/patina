@@ -135,7 +135,7 @@ pub struct Settings {
     /// Live sharing: hints, guests' times, the outer layer (see `remote/share/settings.rs`).
     pub sharing: crate::remote::share::settings::ShareSettings,
     /// Patina Secrets: when the vault locks itself (see `secrets/`).
-    pub secrets: crate::modules::secrets::vault::SecretSettings,
+    pub secrets: crate::modules::secrets::session::SecretSettings,
     /// Connection checks of host panes (see `checks.rs`).
     pub checks: crate::modules::checks::engine::Settings,
     /// The file preview pane (see `preview/`).
@@ -192,6 +192,8 @@ pub struct AgentSettings {
     pub place: crate::modules::ai::rights::ExecPlace,
     /// Ids of the plugins whose published `ai.*` data the agent may read.
     pub plugins: Vec<String>,
+    /// What happens to the conversation when a session ends (`off`, `ask`, `case`).
+    pub keep_history: crate::modules::ai::rights::KeepHistory,
 }
 
 /// The most plugins `[agent] plugins` names.
@@ -660,6 +662,8 @@ pub struct General {
     pub on_start: OnStart,
     /// Subtle fades and slides (overlays, tabs); also off when the system turns animations off.
     pub animations: bool,
+    /// Show "What's new" once after an update (never on the first start).
+    pub whats_new: bool,
     /// How much `patina.log` records (the environment variable `PATINA_LOG` overrides it).
     pub log_level: LogLevelSetting,
     /// Size and place of the settings dialog, as it was left.
@@ -709,6 +713,8 @@ pub struct Appearance {
     /// (bars and menus stay opaque, see `theme::surface_alpha`). Clamped to
     /// `MIN_OPACITY..=MAX_OPACITY`.
     pub background_opacity: u32,
+    /// The accent colour: empty (the scheme's own), a preset name or `#rrggbb` (see `accent.rs`).
+    pub accent: String,
     /// Ask the desktop to blur what is behind a see-through window (only KDE Plasma on
     /// Wayland offers it).
     pub blur: bool,
@@ -976,6 +982,7 @@ impl Default for General {
             single_instance: true,
             on_start: OnStart::Session,
             animations: true,
+            whats_new: true,
             log_level: LogLevelSetting::Info,
             settings_dialog: DialogPlace::default(),
         }
@@ -991,6 +998,7 @@ impl Default for Appearance {
             ligatures: false,
             ui_scale: UI_SCALE_DEFAULT,
             background_opacity: MAX_OPACITY,
+            accent: String::new(),
             blur: false,
             software_rendering: false,
         }
@@ -1888,6 +1896,10 @@ impl Reader<'_> {
                 self.out.general.animations = self.boolean(&name, &value, base.general.animations);
                 true
             }
+            ("general", "whats_new") => {
+                self.out.general.whats_new = self.boolean(&name, &value, base.general.whats_new);
+                true
+            }
             ("general", "persistent_sessions") => {
                 self.out.general.persistent_sessions =
                     self.boolean(&name, &value, base.general.persistent_sessions);
@@ -2027,6 +2039,28 @@ impl Reader<'_> {
                     (MIN_OPACITY, MAX_OPACITY),
                     base.appearance.background_opacity,
                 );
+                true
+            }
+            ("appearance", "accent") => {
+                match &value {
+                    Value::Str(text) => match crate::accent::normalize(text) {
+                        Some(accent) => self.out.appearance.accent = accent,
+                        None => {
+                            self.invalid(&name);
+                            self.out
+                                .appearance
+                                .accent
+                                .clone_from(&base.appearance.accent);
+                        }
+                    },
+                    _ => {
+                        self.invalid(&name);
+                        self.out
+                            .appearance
+                            .accent
+                            .clone_from(&base.appearance.accent);
+                    }
+                }
                 true
             }
             ("appearance", "blur") => {
@@ -2277,6 +2311,16 @@ impl Reader<'_> {
                 self.out.agent.plugins = self.agent_plugins(&name, value, &base.agent.plugins);
                 true
             }
+            ("agent", "keep_history") => {
+                let fallback = base.agent.keep_history;
+                self.out.agent.keep_history = self.choice(
+                    &name,
+                    &value,
+                    crate::modules::ai::rights::KeepHistory::from_id,
+                    fallback,
+                );
+                true
+            }
             ("dropdown", "hide_on_unfocus") => {
                 self.out.dropdown.hide_on_unfocus =
                     self.boolean(&name, &value, base.dropdown.hide_on_unfocus);
@@ -2286,13 +2330,87 @@ impl Reader<'_> {
             ("extras", _) => self.extras_pair(key, &name, value),
             ("sharing", _) => self.sharing_pair(key, &name, value),
             ("secrets", "lock_after_minutes") => {
-                use crate::modules::secrets::vault::LOCK_MINUTES;
+                use crate::modules::secrets::session::settings::LOCK_MINUTES;
                 self.out.secrets.lock_after_minutes = self.int_in(
                     &name,
                     &value,
                     (LOCK_MINUTES.0, LOCK_MINUTES.2),
                     base.secrets.lock_after_minutes,
                 );
+                true
+            }
+            ("secrets", "lock_on_screen_lock") => {
+                self.out.secrets.lock_on_screen_lock =
+                    self.boolean(&name, &value, base.secrets.lock_on_screen_lock);
+                true
+            }
+            ("secrets", "max_unlocked_hours") => {
+                use crate::modules::secrets::session::settings::MAX_HOURS;
+                // A number, or its text as the settings page's choice gives it.
+                let number = match &value {
+                    Value::Str(text) => text.trim().parse::<i64>().ok().map(Value::Int),
+                    _ => None,
+                };
+                let hours = self.int_in(
+                    &name,
+                    number.as_ref().unwrap_or(&value),
+                    (MAX_HOURS[0], 720),
+                    base.secrets.max_unlocked_hours,
+                );
+                // Snapped to a choice, so what is read and what is shown agree.
+                self.out.secrets.max_unlocked_hours = MAX_HOURS
+                    .into_iter()
+                    .find(|choice| *choice >= hours)
+                    .unwrap_or(MAX_HOURS[MAX_HOURS.len() - 1]);
+                true
+            }
+            ("secrets", "lock_notice") => {
+                self.out.secrets.lock_notice =
+                    self.boolean(&name, &value, base.secrets.lock_notice);
+                true
+            }
+            ("secrets", "pending_minutes") => {
+                use crate::modules::secrets::session::settings::PENDING_MINUTES;
+                self.out.secrets.pending_minutes = self.int_in(
+                    &name,
+                    &value,
+                    (PENDING_MINUTES.0, PENDING_MINUTES.2),
+                    base.secrets.pending_minutes,
+                );
+                true
+            }
+            ("secrets", "quick_unlock") => {
+                self.out.secrets.quick_unlock = self.choice(
+                    &name,
+                    &value,
+                    crate::modules::secrets::session::QuickMode::from_id,
+                    base.secrets.quick_unlock,
+                );
+                true
+            }
+            ("secrets", "quick_unlock_minutes") => {
+                use crate::modules::secrets::session::settings::QUICK_MINUTES;
+                self.out.secrets.quick_unlock_minutes = self.int_in(
+                    &name,
+                    &value,
+                    (QUICK_MINUTES.0, QUICK_MINUTES.2),
+                    base.secrets.quick_unlock_minutes,
+                );
+                true
+            }
+            ("secrets", "clipboard_clear_seconds") => {
+                use crate::modules::secrets::session::settings::CLIPBOARD_SECONDS;
+                self.out.secrets.clipboard_clear_seconds = self.int_in(
+                    &name,
+                    &value,
+                    (0, CLIPBOARD_SECONDS.2),
+                    base.secrets.clipboard_clear_seconds,
+                );
+                true
+            }
+            ("secrets", "rotation_days") => {
+                self.out.secrets.rotation_days =
+                    self.int_in(&name, &value, (0, 3650), base.secrets.rotation_days);
                 true
             }
             ("secrets", "kdbx_files") => {
@@ -3313,6 +3431,7 @@ pub fn serialize(settings: &Settings) -> String {
         ));
     }
     out.push_str(&format!("animations = {}\n", settings.general.animations));
+    out.push_str(&format!("whats_new = {}\n", settings.general.whats_new));
     out.push_str(&format!(
         "persistent_sessions = {}\n",
         settings.general.persistent_sessions
@@ -3359,6 +3478,12 @@ pub fn serialize(settings: &Settings) -> String {
         "background_opacity = {}\n",
         clamp_opacity(settings.appearance.background_opacity)
     ));
+    if !settings.appearance.accent.is_empty() {
+        out.push_str(&format!(
+            "accent = {}\n",
+            quote(&settings.appearance.accent)
+        ));
+    }
     out.push_str(&format!("blur = {}\n", settings.appearance.blur));
     out.push_str(&format!(
         "software_rendering = {}\n\n",
@@ -3525,6 +3650,29 @@ pub fn serialize(settings: &Settings) -> String {
         secrets.lock_after_minutes
     ));
     out.push_str(&format!(
+        "lock_on_screen_lock = {}\n",
+        secrets.lock_on_screen_lock
+    ));
+    out.push_str(&format!(
+        "max_unlocked_hours = \"{}\"\n",
+        secrets.max_unlocked_hours
+    ));
+    out.push_str(&format!("lock_notice = {}\n", secrets.lock_notice));
+    out.push_str(&format!("pending_minutes = {}\n", secrets.pending_minutes));
+    out.push_str(&format!(
+        "quick_unlock = \"{}\"\n",
+        secrets.quick_unlock.id()
+    ));
+    out.push_str(&format!(
+        "quick_unlock_minutes = {}\n",
+        secrets.quick_unlock_minutes
+    ));
+    out.push_str(&format!(
+        "clipboard_clear_seconds = {}\n",
+        secrets.clipboard_clear_seconds
+    ));
+    out.push_str(&format!("rotation_days = {}\n", secrets.rotation_days));
+    out.push_str(&format!(
         "script_access = \"{}\"\n",
         secrets.script_access.id()
     ));
@@ -3559,7 +3707,11 @@ pub fn serialize(settings: &Settings) -> String {
         .take(MAX_AGENT_PLUGINS)
         .cloned()
         .collect();
-    out.push_str(&format!("plugins = {}\n\n", array(&plugins)));
+    out.push_str(&format!("plugins = {}\n", array(&plugins)));
+    out.push_str(&format!(
+        "keep_history = {}\n\n",
+        quote(settings.agent.keep_history.id())
+    ));
     out.push_str("[menu]\n");
     out.push_str(&format!("hidden = {}\n\n", array(&hidden)));
 
@@ -4642,12 +4794,14 @@ mod tests {
         settings.general.restore_session = false;
         settings.general.single_instance = false;
         settings.general.animations = false;
+        settings.general.whats_new = false;
         settings.general.log_level = LogLevelSetting::Debug;
         settings.appearance.scheme = SchemeSetting::System;
         settings.appearance.font_family = Some("Fira \"Code\" \\ Mono".to_owned());
         settings.appearance.font_size = 12.5;
         settings.appearance.ui_scale = 130;
         settings.appearance.background_opacity = 85;
+        settings.appearance.accent = "violet".to_owned();
         settings.appearance.blur = true;
         settings.terminal.cursor_shape = CursorShapeSetting::Underline;
         settings.terminal.cursor_blink = true;
@@ -4724,6 +4878,7 @@ mod tests {
                 single_instance: true,
                 on_start: OnStart::Session,
                 animations: true,
+                whats_new: true,
                 log_level: LogLevelSetting::Info,
                 settings_dialog: DialogPlace {
                     width: 0,
@@ -4742,6 +4897,7 @@ mod tests {
                 ligatures: false,
                 ui_scale: 100,
                 background_opacity: 100,
+                accent: String::new(),
                 blur: false,
                 software_rendering: false
             }
@@ -5868,6 +6024,24 @@ mod tests {
     }
 
     #[test]
+    fn the_history_of_an_ended_session_is_asked_about_by_default() {
+        use crate::modules::ai::rights::KeepHistory;
+        assert_eq!(Settings::default().agent.keep_history, KeepHistory::Ask);
+        for keep in KeepHistory::ALL {
+            let text = format!("[agent]\nkeep_history = \"{}\"\n", keep.id());
+            let report = parse(&text);
+            assert!(report.notices.is_empty(), "{:?}", report.notices);
+            assert_eq!(report.settings.agent.keep_history, keep);
+            let again = parse(&serialize(&report.settings));
+            assert_eq!(again.settings.agent.keep_history, keep);
+        }
+        // Anything else falls back with a notice.
+        let report = parse("[agent]\nkeep_history = \"always\"\n");
+        assert_eq!(report.settings.agent.keep_history, KeepHistory::Ask);
+        assert!(!report.notices.is_empty());
+    }
+
+    #[test]
     fn agent_quiet_secs_is_zero_or_within_its_limits() {
         assert_eq!(
             Settings::default().notifications.agent_quiet_secs,
@@ -6313,7 +6487,7 @@ mod tests {
 
     #[test]
     fn the_lock_time_of_the_vault_is_read_leniently_and_written_back() {
-        assert_eq!(parse("").settings.secrets.lock_after_minutes, 10);
+        assert_eq!(parse("").settings.secrets.lock_after_minutes, 15);
         let report = parse("[secrets]\nlock_after_minutes = 30\n");
         assert_eq!(report.notices, Vec::<String>::new());
         assert_eq!(report.settings.secrets.lock_after_minutes, 30);
@@ -6323,9 +6497,9 @@ mod tests {
         assert_eq!(report.settings.secrets.lock_after_minutes, 1);
         assert_eq!(report.notices.len(), 1);
         let report = parse("[secrets]\nlock_after_minutes = 100000\n");
-        assert_eq!(report.settings.secrets.lock_after_minutes, 720);
+        assert_eq!(report.settings.secrets.lock_after_minutes, 240);
         let report = parse("[secrets]\nlock_after_minutes = \"soon\"\nunknown = 1\n");
-        assert_eq!(report.settings.secrets.lock_after_minutes, 10);
+        assert_eq!(report.settings.secrets.lock_after_minutes, 15);
         assert_eq!(report.notices.len(), 2, "{:?}", report.notices);
     }
 
@@ -7117,6 +7291,7 @@ mod tests {
             light: true,
             tokens: *Scheme::Paper.tokens(),
             palette: Scheme::Paper.palette().clone(),
+            semantic: schemes::Semantic::NONE,
         })
         .unwrap();
         schemes::set_custom(vec![custom]);

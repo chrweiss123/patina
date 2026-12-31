@@ -2,10 +2,11 @@
 //! The switch. On: accent track, knob in the on-accent colour. Off: raised track, muted knob
 //! (both readable on the card). A switch the system policy holds is shown disabled.
 
-use iced::widget::toggler;
-use iced::{Background, Color, Element};
+use iced::widget::{mouse_area, row, toggler};
+use iced::{mouse, Alignment, Background, Color, Element};
 
 use super::style::ring;
+use super::switch::Switch;
 use super::tokens::tokens;
 
 fn style(_: &iced::Theme, status: toggler::Status) -> toggler::Style {
@@ -39,13 +40,9 @@ fn style(_: &iced::Theme, status: toggler::Status) -> toggler::Style {
     }
 }
 
-fn base<'a, M: 'a>(on: bool) -> toggler::Toggler<'a, M> {
-    let look = tokens();
-    toggler(on)
-        .size(look.font.body * 1.7)
-        .text_size(look.font.body)
-        .spacing(look.space.m)
-        .style(style)
+/// The track and knob (the knob slides; see [`super::switch`]); without `on_toggle` disabled.
+fn base<'a, M: 'a>(on: bool) -> Switch<'a, M> {
+    Switch::new(on, tokens().font.body * 1.7, style)
 }
 
 /// A switch; `on_toggle` gets the new state. `focused`: draw the keyboard focus ring.
@@ -58,16 +55,23 @@ pub fn toggle<'a, M: 'a>(
 }
 
 /// A switch with its label beside it (the label is part of the click target).
-pub fn toggle_labeled<'a, M: 'a>(
+pub fn toggle_labeled<'a, M: Clone + 'a>(
     label: impl Into<String>,
     on: bool,
     focused: bool,
     on_toggle: impl Fn(bool) -> M + 'a,
 ) -> Element<'a, M> {
+    let look = tokens();
+    let flipped = on_toggle(!on);
+    let text = mouse_area(super::style::label(label, look.font.body, look.c.text))
+        .on_press(flipped)
+        .interaction(mouse::Interaction::Pointer);
     ring(
-        base(on).label(label.into()).on_toggle(on_toggle),
+        row![base(on).on_toggle(on_toggle), text]
+            .spacing(look.space.m)
+            .align_y(Alignment::Center),
         focused,
-        tokens().radius.pill,
+        look.radius.pill,
     )
 }
 

@@ -167,6 +167,8 @@ pub enum Key {
     /// A card of the broadcast ("Save selection…").
     BroadcastCard,
     Menu,
+    /// The short hint at the bottom of the window.
+    Toast,
     /// The search bar of a pane.
     Search(u64),
     /// How much a tab is hovered (0..1).

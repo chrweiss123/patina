@@ -13,9 +13,8 @@ use zeroize::Zeroizing;
 use super::broker::{Broker, Incoming, NoVault, Phase, Source, TouchJob};
 use super::card;
 use crate::focus::{self, Scope};
-use crate::modules::secrets::vault::{
-    Approval, Error, Fido2, Fido2Cli, FidoError, NoFido, Password, Vault,
-};
+use crate::modules::secrets::vault::{Approval, Fido2, Fido2Cli, FidoError, Password};
+use crate::modules::secrets::vault2::{Error, Vault};
 use crate::{App, Message};
 
 /// How often the card is refreshed while requests wait (arming, countdown, hung-up requesters).
@@ -125,6 +124,26 @@ impl App {
         Subscription::batch(subscriptions)
     }
 
+    #[allow(dead_code, reason = "called by the lock notice of the UI stage")]
+    /// The accesses that wait (for the unlock, the card or the key), front first: for the
+    /// notice bar of a locked vault ("2 accesses wait") and its list. No values.
+    pub(crate) fn secrets_pending(&self) -> Vec<super::broker::PendingInfo> {
+        self.secret_access.broker.pending(Instant::now())
+    }
+
+    #[allow(dead_code, reason = "called by the lock notice of the UI stage")]
+    /// "Deny" on a pending access (also while the vault is locked).
+    pub(crate) fn secrets_pending_deny(&mut self, id: u64) -> Task<Message> {
+        self.secret_access_message(Msg::Deny(id))
+    }
+
+    #[allow(dead_code, reason = "called by the lock notice of the UI stage")]
+    /// "Release" on the pending access in front: it works only after the unlock, when the card
+    /// asks and is armed, and then follows the level of the secret (a touch if it asks for one).
+    pub(crate) fn secrets_pending_release(&mut self, id: u64) -> Task<Message> {
+        self.secret_access_message(Msg::Allow(id))
+    }
+
     /// The level for scripts from the settings.
     fn script_level(&self) -> Approval {
         self.settings.secrets.script_access
@@ -154,6 +173,8 @@ impl App {
         self.secrets_tick();
         let now = Instant::now();
         let global = self.script_level();
+        let pending_wait = self.secret_rules().pending;
+        self.secret_access.broker.set_unlock_wait(pending_wait);
         // Without a vault there is nothing to find (and nothing to unlock).
         let no_vault = !self.secrets.is_unlocked() && !self.secrets.exists();
         // The vault and, with it, the password managers unlocked on the Secrets page.
@@ -371,11 +392,19 @@ impl App {
 
 /// Starts the security key's touch for a request (blocking up to 40 s, on a thread).
 fn touch(job: TouchJob) -> Task<Message> {
-    let TouchJob { id, credential } = job;
+    let TouchJob { id, credentials } = job;
     Task::perform(
         crate::updater::blocking(move || {
             let fido = Fido2Cli::find()?;
-            fido.touch(&credential)
+            // Any key of the vault will do; the one that is not plugged in fails at once.
+            let mut last = FidoError::NotConfirmed;
+            for credential in &credentials {
+                match fido.touch(credential) {
+                    Ok(()) => return Ok(()),
+                    Err(err) => last = err,
+                }
+            }
+            Err(last)
         }),
         move |result| {
             let result = result.unwrap_or(Err(FidoError::NotConfirmed));
@@ -388,11 +417,12 @@ fn touch(job: TouchJob) -> Task<Message> {
 fn unlock(path: PathBuf, password: Password) -> Task<Message> {
     Task::perform(
         crate::updater::blocking(move || {
-            let fido: Box<dyn Fido2> = match Fido2Cli::find() {
-                Ok(fido) => Box::new(fido),
-                Err(_) => Box::new(NoFido),
-            };
-            Vault::unlock(&path, &password, fido.as_ref())
+            crate::modules::secrets::app::unlock_job(&path, &password, None)
+                .map(|opened| opened.vault)
+                .map_err(|err| match err {
+                    crate::modules::secrets::session::ops::OpError::Vault(err) => err,
+                    crate::modules::secrets::session::ops::OpError::Enroll(_) => Error::Unlock,
+                })
         }),
         |result| {
             let result = result.unwrap_or(Err(Error::Unlock));

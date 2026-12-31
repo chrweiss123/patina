@@ -73,6 +73,7 @@ rename or delete one (see [Drag and drop](drag-and-drop.md) and the
 | `plugin-settings/<plugin>.toml` | data | the values of a plugin's settings page; secret values are in the keyring, never here | none | internal | no | 3.0.0 |
 | `plugin-data/<plugin>/store.json` | data | what a plugin stores between runs | `"version": 1` | internal | no | 2.0.0 |
 | `secrets/vault` | data | the [secrets vault](#secrets-vault), encrypted as a whole (names too) | first line `PATINA-SECRETS-VAULT 1` | yes | no | 2.4.0 |
+| `secrets/vault2` (+ `vault2.lock`) | data | the secrets vault of 3.1, [format 2](vault-format.md); the file of 3.0 is imported once and kept (`vault.vor-3.1`) | magic and version in the preamble | yes | no | 3.1.0 |
 | `library/<id>/library.json` (+ `repo.git/`) | data | a [team library](team-library.md): name, URL, branch, what was last synced, the bare clone | `"version": 1` | internal | no | 2.0.0 |
 | `patina.log`, `plugins.log`, `rules.log`, `crash-<time>.txt` | state | logs and crash reports (text for people) | none | – | no | 0.6.0 to 0.11.0 |
 | `ai-requests.log` | state | the [AI request log](ai-assistant.md#request-log): one tab-separated line per request, no content | none | – | no | 2.0.0 |
@@ -224,6 +225,7 @@ exported.
 | 2.5.0 | `check-profiles/<name>.toml`; the `[checks]` keys |
 | 2.6.0 | `triage/<name>.toml`; the key `mark_iocs` |
 | 3.0.0 | `format-3` (the marker of the first start, in the config folder); `settings.toml` (the plain settings), `modules.toml`, `bars.toml` and `rights.toml`; `session.json` and `recovery.json` (`"version": 2`) keep a layout page per tab instead of a tree of splits; `layouts.toml` has a `page` per tab instead of `split` and `[[layout.tab.pane]]`. Files of 2.x are not read, their folders are renamed to `<name>.vor-3.0`; `inventory.json` holds the hosts, tags, groups, notes, connection types and host info, and `hosts.toml`, `host-info.toml` and `host-tags.txt` are not read (a host list is a group); plugins of API 7: `plugin-consent/<plugin>.toml` and `plugin-settings/<plugin>.toml` in the data folder (what 2.x kept in `grants.toml` and in the config folder is not read), and `plugin-repos.toml` gets the repositories looked at daily and the trusted sources |
+| 3.1.0 | `secrets/vault2` (vault format 2); in `config.toml` the `[secrets]` keys for the lock rules, quick unlock, pending accesses, clipboard and rotation |
 
 Keyring items of 2.x (plugin tokens, relay access and team keys, remote identities, pair secrets, VPN keys) keep their schema and are read as they are; items of a plugin or relay nobody registers again stay in the keyring until you remove them there.
 

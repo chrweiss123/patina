@@ -72,6 +72,7 @@ mod module;
 pub mod plugindata;
 pub mod provider;
 pub mod rights;
+pub mod session_doc;
 pub mod settings;
 pub mod settings_levels;
 pub mod toolcall;
@@ -129,6 +130,8 @@ pub struct Ai {
     pub pane_levels: BTreeMap<crate::session::PaneId, String>,
     /// What plugins published for the agent (see `plugindata.rs`).
     pub plugin_data: plugindata::Store,
+    /// Drafts of documentation from sessions and the offer to keep a history.
+    pub session_docs: agent::session::Docs,
     /// The keyring work of the providers' keys and the wiki tokens, in order (see
     /// [`keys::Queue`]).
     pub key_queue: Arc<keys::Queue>,
@@ -159,6 +162,7 @@ impl Default for Ai {
             levels_path: None,
             pane_levels: BTreeMap::new(),
             plugin_data: plugindata::Store::default(),
+            session_docs: agent::session::Docs::default(),
             key_queue: Arc::default(),
             key_changes: 0,
             key_changed: BTreeMap::new(),

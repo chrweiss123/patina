@@ -132,4 +132,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Datei: {path} (nur der Text wird geprüft, nicht der Besitzer; nichts wird angewendet)",
     ),
     ("the file does not exist", "die Datei existiert nicht"),
+    ("Vault locks after at most", "Tresor sperrt spätestens nach"),
+    ("Vault must be unlocked again after at most", "Tresor muss spätestens neu entsperrt werden nach"),
+    ("{hours} h", "{hours} Std."),
+    ("Vault locks with the screen", "Tresor sperrt mit dem Bildschirm"),
+    ("Pending accesses expire after at most", "Wartende Zugriffe verfallen spätestens nach"),
+    ("Only with the TPM", "Nur mit dem TPM"),
+    ("A copied secret leaves the clipboard after at most", "Ein kopiertes Geheimnis verlässt die Zwischenablage spätestens nach"),
+    ("{seconds} s", "{seconds} s"),
 ];

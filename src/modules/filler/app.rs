@@ -384,7 +384,7 @@ impl App {
                 .load(std::sync::atomic::Ordering::SeqCst),
             self.secrets
                 .vault()
-                .map_or(0, crate::modules::secrets::vault::Vault::len),
+                .map_or(0, crate::modules::secrets::vault2::Vault::len),
             open.0,
             open.1,
         )
@@ -1025,20 +1025,16 @@ mod tests {
 
     #[test]
     fn vault_entries_come_first_only_while_the_vault_is_unlocked() {
-        use crate::modules::secrets::vault::{
-            Approval, NewEntry, SecondFactor, SecretName, SecretValue, Vault,
-        };
+        use crate::modules::secrets::vault::{Approval, NewEntry, SecretName, SecretValue};
         let dir = crate::test_dir::TempDir::sub("password-vault");
         let (mut app, store) = app_with_entry(&dir);
         let host = hostname().expect("a host name");
         let path = dir.join("vault");
-        let vault = Vault::create(
+        let vault = crate::modules::secrets::session::testing::create(
             &path,
-            &SecretValue::new(b"correct horse battery"),
-            SecondFactor::None,
-        )
-        .unwrap();
-        app.secrets = crate::modules::secrets::vault::Secrets::new(Some(path));
+            crate::modules::secrets::session::testing::PASSWORD,
+        );
+        app.secrets = crate::modules::secrets::session::Secrets::new(Some(path));
         app.secrets.opened(vault);
         let entry = |used_in: Vec<String>| NewEntry {
             value: SecretValue::new(b"Vault-Pa55-q"),
@@ -1079,15 +1075,11 @@ mod tests {
         assert_eq!(offered.len(), 1);
         assert_eq!(offered[0].label, "This machine (test)");
         // A vault locked after the offer types nothing.
-        let mut unlocked = crate::modules::secrets::vault::Secrets::new(Some(dir.join("vault")));
-        unlocked.opened(
-            Vault::unlock(
-                &dir.join("vault"),
-                &SecretValue::new(b"correct horse battery"),
-                &crate::modules::secrets::vault::NoFido,
-            )
-            .unwrap(),
-        );
+        let mut unlocked = crate::modules::secrets::session::Secrets::new(Some(dir.join("vault")));
+        unlocked.opened(crate::modules::secrets::session::testing::open(
+            &dir.join("vault"),
+            crate::modules::secrets::session::testing::PASSWORD,
+        ));
         app.secrets = unlocked;
         // The answer ends the prompt of the offer above (made while the vault was locked): wait
         // until the command is through, else the next `ask` can find that prompt still on the
@@ -1109,17 +1101,13 @@ mod tests {
 
     /// The vault of the tests with one entry for this machine, unlocked in `app`.
     fn open_vault_with_entry(app: &mut App, dir: &Path) {
-        use crate::modules::secrets::vault::{
-            Approval, NewEntry, SecondFactor, SecretName, SecretValue, Vault,
-        };
+        use crate::modules::secrets::vault::{Approval, NewEntry, SecretName, SecretValue};
         let path = dir.join("vault");
-        let vault = Vault::create(
+        let vault = crate::modules::secrets::session::testing::create(
             &path,
-            &SecretValue::new(b"correct horse battery"),
-            SecondFactor::None,
-        )
-        .unwrap();
-        app.secrets = crate::modules::secrets::vault::Secrets::new(Some(path));
+            crate::modules::secrets::session::testing::PASSWORD,
+        );
+        app.secrets = crate::modules::secrets::session::Secrets::new(Some(path));
         app.secrets.opened(vault);
         let host = hostname().expect("a host name");
         app.secrets

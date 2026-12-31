@@ -46,10 +46,5 @@ without opening the list.
 
 ## Accessibility
 
-Patina is built on iced 0.14, which has no accessibility tree yet. Screen
-readers therefore cannot read its windows, and the icon-only buttons (tab
-close, settings, search, ...) carry no spoken labels. What is there instead:
-everything can be reached with the keyboard (see above), every action is in the
-command palette with its full name, colours meet a contrast of at least 4.5:1
-for text and 3:1 for the focus ring, and the interface scales (Settings,
-Appearance). Terminal contents are not exposed to assistive technology.
+Patina has no accessibility tree (iced 0.14), so screen readers cannot read it. What it does
+instead is on the page [Accessibility](accessibility.md).

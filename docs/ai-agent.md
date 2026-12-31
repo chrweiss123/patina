@@ -115,6 +115,8 @@ in the run, never by host name.
 | `read_file` | Reads a text file on the host of a pane (its first 64 KiB), as the command `head -c 65536`: so it follows the same rules as every command, including the ban on credentials. |
 | `plugin_data` | Reads text a plugin published for the agent (see [Plugin data](#plugin-data)). |
 | `case_note` | Adds a note or evidence entry to the open [case file](case-file.md), written as "AI agent: …". At most 20 per run. The case file only grows: nothing is rewritten or deleted. |
+| `write_runbook` | Proposes a [runbook](runbooks.md) (a title, up to 40 steps with a text and an optional command, up to 8 tags). The result is only a draft, see [Documentation from sessions](#documentation-from-sessions). |
+| `write_host_note` | Proposes a note for one host (at most 4000 characters), by the number of a pane of the run or, if you named it, a host name. Also only a draft. |
 
 Reading a pane marks it as watched: when new output appears there, the agent gets an
 [event](#events). A tool that is refused tells the agent why. The `read` code block of
@@ -189,6 +191,76 @@ It then writes a report into the step log: what ran, what was ended, what was dr
 which rights were taken back. The request log gets a line with counts only. Entries the agent
 already wrote to the case file stay (the case file only grows); the report says how many.
 Without a run it only says so.
+
+## Documentation from sessions
+
+The agent can turn what it found into a [runbook](runbooks.md) or a host note. Ask it in the
+chat, or use one of the commands **AI agent: write a runbook from this session…**, **AI agent:
+write a host note from this session…** (`ai.agent.runbook`, `ai.agent.hostnote`), or the same
+two **from the case file…** (`ai.agent.runbook.case`, `ai.agent.hostnote.case`). The commands
+need a live run that waits for you. The case file variant sends the latest entries of the
+open case file (at most 24 KiB, 800 bytes each, secrets replaced) to the provider as data;
+the run then counts as having seen the highest [classification level](ai-assistant.md#classification-levels).
+
+The result is never written by itself. It appears as a **draft** card in the agent panel
+with the title, the content and where it will go. You can edit the text (and the host of a
+note), then **Save** or **Discard**. Only your click on Save writes anything; the model has no
+way to do it.
+
+- **Runbook**: saved as a new file in the `runbooks` folder beside the config file. The file
+  name is made from the title. An existing file is never overwritten: Patina takes the next
+  free name (`-2`, `-3`, …). A file Patina cannot read back as a runbook is not saved; an
+  edit is checked the same way as a file of the folder.
+- **Host note**: added as a new entry of the host info for one host, named "AI note: host".
+  Entries are never changed. The model never hears host names: it names a pane, the draft
+  shows that pane's real host, and you may change it (one plain host name, no pattern).
+- **Secrets**: the draft text is cleaned of secrets (patterns for keys, tokens and
+  passwords, and every value of the secrets vault) when it is made and again when it is
+  saved, whatever the redaction setting says. The card says how many were replaced.
+  Presentation mode masks the card like every other view.
+- **Provenance**: the file starts with a visible line "Created with the AI assistant on
+  (the date) from session (the id)." Nothing else about you is in it.
+- **Commands**: a command in a runbook is text. Nothing is run when a draft is made or saved;
+  running a step later goes through the normal rights and confirmation of the runbook.
+- **Injection**: when the session saw a possible [prompt injection](#prompt-injection) before
+  the draft, the card says so.
+- **Limits**: at most 6 drafts wait at once and 10 are made per run; a document is at most 64
+  KiB; a command with control or invisible characters is refused, not cleaned.
+
+## Session end
+
+A session is one run. Its **reach** is the set of panes the run was started for. The session
+ends when:
+
+- the last pane of that set is closed (closing them one by one, a tab, or a whole window all
+  count; a pane in the set that is still open anywhere in Patina keeps the session alive),
+- the window of the run is closed,
+- **New run** or a new task replaces it,
+- you use [panic](#panic), or
+- Patina quits.
+
+After the end only the request log line stays (purpose `session`, counts only). The
+conversation is dropped from memory and the task text is wiped; the step log keeps the notes
+of the agent's reports, nothing that could run.
+
+What happens with the conversation is the setting **Keep the conversation of an ended
+session** (`[agent] keep_history`):
+
+| Value | Effect |
+|---|---|
+| `off` | Nothing is kept. |
+| `ask` (default) | A notice asks **Save this session to the case file?** with **Save** and **Discard**. Without an open case file nothing can be kept and nothing is asked. |
+| `case` | A redacted transcript is appended to the open case file as one entry, at most 64 KiB (the first message and the newest ones that fit). |
+
+The transcript is cleaned of secrets like a draft, and starts with the provenance line. A
+session that had no answer from the model has nothing to keep.
+
+**Quitting** never waits on this. With `ask`, a case file open and a conversation waiting,
+Patina asks once before it closes (**Discard** is the first button, the default, and Esc),
+and quits whichever you press. Quit by a signal asks nothing and discards. There is no timeout.
+Unsaved drafts are dropped silently at quit; they only lived in memory.
+
+Panic ends the session by the same path, so the setting applies after a panic as well.
 
 ## Plugin data
 
@@ -278,6 +350,10 @@ locale could read those bytes as editing keys, so the step says so and nothing i
   through the same approval of providers as the chat and gets a line in the request log
   (purpose `agent`, sizes only; `exec` and `panic` lines hold counts, never text). The host
   name of the pane is not sent, only whether it is local or remote.
+- Documents: drafts from [sessions](#documentation-from-sessions) are inert until you press
+  Save, are written as new files or entries only, never overwrite, are cleaned of secrets
+  twice and are size capped. The history of an ended session is dropped from memory unless
+  you chose to keep it, and then only in the case file, redacted.
 - Commands: a command that changes something never runs without the approval dialog unless
   you chose **Allow list** (word for word) or **Autonomous**; the agent installs nothing on
   a host. A live host always asks.

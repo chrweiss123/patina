@@ -136,6 +136,7 @@ fn found_of_term(entry: &terms::Entry) -> Found {
 fn goal_of_item(key: &str, label: &str) -> Goal {
     match key {
         "appearance.scheme" => Goal::Section(tr("Color scheme").to_owned()),
+        "appearance.accent" => Goal::Section(tr("Accent color").to_owned()),
         "appearance.font_size" => Goal::Section(tr("Font").to_owned()),
         _ => Goal::Row(label.to_owned()),
     }

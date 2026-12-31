@@ -471,7 +471,33 @@ pub fn parse(stem: &str, text: &str) -> Parsed {
 
     // UI colours.
     let mut set: HashSet<&str> = HashSet::new();
+    let mut semantic = schemes::Semantic::NONE;
     for (key, value) in &raw.colors {
+        // The status colours of the 3.1 look: `success` and `warning` are new, `danger` and `info`
+        // also keep their older meaning (red and blue text in the bars).
+        let status = match key.as_str() {
+            "success" => Some(&mut semantic.success),
+            "warning" => Some(&mut semantic.warning),
+            "danger" => Some(&mut semantic.danger),
+            "info" => Some(&mut semantic.info),
+            _ => None,
+        };
+        if let Some(slot) = status {
+            // `danger` and `info` go on to the token below, which reports a bad value.
+            let own = matches!(key.as_str(), "success" | "warning");
+            match value {
+                Value::Str(text) => match parse_hex(text) {
+                    Some(color) => *slot = Some(color),
+                    None if own => problems.push(Kind::BadColor(shown(key))),
+                    None => {}
+                },
+                _ if own => problems.push(Kind::WrongType(shown(key))),
+                _ => {}
+            }
+            if own {
+                continue;
+            }
+        }
         let Some(slot) = token_slot(&mut tokens, key) else {
             problems.push(Kind::UnknownKey(shown(key)));
             continue;
@@ -604,6 +630,7 @@ pub fn parse(stem: &str, text: &str) -> Parsed {
             light,
             tokens,
             palette,
+            semantic,
         }),
         problems,
     }
@@ -628,7 +655,7 @@ pub struct Loaded {
     pub notices: Vec<String>,
 }
 
-fn read_theme(path: &Path) -> Result<String, Kind> {
+pub fn read_theme(path: &Path) -> Result<String, Kind> {
     let meta = fs::symlink_metadata(path).map_err(|_| Kind::Unreadable)?;
     if !meta.is_file() {
         return Err(Kind::NotRegular);
@@ -1254,6 +1281,38 @@ mod tests {
             text.contains("k3") && !text.contains("k4") && text.contains("5 more"),
             "{text}"
         );
+    }
+
+    /// `success` and `warning` only feed the 3.1 look; `danger` and `info` do that and keep their
+    /// older meaning. A bad value is reported and skipped.
+    #[test]
+    fn status_colors_fill_the_semantic_overrides() {
+        let parsed = parse(
+            "s",
+            "name = \"S\"\n[colors]\nsuccess = \"#102030\"\nwarning = \"#405060\"\ndanger = \"#708090\"\ninfo = \"#a0b0c0\"\n",
+        );
+        // Only the contrast warning is expected (the colours are arbitrary).
+        assert!(
+            parsed
+                .problems
+                .iter()
+                .all(|p| matches!(p, Kind::LowContrast(_))),
+            "{:?}",
+            parsed.problems
+        );
+        let def = parsed.def.unwrap();
+        let hex = |c: Option<iced::Color>| c.map(rgb8);
+        assert_eq!(hex(def.semantic.success), Some((0x10, 0x20, 0x30)));
+        assert_eq!(hex(def.semantic.warning), Some((0x40, 0x50, 0x60)));
+        assert_eq!(hex(def.semantic.danger), Some((0x70, 0x80, 0x90)));
+        assert_eq!(hex(def.semantic.info), Some((0xa0, 0xb0, 0xc0)));
+        assert_eq!(rgb8(def.tokens.live_text), (0x70, 0x80, 0x90));
+        let bad = parse(
+            "s",
+            "name = \"S\"\n[colors]\nsuccess = \"green\"\nwarning = 3\n",
+        );
+        assert_eq!(bad.problems.len(), 2, "{:?}", bad.problems);
+        assert!(bad.def.unwrap().semantic.success.is_none());
     }
 
     /// The example file of docs/colour-schemes.md: parses without a single problem, names every

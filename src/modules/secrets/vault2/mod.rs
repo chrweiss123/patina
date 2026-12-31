@@ -12,10 +12,10 @@
 //! * `counter.rs`: the rollback counter (OS keyring); `harden.rs`: no core dumps;
 //! * `vault.rs`, `store.rs`, `backup.rs`, `legacy.rs`: the vault (files), backups, the import of
 //!   the version 1 vault.
+
 #![allow(
     dead_code,
-    unused_imports,
-    reason = "the API of the vault format 2; the settings page and the app use it from the UI stage on"
+    reason = "API for the pages of the UI stage: restoring a backup, the presets and the timing of the key derivation, reading a typed recovery code, the status of the Protection page"
 )]
 
 pub mod aead;
@@ -49,17 +49,26 @@ use std::fmt;
 use std::io;
 
 pub use aead::Cipher;
+#[allow(unused_imports, reason = "for the pages of the UI stage")]
 #[cfg(not(fuzzing))]
 pub use backup::{BackupLocks, RestoreOptions};
+#[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
 pub use counter::{CounterError, CounterStore, Mark, MemoryCounters};
 pub use format::{FactorKind, FactorRef, Id};
+#[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
 #[cfg(not(fuzzing))]
 pub use harden::Hardening;
+#[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
 pub use kdf::{calibrate, lanes_here, KdfParams, Policy, Preset};
+#[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
 #[cfg(not(fuzzing))]
 pub use legacy::{inspect_legacy, migrate_legacy, LegacyInfo, Migrated};
+#[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
 pub use locks::{FactorError, FactorSecret, FactorSource, NewFactor, NoFactors};
 pub use recovery::RecoveryCode;
+#[cfg(all(test, not(fuzzing)))]
+pub use vault::test_env;
+#[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
 #[cfg(not(fuzzing))]
 pub use vault::{
     default_path, ChangeOptions, Credential, Env, KeyringState, LockInfo, LockType, MemoryLock,

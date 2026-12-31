@@ -204,10 +204,13 @@ A short tour: [First steps](docs/getting-started.md). More in
   [host cockpit](docs/host-cockpit.md)
 - **File preview** (3.0): Markdown, JSON, YAML, CSV, logs and PNG in a read-only pane, for
   files of this computer and of ssh hosts – [File preview](docs/file-preview.md)
-- **Secrets** (2.4): an encrypted vault of your own for passwords and tokens (Argon2id,
-  XChaCha20-Poly1305, optionally a security key), read-only password managers (system keyring,
-  KeePassXC and `.kdbx` files, Bitwarden), `patina secret get` and `patina run --env` for scripts
-  with approval levels, and the [password filler](docs/password-filler.md) – [Secrets](docs/secrets.md)
+- **Secrets** (2.4, vault format 2 in 3.1): an encrypted vault of your own for passwords and tokens
+  (Argon2id, XChaCha20-Poly1305 or AES-256-GCM-SIV, security keys and a key file as extra factors,
+  lock rules, optional quick unlock, a password generator, rotation reminders and a health check),
+  read-only password managers (system keyring, KeePassXC and `.kdbx` files, Bitwarden),
+  `patina secret get` and `patina run --env` for scripts with approval levels (requests that wait
+  for the unlock are released one by one), and the [password filler](docs/password-filler.md) –
+  [Secrets](docs/secrets.md)
 - **Connection checks** (2.5): opt-in health badges in the pane header for Linux servers and
   Junos, Cisco, Aruba, Comware, VyOS and UniFi devices, read-only over the shared ssh connection,
   with your own profiles – [Connection checks](docs/connection-checks.md),
@@ -227,8 +230,11 @@ A short tour: [First steps](docs/getting-started.md). More in
   to an autonomous mode (session only, with a [panic button](docs/ai-agent.md#panic)), reading
   panes itself and running read commands beside the pane, for one, several or all panes,
   [classification levels](docs/ai-assistant.md#classification-levels),
-  [semantic search](docs/semantic-search.md) and [runbooks or wiki pages from
-  sessions](docs/ai-docs.md) for BookStack and Confluence
+  [semantic search](docs/semantic-search.md), [runbooks or wiki pages from
+  sessions](docs/ai-docs.md) for BookStack and Confluence, and [runbook and host note
+  drafts from an agent session](docs/ai-agent.md#documentation-from-sessions) that you
+  review and save yourself, with the [session end](docs/ai-agent.md#session-end) keeping
+  its conversation only if you say so
 - **Remote access** (2.0): reach this Patina from your other devices,
   end to end encrypted with post-quantum keys; pairing by QR code or typed
   code with digit comparison, on a relay or directly; trust levels with
@@ -271,9 +277,11 @@ A short tour: [First steps](docs/getting-started.md). More in
   [Snippets](docs/snippets.md),
   [Profiles](docs/profiles.md),
   [Bookmarks](docs/recording.md#bookmarks-and-the-scrollback)
-- **Looks:** seven colour schemes and your own, transparency, bundled fonts,
-  images (kitty graphics, Sixel), a performance meter –
-  [Colour schemes](docs/colour-schemes.md), [Images](docs/images.md),
+- **Looks:** seven colour schemes and your own, an accent colour, a theme editor
+  with live preview and contrast checks, transparency, bundled fonts,
+  images (kitty graphics, Sixel), a performance meter, a "What's new" window after
+  updates –
+  [Colour schemes](docs/colour-schemes.md), [Updates](docs/updates.md#whats-new), [Images](docs/images.md),
   [Performance meter](docs/performance-meter.md), [Font](docs/fonts.md)
 - **Plugins:** sidebar views, pane types, pane headers and footers, marks and hover
   cards, menu entries, commands, bars (counters, whole views) and settings pages; sandboxed, signed, installed from a

@@ -52,6 +52,26 @@ impl Env {
     }
 }
 
+/// The environment of app-level tests: small limits, a counter in memory.
+#[cfg(test)]
+pub fn test_env() -> Env {
+    Env::new(
+        Policy {
+            floor: KdfParams {
+                mem_kib: 64,
+                passes: 1,
+                lanes: 1,
+            },
+            ceiling: KdfParams {
+                mem_kib: 4096,
+                passes: 4,
+                lanes: 4,
+            },
+        },
+        Arc::new(super::counter::MemoryCounters::default()),
+    )
+}
+
 /// The vault file in Patina's data folder (next to the version 1 vault, which stays).
 pub fn default_path() -> Option<PathBuf> {
     crate::plugin::data_dir().map(|dir| dir.join("secrets").join("vault2"))
@@ -65,6 +85,10 @@ pub enum Credential<'a> {
         factors: &'a dyn FactorSource,
     },
     Recovery(&'a RecoveryCode),
+    /// The vault key itself, from a quick unlock (see `session/quick`). The seal and every
+    /// record still have to verify under it. No password session follows: changes that need
+    /// the password ask for it ([`Error::PasswordNeeded`]).
+    VaultKey(&'a LockedBytes),
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -298,6 +322,12 @@ fn unwrap_vault_key(
 ) -> Result<(LockedBytes, Option<Session>), Error> {
     let preamble = &parsed.preamble;
     match credential {
+        Credential::VaultKey(vk) => {
+            if vk.len() != KEY_LEN {
+                return Err(Error::Unlock);
+            }
+            Ok((LockedBytes::from_slice(vk.as_slice()), None))
+        }
         Credential::Recovery(code) => {
             let slot = parsed
                 .slots
@@ -541,6 +571,24 @@ impl Vault {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// The second factors the password locks name (a lock with a key file or a security key).
+    pub fn factors(&self) -> Vec<format::FactorRef> {
+        self.slots
+            .iter()
+            .filter_map(|(header, _)| locks::factor_of(&header.kind).cloned())
+            .collect()
+    }
+
+    pub fn vault_id(&self) -> Id {
+        self.preamble.vault_id
+    }
+
+    /// A copy of the vault key (locked memory) for a quick unlock; handed to `session/quick`
+    /// only, at the idle lock.
+    pub(crate) fn vault_key(&self) -> LockedBytes {
+        LockedBytes::from_slice(self.vk.as_slice())
     }
 
     pub fn path(&self) -> &Path {
@@ -888,6 +936,16 @@ impl Vault {
     /// Adds a password lock that needs a second factor too (a security key): the password and
     /// that key open it. Needs the vault to have been opened with its password.
     pub fn add_factor_lock(&mut self, factor: NewFactor, label: &str) -> Result<Id, Error> {
+        self.add_password_lock(Some(factor), label)
+    }
+
+    /// Adds a password lock without a second factor (after the factors were taken away). Needs
+    /// the vault to have been opened with its password.
+    pub fn add_plain_lock(&mut self, label: &str) -> Result<Id, Error> {
+        self.add_password_lock(None, label)
+    }
+
+    fn add_password_lock(&mut self, factor: Option<NewFactor>, label: &str) -> Result<Id, Error> {
         check_label(label)?;
         if self.slots.len() >= MAX_LOCKS {
             return Err(Error::TooManyLocks);
@@ -900,14 +958,14 @@ impl Vault {
             kind: SlotKind::Password {
                 kdf: session.kdf,
                 salt: session.salt,
-                factor: Some(factor.reference),
+                factor: factor.as_ref().map(|f| f.reference.clone()),
             },
         };
         let sealed = locks::new_password_slot(
             &self.preamble,
             &header,
             &session.argon,
-            Some(&factor.secret),
+            factor.as_ref().map(|f| &f.secret),
             &self.vk,
         )?;
         let id = header.id;

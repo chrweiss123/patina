@@ -262,6 +262,7 @@ pub fn entries_since(last_seen: Option<&str>, current: &str) -> Vec<Release> {
 
 /// The newest `count` releases up to and including `current`, newest first (what
 /// "What's new" shows when it is opened by hand).
+#[cfg(test)]
 pub fn latest_in(releases: &[Release], current: &str, count: usize) -> Vec<Release> {
     let Some(current) = version_order(current) else {
         return Vec::new();
@@ -271,11 +272,6 @@ pub fn latest_in(releases: &[Release], current: &str, count: usize) -> Vec<Relea
         .take(count)
         .cloned()
         .collect()
-}
-
-/// [`latest_in`] for the built-in changelog.
-pub fn latest(current: &str, count: usize) -> Vec<Release> {
-    latest_in(&embedded(), current, count)
 }
 
 // ---------------------------------------------------------------------------

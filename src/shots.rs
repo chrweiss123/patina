@@ -96,7 +96,21 @@ pub(crate) fn raster_of<M>(
 
 /// Writes what `app` shows in a `size` window to `<dir>/<name>.png`.
 pub(crate) fn shot(app: &App, size: Size, dir: &std::path::Path, name: &str) {
-    let pixels = raster(app, size);
+    write_png(raster(app, size), size, dir, name);
+}
+
+/// [`shot`] for any element (a page alone), in `theme`.
+pub(crate) fn shot_of<M>(
+    element: iced::Element<'_, M>,
+    size: Size,
+    theme: &iced::Theme,
+    dir: &std::path::Path,
+    name: &str,
+) {
+    write_png(raster_of(element, size, theme), size, dir, name);
+}
+
+fn write_png(pixels: Vec<u8>, size: Size, dir: &std::path::Path, name: &str) {
     let (width, height) = (size.width as u32, size.height as u32);
     assert_eq!(pixels.len(), (width * height * 4) as usize);
     let path = dir.join(format!("{name}.png"));
