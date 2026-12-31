@@ -347,6 +347,9 @@ fn args(list: &[&str]) -> Vec<OsString> {
 #[test]
 fn wrong_arguments_are_exit_code_2_not_a_panic() {
     assert_eq!(run(&args(&["help"])), 0);
+    // The help of `patina --help` points to this one.
+    assert_eq!(run(&args(&["--help"])), 0);
+    assert_eq!(run(&args(&["-h"])), 0);
     assert_eq!(run(&args(&["frobnicate"])), 2);
     assert_eq!(run(&args(&["keygen"])), 2);
     assert_eq!(run(&args(&["fingerprint", "a", "b"])), 2);
