@@ -344,6 +344,9 @@ impl Parser<'_> {
                 // (`[a-b-c]`, `[--|-x]`): write `\-`.
                 b'-' if members > 0 && self.peek() != Some(b']') => return Err(self.syntax()),
                 b'-' if self.peek() == Some(b'-') => return Err(self.syntax()),
+                // `&&`, `~~` (and `--`, above) are set operators to the matcher, and a long chain
+                // of them is nested deeper than its limit: not a pair of literals here.
+                b'&' | b'~' if self.peek() == Some(c) => return Err(self.unsupported()),
                 c => c,
             };
             members += 1;
@@ -421,6 +424,8 @@ mod tests {
             ("[a\\>]x", "word boundary in a set"),
             ("[\\s-z]x", "a class starts a range"),
             ("[a-b-c]x", "a bare dash in the middle"),
+            ("[a&&b]x", "set intersection"),
+            ("[a~~b]x", "symmetric difference"),
             ("[--|-b]x", "a bare dash in the middle"),
             ("[a\\d-|b]x", "a class starts a range"),
             ("^foo", "anchor"),
