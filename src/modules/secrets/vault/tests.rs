@@ -567,7 +567,7 @@ fn a_change_by_another_patina_is_not_overwritten() {
 }
 
 /// Attack (race): two Patinas write the same vault at the same moment. Each write either
-/// lands or is refused as changed elsewhere; a write that reported success is never lost.
+/// lands or is refused (changed elsewhere, or the lock was busy); a write that reported success is never lost.
 #[test]
 fn two_writers_at_once_never_lose_a_change() {
     let dir = TempDir::missing("secrets");
@@ -592,7 +592,14 @@ fn two_writers_at_once_never_lose_a_change() {
         for (key, result) in &results {
             match result {
                 Ok(()) => assert!(now.get(key).is_some(), "round {round}: {key} was lost"),
-                Err(err) => assert_eq!(*err, Error::ChangedElsewhere, "round {round}"),
+                // Refused: the other writer held the lock at that moment, or had written first.
+                Err(err) => assert!(
+                    matches!(
+                        err,
+                        Error::ChangedElsewhere | Error::Io(io::ErrorKind::WouldBlock)
+                    ),
+                    "round {round}: {err:?}"
+                ),
             }
         }
         assert!(results.iter().any(|(_, result)| result.is_ok()));
