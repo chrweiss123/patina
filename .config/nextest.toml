@@ -28,6 +28,12 @@ slow-timeout = { period = "30s", terminate-after = 4 }
 filter = 'test(/^iocs::tests::(scans_are_bounded|hostile_terminal_output_is_searched_in_linear_time)$/)'
 slow-timeout = { period = "30s", terminate-after = 6 }
 
+[[profile.default.overrides]]
+# The saved-selections test saves until the file reaches its 1 MiB limit: about 20 s of work in
+# a debug build on an idle machine, so a shared runner needs several times that.
+filter = 'test(/::saved::tests::the_store_writes_a_private_file_and_never_overwrites_a_broken_one$/)'
+slow-timeout = { period = "30s", terminate-after = 6 }
+
 [profile.ci]
 # Every failure of a run, not only the first.
 fail-fast = false
