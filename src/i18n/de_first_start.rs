@@ -20,6 +20,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("it belongs to another user", "er gehört einem anderen Benutzer"),
     (
+        "Patina 3.0 did not rename the folders of your earlier version because a Patina still runs on them: close all its windows, then start Patina again",
+        "Patina 3.0 hat die Ordner deiner früheren Version nicht umbenannt, weil noch ein Patina darauf läuft: Schließe alle seine Fenster und starte Patina dann neu",
+    ),
+    (
         "Patina 3.0 has not renamed the folders of your earlier version yet: start Patina or run patina --first-start",
         "Patina 3.0 hat die Ordner deiner früheren Version noch nicht umbenannt: Starte Patina oder führe patina --first-start aus",
     ),

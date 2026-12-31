@@ -4123,6 +4123,8 @@ const HEADER: [&str; 2] = [
 /// Saves the settings; first backs up a file that would lose content (see above), which
 /// includes comments of the user's own: the rewrite keeps only Patina's own.
 pub fn save(path: &Path, settings: &Settings, backups: &mut Backups) -> Result<Saved, SaveError> {
+    // `settings.toml` first: when its backup is refused nothing of the save is done.
+    let own = crate::settings_app::file::write(path, settings, backups)?;
     let saved = save_protected(
         path,
         crate::formats::Kind::Config,
@@ -4135,8 +4137,11 @@ pub fn save(path: &Path, settings: &Settings, backups: &mut Backups) -> Result<S
         },
         |file| file.write_all(config_text(settings).as_bytes()),
     )?;
-    crate::settings_app::file::write(path, settings)?;
-    Ok(saved)
+    // One notice: the config file's, else the one of `settings.toml`.
+    Ok(match saved {
+        Saved::Written => own,
+        other => other,
+    })
 }
 
 /// The text of the config file for `settings`: everything but the plain values, which go to
@@ -4409,7 +4414,9 @@ pub fn save_to(path: &Path, settings: &Settings) -> io::Result<()> {
     write_atomic(path, |file| {
         file.write_all(config_text(settings).as_bytes())
     })?;
-    crate::settings_app::file::write(path, settings)
+    crate::settings_app::file::write(path, settings, &mut Backups::default())
+        .map(drop)
+        .map_err(|error| io::Error::other(error.log_reason()))
 }
 
 thread_local! {

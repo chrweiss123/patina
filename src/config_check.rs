@@ -121,6 +121,8 @@ pub fn run() -> i32 {
     if crate::first_start::Bases::from_env()
         .is_some_and(|bases| crate::first_start::pending(&bases))
     {
+        // The settings in the folder are not 3.0's: the language of the system.
+        crate::i18n::set_language(crate::i18n::detect_system_language());
         println!(
             "{}",
             tr("Patina 3.0 has not renamed the folders of your earlier version yet: start Patina or run patina --first-start")

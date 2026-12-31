@@ -306,6 +306,34 @@ fn an_open_settings_window_follows_the_switch() {
     assert!(has(&app));
 }
 
+#[test]
+fn the_hits_of_a_search_that_is_shown_follow_the_switch() {
+    let mut app = app();
+    app.open_settings();
+    let search = |app: &mut App| {
+        let settings = app.settings.clone();
+        let dialog = app.settings_dialog.as_mut().unwrap();
+        let _ = dialog.update(
+            settings_ui::Message::SearchInput("clipboard history".to_owned()),
+            &settings,
+            &Keymap::default(),
+        );
+    };
+    let hit = |app: &App| {
+        app.settings_dialog
+            .as_ref()
+            .unwrap()
+            .hit_labels()
+            .contains(&"Clipboard history")
+    };
+    search(&mut app);
+    assert!(hit(&app), "the setting of the module is found");
+    let _ = app.switch_module("clipboard", false);
+    assert!(!hit(&app), "the hit of a module that went off goes with it");
+    let _ = app.switch_module("clipboard", true);
+    assert!(hit(&app), "and comes back with it");
+}
+
 /// A plugin module that needs `needs`.
 fn plugin_module(name: &str, needs: &[&str]) -> ModuleManifest {
     ModuleManifest {
@@ -668,4 +696,39 @@ fn settings_has_section(app: &mut App, section: &str) -> bool {
     app.open_settings();
     let dialog = app.settings_dialog.as_ref().expect("the settings open");
     dialog.schema.sections.iter().any(|s| s.id == section)
+}
+
+#[test]
+fn the_commands_page_lists_exactly_the_commands_of_the_registry() {
+    let modules = ModulesApp::open(None);
+    let mut keymap = crate::keymap::Keymap::default();
+    assert!(modules.apply(&mut keymap).is_empty());
+    let want: Vec<String> = keymap
+        .ids()
+        .iter()
+        .map(|id| {
+            let id = id.as_str();
+            let owner = keymap.registry().get(&patina_ids::CommandId(id.to_owned()));
+            let title = match crate::commands_table::row_of(id) {
+                Some(row) => row.english.to_owned(),
+                None => keymap.module_title(id, crate::i18n::Lang::En).unwrap(),
+            };
+            let chord = keymap
+                .chord_of(id)
+                .map(|chord| format!("`{chord}`"))
+                .unwrap_or_default();
+            let owner = owner.expect("registered").owner.as_str().to_owned();
+            format!("| `{id}` | {title} | {chord} | `{owner}` |")
+        })
+        .collect();
+    let page = include_str!("../../docs/commands.md");
+    let section = page
+        .split("\n## ")
+        .find(|part| part.starts_with("All commands"))
+        .expect("the section All commands");
+    let have: Vec<&str> = section
+        .lines()
+        .filter(|line| line.starts_with("| `"))
+        .collect();
+    assert_eq!(have, want, "docs/commands.md, section All commands");
 }

@@ -1,6 +1,6 @@
 # Self-hosted CI runners (build VM)
 
-Three GitHub Actions runners in locked-down containers on the build VM, for the fast checks
+Four GitHub Actions runners in locked-down containers on the build VM, for the fast checks
 (`checks.yml`: formatting and clippy, the tests, the fuzz seeds). Nothing that goes into a
 release is built there; the release job, packages, signing and everything with secrets stay on
 GitHub's runners.
@@ -11,12 +11,14 @@ GitHub's runners.
   the repository also requires approval for every outside contributor.
 - No secret reaches them: the jobs there use the read-only `GITHUB_TOKEN` only.
 - A container per runner: user 2001, no capabilities, no new privileges, read-only root file
-  system, no Docker socket, 4 cores at a low priority, 9 GiB, 4096 processes, a 30 GiB file
-  system of its own (a file, mounted with `nosuid,nodev`), a `/tmp` in RAM.
+  system, no Docker socket, 6 cores at a low priority, 11 GiB, 4096 processes, a 30 GiB file
+  system of its own (a file, mounted with `nosuid,nodev`), a `/tmp` in RAM that cannot run programs (`noexec`).
 - Network (`firewall.sh`): TCP 80 and 443 to the internet and DNS to Quad9 only; no private
   address, no host service (ssh, panel, databases), no IPv6.
-- Every job starts with an empty home and tool cache (`hooks/`); only the downloaded crates stay
-  (cargo checks them against `Cargo.lock`). The containers restart every night when idle.
+- Every job starts with an empty job folder (`/work/job`: `TMPDIR`, `RUSTUP_HOME`, `CARGO_HOME` and
+  the tool cache are in it) and an empty home (`hooks/`): nothing of an earlier job stays, not
+  even a downloaded crate. Programs of a job run from there, never from `/tmp`. The containers
+  restart every night when idle.
 
 ## Set up
 

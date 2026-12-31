@@ -2,7 +2,7 @@
 # Starts the runner. The first start registers it (RUNNER_TOKEN, RUNNER_URL, RUNNER_NAME and
 # RUNNER_LABELS are given by setup.sh for that one start only); the credentials stay in /work.
 set -euo pipefail
-mkdir -p /work/home /work/_tool
+mkdir -p /work/home /work/job/tmp
 if [ ! -x /work/runner/run.sh ]; then cp -a /opt/runner /work/runner; fi
 cd /work/runner
 if [ ! -f .runner ]; then

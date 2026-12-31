@@ -144,3 +144,26 @@ fn the_german_texts_come_from_the_modules_own_catalogue() {
         Some("KI-Assistent und Agent ist ausgeschaltet.")
     );
 }
+
+#[test]
+fn off_the_docks_list_none_of_its_views_not_even_the_semantic_search() {
+    use crate::bars_store::Side;
+    let mut app = app();
+    let views = |app: &crate::App| -> Vec<String> {
+        app.dock_views(Side::Right)
+            .into_iter()
+            .map(|v| v.id)
+            .collect()
+    };
+    for view in ["ai.chat", "ai.agent", "search.panel"] {
+        assert!(views(&app).contains(&view.to_owned()), "{view}");
+    }
+    let _ = app.switch_module("ai", false);
+    let left = views(&app);
+    for view in ["ai.chat", "ai.agent", "search.panel"] {
+        assert!(!left.contains(&view.to_owned()), "{view}: {left:?}");
+    }
+    assert!(left.contains(&"hosts.cockpit".to_owned()), "{left:?}");
+    let _ = app.switch_module("ai", true);
+    assert!(views(&app).contains(&"search.panel".to_owned()));
+}

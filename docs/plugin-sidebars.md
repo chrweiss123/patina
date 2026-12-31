@@ -10,8 +10,8 @@ There is a sidebar at the **left** and one at the **right** edge of the window. 
 number of views, **stacked as tabs**; Patina's own panels (host cockpit, runbooks, file tree ...)
 are views too and live in the same places.
 
-- **Open a view:** from its entry in the command palette (the title of the view and the name of the
-  plugin), from the tab bar of a sidebar, or from a button a plugin offers.
+- **Open a view:** from its entry in the command palette (`Plugin sidebar: <plugin>`), from the tab
+  bar of a sidebar, or from a button a plugin offers.
 - **Width:** drag the **handle** on the inner edge of a sidebar. The width is remembered, also after
   a restart; a double click on the handle gives the sidebar its default width again. A view says how
   narrow it may get, and the terminal keeps its room.
@@ -21,10 +21,9 @@ are views too and live in the same places.
 
 ## As a pane or tab
 
-A plugin view can also be a pane or a tab of its own, as wide and high as you like, and a plugin
-can bring a **pane type** of its own, which may hold a terminal beside its view. Open one from the
-palette ("Open as pane", "Open as tab"), from a plugin's button or from the small buttons in a
-view's title.
+A plugin view can also be a pane or a tab of its own: put it there in [customise mode](customize.md)
+(**Docks**). A plugin can also bring a **pane type** of its own, which may hold a terminal below
+its view. Open one from the palette (`Plugin pane: <plugin>`) or from a plugin's button.
 
 - The pane has a small header with the title and a close button. Move, split, close, maximise
   and swap work as for any pane.

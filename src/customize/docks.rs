@@ -61,7 +61,7 @@ pub const BUILTIN: &[Builtin] = &[
     Builtin {
         view: "search.panel",
         title: "Semantic search",
-        module: "",
+        module: "ai",
         panel: Panel::Search,
     },
     Builtin {

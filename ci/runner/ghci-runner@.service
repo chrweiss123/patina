@@ -6,15 +6,15 @@ Requires=docker.service ghci-firewall.service srv-ghci-work%i.mount
 [Service]
 Restart=always
 RestartSec=20
-# 4 cores (at a low priority against the services of the VM) and 9 GiB per runner; no
+# 6 cores (at a low priority against the services of the VM) and 11 GiB per runner; no
 # capabilities, no new privileges, read-only root, no Docker socket, no volume but its own work
 # folder (a 30 GiB file system of its own), only the egress of firewall.sh.
 ExecStartPre=-/usr/bin/docker rm -f ghci-runner-%i
 ExecStart=/usr/bin/docker run --rm --name ghci-runner-%i \
   --user 2001:2001 --cap-drop ALL --security-opt no-new-privileges --read-only \
-  --cpus 4 --cpu-shares 128 --memory 9g --memory-swap 9g --pids-limit 4096 \
+  --cpus 6 --cpu-shares 128 --memory 11g --memory-swap 11g --pids-limit 4096 \
   --ulimit nofile=65536:65536 \
-  --tmpfs /tmp:rw,nosuid,nodev,size=3g --tmpfs /run:rw,nosuid,nodev,size=64m \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=3g --tmpfs /run:rw,nosuid,nodev,size=64m \
   --network ghci-net --dns 9.9.9.9 --dns 149.112.112.112 \
   -v /srv/ghci/work%i:/work \
   --env-file /srv/ghci/runner%i.env \

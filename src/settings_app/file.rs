@@ -157,15 +157,41 @@ pub fn text_for(settings: &Settings, previous: Option<&str>) -> String {
     store.to_toml()
 }
 
-/// Writes `settings.toml` beside `config`.
-pub fn write(config: &Path, settings: &Settings) -> io::Result<()> {
+/// Whether rewriting the file text `old` drops something of the user's: lines that were not
+/// understood, a key twice, or comments of their own. (Keys the schema does not know are kept; a
+/// value that is refused needs no backup, as in `config.toml`.)
+fn loses(old: &str) -> bool {
+    let (store, issues) = Store::from_toml(&core_schema(), old);
+    issues.iter().any(|issue| {
+        matches!(
+            issue.kind,
+            IssueKind::Syntax(_) | IssueKind::Duplicate | IssueKind::TooLarge
+        )
+    }) || config::has_own_comments(old, &store.to_toml(), &[])
+}
+
+/// Writes `settings.toml` beside `config`. A file Patina could not take in (not UTF-8, too large,
+/// lines it does not understand, comments of the user's own) is copied to `settings.toml.bak`
+/// first, as `config.toml` is (see `config::save_protected`).
+pub fn write(
+    config: &Path,
+    settings: &Settings,
+    backups: &mut config::Backups,
+) -> Result<config::Saved, config::SaveError> {
     let path = path_beside(config);
     let previous = match read(&path) {
         Some(Read_::Text(t)) => Some(t),
         _ => None,
     };
     let text = text_for(settings, previous.as_deref());
-    config::write_atomic(&path, |file| io::Write::write_all(file, text.as_bytes()))
+    config::save_protected(
+        &path,
+        crate::formats::Kind::Config,
+        backups,
+        MAX_INPUT as u64,
+        loses,
+        |file| io::Write::write_all(file, text.as_bytes()),
+    )
 }
 
 /// The config file text without the plain values: they are read from `settings.toml` only. A

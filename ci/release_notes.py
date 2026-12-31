@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The description of a GitHub release, made from the version's section of CHANGELOG.md.
 
-Usage: release_notes.py <version> [CHANGELOG.md]
-The version may be written 0.11.0 or v0.11.0. Prints Markdown, in this order:
+Usage: release_notes.py <version> [CHANGELOG.md] [--no-plugin-repo]
+The version may be written 0.11.0 or v0.11.0. With --no-plugin-repo (the release job could not
+build the official plugin repository: no key yet) the notes say so in one line. Prints Markdown,
+in this order:
 
 1. Paragraphs right below the version heading ("First public release.").
 2. Highlights: the entries of "### Highlights" when the section has one (as written, at most
@@ -14,13 +16,14 @@ The version may be written 0.11.0 or v0.11.0. Prints Markdown, in this order:
    are not a highlight already, cut to their first sentence (at most 8).
 5. Known limitations: the entries of "### Known limitations" (a major release), cut to their
    first sentence (at most 16).
-6. Install / verify: the package commands for this version, the minisign check with the key
+6. (--no-plugin-repo) One line: the official plugin repository is not part of this release.
+7. Install / verify: the package commands for this version, the minisign check with the key
    in assets/minisign.pub and the setup of the package repositories. A pre-release
    (X.Y.Z-alpha.N, X.Y.Z-beta.N or X.Y.Z-rc.N) gets the file names of its packages (X.Y.Z~rc.N
    for deb and rpm, X.Y.Zrc.N for Arch, as packaging/pkg-version.sh makes them) and a pointer
    to its CI artifacts instead of the signature check and the package repositories: a
    pre-release is never signed with the release key and never in the repositories.
-7. A link to the whole section in CHANGELOG.md at the tag (on main for releases before 0.6.0,
+8. A link to the whole section in CHANGELOG.md at the tag (on main for releases before 0.6.0,
    whose tags hold no CHANGELOG.md, and for pre-releases, whose tag may not exist), with
    the number of entries.
 
@@ -343,7 +346,14 @@ def install(numbers, version, pubkey):
     return lines
 
 
-def notes(section, numbers, version, tag, pubkey):
+NO_PLUGIN_REPO = (
+    "**Note:** the official plugin repository is not part of this release (its signing key is "
+    "not set up yet). Plugins can still be installed from files and from repositories you add "
+    "yourself."
+)
+
+
+def notes(section, numbers, version, tag, pubkey, plugin_repo=True):
     """The release notes as Markdown text."""
     lines = []
     for paragraph in section.paragraphs:
@@ -361,6 +371,8 @@ def notes(section, numbers, version, tag, pubkey):
     if limits:
         lines += ["### Known limitations", ""] + listed(
             limits, "known limitation", "known limitations", MAX_LIMITS) + [""]
+    if not plugin_repo:
+        lines += [NO_PLUGIN_REPO, ""]
     lines += install(numbers, version, pubkey) + [""]
     counts = ", ".join(f"{len(items)} {kind.lower()}" for kind, items in section.parts.items()
                        if kind != "Highlights")
@@ -380,8 +392,10 @@ def read_pubkey(path):
 
 
 def main(argv, stdout, stderr):
+    plugin_repo = "--no-plugin-repo" not in argv
+    argv = [arg for arg in argv if arg != "--no-plugin-repo"]
     if len(argv) not in (2, 3) or parse_version(argv[1]) is None:
-        print("Usage: release_notes.py <version> [CHANGELOG.md]", file=stderr)
+        print("Usage: release_notes.py <version> [CHANGELOG.md] [--no-plugin-repo]", file=stderr)
         return 2
     numbers, version = parse_version(argv[1])
     path = argv[2] if len(argv) == 3 else os.path.join(ROOT, "CHANGELOG.md")
@@ -404,7 +418,7 @@ def main(argv, stdout, stderr):
         print(f"release_notes.py: the section for {release} in {path} has no entries",
               file=stderr)
         return 1
-    stdout.write(notes(section, numbers, version, f"v{version}", pubkey))
+    stdout.write(notes(section, numbers, version, f"v{version}", pubkey, plugin_repo))
     return 0
 
 

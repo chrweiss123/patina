@@ -8,64 +8,82 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
-## [3.0.0-beta.1] - 2026-12-30
+## [3.0.0] - 2026-12-31
+
+Patina 3.0 is a rebuild around a modular core, without backward compatibility with 2.x: the first start renames the folders of 2.x and begins with the defaults. It contains everything of 2.5.0 (connection checks) and 2.6.0 (SOC tools); 2.6.0 was never released on its own.
 
 ### Highlights
 
-- Patina 3.0 is a rebuild without backward compatibility: its first start renames the folders of 2.x to `<name>.vor-3.0`, deletes nothing and starts with the defaults ("Upgrading to 3.0" in the handbook).
-- A modular core: one layout tree for tabs, splits and docks, one command registry that menus, palette, shortcuts, plugins and Lua all call, one rights engine, one settings schema, design tokens and Fluent texts, and one host inventory.
-- Patina's own features are modules you can switch off in Settings → Modules: assistant, file tree, case file, secrets, connection checks, SOC tools, relay, broadcast, tunnels, presentation mode and more.
-- Plugin API 7: WebAssembly components and Lua in one sandbox with the same rights, a dock point for every place a plugin may add to, each with a right of its own. The plugin book is new, with examples in Rust, JavaScript and Lua.
-- File preview, a built-in read-only pane for Markdown, JSON, YAML, CSV, logs and PNG, on this computer and over ssh.
-- This is a beta version for testing: not signed with the release key and not in the package repositories.
+- A rebuild without backward compatibility: the first start renames the folders of 2.x to `<name>.vor-3.0`, deletes nothing and starts with the defaults ("Upgrading to 3.0" in the handbook).
+- A modular core: one layout tree for tabs, splits and docks, one command registry, one rights engine, one settings schema, design tokens, Fluent texts and one host inventory.
+- Patina's own features are modules you can switch off in Settings → Modules: assistant, file tree, case file, secrets, connection checks, SOC tools, relay, broadcast, tunnels and more.
+- Plugin API 7: WebAssembly components and Lua in one sandbox with the same rights, and a dock point, each with a right of its own, for every place a plugin may add to. The plugin book is new.
+- Signed plugin packages (hybrid Ed25519 and ML-DSA-87) and plugin repositories: add one by its key fingerprint, then fetch, install and update on your click.
+- Customise mode: drag items into the head bar, pane header, pane footer and status bar, and place the sidebar views in docks, panes or tabs.
+- File preview, a read-only pane for Markdown, JSON, YAML, CSV, logs and PNG, on this computer and over ssh.
+- Included from 2.5.0 and 2.6.0: connection checks with health badges for servers and network devices, and SOC tools (decoder, IOC search, timeline, triage sets).
 
 ### Added
 
 - First start of 3.0 (`patina --first-start` does it without a window): the folders `patina` of the config, data, state and cache home are renamed to `patina.vor-3.0` (a taken name gets `-2`, `-3`, and so on and is never replaced), new folders and the marker `format-3` are made, and a notice names the renamed folders. It is atomic and runs once, also when two Patinas start at once; every file keeps its content and mode; a link is renamed as a link and only inside your home folder; nothing happens without an absolute `HOME`. The session service goes through the same step. `patina --check-config` says when the first start is still to come.
 - Layout tree: windows hold tab pages, a page holds a tree of splits with draggable dividers, and two docks (left and right) hold stacked views. Sessions and saved layouts are stored as such trees, and panes of any kind mix in them.
-- Command registry: every action has an id (`pane.split.right`, `ai.ask`, `plugin.alarm-list.refresh`) with a title, a context (`when`, for example only in ssh panes) and rights. Menus, the palette, the context menu, shortcuts, plugins and Lua call the same commands; shortcuts are data with contexts, and conflicts are shown.
+- Command registry: every action has an id (`pane.split.right`, `ai.ask`, `plugin.alarm-list.refresh`) with a title, a context (`when`, for example only in ssh panes) and rights. Menus, the palette, the context menu, shortcuts, plugins and Lua call the same commands; shortcuts are data with contexts, and conflicts are shown. The handbook lists every command.
 - Rights engine: one engine for plugins, Lua, the AI, script access to secrets, relay roles and the system policy, with levels, questions, grants with a scope, a decision log and a Rights page in the settings; the stricter rule wins.
 - Settings from a schema: the pages, the search, the checks, the defaults and "Reset" per option or group come from one table; modules and plugins add their own settings there. Plain values are in `settings.toml`.
 - Design tokens: colours (with yellow, orange and purple), spacing, radii and type sizes for dark and light, used by the chrome and by plugins (by name only, never RGB).
 - Fluent texts (`.ftl`) per module in English and German; plugins bring their own.
-- Host inventory: one list of hosts from `~/.ssh/config` (with `Include`, from your home folder and `/etc/ssh` only), typed-in hosts, history, Teleport and the hosts of modules, with tags and groups. Quick connect, the cockpit, live hosts (the tag `live`), connection checks and broadcast filters read it (`tag:` and `group:` patterns); a host list is a group.
+- Host inventory: one list of hosts from `~/.ssh/config` (with `Include`, from your home folder and `/etc/ssh` only), typed-in hosts, history, Teleport and the hosts of modules, with tags and groups; the Hosts page shows it with source, import problems and a rescan. Quick connect, the cockpit, live hosts (the tag `live`), connection checks and broadcast filters read it (`tag:` and `group:` patterns); a host list is a group.
 - Modules: Settings → Modules lists every built-in module and plugin with what it adds and a switch. A module that is off disappears from menus, palette, bars, shortcuts and settings, and its background work stops; its data stays. `modules.toml` keeps the choice.
-- Plugin API 7 (SDK 1.0): the interface is WIT; a plugin is a WebAssembly component or a few Lua files (Lua 5.4 in the same sandbox, with limits that `pcall` cannot catch). Dock points: sidebar views, pane types, headers and footers of terminal panes, marks and hover cards with buttons in the terminal text, context menu entries, commands and shortcuts, items in the top and status bar, settings pages, data channels and events. Each has a right of its own.
-- Plugin packages carry a hybrid signature (Ed25519 and ML-DSA-87); `patina --plugin-tool` has `keygen`, `fingerprint`, `pack`, `sign`, `index` and `verify`, all offline. Plugin repositories: add one by its key fingerprint, then Fetch, Install and Update on your click.
-- Example plugins: `alarm-list` in Rust (a sidebar view and a pane type with a terminal), `status-counter` in JavaScript and `ip-marks` in Lua, and the smallest plugin `hello`. The plugin book is rewritten: quick start, `plugin.toml`, rights, one page per dock point, the UI tree, host functions, limits, Lua, texts, packages and the tool.
+- Customise mode (palette "Customise the window"): the items of the head bar, pane header, pane footer and status bar as data in `bars.toml`, moved by drag and drop or by keyboard, with a list of the available items, the Modules page beside it and a reset. Sidebar views have a place (left or right dock, pane or tab) and docks have a width you drag; views at one edge are tabs. Plugin items can stand in these bars too, and the clock can move to the head bar.
+- Plugin API 7 (SDK 1.0): the interface is WIT; a plugin is a WebAssembly component or a few Lua files (Lua 5.4 in the same sandbox, with limits that `pcall` cannot catch). Dock points: sidebar views, pane types (also with an embedded terminal under the plugin's view), headers and footers of terminal panes, marks and hover cards in the terminal text (by a pattern or decided in code, with cards that are built when the pointer rests), context menu entries, commands and shortcuts, items in the top and status bar, settings pages, data channels and events. Each has a right of its own.
+- Plugin events: pane, host, block, directory, title, focus and prompt events, the volume of output (the byte count only), and setting and module changes, each behind its own right; plugin channels feed the rules' channel trigger.
+- Plugin packages carry a hybrid signature (Ed25519 and ML-DSA-87); `patina --plugin-tool` has `keygen`, `fingerprint`, `pack`, `sign`, `index` and `verify`, all offline.
+- Plugin repositories (Settings → Plugins → Repositories): add one by its address and key fingerprint, then Fetch, Install and Update on your click; a list signed by another key or older than the last one accepted is refused. A repository or key you mark as trusted installs and updates without the review (never for a new risky right, a new server, a changed key or a file); a daily look at the list is a switch per repository.
+- Example plugins: `alarm-list` in Rust (a sidebar view and a pane type with a terminal), `status-counter` in JavaScript and `ip-marks` in Lua, and the smallest plugin `hello`. The plugin book is rewritten: quick start, `plugin.toml`, rights, one page per dock point, the UI tree, host functions, limits, Lua, texts, packages, repositories and the tool.
 - File preview (palette, context menu on a selected path, button in the file browser): Markdown, JSON, YAML, CSV, text and logs, and PNG, with hard size limits; local files and ssh hosts over SFTP, read only, masked in presentation mode.
 - Shell widgets of the window: split panes, tab strip, docks, pane frames and drop zones as one set, drawn with the tokens.
-- Fuzz targets for the new parsers (`when_expr`, `layout_json`, `fluent_text`, `settings_file`, `ssh_config`, `inventory_json`, `rights_toml`, `modules_toml`, `mark_pattern`, `bar_layout`, `lua_script_load`, `plugin7_manifest`, `plugin7_archive`, `preview_markdown` and `preview_structured`) with seeds.
+- Two security reviews of 3.0 (`docs/security-review-3.md`): attack tests for every finding stay in the test suite as regression tests.
+- Fuzz targets for the new parsers (`when_expr`, `layout_json`, `fluent_text`, `settings_file`, `ssh_config`, `inventory_json`, `rights_toml`, `modules_toml`, `mark_pattern`, `bar_layout`, `plugin_counter`, `lua_script_load`, `plugin7_manifest`, `plugin7_archive`, `preview_markdown` and `preview_structured`) with seeds.
 
 ### Changed
 
 - The settings, snippets, layouts, rules and every other file of 2.x are not read; see "Upgrading to 3.0". Sessions and saved layouts store a layout page per tab (`"version": 2`).
 - The system policy has the 3.0 shape: its keys name rights and plugin keys are fingerprints; `patina --check-policy` reads it. `docs/policy.md` and `packaging/policy.example.toml` follow.
 - Plugin requests, rule event data, channels and fetched answers are redacted of secrets where every request is built.
-- The CI job "Upgrade from <old>" installs the last 2.x release (2.4.0) from the package repositories, puts its folders in place, installs the new package over it and checks that `patina --first-start` renames them without changing a file.
+- Every plugin runs on a worker thread of its own with a bounded queue (at most 256), so a slow plugin delays no other. A component is compiled on a helper thread with a limit of 60 seconds, on all cores, and the offline check and the install review use the same limit; the size limit of a component is 16 MiB.
+- Idle memory: the built-in Fluent files are parsed when first asked for and the HTTP client of plugins is made with its first request.
+- The CI job "Upgrade from <old>" installs the last 2.x release (2.4.0) from the package repositories, puts its folders in place, installs the new package over it and checks that `patina --first-start` renames them without changing a file. The fast checks run on self-hosted runners on the build VM (locked-down containers, never for pull requests), the performance job compares with the previous release, and every script of the repository goes through shellcheck.
 - Quick connect, command-line detection and `ssh://host:port` links honour the port (`ssh -p`, 1–65535, also `[::1]:2222`).
+
+### Fixed
+
+- A tab with a split after a stack of views (or the reverse) crashed with "Downcast on stateless state" when you switched tabs.
 
 ### Removed
 
 - The plugin system of 2.x (API 1 to 6): no 2.x plugin, rule suggestion from plugins, plugin host source, plugin channel feed, IOC lookup by plugins (`ioc.enrich`), official repository or minisign plugin key is read or run; the plugins area of Export & Import is gone. Install the 3.0 build of a plugin.
+- Four rights that nothing asked for (`clipboard.read`, `inventory.read`, `secrets.write`, `secrets.export`).
 - Everything that read the files of 2.x: the upgrade fixtures and their tests, the fixtures of the formats before 3.0, the file layers of the old host list and host info files, and the central translation tables of the moved modules.
 
 ### Security
 
-- Every dock point of a plugin is a right of its own; the rights engine decides for plugins, Lua, the AI, secret access and relay roles with the same levels, and the policy only closes: a ceiling, a lock, an allow list or `never`.
-- The plugin sandbox runs WebAssembly components and Lua with the same limits (memory, time, calls, sizes); a component is checked for its imports without running it; the component limit is 16 MiB.
-- Plugin packages: a hybrid post-quantum signature, a hash list, an install folder kept apart from the consent, and an unsigned plugin or a changed key needs your explicit yes.
+- Every dock point of a plugin is a right of its own; the rights engine decides for plugins, Lua, the AI, secret access and relay roles with the same levels, and the policy only closes: a ceiling, a lock, an allow list or `never`. Events and every other thing delivered without a call stop at once when the policy or the user says so.
+- The plugin sandbox runs WebAssembly components and Lua with the same limits (memory shared by all memories of a call, time, calls, sizes); a component is checked for its imports without running it; a plugin that holds the worker for half the time is stopped.
+- Plugin packages: a hybrid post-quantum signature, a hash list, an install folder kept apart from the consent, and an unsigned plugin or a changed key needs your explicit yes. A repository list is pinned to the key you typed in and cannot go back to an older one.
+- Text a plugin sends into a pane always goes to you whole, with the plugin named, before it is typed. In presentation mode the names in events and the text of marks are masked, and no card is built.
+- A `never` entry for a name also forbids the name with a port, and an answer of one use belongs only to the resource that was asked. The stored grants of a plugin whose folder was deleted outside Patina are dropped.
+- A Markdown image in the preview never has a `..` part and never comes from outside the document's folder; a document on a remote host shows no images.
 - The ssh_config reader never leaves your home folder and `/etc/ssh` for `Include`, follows no link out, and bounds loops and depth.
-- Hostile files of every new format have hard limits and fuzz targets: layout trees, Fluent catalogues (malformed escapes that crashed the library are refused), settings, the inventory, rights, modules, marks and previews.
+- Hostile files of every new format have hard limits and fuzz targets: layout trees, Fluent catalogues (malformed escapes that crashed the library are refused), settings, the inventory, rights, modules, bars, marks and previews.
 - The folders of 2.x are only renamed, never read or copied, so keys and the vault are not touched; a link is never followed and a folder of another user is left alone.
 
 ### Known limitations
 
-- Customise mode (dragging items of the head bar, pane header, pane footer and status bar) comes in a later 3.0 beta.
-- A beta is not signed with the release key and not in the package repositories; install it from the CI artifacts.
 - Settings, snippets and rules of 2.x are not carried over; take an export with 2.x before you upgrade, or copy values from the renamed folder.
 
 ## [2.6.0] - 2026-12-30
+
+Included in 3.0.0, never released alone: this section stays as the history of its changes.
 
 ### Highlights
 
