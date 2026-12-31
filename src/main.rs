@@ -15315,7 +15315,7 @@ mod tests {
         let mut app = app_with_config(&dir);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         app.settings.secrets.script_access = Approval::ConfirmTouch;
-        let mut poll = |app: &mut App, text: &str| {
+        let poll = |app: &mut App, text: &str| {
             std::fs::write(&path, text).unwrap();
             let _ = app.update(Message::ConfigPoll);
         };
