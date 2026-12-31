@@ -53,6 +53,9 @@ if [ "$1" -eq 0 ] && command -v apparmor_parser >/dev/null 2>&1 \
 fi
 
 %files
+# The documentation folders: with only absolute %doc paths below, rpm would leave them behind.
+%dir /usr/share/doc/patina
+%dir /usr/share/doc/patina/apparmor
 %license /usr/share/licenses/patina/LICENSE
 %doc /usr/share/doc/patina/README.md
 %doc /usr/share/doc/patina/docs
