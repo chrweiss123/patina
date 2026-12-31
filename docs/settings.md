@@ -70,10 +70,13 @@ keep their own confirmation.
 | General | Check for updates automatically | on / off; "Check for updates now" checks once, also with the automatic check off |
 | General | Restore session at startup | on / off |
 | General | Keep shells running in the background | off / on (see [Persistent sessions](persistent-sessions.md)) |
+| General | Show "What's new" after updates | on / off (see [What's new](updates.md#whats-new)) |
 | General | Animations | on / off (subtle fades; also off when GNOME animations are off or `PATINA_NO_ANIMATIONS=1`) |
 | General | Dropdown window | height, width, screen, always on top, hide when another app is focused (see [windows](windows.md#one-patina-dropdown-window)) |
 | General › Layouts | When Patina starts, saved layouts, workspaces | on start: Last session, Start layout, Both (see [Layouts](layouts.md), [Workspaces](workspaces.md)) |
 | Appearance | Color scheme | Patina Dark, Patina Light, Follow system, the other built-in schemes and your own (see [Colour schemes](colour-schemes.md)) |
+| Appearance | Accent color | the scheme's own accent (empty), a preset (blue, green, violet, orange, rose) or any `#RRGGBB`; replaces the accent of every scheme, shows the readability and, if needed, the adjusted color; Reset to default (see [Theme editor](colour-schemes.md#theme-editor-and-accent-colour)) |
+| Appearance › Theme | your own color schemes | create, edit with live preview and contrast warnings, duplicate, delete, import, export (see [Theme editor](colour-schemes.md#theme-editor-and-accent-colour)) |
 | Appearance | Font | bundled JetBrains Mono, DejaVu Sans Mono or an installed monospace font; size 14 (8 to 32); ligatures off / on (see [Font](fonts.md)) |
 | Appearance | Interface size | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size. − and + step by 10 |
 | Appearance | Transparency | background opacity 100 % (30 to 100 %); blur behind the terminal off / on (see [Transparency](colour-schemes.md#transparency)) |

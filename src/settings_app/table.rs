@@ -305,6 +305,9 @@ const GROUP_LAYOUT: &[(&str, &str)] = &[
     ("single_tab", "All in one tab"),
 ];
 const CLOCKS: &[(&str, &str)] = &[("utc", "UTC"), ("local", "Local time")];
+const UNLOCKED_HOURS: &[(&str, &str)] =
+    &[("4", "4 h"), ("8", "8 h"), ("12", "12 h"), ("24", "24 h")];
+const QUICK_UNLOCK: &[(&str, &str)] = &[("off", "Off"), ("keyring", "Keyring"), ("tpm", "TPM 2.0")];
 const ACCESS: &[(&str, &str)] = &[
     ("free", "Free"),
     ("confirm", "Ask"),
@@ -321,6 +324,11 @@ const AGENT_PLACE: &[(&str, &str)] = &[
     ("pane", "In the pane (visible)"),
 ];
 const AGENT_REACH: &[(&str, &str)] = &[("one", "This pane"), ("all", "All panes")];
+const KEEP_HISTORY: &[(&str, &str)] = &[
+    ("off", "Never"),
+    ("ask", "Ask"),
+    ("case", "Always, into the case file"),
+];
 const CATEGORIES: &[(&str, &str)] = &[
     ("ip", "IP addresses"),
     ("host", "Host names"),
@@ -346,6 +354,8 @@ pub(super) const ROWS: &[Row] = &[
         .lock("settings.pin.persistent-sessions")
         .help("When you close Patina, it asks whether your shells and ssh connections keep running. The next start brings them back with their tabs and output. Applies to shells opened from now on."),
     row("general.animations", "general", C::General, "Animations").words("motion bewegung"),
+    row("general.whats_new", "general", C::General, "Show \"What's new\" after updates")
+        .words("changelog release notes neuigkeiten"),
     row("dropdown.height", "general", C::General, "Height")
         .kind(K::Int(10, 100, 10))
         .group("Dropdown window"),
@@ -366,6 +376,9 @@ pub(super) const ROWS: &[Row] = &[
         .help("Start layout: only the start layout. Both: the start layout, then the other tabs of the last session. Starting Patina again while it runs opens one new window with a fresh tab."),
     // Appearance
     row("appearance.scheme", "appearance", C::Appearance, "Color scheme")
+        .kind(K::Text),
+    row("appearance.accent", "appearance", C::Appearance, "Accent color")
+        .words("colour accent akzent farbe highlight")
         .kind(K::Text),
     row("appearance.font_size", "appearance", C::Appearance, "Font size")
         .kind(K::Float(8.0, 32.0, 1.0))
@@ -632,7 +645,30 @@ pub(super) const ROWS: &[Row] = &[
         .kind(K::Set(CATEGORIES))
         .group("Presentation mode"),
     row("secrets.lock_after_minutes", "secrets", C::Secrets, "Lock the vault after")
-        .kind(K::Int(1, 720, 5)),
+        .kind(K::Int(1, 240, 5))
+        .group("Locking and notices"),
+    row("secrets.lock_on_screen_lock", "secrets", C::Secrets, "Lock when the screen locks")
+        .group("Locking and notices"),
+    row("secrets.max_unlocked_hours", "secrets", C::Secrets, "Unlock again after at most")
+        .kind(K::Choice(UNLOCKED_HOURS))
+        .group("Locking and notices"),
+    row("secrets.lock_notice", "secrets", C::Secrets, "Notice after an automatic lock")
+        .group("Locking and notices"),
+    row("secrets.pending_minutes", "secrets", C::Secrets, "Pending accesses expire after")
+        .kind(K::Int(1, 30, 1))
+        .group("Locking and notices"),
+    row("secrets.quick_unlock", "secrets", C::Secrets, "Quick unlock")
+        .kind(K::Choice(QUICK_UNLOCK))
+        .group("Locking and notices"),
+    row("secrets.quick_unlock_minutes", "secrets", C::Secrets, "Quick unlock stays possible for")
+        .kind(K::Int(5, 1440, 5))
+        .group("Locking and notices"),
+    row("secrets.clipboard_clear_seconds", "secrets", C::Secrets, "Clear a copied secret after")
+        .kind(K::Int(0, 300, 5))
+        .group("Protection"),
+    row("secrets.rotation_days", "secrets", C::Secrets, "Remind to change secrets older than")
+        .kind(K::Int(0, 3650, 30))
+        .group("Protection"),
     row("secrets.script_access", "secrets", C::Secrets, "Access for scripts")
         .kind(K::Choice(ACCESS)),
     row("secrets.kdbx_files", "secrets", C::Secrets, "KeePass files").kind(K::Texts),
@@ -729,6 +765,12 @@ pub(super) const ROWS: &[Row] = &[
         .group("AI agent")
         .words("agent hints events hinweise ereignis")
         .help("Short hints that a command finished, failed or printed something in a pane the AI reads. A hint holds no output, no command and no host name."),
+    row("agent.keep_history", "ai", C::Ai, "Keep the conversation of an ended session")
+        .kind(K::Choice(KEEP_HISTORY))
+        .when("ai.provider")
+        .group("AI agent")
+        .words("agent session history verlauf fallakte case file")
+        .help("A session ends when the last pane it reaches closes or Patina quits. Never: the conversation is dropped. Ask: you decide whether it goes into the open case file. Always: it goes there at once (as a redacted transcript, only while a case file is open). Only the log stays in every case."),
     row("agent.plugins", "ai", C::Ai, "Plugins whose data the agent may read")
         .kind(K::Texts)
         .when("ai.provider")

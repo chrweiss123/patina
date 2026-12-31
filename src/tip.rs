@@ -112,4 +112,37 @@ mod tests {
         }
         assert!(helpers >= 8, "only {helpers} help texts found");
     }
+
+    /// An icon-only button has no text of its own: it must carry its name as a tooltip (the one
+    /// text a person who does not know the icon gets). The scan looks at the lines after a
+    /// `button(` that holds only an icon or glyph for a `tip` call.
+    #[test]
+    fn every_icon_only_button_has_a_name() {
+        let mut found = 0;
+        for (path, source) in crate::i18n::tests::tree() {
+            let code = source.split("#[cfg(test)]").next().unwrap_or(&source);
+            let lines: Vec<&str> = code.lines().collect();
+            for (index, line) in lines.iter().enumerate() {
+                let start = line.trim_start();
+                let next = lines.get(index + 1).map_or("", |next| next.trim_start());
+                let icon_only = ["icons::icon(", "glyph_canvas(", "svg("];
+                let opens = start.contains("button(")
+                    && icon_only.iter().any(|call| {
+                        start.contains(&format!("button({call}"))
+                            || (start.trim_end().ends_with("button(") && next.starts_with(call))
+                    });
+                if opens {
+                    found += 1;
+                    let context = lines[index..(index + 16).min(lines.len())].join("\n");
+                    assert!(
+                        context.contains("tip"),
+                        "{}:{}: an icon-only button without a tooltip",
+                        path.display(),
+                        index + 1
+                    );
+                }
+            }
+        }
+        assert!(found >= 3, "only {found} icon-only buttons found");
+    }
 }

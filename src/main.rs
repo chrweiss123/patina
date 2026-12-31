@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Patina - a lean terminal with split panes.
 
+mod accent;
 mod allsearch;
 mod anim;
 mod bars_store;
@@ -90,6 +91,8 @@ mod listwindow;
 mod logging;
 mod loghl;
 mod loghl_app;
+#[cfg(test)]
+mod look_shots;
 mod menu;
 mod menu_app;
 mod meter;
@@ -231,6 +234,7 @@ mod test_env;
 #[cfg(test)]
 mod test_https;
 mod theme;
+mod theme_editor;
 mod themefile;
 mod ticker;
 mod timestamp;
@@ -259,6 +263,7 @@ mod watch;
 mod watch_app;
 mod watch_card;
 mod whatsnew;
+mod whatsnew_data;
 mod windows;
 mod workspaces;
 mod workspaces_app;
@@ -1290,7 +1295,9 @@ struct App {
     /// The semantic search's index (see `semsearch_app.rs`).
     semsearch: semsearch_app::Shared,
     /// Patina Secrets: the vault, locked or unlocked (see `secrets/`).
-    secrets: modules::secrets::vault::Secrets,
+    secrets: modules::secrets::session::Secrets,
+    /// What the Secrets page shows besides the list: a recovery code, progress, the import.
+    secrets_ui: modules::secrets::app::SecretsUi,
     /// Requests of scripts for secrets and their approval card (see `secret_access/`).
     secret_access: modules::secrets::access::app::State,
     /// The password managers of the Secrets page (see `secret_sources/`).
@@ -2036,6 +2043,7 @@ impl App {
         notices.truncate(MAX_NOTICES);
         apply_language(settings.general.language);
         theme::dim::set_ui_scale(settings.appearance.ui_scale);
+        accent::apply(&settings.appearance.accent);
         let metrics = measure_cell(settings.appearance.font_size);
         let (tx, rx) = mpsc::unbounded();
         // The AI assistant's settings (`ai.toml`) and request log; tests have neither.
@@ -2169,7 +2177,16 @@ impl App {
             remote_paths,
             remote_shells: remote::shells_app::State::default(),
             library: library_app::State::at_start(),
-            secrets: modules::secrets::vault::Secrets::new(modules::secrets::vault::default_path()),
+            secrets: {
+                let secrets = modules::secrets::session::Secrets::new(
+                    modules::secrets::vault2::default_path(),
+                )
+                .with_legacy(modules::secrets::vault::default_path());
+                #[cfg(not(test))]
+                let secrets = secrets.with_system();
+                secrets
+            },
+            secrets_ui: modules::secrets::app::SecretsUi::default(),
             secret_access: modules::secrets::access::app::State::default(),
             secret_sources: modules::secrets::sources::Sources::default(),
         };
@@ -2573,6 +2590,9 @@ impl App {
         self.view_env.pending.delete_all();
         // What plugins stored and is not yet written.
         plugin::store::flush_all();
+        // The AI sessions end: the log stays, the conversations go (into the case file only as
+        // the setting and the answer of the quit dialog say).
+        self.agent_quit_sessions();
         iced::exit()
     }
 
@@ -3229,6 +3249,9 @@ impl App {
             if let Some(task) = self.tunnel_quit_guard(vec![id], ended) {
                 return task;
             }
+            if let Some(task) = self.agent_quit_guard(vec![id]) {
+                return task;
+            }
         }
         // Tunnels belong to the application: their consoles hide, the tunnels run on.
         self.park_consoles(index);
@@ -3415,7 +3438,9 @@ impl App {
         let secrets = self.secrets_sync();
         self.present_sync();
         self.render_check();
-        Task::batch([task, secrets, self.take_command_tasks()])
+        // A session of the AI agent whose panes are all gone ends here, whichever way they closed.
+        let sessions = self.agent_reach_check();
+        Task::batch([task, secrets, sessions, self.take_command_tasks()])
     }
 
     /// Handles a message for the acting window `self.w`; afterwards keeps its tab strip and
@@ -4307,6 +4332,7 @@ impl App {
                 if self.secrets_on() {
                     modules::secrets::access::serve();
                 }
+                return self.secret_clip_due(Instant::now());
             }
             Message::Secrets(message) => return self.secrets_message(message),
             Message::Housekeeping => {
@@ -4978,6 +5004,7 @@ impl App {
             dialog.selections.open(&self.selections.list);
             dialog.editor.file_left = self.editor_history.file_left();
             dialog.editor.show(self.editor_history.hosts());
+            dialog.theme.dir.clone_from(&self.themes_dir.path);
             self.settings_dialog = Some(dialog);
             self.update_check = self.update_check.reopened();
         }
@@ -5148,6 +5175,7 @@ impl App {
             settings_ui::Outcome::Broadcast(request) => self.broadcast_settings_request(request),
             settings_ui::Outcome::Editor(request) => self.editor_settings_request(request),
             settings_ui::Outcome::Transfer(request) => self.transfer_request(request),
+            settings_ui::Outcome::Theme(request) => self.theme_request(request),
             settings_ui::Outcome::DeleteSearchIndex => self.search_delete_index(),
             settings_ui::Outcome::Vpn(request) => self.vpn_request(request),
             settings_ui::Outcome::Secrets(request) => self.secrets_request(request),
@@ -5531,6 +5559,7 @@ impl App {
         self.sync_history_file(true);
         logging::set_setting(self.settings.general.log_level);
         theme::dim::set_ui_scale(self.settings.appearance.ui_scale);
+        accent::apply(&self.settings.appearance.accent);
         let size = self.settings.appearance.font_size;
         if size != self.metrics.font_size {
             self.apply_font_size(size);
@@ -5735,6 +5764,30 @@ impl App {
             config::SavedFile::Workspaces => self.workspaces_edited_on_disk(),
         }
         true
+    }
+
+    /// The theme editor changed the files: read the folder now, and use the theme if asked.
+    fn theme_request(&mut self, request: theme_editor::Request) -> Task<Message> {
+        let theme_editor::Request::Reload { select } = request;
+        let Some(dir) = self.themes_dir.path.clone() else {
+            return Task::none();
+        };
+        for notice in themefile::reload(Some(&dir)) {
+            self.add_notice(notice);
+        }
+        self.themes_dir.stamp = themefile::dir_stamp(&dir);
+        if let Some(stem) = select {
+            if let Some(setting) =
+                config::SchemeSetting::from_id(&format!("{}{stem}", schemes::CUSTOM_PREFIX))
+            {
+                self.settings.appearance.scheme = setting;
+            }
+        }
+        self.refresh_scheme_settings();
+        self.apply_settings();
+        self.save_settings();
+        self.dialog_reload();
+        Task::none()
     }
 
     /// Re-reads the color scheme files if the folder changed. A scheme that is in use and was edited
@@ -6452,6 +6505,13 @@ impl App {
 
     /// What the window `win` shows.
     fn render<'a>(&'a self, win: &'a Win) -> Element<'a, Message> {
+        // An open draft of the theme editor is what the interface shows meanwhile.
+        ui::set_preview(
+            self.settings_dialog
+                .as_ref()
+                .filter(|dialog| dialog.category == settings_ui::Category::Theme)
+                .and_then(|dialog| dialog.theme.preview_look()),
+        );
         self.present_view_begin();
         if let Some(custom) = &win.customize {
             return self.customize_render(win, custom);
@@ -7069,6 +7129,7 @@ impl App {
                 hint,
                 Message::ToastDismiss,
                 hint.action.map(Message::ToastJump),
+                appear(anim::Key::Toast),
             ));
         }
         // The context menu covers the whole window view (mouse position = window coordinates).
@@ -7525,7 +7586,7 @@ impl App {
         if self.secrets_revealing() {
             subscriptions.push(Subscription::run(secrets_reveal_ticks));
         }
-        if self.secrets.is_unlocked() {
+        if self.secrets.wants_ticks() || self.secrets_ui.clip_pending() {
             subscriptions.push(Subscription::run(secrets_ticks));
         }
         // While the AI agent is active the bar's elapsed times move on.
@@ -8383,6 +8444,19 @@ impl App {
         let Some(pending) = self.w.pending_close.take() else {
             return Task::none();
         };
+        // "Save this AI session to the case file?": both answers go on closing; Cancel (Esc,
+        // the first button) discards, only Save keeps the conversation.
+        if matches!(pending.why, tabmenu::CloseWhy::AiHistory(_)) {
+            self.ai.session_docs.quit_save = Some(answer == tabmenu::CloseMsg::Confirm);
+            let task = if pending.tabs.is_empty() {
+                self.close_window()
+            } else {
+                self.close_tabs_now(&pending.tabs)
+            };
+            // The answer was for this quit only.
+            self.ai.session_docs.quit_save = None;
+            return task;
+        }
         // "Keep your shells running?" (persistent sessions): "Keep running" quits at once, "End
         // all" goes on with the usual questions; Cancel below forgets the answer.
         if matches!(pending.why, tabmenu::CloseWhy::KeepShells) {
@@ -11001,30 +11075,37 @@ fn reason_text(reason: &str) -> String {
     .to_owned()
 }
 
-/// The "What's new" card.
+/// The "What's new" window.
 impl App {
-    /// The start-up check (see `whatsnew::decide`): opens the card if the version changed.
-    /// `dir` is the state folder (`None`: nothing can be remembered, nothing is shown).
+    /// The start-up check (see `whatsnew::decide`): opens the window if the version changed and
+    /// the setting allows it. `dir` is the state folder (`None`: nothing can be remembered,
+    /// nothing is shown).
     fn check_whats_new(&mut self, dir: Option<&Path>, used_before: bool, current: &str) {
-        let releases = whatsnew::on_start(dir, used_before, current, &changelog::embedded());
+        let all = changelog::embedded();
+        let wanted = self.settings.general.whats_new;
+        let releases = whatsnew::on_start(dir, used_before, current, &all, wanted);
         if !releases.is_empty() {
             self.w.menu = None;
             self.w.profile_menu = None;
-            self.w.whats_new = Some(whatsnew::State::new(releases));
+            self.w.whats_new = Some(whatsnew::State::open(&all, current, wanted));
         }
     }
 
-    /// Opens the card by hand: the current release and the one before it.
+    /// Opens the window by hand, on the running version.
     fn open_whats_new(&mut self) -> Task<Message> {
-        let releases = changelog::latest(env!("CARGO_PKG_VERSION"), whatsnew::MANUAL_RELEASES);
-        if releases.is_empty() {
+        let state = whatsnew::State::open(
+            &changelog::embedded(),
+            env!("CARGO_PKG_VERSION"),
+            self.settings.general.whats_new,
+        );
+        if state.entries().is_empty() {
             return Task::none();
         }
         self.w.menu = None;
         self.w.profile_menu = None;
         self.w.input_line_focused = false;
         focus::clear(focus::Scope::WhatsNew);
-        self.w.whats_new = Some(whatsnew::State::new(releases));
+        self.w.whats_new = Some(state);
         Task::none()
     }
 
@@ -11041,19 +11122,79 @@ impl App {
                     card.set_viewport(height);
                 }
             }
+            whatsnew::Msg::Select(index) => {
+                return self.whats_new_page(|card| card.select(index));
+            }
+            whatsnew::Msg::Step(delta) => {
+                return self.whats_new_page(|card| card.step(delta));
+            }
+            whatsnew::Msg::Try(index) => {
+                let Some(action) = self.w.whats_new.as_ref().and_then(|c| c.action(index)) else {
+                    return Task::none();
+                };
+                self.close_whats_new();
+                return match action {
+                    whatsnew_data::Action::Settings(category) => {
+                        self.open_settings();
+                        self.settings_message(settings_ui::Message::Select(category))
+                    }
+                    whatsnew_data::Action::Command(id) => self.run_user_command(id),
+                };
+            }
+            whatsnew::Msg::Auto(on) => {
+                if let Some(card) = &mut self.w.whats_new {
+                    card.set_auto(on);
+                }
+                self.settings.general.whats_new = on;
+                self.save_settings();
+                self.dialog_reload();
+            }
+            whatsnew::Msg::Releases => {
+                let url = whatsnew::RELEASES_URL;
+                self.open_hyperlink(url, url, url, false, true);
+            }
         }
         Task::none()
     }
 
-    /// Keys while the card is open; none of them reaches a shell.
+    /// Changes the shown version with `change` (true: it changed); the page starts at its top.
+    fn whats_new_page(
+        &mut self,
+        change: impl FnOnce(&mut whatsnew::State) -> bool,
+    ) -> Task<Message> {
+        let Some(card) = self.w.whats_new.as_mut() else {
+            return Task::none();
+        };
+        if !change(card) {
+            return Task::none();
+        }
+        focus::clear(focus::Scope::WhatsNew);
+        iced::widget::operation::snap_to(
+            card.scroll_id.clone(),
+            iced::widget::operation::RelativeOffset::START,
+        )
+    }
+
+    /// Keys while the window is open; none of them reaches a shell.
     fn whats_new_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
         let Some(card) = self.w.whats_new.as_mut() else {
             return Task::none();
         };
-        match whatsnew::key_command(key, modifiers) {
+        // Enter and Space press the control that has the ring; without a shown ring they close
+        // the window, as Esc does.
+        let ring_on = card.focus.shown().is_some();
+        let command = match key {
+            Key::Named(Named::Space) if !ring_on => Some(whatsnew::KeyCommand::Close),
+            Key::Named(Named::Enter) if ring_on => None,
+            _ => whatsnew::key_command(key, modifiers),
+        };
+        match command {
             Some(whatsnew::KeyCommand::Close) => {
                 self.close_whats_new();
                 Task::none()
+            }
+            Some(whatsnew::KeyCommand::Version(delta)) => {
+                self.whats_new_page(|card| card.step(delta))
             }
             Some(whatsnew::KeyCommand::Home) => iced::widget::operation::snap_to(
                 card.scroll_id.clone(),
@@ -11069,14 +11210,13 @@ impl App {
                 ),
                 None => Task::none(),
             },
-            // Tab and Space: the focus ring (the close button is its only stop; before the first
-            // frame, Space takes it).
+            // Tab, Space and Enter on a control: the focus ring.
             None => match focus::card_key(
                 &mut card.focus,
                 focus::Scope::WhatsNew,
                 key,
                 modifiers,
-                (Named::Space, whatsnew::Msg::Close),
+                (Named::Escape, whatsnew::Msg::Close),
             ) {
                 Some(message) => self.whats_new_message(message),
                 None => Task::none(),
@@ -11150,6 +11290,9 @@ impl App {
             || self.w.tab_menu.is_some()
         {
             keys.push(Key::Menu);
+        }
+        if self.w.toast.is_some() {
+            keys.push(Key::Toast);
         }
         keys.extend(
             Modal::KEY_ORDER
@@ -11346,7 +11489,7 @@ fn agent_ticks() -> impl iced::futures::Stream<Item = Message> {
 }
 
 fn secrets_ticks() -> impl iced::futures::Stream<Item = Message> {
-    ticker::every(std::time::Duration::from_secs(5), || Message::SecretsTick)
+    ticker::every(std::time::Duration::from_secs(1), || Message::SecretsTick)
 }
 
 impl Pane {
@@ -13086,6 +13229,13 @@ mod tests {
         assert_eq!(app.tab().id, before);
     }
 
+    /// An app whose animations are off by the setting.
+    fn app_with_animations_off() -> App {
+        let mut app = animated_app();
+        app.settings.general.animations = false;
+        app
+    }
+
     /// An app whose animations are allowed (setting on, system agrees), whatever the environment says.
     fn animated_app() -> App {
         let mut app = app();
@@ -13093,6 +13243,23 @@ mod tests {
         app.settings.general.animations = true;
         app.system_animations = Some(true);
         app
+    }
+
+    #[test]
+    fn a_short_hint_fades_in_unless_animations_are_off() {
+        let mut app = animated_app();
+        let _ = app.update(Message::AnimTick);
+        app.show_toast("hello".into());
+        let _ = app.update(Message::AnimTick);
+        assert!(app.w.anims.value(anim::Key::Toast, Instant::now(), 1.0) < 1.0);
+        let _ = app.view();
+        let mut quiet = app_with_animations_off();
+        quiet.show_toast("hello".into());
+        let _ = quiet.update(Message::AnimTick);
+        assert_eq!(
+            quiet.w.anims.value(anim::Key::Toast, Instant::now(), 1.0),
+            1.0
+        );
     }
 
     #[test]
@@ -18619,7 +18786,7 @@ mod tests {
             }
         }
         assert_eq!(
-            flipped, 31,
+            flipped, 32,
             "every switch of the General, Terminal and Hosts pages"
         );
     }
@@ -20108,12 +20275,10 @@ mod tests {
             .whats_new
             .as_ref()
             .expect("an older version was remembered");
-        assert_eq!(card.releases()[0].version, THIS_VERSION, "newest first");
-        assert!(
-            card.releases()
-                .iter()
-                .all(|release| release.version != "0.5.1"),
-            "only what is newer"
+        assert_eq!(
+            card.shown().map(|e| e.version.as_str()),
+            Some(THIS_VERSION),
+            "opens on the running version"
         );
         // Remembered as soon as it is shown: the next start is quiet, also if it was never dismissed.
         assert_eq!(
@@ -20146,16 +20311,13 @@ mod tests {
         // An update from a version that did not remember anything: this version's notes.
         let other = whats_new_dir("quiet-upgrade");
         app.check_whats_new(Some(&other), true, THIS_VERSION);
-        let versions: Vec<_> = app
+        let shown = app
             .w
             .whats_new
             .as_ref()
-            .expect("used before")
-            .releases()
-            .iter()
-            .map(|release| release.version.clone())
-            .collect();
-        assert_eq!(versions, [THIS_VERSION]);
+            .and_then(|card| card.shown())
+            .map(|entry| entry.version.clone());
+        assert_eq!(shown.as_deref(), Some(THIS_VERSION));
         // No state folder: nothing.
         let mut nowhere = self::app();
         nowhere.check_whats_new(None, true, THIS_VERSION);
@@ -20176,8 +20338,7 @@ mod tests {
             .whats_new
             .as_ref()
             .expect("the palette entry opens the card");
-        assert_eq!(card.releases()[0].version, THIS_VERSION);
-        assert!(card.releases().len() <= whatsnew::MANUAL_RELEASES);
+        assert_eq!(card.shown().map(|e| e.version.as_str()), Some(THIS_VERSION));
         let _ = app.view();
         named_key(&mut app, Named::Escape, Modifiers::empty());
         assert!(app.w.whats_new.is_none());
@@ -20240,6 +20401,75 @@ mod tests {
         enter(&mut app);
         assert!(wait_for(&app, "shown-61"), "{}", screen(&app));
         assert!(!screen(&app).contains("leaked"), "{}", screen(&app));
+    }
+
+    #[test]
+    fn the_whats_new_buttons_pages_and_switch_work() {
+        let mut app = app();
+        app.w.menu = None;
+        let _ = app.open_whats_new();
+        let _ = app.view();
+        // Left and right page through the versions.
+        let before = app
+            .w
+            .whats_new
+            .as_ref()
+            .unwrap()
+            .shown()
+            .unwrap()
+            .version
+            .clone();
+        named_key(&mut app, Named::ArrowLeft, Modifiers::empty());
+        let older = app
+            .w
+            .whats_new
+            .as_ref()
+            .unwrap()
+            .shown()
+            .unwrap()
+            .version
+            .clone();
+        assert_ne!(before, older);
+        named_key(&mut app, Named::ArrowRight, Modifiers::empty());
+        assert_eq!(
+            app.w.whats_new.as_ref().unwrap().shown().unwrap().version,
+            before
+        );
+        // The switch is the setting, and it is saved with it.
+        assert!(app.settings.general.whats_new);
+        let _ = app.update(Message::WhatsNew(whatsnew::Msg::Auto(false)));
+        assert!(!app.settings.general.whats_new);
+        // The button of a card opens its settings page and closes the window.
+        let _ = app.update(Message::WhatsNew(whatsnew::Msg::Select(0)));
+        let index = {
+            let card = app.w.whats_new.as_ref().unwrap();
+            let notes = card.shown().unwrap().notes.expect("highlights");
+            notes
+                .highlights
+                .iter()
+                .position(|h| matches!(h.action, whatsnew_data::Action::Settings(_)))
+                .expect("a card that opens a page")
+        };
+        let _ = app.update(Message::WhatsNew(whatsnew::Msg::Try(index)));
+        assert!(app.w.whats_new.is_none());
+        assert!(app.settings_dialog.is_some(), "the settings are open");
+        // A late "Try" for a closed window does nothing.
+        let _ = app.update(Message::WhatsNew(whatsnew::Msg::Try(0)));
+    }
+
+    #[test]
+    fn the_whats_new_link_goes_through_the_link_rules() {
+        let mut app = app_with_fake_opener();
+        let before = opened().len();
+        let _ = app.open_whats_new();
+        let _ = app.update(Message::WhatsNew(whatsnew::Msg::Releases));
+        // The address is the releases page; it opens only through the opener (or asks first).
+        let asked = app.w.link_confirm.is_some();
+        let new: Vec<String> = opened().into_iter().skip(before).collect();
+        assert!(
+            asked || new == [whatsnew::RELEASES_URL.to_owned()],
+            "asked {asked}, opened {new:?}"
+        );
     }
 
     #[test]

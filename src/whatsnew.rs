@@ -1,37 +1,41 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! "What's new": a card with the changes since the version that was used before,
-//! shown once after an update, and on request from the command palette.
+//! "What's new": a resizable window over the app with the highlights of a version as cards
+//! (a short text, an icon and a button that tries the feature), the full list of changes below
+//! them and the earlier versions to page through. Shown once after an update (when the setting
+//! allows) and on request from the command palette.
 //!
 //! * the rule for showing it at start ([`on_start`]) and the file that remembers the
 //!   last version it was shown for (`last-seen-version` in the state folder, mode 600;
 //!   not in the config file, which the user edits);
-//! * the card's state, its keys and its view.
+//! * the window's state, its keys and its view.
 //!
-//! The entries come from `CHANGELOG.md` (see `changelog.rs`) and are English only; the
-//! card around them is translated.
+//! The highlights are data (`whatsnew_data.rs`, English and German). The list of changes comes
+//! from `CHANGELOG.md` (see `changelog.rs`) and is English only.
 
-use crate::present_view::{span, text};
+use crate::present_view::span;
 use std::io::Write;
 use std::path::Path;
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{column, container, responsive, rich_text, row, scrollable, Id};
-use iced::{Element, Length};
+use iced::widget::{column, container, responsive, rich_text, row, scrollable, space, Id};
+use iced::{Alignment, Element, Length};
 
 use crate::changelog::{self, Release, Style};
 use crate::focus::{self, Scope, Spec};
 use crate::fonts;
-use crate::i18n::{self, fill, tr};
-use crate::overlay::{self, CardKind, Place};
-use crate::theme::{self, dim, ButtonKind};
+use crate::i18n::{self, tr};
+use crate::overlay::{self, Place};
+use crate::theme::{self, dim};
+use crate::ui::{self, Hue, Kind};
+use crate::whatsnew_data::{self, Action, Highlight, Notes};
+
+pub use crate::updater::RELEASES_URL;
 
 /// The remembered version, in the state folder.
 pub const FILE_NAME: &str = "last-seen-version";
 /// More than this is not a version.
 const MAX_FILE_BYTES: u64 = 64;
-/// How many releases a manual look shows (the current one and the one before).
-pub const MANUAL_RELEASES: usize = 2;
 
 // ---------------------------------------------------------------------------
 // The remembered version
@@ -55,6 +59,24 @@ pub fn write_last_seen(dir: &Path, version: &str) -> std::io::Result<()> {
     crate::logging::write_state_file(&dir.join(FILE_NAME), true, |out| {
         out.write_all(format!("{version}\n").as_bytes())
     })
+}
+
+/// `releases` plus a stand-in for every version that has highlights but no changelog entry.
+fn with_highlights(releases: &[Release]) -> Vec<Release> {
+    let mut all = releases.to_vec();
+    for notes in whatsnew_data::NOTES {
+        if !all.iter().any(|r| r.version == notes.version) {
+            all.push(Release {
+                version: notes.version.to_owned(),
+                date: notes.date.map(str::to_owned),
+                sections: vec![changelog::Section {
+                    kind: "Highlights".to_owned(),
+                    items: vec![notes.title.to_owned()],
+                }],
+            });
+        }
+    }
+    all
 }
 
 /// What start-up does about the card, without touching any file.
@@ -85,6 +107,8 @@ pub fn decide(
     releases: &[Release],
 ) -> StartDecision {
     let remember = last_seen != Some(current);
+    // A version with highlights counts even before its CHANGELOG entry is there.
+    let releases = &with_highlights(releases);
     let show = match last_seen {
         Some(seen) => changelog::entries_since_in(releases, Some(seen), current),
         None if used_before => changelog::entries_since_in(releases, None, current),
@@ -101,6 +125,7 @@ pub fn on_start(
     used_before: bool,
     current: &str,
     releases: &[Release],
+    wanted: bool,
 ) -> Vec<Release> {
     let Some(dir) = dir else {
         return Vec::new();
@@ -119,11 +144,80 @@ pub fn on_start(
             );
         }
     }
-    decision.show
+    // The version is remembered either way: switching the setting on later shows the next update only.
+    if wanted {
+        decision.show
+    } else {
+        Vec::new()
+    }
 }
 
 // ---------------------------------------------------------------------------
-// The card
+// Dates
+// ---------------------------------------------------------------------------
+
+/// `(year, month, day)` of a `YYYY-MM-DD` text.
+pub fn iso_date(text: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = text.trim().split('-');
+    let (y, m, d) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() || y.len() != 4 || m.len() != 2 || d.len() != 2 {
+        return None;
+    }
+    let (y, m, d): (u32, u32, u32) = (y.parse().ok()?, m.parse().ok()?, d.parse().ok()?);
+    ((1..=12).contains(&m) && (1..=31).contains(&d)).then_some((y, m, d))
+}
+
+const MONTHS_EN: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+const MONTHS_DE: [&str; 12] = [
+    "Januar",
+    "Februar",
+    "März",
+    "April",
+    "Mai",
+    "Juni",
+    "Juli",
+    "August",
+    "September",
+    "Oktober",
+    "November",
+    "Dezember",
+];
+
+/// "31. Dezember 2026" / "December 31, 2026"; a text that is no date is shown as it is.
+pub fn long_date(text: &str, language: i18n::Lang) -> String {
+    let Some((y, m, d)) = iso_date(text) else {
+        return text.to_owned();
+    };
+    let at = (m - 1) as usize;
+    match language {
+        i18n::Lang::De => format!("{d}. {} {y}", MONTHS_DE[at]),
+        i18n::Lang::En => format!("{} {d}, {y}", MONTHS_EN[at]),
+    }
+}
+
+/// `YYYY-MM-DD` as `DD.MM.YYYY` (German) or unchanged (English).
+fn short_date(text: &str, language: i18n::Lang) -> String {
+    match (iso_date(text), language) {
+        (Some((y, m, d)), i18n::Lang::De) => format!("{d:02}.{m:02}.{y}"),
+        _ => text.to_owned(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The window
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq)]
@@ -131,9 +225,19 @@ pub enum Msg {
     Close,
     /// The list was scrolled; carries the height of its visible part.
     Scrolled(f32),
+    /// Show this entry of the version list.
+    Select(usize),
+    /// One version older (`1`) or newer (`-1`).
+    Step(i32),
+    /// The button of this highlight card of the shown version.
+    Try(usize),
+    /// The switch "show after updates".
+    Auto(bool),
+    /// The link to all releases.
+    Releases,
 }
 
-/// What a key does while the card is open.
+/// What a key does while the window is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyCommand {
     Close,
@@ -143,10 +247,13 @@ pub enum KeyCommand {
     Page(i32),
     Home,
     End,
+    /// Older (`1`, left arrow) or newer (`-1`, right arrow) version.
+    Version(i32),
 }
 
-/// The card's keys: Esc and Enter close it, the arrow keys, Page Up/Down, Home and End
-/// scroll. Anything else is left to the focus ring (Tab, Space).
+/// The window's keys: Esc and Enter close it, the arrow keys, Page Up/Down, Home and End
+/// scroll, left and right page through the versions. Anything else is left to the focus ring
+/// (Tab, Space).
 pub fn key_command(key: &Key, modifiers: Modifiers) -> Option<KeyCommand> {
     if modifiers.control() || modifiers.alt() || modifiers.logo() {
         return None;
@@ -156,6 +263,8 @@ pub fn key_command(key: &Key, modifiers: Modifiers) -> Option<KeyCommand> {
         Named::Escape | Named::Enter => KeyCommand::Close,
         Named::ArrowUp => KeyCommand::Line(-1),
         Named::ArrowDown => KeyCommand::Line(1),
+        Named::ArrowLeft => KeyCommand::Version(1),
+        Named::ArrowRight => KeyCommand::Version(-1),
         Named::PageUp => KeyCommand::Page(-1),
         Named::PageDown => KeyCommand::Page(1),
         Named::Home => KeyCommand::Home,
@@ -164,14 +273,74 @@ pub fn key_command(key: &Key, modifiers: Modifiers) -> Option<KeyCommand> {
     })
 }
 
-/// The open card.
+/// One version of the list: its highlights and its list of changes, either may be missing.
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub version: String,
+    pub date: Option<String>,
+    pub release: Option<Release>,
+    pub notes: Option<&'static Notes>,
+}
+
+/// The versions to page through, newest first: final releases up to `current` that have
+/// highlights or changelog entries (`current` itself always counts).
+pub fn entries(all: &[Release], current: &str) -> Vec<Entry> {
+    let Some(current_core) = changelog::core_version(current) else {
+        return Vec::new();
+    };
+    let mut found: Vec<((u64, u64, u64), Entry)> = Vec::new();
+    let mut add = |version: &str, date: Option<&str>, release: Option<&Release>, notes| {
+        let Some(core) = changelog::core_version(version) else {
+            return;
+        };
+        let pre = version.contains(['-', '+']) && version != current;
+        if pre || core > current_core {
+            return;
+        }
+        if let Some((_, entry)) = found.iter_mut().find(|(c, _)| *c == core) {
+            entry.release = entry.release.take().or_else(|| release.cloned());
+            entry.notes = entry.notes.or(notes);
+            entry.date = entry.date.take().or_else(|| date.map(str::to_owned));
+            return;
+        }
+        found.push((
+            core,
+            Entry {
+                version: version.trim_start_matches('v').to_owned(),
+                date: date.map(str::to_owned),
+                release: release.cloned(),
+                notes,
+            },
+        ));
+    };
+    for release in all.iter().filter(|r| r.item_count() > 0) {
+        add(
+            &release.version,
+            release.date.as_deref(),
+            Some(release),
+            whatsnew_data::notes_of(release.version.trim_start_matches('v')),
+        );
+    }
+    for notes in whatsnew_data::NOTES {
+        add(notes.version, notes.date, None, Some(notes));
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.into_iter().map(|(_, entry)| entry).collect()
+}
+
+/// The open window.
 #[derive(Debug)]
 pub struct State {
-    releases: Vec<Release>,
+    entries: Vec<Entry>,
+    selected: usize,
+    /// The running version (marked "New" in the list).
+    current: String,
+    /// The setting "show after updates", as the switch shows it.
+    auto: bool,
     pub scroll_id: Id,
-    /// Height of the visible part of the list, once known.
+    /// Height of the visible part of the page, once known.
     viewport: Option<f32>,
-    /// The close button is the only control; the ring is shown after a key press.
+    /// The ring over the buttons, the switch and the links.
     pub focus: focus::Ring,
 }
 
@@ -179,18 +348,58 @@ pub struct State {
 const LINE_STEP: f32 = 40.0;
 
 impl State {
-    pub fn new(releases: Vec<Release>) -> Self {
+    /// The window for the running version `current`, with `all` the releases of the changelog.
+    pub fn open(all: &[Release], current: &str, auto: bool) -> Self {
+        let entries = entries(all, current);
+        let selected = entries
+            .iter()
+            .position(|e| changelog::core_version(&e.version) == changelog::core_version(current))
+            .unwrap_or(0);
         Self {
-            releases,
+            entries,
+            selected,
+            current: current.to_owned(),
+            auto,
             scroll_id: Id::unique(),
             viewport: None,
-            focus: focus::Ring::starting_at(0),
+            focus: focus::Ring::default(),
         }
     }
 
-    #[cfg(test)]
-    pub fn releases(&self) -> &[Release] {
-        &self.releases
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    pub fn shown(&self) -> Option<&Entry> {
+        self.entries.get(self.selected)
+    }
+
+    pub fn set_auto(&mut self, on: bool) {
+        self.auto = on;
+    }
+
+    /// Shows the entry at `index` (out of range: no change); true if the page changed.
+    pub fn select(&mut self, index: usize) -> bool {
+        if index >= self.entries.len() || index == self.selected {
+            return false;
+        }
+        self.selected = index;
+        // The ring is on a control of the page that is gone.
+        self.focus.reset();
+        true
+    }
+
+    /// One version older (`delta` 1) or newer (-1); true if the page changed.
+    pub fn step(&mut self, delta: i32) -> bool {
+        let last = self.entries.len().saturating_sub(1) as i64;
+        let to = (self.selected as i64 + i64::from(delta)).clamp(0, last);
+        self.select(to as usize)
+    }
+
+    /// What the button of highlight `index` of the shown version does.
+    pub fn action(&self, index: usize) -> Option<Action> {
+        let notes = self.shown()?.notes?;
+        notes.highlights.get(index).map(|h| h.action)
     }
 
     pub fn set_viewport(&mut self, height: f32) {
@@ -228,123 +437,382 @@ fn kind_label(kind: &str) -> String {
     }
 }
 
-/// One entry: a bullet and the text with its bold and code runs.
+/// One entry of the list of changes: a bullet and the text with its bold and code runs.
 fn item_view<'a>(item: &str) -> Element<'a, Msg> {
-    let t = theme::tokens();
+    let look = ui::tokens();
+    let c = &look.c;
     let spans: Vec<iced::widget::text::Span<'a, (), iced::Font>> = changelog::inline_runs(item)
         .into_iter()
         .map(|(run, style)| match style {
-            Style::Plain => span(run).color(t.text_secondary),
-            Style::Bold => span(run).color(t.text).font(fonts::UI_SEMIBOLD),
+            Style::Plain => span(run).color(c.muted),
+            Style::Bold => span(run).color(c.text).font(fonts::UI_SEMIBOLD),
             Style::Code => span(run)
-                .color(t.text_icon)
+                .color(c.text)
                 .font(fonts::TERMINAL_FONT)
-                .size(dim::font_small()),
+                .size(look.font.small),
         })
         .collect();
     let body = rich_text::<(), Msg, iced::Theme, iced::Renderer>(spans)
-        .size(dim::font_ui())
+        .size(look.font.body)
         .width(Length::Fill);
     row![
-        text("•")
-            .size(dim::font_ui())
-            .color(t.verdigris_text)
-            .width(Length::Fixed(dim::space_xl())),
+        ui::label("•", look.font.body, c.accent.text).width(Length::Fixed(look.space.xl)),
         body
     ]
     .into()
 }
 
-fn release_view<'a>(release: &Release) -> Element<'a, Msg> {
-    let t = theme::tokens();
-    let mut heading = row![text(release.version.clone())
-        .size(dim::font_heading())
-        .font(fonts::UI_SEMIBOLD)
-        .color(t.text)]
-    .spacing(dim::space_l())
-    .align_y(iced::Alignment::Center);
-    if let Some(date) = &release.date {
-        heading = heading.push(
-            text(date.clone())
-                .size(dim::font_small())
-                .color(t.text_weak),
-        );
-    }
-    let mut content = column![heading].spacing(dim::space_m());
+fn changes_view<'a>(release: &Release) -> Element<'a, Msg> {
+    let look = ui::tokens();
+    let mut content = column![ui::label(
+        tr("All changes in this version"),
+        look.font.heading,
+        look.c.text
+    )
+    .font(fonts::UI_SEMIBOLD)]
+    .spacing(look.space.l);
     for section in &release.sections {
-        let mut block = column![].spacing(dim::space_s());
+        let mut block = column![].spacing(look.space.s);
         if !section.kind.is_empty() {
-            block = block.push(overlay::section_label(&kind_label(&section.kind)));
+            block = block.push(
+                ui::label(
+                    kind_label(&section.kind).to_uppercase(),
+                    look.font.small,
+                    look.c.muted,
+                )
+                .font(fonts::UI_MEDIUM),
+            );
         }
-        block = block.push(
-            column(section.items.iter().map(|item| item_view(item))).spacing(dim::scaled(5.0)),
-        );
+        block = block
+            .push(column(section.items.iter().map(|item| item_view(item))).spacing(look.space.xs));
         content = content.push(block);
     }
     content.into()
 }
 
-impl State {
-    fn panel(
-        &self,
-        width: f32,
-        list_height: f32,
-        anim: f32,
-        shown: Option<usize>,
-    ) -> Element<'_, Msg> {
-        let title = fill(
-            tr("What's new in Patina {version}"),
-            &[("version", env!("CARGO_PKG_VERSION"))],
-        );
-        let mut header =
-            column![overlay::title_sized(title, dim::font_title())].spacing(dim::space_xs());
-        if i18n::language() != i18n::Lang::En {
-            header = header.push(overlay::hint(tr("The release notes are in English.")));
-        }
-        let releases = column(self.releases.iter().map(release_view)).spacing(dim::scaled(22.0));
-        let list = scrollable(
-            container(releases)
-                .padding(iced::Padding {
-                    right: dim::space_xl(),
-                    ..iced::Padding::ZERO
-                })
-                .width(Length::Fill),
-        )
-        .direction(theme::scroll_vertical())
-        .id(self.scroll_id.clone())
-        .on_scroll(|viewport| Msg::Scrolled(viewport.bounds().height));
-        let list = container(list).max_height(list_height);
-        let hints = row![
-            overlay::key_hint("↑↓", tr("scroll")),
-            overlay::key_hint("Esc", tr("close"))
+/// A highlight card: icon, title, text and the button that tries the feature.
+fn card_view<'a>(index: usize, h: &Highlight) -> Element<'a, Msg> {
+    let look = ui::tokens();
+    let c = &look.c;
+    let tone = h.hue.tone(&look);
+    let tile = container(ui::icon(h.icon, 20.0, tone.text))
+        .padding(look.space.s)
+        .style(ui::style::boxed(tone.soft, tone.soft, 0.0, look.radius.l));
+    let head = row![
+        tile,
+        ui::label(tr(h.title), look.font.heading, c.text)
+            .font(fonts::UI_SEMIBOLD)
+            .width(Length::Fill)
+    ]
+    .spacing(look.space.m)
+    .align_y(Alignment::Center);
+    let message = Msg::Try(index);
+    let button = focus::control(
+        ui::button_of(tr(h.button), Kind::Primary).on_press(message.clone()),
+        Spec::press(Some(message)),
+        look.radius.l,
+    );
+    container(
+        column![
+            head,
+            ui::label(tr(h.text), look.font.body, c.muted),
+            row![button]
         ]
-        .spacing(dim::scaled(14.0));
-        let radius = dim::radius_button_large();
-        let close = focus::scoped(Scope::WhatsNew, shown, || {
-            focus::control(
-                overlay::action(tr("Close"), ButtonKind::Primary, Some(Msg::Close)),
-                Spec::press(Some(Msg::Close)),
-                radius,
-            )
-        });
-        let footer =
-            row![hints, iced::widget::space::horizontal(), close].align_y(iced::Alignment::Center);
-        let content = column![header, list, footer].spacing(dim::scaled(18.0));
-        overlay::card(content, CardKind::Panel, anim)
-            .padding(dim::scaled(22.0))
-            .width(Length::Fixed(width))
+        .spacing(look.space.m),
+    )
+    .padding(look.space.xl)
+    .width(Length::Fill)
+    .style(ui::style::boxed(c.card, c.border, 1.0, look.radius.xl))
+    .into()
+}
+
+/// The cards in rows of `columns`; a short last row leaves room.
+fn grid<'a>(cards: Vec<Element<'a, Msg>>, columns: usize, gap: f32) -> Element<'a, Msg> {
+    let mut rows = column![].spacing(gap);
+    let mut it = cards.into_iter().peekable();
+    while it.peek().is_some() {
+        let mut line = row![].spacing(gap);
+        for _ in 0..columns {
+            line = line.push(it.next().unwrap_or_else(|| space::horizontal().into()));
+        }
+        rows = rows.push(line);
+    }
+    rows.into()
+}
+
+/// A thin line between the parts of the window.
+fn rule<'a>(vertical: bool) -> Element<'a, Msg> {
+    let look = ui::tokens();
+    let mut line = container(space::horizontal()).style(ui::style::boxed(
+        look.c.divider,
+        look.c.divider,
+        0.0,
+        0.0,
+    ));
+    line = if vertical {
+        line.width(1).height(Length::Fill)
+    } else {
+        line.width(Length::Fill).height(1)
+    };
+    line.into()
+}
+
+impl State {
+    fn sidebar(&self) -> Element<'_, Msg> {
+        let look = ui::tokens();
+        let c = &look.c;
+        let language = i18n::language();
+        let mut list = column![].spacing(look.space.xxs);
+        for (i, entry) in self.entries.iter().enumerate() {
+            let selected = i == self.selected;
+            let mut top = row![ui::label(&entry.version, look.font.body, c.text)
+                .font(fonts::UI_SEMIBOLD)
+                .width(Length::Fill)]
+            .align_y(Alignment::Center);
+            if changelog::core_version(&entry.version) == changelog::core_version(&self.current) {
+                top = top.push(ui::badge(tr("New"), Hue::Accent));
+            }
+            let mut body = column![top].spacing(look.space.xxs);
+            if let Some(date) = &entry.date {
+                body = body.push(ui::label(
+                    short_date(date, language),
+                    look.font.small,
+                    c.muted,
+                ));
+            }
+            let (fill_color, edge) = if selected {
+                (c.accent.soft, c.accent.soft)
+            } else {
+                (iced::Color::TRANSPARENT, iced::Color::TRANSPARENT)
+            };
+            list = list.push(
+                iced::widget::button(body)
+                    .padding([look.space.s, look.space.m])
+                    .width(Length::Fill)
+                    .style(move |_, status| {
+                        let hot = matches!(status, iced::widget::button::Status::Hovered);
+                        let look = ui::tokens();
+                        iced::widget::button::Style {
+                            background: Some(
+                                if hot && !selected {
+                                    look.c.raised
+                                } else {
+                                    fill_color
+                                }
+                                .into(),
+                            ),
+                            text_color: look.c.text,
+                            border: iced::Border {
+                                color: edge,
+                                width: 0.0,
+                                radius: look.radius.l.into(),
+                            },
+                            shadow: iced::Shadow::default(),
+                            snap: false,
+                        }
+                    })
+                    .on_press(Msg::Select(i)),
+            );
+        }
+        let content = column![
+            ui::label(tr("Versions").to_uppercase(), look.font.small, c.muted)
+                .font(fonts::UI_MEDIUM),
+            scrollable(container(list).padding(iced::Padding {
+                right: look.space.s,
+                ..iced::Padding::ZERO
+            }))
+            .direction(theme::scroll_vertical())
+            .height(Length::Fill)
+        ]
+        .spacing(look.space.m);
+        container(content)
+            .padding(look.space.l)
+            .width(Length::Fixed(dim::scaled(230.0)))
+            .height(Length::Fill)
+            .style(ui::style::boxed(c.card, c.card, 0.0, 0.0))
             .into()
     }
 
-    /// The modal card over the whole window.
+    /// Previous/next version and the position, for a window too narrow for the list.
+    fn stepper(&self) -> Element<'_, Msg> {
+        let look = ui::tokens();
+        let older = (self.selected + 1 < self.entries.len()).then_some(Msg::Step(1));
+        let newer = (self.selected > 0).then_some(Msg::Step(-1));
+        let shown = self.shown().map_or(String::new(), |e| e.version.clone());
+        row![
+            ui::icon_button(
+                ui::Name::ChevronLeft,
+                tr("Older version"),
+                Kind::Secondary,
+                older
+            ),
+            ui::label(
+                format!("{shown}  ({}/{})", self.selected + 1, self.entries.len()),
+                look.font.body,
+                look.c.text,
+            )
+            .width(Length::Fill)
+            .align_x(Alignment::Center),
+            ui::icon_button(
+                ui::Name::ChevronRight,
+                tr("Newer version"),
+                Kind::Secondary,
+                newer
+            ),
+        ]
+        .align_y(Alignment::Center)
+        .into()
+    }
+
+    /// The page of the shown version.
+    fn page(&self, width: f32) -> Element<'_, Msg> {
+        let look = ui::tokens();
+        let c = &look.c;
+        let language = i18n::language();
+        let Some(entry) = self.shown() else {
+            return ui::EmptyState::new(ui::Name::Info, tr("No notes for this version")).into();
+        };
+        let mut meta = format!("Patina {}", entry.version);
+        if let Some(date) = &entry.date {
+            meta = format!("{meta} · {}", long_date(date, language));
+        }
+        let mut page = column![ui::label(meta, look.font.body, c.muted)].spacing(look.space.s);
+        if let Some(notes) = entry.notes {
+            page = page
+                .push(ui::label(tr(notes.title), look.font.title, c.text).font(fonts::UI_SEMIBOLD))
+                .push(ui::label(tr(notes.intro), look.font.body, c.muted));
+            let columns = if width >= dim::scaled(620.0) { 2 } else { 1 };
+            let cards = notes
+                .highlights
+                .iter()
+                .enumerate()
+                .map(|(i, h)| card_view(i, h))
+                .collect();
+            page = page.push(container(grid(cards, columns, look.space.l)).padding(
+                iced::Padding {
+                    top: look.space.m,
+                    ..iced::Padding::ZERO
+                },
+            ));
+        }
+        if let Some(release) = &entry.release {
+            page = page.push(container(changes_view(release)).padding(iced::Padding {
+                top: look.space.xl,
+                ..iced::Padding::ZERO
+            }));
+            if language != i18n::Lang::En {
+                page = page.push(ui::label(
+                    tr("The release notes are in English."),
+                    look.font.small,
+                    c.muted,
+                ));
+            }
+        } else if entry.notes.is_none() {
+            page = page.push(ui::label(
+                tr("No notes for this version"),
+                look.font.body,
+                c.muted,
+            ));
+        }
+        page.into()
+    }
+
+    fn panel(&self, width: f32, height: f32, anim: f32, shown: Option<usize>) -> Element<'_, Msg> {
+        let look = ui::tokens();
+        let c = &look.c;
+        let wide = width >= dim::scaled(700.0);
+        let list_width = if wide { dim::scaled(230.0) } else { 0.0 };
+        // The controls register in the order of the Tab key: the cards, then the footer.
+        let content = focus::scoped(Scope::WhatsNew, shown, || {
+            let page_width = width - list_width - 2.0 * look.space.xxl;
+            let mut main = column![].spacing(look.space.l);
+            if !wide {
+                main = main.push(self.stepper());
+            }
+            main = main.push(self.page(page_width));
+            let scroll = scrollable(
+                container(main)
+                    .padding(iced::Padding {
+                        right: look.space.l,
+                        ..iced::Padding::ZERO
+                    })
+                    .width(Length::Fill),
+            )
+            .direction(theme::scroll_vertical())
+            .id(self.scroll_id.clone())
+            .on_scroll(|viewport| Msg::Scrolled(viewport.bounds().height))
+            .height(Length::Fill);
+            let main = container(scroll)
+                .padding([look.space.xl, look.space.xxl])
+                .width(Length::Fill)
+                .height(Length::Fill);
+            let body: Element<'_, Msg> = if wide {
+                row![self.sidebar(), rule(true), main].into()
+            } else {
+                main.into()
+            };
+
+            let reg = focus::register_with_id(Spec::press(Some(Msg::Auto(!self.auto))));
+            let auto = ui::toggle_labeled(
+                tr("Show automatically after updates"),
+                self.auto,
+                reg.focused,
+                Msg::Auto,
+            );
+            let releases = focus::control(
+                ui::link(format!("{} ↗", tr("All changes on GitHub")), Msg::Releases),
+                Spec::press(Some(Msg::Releases)),
+                look.radius.s,
+            );
+            let close = focus::control(
+                ui::button_of(tr("Close"), Kind::Secondary).on_press(Msg::Close),
+                Spec::press(Some(Msg::Close)),
+                look.radius.l,
+            );
+            // A narrow window gets two lines, so the buttons keep their size.
+            let footer: Element<'_, Msg> = if wide {
+                row![auto, space::horizontal(), releases, close]
+                    .spacing(look.space.l)
+                    .align_y(Alignment::Center)
+                    .into()
+            } else {
+                column![
+                    auto,
+                    row![releases, space::horizontal(), close].align_y(Alignment::Center)
+                ]
+                .spacing(look.space.s)
+                .into()
+            };
+            let footer = container(footer).padding([look.space.m, look.space.xxl]);
+            let header = container(
+                row![
+                    ui::label(tr("What's new"), look.font.heading, c.text)
+                        .font(fonts::UI_SEMIBOLD)
+                        .width(Length::Fill),
+                    ui::icon_button(ui::Name::Close, tr("Close"), Kind::Ghost, Some(Msg::Close)),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding([look.space.m, look.space.xxl]);
+            column![header, rule(false), body, rule(false), footer]
+        });
+        let style = ui::style::boxed(c.window, c.border_strong, 1.0, look.radius.xl);
+        container(content)
+            .width(Length::Fixed(width))
+            .height(Length::Fixed(height))
+            .style(move |theme| overlay::faded(style(theme), anim))
+            .into()
+    }
+
+    /// The modal window over the whole app: it takes most of the room and follows the size of
+    /// the app window.
     pub fn view(&self, anim: f32, shown: Option<usize>) -> Element<'_, Msg> {
         responsive(move |window| {
-            let width = dim::scaled(560.0).min((window.width - 2.0 * dim::scaled(24.0)).max(0.0));
-            // The card's other parts (title, footer, padding, gaps) and the margin to the window edge.
-            let list_height =
-                (window.height - dim::scaled(2.0 * 40.0 + 170.0)).max(dim::scaled(80.0));
+            let margin = dim::scaled(24.0).min(window.width / 12.0);
+            let width = (window.width - 2.0 * margin).clamp(0.0, dim::scaled(1120.0));
+            let height = (window.height - 2.0 * margin).clamp(0.0, dim::scaled(800.0));
             overlay::modal(
-                self.panel(width, list_height, anim, shown),
+                self.panel(width, height, anim, shown),
                 Place::Center,
                 Some(Msg::Close),
                 anim,
@@ -475,33 +943,33 @@ mod tests {
         let releases = releases();
         let dir = temp_dir("on-start");
         // First start ever: no card, the version is remembered.
-        assert!(on_start(Some(&dir), false, "0.6.0", &releases).is_empty());
+        assert!(on_start(Some(&dir), false, "0.6.0", &releases, true).is_empty());
         assert_eq!(read_last_seen(&dir).as_deref(), Some("0.6.0"));
         // Same version again: no card.
-        assert!(on_start(Some(&dir), true, "0.6.0", &releases).is_empty());
+        assert!(on_start(Some(&dir), true, "0.6.0", &releases, true).is_empty());
         // An older version was remembered: the card, once.
         write_last_seen(&dir, "0.5.1").unwrap();
         assert_eq!(
-            versions(&on_start(Some(&dir), true, "0.6.0", &releases)),
+            versions(&on_start(Some(&dir), true, "0.6.0", &releases, true)),
             ["0.6.0"]
         );
         assert_eq!(read_last_seen(&dir).as_deref(), Some("0.6.0"));
         assert!(
-            on_start(Some(&dir), true, "0.6.0", &releases).is_empty(),
+            on_start(Some(&dir), true, "0.6.0", &releases, true).is_empty(),
             "shown once"
         );
         // An update from a version that did not remember anything.
         std::fs::remove_file(dir.join(FILE_NAME)).unwrap();
         assert_eq!(
-            versions(&on_start(Some(&dir), true, "0.6.0", &releases)),
+            versions(&on_start(Some(&dir), true, "0.6.0", &releases, true)),
             ["0.6.0"]
         );
         // No folder: nothing can be remembered, nothing is shown.
-        assert!(on_start(None, true, "0.6.0", &releases).is_empty());
+        assert!(on_start(None, true, "0.6.0", &releases, true).is_empty());
         // A folder that cannot be written: the card is shown anyway, nothing panics.
         let blocked = dir.join(FILE_NAME).join("inside");
         assert_eq!(
-            versions(&on_start(Some(&blocked), true, "0.6.0", &releases)),
+            versions(&on_start(Some(&blocked), true, "0.6.0", &releases, true)),
             ["0.6.0"]
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -515,6 +983,8 @@ mod tests {
         assert_eq!(key(Named::Enter), Some(KeyCommand::Close));
         assert_eq!(key(Named::ArrowUp), Some(KeyCommand::Line(-1)));
         assert_eq!(key(Named::ArrowDown), Some(KeyCommand::Line(1)));
+        assert_eq!(key(Named::ArrowLeft), Some(KeyCommand::Version(1)));
+        assert_eq!(key(Named::ArrowRight), Some(KeyCommand::Version(-1)));
         assert_eq!(key(Named::PageUp), Some(KeyCommand::Page(-1)));
         assert_eq!(key(Named::PageDown), Some(KeyCommand::Page(1)));
         assert_eq!(key(Named::Home), Some(KeyCommand::Home));
@@ -530,7 +1000,7 @@ mod tests {
 
     #[test]
     fn scroll_steps_scale_with_the_page() {
-        let mut state = State::new(releases());
+        let mut state = State::open(&releases(), "0.6.0", true);
         assert_eq!(
             state.scroll_amount(KeyCommand::Line(1)),
             Some(dim::scaled(40.0))
@@ -557,7 +1027,7 @@ mod tests {
     }
 
     #[test]
-    fn the_card_builds_in_every_scheme_at_other_scales_and_in_german() {
+    fn the_window_builds_in_every_scheme_at_other_scales_and_in_german() {
         use crate::colors::{self, Scheme};
         let cases = crate::schemes::all_cases();
         for (scheme, percent) in cases {
@@ -565,10 +1035,16 @@ mod tests {
             theme::dim::set_ui_scale(percent);
             for language in [i18n::Lang::En, i18n::Lang::De] {
                 i18n::set_language(language);
-                let state = State::new(changelog::embedded());
-                let _ = state.view(1.0, None);
-                let _ = state.view(0.4, Some(0));
-                let _ = State::new(Vec::new()).view(1.0, None);
+                for current in ["3.1.0", "3.0.0", "2.0.0"] {
+                    let mut state = State::open(&changelog::embedded(), current, true);
+                    for index in 0..state.entries().len().min(4) {
+                        state.select(index);
+                        let _ = state.view(1.0, None);
+                        let _ = state.view(0.4, Some(0));
+                    }
+                }
+                let _ = State::open(&[], "3.1.0", false).view(1.0, None);
+                let _ = State::open(&[], "x", false).view(1.0, None);
             }
         }
         i18n::set_language(i18n::Lang::En);
@@ -579,10 +1055,7 @@ mod tests {
     #[test]
     fn german_entries_exist() {
         i18n::set_language(i18n::Lang::De);
-        assert_eq!(
-            tr("What's new in Patina {version}"),
-            "Neuigkeiten in Patina {version}"
-        );
+        assert_eq!(tr("What's new"), "Neuigkeiten");
         assert_eq!(kind_label("Added"), "Hinzugefügt");
         assert_eq!(kind_label("Fixed"), "Behoben");
         assert_eq!(kind_label("Highlights"), "Das Wichtigste");
@@ -590,5 +1063,101 @@ mod tests {
         assert_eq!(kind_label("Custom"), "Custom");
         i18n::set_language(i18n::Lang::En);
         assert_eq!(kind_label("Added"), "Added");
+    }
+
+    fn two() -> Vec<Release> {
+        changelog::parse("## [3.0.0] - 2026-12-31\n### Added\n- a\n## [2.5.0] - 2026-12-30\n### Added\n- b\n## [2.5.0-rc.1]\n### Added\n- c\n## [2.0.0]\n### Fixed\n- d\n")
+    }
+
+    #[test]
+    fn the_version_list_is_newest_first_final_only_and_merges_highlights() {
+        let list = entries(&two(), "3.1.0");
+        let versions: Vec<&str> = list.iter().map(|e| e.version.as_str()).collect();
+        assert_eq!(versions, ["3.1.0", "3.0.0", "2.5.0", "2.0.0"]);
+        // 3.1.0 has highlights only, 2.5.0 a list of changes only, 3.0.0 has both.
+        assert!(list[0].notes.is_some() && list[0].release.is_none());
+        assert!(list[1].notes.is_some() && list[1].release.is_some());
+        assert!(list[2].notes.is_none() && list[2].release.is_some());
+        // Nothing newer than the running version, no development builds.
+        let versions: Vec<String> = entries(&two(), "3.0.0")
+            .into_iter()
+            .map(|e| e.version)
+            .collect();
+        assert_eq!(versions, ["3.0.0", "2.5.0", "2.0.0"]);
+        assert!(entries(&two(), "garbage").is_empty());
+    }
+
+    #[test]
+    fn the_window_opens_on_the_running_version_and_pages() {
+        let mut state = State::open(&two(), "3.0.0", true);
+        assert_eq!(state.shown().map(|e| e.version.as_str()), Some("3.0.0"));
+        assert!(state.step(1));
+        assert_eq!(state.shown().map(|e| e.version.as_str()), Some("2.5.0"));
+        assert!(state.step(1) && !state.step(1), "stops at the oldest");
+        assert!(
+            state.step(-1) && state.step(-1) && !state.step(-1),
+            "stops at the newest"
+        );
+        assert!(
+            !state.select(99) && !state.select(0),
+            "no change, no new page"
+        );
+        assert!(state.select(2));
+        // Another page: the ring starts over.
+        state.focus = focus::Ring::starting_at(3);
+        state.select(1);
+        assert_eq!(state.focus.current(), None);
+        // An empty list pages nowhere.
+        let mut none = State::open(&[], "x", true);
+        assert!(!none.step(1) && none.shown().is_none() && none.action(0).is_none());
+    }
+
+    #[test]
+    fn a_button_runs_its_action() {
+        let state = State::open(&[], "3.1.0", true);
+        let notes = whatsnew_data::notes_of("3.1.0").unwrap();
+        for (i, h) in notes.highlights.iter().enumerate() {
+            assert_eq!(state.action(i), Some(h.action));
+        }
+        assert_eq!(state.action(notes.highlights.len()), None);
+    }
+
+    #[test]
+    fn dates_read_in_both_languages() {
+        assert_eq!(iso_date("2026-12-31"), Some((2026, 12, 31)));
+        for bad in [
+            "",
+            "2026-13-01",
+            "2026-12",
+            "26-12-31",
+            "2026-12-31-1",
+            "2026-1-3",
+            "x-y-z",
+        ] {
+            assert_eq!(iso_date(bad), None, "{bad}");
+        }
+        assert_eq!(long_date("2026-12-31", i18n::Lang::De), "31. Dezember 2026");
+        assert_eq!(long_date("2026-03-05", i18n::Lang::En), "March 5, 2026");
+        assert_eq!(long_date("soon", i18n::Lang::En), "soon");
+        assert_eq!(short_date("2026-12-31", i18n::Lang::De), "31.12.2026");
+        assert_eq!(short_date("2026-12-31", i18n::Lang::En), "2026-12-31");
+    }
+
+    #[test]
+    fn a_version_with_highlights_counts_before_its_changelog_entry() {
+        // 3.1.0 has highlights in the program but no entry in this changelog.
+        let decision = decide(Some("3.0.0"), true, "3.1.0", &two());
+        assert_eq!(versions(&decision.show), ["3.1.0"]);
+        // The first start shows nothing.
+        assert!(decide(None, false, "3.1.0", &two()).show.is_empty());
+    }
+
+    #[test]
+    fn the_setting_keeps_the_window_from_opening_but_the_version_is_remembered() {
+        let dir = temp_dir("not-wanted");
+        write_last_seen(&dir, "3.0.0").unwrap();
+        assert!(on_start(Some(&dir), true, "3.1.0", &two(), false).is_empty());
+        assert_eq!(read_last_seen(&dir).as_deref(), Some("3.1.0"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

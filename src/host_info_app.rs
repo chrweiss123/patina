@@ -212,6 +212,7 @@ pub fn card(id: PaneId, entries: &[Entry]) -> Element<'_, Message> {
         .padding(dim::space_xs())
         .on_press(Message::HostInfo(Msg::Close(id)))
         .style(theme::button_style(ButtonKind::Ghost));
+    let close = crate::tip::tip(close, tr("Close"), crate::tip::Position::Bottom);
     let head = row![
         container(overlay::section_label(tr("Host info"))).width(Length::Fill),
         close

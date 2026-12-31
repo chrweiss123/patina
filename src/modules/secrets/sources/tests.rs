@@ -327,18 +327,85 @@ fn keepass_file_added_unlocked_listed_and_locked_with_the_vault() {
         std::thread::sleep(Duration::from_millis(20));
     }
     // Remove: the settings forget the file.
-    app.secrets.opened(
-        crate::modules::secrets::vault::Vault::unlock(
+    app.secrets
+        .opened(crate::modules::secrets::session::testing::open(
             app.secrets.path().unwrap(),
-            &crate::modules::secrets::vault::Password::new(b"correct horse battery"),
-            &crate::modules::secrets::vault::NoFido,
-        )
-        .unwrap(),
-    );
+            crate::modules::secrets::session::testing::PASSWORD,
+        ));
     sources_msg(&mut app, PageMsg::AskRemove(id.clone()));
     sources_msg(&mut app, PageMsg::Remove);
     assert!(app.settings.secrets.kdbx_files.is_empty());
     assert!(app.secret_sources.find(&id).is_none());
+}
+
+/// Regression: a KeePass file removed on the Sources page came back when the settings dialog
+/// closed (or another setting was changed): the dialog's list row still held the old list.
+#[test]
+fn a_removed_keepass_file_stays_removed_when_the_dialog_closes_or_changes_another_setting() {
+    let dir = TempDir::new();
+    let first = kdbx_copy(&dir.0, "argon2id-chacha20.kdbx", "work.kdbx");
+    let second = kdbx_copy(&dir.0, "aes-kdf.kdbx", "home.kdbx");
+    let (mut app, _vault_dir, _) = app_with(&[], true);
+    app.settings.secrets.kdbx_files =
+        vec![first.display().to_string(), second.display().to_string()];
+    open_page(&mut app);
+    let ids: Vec<String> = app.secret_sources.list.iter().map(|s| s.id()).collect();
+    assert_eq!(ids.len(), 2);
+    // The page was drawn with its rows (the list row of the settings keeps its own state).
+    let _ = crate::modules::secrets::settings::view(&app.settings_dialog.as_ref().unwrap().secrets);
+    sources_msg(&mut app, PageMsg::AskRemove(ids[0].clone()));
+    sources_msg(&mut app, PageMsg::Remove);
+    assert_eq!(
+        app.settings.secrets.kdbx_files,
+        [second.display().to_string()]
+    );
+    // Another setting changes through the dialog: the removed file stays away.
+    let _ = app.update(Message::Settings(SettingsMessage::Item(
+        crate::settings_app::items::Msg::Set(
+            "secrets.lock_after_minutes",
+            patina_settings::Value::Int(20),
+        ),
+    )));
+    // The Secrets page is a confirm page: the change waits until it is applied.
+    assert_eq!(app.settings.secrets.lock_after_minutes, 15);
+    assert_eq!(
+        app.settings.secrets.kdbx_files,
+        [second.display().to_string()]
+    );
+    let _ = app.update(Message::Settings(SettingsMessage::ApplyPending));
+    assert_eq!(app.settings.secrets.lock_after_minutes, 20);
+    assert_eq!(
+        app.settings.secrets.kdbx_files,
+        [second.display().to_string()]
+    );
+    // And closing the dialog does not write the old list back.
+    let _ = app.update(Message::Settings(SettingsMessage::Close));
+    assert_eq!(
+        app.settings.secrets.kdbx_files,
+        [second.display().to_string()]
+    );
+    assert_eq!(app.secret_sources.list.len(), 1);
+}
+
+/// Regression: the list shows a path once, so a second item for it (here with a key file, as a
+/// hand edit or an old version left it) came forward when the shown one was removed.
+#[test]
+fn removing_a_keepass_file_removes_every_item_for_its_path() {
+    let dir = TempDir::new();
+    let file = kdbx_copy(&dir.0, "argon2id-chacha20.kdbx", "work.kdbx");
+    let key = kdbx_copy(&dir.0, "ops-day-v2.keyx", "ops.keyx");
+    let (mut app, _vault_dir, _) = app_with(&[], true);
+    app.settings.secrets.kdbx_files = vec![
+        file.display().to_string(),
+        format!("{}\t{}", file.display(), key.display()),
+    ];
+    open_page(&mut app);
+    assert_eq!(app.secret_sources.list.len(), 1);
+    let id = app.secret_sources.list[0].id();
+    sources_msg(&mut app, PageMsg::AskRemove(id));
+    sources_msg(&mut app, PageMsg::Remove);
+    assert!(app.settings.secrets.kdbx_files.is_empty());
+    assert!(app.secret_sources.list.is_empty());
 }
 
 #[test]
@@ -970,34 +1037,24 @@ fn a_vault_lock_locks_only_what_patina_unlocked() {
         .all(|s| s.view.state.is_none() && !s.opened));
 }
 
-/// A screen lock the test sets (`true`: locked since the last look).
-#[derive(Clone, Default)]
-struct FakeScreen(Arc<std::sync::atomic::AtomicBool>);
-
-impl crate::modules::secrets::vault::ScreenLock for FakeScreen {
-    fn locked_since_last(&mut self) -> bool {
-        self.0.swap(false, Ordering::AcqRel)
-    }
-}
-
 /// Attack: the screen locked a moment ago (the regular check, every 5 s, has not seen it) and
 /// someone at the keyboard unlocks a password manager, or an unlock ends just then: the vault
 /// locks first, nothing stays open.
 #[test]
 fn a_screen_lock_not_seen_yet_wins_over_a_password_manager_unlock() {
     let (mut app, _dir, _) = app_with(&[], true);
-    let screen = FakeScreen::default();
+    let screen = crate::modules::secrets::session::signals::fake::FakeSignals::default();
     app.secrets = std::mem::replace(
         &mut app.secrets,
-        crate::modules::secrets::vault::Secrets::new(None),
+        crate::modules::secrets::session::Secrets::new(None),
     )
-    .with_screen(Box::new(screen.clone()));
+    .with_signals(Box::new(screen.clone()));
     let provider = FakeProvider::new("bitwarden", &[("r1", "web01", "", "")], false);
     add_source(&mut app, SourceKind::Bitwarden, None, provider.clone());
     open_page(&mut app);
     sources_msg(&mut app, PageMsg::OpenUnlock("bitwarden".into()));
     sources_msg(&mut app, PageMsg::Input(Field::Password, typed("master")));
-    screen.0.store(true, Ordering::Release);
+    screen.screen_lock();
     sources_msg(&mut app, PageMsg::Unlock);
     assert!(
         !app.secrets.is_unlocked(),
@@ -1007,14 +1064,11 @@ fn a_screen_lock_not_seen_yet_wins_over_a_password_manager_unlock() {
     assert_eq!(provider.state(), ProviderState::Locked);
     assert!(page(&app).password.is_empty());
     // Unlocked again; an unlock that ends right after a screen lock is undone.
-    app.secrets.opened(
-        crate::modules::secrets::vault::Vault::unlock(
+    app.secrets
+        .opened(crate::modules::secrets::session::testing::open(
             app.secrets.path().unwrap(),
-            &crate::modules::secrets::vault::Password::new(b"correct horse battery"),
-            &crate::modules::secrets::vault::NoFido,
-        )
-        .unwrap(),
-    );
+            crate::modules::secrets::session::testing::PASSWORD,
+        ));
     let _ = app.secret_sources_sync();
     let epoch = app.secret_sources.epoch;
     let looked = look(
@@ -1023,7 +1077,7 @@ fn a_screen_lock_not_seen_yet_wins_over_a_password_manager_unlock() {
         Some(Unlock::Master(Zeroizing::new(b"master".to_vec()))),
     );
     assert!(looked.opened);
-    screen.0.store(true, Ordering::Release);
+    screen.screen_lock();
     let _ = app.update(Message::Secrets(
         crate::modules::secrets::app::Msg::Sources(Done::Looked(looked)),
     ));
@@ -1261,16 +1315,16 @@ fn a_request_after_a_screen_lock_not_seen_yet_gets_nothing() {
         true,
     );
     app.settings.secrets.script_access = crate::modules::secrets::vault::Approval::Free;
-    let screen = FakeScreen::default();
+    let screen = crate::modules::secrets::session::signals::fake::FakeSignals::default();
     app.secrets = std::mem::replace(
         &mut app.secrets,
-        crate::modules::secrets::vault::Secrets::new(None),
+        crate::modules::secrets::session::Secrets::new(None),
     )
-    .with_screen(Box::new(screen.clone()));
+    .with_signals(Box::new(screen.clone()));
     // Without the screen lock the request is served at once.
     let rx = ask(&mut app, &["free-one"]);
     assert!(rx.try_recv().is_ok());
-    screen.0.store(true, Ordering::Release);
+    screen.screen_lock();
     let rx = ask(&mut app, &["free-one"]);
     assert!(
         !app.secrets.is_unlocked(),

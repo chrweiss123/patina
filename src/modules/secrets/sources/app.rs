@@ -656,10 +656,12 @@ impl App {
                 match file {
                     Some(file) => {
                         let mut settings = self.settings.clone();
-                        settings
-                            .secrets
-                            .kdbx_files
-                            .retain(|item| KdbxFile::from_config(item).as_ref() != Some(&file));
+                        // Every item for this path goes, also one with another key file: the
+                        // list shows a path once (`configured`), so a twin left behind would
+                        // take the place of the source that was just removed.
+                        settings.secrets.kdbx_files.retain(|item| {
+                            KdbxFile::from_config(item).is_none_or(|other| other.path != file.path)
+                        });
                         // The source goes (and is locked) when the settings no longer name it.
                         let task = self.update_message(Message::settings_changed(settings));
                         let follow = self.secret_sources_follow_settings();

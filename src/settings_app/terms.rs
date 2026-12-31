@@ -148,7 +148,7 @@ impl Entry {
 
 use Category::{
     Ai, Appearance, Extras, General, Hosts, Keys, Layouts, Library, Meter, Modules, Plugins,
-    Policy, Privacy, Profiles, Remote, Rights, Rules, Secrets, Snippets, System, Terminal,
+    Policy, Privacy, Profiles, Remote, Rights, Rules, Secrets, Snippets, System, Terminal, Theme,
     Transfer, Tunnels, Vpn,
 };
 
@@ -166,7 +166,16 @@ pub const ENTRIES: &[Entry] = &[
     part(General, "Dropdown window").keywords(&["quake", "toggle"]),
     // Appearance
     whole(Appearance),
+    whole(Theme).keywords(&[
+        "theme editor",
+        "color scheme",
+        "farbschema",
+        "farben",
+        "kontrast",
+        "contrast",
+    ]),
     part(Appearance, "Color scheme").keywords(&["theme", "dark", "light", "thema", "farben"]),
+    part(Appearance, "Accent color").keywords(&["colour", "accent", "akzent", "farbe"]),
     part(Appearance, "Font").keywords(&["font size", "family", "schrift"]),
     part(Appearance, "Transparency").keywords(&["opacity", "deckkraft"]),
     // Terminal
@@ -410,6 +419,7 @@ pub const ENTRIES: &[Entry] = &[
     row(Ai, Some("What the AI agent may do"), "Writing and changing"),
     row(Ai, Some("What the AI agent may do"), "Credentials"),
     part(Ai, "Where commands run"),
+    part(Ai, "When a session ends"),
     part(Ai, "Reach and hints"),
     part(Ai, "Plugin data"),
     // Export & Import

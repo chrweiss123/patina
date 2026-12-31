@@ -41,6 +41,14 @@ systemctl is-active {{service}}
 - Headings (`#` to `######`) and paragraphs are shown as text. Everything else of Markdown
   (lists, links, emphasis) is shown as it is written.
 
+## Runbooks from the AI agent
+
+The [AI agent](ai-agent.md#documentation-from-sessions) can propose a runbook from a session.
+It is shown as a draft you edit and save; saving creates a new file in this folder, never
+replaces one. The file starts with a line that says it was created with the AI assistant, the
+date and the session id. The commands in it are text like in any runbook: nothing runs until
+you run the step and confirm it.
+
 ## Using it
 
 1. Press **Ctrl+Shift+Alt+B** or choose **Show or hide runbooks** in the command palette.

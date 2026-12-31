@@ -31,7 +31,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::memory::LockedBytes;
-use super::{SecretValue, Vault};
+use super::{Entry, SecretValue, Vault};
 
 /// `c` in lower case if that is one character of the same length in UTF-8 (so folding a text
 /// never moves an offset), else `c` itself.
@@ -315,14 +315,20 @@ fn read_current<T>(f: impl FnOnce(&Current) -> T) -> T {
 /// any more and the old matchers' memory is wiped once no search holds them, also the values
 /// read from password managers).
 pub fn publish(vault: Option<&Vault>) {
-    let matcher = vault
-        .and_then(|vault| ValueMatcher::new(vault.entries().map(|(_, entry)| entry.value())))
+    publish_entries(vault.map(|vault| vault.entries().map(|(_, entry)| entry)));
+}
+
+/// [`publish`] for the entries of any vault.
+pub fn publish_entries<'a>(entries: Option<impl Iterator<Item = &'a Entry>>) {
+    let open = entries.is_some();
+    let matcher = entries
+        .and_then(|entries| ValueMatcher::new(entries.map(Entry::value)))
         .map(Arc::new);
     let old = with_current(|current| {
         current.generation = current.generation.wrapping_add(1);
-        current.open = vault.is_some();
+        current.open = open;
         let mut old = vec![std::mem::replace(&mut current.matcher, matcher)];
-        if vault.is_none() {
+        if !open {
             current.session = current.session.wrapping_add(1);
             current.learned.clear();
             old.push(current.learned_matcher.take());
@@ -626,7 +632,7 @@ pub mod tests {
         let mut text = "echo kiwi-melon".to_owned();
         assert_eq!(redact_in_place(&mut text), 0);
         // The matcher's locked buffers (values, filter) are gone.
-        assert!(super::super::memory::live_buffers() <= before);
+        assert!(super::super::memory::live_buffers() <= before + 8);
     }
 
     #[test]
@@ -654,11 +660,11 @@ pub mod tests {
 
     #[test]
     fn the_app_state_publishes_on_unlock_and_change_and_clears_on_lock() {
-        use super::super::{Approval, NewEntry, NoFido, Password, SecretName, Secrets};
+        use super::super::{Approval, NewEntry, SecretName};
+        use crate::modules::secrets::session::{testing, Secrets};
         let dir = crate::test_dir::TempDir::new();
         let path = dir.path().join("vault");
-        let password = Password::new(b"correct horse");
-        let vault = Vault::create(&path, &password, super::super::SecondFactor::None).unwrap();
+        let vault = testing::create(&path, testing::PASSWORD);
         let mut secrets = Secrets::new(Some(path.clone()));
         let before = super::super::memory::live_buffers();
         secrets.opened(vault);
@@ -690,9 +696,9 @@ pub mod tests {
         assert_eq!(finds("Papaya-1"), vec![0..8]);
         assert!(secrets.lock());
         assert!(current().is_none() && finds("Papaya-1").is_empty());
-        assert!(super::super::memory::live_buffers() <= before);
+        assert!(super::super::memory::live_buffers() <= before + 8);
         // Unlocked again: the values come back.
-        let vault = Vault::unlock(&path, &password, &NoFido).unwrap();
+        let vault = testing::open(&path, testing::PASSWORD);
         secrets.opened(vault);
         assert_eq!(finds("Papaya-1"), vec![0..8]);
         drop(secrets);

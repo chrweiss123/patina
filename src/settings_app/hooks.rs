@@ -8,13 +8,13 @@ use crate::i18n::tr;
 use crate::settings_pages as pages;
 use crate::settings_ui::{Category, Message};
 use iced::Element;
-use patina_settings::Item;
+use patina_settings::{Item, Value};
 
 /// Items a hook draws itself: the page leaves them out.
 pub fn drawn_elsewhere(key: &str) -> bool {
     matches!(
         key,
-        "appearance.scheme" | "appearance.font_size" | "appearance.ligatures"
+        "appearance.scheme" | "appearance.accent" | "appearance.font_size" | "appearance.ligatures"
     ) || key.starts_with("editor.")
         || key.starts_with("recording.")
 }
@@ -171,6 +171,20 @@ fn appearance_head<'a>(v: &View<'a>) -> Vec<Element<'a, Message>> {
         pages::scheme_cards(v.settings)
     ]
     .spacing(dim::space_m());
+    let accent = column![
+        pages::heading(tr("Accent color")),
+        crate::accent::view(
+            &v.settings.appearance.accent,
+            v.items.text.get("appearance.accent").map(String::as_str),
+            crate::colors::scheme(),
+            |text| Message::Item(super::items::Msg::Set(
+                "appearance.accent",
+                Value::Text(text)
+            )),
+            |text| Message::Item(super::items::Msg::Text("appearance.accent", text)),
+        )
+    ]
+    .spacing(dim::space_m());
     let mut font = vec![];
     if let Some(item) = v.schema.item("appearance.font_size") {
         if let Some(size) = control(v, item, "appearance.font_size") {
@@ -193,6 +207,7 @@ fn appearance_head<'a>(v: &View<'a>) -> Vec<Element<'a, Message>> {
     }
     vec![
         schemes.into(),
+        accent.into(),
         column![
             pages::heading(tr("Font")),
             column(font).spacing(dim::space_s())

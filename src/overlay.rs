@@ -595,10 +595,8 @@ pub fn switch_style(_: &iced::Theme, status: toggler::Status) -> toggler::Style 
 
 /// A switch without a label (settings rows put the label beside it).
 pub fn switch_bare<'a, M: 'a>(on: bool, on_toggle: impl Fn(bool) -> M + 'a) -> Element<'a, M> {
-    toggler(on)
+    crate::ui::switch::Switch::new(on, dim::scaled(20.0), switch_style)
         .on_toggle(on_toggle)
-        .size(dim::scaled(20.0))
-        .style(switch_style)
         .into()
 }
 

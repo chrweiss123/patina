@@ -352,3 +352,41 @@ fn the_panel_builds_in_every_state_scheme_scale_and_language() {
     crate::i18n::set_language(crate::i18n::Lang::En);
     crate::colors::set_scheme(crate::schemes::Scheme::PatinaDark);
 }
+
+#[test]
+fn drafts_and_the_history_offer_show_as_cards_and_count_in_the_bar() {
+    let server = Server::start();
+    let dir = TempDir::new();
+    let mut app = app_with(&server, &dir.join("state"));
+    app.config_file.path = Some(dir.join("config").join("config.toml"));
+    server.set_reply("```tool\n{\"tool\":\"write_runbook\",\"title\":\"Free disk space\",\"steps\":[{\"text\":\"Find the big directories.\",\"command\":\"du -xh /var | sort -h | tail\"}],\"tags\":[\"disk\"]}\n```\n");
+    no_folder(&mut app);
+    start(&mut app, "why is the disk full?");
+    run_once(&mut app);
+    assert_eq!(app.ai.session_docs.drafts.len(), 1);
+    assert_eq!(app.agent_docs_waiting(), 1);
+    // The run is stopped: the status item still tells that a draft waits and opens the panel.
+    ui(&mut app, Msg::Stop);
+    let item = app.agent_status_item("ai.agent", &app.w);
+    if let Some(item) = item {
+        assert!(matches!(item.agent, Some(Msg::Open)) || matches!(item.agent, Some(Msg::Panic)));
+    }
+    app.ai.session_docs.offer = Some(crate::modules::ai::agent::session::Offer {
+        title: "Session".into(),
+        text: "text".into(),
+        messages: 3,
+    });
+    assert_eq!(app.agent_docs_waiting(), 2);
+    for language in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
+        crate::i18n::set_language(language);
+        for scheme in crate::schemes::BUILT_IN {
+            crate::colors::set_scheme(scheme);
+            let _ = app.view();
+        }
+    }
+    let id = app.ai.session_docs.drafts[0].id;
+    ui(&mut app, Msg::DraftEdit(id));
+    let _ = app.view();
+    crate::i18n::set_language(crate::i18n::Lang::En);
+    crate::colors::set_scheme(crate::schemes::Scheme::PatinaDark);
+}

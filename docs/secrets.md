@@ -5,8 +5,9 @@ and, when you allow it, for your scripts.
 
 ## The vault
 
-The vault is one file in Patina's data folder (`~/.local/share/patina/secrets/vault`, see
-[Files and formats](formats.md#secrets-vault)). It is encrypted as a whole: the names of your
+The vault is one file in Patina's data folder (`~/.local/share/patina/secrets/vault2`, the
+format is in [The vault format 2](vault-format.md); a vault of version 3.0 is offered for
+takeover, see below). It is encrypted as a whole: the names of your
 secrets are as hidden as their values. Each secret has a name, a value, optionally a user name
 and a note, an approval level and a list of places where it is used (a host, a runbook).
 
@@ -19,30 +20,123 @@ The approval level says how scripts may read a secret: **free** while the vault 
 **blocked** for scripts. Where a general level and a secret's level differ, the stricter one
 applies.
 
-## Password and security key
+## Password, security keys and key file
 
 The vault password needs at least 8 characters; a long passphrase is better. It cannot be
-recovered: without it the vault stays closed.
+recovered: without it (and without the recovery code, if you made one) the vault stays closed.
 
-Optionally a security key (a YubiKey or another FIDO2 key) becomes a second factor: then the
-vault opens only with the password **and** a touch of that key. Patina uses the command line
-tools of libfido2 for it; install them with `sudo apt install fido2-tools` (Patina never
-installs anything). A key with a FIDO2 PIN asks for it once, when it is set up.
+Each way into the vault is a **lock** on the same key: the password, a security key, a
+recovery code. See [The vault format 2](vault-format.md) for how they work.
 
-Keep a second way in: a vault tied to a security key does not open when the key is lost.
+- **Security key** (a YubiKey or another FIDO2 key with `hmac-secret`): with one, the vault
+  opens only with the password **and** a touch of that key. Patina uses the command line tools
+  of libfido2 for it; install them with `sudo apt install fido2-tools` (Patina never installs
+  anything). A key with a FIDO2 PIN asks for it once, when it is set up. Setting up takes two
+  touches, unlocking one.
+- **A spare key.** Every key has a lock of its own. With exactly one key the page recommends a
+  second one: a lost only key, with the password, is the end of the vault (the recovery code is
+  the other way in). Remove a lost key's lock from the Protection page.
+- **Key file** (optional): any file, up to 256 MiB, as a second factor instead of or besides a
+  key. Patina uses a hash of its contents and stores neither the path nor anything that would
+  let someone check a guess without the password. You pick the file at every unlock; it is never
+  printed.
+- **Recovery code**: shown once when the vault is made (or on "New recovery code", which voids
+  the old one). Write it down; it opens the vault without the password and the factors.
+
+Adding the first key or key file takes away the locks that need the password only, so the
+factor is really required.
 
 ## Locking
 
-The vault locks itself after 10 minutes without use (`lock_after_minutes` in the
-[`[secrets]` section](configuration.md), 1 to 720) and within seconds when the screen locks. Time
-asleep counts as unused time. Reading a secret from a script does not count as use, so a
-script cannot keep the vault open. Locking wipes the key and every decrypted value from
-memory.
+Settings → Secrets → *Locking and notices*. Every rule is of one of three kinds: *free*,
+*with warning* (turning the protection down asks first) or *fixed*.
 
-Patina learns of a screen lock from the desktop over D-Bus (logind's `Lock`, or the screen
-saver's `ActiveChanged`, as GNOME, KDE and Xfce send them). A screen locker that tells neither
-(for example a bare `swaylock` or `i3lock`) is not noticed; then only the idle time locks the
-vault, so choose it short.
+| rule | kind | default |
+|---|---|---|
+| Lock when the screen locks | with warning | on |
+| Lock after being idle (`lock_after_minutes`) | free, 1 to 240 min | 15 min |
+| Lock when the machine sleeps | fixed | always |
+| Lock when Patina quits | fixed | always |
+| Unlock again after at most (`max_unlocked_hours`) | free: 4, 8, 12 or 24 h | 12 h |
+| Notice after an automatic lock (`lock_notice`) | free | on |
+| Pending accesses expire after (`pending_minutes`) | free, 1 to 30 min | 10 min |
+| Quick unlock (`quick_unlock`) | with warning | off |
+| Clear a copied secret after (`clipboard_clear_seconds`) | free, 0 or 5 to 300 s | 30 s |
+
+The settings are in the [`[secrets]` section](configuration.md). A [system
+policy](policy.md#settings-that-are-not-rights) can only tighten them; the page shows the value that applies and
+which rules the policy holds.
+
+- The **idle time** counts from the last use. Reading a secret from a script does not count as
+  use, so a script cannot keep the vault open.
+- The **longest time unlocked** counts from the last unlock with the password (or recovery
+  code): neither use nor a quick unlock extends it.
+- After an **automatic** lock a bar shows the reason and the local time and stays until you
+  dismiss it or unlock; it takes no focus. A lock you ask for leaves no bar.
+- Locking wipes the key and every decrypted value from memory. A job that holds the vault
+  (changing the password, a new key) when a lock comes is wiped when it returns.
+- The status bar item "Secrets state" shows "Secrets open · 12 min" with the minutes until the
+  vault locks by itself, or "Secrets locked" (with the number of waiting accesses).
+
+Patina learns of a screen lock and of a sleep from the desktop over D-Bus (logind's `Lock` and
+`PrepareForSleep`, the screen saver's `ActiveChanged`, as GNOME, KDE and Xfce send them). While
+the vault is open Patina holds a short sleep delay, so the key is wiped before the machine
+sleeps. A screen locker that tells neither (for example a bare `swaylock` or `i3lock`) is not
+noticed; then only the idle time locks the vault, so choose it short.
+
+## Quick unlock
+
+After the idle lock, the vault can open again without the password: **Settings → Secrets →
+Quick unlock**, *Off*, *Keyring* or *TPM 2.0*.
+
+- Only the **idle lock** leaves a way back. A screen lock, a sleep, a restart, quitting, a lock
+  you ask for, the longest time unlocked and any failure end it. It works once and for the
+  minutes you set (`quick_unlock_minutes`, 5 to 1440, default 60).
+- It never stores the password or the vault key on disk in the clear. At the idle lock the key
+  is sealed under a fresh random key; the sealed file sits in the private runtime folder (RAM
+  disk), the fresh key in the system keyring (Secret Service) or sealed by the TPM to the state
+  of the platform's secure boot (PCR 7; it needs `tpm2-tools` and access to `/dev/tpmrm0`,
+  usually the group `tss`). Neither half alone opens anything.
+- The time of the last full unlock travels with it, so it never extends "unlock again after at
+  most".
+- Quick unlock is off where the system policy forbids it. If the keyring is locked or the TPM
+  is not usable, the page says why and the vault is locked as usual.
+
+Anyone at your unlocked session can use it until it ends: turn it on only where that is fine.
+
+## Pending accesses
+
+A script that asks while the vault is locked waits (at most `pending_minutes`, then it gets
+"locked"). The notice bar lists them: the program, the secret, how long ago. **Release** works
+only after you unlock, **one at a time**, and always asks once more, even for a secret whose
+level is *free*: you did not see that request when you unlocked. A secret that needs a touch
+still needs it. **Deny** works at any time. Nothing is released by unlocking alone.
+
+## The vault of version 3.0
+
+A vault made by 3.0 (format 1) is not changed or deleted. At the first start with it Patina asks
+"Take over the vault?"; until you say yes, the secrets features show "migration pending". Taking
+over asks for the old password, makes a **backup copy** of the old file first (next to it, mode
+600), shows the progress and makes a new vault with a recovery code. The old file stays where it
+is, unused. A vault with a security key needs the key for the takeover.
+
+## Tools
+
+- **Password generator**: random passwords (8 to 128 characters; lower case, upper case, digits,
+  symbols; without look-alike characters if you like; every chosen kind appears) and
+  passphrases (3 to 12 words from Patina's own list of 2048 words, 11 bits per word; a
+  separator, capital letters, a digit). It uses the system's random numbers, draws without
+  bias and shows the entropy in bits. The EFF word list was not used: its licence (CC BY 3.0 US)
+  does not sit cleanly in a GPL-3.0-or-later program; Patina's list was written for it.
+- **Clipboard**: a copied secret leaves the clipboard after the set time (30 s by default), but
+  only if the clipboard still holds exactly that text; if you copied something else, it stays.
+  Patina keeps only a keyed digest of the copy for this, never the text.
+- **Rotation reminders**: secrets whose value is older than `rotation_days` (0 = off), or than a
+  limit of their own: a line `rotate: 90d` (1 to 3650 days) or `rotate: off` in the note.
+- **Health check**: lists secrets with the same value (found without printing or comparing
+  values openly), old secrets, secrets nobody read for half a year according to the
+  [access log](#scripts) (skipped when the log does not reach back that far), and secrets
+  without a place of use. It shows names and numbers, never values.
 
 ## The Secrets page
 
@@ -192,8 +286,9 @@ read the whole password manager while it is unlocked. Its value is read after yo
 only if the name still leads to the same entry in a fresh listing (an entry renamed since is
 "not found"); a value that was read while the vault locked is dropped.
 
-- **free**: answered at once while the vault is unlocked. While it is locked, Patina asks for
-  the vault password first; nothing is ever free while locked.
+- **free**: answered at once while the vault is unlocked. While it is locked, the request
+  waits as a [pending access](#pending-accesses); after the unlock it still needs one release.
+  Nothing is ever free while locked.
 - **confirm**: a card in Patina names the secrets and the program that asks (its path, process
   id, command line, folder and the program that started it), with **Deny** and **Allow once**.
   "Allow once" works only a moment after the card appears (and a moment after Tab moved to
@@ -278,20 +373,22 @@ plugin.
 
 ## How it is protected
 
-- The key (256 bits) comes from your password through Argon2id (RFC 9106) with 512 MiB of
-  memory and 3 passes (about 0.6 seconds on a current laptop; never less than 256 MiB and 3
-  passes), with a random salt. A vault file that asks for more than twice that (1 GiB, 6 passes,
-  8 lanes) is refused before any work: a damaged or hostile file cannot make Patina allocate
-  gigabytes or compute for minutes. With a security key, its `hmac-secret` answer is mixed in
-  (HKDF-SHA-512): neither the password nor the key alone opens the vault.
-- The file is encrypted and authenticated with XChaCha20-Poly1305, with a new random nonce for
-  every write; the header is authenticated too. A wrong password and a changed file give the
-  same message.
+- The key comes from your password through Argon2id (RFC 9106). Three presets: *Standard*
+  (256 MiB, 3 passes), *High* (1 GiB, 4 passes, the default) and *Maximum* (2 GiB, 6 passes); a
+  file that asks for more than the limits is refused before any work: a damaged or hostile file
+  cannot make Patina allocate gigabytes or compute for minutes. A security key's `hmac-secret`
+  answer and a key file are mixed in (HKDF-SHA-512): neither the password nor the factor alone
+  opens the vault.
+- The vault key is random and wrapped once per lock. Entries are sealed with XChaCha20-Poly1305,
+  AES-256-GCM-SIV or both one after the other, each with a key commitment; the header is
+  authenticated too. A wrong password and a changed file give the same message. A counter in
+  the system keyring catches a file that was put back to an older state or weakened.
 - In memory, the key and the values sit in pages that are locked into RAM (never swapped, as
   far as the system's limit for locked memory allows), left out of core dumps and wiped after
   use. Values never appear in logs or error messages.
 - The file has mode 600 in a folder with mode 700, is written atomically and never through a
-  link.
+  link. Automatic backups are made before risky changes.
+- All details, with the limits, in [The vault format 2](vault-format.md).
 
 ## Switching it off
 

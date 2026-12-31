@@ -215,8 +215,24 @@ fn tone(solid: Color, text: Color, card: Color, window: Color) -> Tone {
 
 /// The tokens of `scheme` with the user's `accent` (`None`: the scheme's own).
 pub fn resolve(scheme: Scheme, accent: Option<Color>, reduce_motion: bool) -> Look {
-    let t = scheme.tokens();
-    let core = crate::tokens_iced::for_mode(crate::tokens_iced::mode_of(scheme.light()));
+    resolve_def(
+        scheme.tokens(),
+        scheme.light(),
+        scheme.semantic(),
+        accent,
+        reduce_motion,
+    )
+}
+
+/// [`resolve`] for colours that are no registered scheme (the preview of the theme editor).
+pub fn resolve_def(
+    t: &theme::Tokens,
+    light: bool,
+    semantic: crate::schemes::Semantic,
+    accent: Option<Color>,
+    reduce_motion: bool,
+) -> Look {
+    let core = crate::tokens_iced::for_mode(crate::tokens_iced::mode_of(light));
     let k = &core.color;
     let rgb = |c: patina_tokens::Rgba| crate::tokens_iced::color(c);
 
@@ -255,6 +271,15 @@ pub fn resolve(scheme: Scheme, accent: Option<Color>, reduce_motion: bool) -> Lo
     let text = readable(flat(t.text, card), &surfaces, AA_TEXT);
     let muted = readable(flat(t.text_secondary, card), &surfaces, AA_TEXT);
 
+    // A custom scheme may set a status colour itself: it is the dot and the text colour, and the
+    // tokens pull both until they are readable.
+    let status = |own: Option<Color>, solid: Color, text: Color| match own {
+        Some(c) => {
+            let c = flat(c, card);
+            tone(c, c, card, window)
+        }
+        None => tone(solid, text, card, window),
+    };
     let colors = Colors {
         window,
         card,
@@ -270,10 +295,10 @@ pub fn resolve(scheme: Scheme, accent: Option<Color>, reduce_motion: bool) -> Lo
         shadow: flat(t.shadow, BLACK),
         focus: readable(flat(t.focus_ring, card), &[card, window, raised], AA_UI),
         accent,
-        success: tone(rgb(k.success), rgb(k.success_text), card, window),
-        warning: tone(rgb(k.yellow), rgb(k.yellow_text), card, window),
-        danger: tone(rgb(k.red), rgb(k.red_text), card, window),
-        info: tone(rgb(k.info), rgb(k.info_text), card, window),
+        success: status(semantic.success, rgb(k.success), rgb(k.success_text)),
+        warning: status(semantic.warning, rgb(k.yellow), rgb(k.yellow_text)),
+        danger: status(semantic.danger, rgb(k.red), rgb(k.red_text)),
+        info: status(semantic.info, rgb(k.info), rgb(k.info_text)),
         purple: tone(rgb(k.purple), rgb(k.purple_text), card, window),
     };
 
@@ -366,9 +391,20 @@ impl Look {
 
 #[cfg(not(test))]
 mod live {
+    use super::Look;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::Mutex;
     static ACCENT: AtomicU32 = AtomicU32::new(0);
     static REDUCE: AtomicBool = AtomicBool::new(false);
+    static PREVIEW: Mutex<Option<Look>> = Mutex::new(None);
+    pub fn preview() -> Option<Look> {
+        PREVIEW.lock().ok().and_then(|look| *look)
+    }
+    pub fn set_preview(look: Option<Look>) {
+        if let Ok(mut slot) = PREVIEW.lock() {
+            *slot = look;
+        }
+    }
     pub fn accent() -> u32 {
         ACCENT.load(Ordering::Relaxed)
     }
@@ -386,10 +422,18 @@ mod live {
 // Tests run in parallel: each thread has its own values.
 #[cfg(test)]
 mod live {
+    use super::Look;
     use std::cell::Cell;
     thread_local! {
         static ACCENT: Cell<u32> = const { Cell::new(0) };
         static REDUCE: Cell<bool> = const { Cell::new(false) };
+        static PREVIEW: Cell<Option<Look>> = const { Cell::new(None) };
+    }
+    pub fn preview() -> Option<Look> {
+        PREVIEW.with(Cell::get)
+    }
+    pub fn set_preview(look: Option<Look>) {
+        PREVIEW.with(|slot| slot.set(look));
     }
     pub fn accent() -> u32 {
         ACCENT.with(Cell::get)
@@ -428,9 +472,16 @@ pub fn reduce_motion() -> bool {
     live::reduce()
 }
 
-/// The tokens of the active colour scheme, accent, interface scale and motion setting.
+/// The tokens of the active colour scheme, accent, interface scale and motion setting; while
+/// the theme editor has a draft open, the draft's.
 pub fn tokens() -> Look {
-    resolve(crate::colors::scheme(), accent(), reduce_motion())
+    live::preview().unwrap_or_else(|| resolve(crate::colors::scheme(), accent(), reduce_motion()))
+}
+
+/// Shows the interface with these tokens (the open draft of the theme editor) until it is set
+/// to `None`. The caller sets it before every view, so it never outlives the page.
+pub fn set_preview(look: Option<Look>) {
+    live::set_preview(look);
 }
 
 #[cfg(test)]

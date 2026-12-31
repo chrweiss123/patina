@@ -146,6 +146,14 @@ mod tests {
             "themefile.rs",
             "parses the colours of the user's theme files",
         ),
+        (
+            "accent.rs",
+            "reads the user's accent hex and picks black or white text on it by contrast",
+        ),
+        (
+            "theme_editor.rs",
+            "black under a translucent window color, to flatten it like the interface does",
+        ),
         ("tokens_iced.rs", "the converter and its tests"),
         (
             "ui/tokens.rs",
@@ -310,5 +318,58 @@ mod tests {
                 assert!(solid.contrast(ground) >= 3.0, "{mode:?} {tone:?} solid");
             }
         }
+    }
+
+    /// The text colours of the old chrome (tab bar on the window, pane headers and status bar
+    /// on the pane, menus and dialogs on the card) reach WCAG AA in every built-in scheme: 4.5:1
+    /// for text, 3:1 for the focus ring. This is the audit of docs/accessibility.md.
+    #[test]
+    fn the_chrome_text_is_readable_in_every_built_in_scheme() {
+        use crate::schemes::{contrast_ratio, BUILT_IN};
+        let mut failures = Vec::new();
+        for scheme in BUILT_IN {
+            let t = scheme.tokens();
+            let texts = [
+                ("text", t.text),
+                ("secondary", t.text_secondary),
+                ("tertiary", t.text_tertiary),
+                ("weak", t.text_weak),
+                ("link", t.link),
+                ("accent text", t.verdigris_text),
+                ("copper text", t.copper_text),
+                ("warning text", t.live_text),
+                ("info text", t.info_text),
+            ];
+            for (surface_name, surface) in
+                [("window", t.window), ("pane", t.pane), ("card", t.card)]
+            {
+                for (name, color) in texts {
+                    let ratio = contrast_ratio(color, surface);
+                    if ratio < 4.5 {
+                        failures.push(format!(
+                            "{} {name} on {surface_name}: {ratio:.2}",
+                            scheme.id()
+                        ));
+                    }
+                }
+                let ring = contrast_ratio(t.focus_ring, surface);
+                if ring < 3.0 {
+                    failures.push(format!(
+                        "{} focus ring on {surface_name}: {ring:.2}",
+                        scheme.id()
+                    ));
+                }
+            }
+            for (name, text, fill) in [
+                ("on accent", t.on_verdigris, t.verdigris),
+                ("on copper", t.on_copper, t.copper),
+            ] {
+                let ratio = contrast_ratio(text, fill);
+                if ratio < 4.5 {
+                    failures.push(format!("{} {name}: {ratio:.2}", scheme.id()));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 }

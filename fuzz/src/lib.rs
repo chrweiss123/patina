@@ -25,6 +25,7 @@
 
 #[path = "../../src"]
 mod patina {
+    pub mod accent;
     pub mod anim;
     pub mod bars_store;
     pub mod base64;
@@ -130,8 +131,10 @@ mod patina {
             pub mod levels;
             pub mod provider;
             pub mod rights;
+            pub mod session_doc;
             pub mod settings;
             pub mod settings_levels;
+            pub mod toolcall;
             // The texts of the module need the whole module list; the fuzz crate shows the id.
             pub fn t(id: &'static str) -> &'static str {
                 id
@@ -190,6 +193,21 @@ mod patina {
             #[path = "../../../fuzz/src/secrets_app_stub.rs"]
             pub mod app;
             pub mod vault;
+            // The lock rules and the settings of the vault, the descriptors of the second
+            // factors and the sealed blob of quick unlock (no clock, no D-Bus, no keyring).
+            pub mod session {
+                pub mod clock;
+                pub mod factors;
+                pub mod quick {
+                    pub mod blob;
+                    pub use blob::Reopened;
+                }
+                pub mod settings;
+                pub use settings::{
+                    LockRules, QuickCeiling, QuickMode, Rule, RuleId, RuleValue, SecretSettings,
+                    SecretsPolicy, Strength,
+                };
+            }
             // The vault format 2: its parser and the opening of its entries (no files, no keyring).
             pub mod vault2;
         }
@@ -358,6 +376,7 @@ mod patina {
     pub mod tabmenu;
     pub mod tap;
     pub mod theme;
+    pub mod theme_editor;
     pub mod themefile;
     pub mod ticker;
     pub mod timestamp;
@@ -378,11 +397,13 @@ mod patina {
     pub mod ustar;
     pub mod view;
     pub mod whatsnew;
+    pub mod whatsnew_data;
     pub mod workspaces;
 }
 
 pub(crate) use patina::*;
 
+mod ai_docs;
 mod ai_replies;
 mod blocks_marks;
 mod broadcasting;
@@ -429,10 +450,12 @@ mod times;
 mod tmux;
 mod tunnel_files;
 mod vault2_files;
+mod vault_factors;
 mod vault_files;
 mod wireguard;
 mod workspace_file;
 
+pub use ai_docs::ai_doc;
 pub use ai_replies::ai_reply;
 pub use blocks_marks::blocks;
 pub use broadcasting::{broadcast_filter, compare_output};
@@ -486,6 +509,7 @@ pub use times::{timestamp, tzif};
 pub use tmux::tmux_control;
 pub use tunnel_files::tunnels_toml;
 pub use vault2_files::vault2;
+pub use vault_factors::vault_factors;
 pub use vault_files::vault;
 pub use wireguard::wireguard_conf;
 pub use workspace_file::workspace_file;

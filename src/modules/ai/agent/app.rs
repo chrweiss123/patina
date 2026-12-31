@@ -26,8 +26,10 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use iced::Task;
 
+use super::draft_app::Source;
 use super::folder::{Excerpt, Folder, Listing, Refused as FolderRefused};
 use super::panic::Abort;
+use super::session::{DraftKind, Why};
 use super::tools_app::Way;
 use super::{
     files_message, first_message, output_message, proposals, read_requests, stop, Output, Phase,
@@ -62,6 +64,13 @@ pub(super) const FOLDER_FIELD: &str = "agent-folder";
 pub(super) const SCROLL: &str = "agent-scroll";
 /// Longest path or command shown in one line of the log, in characters.
 const SHOWN_CHARS: usize = 60;
+
+/// An action of a draft's text editor. Its pointer positions are floats, which only keeps the
+/// message from being `Eq`; a position is never NaN, so equality is reflexive in practice.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EditorAction(pub iced::widget::text_editor::Action);
+
+impl Eq for EditorAction {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Msg {
@@ -133,6 +142,18 @@ pub enum Msg {
         index: usize,
         result: Result<exec::Output, exec::Failed>,
     },
+    /// Ask the model of the session to draft a runbook or a host note (`draft_app.rs`).
+    Document(Source, DraftKind),
+    /// The draft with this number: edit its text, leave the editor, an action of the editor,
+    /// change the host of a note, write it, throw it away.
+    DraftEdit(u64),
+    DraftDone(u64),
+    DraftEditor(u64, EditorAction),
+    DraftHost(u64, String),
+    DraftSave(u64),
+    DraftDiscard(u64),
+    /// The answer to "Save this session to the case file?" (`end_app.rs`).
+    KeepHistory(bool),
 }
 
 pub(super) fn panel_message(message: Msg) -> Message {
@@ -394,10 +415,12 @@ impl App {
             Msg::Submit => return self.agent_submit(),
             Msg::Stop => return self.agent_stop(),
             Msg::NewRun => {
-                let task = self.agent_stop();
+                // The session ends (it stops first); its history is handled by the setting.
+                let task = self.agent_end_session(Why::NewRun);
+                let stop = self.agent_stop();
                 self.w.agent.run = None;
                 self.w.agent.notice = None;
-                return task;
+                return Task::batch([task, stop]);
             }
             Msg::Panic => return self.agent_panic(),
             Msg::DismissReport => self.w.agent.panic = None,
@@ -428,6 +451,14 @@ impl App {
             Msg::Read { gen, files } => return self.agent_files_read(gen, files),
             Msg::Grace { pane, group } => self.agent_grace(pane, group),
             Msg::Exec { run, index, result } => return self.agent_exec_done(run, index, result),
+            Msg::Document(source, kind) => return self.agent_document(source, kind),
+            Msg::KeepHistory(save) => return self.agent_offer_answer(save),
+            message @ (Msg::DraftEdit(_)
+            | Msg::DraftDone(_)
+            | Msg::DraftEditor(..)
+            | Msg::DraftHost(..)
+            | Msg::DraftSave(_)
+            | Msg::DraftDiscard(_)) => return self.agent_draft_message(message),
         }
         Task::none()
     }
@@ -484,6 +515,8 @@ impl App {
                 Some(crate::modules::ai::t("choose-at-least-one-pane").to_owned());
             return Task::none();
         }
+        // A session that is still in memory (stopped, not ended) ends with the new run.
+        let ended = self.agent_end_session(Why::NewRun);
         let state = &mut self.w.agent;
         let id = state.next_run;
         state.next_run += 1;
@@ -515,20 +548,23 @@ impl App {
             ran: Vec::new(),
             results_waiting: false,
             started: Default::default(),
+            drafts_made: 0,
+            ended: None,
         });
         state.panic = None;
         if path.is_empty() {
-            return self.agent_listed(self.w.agent.gen, None);
+            return Task::batch([ended, self.agent_listed(self.w.agent.gen, None)]);
         }
         self.w.agent.gen += 1;
         let gen = self.w.agent.gen;
-        self.agent_io(move || Msg::Listed {
+        let listed = self.agent_io(move || Msg::Listed {
             gen,
             result: Folder::open(&path).map(|folder| {
                 let listing = folder.list();
                 (folder, listing)
             }),
-        })
+        });
+        Task::batch([ended, listed])
     }
 
     /// The panes a run starting now works in (see [`Reach`]), at most [`MAX_PANES`].
@@ -651,7 +687,7 @@ impl App {
     }
 
     /// Sends the run's conversation as the next request (through the gate).
-    fn agent_send(&mut self) -> Task<Message> {
+    pub(super) fn agent_send(&mut self) -> Task<Message> {
         let key = self.w.key;
         let hints_on = self.settings.agent.hints;
         let state = &mut self.w.agent;

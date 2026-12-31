@@ -17,6 +17,8 @@
 
 use patina_docks::Contributions;
 
+use super::agent::draft_app::Source;
+use super::agent::session::DraftKind;
 use super::{agent, docs_card, ID};
 use crate::modules::{binding, command, Builtin};
 use crate::sidebar::Panel;
@@ -44,6 +46,10 @@ fn contributes() -> Contributions {
             command(ID, "ai.agent", "ai.agent.suggest", "", false),
             // Open to the user whatever the policy says (`commands_app::OPEN_TO_THE_USER`).
             command(ID, "ai.panic", "ai.agent.read", "", false),
+            command(ID, "ai.agent.runbook", "ai.agent.read", "", false),
+            command(ID, "ai.agent.hostnote", "ai.agent.read", "", false),
+            command(ID, "ai.agent.runbook.case", "ai.agent.read", "", false),
+            command(ID, "ai.agent.hostnote.case", "ai.agent.read", "", false),
         ],
         bindings: binding("ai.toggle", "ctrl+shift+alt+a")
             .into_iter()
@@ -60,14 +66,24 @@ fn run(app: &mut App, id: &str) -> Option<Task<Message>> {
         "ai.docs" => app.docs_message(docs_card::Msg::Open(None)),
         "ai.agent" => app.agent_message(agent::app::Msg::Open),
         "ai.panic" => app.agent_panic(),
+        "ai.agent.runbook" => document(app, Source::Session, DraftKind::Runbook),
+        "ai.agent.hostnote" => document(app, Source::Session, DraftKind::HostNote),
+        "ai.agent.runbook.case" => document(app, Source::Case, DraftKind::Runbook),
+        "ai.agent.hostnote.case" => document(app, Source::Case, DraftKind::HostNote),
         _ => return None,
     })
+}
+
+fn document(app: &mut App, source: Source, kind: DraftKind) -> Task<Message> {
+    app.agent_message(agent::app::Msg::Document(source, kind))
 }
 
 /// Switched off: stop every run and request, drop what only lives in memory, close the panels.
 /// The agent's command that still runs in a pane is ended the way the Stop button ends it.
 fn on_disable(app: &mut App) {
     let mut tasks = Vec::new();
+    // Nothing is kept: drafts and an offer for a history are dropped, wiped.
+    app.ai.session_docs.clear();
     app.for_each_window(|app| {
         tasks.push(app.agent_stop());
         app.ai_forget_chat();

@@ -381,3 +381,57 @@ panic-rights-revoked = The agent's rights are taken back: the level is “Reads 
 panic-case-entries = { $count } case file entries the agent wrote stay (the case file only grows).
 cmd-ai-panic = AI agent: panic (stop everything)
 running-beside-the-pane = Running beside the pane, nothing is typed there…
+
+# documentation from sessions (session_doc.rs, agent/draft_app.rs)
+cmd-ai-agent-runbook = AI agent: write a runbook from this session…
+cmd-ai-agent-hostnote = AI agent: write a host note from this session…
+cmd-ai-agent-runbook-case = AI agent: write a runbook from the case file…
+cmd-ai-agent-hostnote-case = AI agent: write a host note from the case file…
+doc-provenance = Created with the AI assistant on { $date } from session { $session }.
+doc-draft-made = The draft is shown to the user, who reviews and saves it. Nothing is written yet.
+doc-limit-run = The agent may draft at most { $count } documents in one run.
+doc-limit-open = Drafts are still waiting for the user; wait until they are saved or discarded.
+doc-no-title = The runbook needs a title.
+doc-no-command = The runbook needs at least one step with a command.
+doc-hidden-in-command = A command holds control or invisible characters; it is refused, not cleaned.
+doc-hidden-in-text = The text holds control or invisible characters.
+doc-too-large = The text is too large.
+doc-not-a-runbook = The draft cannot be written as a runbook that Patina reads back the same.
+doc-bad-host = The host must be one plain name (no pattern, no blanks).
+doc-empty-note = The note is empty.
+doc-pane-has-no-host = That pane is not a host pane; give the host name in "host" only if the user named it.
+doc-needs-a-session = Start a run and wait until it is ready, then ask the agent to document it.
+doc-no-config-folder = There is no config folder to keep runbooks in.
+doc-no-free-name = No free file name for this runbook.
+doc-write-failed = Could not be saved: { $error }
+doc-info-unreadable = The host info holds entries Patina cannot read; it is not changed.
+doc-too-many-entries = The host info is full.
+doc-saved-runbook = Saved as the runbook { $name }.
+doc-saved-note = Added the host note “{ $name }”.
+doc-ask-runbook-session = Write a runbook from this session
+doc-ask-note-session = Write a host note from this session
+doc-ask-runbook-case = Write a runbook from the case file
+doc-ask-note-case = Write a host note from the case file
+doc-card-runbook = Runbook draft: { $title }
+doc-card-note = Host note draft
+doc-card-suspect = The session saw a possible prompt injection before this draft: read it carefully.
+doc-card-target-runbook = Saved as a new file { $name } in the runbooks folder.
+doc-card-target-note = Added as a new entry of the host info for this host:
+doc-card-host = Host
+doc-card-redacted = { $count ->
+    [one] 1 secret was replaced.
+   *[other] { $count } secrets were replaced.
+}
+
+# session end (agent/end_app.rs)
+session-ended = Session ended: { $requests } requests, { $replies } answers, { $commands } commands. Only this log stays.
+session-entry-title = AI session { $session }: { $task }
+history-offer-question = Save this session to the case file?
+history-offer-hint = { $count ->
+    [one] 1 message, secrets replaced, as one entry. Nothing is kept if you discard it.
+   *[other] { $count } messages, secrets replaced, as one entry. Nothing is kept if you discard it.
+}
+history-quit-hint = { $count ->
+    [one] Patina is closing. One AI session would be lost. Saved, it becomes one entry of the open case file (secrets replaced).
+   *[other] Patina is closing. { $count } AI sessions would be lost. Saved, each becomes one entry of the open case file (secrets replaced).
+}

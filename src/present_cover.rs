@@ -435,16 +435,14 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             single(true)
         }
         Modal::SecretCard => {
-            use crate::modules::secrets::vault::{
-                Approval, NewEntry, SecondFactor, SecretName, SecretValue,
-            };
+            use crate::modules::secrets::vault::{Approval, NewEntry, SecretName, SecretValue};
             let dir = crate::test_dir::TempDir::new();
             let path = dir.join("vault");
-            let password = SecretValue::new(b"correct horse battery");
-            let vault =
-                crate::modules::secrets::vault::Vault::create(&path, &password, SecondFactor::None)
-                    .expect("a vault");
-            app.secrets = crate::modules::secrets::vault::Secrets::new(Some(path));
+            let vault = crate::modules::secrets::session::testing::create(
+                &path,
+                crate::modules::secrets::session::testing::PASSWORD,
+            );
+            app.secrets = crate::modules::secrets::session::Secrets::new(Some(path));
             app.secrets.opened(vault);
             let entry = NewEntry {
                 value: SecretValue::new(b"token=hunter2"),
@@ -1147,6 +1145,8 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                 case_entries: 0,
                 ran: Vec::new(),
                 results_waiting: false,
+                drafts_made: 0,
+                ended: None,
             });
             // The folder goes with the test (the panel only shows its path).
             std::mem::forget(dir);

@@ -185,3 +185,40 @@ fn results_are_data_in_a_fence() {
     assert_eq!(range_label(&Range::Last(5)), "last 5 lines");
     assert!(range_label(&Range::Command(1)).contains("newest"));
 }
+
+#[test]
+fn the_document_tools_are_parsed_and_bounded() {
+    let reply = "```tool\n{\"tool\":\"write_runbook\",\"title\":\"Restart\",\"steps\":[{\"text\":\"Check\",\"command\":\"uptime\"},\"Wait\"],\"tags\":[\"ops\"]}\n{\"tool\":\"write_host_note\",\"pane\":2,\"text\":\"runs nginx\"}\n{\"tool\":\"write_host_note\",\"host\":\"web1\",\"text\":\"x\"}\n{\"tool\":\"write_host_note\",\"text\":\"x\"}\n{\"tool\":\"write_host_note\",\"pane\":1,\"host\":\"a\",\"text\":\"x\"}\n{\"tool\":\"write_runbook\",\"title\":\"t\",\"steps\":[{\"text\":\"a\",\"other\":1}]}\n{\"tool\":\"write_runbook\",\"title\":\"t\",\"steps\":[],\"tags\":[1]}\n```";
+    let found = calls(reply);
+    assert_eq!(found.len(), 7);
+    let Ok(Call::WriteRunbook { title, steps, tags }) = &found[0] else {
+        panic!("{:?}", found[0]);
+    };
+    assert_eq!(title, "Restart");
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0].command.as_deref(), Some("uptime"));
+    assert_eq!(steps[1].command, None);
+    assert_eq!(tags, &["ops".to_owned()]);
+    assert_eq!(
+        found[1],
+        Ok(Call::WriteHostNote {
+            target: NoteTarget::Pane(2),
+            text: "runs nginx".into()
+        })
+    );
+    assert_eq!(
+        found[2],
+        Ok(Call::WriteHostNote {
+            target: NoteTarget::Host("web1".into()),
+            text: "x".into()
+        })
+    );
+    // Pane and host together, neither, an unknown step field and a bad tag are refused.
+    for refused in &found[3..] {
+        assert!(refused.is_err(), "{refused:?}");
+    }
+    let many = "a".repeat(MAX_HOST_NOTE + 1);
+    let big =
+        format!("```tool\n{{\"tool\":\"write_host_note\",\"pane\":1,\"text\":\"{many}\"}}\n```");
+    assert!(calls(&big)[0].is_err());
+}

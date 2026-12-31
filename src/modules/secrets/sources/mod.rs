@@ -41,7 +41,8 @@ use crate::modules::secrets::providers::{
     bitwarden::BitwardenProvider, kdbx::KdbxProvider, EntryRef, Listing, LockedPart, ProviderEntry,
     ProviderError, ProviderState, SecretProvider,
 };
-use crate::modules::secrets::vault::{Approval, Credential, SecretValue, Vault, MAX_VALUE};
+use crate::modules::secrets::vault::{Approval, Credential, SecretValue, MAX_VALUE};
+use crate::modules::secrets::vault2::Vault;
 
 /// How a source is unlocked (what the user gave on the page).
 pub enum Unlock {
@@ -393,7 +394,7 @@ pub fn lock_providers(providers: &[Arc<dyn Provider>]) {
 pub struct Lookup<'a> {
     pub vault: &'a Vault,
     pub sources: &'a Sources,
-    /// The vault's lock counter ([`crate::modules::secrets::vault::Secrets::lock_count`]): a value read on a
+    /// The vault's lock counter ([`crate::modules::secrets::session::Secrets::lock_count`]): a value read on a
     /// thread is dropped when it changed meanwhile.
     pub locks: Arc<AtomicU64>,
 }
@@ -429,7 +430,11 @@ impl BrokerSource for Lookup<'_> {
     }
 
     fn credential(&self) -> Option<Credential> {
-        self.vault.credential()
+        BrokerSource::credential(self.vault)
+    }
+
+    fn credentials(&self) -> Vec<Credential> {
+        BrokerSource::credentials(self.vault)
     }
 
     fn locked(&self, name: &SecretRef) -> bool {

@@ -45,6 +45,8 @@ struct Gathered {
     watched: Vec<usize>,
     /// Text without a level (plugin data) goes to the model.
     unclassified: bool,
+    /// Drafts of runbooks and host notes (they wait for the user, see `draft_app.rs`).
+    new_drafts: Vec<super::session::Draft>,
 }
 
 /// How one proposal runs now.
@@ -333,6 +335,7 @@ impl App {
             return Task::none();
         };
         run.case_entries += got.drafts.len();
+        run.drafts_made += got.new_drafts.len();
         run.levels.extend(got.levels);
         run.watched.extend(got.watched);
         run.unclassified |= got.unclassified;
@@ -350,6 +353,7 @@ impl App {
         run.steps
             .extend(got.proposals.into_iter().map(Step::Proposal));
         run.phase = Phase::Idle;
+        self.agent_drafts_add(got.new_drafts);
         let case = if got.drafts.is_empty() {
             Task::none()
         } else {
@@ -428,6 +432,17 @@ impl App {
                 }
                 got.drafts.push(note_draft(*kind, title, text));
                 Ok(crate::modules::ai::t("case-note-added").to_owned())
+            }
+            Call::WriteRunbook { title, steps, tags } => {
+                let draft =
+                    self.agent_runbook_draft(run, got.new_drafts.len(), title, steps, tags)?;
+                got.new_drafts.push(draft);
+                Ok(crate::modules::ai::t("doc-draft-made").to_owned())
+            }
+            Call::WriteHostNote { target, text } => {
+                let draft = self.agent_host_note_draft(run, got.new_drafts.len(), target, text)?;
+                got.new_drafts.push(draft);
+                Ok(crate::modules::ai::t("doc-draft-made").to_owned())
             }
             Call::Run { command, panes } => {
                 let indexes: Vec<usize> = if panes.is_empty() {
@@ -598,7 +613,10 @@ impl App {
             received: aborted,
             outcome,
         });
-        Some(task)
+        // The panic ends the session by the same way every end goes: the history follows the
+        // setting, the log stays.
+        let ended = self.agent_end_session(super::session::Why::Panic);
+        Some(Task::batch([task, ended]))
     }
 
     /// Ends the processes of the invisible channel (a new token for the next ones).
@@ -672,6 +690,8 @@ fn call_label(call: &Call) -> String {
                 crate::cleantext::one_line_max(t, 40)
             ))
         ),
+        Call::WriteRunbook { .. } => "write_runbook".to_owned(),
+        Call::WriteHostNote { .. } => "write_host_note".to_owned(),
         Call::CaseNote { kind, .. } => format!(
             "case_note ({})",
             match kind {

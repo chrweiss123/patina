@@ -32,9 +32,12 @@
 pub mod app;
 #[allow(dead_code, reason = "the AI bar renders this state")]
 pub mod bar;
+pub mod draft_app;
+mod end_app;
 pub mod folder;
 mod panel;
 pub mod panic;
+pub mod session;
 pub mod stop;
 mod tools_app;
 
@@ -81,6 +84,10 @@ work on one task for the user in the terminal panes named in the first message (
 \"topic\" the text of one topic).\n\
   {\"tool\":\"case_note\",\"kind\":\"evidence\",\"title\":\"...\",\"text\":\"...\"} an entry in the \
 user's open case file (kind note or evidence).\n\
+  {\"tool\":\"write_runbook\",\"title\":\"...\",\"steps\":[{\"text\":\"what the step does\",\"command\":\"the command\"}],\"tags\":[\"...\"]} \
+a runbook draft (at most 40 steps; a command is text, nothing runs); {\"tool\":\"write_host_note\",\"pane\":1,\"text\":\"...\"} a \
+note about the host of a pane. Both only make a draft that the user reviews and saves; never put \
+secrets in them.\n\
 - Commands: you may also propose shell commands, each in its own ```sh code block of one \
 line. Commands that only read run at once: ls, cat, head, tail, grep, find (no -exec or \
 -delete), ps, df, du, uname, uptime, id, whoami, systemctl status or list-units, journalctl, \
@@ -269,6 +276,10 @@ pub struct Run {
     pub results_waiting: bool,
     /// When the command at a step began to run (the bar shows how long it has been going).
     pub started: std::collections::BTreeMap<usize, std::time::Instant>,
+    /// Drafts of runbooks and host notes this run made (a limit per run).
+    pub drafts_made: usize,
+    /// Set when the session ended: what is left is the log (see `session.rs`).
+    pub ended: Option<session::Ended>,
 }
 
 impl Run {
@@ -718,6 +729,8 @@ mod tests {
             ran: Vec::new(),
             results_waiting: false,
             started: Default::default(),
+            drafts_made: 0,
+            ended: None,
         }
     }
 

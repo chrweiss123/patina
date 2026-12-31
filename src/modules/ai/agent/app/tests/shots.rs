@@ -130,6 +130,28 @@ fn the_ai_bar_and_page() {
         run_jobs(&mut app, jobs);
         shot(&app, SIZE, &out, &format!("bar-running-{tag}"));
 
+        // A draft of a runbook and the offer to keep the history, as cards.
+        let mut app = fresh(&server, &dir, lang, scheme);
+        app.config_file.path = Some(dir.join("config").join("config.toml"));
+        server.set_reply("```tool\n{\"tool\":\"write_runbook\",\"title\":\"Free disk space\",\"steps\":[{\"text\":\"Find the big directories.\",\"command\":\"du -xh /var | sort -h | tail\"}],\"tags\":[\"disk\"]}\n```\n");
+        no_folder(&mut app);
+        start(&mut app, "why is the disk full?");
+        run_once(&mut app);
+        app.ai.session_docs.offer = Some(crate::modules::ai::agent::session::Offer {
+            title: "Session".into(),
+            text: "text".into(),
+            messages: 6,
+        });
+        shot(&app, SIZE, &out, &format!("bar-draft-{tag}"));
+        let mut app = fresh(&server, &dir, lang, scheme);
+        app.settings.agent.place = ExecPlace::Channel;
+        no_folder(&mut app);
+        server.set_reply("```tool\n{\"tool\":\"run\",\"command\":\"journalctl -u nginx\"}\n```\n");
+        start(&mut app, "what does nginx say?");
+        run_io(&mut app);
+        let jobs = std::mem::take(&mut app.ai.jobs);
+        run_jobs(&mut app, jobs);
+
         // After panic: the report stays.
         ui(&mut app, Msg::Panic);
         shot(&app, SIZE, &out, &format!("bar-panic-{tag}"));

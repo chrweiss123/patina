@@ -302,6 +302,9 @@ impl App {
                 }
             }
         }
+        // Drafts of documents and the offer to keep a history belong to the session: they
+        // stand at the end of the log.
+        rows.extend(self.agent_docs_view());
         let log = scrollable(column(rows).spacing(look.space.m).padding(Padding {
             right: look.space.m,
             ..Padding::ZERO
@@ -448,6 +451,13 @@ impl App {
         }
         if autonomous {
             meta = meta.push(ui::badge(self.autonomous_text(win), Hue::Danger));
+        }
+        let docs = self.agent_docs_waiting();
+        if docs > 0 {
+            meta = meta.push(ui::badge(
+                count_text(docs, "1 draft", "{count} drafts"),
+                Hue::Purple,
+            ));
         }
         if let Some(run) = win.agent.run.as_ref().filter(|_| snap.active) {
             // The provider and model are on the pane's mark already.
@@ -1057,6 +1067,21 @@ impl App {
                 panic_help(),
                 Msg::Panic,
             )
+        } else if snap.panic.is_none() && self.agent_docs_waiting() > 0 {
+            return Some(crate::plugin_app::view::BarView {
+                plugin: String::new(),
+                id: id.to_owned(),
+                text: count_text(
+                    self.agent_docs_waiting(),
+                    "1 draft waiting",
+                    "{count} drafts waiting",
+                ),
+                tip: tr("Shows the drafts of the AI agent").to_owned(),
+                kind: crate::theme::PillKind::Purple,
+                command: None,
+                tree: None,
+                agent: Some(Msg::Open),
+            });
         } else if snap.panic.is_some() {
             (
                 tr("AI stopped · report"),
@@ -1363,4 +1388,217 @@ fn autonomous_dialog<'a>() -> Element<'a, Message> {
     )
     .height(Length::Fill)
     .into()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Drafts of documents and the offer to keep a history (session end), as cards
+// ---------------------------------------------------------------------------------------------
+
+impl App {
+    /// Drafts of documents and offers to keep a history that wait for the user.
+    pub(super) fn agent_docs_waiting(&self) -> usize {
+        let docs = &self.ai.session_docs;
+        docs.drafts.len() + usize::from(docs.offer.is_some())
+    }
+
+    /// The cards of the drafts and of the offer to keep a history, for the agent panel.
+    pub(super) fn agent_docs_view<'a>(&'a self) -> Vec<Element<'a, Message>> {
+        let docs = &self.ai.session_docs;
+        let mut cards: Vec<Element<'a, Message>> = docs.drafts.iter().map(draft_card).collect();
+        if let Some(offer) = &docs.offer {
+            cards.push(offer_card(offer.messages));
+        }
+        cards
+    }
+}
+
+/// A draft of a runbook or a host note: what it is and where it goes, the text (to edit), the
+/// secrets replaced, and Save, Edit or Discard. Nothing is written before Save.
+fn draft_card(draft: &super::session::Draft) -> Element<'_, Message> {
+    use super::session::DraftKind;
+    let look = ui::tokens();
+    let c = &look.c;
+    let id = draft.id;
+    let heading = match draft.kind {
+        DraftKind::Runbook => crate::modules::ai::ta(
+            "doc-card-runbook",
+            &[(
+                "title",
+                &crate::cleantext::one_line_max(&draft.runbook_title(), 60),
+            )],
+        ),
+        DraftKind::HostNote => crate::modules::ai::t("doc-card-note").to_owned(),
+    };
+    let mut parts: Vec<Element<'_, Message>> = vec![row![
+        ui::badge(tr("Draft"), Hue::Purple),
+        ui::label(heading, look.font.body, c.text)
+            .font(fonts::UI_SEMIBOLD)
+            .width(Length::Fill),
+    ]
+    .spacing(look.space.s)
+    .align_y(Alignment::Center)
+    .into()];
+    if draft.suspect {
+        parts.push(
+            ui::Notice::new(
+                ui::Severity::Warning,
+                crate::modules::ai::t("doc-card-suspect"),
+            )
+            .into(),
+        );
+    }
+    match draft.kind {
+        DraftKind::Runbook => {
+            let name = crate::modules::ai::session_doc::file_name(&draft.runbook_title());
+            parts.push(muted(crate::modules::ai::ta(
+                "doc-card-target-runbook",
+                &[("name", &name)],
+            )));
+        }
+        DraftKind::HostNote => {
+            parts.push(muted(crate::modules::ai::t("doc-card-target-note")));
+            parts.push(
+                crate::present_view::text_input(
+                    crate::modules::ai::t("doc-card-host"),
+                    &draft.host,
+                )
+                .on_input(move |host| panel_message(Msg::DraftHost(id, host)))
+                .size(look.font.small)
+                .padding(look.space.s)
+                .width(Length::Fill)
+                .style(ui::input_style(look.radius.l))
+                .into(),
+            );
+        }
+    }
+    match &draft.editor {
+        Some(editor) => parts.push(
+            iced::widget::text_editor(editor)
+                .on_action(move |action| {
+                    panel_message(Msg::DraftEditor(id, super::app::EditorAction(action)))
+                })
+                .height(Length::Fixed(crate::theme::dim::scaled(220.0)))
+                .size(look.font.small)
+                .font(fonts::TERMINAL_FONT)
+                .padding(look.space.s)
+                .style(crate::overlay::editor_style(look.radius.l))
+                .highlight_with::<crate::present_view::Hide>(
+                    crate::present_view::generation(),
+                    crate::present_view::hide_format,
+                )
+                .into(),
+        ),
+        None => {
+            let lines = super::draft_app::PREVIEW_LINES;
+            let mut shown: String = draft
+                .text
+                .lines()
+                .take(lines)
+                .collect::<Vec<_>>()
+                .join("\n");
+            if draft.text.lines().count() > lines {
+                shown.push_str("\n…");
+            }
+            parts.push(
+                container(mono(shown, look.font.small, c.text))
+                    .padding(look.space.s)
+                    .width(Length::Fill)
+                    .style(ui::boxed(c.inset, c.border, 1.0, look.radius.m))
+                    .into(),
+            );
+            if draft.kind == DraftKind::HostNote && !draft.provenance.is_empty() {
+                parts.push(muted(draft.provenance.clone()));
+            }
+        }
+    }
+    if draft.redacted > 0 {
+        parts.push(
+            ui::badge(
+                crate::modules::ai::tn("doc-card-redacted", draft.redacted),
+                Hue::Success,
+            )
+            .into(),
+        );
+    }
+    if let Some(error) = &draft.error {
+        parts.push(ui::Notice::new(ui::Severity::Warning, error.clone()).into());
+    }
+    let edit = if draft.editor.is_some() {
+        action(
+            tr("Done"),
+            Kind::Secondary,
+            Some(panel_message(Msg::DraftDone(id))),
+            None,
+        )
+    } else {
+        action(
+            tr("Edit"),
+            Kind::Secondary,
+            Some(panel_message(Msg::DraftEdit(id))),
+            None,
+        )
+    };
+    parts.push(
+        row![
+            action(
+                tr("Save"),
+                Kind::Primary,
+                Some(panel_message(Msg::DraftSave(id))),
+                Some(tr("Writes the draft; nothing is written before").to_owned()),
+            ),
+            edit,
+            action(
+                tr("Discard"),
+                Kind::Ghost,
+                Some(panel_message(Msg::DraftDiscard(id))),
+                None,
+            ),
+        ]
+        .spacing(look.space.s)
+        .into(),
+    );
+    boxed(
+        column(parts).spacing(look.space.s),
+        c.raised,
+        c.purple.solid,
+        1.0,
+    )
+}
+
+/// "Save this session to the case file?" with Save and Discard.
+fn offer_card<'a>(messages: usize) -> Element<'a, Message> {
+    let look = ui::tokens();
+    let c = &look.c;
+    let parts: Vec<Element<'a, Message>> = vec![
+        ui::label(
+            crate::modules::ai::t("history-offer-question"),
+            look.font.body,
+            c.text,
+        )
+        .font(fonts::UI_SEMIBOLD)
+        .into(),
+        muted(crate::modules::ai::tn("history-offer-hint", messages)),
+        row![
+            action(
+                tr("Save"),
+                Kind::Primary,
+                Some(panel_message(Msg::KeepHistory(true))),
+                None
+            ),
+            action(
+                tr("Discard"),
+                Kind::Ghost,
+                Some(panel_message(Msg::KeepHistory(false))),
+                None
+            ),
+        ]
+        .spacing(look.space.s)
+        .into(),
+    ];
+    boxed(
+        column(parts).spacing(look.space.s),
+        c.raised,
+        c.info.solid,
+        1.0,
+    )
 }

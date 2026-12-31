@@ -3,7 +3,7 @@
 //! sources are named in kat_data.rs), through the same functions the vault calls. A library
 //! update that changes one answer fails here before it can change a vault.
 
-use argon2::{Algorithm, Argon2, Block, Params, Version};
+use argon2::{Algorithm, Argon2, Block, Version};
 
 use super::aead::{siv_decrypt, siv_encrypt, xchacha_decrypt, xchacha_encrypt};
 use super::crypto::{hkdf_sha512, hmac_sha512, hmac_sha512_verify};

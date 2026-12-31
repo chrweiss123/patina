@@ -19,6 +19,8 @@ use crate::test_dir::TempDir;
 use crate::test_env::key_press;
 
 mod bar;
+mod docs;
+mod session_end;
 mod shots;
 mod tools;
 

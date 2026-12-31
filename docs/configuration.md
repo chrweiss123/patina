@@ -29,6 +29,7 @@ single_instance = true     # a second start opens a window in the running Patina
 on_start = "session"       # "session", "layout", "both"; see Saved layouts
 start_layout = ""          # name of the start layout
 animations = true          # subtle fades; see Troubleshooting
+whats_new = true           # show "What's new" once after an update (never on the first start)
 persistent_sessions = false # keep shells running in the background; see Persistent sessions
 default_profile = ""       # name of the profile for new tabs; empty = built-in Default
 log_level = "info"         # "error", "warn", "info", "debug", "trace"; PATINA_LOG overrides
@@ -44,6 +45,7 @@ font_size = 14.0           # 8 to 32; also the zoom level
 ligatures = false          # true: => == <= as one symbol where the font has them (see Font)
 ui_scale = 100             # interface size in percent, 70 to 200
 background_opacity = 100   # terminal area in percent, 30 to 100 (below 100: see-through)
+accent = ""                # accent colour: "blue", "green", "violet", "orange", "rose" or "#rrggbb"; empty = the scheme's own
 blur = false               # blur behind a see-through window (KDE Plasma on Wayland only)
 software_rendering = false # draw without the graphics card (after a restart; see Troubleshooting)
 
@@ -83,6 +85,7 @@ autonomous = false         # true: the panel offers autonomous mode (always with
 hints = true               # tell the agent about events in its panes (a command ended, a prompt waits); shown as muted lines
 reach = "one"              # panes the agent may read at the start: "one" (the focused one) or "all" (every pane of the window)
 plugins = []               # ids of plugins whose published ai.* data the agent may read (at most 16)
+keep_history = "ask"       # what happens with the conversation of an ended session: "off", "ask" (offer to save it to the case file) or "case" (save it there, redacted)
 
 [shell]
 integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
@@ -121,7 +124,15 @@ guest_minutes = 60         # a guest's one-time code and access, 5 to 480
 idle_minutes = 15          # guests end after this long without typing in Patina, 1 to 240
 
 [secrets]                  # Patina Secrets (see Secrets)
-lock_after_minutes = 10    # the vault locks after this long without use, 1 to 720; always when the screen locks
+lock_after_minutes = 15    # the vault locks after this long without use, 1 to 240
+lock_on_screen_lock = true # the vault locks with the screen (turning it off is allowed, with a warning on the page)
+max_unlocked_hours = "12"  # the password is asked again after at most this long: "4", "8", "12" or "24"
+lock_notice = true         # after an automatic lock, a notice with the reason and the time stays until dismissed
+pending_minutes = 10       # an access that waited for the unlock expires after this long, 1 to 30
+quick_unlock = "off"       # "off", "keyring" or "tpm": open again after the idle lock without the password
+quick_unlock_minutes = 60  # quick unlock stays possible this long, 5 to 1440
+clipboard_clear_seconds = 30  # a copied secret leaves the clipboard after this long (only if still there), 5 to 300; 0 = never
+rotation_days = 0          # remind to change secrets older than this many days, 0 = off, up to 3650
 script_access = "confirm"  # level for scripts: "free", "confirm", "confirm-touch", "blocked"; a secret's stricter level wins
 kdbx_files = []            # KeePass files of the Secrets page: "/path/file.kdbx" or "/path/file.kdbx\t/path/key.keyx" (never a password)
 

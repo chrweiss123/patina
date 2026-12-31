@@ -12,7 +12,7 @@ use iced::{Alignment, Element};
 
 use crate::config::Settings;
 use crate::i18n::tr;
-use crate::modules::ai::rights::{AgentReach, ExecPlace, Rights};
+use crate::modules::ai::rights::{AgentReach, ExecPlace, KeepHistory, Rights};
 use crate::rights_app::{self, AgentCmd, AgentRun};
 use crate::settings_pages::{
     button_of, locked_switch, muted, section, segmented_of, setting, setting_stacked, switch,
@@ -31,11 +31,7 @@ pub fn sections<'a>(
         (4.0, rights_card(settings)),
         (2.0, place_card(settings)),
         (3.0, reach_card(settings)),
-        // Slot for the session-end card of agent A2 (`[agent] keep_history`, the row "Keep the
-        // conversation of an ended session", a segmented control over `KeepHistory::ALL` that
-        // sends `Change::AgentKeepHistory`): a `session_card(settings)` of weight 3.0 goes here
-        // once that branch is merged, with a `part(Ai, "When a session ends")` in
-        // `settings_app/terms.rs`.
+        (2.0, session_card(settings)),
         (2.0, plugins_card(plugins, settings)),
     ]
 }
@@ -172,6 +168,27 @@ fn reach_card(settings: &Settings) -> Element<'_, Message> {
                 switch(settings.agent.hints, Change::AgentHints),
             ),
         ],
+    )
+}
+
+/// What happens to the conversation of an ended session (`[agent] keep_history`).
+fn session_card(settings: &Settings) -> Element<'_, Message> {
+    let keeps = KeepHistory::ALL
+        .into_iter()
+        .map(|keep| (keep, keep_title(keep).to_owned()))
+        .collect::<Vec<_>>();
+    section(
+        Some(tr("When a session ends")),
+        vec![setting_stacked(
+            tr("Keep the conversation of an ended session").to_owned(),
+            Some(
+                tr("A session ends when the last pane it reaches closes or Patina quits. Never: the conversation is dropped. Ask: you decide whether it goes into the open case file. Always: it goes there at once (as a redacted transcript, only while a case file is open). Only the log stays in every case.")
+                    .to_owned(),
+            ),
+            segmented_of(keeps, settings.agent.keep_history, |keep| {
+                Message::Set(Change::AgentKeepHistory(keep))
+            }),
+        )],
     )
 }
 
@@ -350,5 +367,13 @@ mod tests {
         crate::policy::set_text_for_test("version = 3\n");
         crate::i18n::set_language(crate::i18n::Lang::En);
         crate::colors::set_scheme(crate::schemes::Scheme::PatinaDark);
+    }
+}
+
+fn keep_title(keep: KeepHistory) -> &'static str {
+    match keep {
+        KeepHistory::Off => tr("Never"),
+        KeepHistory::Ask => tr("Ask"),
+        KeepHistory::Case => tr("Always, into the case file"),
     }
 }
