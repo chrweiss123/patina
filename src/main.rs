@@ -18957,6 +18957,29 @@ mod tests {
     }
 
     #[test]
+    fn a_slash_typed_into_a_field_without_an_id_does_not_jump_to_the_search() {
+        let mut app = settings_app();
+        select_page(&mut app, settings_ui::Category::Remote);
+        // A field outside the ring (the relay page's device rows) has the focus after a click.
+        let anonymous = iced::widget::Id::from(focus::ANONYMOUS_FIELD);
+        let _ = app.update(Message::Settings(settings_ui::Message::FieldFocused(
+            anonymous,
+        )));
+        assert!(app.settings_dialog.as_ref().unwrap().focus.in_text());
+        let before = app.settings_dialog.as_ref().unwrap().focus.current();
+        let _ = app.update(crate::test_env::key_press(
+            Key::Character("/".into()),
+            Modifiers::empty(),
+            Some("/"),
+        ));
+        assert_eq!(
+            app.settings_dialog.as_ref().unwrap().focus.current(),
+            before,
+            "the slash is the field's"
+        );
+    }
+
+    #[test]
     fn selecting_the_page_that_is_shown_keeps_its_unsaved_state() {
         use settings_ui::Category;
         let mut app = settings_app();

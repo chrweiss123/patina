@@ -1518,6 +1518,9 @@ impl State {
                     .position(|slot| slot.text.as_ref() == Some(&id))
                 {
                     self.focus.set(index, &slots);
+                } else if id == iced::widget::Id::from(focus::ANONYMOUS_FIELD) {
+                    // A field outside the ring: "/", Enter and the arrows are its own.
+                    self.focus.enter_text();
                 }
                 // Another field got the focus: the interface size field was left.
                 let left = (id != iced::widget::Id::from(UI_SCALE_FIELD))
