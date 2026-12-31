@@ -148,6 +148,10 @@ mod tests {
         ),
         ("tokens_iced.rs", "the converter and its tests"),
         (
+            "ui/tokens.rs",
+            "white and black, the ends of the contrast search, and the user's accent",
+        ),
+        (
             "titlebar.rs",
             "the four colours of the logo mark, a picture",
         ),

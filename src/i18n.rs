@@ -118,6 +118,7 @@ mod de_transfer;
 mod de_triage;
 mod de_trust;
 mod de_tunnels;
+mod de_ui;
 mod de_updates;
 mod de_vpn;
 mod de_watch;
@@ -161,6 +162,7 @@ const TABLES: &[&[(&str, &str)]] = &[
     de_blocks::ENTRIES,
     de_crash::ENTRIES,
     de_whatsnew::ENTRIES,
+    de_ui::ENTRIES,
     de_runbooks::ENTRIES,
     de_cockpit::ENTRIES,
     de_files::ENTRIES,
