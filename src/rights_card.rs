@@ -207,8 +207,8 @@ pub fn dialog<'a>(
         CardKind::Panel,
         anim,
     )
-        .padding(theme::dim::scaled(22.0))
-        .width(Length::Fixed(theme::dim::confirm_width()));
+    .padding(theme::dim::scaled(22.0))
+    .width(Length::Fixed(theme::dim::confirm_width()));
     overlay::modal(
         card,
         Place::Center,
@@ -327,7 +327,10 @@ mod tests {
                 .chunks_exact(4)
                 .filter(|p| (0..3).all(|i| (i32::from(p[i]) - want[i]).abs() <= 2))
                 .count();
-            assert!(found > 800, "{lang:?} {w}x{h}: {found} accent pixels, no button in view");
+            assert!(
+                found > 800,
+                "{lang:?} {w}x{h}: {found} accent pixels, no button in view"
+            );
         }
         crate::i18n::set_language(crate::i18n::Lang::En);
     }

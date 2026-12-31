@@ -900,7 +900,12 @@ fn the_done_button_stays_in_the_window_at_every_window_size() {
 fn an_item_that_fits_two_bars_is_one_row_and_lands_in_the_bar_it_is_dropped_on() {
     let mut rig = Rig::new();
     // The rig titles items by their ids; the window gives both clocks one title.
-    for e in rig.state.entries.iter_mut().filter(|e| e.r.item.starts_with("clock")) {
+    for e in rig
+        .state
+        .entries
+        .iter_mut()
+        .filter(|e| e.r.item.starts_with("clock"))
+    {
         e.title = "Clock".to_owned();
     }
     let rows = |rig: &Rig| -> Vec<String> {
@@ -910,7 +915,11 @@ fn an_item_that_fits_two_bars_is_one_row_and_lands_in_the_bar_it_is_dropped_on()
             .map(|e| e.r.item.clone())
             .collect()
     };
-    assert_eq!(rows(&rig).len(), 1, "the head bar's and the status bar's clock are one row");
+    assert_eq!(
+        rows(&rig).len(),
+        1,
+        "the head bar's and the status bar's clock are one row"
+    );
     let clock = r("core", "clock");
     assert_eq!(rig.state.family_bars(&clock), [Bar::TopBar, Bar::StatusBar]);
     // Dropped on the status bar: the item of that bar is placed, not the row's first one.

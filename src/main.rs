@@ -5295,6 +5295,11 @@ impl App {
             }
             _ => return None,
         }
+        // A menu taller than the window scrolls with the highlight.
+        if let Some(index) = self.w.menu_highlight {
+            let window = Size::new(self.w.window_width, self.w.window_height);
+            return Some(menu::scroll_to_row(&state, &self.keymap, window, index));
+        }
         Some(Task::none())
     }
 

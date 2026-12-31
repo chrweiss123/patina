@@ -1033,7 +1033,10 @@ fn check_page(text: &str) -> Result<Page, Fault> {
         // A launch that is not valid; any other value that cleaning changed.
         if pane.launch.is_some() && clean.launch.is_none() {
             fault.get_or_insert(Fault::Host);
-        } else if (PaneSnap { agent: None, ..pane }) != clean
+        } else if (PaneSnap {
+            agent: None,
+            ..pane
+        }) != clean
         {
             fault.get_or_insert(Fault::Value);
         }
