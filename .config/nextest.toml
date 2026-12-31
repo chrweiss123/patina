@@ -34,6 +34,12 @@ slow-timeout = { period = "30s", terminate-after = 6 }
 filter = 'test(/::saved::tests::the_store_writes_a_private_file_and_never_overwrites_a_broken_one$/)'
 slow-timeout = { period = "30s", terminate-after = 6 }
 
+[[profile.default.overrides]]
+# Opens every card and panel in presentation mode: about 17 s in a debug build on an idle
+# machine.
+filter = 'test(/^present_cover::presentation_mode_masks_every_card_and_panel$/)'
+slow-timeout = { period = "30s", terminate-after = 6 }
+
 [profile.ci]
 # Every failure of a run, not only the first.
 fail-fast = false
