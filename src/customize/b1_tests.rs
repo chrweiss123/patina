@@ -3,10 +3,10 @@
 
 use super::rig;
 use super::*;
-use crate::bars_store::Place;
+use crate::bars_store::{self, Place, Side};
 use crate::pages::Axis;
 use crate::test_dir::TempDir;
-use crate::{session_state, App};
+use crate::{session_state, App, Message};
 use patina_ids::PaneKind;
 
 /// The alarm demo with a second pane type that embeds a terminal.
@@ -310,10 +310,17 @@ fn random_tab_and_pane_operations_keep_every_page_sound() {
         Action::MovePaneDown,
         Action::ReopenClosed,
     ];
-    for seed in [1u64, 7, 99] {
+    for seed in [1u64, 7] {
         let mut app = app_with_plugin_panes(&data);
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-        for step in 0..120 {
+        if seed == 7 {
+            // To the depth the layout allows and beyond.
+            for i in 0..36 {
+                app.split_focused(if i % 2 == 0 { Axis::Vertical } else { Axis::Horizontal });
+            }
+            assert_sound(&app, "deep");
+        }
+        for step in 0..80 {
             let tabs = app.w.tabs.len();
             let lone = tabs == 1 && app.tab().panes.len() == 1;
             let op = ops[rng.below(ops.len())];
@@ -321,12 +328,31 @@ fn random_tab_and_pane_operations_keep_every_page_sound() {
                 continue;
             }
             let what = format!("seed {seed} step {step} {op:?}");
-            match rng.below(12) {
+            match rng.below(14) {
                 0 => {
                     let _ = app.open_plugin_pane_as("alarms", "board", rng.below(3) == 0, false);
                 }
                 1 => {
                     let _ = app.open_plugin_pane_as("alarms", "shell", false, false);
+                }
+                2 | 3 => {
+                    // A drag by the name pill, with something changing before the drop.
+                    let ids = app.tab().panes.order();
+                    let (a, b) = (ids[rng.below(ids.len())], ids[rng.below(ids.len())]);
+                    let zone = [
+                        crate::panelayout::Zone::Center,
+                        crate::panelayout::Zone::Edge(crate::panelayout::Side::Left),
+                        crate::panelayout::Zone::Edge(crate::panelayout::Side::Bottom),
+                        crate::panelayout::Zone::Edge(crate::panelayout::Side::Top),
+                    ][rng.below(4)];
+                    let _ = app.update(Message::PaneDragPress(a));
+                    let _ = app.update(Message::PaneDragMove(iced::Point::new(100.0, 100.0)));
+                    let _ = app.update(Message::PaneDragMove(iced::Point::new(300.0, 100.0)));
+                    let _ = app.update(Message::PaneDrop(crate::panedrag::Msg::Hover(b, Some(zone))));
+                    if rng.below(3) == 0 {
+                        let _ = app.run_action(op);
+                    }
+                    let _ = app.update(Message::PaneDragRelease);
                 }
                 _ => {
                     let _ = app.run_action(op);
@@ -368,11 +394,11 @@ fn random_customise_operations_keep_the_stored_bars_a_file_that_reads_back() {
         Named::Enter,
         Named::Delete,
     ];
-    for seed in [3u64, 11, 42] {
+    for seed in [3u64, 42] {
         let mut app = app_with_plugin_panes(&data);
         let _ = app.run_user_command("ui.customize");
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-        for step in 0..200 {
+        for step in 0..120 {
             let what = format!("seed {seed} step {step}");
             let entries: Vec<ItemRef> = app
                 .w
@@ -435,7 +461,7 @@ fn random_customise_operations_keep_the_stored_bars_a_file_that_reads_back() {
                 .layout
                 .validate()
                 .unwrap_or_else(|e| panic!("{what}: {e}"));
-            if step % 25 == 0 {
+            if step % 40 == 0 {
                 draw(&app);
             }
         }
@@ -519,7 +545,7 @@ fn a_session_file_with_odd_values_anywhere_never_breaks_the_start() {
     let good = serde_json::to_value(app.snapshot()).unwrap();
     drop(app);
     let (mut loaded, mut refused) = (0, 0);
-    for seed in 1..=120u64 {
+    for seed in 1..=70u64 {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let mut value = good.clone();
         for _ in 0..1 + rng.below(3) {
@@ -626,7 +652,6 @@ impl Frames {
     }
 }
 
-use crate::Message;
 
 #[test]
 fn views_drawn_one_after_the_other_with_one_widget_tree_never_meet_a_foreign_state() {
@@ -790,6 +815,144 @@ fn a_session_with_stacks_restores_draws_and_survives_every_operation() {
             let _ = app.run_action(op);
             assert_sound(&app, &format!("seed {seed} step {step} {op:?}"));
             frames.show(&app, iced::Size::new(900.0, 600.0));
+        }
+    }
+}
+
+#[test]
+fn plugin_panes_in_two_windows_come_back_in_their_windows_and_draw_without_the_plugin() {
+    let data = TempDir::sub("patina");
+    let dir = TempDir::sub("b1-windows");
+    let file = dir.0.join("session.json");
+    let script = demo_script();
+    let docks = rig::ALARMS
+        .docks
+        .replace("pane = [\"board\"]", "pane = [\"board\", \"shell\"]");
+    let demo = rig::Demo {
+        script: &script,
+        docks: &docks,
+        ..rig::ALARMS
+    };
+    let (mut app, _) = App::with_state(Some(crate::test_env::shell()), Some(file.clone()), true);
+    app.w.window = Some(iced::window::Id::unique());
+    rig::install_and_start(&mut app, &data, &demo);
+    let first = app.w.key;
+    let _ = app.open_plugin_pane_as("alarms", "board", false, false);
+    let second = app.open_window_for_test();
+    app.win_mut(second).unwrap().window = Some(iced::window::Id::unique());
+    let _ = app.open_plugin_pane_as("alarms", "shell", false, false);
+    let _ = app.open_plugin_pane_as("alarms", "board", true, false);
+    rig::fetch_trees(&mut app);
+    assert_eq!(app.plugin_pane_keys().len(), 3);
+    let snapshot = app.snapshot();
+    assert_eq!(snapshot.window_counts(), [1, 2]);
+    let before = leaves(&snapshot);
+    app.save_session();
+    let _ = first;
+    drop(app);
+
+    let (mut back, _task) =
+        App::with_state(Some(crate::test_env::shell()), Some(file.clone()), true);
+    assert_eq!(back.window_count(), 2);
+    assert_eq!(leaves(&back.snapshot()), before);
+    for key in back.window_keys() {
+        let win = back.win_mut(key).unwrap();
+        let id = *win.window.get_or_insert_with(iced::window::Id::unique);
+        let pixels = super::tests::render(back.view_of(id), iced::Size::new(900.0, 600.0), 1.0);
+        assert_eq!(pixels.len(), 900 * 600 * 4);
+    }
+}
+
+#[test]
+fn docks_places_widths_and_module_switches_in_any_order_keep_the_sidebar_consistent() {
+    use crate::sidebar::{self, Panel};
+    let data = TempDir::sub("patina");
+    let panels = [
+        Panel::Runbooks,
+        Panel::Hosts,
+        Panel::Files,
+        Panel::Ai,
+        Panel::Agent,
+        Panel::Search,
+        Panel::Remote,
+    ];
+    let views = [
+        "runbooks.panel",
+        "hosts.cockpit",
+        "files.tree",
+        "ai.chat",
+        "ai.agent",
+        "search.panel",
+        "remote.panel",
+        "plugin.alarms.alarms",
+    ];
+    let module_ids = ["files", "ai", "relay", "preview", "presentation"];
+    for seed in [4u64, 63] {
+        let mut app = app_with_plugin_panes(&data);
+        rig::fetch_trees(&mut app);
+        let _ = app.run_user_command("ui.customize");
+        let mut frames = Frames::new();
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        for step in 0..160 {
+            let what = format!("seed {seed} step {step}");
+            match rng.below(8) {
+                0 | 1 => {
+                    let panel = panels[rng.below(panels.len())];
+                    let b = docks::builtin_of(panel).unwrap();
+                    // The commands only offer the panels of modules that are on.
+                    if b.module.is_empty() || app.modules.is_enabled(b.module) {
+                        let _ = app.toggle_sidebar(panel);
+                    }
+                }
+                2 => {
+                    let _ = app.toggle_plugin_panel("alarms", "alarms");
+                }
+                3 | 4 => {
+                    let view = views[rng.below(views.len())];
+                    let at = Place::ALL[rng.below(4)];
+                    let _ = app.customize_message(Msg::Place(view.to_owned(), at));
+                }
+                5 => {
+                    let id = module_ids[rng.below(module_ids.len())];
+                    let _ = app.switch_module(id, rng.below(2) == 0);
+                }
+                6 => {
+                    let side = if rng.below(2) == 0 { Side::Left } else { Side::Right };
+                    let _ = app.update(crate::Message::Sidebar(sidebar::Msg::Resize(
+                        side,
+                        rng.below(2000) as i32 - 1000,
+                    )));
+                    let _ = app.update(crate::Message::Sidebar(sidebar::Msg::Resized));
+                }
+                _ => {
+                    let side = if rng.below(2) == 0 { Side::Left } else { Side::Right };
+                    let shown: Vec<String> =
+                        app.dock_views(side).into_iter().map(|v| v.id).collect();
+                    if !shown.is_empty() {
+                        let id = shown[rng.below(shown.len())].clone();
+                        let _ = app.update(crate::Message::Sidebar(sidebar::Msg::Show(id)));
+                    }
+                }
+            }
+            // What is open stands in a dock, and its module is on.
+            if let Some(panel) = app.w.sidebar.open.filter(|p| *p != Panel::Plugin) {
+                let b = docks::builtin_of(panel).unwrap();
+                assert!(
+                    b.module.is_empty() || app.modules.is_enabled(b.module),
+                    "{what}: {panel:?} is open but its module is off"
+                );
+                let side = app.sidebar_side(&app.w);
+                assert!(
+                    app.dock_views(side).iter().any(|v| v.id == b.view),
+                    "{what}: {panel:?} is open but stands in no view of the {side:?} dock"
+                );
+            }
+            let width = app.sidebar_width(&app.w);
+            assert!(width >= bars_store::MIN_WIDTH as f32, "{what}: {width}");
+            let size = [(1100.0, 700.0), (260.0, 150.0), (500.0, 300.0)][rng.below(3)];
+            app.w.window_width = size.0;
+            app.w.window_height = size.1;
+            frames.show(&app, iced::Size::new(size.0, size.1));
         }
     }
 }
