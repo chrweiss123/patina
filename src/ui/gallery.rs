@@ -3,7 +3,9 @@
 //! built-in scheme, at the smallest and largest scale, in both languages, with and without
 //! reduced motion; the ignored test draws it into `PATINA_SCREENS_DIR` to look at.
 
-use iced::widget::{column, row, text};
+use iced::widget::{column, row};
+
+use crate::present_view::text;
 use iced::{Element, Size};
 
 use super::*;
@@ -18,7 +20,7 @@ enum Msg {
     Pick(u8),
 }
 
-pub(super) fn gallery<'a>() -> Element<'a, Msg> {
+fn gallery<'a>() -> Element<'a, Msg> {
     let look = tokens();
     let c = look.c;
     let options = || {
@@ -227,7 +229,13 @@ fn foundation_shots() {
         let size = Size::new(1100.0, 1500.0);
         let theme = iced::Theme::Dark;
         for (what, element) in [("gallery", gallery()), ("dialog", dialog())] {
-            let pixels = crate::shots::raster_of(element, size, &theme);
+            let ground = tokens().c.window;
+            let element = iced::widget::container(element)
+                .padding(16)
+                .width(iced::Length::Fill)
+                .height(iced::Length::Fill)
+                .style(style::boxed(ground, ground, 0.0, 0.0));
+            let pixels = crate::shots::raster_of(element.into(), size, &theme);
             let path = dir.join(format!("ui-{what}-{name}.png"));
             let file = std::fs::File::create(&path).unwrap();
             let mut enc = png::Encoder::new(

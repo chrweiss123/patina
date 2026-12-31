@@ -7,8 +7,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("touch", "berühren"),
     ("changed", "geändert"),
     ("reset", "zurücksetzen"),
-    ("1 change", "1 Änderung"),
-    ("{count} changes", "{count} Änderungen"),
     ("Default: {value}", "Standard: {value}"),
     (
         "Changes are confirmed first",

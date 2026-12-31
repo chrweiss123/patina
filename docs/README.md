@@ -126,6 +126,7 @@ for writing plugins.
 - [Protocol of remote access](protocol.md): the end-to-end protocol of remote access and live sharing, for review
 - [Building](building.md): from source, tests
 - [Architecture of 3.0](architecture-3.md): crates, interfaces and dock points of the rebuild
+- [UI foundation](ui-foundation.md): design tokens, line icons and the shared building blocks of the interface
 - [Modules and dock points](modules.md): switch a feature off, what a module may add, the bars
 - [Customise the window](customize.md): move items between the bars, choose sidebar sides, switch modules, `bars.toml`
 - [Rights of 3.0](rights.md): the one rights engine: levels, grants, policy
