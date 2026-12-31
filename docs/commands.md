@@ -160,7 +160,7 @@ add `plugin.<plugin>.<command>` ids on top.
 | `tmux.reconnect` | Reconnect tmux |  | `core` |
 | `tmux.window.new` | New tmux window |  | `core` |
 | `tmux.detach` | Detach from tmux |  | `core` |
-| `preview.open` | Open preview… |  | `preview` |
+| `preview.open` | Open preview… | `Ctrl+Shift+Alt+O` | `preview` |
 | `preview.selection` | Preview file |  | `preview` |
 | `preview.reload` | Read the previewed file again |  | `preview` |
 | `preview.find` | Search in the preview |  | `preview` |

@@ -690,6 +690,19 @@ mod tests {
     }
 
     #[test]
+    fn the_shortcut_opens_a_preview_pane_with_the_path_field_ready() {
+        let mut app = app();
+        let panes = app.tab().panes.len();
+        let _ = app.update(key_press(
+            Key::Character("o".into()),
+            Modifiers::CTRL | Modifiers::SHIFT | Modifiers::ALT,
+            None,
+        ));
+        assert_eq!(app.tab().panes.len(), panes + 1);
+        assert!(app.previews[&app.focused().id].state.is_editing_path());
+    }
+
+    #[test]
     fn a_file_opens_beside_the_terminal_and_is_saved_as_a_preview_leaf() {
         let dir = TempDir::sub("preview-open");
         let path = write(&dir, "notes.md", "# Title\n\nsome *text*\n");
