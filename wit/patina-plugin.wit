@@ -710,7 +710,7 @@ interface env {
     language: func() -> string;
 }
 
-/// Right `files.dialog` (7.1): files the user picks in a dialog of Patina, nothing else. The
+/// Right `files.dialog` (7.1; Patina answers `unavailable` until its dialog is built in): files the user picks in a dialog of Patina, nothing else. The
 /// plugin never learns a path and never lists a folder. Both calls return at once; the dialog
 /// stays open as long as the user likes, and the answer is an event of the kind `file.chosen`
 /// (`{"id":..,"kind":"open"|"save","name":..,"size":..,"ok":..}`; `name` is the file name

@@ -30,7 +30,7 @@ the key `[commands]`, `code_marks` and `[docks.enabled_by]` need `api = "7.1"`. 
 | Struck text, a check box | `strike` span style, `checkbox` node | none |
 | The host of a pane | `panes.host(pane)` | `pane.host` |
 | Time, time zone, language | `env.now()`, `env.language()`, event `locale.changed` | none |
-| A file the user picks | `files.open`, `files.save`, `files.take` | `files.dialog` |
+| A file the user picks | `files.open`, `files.save`, `files.take` (interface only: the dialog follows) | `files.dialog` |
 
 ## Patina commands
 
@@ -130,3 +130,4 @@ the event `locale.changed` with `{"language":"de"}` to every plugin that subscri
 ## Files the user picks
 
 See [Host functions](host.md#files). The plugin never learns a path and never lists a folder.
+The dialog is not built into Patina yet: until it is, the three calls return `unavailable`.

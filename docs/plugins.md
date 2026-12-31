@@ -60,7 +60,7 @@ A new plugin starts switched on. An update keeps the switch: a plugin you switch
 | `commands.run` | running commands of other plugins |
 | `commands.patina` | starting the Patina commands the plugin lists; every run asks you and shows the arguments |
 | `dock.open` | opening its own sidebar view without a click of yours |
-| `files.dialog` | one file you pick in a dialog of Patina; the plugin never gets a path |
+| `files.dialog` | one file you pick in a dialog of Patina; the plugin never gets a path (the dialog is not built in yet) |
 | `events.<kind>`, `events.publish` | receiving events (a pane opened, a command finished ...), sending its own |
 | `ui.toast`, `clipboard.write` | a short notice, putting text on the clipboard |
 | `store`, `settings`, `timer`, `log` | its own storage and settings, timers, its log lines |

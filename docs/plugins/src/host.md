@@ -109,7 +109,9 @@ time zone; `language()` returns `en` or `de`. A change of the language is the ev
 
 ## files
 
-(7.1, right `files.dialog`.) The user picks the file in a dialog of Patina; the plugin never
+(7.1, right `files.dialog`.) **Status:** the interface, the right, the limits and the policy are in
+place; the dialog itself is not built into Patina yet, so `open`, `save` and `take` return
+`unavailable` until a later release. A plugin can call them now and handle that error. The user picks the file in a dialog of Patina; the plugin never
 learns a path and never lists a folder.
 
 | Function | What it does |
