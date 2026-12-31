@@ -12,8 +12,8 @@
 //! comes in through [`super::settings::Shown`] (data only, never a value), what it wants done
 //! leaves as a `Request` that the `app.rs` of the part runs.
 
+pub mod de_page;
 pub mod dialogs;
 pub mod extras;
 pub mod lock;
 pub mod page;
-pub mod de_page;

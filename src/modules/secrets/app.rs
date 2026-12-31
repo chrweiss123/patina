@@ -276,6 +276,7 @@ impl App {
                 .as_ref()
                 .map(|code| settings_secrets::Typed::new(code.to_string())),
         };
+        let extras = self.secrets_extras_shown();
         let shown = match self.secrets.vault() {
             Some(vault) => {
                 let due = self.secrets_rotation_due();
@@ -325,23 +326,27 @@ impl App {
                         minutes_left: self.secrets.status(&rules).minutes_left,
                     },
                     job,
+                    extras: extras.clone(),
                 }
             }
             None => match self.secrets.state() {
                 VaultState::Unavailable => Shown {
                     phase: Phase::Unavailable,
                     job,
+                    extras: extras.clone(),
                     ..Shown::default()
                 },
                 VaultState::Locked => Shown {
                     phase: Phase::Locked,
                     job,
+                    extras: extras.clone(),
                     ..Shown::default()
                 },
                 // Unlocked, but at work: the list comes back with the vault.
                 VaultState::Busy | VaultState::Unlocked => Shown {
                     phase: Phase::Unlocked,
                     job,
+                    extras: extras.clone(),
                     ..self
                         .settings_dialog
                         .as_ref()
@@ -350,6 +355,7 @@ impl App {
                 },
                 VaultState::NoVault | VaultState::MigrationPending(_) => Shown {
                     job,
+                    extras: extras.clone(),
                     ..Shown::default()
                 },
             },

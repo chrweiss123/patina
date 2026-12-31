@@ -241,6 +241,7 @@ pub struct Shown {
     pub rows: Vec<Row>,
     pub info: Info,
     pub job: JobInfo,
+    pub extras: crate::modules::secrets::vaultui::extras::ExtrasShown,
 }
 
 /// The editor of one secret.
@@ -581,7 +582,18 @@ impl State {
             Msg::CancelRekey => self.rekey = None,
             Msg::Sources(msg) => return self.sources.update(msg).map(Request::Sources),
             Msg::Dialog(msg) => return self.dialogs.update(msg, &self.shown).map(Request::Dialog),
-            Msg::Extras(msg) => return self.extras.update(msg, &self.shown).map(Request::Extras),
+            Msg::Extras(msg) => {
+                use crate::modules::secrets::vaultui::extras::Request as Extra;
+                match self.extras.update(msg, &self.shown)? {
+                    Extra::Open(name) => return self.update(Msg::Edit(name)),
+                    Extra::Fill(value) => {
+                        if let Some(editor) = &mut self.editor {
+                            editor.value = value;
+                        }
+                    }
+                    other => return Some(Request::Extras(other)),
+                }
+            }
         }
         None
     }

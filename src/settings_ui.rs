@@ -1934,13 +1934,10 @@ impl State {
             let rect = panel_rect(window, place);
             let wide = two_columns(window.width);
             // A click beside the panel closes the dialog; the layer keeps everything below inert.
-            let (panel, dialog) = self.panel(settings, keymap, update_check, rect.size(), anim, wide);
-            let layer = overlay::modal(
-                panel,
-                Place::At(rect.x, rect.y),
-                Some(Message::Close),
-                anim,
-            );
+            let (panel, dialog) =
+                self.panel(settings, keymap, update_check, rect.size(), anim, wide);
+            let layer =
+                overlay::modal(panel, Place::At(rect.x, rect.y), Some(Message::Close), anim);
             let layer = match dialog {
                 Some(dialog) => stack![layer, dialog].into(),
                 None => layer,
