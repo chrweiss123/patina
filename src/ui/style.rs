@@ -22,6 +22,20 @@ pub enum Hue {
 }
 
 impl Hue {
+    /// The hue a design token name stands for (`success`, `danger`, ...); `None` for any other
+    /// text, so a plugin can never name a raw colour.
+    pub fn named(name: &str) -> Option<Hue> {
+        Some(match name {
+            "accent" => Hue::Accent,
+            "success" => Hue::Success,
+            "warning" => Hue::Warning,
+            "danger" => Hue::Danger,
+            "info" => Hue::Info,
+            "purple" => Hue::Purple,
+            _ => return None,
+        })
+    }
+
     pub const ALL: [Hue; 7] = [
         Hue::Neutral,
         Hue::Accent,

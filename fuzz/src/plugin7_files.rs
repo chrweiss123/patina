@@ -87,6 +87,27 @@ fn check_manifest(m: &Manifest) {
             .any(|i| { i.key == *setting && matches!(i.kind, manifest::SettingKind::Flag) }));
     }
     assert_eq!(m.asks("dock.settings"), !m.settings.is_empty());
+    for item in m.settings.iter().flat_map(|s| &s.items) {
+        match &item.kind {
+            manifest::SettingKind::Button { command, .. } => {
+                assert!(m.api_minor >= 1 && m.docks.command.contains(command));
+                assert_eq!(item.default, manifest::SettingValue::Text(String::new()));
+            }
+            manifest::SettingKind::Tree => {
+                assert!(m.api_minor >= 1);
+                assert_eq!(item.default, manifest::SettingValue::Text(String::new()));
+            }
+            manifest::SettingKind::Choice(list) => {
+                for (_, _, color) in list {
+                    assert!(color
+                        .as_deref()
+                        .is_none_or(|c| manifest::CHOICE_COLORS.contains(&c)));
+                    assert!(color.is_none() || m.api_minor >= 1);
+                }
+            }
+            _ => {}
+        }
+    }
     assert!(m.net.len() <= manifest::MAX_TARGETS);
     assert!(m.settings.len() <= manifest::MAX_SECTIONS);
     // Every file it names can be a member of a package, and the entry is one of them.
@@ -137,6 +158,34 @@ pub fn plugin7_archive(data: &[u8]) {
     }
 }
 
+/// Rows of a `tree` setting: an accepted text is within the limits, kept in a normal form that
+/// reads back to the same rows, and names only colours of the design.
+fn check_tree(text: &str) {
+    use crate::plugin::tree;
+    let Ok(rows) = tree::parse(text) else {
+        return;
+    };
+    let flat = tree::flat(&rows);
+    assert!(flat.len() <= tree::MAX_ROWS);
+    for (level, row) in &flat {
+        assert!((1..=tree::MAX_LEVELS).contains(level));
+        assert!(!row.label.is_empty());
+        assert!(row.label.chars().count() <= tree::MAX_TEXT);
+        assert!(row.value.chars().count() <= tree::MAX_TEXT);
+        assert!(row
+            .color
+            .as_deref()
+            .is_none_or(|c| manifest::CHOICE_COLORS.contains(&c)));
+    }
+    let normal = tree::canonical(&rows);
+    assert!(normal.len() <= tree::MAX_BYTES || rows.is_empty());
+    assert_eq!(
+        tree::parse(&normal).expect("its own form is accepted"),
+        rows
+    );
+    assert_eq!(tree::canonical(&tree::parse(&normal).unwrap()), normal);
+}
+
 /// A schema from the first byte, an address from the rest: an accepted address is in its normal
 /// form (typed again it gives the same entry), on a port and a name the schema allows, and
 /// without a private address unless the schema says so.
@@ -147,6 +196,11 @@ pub fn plugin7_target(data: &[u8]) {
     let Ok(text) = std::str::from_utf8(rest) else {
         return;
     };
+    // The top bit: the rest is the text of a `tree` setting, not an address.
+    if flags & 0x80 != 0 {
+        check_tree(text);
+        return;
+    }
     let hosts = [
         None,
         Some("example.org"),

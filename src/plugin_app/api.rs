@@ -967,7 +967,14 @@ impl HostApi for PluginApi {
         let changed = self
             .set_setting(key, value_out(value))
             .map_err(|m| error(ErrorCode::Invalid, m))?;
-        if changed && !self.manifest.docks.enabled_by.is_empty() {
+        // The rows of a tree show on the open settings page at once.
+        let tree = self
+            .manifest
+            .settings
+            .iter()
+            .flat_map(|s| &s.items)
+            .any(|i| i.key == key && matches!(i.kind, SettingKind::Tree));
+        if changed && (tree || !self.manifest.docks.enabled_by.is_empty()) {
             // Best effort: the value is saved either way; the contributions follow on the
             // next change of anything if the queue is full.
             let _ = self.tell_ui(Request::SettingChanged {
@@ -1008,7 +1015,7 @@ impl HostApi for PluginApi {
         }
         crate::plugin::registration::check_registration(&self.manifest, &contributions)
             .map_err(|problems| error(ErrorCode::Invalid, problems.join("; ")))?;
-        let docks = super::convert::contributions(&self.id, &contributions)
+        let docks = super::convert::contributions(&self.id, &contributions, &self.manifest)
             .map_err(|m| error(ErrorCode::Invalid, m))?;
         let counters = super::convert::counters(&self.id, &contributions);
         *declared = Some(Declared { docks, counters });

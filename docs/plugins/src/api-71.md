@@ -14,8 +14,8 @@ component to the new interface when it loads it.
 The text form is the minimum: a Patina that only knows 7.0 refuses `api = "7.1"` with "api must
 be the number 7", so a store or repository can keep a plugin of 7.1 away from an older Patina by
 the manifest alone. The new rights (`commands.patina`, `dock.open`, `pane.host`, `files.dialog`),
-the key `[commands]`, `code_marks`, `[docks.enabled_by]` and the setting kind `net_target` need
-`api = "7.1"`. The WIT package is
+the key `[commands]`, `code_marks`, `[docks.enabled_by]` and the setting kinds `net_target`, `button` and `tree`, and
+the `color` of a choice need `api = "7.1"`. The WIT package is
 `patina:plugin@7.1.0`; the 7.0 file is kept as `wit/v7.0/patina-plugin.wit`.
 
 ## What a plugin can do now
@@ -33,6 +33,7 @@ the key `[commands]`, `code_marks`, `[docks.enabled_by]` and the setting kind `n
 | Time, time zone, language | `env.now()`, `env.language()`, event `locale.changed` | none |
 | A file the user picks | `files.open`, `files.save`, `files.take` | `files.dialog` |
 | An address the user types | setting kind `net_target`, used as a `net.fetch` target | `net.fetch` |
+| Coloured values, a button and rows on the settings page | `color` of a choice, setting kinds `button` and `tree` | `dock.settings` (`dock.command` for a button) |
 
 ## Patina commands
 
@@ -207,3 +208,37 @@ default = ""                   # empty, or an address that fits the schema
   settings (besides the 8 `[net]` targets).
 - **In `init`.** Register the item as `kind = "text"` in Lua (`text` in Rust); the manifest alone
   knows the schema. The plugin reads the value with `settings.get` (right `settings`).
+
+## Settings pages with colours, buttons and rows
+
+A plugin's settings page is built by Patina from `plugin.toml` ([Settings pages](dock-settings.md)).
+API 7.1 adds three things to it. Everything stays inside the page's own look: a plugin names
+**design tokens**, never a raw colour, and draws nothing itself.
+
+- **Coloured choices.** `choices = [{ value = "ok", label = "state-ok", color = "success" }, ...]`.
+  The colour is `accent`, `success`, `warning`, `danger`, `info` or `purple`; the page shows a dot
+  of that colour before the choice in force. A choice without `color` looks as before.
+- **A button.** `kind = "button"`, `command = "<id>"`, optional `label = "<message id>"` (without
+  one the button says "Run"). `command` must be one of the plugin's own commands in
+  `[docks] command`. Pressing the button does what choosing that command in the palette does,
+  with the same checks and limits; a button needs no right of its own beyond `dock.command`, and
+  it holds no value (`default` is left out, `settings.set` on it is `invalid`).
+- **Rows to read.** `kind = "tree"` shows a list of up to three levels that the plugin writes
+  with `settings.set(key, json)` (right `settings`) and the user only reads. The text is
+  `[{"label":"web-01","value":"3 open","color":"danger","children":[{"label":"disk full"}]}]`:
+  at most 200 rows, 120 characters a label or value, 32 KiB, no control or hidden characters,
+  `color` as above. Anything else is refused as `invalid` and the old rows stay. The page shows
+  the new rows at once. The rows are no setting the user can change: they never count as
+  "changed" and "Reset" leaves them alone.
+
+In `init`, register a button and a tree as `kind = "text"` with `default = ""` (the manifest knows
+what they are), and a coloured choice with the same `color` as plugin.toml: what `init` registers
+must still be what plugin.toml declares.
+
+**Why not an embedded plugin view.** The page could have shown a view of the plugin (the UI tree
+of API 5). That would put code-drawn content, its events and its size and focus rules inside the
+settings window, and every plugin could then draw anything there. The three small kinds cover
+what the plugins asked for (a state in colour, an action, a list to read), keep Patina's own
+design, search and keyboard focus, and give the plugin nothing it cannot already do. A plugin
+that needs more still has its own sidebar view ([Own sidebar view](#own-sidebar-view)), which a
+button can open: the button's command calls `docks.open-view`.

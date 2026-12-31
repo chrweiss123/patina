@@ -739,6 +739,15 @@ fn example_board_71() {
         "{:?}",
         p.api.calls()
     );
+    // The page: the task summary is written as rows, once at start and after a change.
+    assert!(
+        p.api
+            .calls()
+            .iter()
+            .any(|c| c.starts_with("setting_set settings[summary]")),
+        "{:?}",
+        p.api.calls()
+    );
     // Check: the setting `tracker` is the target of net.fetch.
     p.command("check", &[]).unwrap();
     assert!(

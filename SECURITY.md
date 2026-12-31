@@ -104,6 +104,10 @@ Patina has: code from someone else that runs inside it. They are kept small:
   waits for Apply on the Plugins page, only public addresses are used (the
   resolver drops the others) unless the schema says `private`, and the engine
   and the policy see the typed `host:port`.
+  The settings page of a plugin (API 7.1: coloured choices, a button, read-only
+  rows) is drawn by Patina from plugin.toml and bounded plain text; a colour is
+  a name of a design token, a button runs only a command of the plugin through
+  the usual checks, and the plugin draws nothing in the settings window.
   Request and answer sizes, headers and timeouts are limited. A request can
   name a secret of Patina's secret store: Patina adds its value, and the
   plugin never sees it; a plugin can only ask whether a secret exists.

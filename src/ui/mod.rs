@@ -39,7 +39,7 @@ pub mod tokens;
 #[cfg(test)]
 mod gallery;
 
-pub use badge::{access_chip, badge, status_pill, Access};
+pub use badge::{access_chip, badge, dot, status_pill, Access};
 pub use button::{button_icon, button_of, icon_button, Kind};
 pub use card::Card;
 pub use confirm_bar::{count_text, ConfirmBar};

@@ -36,6 +36,10 @@ What Patina enforces, so you know what you can rely on and what a user can rely 
 - `net.fetch` reaches only the targets of `[net]` that the user approved for this plugin, over
   https. A request that names a secret gets its value added by Patina; the value never reaches
   the plugin. A plugin can ask only whether a secret exists, never read it.
+- The settings page of a plugin (7.1: coloured choices, a button, rows) is drawn by Patina from
+  `plugin.toml` and text; a colour is a name of a design token, a button runs only a command of
+  the plugin through the usual checks, and rows are bounded plain text. The plugin draws
+  nothing in the settings window.
 - An address the user types (`net_target`, 7.1) is a target only inside the schema of
   `plugin.toml`, only the user can set it (the plugin cannot), the change waits for Apply, and
   private or local addresses are refused unless the schema says so.

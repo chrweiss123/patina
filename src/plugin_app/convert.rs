@@ -132,7 +132,13 @@ fn setting_kind(plugin: &str, k: &wit::SettingKind) -> Kind {
         },
         wit::SettingKind::Choice(list) => Kind::Choice(
             list.iter()
-                .map(|c| Choice::new(&c.value, &format!("{plugin}.{}", c.label)))
+                .map(|c| {
+                    let choice = Choice::new(&c.value, &format!("{plugin}.{}", c.label));
+                    match c.color {
+                        Some(color) => choice.coloured(api_color(color)),
+                        None => choice,
+                    }
+                })
                 .collect(),
         ),
         wit::SettingKind::Color => Kind::Color,
@@ -175,7 +181,12 @@ pub fn counters(
         .collect()
 }
 
-pub fn contributions(id: &PluginId, c: &wit::Contributions) -> Result<Contributions, String> {
+pub fn contributions(
+    id: &PluginId,
+    c: &wit::Contributions,
+    manifest: &crate::plugin::manifest::Manifest,
+) -> Result<Contributions, String> {
+    use crate::plugin::manifest::SettingKind as Declared;
     let owner = module_of(id);
     let mut out = Contributions::default();
     for v in &c.views {
@@ -345,10 +356,26 @@ pub fn contributions(id: &PluginId, c: &wit::Contributions) -> Result<Contributi
             u32::try_from(order).unwrap_or(u32::MAX),
         );
         for i in &s.settings {
+            // A button and a tree are registered as text; the manifest knows what they are.
+            let declared = manifest
+                .settings
+                .iter()
+                .flat_map(|s| &s.items)
+                .find(|d| d.key == i.key)
+                .map(|d| &d.kind);
+            let kind = match declared {
+                Some(Declared::Button { label, .. }) => Kind::Button(
+                    label
+                        .as_ref()
+                        .map(|l| MsgRef::new(&format!("{}.{l}", id.0))),
+                ),
+                Some(Declared::Tree) => Kind::Tree,
+                _ => setting_kind(&id.0, &i.kind),
+            };
             let mut item = Item::new(
                 &global(id, &i.key),
                 &format!("{}.{}", id.0, i.title),
-                setting_kind(&id.0, &i.kind),
+                kind,
                 setting_value(&i.default),
             );
             if let Some(h) = &i.help {

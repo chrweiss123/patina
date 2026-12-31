@@ -74,6 +74,8 @@ pub const MAX_MODULES: usize = 16;
 pub const MAX_SECTIONS: usize = 8;
 pub const MAX_ITEMS: usize = 32;
 pub const MAX_CHOICES: usize = 32;
+/// The colour names a choice of a setting may use (design tokens, never a raw colour).
+pub const CHOICE_COLORS: &[&str] = &["accent", "success", "warning", "danger", "info", "purple"];
 pub const MAX_MSG_ID: usize = 64;
 pub const MAX_TEXT_DEFAULT: usize = 1024;
 /// A key of a setting, as everywhere (`[a-z0-9._-]`).
@@ -274,8 +276,18 @@ pub enum SettingKind {
         secret: bool,
         multiline: bool,
     },
-    /// `(value, label)`: the label is a message id.
-    Choice(Vec<(String, String)>),
+    /// `(value, label, color)`: the label is a message id, the colour (7.1) the name of a token
+    /// of [`CHOICE_COLORS`] the value is shown in.
+    Choice(Vec<(String, String, Option<String>)>),
+    /// A button on the settings page that runs one of the plugin's own commands (7.1). It holds
+    /// no value. `label` is a message id; without one the button says "Run".
+    Button {
+        command: String,
+        label: Option<String>,
+    },
+    /// Rows the plugin writes with `settings.set` and the user only reads (7.1): the value is
+    /// JSON text, see [`crate::plugin::tree`].
+    Tree,
     /// The name of a colour token.
     Color,
     /// An address the user types (API 7.1): the value is `host[:port]` or empty. See
@@ -375,6 +387,20 @@ impl Manifest {
             let keys: Vec<&str> = s.items.iter().map(|i| i.key.as_str()).collect();
             out += &format!("settings {}: {}\n", s.id, keys.join(", "));
             for i in &s.items {
+                match &i.kind {
+                    SettingKind::Button { command, .. } => {
+                        out += &format!("button {}: command {command}\n", i.key);
+                    }
+                    SettingKind::Tree => out += &format!("tree {}\n", i.key),
+                    SettingKind::Choice(list) if list.iter().any(|c| c.2.is_some()) => {
+                        let colours: Vec<String> = list
+                            .iter()
+                            .filter_map(|(v, _, c)| Some(format!("{v}={}", c.as_ref()?)))
+                            .collect();
+                        out += &format!("choice colours {}: {}\n", i.key, colours.join(", "));
+                    }
+                    _ => {}
+                }
                 if let SettingKind::NetTarget(n) = &i.kind {
                     let ports: Vec<String> = n.ports.iter().map(u16::to_string).collect();
                     out += &format!(
@@ -590,6 +616,8 @@ struct RawItem {
     host: Option<String>,
     ip: Option<bool>,
     private: Option<bool>,
+    command: Option<String>,
+    label: Option<String>,
     default: Option<toml::Value>,
     #[serde(default)]
     applies: String,
@@ -602,6 +630,7 @@ struct RawItem {
 struct RawChoice {
     value: String,
     label: String,
+    color: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1147,6 +1176,19 @@ fn consistent(m: &Manifest) -> Result<(), ManifestError> {
             );
         }
     }
+    for i in m.settings.iter().flat_map(|s| &s.items) {
+        if let SettingKind::Button { command, .. } = &i.kind {
+            if !m.docks.command.contains(command) {
+                return fail(
+                    "settings",
+                    format!(
+                        "the button {:?} names the command {command:?}, which is not in [docks] command",
+                        i.key
+                    ),
+                );
+            }
+        }
+    }
     let typed: Vec<&str> = m
         .settings
         .iter()
@@ -1367,17 +1409,19 @@ fn item(at: &str, it: RawItem, api_minor: u32) -> Result<SettingItem, ManifestEr
         "text" => &["secret", "multiline"],
         "choice" => &["choices"],
         "net_target" => &["schemes", "ports", "host", "ip", "private"],
+        "button" => &["command", "label"],
+        "tree" => &[],
         other => {
             return fail(
                 format!("{at}.kind"),
-                format!("{other:?} is not a kind (flag, integer, number, text, choice, color or net_target)"),
+                format!("{other:?} is not a kind (flag, integer, number, text, choice, color, net_target, button or tree)"),
             )
         }
     };
-    if it.kind == "net_target" && api_minor < 1 {
+    if matches!(it.kind.as_str(), "net_target" | "button" | "tree") && api_minor < 1 {
         return fail(
             format!("{at}.kind"),
-            "net_target is API 7.1; write api = \"7.1\"",
+            format!("{} is API 7.1; write api = \"7.1\"", it.kind),
         );
     }
     for (key, given) in [
@@ -1392,6 +1436,8 @@ fn item(at: &str, it: RawItem, api_minor: u32) -> Result<SettingItem, ManifestEr
         ("host", it.host.is_some()),
         ("ip", it.ip.is_some()),
         ("private", it.private.is_some()),
+        ("command", it.command.is_some()),
+        ("label", it.label.is_some()),
     ] {
         if given && !allowed.contains(&key) {
             return fail(
@@ -1483,23 +1529,37 @@ fn item(at: &str, it: RawItem, api_minor: u32) -> Result<SettingItem, ManifestEr
             if raw.is_empty() || raw.len() > MAX_CHOICES {
                 return fail(here("choices"), format!("needs 1 to {MAX_CHOICES} choices"));
             }
-            let mut list: Vec<(String, String)> = Vec::new();
+            let mut list: Vec<(String, String, Option<String>)> = Vec::new();
             for (c, ch) in raw.iter().enumerate() {
                 let cat = format!("{at}.choices[{c}]");
                 if ch.value.is_empty() || ch.value.len() > 64 || ch.value.chars().any(is_hidden) {
                     return fail(format!("{cat}.value"), "must be a short one-line text");
                 }
                 msg(&format!("{cat}.label"), &ch.label)?;
-                if list.iter().any(|(v, _)| *v == ch.value) {
+                if let Some(color) = &ch.color {
+                    if api_minor < 1 {
+                        return fail(
+                            format!("{cat}.color"),
+                            "a colour on a choice is API 7.1; write api = \"7.1\"",
+                        );
+                    }
+                    if !CHOICE_COLORS.contains(&color.as_str()) {
+                        return fail(
+                            format!("{cat}.color"),
+                            format!("{color:?} is none of {}", CHOICE_COLORS.join(", ")),
+                        );
+                    }
+                }
+                if list.iter().any(|(v, _, _)| *v == ch.value) {
                     return fail(
                         format!("{cat}.value"),
                         format!("{:?} is used twice", ch.value),
                     );
                 }
-                list.push((ch.value.clone(), ch.label.clone()));
+                list.push((ch.value.clone(), ch.label.clone(), ch.color.clone()));
             }
             match &it.default {
-                Some(toml::Value::String(s)) if list.iter().any(|(v, _)| v == s) => {
+                Some(toml::Value::String(s)) if list.iter().any(|(v, _, _)| v == s) => {
                     (SettingKind::Choice(list), SettingValue::Text(s.clone()))
                 }
                 _ => {
@@ -1511,6 +1571,46 @@ fn item(at: &str, it: RawItem, api_minor: u32) -> Result<SettingItem, ManifestEr
             }
         }
         "net_target" => net_target(at, &it)?,
+        "button" => {
+            // No value: the default is absent or "".
+            if !it.default.as_ref().is_none_or(|d| d.as_str() == Some("")) {
+                return fail(
+                    here("default"),
+                    "a button holds no value; leave default out",
+                );
+            }
+            let Some(command) = it.command.clone() else {
+                return fail(
+                    here("command"),
+                    "a button needs command = \"<id of a command in [docks]>\"",
+                );
+            };
+            if command.len() > MAX_DOCK_ID || !patina_ids::valid_id(&command) {
+                return fail(
+                    here("command"),
+                    format!("{command:?} is no valid command id"),
+                );
+            }
+            if let Some(label) = &it.label {
+                msg(&here("label"), label)?;
+            }
+            (
+                SettingKind::Button {
+                    command,
+                    label: it.label.clone(),
+                },
+                SettingValue::Text(String::new()),
+            )
+        }
+        "tree" => {
+            if !it.default.as_ref().is_none_or(|d| d.as_str() == Some("")) {
+                return fail(
+                    here("default"),
+                    "rows are written by the plugin; leave default out",
+                );
+            }
+            (SettingKind::Tree, SettingValue::Text(String::new()))
+        }
         _ => {
             // color: the name of a design token.
             match &it.default {

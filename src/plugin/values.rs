@@ -64,7 +64,7 @@ pub fn check(item: &SettingItem, value: &SettingValue) -> Result<SettingValue, S
             Err("a secret is kept in the keyring, not in the settings".to_owned())
         }
         (SettingKind::Choice(list), SettingValue::Text(t)) => {
-            if list.iter().any(|(v, _)| v == t) {
+            if list.iter().any(|(v, _, _)| v == t) {
                 Ok(value.clone())
             } else {
                 Err("not one of the choices".to_owned())
@@ -77,6 +77,11 @@ pub fn check(item: &SettingItem, value: &SettingValue) -> Result<SettingValue, S
             }
             super::net::parse_target(t, schema).map(|entry| SettingValue::Text(entry.id()))
         }
+        // The rows of a tree in their normal form; the page only shows them.
+        (SettingKind::Tree, SettingValue::Text(t)) => {
+            super::tree::parse(t).map(|rows| SettingValue::Text(super::tree::canonical(&rows)))
+        }
+        (SettingKind::Button { .. }, _) => Err("a button holds no value".to_owned()),
         (SettingKind::Color, SettingValue::Text(t)) => {
             if patina_tokens::Tokens::dark().color_named(t).is_some() {
                 Ok(value.clone())

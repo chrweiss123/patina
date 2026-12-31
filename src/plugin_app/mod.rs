@@ -59,6 +59,8 @@ mod tests_71;
 mod tests_files;
 #[cfg(test)]
 mod tests_net;
+#[cfg(test)]
+mod tests_page71;
 
 pub(crate) use api::Request;
 #[cfg(test)]

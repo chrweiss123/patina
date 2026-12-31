@@ -12,6 +12,8 @@
 --     path, and the plugin hears only the file name (event file.chosen).
 --   * net_target: the setting "tracker" holds a server address the user types (inside the schema
 --     of plugin.toml); "Check tracker" asks it for /status.
+--   * Settings page: a coloured choice ("level"), a button that runs the command "export", and
+--     rows the plugin writes with settings.set ("summary", a tree the user only reads).
 -- Every call runs in a fresh Lua state: the tasks live in patina.store.
 
 local TASKS = { "Write the report", "Check the backups", "Rotate the keys" }
@@ -22,6 +24,16 @@ local function counts()
   local d = 0
   for i = 1, #TASKS do if done(i) then d = d + 1 end end
   return #TASKS - d, d
+end
+
+-- The rows of the "summary" tree on the settings page: one per task, in the colour of its state.
+local function publish_summary()
+  local rows = {}
+  for i, task in ipairs(TASKS) do
+    rows[#rows + 1] = { label = task, value = done(i) and "done" or "open",
+                        color = done(i) and "success" or "warning" }
+  end
+  pcall(patina.settings.set, "summary", patina.json.encode(rows))
 end
 
 function init()
@@ -49,9 +61,19 @@ function init()
         -- The schema (host, ports) is in plugin.toml; a script registers the kind as text.
         { key = "tracker", title = "setting-tracker", help = "setting-tracker-help",
           kind = "text", default = "" },
+        -- A choice with colours; the same colours as in plugin.toml.
+        { key = "level", title = "setting-level", default = "calm",
+          kind = { choice = {
+            { value = "calm", label = "level-calm", color = "success" },
+            { value = "busy", label = "level-busy", color = "warning" },
+            { value = "late", label = "level-late", color = "danger" } } } },
+        -- A button and a tree are registered as text; plugin.toml says what they are.
+        { key = "save-now", title = "setting-save-now", kind = "text", default = "" },
+        { key = "summary", title = "setting-summary", kind = "text", default = "" },
       } },
     },
   }
+  publish_summary()
 end
 
 function view(id, size)
@@ -79,6 +101,7 @@ function on_ui(view_id, event)
   if event.kind == "change" and i then
     patina.store.set("done" .. i, event.value == "true" and "1" or "0")
     local open, closed = counts()
+    publish_summary()
     patina.events.publish("tasks", patina.json.encode({ open, closed }))
     pcall(patina.docks.refresh, "board-71.board")
   end

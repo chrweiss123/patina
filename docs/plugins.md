@@ -159,13 +159,18 @@ A plugin can have a page of its own in the settings window, with a
 switch, number, text, choice or colour for each of its settings. Every field is checked as you
 type, has a default and takes part in the search and in **Reset**. Values are kept on this device
 only and are not part of an export. A text field marked as a secret hides what you type.
+A choice can show its value in a colour, a plugin can add a button that runs one of its commands,
+and a list of rows it fills in for you to read (Patina draws all of it; the plugin only names a
+colour of the design and gives text).
 
 ## Network
 
 A plugin can reach only the https targets it lists and you ticked, on the port it lists. Each
 target has its own switch in the review and on the plugin's page. A plugin that needs a token
 names a secret of yours; Patina adds the value to requests to the approved target and the plugin
-never sees it. Removing a target, switching the plugin off or removing it ends its requests.
+never sees it. A plugin can also let you type the address of your own server in its settings:
+the review shows the pattern it may match (a tick, like a target), a change waits for **Apply**,
+and only public addresses are used unless the plugin says it needs a local one. Removing a target, switching the plugin off or removing it ends its requests.
 
 ## Safe mode and policy
 

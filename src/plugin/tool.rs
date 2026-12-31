@@ -432,7 +432,7 @@ fn missing_messages(m: &Manifest, files: &BTreeMap<String, Vec<u8>>) -> Vec<Stri
             named.push(&i.title);
             named.extend(i.help.as_deref());
             if let manifest::SettingKind::Choice(list) = &i.kind {
-                named.extend(list.iter().map(|(_, label)| label.as_str()));
+                named.extend(list.iter().map(|(_, label, _)| label.as_str()));
             }
         }
     }

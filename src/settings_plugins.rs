@@ -57,6 +57,8 @@ pub enum Request {
         trust_key: bool,
     },
     SetEnabled(String, bool),
+    /// The user pressed a button on a plugin's settings page (the key in the schema).
+    Press(String),
     /// The rights and servers the user keeps for an installed plugin.
     SetConsent {
         id: String,

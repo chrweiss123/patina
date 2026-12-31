@@ -49,6 +49,8 @@ pub enum Msg {
     /// "Reset" of a group: these items go back to their defaults.
     ResetGroup(Vec<&'static str>),
     Tick(Instant),
+    /// A button of an item (a plugin's button).
+    Press(&'static str),
 }
 
 /// What the application has to do with a change.
@@ -369,6 +371,8 @@ impl State {
                 }
             },
             Msg::Tick(_) => None,
+            // The dialog hands a press on (`Outcome::Plugins`); nothing changes here.
+            Msg::Press(_) => None,
         }
     }
 

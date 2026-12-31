@@ -907,3 +907,34 @@ fn search_through_the_store_is_the_same_function() {
     let s = schema();
     assert_eq!(Store::search(&s, &En, "bell"), search(&s, &En, "bell"));
 }
+
+#[test]
+fn a_choice_without_a_colour_still_reads() {
+    // Data written before choices had a colour has no `color` key.
+    use serde::de::value::{Error, MapDeserializer};
+    use serde::Deserialize;
+    let old = [("value", "a"), ("title", "t.a")];
+    let old = Choice::deserialize(MapDeserializer::<_, Error>::new(old.into_iter())).unwrap();
+    assert_eq!(old, Choice::new("a", "t.a"));
+    assert_eq!(old.color, None);
+    assert_eq!(
+        Choice::new("a", "t.a").coloured("danger").color.as_deref(),
+        Some("danger")
+    );
+}
+
+#[test]
+fn a_button_holds_no_value_and_a_tree_holds_text() {
+    assert_eq!(
+        Kind::Button(None).validate(&Value::Text(String::new())),
+        Ok(Value::Text(String::new()))
+    );
+    assert!(Kind::Button(None)
+        .validate(&Value::Text("x".into()))
+        .is_err());
+    assert!(Kind::Button(None).validate(&Value::Bool(true)).is_err());
+    assert!(Kind::Tree.validate(&Value::Text("[]".into())).is_ok());
+    assert!(Kind::Tree.validate(&Value::Int(1)).is_err());
+    let big = Value::Text("x".repeat(MAX_TEXT + 1));
+    assert_eq!(Kind::Tree.validate(&big), Err(Invalid::TooLong));
+}

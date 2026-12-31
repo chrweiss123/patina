@@ -94,7 +94,7 @@ title = "settings-general"            # message ids of l10n/en.ftl
 key = "interval"                      # a-z, 0-9, . _ -
 title = "setting-interval"
 help = "setting-interval-help"        # optional
-kind = "integer"                      # flag, integer, number, text, choice, color or net_target
+kind = "integer"                      # flag, integer, number, text, choice, color, net_target, button or tree
 min = 5
 max = 3600
 step = 5                              # optional, default 1
@@ -109,8 +109,10 @@ restart = false                       # optional: a change needs a restart of th
 | `integer` | `min`, `max`, `step` | a whole number inside the bounds |
 | `number` | `min`, `max`, `step` | a number inside the bounds |
 | `text` | `secret`, `multiline` | a short text (empty for a `secret`) |
-| `choice` | `choices = [{ value = "a", label = "msg-id" }, ...]`, 1 to 32 | the `value` of one choice |
+| `choice` | `choices = [{ value = "a", label = "msg-id", color = "success" }, ...]`, 1 to 32; `color` (7.1) is `accent`, `success`, `warning`, `danger`, `info` or `purple` | the `value` of one choice |
 | `color` | | a colour name such as `"accent"` |
+| `button` (7.1) | `command` (one of `[docks] command`), `label` (message id, optional) | none |
+| `tree` (7.1) | | none (the plugin writes the rows, [details](api-71.md#settings-pages-with-colours-buttons-and-rows)) |
 | `net_target` (7.1) | `host`, `ports`, `ip`, `private` ([details](api-71.md#an-address-the-user-types)) | `""` or an address that fits the schema |
 
 An extra key on the wrong kind is an error. Limits: 8 pages, 32 items each, every key unique in

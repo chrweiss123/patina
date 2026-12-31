@@ -1,0 +1,32 @@
+# expect: not in [docks] command
+id = "demo"
+name = "Demo"
+version = "1.0.0"
+api = "7.1"
+authors = ["Jane Doe <jane@example.org>"]
+license = "MIT OR Apache-2.0"
+description = "A demo plugin."
+script = "main.lua"
+
+[[rights]]
+id = "dock.settings"
+why = "Because."
+
+[[rights]]
+id = "dock.command"
+why = "Because."
+
+[docks]
+command = ["refresh"]
+
+[[settings]]
+id = "general"
+title = "settings-general"
+
+[[settings.items]]
+key = "go"
+title = "t"
+kind = "button"
+command = "other"
+[l10n]
+files = ["l10n/en.ftl"]

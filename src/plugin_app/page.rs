@@ -476,6 +476,7 @@ impl App {
                     },
                 )
             }
+            Request::Press(key) => self.plugin_button(&key),
             Request::SetEnabled(id, on) => Task::perform(
                 crate::updater::blocking(move || {
                     install::set_enabled(&dir, &id, on).map(|()| String::new())
@@ -548,8 +549,14 @@ impl App {
                 if let Some(help) = &item.help {
                     ids.push(help.as_str().to_owned());
                 }
-                if let patina_settings::Kind::Choice(choices) = &item.kind {
-                    ids.extend(choices.iter().map(|c| c.title.as_str().to_owned()));
+                match &item.kind {
+                    patina_settings::Kind::Choice(choices) => {
+                        ids.extend(choices.iter().map(|c| c.title.as_str().to_owned()));
+                    }
+                    patina_settings::Kind::Button(Some(label)) => {
+                        ids.push(label.as_str().to_owned());
+                    }
+                    _ => {}
                 }
             }
             for id in ids {
@@ -695,6 +702,35 @@ impl App {
         }
         tasks.push(self.plugin_calls(calls));
         Task::batch(tasks)
+    }
+
+    /// The user pressed a button on a plugin's page: it runs the command the manifest names, as
+    /// if the user had chosen it from the palette (the same checks and limits).
+    fn plugin_button(&mut self, key: &str) -> Task<Message> {
+        match self.button_command(key) {
+            Some((plugin, command)) => self.run_plugin_command(&plugin, &command),
+            None => Task::none(),
+        }
+    }
+
+    /// The plugin and the command of the button with this key of the schema.
+    pub(crate) fn button_command(&self, key: &str) -> Option<(String, String)> {
+        let (plugin, local) = key
+            .strip_prefix("plugin.")
+            .and_then(|rest| rest.split_once('.'))?;
+        let p = self.plugins.find(plugin).filter(|p| p.running())?;
+        p.installed
+            .package
+            .manifest
+            .settings
+            .iter()
+            .flat_map(|s| &s.items)
+            .find_map(|i| match &i.kind {
+                crate::plugin::manifest::SettingKind::Button { command, .. } if i.key == local => {
+                    Some((plugin.to_owned(), command.clone()))
+                }
+                _ => None,
+            })
     }
 
     /// Whether the settings dialog is open on the Plugins page.

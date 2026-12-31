@@ -1,0 +1,14 @@
+demo 1.0.0 (api 7)
+name: Demo
+authors: Jane Doe <jane@example.org>
+license: MIT OR Apache-2.0
+script: main.lua
+api-minor: 1
+right: dock.settings
+right: dock.command
+dock.command: refresh
+settings general: state, refresh-now, alarms
+choice colours state: ok=success, bad=danger
+button refresh-now: command refresh
+tree alarms
+l10n: l10n/en.ftl
