@@ -10,7 +10,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Path of a file", "Pfad einer Datei"),
     (
         "Type the path of a file above and press Enter.",
-        "Geben Sie oben den Pfad einer Datei ein und drücken Sie Enter.",
+        "Gib oben den Pfad einer Datei ein und drücke Enter.",
     ),
     ("Source", "Quelltext"),
     ("Rendered", "Darstellung"),

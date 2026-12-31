@@ -221,4 +221,34 @@ mod tests {
             }
         }
     }
+
+    /// No message stays in a catalogue after the code that used it is gone (the texts of the
+    /// commands, `cmd-<id>`, are asked for by the registry from the command ids).
+    #[test]
+    fn every_module_message_is_used_somewhere() {
+        let sources: String = crate::i18n::tests::tree()
+            .into_iter()
+            .map(|(_, source)| source)
+            .collect();
+        // Every id-like word of the sources once: a search of the whole text for each message
+        // takes a minute in a debug build.
+        let words: std::collections::HashSet<&str> = sources
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .collect();
+        for builtin in BUILTINS {
+            for ftl in [builtin.en, builtin.de] {
+                for line in ftl.lines().filter(|l| !l.starts_with(['#', ' '])) {
+                    let Some((id, _)) = line.split_once(" = ") else {
+                        continue;
+                    };
+                    let id = id.trim();
+                    assert!(
+                        id.starts_with("cmd-") || words.contains(id),
+                        "{}: the message `{id}` is used by no code",
+                        builtin.id
+                    );
+                }
+            }
+        }
+    }
 }

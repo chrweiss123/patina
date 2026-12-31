@@ -109,6 +109,7 @@ pub static ROWS: &[Row] = &[
         Some("ctrl+pagedown"),
         Some("tabs.several"),
     )
+    .when("tabs.several")
     .repeats(),
     row(
         "tab.prev",
@@ -116,6 +117,7 @@ pub static ROWS: &[Row] = &[
         Some("ctrl+pageup"),
         Some("tabs.several"),
     )
+    .when("tabs.several")
     .repeats(),
     row(
         "tab.move.left",
@@ -150,6 +152,7 @@ pub static ROWS: &[Row] = &[
         Some("alt+left"),
         Some("panes.several"),
     )
+    .when("panes.several")
     .repeats(),
     row(
         "pane.focus.right",
@@ -157,6 +160,7 @@ pub static ROWS: &[Row] = &[
         Some("alt+right"),
         Some("panes.several"),
     )
+    .when("panes.several")
     .repeats(),
     row(
         "pane.focus.up",
@@ -164,6 +168,7 @@ pub static ROWS: &[Row] = &[
         Some("alt+up"),
         Some("panes.several"),
     )
+    .when("panes.several")
     .repeats(),
     row(
         "pane.focus.down",
@@ -171,6 +176,7 @@ pub static ROWS: &[Row] = &[
         Some("alt+down"),
         Some("panes.several"),
     )
+    .when("panes.several")
     .repeats(),
     row("edit.copy", "Copy", Some("ctrl+shift+c"), Some("selection")),
     row("edit.paste", "Paste", Some("ctrl+shift+v"), Some("")).right("pane.send"),

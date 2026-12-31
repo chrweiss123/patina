@@ -48,8 +48,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Copied: {host}", "Kopiert: {host}"),
     ("Software rendering", "Software-Rendering"),
     (
-        "Draws without the graphics card: slower, but works without a suitable graphics driver. Takes effect after a restart of Patina.",
-        "Zeichnet ohne Grafikkarte: langsamer, funktioniert aber auch ohne passenden Grafiktreiber. Wirkt nach einem Neustart von Patina.",
+        "Draws without the graphics card: slower, but works without a suitable graphics driver.",
+        "Zeichnet ohne Grafikkarte: langsamer, funktioniert aber auch ohne passenden Grafiktreiber.",
     ),
     ("In use now: graphics card.", "Derzeit in Gebrauch: Grafikkarte."),
     ("In use now: software.", "Derzeit in Gebrauch: Software."),

@@ -36,6 +36,8 @@ mod patina {
     pub mod cleantext;
     pub mod clock;
     pub mod colors;
+    #[path = "../fuzz/src/commands_app_stub.rs"]
+    pub mod commands_app;
     pub mod commands_facts;
     pub mod commands_table;
     pub mod compare;

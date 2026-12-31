@@ -236,7 +236,7 @@ pub fn overlay<'a>(
     let mut targets = targets;
     targets.truncate(usize::from(state.targets.min(MAX_TARGETS)));
     let size = Size::new(width(), height(targets.len(), &state));
-    crate::menu::anchored(state.position, size, 0.0, Message::Dismiss, move || {
+    crate::menu::anchored(state.position, size, 0.0, Message::Dismiss, move |_| {
         overlay::card(
             menu_rows(&state, &rename_key, &close_key, &targets),
             CardKind::Menu,

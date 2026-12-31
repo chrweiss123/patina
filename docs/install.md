@@ -32,6 +32,8 @@ A graphics driver (Vulkan or OpenGL) and Wayland or X11 must be present.
 | `patina run --env VAR=secret:NAME … -- PROGRAM` | Start a program with secrets in its environment, without a shell (see [Secrets](secrets.md#scripts)) |
 | `patina --version`, `--help` | Print the version or the help |
 
+The packages also install the manual page: `man patina`.
+
 ## Arch Linux and CachyOS
 
 Download `patina-<version>-1-x86_64.pkg.tar.zst` and its `.minisig` from the

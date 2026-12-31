@@ -251,7 +251,7 @@ pub fn overlay<'a>(state: &'a State, anim: f32) -> Element<'a, Message> {
     let height =
         visible(count, state.first).len() as f32 * dim::menu_row_height() + 2.0 * padding();
     let size = Size::new(width(), height);
-    crate::menu::anchored(state.position, size, 0.0, Message::Close, move || {
+    crate::menu::anchored(state.position, size, 0.0, Message::Close, move |_| {
         let rows = visible(count, state.first);
         let shown = rows.len();
         let first = rows.start;
