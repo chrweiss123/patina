@@ -411,16 +411,16 @@ pub(super) const ROWS: &[Row] = &[
         .group("Keyboard")
         .adv()
         .help("Programs that ask for it (such as Neovim, Helix or fish 4) get every key with its modifiers unambiguously. Off: all programs get the classic xterm keys. Patina's shortcuts are not affected."),
-    row("terminal.log_highlight", "soc", C::Terminal, "Highlight log output").words("ioc ip hash log analyse")
+    row("terminal.log_highlight", "terminal", C::Terminal, "Highlight log output").words("ioc ip hash log analyse")
         .group("Log highlighting")
         .help("Colours IP addresses, hashes, URLs, timestamps and error words in the terminal, and entries of your IOC lists in a strong style. A click on a coloured text copies it. A profile can switch it on or off for its own panes (log_highlight)."),
     row("terminal.mark_iocs", "soc", C::Terminal, "Mark IOCs in the output").words("ioc indicator soc defang markieren")
         .group("Log highlighting")
         .help("A dotted line under the IP addresses, domains, URLs, e-mail addresses and hashes that \"Find IOCs\" takes, in the visible output of every pane. It never changes the colours of the text, so it goes together with log highlighting. A right click on a marked value copies it, also defanged."),
-    row("terminal.time_hover", "soc", C::Terminal, "Timestamps in UTC and local time").words("utc zeitzone time zone epoch unix syslog zeitstempel")
+    row("terminal.time_hover", "terminal", C::Terminal, "Timestamps in UTC and local time").words("utc zeitzone time zone epoch unix syslog zeitstempel")
         .group("Log highlighting")
         .help("The pointer over a timestamp in the output (ISO 8601, syslog, web server logs, Unix time in seconds or milliseconds) shows it in UTC and in local time. A time without a zone is taken as local time and marked so."),
-    row("terminal.ioc_files", "soc", C::Terminal, "IOC lists")
+    row("terminal.ioc_files", "terminal", C::Terminal, "IOC lists")
         .kind(K::Paths)
         .group("Log highlighting")
         .adv(),
@@ -477,7 +477,7 @@ pub(super) const ROWS: &[Row] = &[
         .group("Shell")
         .adv()
         .help("While the file browser is open, it shows the folder of the focused pane when that changes: the folder its shell reports (OSC 7) or, for a local shell, the one the system knows. A host's folder is only shown while the file browser is connected to that pane's host; it never connects by itself."),
-    row("terminal.csv_formula_guard", "soc", C::Terminal, "Guard CSV copies against formulas").words("csv table tabelle excel injection formel")
+    row("terminal.csv_formula_guard", "terminal", C::Terminal, "Guard CSV copies against formulas").words("csv table tabelle excel injection formel")
         .group("Shell")
         .adv()
         .help("The table view's Copy as CSV puts a ' before cells that start with =, +, -, @, a tab or a carriage return, so a spreadsheet shows them as text instead of running them as formulas. Plain numbers stay as they are."),
