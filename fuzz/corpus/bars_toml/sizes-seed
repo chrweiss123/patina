@@ -1,0 +1,8 @@
+version = 1
+[dock_width]
+left = 0
+right = 1000000000
+[docks]
+"files.tree" = "left"
+"files.tree" = "right"
+"x" = "bottom"

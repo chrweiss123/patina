@@ -75,3 +75,69 @@ fn the_viewport_and_the_hit_under_a_column() {
     // No rules: nothing is scanned.
     assert!(Marker::default().rows(&term, Scope::ALL).is_empty());
 }
+
+/// Every pattern the registration accepts (the subset of `patina_docks::MarkPattern`) also
+/// compiles in the matcher, never marks nothing-wide text, and scans any text without a panic.
+#[test]
+fn every_accepted_pattern_compiles_and_marks_only_real_text() {
+    let atoms = [
+        "a", "b", "Z", "0", "-", "_", " ", ".", r"\d", r"\w", r"\s", r"\D", r"\W", r"\S", r"\.",
+        r"\\", r"\(", r"\t", "[a-c]", "[^x]", r"[\d_]", "(ab)", "(?:a|bc)", "a|b", "(?i)",
+    ];
+    let quants = [
+        "", "", "", "*", "+", "?", "{2}", "{1,}", "{0,3}", "{64}", "{65}", "{2,1}",
+    ];
+    let hay: Vec<Vec<char>> = [
+        "",
+        "a",
+        "ab abc 12",
+        "CVE-2024-1234 xx",
+        "a\tb  c",
+        "ä€💥 a-b_c",
+        "\n\n",
+        "zzzzzzzz",
+    ]
+    .iter()
+    .map(|s| s.chars().collect())
+    .collect();
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = move |n: usize| {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        (state.wrapping_mul(0x2545_F491_4F6C_DD1D) % n as u64) as usize
+    };
+    let mut accepted = 0;
+    for i in 0..4000 {
+        let mut p = String::new();
+        if next(5) == 0 {
+            p += "(?i)";
+        }
+        for _ in 0..1 + next(5) {
+            p += atoms[next(atoms.len())];
+            p += quants[next(quants.len())];
+        }
+        if next(8) == 0 {
+            p.push(['(', ')', '[', '|', '\\', '^', '$'][next(7)]);
+        }
+        let Ok(mp) = patina_docks::MarkPattern::new(&p) else {
+            continue;
+        };
+        accepted += 1;
+        let marker = Marker::new([spec("r", mp.as_str())]);
+        assert!(
+            !marker.is_empty(),
+            "#{i}: {p:?} is accepted but does not compile"
+        );
+        assert!(marker.scan(&[]).is_empty(), "#{i}: {p:?} marks empty text");
+        for h in &hay {
+            for m in marker.scan(h) {
+                assert!(m.first < m.last && m.last <= h.len(), "#{i}: {p:?} {m:?}");
+            }
+        }
+    }
+    assert!(
+        accepted > 500,
+        "the generator reaches accepted patterns: {accepted}"
+    );
+}

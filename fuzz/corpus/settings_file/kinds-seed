@@ -1,0 +1,9 @@
+﻿[a]
+size = -9223372036854775808
+scale = 1e300
+name = "tab\tq\u2028 \ud800 end"
+mode = 'lit\x'
+list = [[[[[1]]]]]
+flag = "true"
+[zz.unknown]
+keep = [1, "a", 2.5]

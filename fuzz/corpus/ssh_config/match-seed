@@ -1,0 +1,15 @@
+# patina: tags Prod,eu group web
+Host web1 web2
+  HostName %h.example.com
+  User = deploy
+  Port 2222
+  ProxyJump a@b:22,c
+Match host web1
+  HostName evil.example
+  Include ~/.ssh/evil
+Host *
+  User nobody
+Include conf.d/* "/abs/with space"
+HOST   "quoted"  'single'
+hostname=x
+Host -oProxyCommand=x a;b

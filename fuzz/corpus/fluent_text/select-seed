@@ -1,0 +1,12 @@
+-term = Patina
+hello = Hello { $name }, { -term }!
+count = { $n ->
+    [0] none
+    [one] one item
+   *[other] { NUMBER($n, minimumFractionDigits: 1) } items
+}
+btn = Save
+    .tooltip = Save { $n } file(s)
+long =
+    first
+    second { $name }

@@ -1,0 +1,9 @@
+Host Web web WEB
+  Port 22
+Host web
+  Port 2222
+  User -x
+Host web.
+Host ..
+Host a.b..c
+Host aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

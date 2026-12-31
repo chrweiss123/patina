@@ -141,9 +141,11 @@ pub fn ssh_config(data: &[u8]) {
     assert!(config.issues.len() <= MAX_ISSUES + 1);
     assert!(config.hosts.len() <= MAX_HOSTS && config.includes.len() <= MAX_INCLUDES);
     let mut keys = HashSet::new();
+    let mut names = HashSet::new();
     for host in &config.hosts {
         assert_eq!(host.validate(), Ok(()), "{host:?}");
         assert!(keys.insert(host.key.0.clone()), "key twice: {}", host.key);
+        assert!(names.insert(host.name.clone()), "name twice: {}", host.name);
         assert!(!host.name.contains(['*', '?', '!']));
         assert!(!host.name.starts_with('-') && !host.hostname.starts_with('-'));
     }

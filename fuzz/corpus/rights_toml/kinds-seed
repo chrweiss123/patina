@@ -1,0 +1,36 @@
+version = 1
+
+[[grant]]
+who = "user"
+right = "pane.read"
+level = "allow"
+
+[[grant]]
+who = "lua:alarm"
+right = "pane.read"
+level = "ask"
+
+[[grant]]
+who = "script:cli"
+right = "secrets.read"
+level = "ask_each"
+
+[[grant]]
+who = "relay:member"
+right = "relay.send"
+level = "deny"
+
+[[grant]]
+who = "kind:ai"
+right = "ai.chat"
+level = "ask"
+
+[[grant]]
+who = "plugin:x"
+right = "no.such.right"
+level = "allow"
+
+[[grant]]
+who = "kind:user"
+right = "dock.sidebar"
+level = "allow"
