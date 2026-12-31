@@ -33,6 +33,13 @@ impl App {
         if !allowed || !self.plugins.find(&plugin.0).is_some_and(|p| p.running()) {
             return denied("the plugin may not ask for a file");
         }
+        // The name is shown to the user as it is typed in the field: nothing hidden or reordering
+        // (a right-to-left override would turn `x.exe` into `exe.x` on the screen).
+        if let FileAsk::Save { suggested, .. } = &ask {
+            if crate::cleantext::strip_hidden(suggested).count() != suggested.chars().count() {
+                return denied("the file name is not a plain name");
+            }
+        }
         let busy = self
             .window_keys()
             .into_iter()

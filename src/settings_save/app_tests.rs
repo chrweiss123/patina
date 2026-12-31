@@ -277,3 +277,23 @@ fn the_pending_set_is_per_page_visit_and_does_not_leak_to_normal_pages() {
     assert!(dialog(&app).pending.is_empty());
     assert!(!dialog(&app).is_leaving());
 }
+
+#[test]
+fn quitting_with_text_typed_on_a_confirm_page_writes_nothing() {
+    let (dir, mut app) = opened();
+    send(&mut app, Msg::Select(Category::Remote));
+    assert_eq!(dialog(&app).category.mode(), PageMode::Confirm);
+    let before = app.settings.sharing.hint_hosts.clone();
+    send(
+        &mut app,
+        Msg::Item(items::Msg::Text(
+            "sharing.hint_hosts",
+            "typed.example.org".to_owned(),
+        )),
+    );
+    // A quit that does not ask (a signal, the end of the session) closes the dialog for good.
+    let _ = app.close_settings_now();
+    assert!(app.settings_dialog.is_none());
+    assert_eq!(app.settings.sharing.hint_hosts, before, "not applied");
+    assert_eq!(on_disk(&dir).sharing.hint_hosts, before, "and not written");
+}

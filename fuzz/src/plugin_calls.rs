@@ -57,6 +57,10 @@ pub fn plugin_patina_args(data: &[u8]) {
     let specs = specs();
     let first = patina_args::typed(&specs, &given);
     assert_eq!(first, patina_args::typed(&specs, &given));
+    // A value the card cannot show whole is never accepted.
+    if given.iter().any(|(_, v)| v.chars().count() > 80) {
+        assert!(first.is_err());
+    }
     let Ok(args) = first else {
         return;
     };

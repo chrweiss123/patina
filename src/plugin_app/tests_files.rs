@@ -187,6 +187,32 @@ fn a_plugin_without_the_right_gets_no_dialog() {
 }
 
 #[test]
+fn a_suggested_name_with_hidden_or_reordering_characters_gets_no_dialog() {
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    plugin(&mut app, &data, "spoofer", true);
+    for name in ["report\u{202E}txt.exe", "a\u{200B}b.csv", "a\u{2066}b"] {
+        let (reply, answer) = std::sync::mpsc::sync_channel(1);
+        let _ = app.plugin_request_handle(Request::File {
+            plugin: PluginId("spoofer".to_owned()),
+            ask: FileAsk::Save {
+                id: "x".into(),
+                title: "t".into(),
+                suggested: name.to_owned(),
+                data: vec![],
+            },
+            reply,
+        });
+        let answered = answer.recv_timeout(Duration::from_secs(5)).expect("answer");
+        assert!(
+            matches!(answered, Err(e) if e.code == wit::ErrorCode::Denied),
+            "{name:?}"
+        );
+        assert!(app.w.file_dialog.is_none());
+    }
+}
+
+#[test]
 fn open_hands_the_file_to_the_plugin_once_and_never_names_the_folder() {
     let data = TempDir::sub("patina");
     let files = TempDir::sub("files");
