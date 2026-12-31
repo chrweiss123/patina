@@ -122,6 +122,7 @@ mod patina {
     pub mod modules {
         pub mod ai {
             pub mod client;
+            pub mod classify;
             pub mod confluence;
             pub mod extract;
             pub mod gate;
@@ -377,6 +378,7 @@ mod patina {
 pub(crate) use patina::*;
 
 mod ai_replies;
+mod classify_command;
 mod blocks_marks;
 mod broadcasting;
 mod case_files;
@@ -424,6 +426,7 @@ mod wireguard;
 mod workspace_file;
 
 pub use ai_replies::ai_reply;
+pub use classify_command::classify_command;
 pub use blocks_marks::blocks;
 pub use broadcasting::{broadcast_filter, compare_output};
 pub use case_files::case_file;

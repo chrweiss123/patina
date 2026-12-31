@@ -365,3 +365,31 @@ the-wiki-s-address-is-not-approved-save-it = Die Adresse des Wikis ist nicht fre
 the-wiki-could-not-be-reached-error = Das Wiki war nicht erreichbar: { $error }
 the-wiki-answered-with-error-status = Das Wiki antwortete mit Fehler { $status }.
 the-wiki-answered-with-error-status-text = Das Wiki antwortete mit Fehler { $status }: { $text }
+
+# read commands (classify.rs)
+classify-empty = Der Befehl ist leer.
+classify-too-long = Der Befehl ist zu lang, um geprüft zu werden.
+classify-hidden = Der Befehl enthält Steuer- oder unsichtbare Zeichen oder mehrere Zeilen.
+classify-unclosed-quote = Der Befehl hat ein nicht geschlossenes Anführungszeichen.
+classify-redirection = Umleitungen (<, >, Here-Documents, Prozess-Ersetzung) können schreiben, der Befehl ist kein Lesebefehl.
+classify-expansion = Befehlsersetzung, Variablen und Verlaufsersetzung ($, Backquotes, !) sind in einem Lesebefehl nicht erlaubt.
+classify-grouping = Hintergrundjobs, Subshells und Gruppen (&, Klammern, geschweifte Klammern) sind in einem Lesebefehl nicht erlaubt.
+classify-backslash = Backslashes sind in einem Lesebefehl nicht erlaubt.
+classify-comment = Kommentare sind in einem Lesebefehl nicht erlaubt.
+classify-caret = Ein Wort, das mit ^ beginnt, ist in einem Lesebefehl nicht erlaubt (ältere fish-Versionen lesen es als Umleitung).
+classify-glob = Unquotiertes *, ?, [, ] und ein führendes ~ sind in einem Lesebefehl nicht erlaubt: die Shell würde andere Wörter daraus machen. Muster in Anführungszeichen setzen.
+classify-assignment = Variablen vor einem Befehl zu setzen ist in einem Lesebefehl nicht erlaubt.
+classify-syntax = Der Befehl ließ sich nicht als einfache Liste von Befehlen lesen (ein Anführungszeichen im Wort, ein leerer Befehl, ein Operator am Ende oder zu viele Befehle).
+classify-path = { $program } ist ein Pfad: nur die einfachen Namen von Leseprogrammen laufen ohne Rückfrage.
+classify-not-listed = { $program } steht nicht auf der Liste der Leseprogramme und kann daher etwas ändern.
+classify-option = Die Option oder das Argument { $option } ist für { $program } in einem Lesebefehl nicht erlaubt.
+classify-operands = { $program } bekam andere Argumente, als ein Lesebefehl haben darf.
+classify-device = Pfade, die zu einem Gerät führen können (/dev), sind keine Lesebefehle.
+classify-credential = Der Befehl nennt ein Zugangsdatum (Schlüssel, Tokens, Passwortdateien, Patinas eigene Ordner). Die KI bekommt sie nie, auf keiner Stufe.
+
+# second channel (exec.rs)
+exec-no-shared-connection = Das Pane hat keine geteilte ssh-Verbindung von Patina, daher kann der Lesebefehl nicht daneben laufen.
+exec-timed-out = Der Befehl endete nicht rechtzeitig und wurde beendet.
+exec-too-large = Der Befehl gab zu viel aus und wurde beendet.
+exec-cancelled = Der Befehl wurde beendet.
+exec-not-started = { $program } konnte nicht gestartet werden.

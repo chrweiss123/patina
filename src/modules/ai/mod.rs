@@ -48,6 +48,7 @@
 
 pub mod agent;
 pub mod chat_app;
+pub mod classify;
 pub mod client;
 pub mod confluence;
 pub mod confluence_upload;
@@ -56,10 +57,12 @@ pub mod docs;
 pub mod docs_app;
 pub mod docs_card;
 pub mod docs_confluence;
+pub mod exec;
 pub mod extract;
 #[cfg(test)]
 pub mod fake_server;
 pub mod gate;
+pub mod hints;
 pub mod injection;
 pub mod keys;
 pub mod levels;
@@ -70,6 +73,7 @@ pub mod provider;
 pub mod rights;
 pub mod settings;
 pub mod settings_levels;
+pub mod toolcall;
 pub mod upload;
 
 pub(super) use module::MODULE;

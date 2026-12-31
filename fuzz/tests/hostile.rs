@@ -163,6 +163,7 @@ entries!(
     sftp_replies,
     confluence_storage,
     ai_reply,
+    classify_command,
     lua_script_load,
     plugin_counter,
 );

@@ -147,6 +147,11 @@ fn rules_toml() {
 }
 
 #[test]
+fn classify() {
+    run("classify", patina_fuzz::classify_command);
+}
+
+#[test]
 fn ai_reply() {
     run("ai_reply", patina_fuzz::ai_reply);
 }

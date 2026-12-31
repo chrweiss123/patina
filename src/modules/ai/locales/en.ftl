@@ -365,3 +365,31 @@ the-wiki-s-address-is-not-approved-save-it = The wiki's address is not approved;
 the-wiki-could-not-be-reached-error = The wiki could not be reached: { $error }
 the-wiki-answered-with-error-status = The wiki answered with error { $status }.
 the-wiki-answered-with-error-status-text = The wiki answered with error { $status }: { $text }
+
+# read commands (classify.rs)
+classify-empty = The command is empty.
+classify-too-long = The command is too long to be checked.
+classify-hidden = The command holds control or invisible characters, or several lines.
+classify-unclosed-quote = The command has an unclosed quote.
+classify-redirection = Redirections (<, >, here-documents, process substitution) can write, so the command is not a read command.
+classify-expansion = Command substitution, variables and history expansion ($, backquotes, !) are not allowed in a read command.
+classify-grouping = Background jobs, subshells and groups (&, parentheses, braces) are not allowed in a read command.
+classify-backslash = Backslashes are not allowed in a read command.
+classify-comment = Comments are not allowed in a read command.
+classify-caret = A word that starts with ^ is not allowed in a read command (older fish takes it as a redirection).
+classify-glob = Unquoted *, ?, [, ] and a leading ~ are not allowed in a read command: the shell would turn them into other words. Quote patterns.
+classify-assignment = Setting variables before a command is not allowed in a read command.
+classify-syntax = The command could not be understood as a plain list of commands (a quote inside a word, an empty command, a trailing operator or too many commands).
+classify-path = { $program } is a path: only the bare names of read programs run without asking.
+classify-not-listed = { $program } is not on the list of read programs, so it may change something.
+classify-option = The option or argument { $option } is not allowed for { $program } in a read command.
+classify-operands = { $program } got other arguments than a read command may have.
+classify-device = Paths that may lead to a device (/dev) are not read commands.
+classify-credential = The command names a credential (keys, tokens, password files, Patina's own folders). The AI never gets these, at no level.
+
+# second channel (exec.rs)
+exec-no-shared-connection = The pane has no shared ssh connection of Patina's, so the read command cannot run beside it.
+exec-timed-out = The command did not end in time and was stopped.
+exec-too-large = The command printed too much and was stopped.
+exec-cancelled = The command was stopped.
+exec-not-started = { $program } could not be started.

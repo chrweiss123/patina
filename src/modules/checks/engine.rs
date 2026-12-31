@@ -630,12 +630,25 @@ fn run_program(
     max: usize,
     cancel: &Cancel,
 ) -> Ended {
+    run_program_with(program, args, timeout, max, cancel, false)
+}
+
+/// [`run_program`]; with `stderr` the error output of the program (at most `max` bytes more)
+/// follows the output in what is returned.
+fn run_program_with(
+    program: &str,
+    args: &[String],
+    timeout: Duration,
+    max: usize,
+    cancel: &Cancel,
+    stderr: bool,
+) -> Ended {
     let mut command = Command::new(program);
     command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(if stderr { Stdio::piped() } else { Stdio::null() })
         .process_group(0);
     let Ok(mut child) = crate::subprocess::retry_busy(|| command.spawn()) else {
         return Ended::NotStarted;
@@ -645,6 +658,13 @@ fn run_program(
         let _ = child.wait();
         return Ended::NotStarted;
     };
+    let errors = child.stderr.take().map(|mut err| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = (&mut err).take(64 << 10).read_to_end(&mut bytes);
+            bytes
+        })
+    });
     let (tx, rx) = mpsc::channel();
     let cap = u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1);
     std::thread::spawn(move || {
@@ -670,7 +690,7 @@ fn run_program(
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
     };
-    let bytes = match read {
+    let mut bytes = match read {
         Ok(bytes) => bytes,
         Err(ended) => {
             kill(&mut child);
@@ -683,7 +703,17 @@ fn run_program(
             return Ended::Cancelled;
         }
         match child.try_wait() {
-            Ok(Some(status)) => return Ended::Exit(status.code(), clean_output(&bytes)),
+            Ok(Some(status)) => {
+                if let Some(errors) = errors {
+                    if let Ok(more) = errors.join() {
+                        if !more.is_empty() {
+                            bytes.extend_from_slice(b"\n[stderr]\n");
+                            bytes.extend_from_slice(&more);
+                        }
+                    }
+                }
+                return Ended::Exit(status.code(), clean_output(&bytes));
+            }
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
             _ => {
                 kill(&mut child);
@@ -703,6 +733,58 @@ fn kill(child: &mut std::process::Child) {
     }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// How one read command of the AI agent ended over a pane's shared connection.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Remote {
+    /// No master of Patina's for the host: nothing ran.
+    NoShared,
+    /// The exit code (`None`: a signal) and what it printed (output, then its error output
+    /// after a `[stderr]` line), cleaned.
+    Done(Option<i32>, String),
+    TimedOut,
+    TooLarge,
+    Cancelled,
+    /// ssh could not use the master (exit code 255), or could not start.
+    NoAnswer,
+}
+
+/// Runs `command` (one line that `ai::classify` wrote) as one more session of the pane's
+/// shared connection, the way a check does (see the module documentation): no login of its
+/// own is possible, nothing is installed, the visible session is not touched.
+pub fn exec_agent(
+    target: &Target,
+    dir: &Path,
+    command: &str,
+    timeout: Duration,
+    max: usize,
+    cancel: &Cancel,
+) -> Remote {
+    let program = &target.program;
+    let resolve = resolve_argv(dir, target);
+    let (socket, new_options) = match run_program(program, &resolve, MASTER_TIMEOUT, MAX_OUTPUT, cancel) {
+        Ended::Exit(Some(0), output) => (socket_from(&output, dir), knows_new_options(&output)),
+        Ended::Cancelled => return Remote::Cancelled,
+        _ => (None, false),
+    };
+    let Some(socket) = socket else {
+        return Remote::NoShared;
+    };
+    match run_program(program, &master_argv(&socket, target), MASTER_TIMEOUT, 4096, cancel) {
+        Ended::Exit(Some(0), _) => {}
+        Ended::Cancelled => return Remote::Cancelled,
+        _ => return Remote::NoShared,
+    }
+    let mut args = channel_argv(&socket, target, new_options);
+    args.push(command.to_owned());
+    match run_program_with(program, &args, timeout, max, cancel, true) {
+        Ended::Exit(Some(255) | None, _) | Ended::NotStarted => Remote::NoAnswer,
+        Ended::Exit(exit, text) => Remote::Done(exit, text),
+        Ended::TimedOut => Remote::TimedOut,
+        Ended::TooLarge => Remote::TooLarge,
+        Ended::Cancelled => Remote::Cancelled,
+    }
 }
 
 /// One run of a pane's checks, done on a background thread.
