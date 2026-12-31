@@ -71,7 +71,7 @@ pub fn overlay<'a>(
     let padding = dim::space_s();
     let height = rows.len() as f32 * dim::menu_row_height() + 2.0 * padding;
     let size = Size::new(width(), height);
-    crate::menu::anchored(position, size, 0.0, Message::Close, move || {
+    crate::menu::anchored(position, size, 0.0, Message::Close, move |_| {
         let list = column(rows.iter().map(row_of)).width(Length::Fill);
         overlay::card(list, CardKind::Menu, anim)
             .padding(padding)

@@ -6,6 +6,7 @@
 //! is locked the card asks for the vault password first. Tab to "Allow once" disarms it for the
 //! same moment again, so keys typed in one go never approve.
 
+use iced::widget::text::Wrapping;
 use iced::widget::{column, row};
 use iced::{Element, Length};
 
@@ -90,6 +91,7 @@ pub fn dialog<'a>(view: &View<'_>, anim: f32, shown: Option<usize>) -> Element<'
         text(view.names.join(", "))
             .size(theme::dim::font_ui())
             .font(crate::fonts::UI_SEMIBOLD)
+            .wrapping(Wrapping::WordOrGlyph)
             .color(t.text_icon),
     )
     .padding([theme::dim::space_m(), theme::dim::space_l()])
@@ -100,6 +102,7 @@ pub fn dialog<'a>(view: &View<'_>, anim: f32, shown: Option<usize>) -> Element<'
         details = details.push(
             text(fill(tr(label), &[("value", value)]))
                 .size(theme::dim::font_ui())
+                .wrapping(Wrapping::WordOrGlyph)
                 .color(t.text_secondary),
         );
     }

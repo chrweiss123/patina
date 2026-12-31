@@ -1257,19 +1257,28 @@ fn place(position: Point, menu: Size, window: Size, gap: f32) -> Point {
     Point::new(x, y)
 }
 
+/// `size`, or less where the window is too small for a card with `gap` to its edges: the
+/// height shrinks (the card scrolls), the width stays.
+fn fit(size: Size, window: Size, gap: f32) -> Size {
+    let room = (window.height - 2.0 * gap.max(edge_gap())).max(0.0);
+    Size::new(size.width, size.height.min(room))
+}
+
 /// A menu `card` of `size` as a layer over the whole window, at `position` but shifted to lie
 /// inside the window (`gap` to its right and bottom edge, see `place`); a click outside the
-/// card sends `close`.
+/// card sends `close`. `card` gets the size it is drawn in: `size`, or less where the window is
+/// too small for it (the card scrolls then).
 pub(crate) fn anchored<'a, M: Clone + 'a>(
     position: Point,
     size: Size,
     gap: f32,
     close: M,
-    card: impl Fn() -> Element<'a, M> + 'a,
+    card: impl Fn(Size) -> Element<'a, M> + 'a,
 ) -> Element<'a, M> {
     responsive(move |window| {
+        let size = fit(size, window, gap);
         let origin = place(position, size, window, gap);
-        let positioned = container(opaque(card()))
+        let positioned = container(opaque(card(size)))
             .padding(Padding {
                 top: origin.y,
                 left: origin.x,
@@ -1368,17 +1377,34 @@ pub fn overlay<'a>(
         size,
         edge_gap(),
         Message::Close,
-        move || menu_widget(&items, &extras, &plugins, &modules, size, anim, highlight),
+        move |shown| {
+            menu_widget(
+                &items,
+                &extras,
+                &plugins,
+                &modules,
+                shown,
+                shown.height < size.height,
+                anim,
+                highlight,
+            )
+        },
     )
 }
 
-/// The card of `items` and `extras`; `size` is `size_of` them.
+/// The card of `items` and `extras`, drawn in `size` (`size_of` them, or less: then the rows
+/// scroll, `scrolls`).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one card: its rows, their sources, size, scrolling, fade and highlight"
+)]
 fn menu_widget<'a>(
     items: &[Item],
     extras: &[Extra],
     plugins: &[String],
     modules: &[String],
     size: Size,
+    scrolls: bool,
     anim: f32,
     highlight: Option<usize>,
 ) -> Element<'a, Message> {
@@ -1407,7 +1433,17 @@ fn menu_widget<'a>(
             ));
         }
     }
-    overlay::card(column(rows).spacing(0), CardKind::Menu, anim)
+    let rows: Element<'a, Message> = if scrolls {
+        // Room for the scroll bar beside the shortcuts.
+        iced::widget::scrollable(container(column(rows).spacing(0)).padding(Padding {
+            right: 10.0,
+            ..Padding::ZERO
+        }))
+        .into()
+    } else {
+        column(rows).spacing(0).into()
+    };
+    overlay::card(rows, CardKind::Menu, anim)
         .padding(menu_padding())
         .width(Length::Fixed(size.width))
         .height(Length::Fixed(size.height))
@@ -1622,7 +1658,16 @@ mod tests {
                 Vec::new(),
             );
             let items = items(true, &keymap);
-            let _ = menu_widget(&items, &[], &[], &[], size_of(&items, &[]), 1.0, highlight);
+            let _ = menu_widget(
+                &items,
+                &[],
+                &[],
+                &[],
+                size_of(&items, &[]),
+                false,
+                1.0,
+                highlight,
+            );
         }
     }
 
@@ -2081,6 +2126,17 @@ mod tests {
             .collect();
         shape.extend(extras(state).iter().map(|extra| extra.label.to_owned()));
         shape
+    }
+
+    #[test]
+    fn a_card_taller_than_the_window_shrinks_to_it() {
+        let card = Size::new(300.0, 728.0);
+        let fit_in = |height| fit(card, Size::new(960.0, height), 0.0);
+        let shown = fit_in(600.0);
+        assert!(shown.height < 600.0 && shown.height > 500.0, "{shown:?}");
+        assert_eq!(shown.width, 300.0);
+        assert_eq!(fit_in(900.0), card);
+        assert_eq!(fit_in(5.0).height, 0.0);
     }
 
     #[test]

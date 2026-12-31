@@ -72,6 +72,7 @@ fi
 /usr/share/applications/io.github.chrweiss123.Patina.desktop
 /usr/share/icons/hicolor/*/apps/io.github.chrweiss123.Patina.*
 /usr/share/terminfo/p/patina
+/usr/share/man/man1/patina.1*
 %config(noreplace) /etc/apparmor.d/patina
 
 %changelog

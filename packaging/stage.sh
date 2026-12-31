@@ -21,6 +21,8 @@ for size in 16 24 32 48 64 128 256 512; do
     install -Dm644 "$logo/png/patina-icon-$size.png" \
         "$dest/usr/share/icons/hicolor/${size}x${size}/apps/$app_id.png"
 done
+# The man page (patina.1; its test in src/instance.rs keeps it in step with `patina --help`).
+install -Dm644 "$root/packaging/patina.1" "$dest/usr/share/man/man1/patina.1"
 install -Dm644 "$root/README.md" "$dest/usr/share/doc/patina/README.md"
 # The user documentation the README links to (docs/<topic>.md; not the plugin book below it).
 for page in "$root"/docs/*.md; do

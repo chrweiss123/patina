@@ -13,6 +13,7 @@
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
+use iced::widget::text::Wrapping;
 use iced::widget::{column, row};
 use iced::{Element, Length, Subscription, Task};
 use patina_rights::{Level, Scope};
@@ -113,6 +114,7 @@ pub fn dialog<'a>(view: &View, anim: f32, shown: Option<usize>) -> Element<'a, M
         text(heading(&view.subject))
             .size(theme::dim::font_heading())
             .font(crate::fonts::UI_SEMIBOLD)
+            .wrapping(Wrapping::WordOrGlyph)
             .width(Length::Fill),
     ]
     .spacing(theme::dim::space_l())
@@ -135,6 +137,7 @@ pub fn dialog<'a>(view: &View, anim: f32, shown: Option<usize>) -> Element<'a, M
         content = content.push(
             text(fill(tr("On: {value}"), &[("value", resource)]))
                 .size(theme::dim::font_ui())
+                .wrapping(Wrapping::WordOrGlyph)
                 .color(t.text_secondary),
         );
     }
@@ -142,6 +145,7 @@ pub fn dialog<'a>(view: &View, anim: f32, shown: Option<usize>) -> Element<'a, M
         content = content.push(
             text(fill(tr("It says: {value}"), &[("value", why)]))
                 .size(theme::dim::font_ui())
+                .wrapping(Wrapping::WordOrGlyph)
                 .color(t.text_secondary),
         );
     }
@@ -279,6 +283,30 @@ mod tests {
                 scopes: vec![Scope::Once, Scope::Session, Scope::Always],
                 powerful: true,
             },
+        }
+    }
+
+    /// A resource or reason without a blank (a long path, a URL) breaks into lines inside the
+    /// card instead of running over its edge.
+    #[test]
+    fn long_text_without_blanks_stays_inside_the_card() {
+        let plugin = Subject::Plugin(PluginId("alarm-list".to_owned()));
+        let long = "x".repeat(150);
+        let view = view_of(&asked(plugin, Some(&long), Some(&long)), 0, true, |raw| raw);
+        let size = iced::Size::new(1100.0, 700.0);
+        let card = iced::widget::container(dialog(&view, 1.0, None)).center(Length::Fill);
+        let pixels = crate::shots::raster_of(card.into(), size, &iced::Theme::Dark);
+        let pixel =
+            |x: usize, y: usize| pixels[(y * 1100 + x) * 4..(y * 1100 + x) * 4 + 3].to_vec();
+        // Right of the card (it is centred and under 600 px wide) the window is one colour.
+        for y in 150..550 {
+            for x in 860..1090 {
+                assert_eq!(
+                    pixel(x, y),
+                    pixel(1095, y),
+                    "text outside the card at {x},{y}"
+                );
+            }
         }
     }
 

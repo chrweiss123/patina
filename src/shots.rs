@@ -31,6 +31,15 @@ pub(crate) fn terminal_lines(app: &App) {
 /// widgets take their look from it, as in a window; without it every button looks disabled)
 /// and drawn with the software renderer. Overlays (menus, tooltips) are not drawn.
 pub(crate) fn raster(app: &App, size: Size) -> Vec<u8> {
+    raster_of(app.view(), size, &app.theme())
+}
+
+/// [`raster`] for any element (a card alone), in `theme`.
+pub(crate) fn raster_of<M>(
+    mut element: iced::Element<'_, M>,
+    size: Size,
+    theme: &iced::Theme,
+) -> Vec<u8> {
     use iced::advanced::renderer::{Headless, Style};
     use iced::advanced::{clipboard, Layout, Renderer as _, Shell};
     let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
@@ -39,7 +48,6 @@ pub(crate) fn raster(app: &App, size: Size) -> Vec<u8> {
         Some("tiny-skia"),
     ))
     .expect("a renderer without a GPU");
-    let mut element = app.view();
     let mut tree = Tree::new(&element);
     let limits = Limits::new(Size::ZERO, size);
     let mut node = element
@@ -67,11 +75,10 @@ pub(crate) fn raster(app: &App, size: Size) -> Vec<u8> {
             .layout(&mut tree, &renderer, &limits);
     }
     renderer.reset(bounds);
-    let theme = app.theme();
     element.as_widget().draw(
         &tree,
         &mut renderer,
-        &theme,
+        theme,
         &Style {
             text_color: theme.palette().text,
         },

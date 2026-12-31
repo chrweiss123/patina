@@ -755,6 +755,28 @@ mod tests {
         );
     }
 
+    /// The man page names every option of `patina --help`.
+    #[test]
+    fn the_man_page_covers_the_help() {
+        let man = include_str!("../packaging/patina.1").replace("\\-", "-");
+        for option in [
+            "--toggle",
+            "--new-instance",
+            "--no-plugins",
+            "--check-policy",
+            "--check-config",
+            "--first-start",
+            "--plugin-tool",
+            "secret get",
+            "run --env",
+            "--version",
+            "--help",
+        ] {
+            assert!(USAGE.contains(option), "{option}: not in the help");
+            assert!(man.contains(option), "{option}: not in the man page");
+        }
+    }
+
     #[test]
     fn the_help_keeps_its_indentation() {
         let lines: Vec<&str> = USAGE.lines().collect();

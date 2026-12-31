@@ -7,6 +7,7 @@
 //! first asks for its touch and offers only "Deny".
 
 use crate::present_view::text;
+use iced::widget::text::Wrapping;
 use iced::widget::{column, row};
 use iced::{Element, Length};
 
@@ -61,6 +62,7 @@ pub fn dialog<'a>(
         text(heading(name))
             .size(theme::dim::font_heading())
             .font(crate::fonts::UI_SEMIBOLD)
+            .wrapping(Wrapping::WordOrGlyph)
             .width(Length::Fill),
     ]
     .spacing(theme::dim::space_l())
@@ -81,6 +83,7 @@ pub fn dialog<'a>(
         header,
         text(detail)
             .size(theme::dim::font_ui())
+            .wrapping(Wrapping::WordOrGlyph)
             .color(t.text_secondary),
         overlay::inset(text(asks).size(theme::dim::font_ui()).color(t.text_icon))
             .padding([theme::dim::space_m(), theme::dim::space_l()])
