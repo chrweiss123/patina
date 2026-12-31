@@ -49,7 +49,10 @@ fn check_path(path: &str) -> Result<(), String> {
 /// A path of a host as SFTP wants it: `~/x` is `x` (an SFTP session starts in the home folder and
 /// no server expands `~`).
 fn on_host(path: &str) -> &str {
-    match path.strip_prefix("~/").map(|rest| rest.trim_start_matches('/')) {
+    match path
+        .strip_prefix("~/")
+        .map(|rest| rest.trim_start_matches('/'))
+    {
         Some(rest) if !rest.is_empty() => rest,
         _ => path,
     }

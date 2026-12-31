@@ -164,8 +164,8 @@ pub(crate) fn binding(id: &str, chord: &str) -> Option<Binding> {
 }
 
 #[cfg(test)]
+mod all_tests;
+#[cfg(test)]
 pub(crate) mod probe;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod all_tests;

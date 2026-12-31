@@ -980,10 +980,7 @@ mod tests {
             vec![Inline::Emph(vec![t("a "), strong("b")])]
         );
         // An opener without its closer stays text; the outer one still closes.
-        assert_eq!(
-            para("*a **b c*"),
-            vec![Inline::Emph(vec![t("a **b c")])]
-        );
+        assert_eq!(para("*a **b c*"), vec![Inline::Emph(vec![t("a **b c")])]);
         // Strike inside emphasis.
         assert_eq!(
             para("*a ~~b~~ c*"),
@@ -1135,8 +1132,22 @@ mod tests {
         assert!(md(&l).cut);
         // unclosed delimiters, brackets, backticks, angle brackets
         for unit in [
-            "*a ", "_a ", "[a ", "![", "`a ", "<a ", "**a ", "~~a ", "[a](b ", "&#x41 ",
-            "*a **b ", "_a __b ", "~~a ~~b ", "*a _b ~~c ", "***a ", "*a **b ***c ",
+            "*a ",
+            "_a ",
+            "[a ",
+            "![",
+            "`a ",
+            "<a ",
+            "**a ",
+            "~~a ",
+            "[a](b ",
+            "&#x41 ",
+            "*a **b ",
+            "_a __b ",
+            "~~a ~~b ",
+            "*a _b ~~c ",
+            "***a ",
+            "*a **b ***c ",
         ] {
             let s = unit.repeat(10_000);
             let _ = md(&s);

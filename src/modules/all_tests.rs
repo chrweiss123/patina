@@ -45,7 +45,8 @@ fn surface(app: &mut App) -> Surface {
         .sections
         .iter()
         .flat_map(|s| {
-            std::iter::once(s.id.clone()).chain(s.items.iter().map(move |i| format!("{}/{}", s.id, i.key)))
+            std::iter::once(s.id.clone())
+                .chain(s.items.iter().map(move |i| format!("{}/{}", s.id, i.key)))
         })
         .collect();
     let pages = Section::ALL
@@ -117,7 +118,10 @@ impl Surface {
             }
         }
         if self.menu_rows > other.menu_rows {
-            out.push(format!("menu rows: {} > {}", self.menu_rows, other.menu_rows));
+            out.push(format!(
+                "menu rows: {} > {}",
+                self.menu_rows, other.menu_rows
+            ));
         }
         out
     }
@@ -153,9 +157,16 @@ fn a_module_that_is_off_is_gone_everywhere_and_back_when_on() {
         assert!(gone.contains(&id), "{id}");
         let off = surface(&mut app);
         let lost = all.minus(&off);
-        assert!(!lost.is_empty(), "{id}: switching it off changed nothing the window offers");
+        assert!(
+            !lost.is_empty(),
+            "{id}: switching it off changed nothing the window offers"
+        );
         for module in &gone {
-            let manifest = BUILTINS.iter().find(|b| b.id == *module).unwrap().manifest();
+            let manifest = BUILTINS
+                .iter()
+                .find(|b| b.id == *module)
+                .unwrap()
+                .manifest();
             for command in &manifest.contributes.commands {
                 let command = command.id.as_str();
                 assert!(
@@ -163,12 +174,16 @@ fn a_module_that_is_off_is_gone_everywhere_and_back_when_on() {
                     "{id}: {command} is still in the palette"
                 );
                 assert!(
-                    !off.commands.iter().any(|c| c.split(' ').next() == Some(command)),
+                    !off.commands
+                        .iter()
+                        .any(|c| c.split(' ').next() == Some(command)),
                     "{id}: {command} is still registered"
                 );
             }
             assert!(
-                !off.sections.iter().any(|s| s == module || s.starts_with(&format!("{module}/"))),
+                !off.sections
+                    .iter()
+                    .any(|s| s == module || s.starts_with(&format!("{module}/"))),
                 "{id}: the settings still have a section of {module}"
             );
             assert!(
@@ -308,9 +323,13 @@ fn a_modules_toml_of_any_shape_starts_the_defaults_and_the_next_switch_writes_a_
             text.push_str(&"# padding\n".repeat(8000));
             std::fs::write(p, text).unwrap();
         }),
-        ("not UTF-8", |p| std::fs::write(p, b"version = 1\n\xff\xfe\n").unwrap()),
+        ("not UTF-8", |p| {
+            std::fs::write(p, b"version = 1\n\xff\xfe\n").unwrap()
+        }),
         ("a folder", |p| std::fs::create_dir(p).unwrap()),
-        ("a link to nowhere", |p| symlink("/nonexistent/modules", p).unwrap()),
+        ("a link to nowhere", |p| {
+            symlink("/nonexistent/modules", p).unwrap()
+        }),
         ("a link to a device", |p| symlink("/dev/zero", p).unwrap()),
     ];
     for (name, make) in cases {
@@ -328,7 +347,8 @@ fn a_modules_toml_of_any_shape_starts_the_defaults_and_the_next_switch_writes_a_
         let _ = app.switch_module("clipboard", false);
         let text = std::fs::read_to_string(folder.join("modules.toml"));
         assert!(
-            text.as_deref().is_ok_and(|t| t.contains("\"clipboard\" = false")),
+            text.as_deref()
+                .is_ok_and(|t| t.contains("\"clipboard\" = false")),
             "{name}: {text:?}"
         );
         let again = crate::test_env::app_with_config(dir.path());
@@ -368,5 +388,8 @@ fn a_shortcut_of_the_user_follows_the_module_it_belongs_to() {
             builtin.id
         );
     }
-    assert!(live >= 6, "only {live} of the shortcuts ran a command at all");
+    assert!(
+        live >= 6,
+        "only {live} of the shortcuts ran a command at all"
+    );
 }

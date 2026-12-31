@@ -79,7 +79,6 @@ impl App {
             .then_some(self.settings.meter.clock)
     }
 
-
     pub(crate) fn block_hovered(&mut self, pane: PaneId, block: Option<BlockId>) {
         if let Some(pane) = self.any_pane_mut(pane) {
             pane.blocks.hover = block;

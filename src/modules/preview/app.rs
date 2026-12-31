@@ -895,7 +895,10 @@ mod tests {
         assert!(app.pane_by_id(id).unwrap().foreign.is_some());
         // The pane keeps its place and what it was saved as while the module is off.
         let text = serde_json::to_value(app.snapshot()).unwrap().to_string();
-        assert!(text.contains(r#""kind":"preview""#) && text.contains("notes.md"), "{text}");
+        assert!(
+            text.contains(r#""kind":"preview""#) && text.contains("notes.md"),
+            "{text}"
+        );
         let _ = app.switch_module("preview", true);
         let p = app.previews.get(&id).expect("the view is back");
         assert_eq!(p.state.path, path);
