@@ -61,7 +61,7 @@ fn plugin(app: &mut App, data: &TempDir, id: &str, with_right: bool) {
 }
 
 /// The UI thread's part: takes the requests of the plugins; the texts of their toasts.
-fn handle_requests(app: &mut App) -> Vec<String> {
+pub(super) fn handle_requests(app: &mut App) -> Vec<String> {
     let mut toasts = Vec::new();
     for request in app.plugins.take_requests() {
         if let Request::Toast { text, .. } = &request {
@@ -103,7 +103,7 @@ fn drive_result(
     (toasts, result)
 }
 
-fn command(app: &mut App, plugin: &str, id: &str) -> Vec<String> {
+pub(super) fn command(app: &mut App, plugin: &str, id: &str) -> Vec<String> {
     drive(
         app,
         plugin,

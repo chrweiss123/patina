@@ -10,6 +10,8 @@
 --   * env.now: the board shows the local time of the last change.
 --   * files.save: "Save the task list as a file" opens a dialog of Patina; the user picks the
 --     path, and the plugin hears only the file name (event file.chosen).
+--   * net_target: the setting "tracker" holds a server address the user types (inside the schema
+--     of plugin.toml); "Check tracker" asks it for /status.
 -- Every call runs in a fresh Lua state: the tasks live in patina.store.
 
 local TASKS = { "Write the report", "Check the backups", "Rotate the keys" }
@@ -31,6 +33,7 @@ function init()
       { id = "open-board", title = "cmd-open-board", category = "board" },
       { id = "reconnect", title = "cmd-reconnect", category = "board" },
       { id = "export", title = "cmd-export", category = "board" },
+      { id = "check", title = "cmd-check", category = "board" },
     },
     bar_items = {
       { id = "tasks", bar = "status-bar", title = "bar-tasks", order = 30,
@@ -43,6 +46,9 @@ function init()
       { id = "general", title = "settings-general", settings = {
         { key = "show-board", title = "setting-show-board", help = "setting-show-board-help",
           kind = "flag", default = true },
+        -- The schema (host, ports) is in plugin.toml; a script registers the kind as text.
+        { key = "tracker", title = "setting-tracker", help = "setting-tracker-help",
+          kind = "text", default = "" },
       } },
     },
   }
@@ -99,6 +105,15 @@ function on_command(id, args)
       lines[#lines + 1] = (done(i) and "[x] " or "[ ] ") .. task
     end
     patina.files.save("export", "Save the task list", "tasks.txt", table.concat(lines, "\n") .. "\n")
+  elseif id == "check" then
+    -- "tracker" is the key of the net_target setting. Until the user has typed an address the
+    -- call is refused.
+    local ok, r = pcall(patina.net.fetch, { target = "tracker", method = "get", path = "/status" })
+    if ok then
+      patina.toast.show("info", "Tracker answered: " .. r.status)
+    else
+      patina.toast.show("warn", "Type the address of the tracker on the settings page first.")
+    end
   elseif id == "reconnect" then
     -- The host of the active pane is not a secret; it is masked while presenting.
     local pane = tonumber(patina.store.get("pane"))

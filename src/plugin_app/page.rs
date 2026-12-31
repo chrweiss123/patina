@@ -664,6 +664,12 @@ impl App {
             };
             match api.set_setting(local, new) {
                 Ok(true) => {
+                    if matches!(
+                        item.kind,
+                        crate::plugin::manifest::SettingKind::NetTarget(_)
+                    ) {
+                        self.plugins.refresh_net_targets(plugin);
+                    }
                     // A flag that switches contributions on or off (`[docks.enabled_by]`).
                     if self
                         .plugins
@@ -772,7 +778,7 @@ impl App {
                         .map(|r| (r.id.clone(), r.why.clone()))
                         .collect(),
                     granted: consent.granted.clone(),
-                    targets: m.net.iter().map(|t| t.id()).collect(),
+                    targets: m.consent_targets(),
                     approved: consent.targets.clone(),
                 }
             })

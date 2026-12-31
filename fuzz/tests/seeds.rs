@@ -307,6 +307,11 @@ fn plugin7_manifest() {
 }
 
 #[test]
+fn plugin7_target() {
+    run("plugin7_target", patina_fuzz::plugin7_target);
+}
+
+#[test]
 fn plugin7_archive() {
     run("plugin7_archive", patina_fuzz::plugin7_archive);
 }

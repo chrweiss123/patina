@@ -53,6 +53,12 @@ fn section(s: &Sec) -> SettingsSection {
                             .collect(),
                     ),
                     SettingKind::Color => WitKind::Color,
+                    // Registered as plain text: the manifest alone knows the schema, and the
+                    // value is checked against it whoever sets it (`values::check`).
+                    SettingKind::NetTarget(_) => WitKind::Text(SettingText {
+                        secret: false,
+                        multiline: false,
+                    }),
                 },
                 default: match &i.default {
                     SettingValue::Flag(b) => Value::Flag(*b),

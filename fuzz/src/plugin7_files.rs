@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 
 use crate::plugin::archive::{self, Package};
 use crate::plugin::manifest::{self, Manifest};
+use crate::plugin::net;
 use crate::plugin::{repo, sign};
 
 /// A manifest that was accepted: ids, version, counts, and rights and docks that agree.
@@ -30,7 +31,36 @@ fn check_manifest(m: &Manifest) {
         assert!(m.asks(right), "{right} without its right");
         assert!(ids.len() <= manifest::MAX_DOCK_IDS);
     }
-    assert_eq!(m.asks("net.fetch"), !m.net.is_empty());
+    // The right for the network is asked for exactly when the manifest names a server or lets
+    // the user type one.
+    let typed = m
+        .settings
+        .iter()
+        .flat_map(|s| &s.items)
+        .filter(|i| matches!(i.kind, manifest::SettingKind::NetTarget(_)))
+        .count();
+    assert_eq!(m.asks("net.fetch"), !m.net.is_empty() || typed > 0);
+    assert!(m.net.len() + typed <= manifest::MAX_TARGETS || typed > manifest::MAX_TARGETS);
+    if typed > 0 {
+        assert!(m.api_minor >= 1);
+    }
+    for item in m.settings.iter().flat_map(|s| &s.items) {
+        let manifest::SettingKind::NetTarget(schema) = &item.kind else {
+            continue;
+        };
+        assert!(!schema.ports.is_empty() && schema.ports.len() <= net::MAX_SCHEMA_PORTS);
+        assert!(schema.ports.iter().all(|p| *p != 0));
+        assert!(schema.host.is_some() || schema.ip);
+        assert!(schema.host.as_deref().is_none_or(net::valid_host_pattern));
+        assert!(m.net.iter().all(|t| t.name != item.key));
+        // The default is nothing or an address of the schema in its normal form.
+        if let manifest::SettingValue::Text(d) = &item.default {
+            if !d.is_empty() {
+                let entry = net::parse_target(d, schema).expect("the default fits");
+                assert_eq!(entry.id(), *d);
+            }
+        }
+    }
     // API 7.1: what only 7.1 knows says so; the list of Patina commands and its right agree;
     // every `enabled_by` names a declared contribution and a flag of the manifest.
     assert!(m.api_minor <= manifest::API_MINOR);
@@ -104,5 +134,56 @@ pub fn plugin7_archive(data: &[u8]) {
     }
     if let Ok(index) = repo::parse_index(data) {
         assert!(index.entries.len() <= crate::plugin::repo::MAX_ENTRIES);
+    }
+}
+
+/// A schema from the first byte, an address from the rest: an accepted address is in its normal
+/// form (typed again it gives the same entry), on a port and a name the schema allows, and
+/// without a private address unless the schema says so.
+pub fn plugin7_target(data: &[u8]) {
+    let Some((&flags, rest)) = data.split_first() else {
+        return;
+    };
+    let Ok(text) = std::str::from_utf8(rest) else {
+        return;
+    };
+    let hosts = [
+        None,
+        Some("example.org"),
+        Some("*.example.org"),
+        Some("*.a.b.example.org"),
+    ];
+    let schema = net::NetSchema {
+        host: hosts[usize::from(flags & 3)].map(str::to_owned),
+        ports: [vec![443], vec![443, 8443], vec![80, 8080, 443]][usize::from((flags >> 2) % 3)]
+            .clone(),
+        ip: flags & 0x10 != 0,
+        private: flags & 0x20 != 0,
+    };
+    if schema.host.is_none() && !schema.ip {
+        return;
+    }
+    let Ok(entry) = net::parse_target(text, &schema) else {
+        return;
+    };
+    assert!(schema.ports.contains(&entry.port));
+    assert!(!entry.name.is_empty() && entry.name.len() <= 253);
+    assert!(
+        entry.name.bytes().all(|b| b.is_ascii_graphic()),
+        "{:?}",
+        entry.name
+    );
+    assert!(!entry.name.bytes().any(|b| b.is_ascii_uppercase()));
+    let again = net::parse_target(&entry.id(), &schema).expect("its own form is accepted");
+    assert_eq!(again, entry);
+    assert_eq!(again.id(), entry.id());
+    let resource = entry.resource();
+    assert!(resource.ends_with(&format!(":{}", entry.port)));
+    match entry.name.parse::<std::net::IpAddr>() {
+        Ok(ip) => {
+            assert!(schema.ip);
+            assert!(schema.private || net::is_public(ip), "{ip}");
+        }
+        Err(_) => assert!(schema.host.is_some()),
     }
 }

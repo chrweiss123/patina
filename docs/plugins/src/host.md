@@ -25,7 +25,8 @@ local r = patina.net.fetch{
 if r.status == 200 then local alarms = patina.json.decode(r.body) end
 ```
 
-- `target` is a name of `[net]` in `plugin.toml`; `path` starts with `/`. Methods `get`, `post`,
+- `target` is a name of `[net]` in `plugin.toml` or, since 7.1, the key of a `net_target`
+  [setting](api-71.md#an-address-the-user-types) that holds an address now; `path` starts with `/`. Methods `get`, `post`,
   `put`, `delete`. At most 64 headers, 2 KiB path, 4 MiB request body, 16 MiB response.
 - **Secrets**: `secret-headers` names a secret (right `secrets.use`, resource: the name), the
   header and a prefix. Patina adds the value to the request; it never reaches the plugin.

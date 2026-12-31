@@ -52,7 +52,7 @@ A new plugin starts switched on. An update keeps the switch: a plugin you switch
 | `dock.command` | commands in the palette and shortcuts |
 | `dock.topbar`, `dock.statusbar` | items in the top bar and the status bar |
 | `dock.settings` | a page in the settings window |
-| `net.fetch` | https requests to the targets you approved |
+| `net.fetch` | https requests to the targets you approved, and to an address you type in a plugin's setting (public addresses only, unless the plugin says it needs a local one) |
 | `secrets.use`, `secrets.list` | naming one of your secrets in a request (the plugin never sees it), knowing which names exist |
 | `pane.read`, `pane.selection`, `pane.cwd` | reading what a pane shows, its selection, its folder |
 | `pane.host` | the host, user and protocol of a pane's connection (never a password; masked while presenting) |

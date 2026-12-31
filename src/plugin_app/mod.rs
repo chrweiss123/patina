@@ -57,6 +57,8 @@ mod tests;
 mod tests_71;
 #[cfg(test)]
 mod tests_files;
+#[cfg(test)]
+mod tests_net;
 
 pub(crate) use api::Request;
 #[cfg(test)]
@@ -564,6 +566,31 @@ impl Plugins {
         }
     }
 
+    /// The user changed a `net_target` setting of a running plugin: the gate and the policy see
+    /// the new address (and no longer the old one).
+    pub fn refresh_net_targets(&self, id: &str) {
+        let Some(p) = self.find(id) else { return };
+        let Some(api) = &p.api else { return };
+        let mut consented = Self::consented(&p.installed);
+        consented
+            .targets
+            .extend(Self::typed_targets(&p.installed, api));
+        self.gate.set(&PluginId(id.to_owned()), consented);
+    }
+
+    /// The addresses the user typed, for the `net_target` settings whose schema the user approved
+    /// at install (the tick in the review) and that still fit it.
+    fn typed_targets(installed: &Installed, api: &api::PluginApi) -> BTreeMap<String, String> {
+        let ids = installed.package.manifest.net_target_ids();
+        api.net_targets()
+            .into_iter()
+            .filter(|(key, _)| {
+                ids.get(key)
+                    .is_some_and(|id| installed.consent.targets.contains(id))
+            })
+            .collect()
+    }
+
     /// Everything a load needs, made on the UI thread (it touches nothing slow): `None` when the
     /// plugin is not to run.
     pub fn prepare_load(&mut self, id: &str) -> Option<LoadJob> {
@@ -586,7 +613,7 @@ impl Plugins {
         let installed = plugin.installed.clone();
         let manifest = Arc::new(installed.package.manifest.clone());
         let plugin_id = PluginId(id.to_owned());
-        let consented = Self::consented(&installed);
+        let mut consented = Self::consented(&installed);
         let allowed = Allowed::from_rights(
             &consented
                 .rights
@@ -619,6 +646,10 @@ impl Plugins {
             waiting: self.waiting.clone(),
             instance,
         });
+        // The addresses the user typed are targets too (checked against their schemas).
+        consented
+            .targets
+            .extend(Self::typed_targets(&installed, &api));
         self.gate.set(&plugin_id, consented);
         let l10n = installed
             .package

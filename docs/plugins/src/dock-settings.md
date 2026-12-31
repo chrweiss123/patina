@@ -24,7 +24,7 @@ step = 5
 default = 60
 ```
 
-The kinds are `flag`, `integer`, `number`, `text` (`secret`, `multiline`), `choice` and `color`;
+The kinds are `flag`, `integer`, `number`, `text` (`secret`, `multiline`), `choice`, `color` and (7.1) `net_target`;
 every field is in [plugin.toml](plugin-toml.md#settings). All texts are message ids.
 
 `init` registers the pages exactly as `plugin.toml` defines them (titles, keys, kinds, bounds

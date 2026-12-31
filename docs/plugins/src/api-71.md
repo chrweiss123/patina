@@ -14,7 +14,8 @@ component to the new interface when it loads it.
 The text form is the minimum: a Patina that only knows 7.0 refuses `api = "7.1"` with "api must
 be the number 7", so a store or repository can keep a plugin of 7.1 away from an older Patina by
 the manifest alone. The new rights (`commands.patina`, `dock.open`, `pane.host`, `files.dialog`),
-the key `[commands]`, `code_marks` and `[docks.enabled_by]` need `api = "7.1"`. The WIT package is
+the key `[commands]`, `code_marks`, `[docks.enabled_by]` and the setting kind `net_target` need
+`api = "7.1"`. The WIT package is
 `patina:plugin@7.1.0`; the 7.0 file is kept as `wit/v7.0/patina-plugin.wit`.
 
 ## What a plugin can do now
@@ -31,6 +32,7 @@ the key `[commands]`, `code_marks` and `[docks.enabled_by]` need `api = "7.1"`. 
 | The host of a pane | `panes.host(pane)` | `pane.host` |
 | Time, time zone, language | `env.now()`, `env.language()`, event `locale.changed` | none |
 | A file the user picks | `files.open`, `files.save`, `files.take` | `files.dialog` |
+| An address the user types | setting kind `net_target`, used as a `net.fetch` target | `net.fetch` |
 
 ## Patina commands
 
@@ -156,3 +158,52 @@ The plugin never learns it and never lists a folder.
 
 There is no folder browser: the user types or pastes the path, as in every other dialog of
 Patina that takes a path.
+
+## An address the user types
+
+Until 7.0 every network target stood in `plugin.toml`, so a plugin for a server the user runs
+(a monitoring system, a wiki) could not know the address. A setting of the kind `net_target`
+holds an address the user types, **inside a schema that `plugin.toml` declares and the user
+approved at install**:
+
+```toml
+[[rights]]
+id = "net.fetch"
+why = "Reads the alarms of the monitoring server you enter."
+
+[[settings.items]]
+key = "server"                 # also the target name for net.fetch
+title = "setting-server"
+kind = "net_target"
+host = "*.example.org"         # a name or *.suffix (two labels behind *.); omit with ip = true
+ports = [443, 8443]            # 1 to 8 ports, default [443]
+ip = false                     # accept IP address literals (default false)
+private = false                # accept private and local addresses (default false)
+default = ""                   # empty, or an address that fits the schema
+```
+
+- **The user approves the schema at install.** With the right `net.fetch` the install review has
+  a tick "May contact a server you type for *key*: *schema*" for each such setting, like the
+  ticks of the `[net]` servers. Without the tick the typed address is no target. An update that
+  changes the schema (another host, port, `ip` or `private`) asks again.
+- **The user types it, the plugin cannot.** `settings.set` on the key is `denied`. The Plugins
+  page stages the change and shows old and new value in the confirm bar; nothing is used until
+  the user presses Apply.
+- **What is accepted.** `host`, `host:port` or `https://host[:port][/]`, an IPv6 literal in
+  brackets. No user name, path, query or fragment, no other scheme. The port must be one of
+  `ports`. The name must match `host`. Patina stores the normal form (lower case, no scheme, no
+  `:443`). Anything else is refused on the page and the old value stays.
+- **Public addresses only, unless the schema says `private = true`.** A literal that is private,
+  loopback, link-local, shared (CGNAT), documentation, multicast or reserved is refused, and so
+  are `localhost` and `*.localhost`. When Patina connects it checks the addresses the name
+  resolves to as well and drops the non-public ones (DNS rebinding); the connection fails if
+  none is left. Behind a configured proxy the proxy resolves the name again, so Patina checks
+  the name beforehand and the proxy's own rules remain the last line there.
+- **The same gate as a `[net]` target.** The key is the name for `net.fetch`; the right
+  `net.fetch` is needed (a manifest with the setting and without the right is refused), and
+  the key must not also be a `[net]` name. The rights engine and the policy see the address
+  (`only = ["net.fetch=a.example.org:8443"]`, `never` too), not the key, and a changed or
+  cleared address takes effect at once. Over https only, like every target. At most 8 `net_target`
+  settings (besides the 8 `[net]` targets).
+- **In `init`.** Register the item as `kind = "text"` in Lua (`text` in Rust); the manifest alone
+  knows the schema. The plugin reads the value with `settings.get` (right `settings`).

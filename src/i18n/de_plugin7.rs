@@ -396,4 +396,13 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The plugin gets the file name, never the path. Enter cancels.",
         "Das Plugin erfährt den Dateinamen, nie den Pfad. Enter bricht ab.",
     ),
+    (
+        "May contact a server you type for {setting}: {schema}",
+        "Darf einen Server erreichen, den Sie für {setting} eingeben: {schema}",
+    ),
+    (", IP addresses", ", IP-Adressen"),
+    (
+        ", also private and local addresses",
+        ", auch private und lokale Adressen",
+    ),
 ];

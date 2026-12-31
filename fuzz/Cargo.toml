@@ -340,6 +340,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "plugin7_target"
+path = "fuzz_targets/plugin7_target.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "plugin7_archive"
 path = "fuzz_targets/plugin7_archive.rs"
 test = false

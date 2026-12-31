@@ -739,6 +739,16 @@ fn example_board_71() {
         "{:?}",
         p.api.calls()
     );
+    // Check: the setting `tracker` is the target of net.fetch.
+    p.command("check", &[]).unwrap();
+    assert!(
+        p.api
+            .calls()
+            .iter()
+            .any(|c| c.starts_with("fetch net.fetch[tracker]")),
+        "{:?}",
+        p.api.calls()
+    );
     p.assert_only_declared_rights();
 }
 

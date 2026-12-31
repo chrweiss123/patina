@@ -376,6 +376,44 @@ impl PluginApi {
         *lock(&self.taken) = Some((id.to_owned(), data, Instant::now()));
     }
 
+    /// The server a `net.fetch` target names, and whether only public addresses may be used for
+    /// it: a target of the manifest (approved at install), or the address the user typed in a
+    /// `net_target` setting, as far as it still fits that setting's schema.
+    fn target(&self, name: &str) -> Option<(HostEntry, bool)> {
+        if let Some(host) = self.targets.get(name) {
+            return Some((host.clone(), false));
+        }
+        let schema = self.net_schema(name)?;
+        let Some(SettingValue::Text(text)) = self.setting(name) else {
+            return None;
+        };
+        let host = net::parse_target(&text, schema).ok()?;
+        Some((host, !schema.private))
+    }
+
+    fn net_schema(&self, key: &str) -> Option<&net::NetSchema> {
+        self.manifest
+            .settings
+            .iter()
+            .flat_map(|s| s.items.iter())
+            .find_map(|i| match &i.kind {
+                SettingKind::NetTarget(schema) if i.key == key => Some(schema),
+                _ => None,
+            })
+    }
+
+    /// The `net_target` settings that hold an address now, as `name` → `host:port`: what the
+    /// rights gate and the policy see of them (see `Plugins::consented`).
+    pub fn net_targets(&self) -> BTreeMap<String, String> {
+        self.manifest
+            .settings
+            .iter()
+            .flat_map(|s| s.items.iter())
+            .filter(|i| matches!(i.kind, SettingKind::NetTarget(_)))
+            .filter_map(|i| Some((i.key.clone(), self.target(&i.key)?.0.resource())))
+            .collect()
+    }
+
     pub fn setting(&self, key: &str) -> Option<SettingValue> {
         lock(&self.values).get(key)
     }
@@ -529,9 +567,8 @@ impl PluginApi {
     /// The request as a checked plan: the approved server, a path of plain characters, the few
     /// headers a plugin may set.
     fn plan(&self, request: &NetRequest) -> Result<Plan, Error> {
-        let host = self
-            .targets
-            .get(&request.target)
+        let (host, public_only) = self
+            .target(&request.target)
             .ok_or_else(|| error(ErrorCode::Denied, "this network target was not approved"))?;
         let path = request.path.as_str();
         if path.len() > net::MAX_URL
@@ -578,7 +615,8 @@ impl PluginApi {
         Ok(Plan {
             id: request.target.clone(),
             method,
-            host: host.clone(),
+            host,
+            public_only,
             path: path.to_owned(),
             headers,
             body,
@@ -914,6 +952,13 @@ impl HostApi for PluginApi {
     fn setting_set(&self, _: &Permit, key: &str, value: Value) -> Result<(), Error> {
         if self.secret_slot(key).is_some() {
             return Err(error(ErrorCode::Denied, "a secret is set by the user only"));
+        }
+        // Where the plugin may connect to is the user's decision, made on the settings page.
+        if self.net_schema(key).is_some() {
+            return Err(error(
+                ErrorCode::Denied,
+                "an address for the network is set by the user only",
+            ));
         }
         if self.stopped.load(Ordering::SeqCst) {
             return Err(error(ErrorCode::Unavailable, "the plugin is stopped"));

@@ -5,4 +5,7 @@ view-board = Board
 cmd-open-board = Open the board
 cmd-reconnect = Connect to the host of this pane again
 cmd-export = Save the task list as a file…
+cmd-check = Check the tracker
+setting-tracker = Tracker server
+setting-tracker-help = The address of your tracker, for example tracker.example.org. Only addresses below example.org on port 443 or 8443 are accepted.
 bar-tasks = Tasks

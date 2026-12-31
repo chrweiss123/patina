@@ -43,6 +43,7 @@ Targets (86):
 - `bar_layout`: A bar layout (the items of the bars): never panics, an accepted layout is valid and round-trips
 - `lua_script_load`: A Lua script as `main.lua` of a plugin (API 7) that holds every right: it loads or is refused (text only, no bytecode), and its calls (`init`, a command, a view, marks) end by their answer or by a limit within seconds, without a panic or a hang
 - `plugin7_manifest`: `plugin.toml` of plugin API 7 (strict parser): accepted input keeps every limit, rights and dock lists agree
+- `plugin7_target`: the address a user types for a `net_target` setting of plugin API 7.1 (first byte picks the schema): an accepted address is in its normal form, on an allowed port and name, and private only if the schema says so
 - `plugin7_archive`: `.patina-plugin` packages of API 7 (hash list, hybrid signature) and the signed repository list `index.json`: only the named members, within their limits, written and read again the same
 - `plugin_counter`: the number a plugin sends for a counter item of a bar (a whole number or a small JSON object): a reading has a known colour, the same text gives the same reading, a text over the limit gives none
 - `plugin_patina_args`: the arguments a plugin hands to a command of Patina (API 7.1): typed by the command's spec or refused; what is accepted has a name for the rights engine without control or invisible characters, within a bound

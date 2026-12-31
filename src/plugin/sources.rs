@@ -763,13 +763,16 @@ pub fn trusted_grants(
         .filter(|r| !taken_back(r) && allowed(r, None))
         .collect();
     let targets: BTreeSet<String> = if rights.contains("net.fetch") {
-        m.net
-            .iter()
-            .map(super::manifest::NetTarget::id)
+        m.consent_targets()
+            .into_iter()
             .filter(|t| {
-                let host = t.split_once('=').map_or(t.as_str(), |(_, host)| host);
+                // The schema of a typed address has no host yet: the policy is asked when one is used.
+                let host = t
+                    .split_once('=')
+                    .map(|(_, host)| host)
+                    .filter(|h| !h.starts_with('~'));
                 !previous.is_some_and(|c| c.asked_targets.contains(t) && !c.targets.contains(t))
-                    && allowed("net.fetch", Some(host))
+                    && allowed("net.fetch", host)
             })
             .collect()
     } else {

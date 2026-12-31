@@ -98,6 +98,12 @@ Patina has: code from someone else that runs inside it. They are kept small:
 - **Network.** `net.fetch` reaches only the targets of `[net]` that the user
   approved for this plugin, over HTTPS with the certificates of the system,
   and the system policy can narrow them (`only = ["net.fetch=host:443"]`).
+  An address the user types in a `net_target` setting (API 7.1) is a target
+  only inside the schema of plugin.toml (a tick in the install review, asked
+  again when an update changes it): the plugin cannot set it, the change
+  waits for Apply on the Plugins page, only public addresses are used (the
+  resolver drops the others) unless the schema says `private`, and the engine
+  and the policy see the typed `host:port`.
   Request and answer sizes, headers and timeouts are limited. A request can
   name a secret of Patina's secret store: Patina adds its value, and the
   plugin never sees it; a plugin can only ask whether a secret exists.

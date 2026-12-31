@@ -29,6 +29,10 @@ id = "files.dialog"
 why = "Saves the task list as a file at a place you choose."
 
 [[rights]]
+id = "net.fetch"
+why = "Asks the tracker server you enter on the settings page whether it is up."
+
+[[rights]]
 id = "commands.patina"
 why = "Connects to the host of the active pane again when you ask for it."
 
@@ -38,7 +42,7 @@ why = "Adds the Board view."
 
 [[rights]]
 id = "dock.command"
-why = "Adds the commands Open board, Reconnect and Export."
+why = "Adds the commands Open board, Reconnect, Export and Check tracker."
 
 [[rights]]
 id = "dock.statusbar"
@@ -61,7 +65,7 @@ patina = ["hosts.connect"]
 
 [docks]
 sidebar = ["board"]
-command = ["open-board", "reconnect", "export"]
+command = ["open-board", "reconnect", "export", "check"]
 statusbar = ["tasks"]
 
 # The board, its command and its status bar item are gone while the switch is off.
@@ -80,6 +84,17 @@ title = "setting-show-board"
 help = "setting-show-board-help"
 kind = "flag"
 default = true
+
+# An address the user types: a server below example.org on port 443 or 8443, public addresses
+# only. The key "tracker" is the target name for net.fetch.
+[[settings.items]]
+key = "tracker"
+title = "setting-tracker"
+help = "setting-tracker-help"
+kind = "net_target"
+host = "*.example.org"
+ports = [443, 8443]
+default = ""
 
 [l10n]
 files = ["l10n/en.ftl", "l10n/de.ftl"]
