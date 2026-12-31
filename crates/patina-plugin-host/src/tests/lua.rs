@@ -1643,3 +1643,42 @@ fn a_command_that_a_plugin_ran_is_no_action_of_the_user() {
         "a command run by a plugin needs dock.open"
     );
 }
+
+#[test]
+fn the_calls_of_api_71_refuse_what_does_not_fit_and_never_panic() {
+    // Wrong types, NUL bytes, invalid UTF-8, huge sizes, odd extensions.
+    let r = ok("local out = {}
+        local function try(name, f, ...)
+          local ok, e = pcall(f, ...)
+          out[#out + 1] = name .. '=' .. tostring(ok) .. ':' .. (type(e) == 'table' and tostring(e.code) or 'x')
+        end
+        local f = patina.files
+        try('ext-number', f.open, 'a', 't', {1, {}})
+        try('ext-nul', f.open, 'a', 't', {'a\\0'})
+        try('ext-long', f.open, 'a', 't', {('x'):rep(17)})
+        try('ext-many', f.open, 'a', 't', {'a','b','c','d','e','f','g','h','i'})
+        try('id-empty', f.open, '', 't', {})
+        try('id-nul', f.open, 'a\\0b', 't', {})
+        try('id-long', f.open, ('x'):rep(65), 't', {})
+        try('id-utf8', f.open, '\\xff', 't', {})
+        try('name-slash', f.save, 'a', 't', 'x/y', 'd')
+        try('name-nul', f.save, 'a', 't', 'x\\0y', 'd')
+        try('name-dots', f.save, 'a', 't', '..', 'd')
+        try('name-long', f.save, 'a', 't', ('x'):rep(256), 'd')
+        try('data-big', f.save, 'a', 't', 'x', ('x'):rep(4 * 1024 * 1024 + 1))
+        try('data-table', f.save, 'a', 't', 'x', {})
+        try('take-nul', f.take, 'a\\0')
+        try('host-str', patina.panes.host, 'x')
+        try('host-neg', patina.panes.host, -1)
+        return table.concat(out, ';')");
+    for part in r.split(';') {
+        let (name, rest) = part.split_once('=').unwrap();
+        // Every one of them is an error that says why (a code), none of them reached the API.
+        assert!(rest.starts_with("false:"), "{name}: {rest}");
+        // A value of the wrong Lua type is the interpreter's own error, the rest a code.
+        assert!(
+            name.starts_with("host-") || !rest.ends_with(":x"),
+            "{name}: {rest}"
+        );
+    }
+}
