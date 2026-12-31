@@ -24,8 +24,8 @@ use crate::modules::ai::provider::{
 use crate::overlay;
 use crate::plugin::secret::{SecretError, SecretText, Token, TokenState};
 use crate::settings_pages::{
-    button_of, confirm_row, error_hint, field, list_row, locked_switch, muted, note_hint,
-    policy_hint, section, segmented_of, setting, switch_with,
+    button_of, confirm_row, error_hint, field, locked_switch, muted, note_hint, policy_hint,
+    section, segmented_of, setting, switch_with,
 };
 use crate::settings_ui::Message;
 use crate::theme::{dim, ButtonKind};

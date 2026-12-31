@@ -31,6 +31,11 @@ pub fn sections<'a>(
         (4.0, rights_card(settings)),
         (2.0, place_card(settings)),
         (3.0, reach_card(settings)),
+        // Slot for the session-end card of agent A2 (`[agent] keep_history`, the row "Keep the
+        // conversation of an ended session", a segmented control over `KeepHistory::ALL` that
+        // sends `Change::AgentKeepHistory`): a `session_card(settings)` of weight 3.0 goes here
+        // once that branch is merged, with a `part(Ai, "When a session ends")` in
+        // `settings_app/terms.rs`.
         (2.0, plugins_card(plugins, settings)),
     ]
 }

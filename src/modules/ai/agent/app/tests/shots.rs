@@ -75,7 +75,7 @@ fn the_ai_bar_and_page() {
         crate::theme::dim::with_ui_scale(200, || {
             shot(
                 &app,
-                Size::new(1600.0, 1000.0),
+                Size::new(2200.0, 1800.0),
                 &out,
                 &format!("bar-approval-200-{tag}"),
             );
