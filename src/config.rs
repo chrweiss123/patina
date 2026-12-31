@@ -751,7 +751,7 @@ pub struct Terminal {
 pub struct Hosts {
     /// Host entries from `~/.ssh/config`.
     pub ssh_config: bool,
-    /// The user's own host lists (`hosts.toml`).
+    /// The user's own host lists (groups of the inventory).
     pub lists: bool,
     /// Hosts opened before.
     pub history: bool,
@@ -2862,7 +2862,7 @@ impl Reader<'_> {
             .count();
         if skipped > 0 {
             self.notice(fill(
-                tr("Setting '{name}': own patterns that cannot be used are skipped ({count}); see Settings → Terminal → Evidence log."),
+                tr("Setting '{name}': own patterns that cannot be used are skipped ({count}); see Settings → Terminal → Redaction."),
                 &[("name", name), ("count", &skipped.to_string())],
             ));
         }

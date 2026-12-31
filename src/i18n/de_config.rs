@@ -52,8 +52,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Die Einstellung „{name}“ hat mehr als {count} Einträge; nur die ersten {count} werden verwendet.",
     ),
     (
-        "Setting '{name}': own patterns that cannot be used are skipped ({count}); see Settings → Terminal → Evidence log.",
-        "Einstellung '{name}': nicht verwendbare eigene Muster werden übersprungen ({count}); siehe Einstellungen → Terminal → Nachweis-Protokoll.",
+        "Setting '{name}': own patterns that cannot be used are skipped ({count}); see Settings → Terminal → Redaction.",
+        "Einstellung '{name}': nicht verwendbare eigene Muster werden übersprungen ({count}); siehe Einstellungen → Terminal → Schwärzen.",
     ),
     (
         "Too many shortcuts in the config file; the rest is ignored.",

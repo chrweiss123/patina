@@ -198,6 +198,7 @@ pub const ENTRIES: &[Entry] = &[
         "suchen",
         "exportieren",
     ]),
+    part(Terminal, "Redaction").keywords(&["redact", "schwärzen", "regex", "muster", "patterns"]),
     part(Terminal, "Shell").advanced(),
     part(Terminal, "Keyboard").advanced(),
     // Performance meter
