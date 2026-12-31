@@ -122,7 +122,7 @@ for writing plugins.
 
 - [Keyboard shortcuts](shortcuts.md), search
 - [Compatibility](compatibility.md): TERM and terminfo, tested programs, deliberate deviations
-- [Keyboard operation](keyboard-operation.md), accessibility
+- [Keyboard operation](keyboard-operation.md), [accessibility](accessibility.md)
 - [Security](security.md): what Patina does to keep you safe; see also [SECURITY.md](https://github.com/chrweiss123/patina/blob/main/SECURITY.md)
 - [Protocol of remote access](protocol.md): the end-to-end protocol of remote access and live sharing, for review
 - [Hybrid cryptography](hybrid-crypto.md): the hybrid KEM (ML-KEM-1024 + FrodoKEM-1344 + X25519) and the hybrid signature (Ed25519 + ML-DSA-87): sizes, combiner and use of the API

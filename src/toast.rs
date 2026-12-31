@@ -15,6 +15,7 @@ use iced::mouse::Interaction;
 use iced::widget::{container, mouse_area, row};
 use iced::{Alignment, Element, Length};
 
+use crate::anim;
 use crate::i18n::tr;
 use crate::overlay::{self, CardKind};
 use crate::session::PaneId;
@@ -78,18 +79,24 @@ impl Toast {
 }
 
 /// The pill at the bottom centre of the window; a click on it sends `jump` when the hint
-/// points at a pane (it then ends in "Show pane"), else `dismiss`.
-pub fn view<'a, M: Clone + 'a>(toast: &'a Toast, dismiss: M, jump: Option<M>) -> Element<'a, M> {
+/// points at a pane (it then ends in "Show pane"), else `dismiss`. `appear` is how far it has
+/// come in (0..1, 1 when animations are off): it fades in and rises a few pixels.
+pub fn view<'a, M: Clone + 'a>(
+    toast: &'a Toast,
+    dismiss: M,
+    jump: Option<M>,
+    appear: f32,
+) -> Element<'a, M> {
     let t = theme::tokens();
     let message = text(toast.text.as_str())
         .size(dim::font_ui())
-        .color(t.text_secondary);
+        .color(anim::scale_alpha(t.text_secondary, appear));
     let content: Element<'a, M> = if jump.is_some() {
         row![
             message,
             text(tr("Show pane"))
                 .size(dim::font_ui())
-                .color(t.verdigris_text)
+                .color(anim::scale_alpha(t.verdigris_text, appear))
         ]
         .spacing(dim::space_m())
         .align_y(Alignment::Center)
@@ -98,7 +105,7 @@ pub fn view<'a, M: Clone + 'a>(toast: &'a Toast, dismiss: M, jump: Option<M>) ->
         message.into()
     };
     let pill =
-        overlay::card(content, CardKind::Panel, 1.0).padding([dim::space_s(), dim::space_l()]);
+        overlay::card(content, CardKind::Panel, appear).padding([dim::space_s(), dim::space_l()]);
     let area = match jump {
         Some(jump) => mouse_area(pill)
             .on_press(jump)
@@ -110,7 +117,10 @@ pub fn view<'a, M: Clone + 'a>(toast: &'a Toast, dismiss: M, jump: Option<M>) ->
         .height(Length::Fill)
         .align_x(iced::alignment::Horizontal::Center)
         .align_y(iced::alignment::Vertical::Bottom)
-        .padding(dim::scaled(28.0))
+        .padding(iced::Padding {
+            bottom: dim::scaled(28.0) - anim::slide_offset(appear),
+            ..iced::Padding::from(dim::scaled(28.0))
+        })
         .into()
 }
 
@@ -137,9 +147,12 @@ mod tests {
     #[test]
     fn the_pill_builds() {
         let toast = Toast::new("3 characters replaced while pasting".into(), Instant::now());
-        let _: Element<'_, u8> = view(&toast, 0, None);
+        // Half way in, fully in, and (a bad value) out of range: all draw.
+        for appear in [0.0, 0.5, 1.0, 7.0] {
+            let _: Element<'_, u8> = view(&toast, 0, None, appear);
+        }
         let toast = Toast::with_action("Command finished".into(), Instant::now(), 7);
-        let _: Element<'_, u8> = view(&toast, 0, Some(1));
+        let _: Element<'_, u8> = view(&toast, 0, Some(1), 0.3);
     }
 
     #[test]

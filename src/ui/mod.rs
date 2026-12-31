@@ -33,6 +33,7 @@ pub mod notice;
 pub mod page;
 pub mod segmented;
 pub mod style;
+pub mod switch;
 pub mod toggle;
 pub mod tokens;
 

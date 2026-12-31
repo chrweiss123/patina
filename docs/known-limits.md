@@ -77,7 +77,7 @@ post-quantum group) are in
 * A window smaller than the minimum size is not enlarged by Patina; the
   desktop decides.
 * The pane name row follows the interface size, not the terminal zoom.
-* No accessibility tree (see [Accessibility](keyboard-operation.md#accessibility)); drop-down lists
+* No accessibility tree (see [Accessibility](accessibility.md)); drop-down lists
   need the mouse, clicking a text field does not move the focus ring, and the
   path in the crash bar is copied with its button, not selected.
 * The profile menu at "+" has no shortcut of its own; the palette has "New tab:

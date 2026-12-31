@@ -7104,6 +7104,7 @@ impl App {
                 hint,
                 Message::ToastDismiss,
                 hint.action.map(Message::ToastJump),
+                appear(anim::Key::Toast),
             ));
         }
         // The context menu covers the whole window view (mouse position = window coordinates).
@@ -11248,6 +11249,9 @@ impl App {
         {
             keys.push(Key::Menu);
         }
+        if self.w.toast.is_some() {
+            keys.push(Key::Toast);
+        }
         keys.extend(
             Modal::KEY_ORDER
                 .into_iter()
@@ -13177,6 +13181,13 @@ mod tests {
         assert_eq!(app.tab().id, before);
     }
 
+    /// An app whose animations are off by the setting.
+    fn app_with_animations_off() -> App {
+        let mut app = animated_app();
+        app.settings.general.animations = false;
+        app
+    }
+
     /// An app whose animations are allowed (setting on, system agrees), whatever the environment says.
     fn animated_app() -> App {
         let mut app = app();
@@ -13184,6 +13195,23 @@ mod tests {
         app.settings.general.animations = true;
         app.system_animations = Some(true);
         app
+    }
+
+    #[test]
+    fn a_short_hint_fades_in_unless_animations_are_off() {
+        let mut app = animated_app();
+        let _ = app.update(Message::AnimTick);
+        app.show_toast("hello".into());
+        let _ = app.update(Message::AnimTick);
+        assert!(app.w.anims.value(anim::Key::Toast, Instant::now(), 1.0) < 1.0);
+        let _ = app.view();
+        let mut quiet = app_with_animations_off();
+        quiet.show_toast("hello".into());
+        let _ = quiet.update(Message::AnimTick);
+        assert_eq!(
+            quiet.w.anims.value(anim::Key::Toast, Instant::now(), 1.0),
+            1.0
+        );
     }
 
     #[test]
