@@ -1137,4 +1137,25 @@ mod tests {
         let template = "x {{g1}} ".repeat(10);
         assert_eq!(render(&template, &big), Err(RenderError::TooLong));
     }
+
+    #[test]
+    fn values_may_lengthen_a_command_up_to_the_step_limit_only() {
+        // The template is within MAX_COMMAND_BYTES; the quoted values make the command longer
+        // than that, which is fine up to MAX_STEP_BYTES (a pane takes that much at once).
+        let big = values(&[("g1", &"ä".repeat(MAX_VALUE_CHARS))]);
+        let template = "x {{g1}} ".repeat(3);
+        assert_eq!(check(&template, &|_| true), Ok(()));
+        let rendered = render(&template, &big).unwrap();
+        let len = rendered.command.len();
+        assert!(len > MAX_COMMAND_BYTES && len <= crate::runbook::MAX_STEP_BYTES);
+        // Replacement characters (3 bytes each, as lossy UTF-8 makes them) count in bytes.
+        let lossy = values(&[("g1", &"\u{fffd}".repeat(MAX_VALUE_CHARS))]);
+        for count in 1..=8 {
+            let template = "x {{g1}} ".repeat(count);
+            match render(&template, &lossy) {
+                Ok(rendered) => assert!(rendered.command.len() <= crate::runbook::MAX_STEP_BYTES),
+                Err(error) => assert_eq!(error, RenderError::TooLong),
+            }
+        }
+    }
 }

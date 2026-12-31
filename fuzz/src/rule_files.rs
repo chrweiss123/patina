@@ -98,7 +98,9 @@ pub fn rule_placeholders(data: &[u8]) {
     match template::render(command, &values) {
         Ok(rendered) => {
             assert!(!rendered.command.chars().any(crate::cleantext::is_hidden));
-            assert!(rendered.command.len() <= crate::rules::MAX_COMMAND_BYTES);
+            // The values make the command longer than the template (`MAX_COMMAND_BYTES` bounds
+            // that); the render limit is the one of a pane (and of a runbook step).
+            assert!(rendered.command.len() <= crate::runbook::MAX_STEP_BYTES);
             let mut joined = String::new();
             for part in &rendered.parts {
                 match part {
