@@ -73,7 +73,13 @@ pub(crate) fn with_header<'a>(
 }
 
 impl App {
-    /// The pointer moved onto another block of `pane` (`None`: off any).
+    /// The zone of the start times beside the commands: the extra is on and the module too.
+    pub(crate) fn block_stamps(&self) -> Option<crate::clock::ClockZone> {
+        (self.settings.extras.block_timestamps && self.modules.is_enabled(super::ID))
+            .then_some(self.settings.meter.clock)
+    }
+
+
     pub(crate) fn block_hovered(&mut self, pane: PaneId, block: Option<BlockId>) {
         if let Some(pane) = self.any_pane_mut(pane) {
             pane.blocks.hover = block;
@@ -84,6 +90,8 @@ impl App {
     /// the selected one go), and a menu that was opened on a block closes. The blocks themselves
     /// stay.
     pub(crate) fn blocks_let_go(&mut self) {
+        // The panes are drawn without (or with) the start times of the commands.
+        self.clear_pane_caches();
         for win in self.windows_mut() {
             for tab in &mut win.tabs {
                 for (_, pane) in tab.panes.iter_mut() {

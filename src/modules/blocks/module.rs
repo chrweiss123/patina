@@ -27,7 +27,7 @@ pub(crate) const MODULE: Builtin = Builtin {
     en: include_str!("locales/en.ftl"),
     de: include_str!("locales/de.ftl"),
     contributes,
-    on_enable: |_| {},
+    on_enable: |app| app.clear_pane_caches(),
     on_disable,
     run,
 };

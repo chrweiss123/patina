@@ -261,3 +261,15 @@ fn the_texts_are_in_german_and_english() {
     assert_eq!(entry.title, "Befehlsblock: Befehl kopieren");
     let _ = app.switch_module("blocks", false);
 }
+
+#[test]
+fn the_start_times_beside_the_commands_go_with_the_module_and_the_setting_stays() {
+    let (mut app, _, _) = app_with_blocks();
+    app.settings.extras.block_timestamps = true;
+    assert_eq!(app.block_stamps(), Some(app.settings.meter.clock));
+    let _ = app.switch_module("blocks", false);
+    assert_eq!(app.block_stamps(), None);
+    assert!(app.settings.extras.block_timestamps);
+    let _ = app.switch_module("blocks", true);
+    assert_eq!(app.block_stamps(), Some(app.settings.meter.clock));
+}
