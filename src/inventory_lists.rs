@@ -4,11 +4,14 @@
 //! `inventory.json` (a list is a group, a note and a connection type are facts of a host).
 //!
 //! Each call opens the file, changes it and saves it, so the running app finds the change by
-//! its modification time (`InventoryApp::refresh`). The ssh configuration is not read here:
-//! a list only names its hosts.
+//! its modification time (`InventoryApp::refresh`). What goes into a file (`load_file`, the
+//! export, the team library) is only what the file holds; what a dialog shows (`load`, `saved`)
+//! and what a change recognises its hosts by also has the groups and hosts of `~/.ssh/config`
+//! (a `# patina: group` comment makes a list there).
 
 use crate::hosts::lists::{HostConnection, HostList, HostNote, HostsFile};
 use crate::inventory_app::InventoryApp;
+use crate::inventory_import::Roots;
 use std::path::{Path, PathBuf};
 
 /// The real file. In tests: `None`.
@@ -24,16 +27,26 @@ pub fn saved() -> Vec<HostList> {
 }
 
 fn open(path: &Path) -> Result<InventoryApp, String> {
-    let app = InventoryApp::open(Some(path.to_owned()), None);
+    open_with(path, None)
+}
+
+fn open_with(path: &Path, roots: Option<Roots>) -> Result<InventoryApp, String> {
+    let app = InventoryApp::open(Some(path.to_owned()), roots);
     match app.store_error() {
         Some(reason) => Err(crate::hosts::read_error(path, reason)),
         None => Ok(app),
     }
 }
 
-/// Reads all lists. A missing file means no lists.
+/// Reads all lists as a dialog shows them: those of the file and the groups the ssh
+/// configuration names. A missing file means no stored lists.
 pub fn load(path: &Path) -> Result<Vec<HostList>, String> {
-    load_file(path).map(|file| file.lists)
+    load_with(path, Roots::real())
+}
+
+/// [`load`] with the ssh configuration in `roots` (`None`: not read).
+pub fn load_with(path: &Path, roots: Option<Roots>) -> Result<Vec<HostList>, String> {
+    open_with(path, roots).map(|app| app.host_lists().to_vec())
 }
 
 /// Reads the lists, the notes and the connection types. A missing file holds nothing.
@@ -62,7 +75,9 @@ fn backed_up(path: &Path, app: &InventoryApp) -> Option<String> {
 }
 
 fn change(path: &Path, apply: impl FnOnce(&mut InventoryApp) -> Result<(), String>) -> Saved {
-    let mut app = open(path)?;
+    // The hosts of the ssh configuration are known, so a list that names one does not make a
+    // typed-in host of the same name.
+    let mut app = open_with(path, Roots::real())?;
     apply(&mut app)?;
     Ok(backed_up(path, &app))
 }

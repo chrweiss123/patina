@@ -461,7 +461,7 @@ impl State {
         self.editor = None;
         match self.read_file() {
             Ok(file) => {
-                self.show_lists(Ok(file.lists));
+                self.show_lists(self.read_lists().or(Ok(file.lists)));
                 self.show_notes(Ok(file.notes));
             }
             Err(err) => {
@@ -851,8 +851,18 @@ impl State {
     }
 
     fn reload_lists(&mut self) {
-        let lists = self.read_file().map(|file| file.lists);
+        let lists = self
+            .read_file()
+            .and_then(|file| self.read_lists().or(Ok(file.lists)));
         self.show_lists(lists);
+    }
+
+    /// The lists as the page shows them: also the groups of the ssh configuration.
+    fn read_lists(&self) -> Result<Vec<HostList>, String> {
+        match &self.lists_path {
+            Some(path) => crate::inventory_lists::load(path),
+            None => Ok(Vec::new()),
+        }
     }
 
     /// The page shows `lists` (as stored, or why they could not be read).
