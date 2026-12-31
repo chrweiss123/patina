@@ -53,6 +53,8 @@ pub use panes::PaneOpen;
 mod tests;
 
 pub(crate) use api::Request;
+#[cfg(test)]
+pub(crate) use app::run_calls;
 pub(crate) use convert::global;
 
 /// How often the UI looks for requests of plugins, due timers and events to deliver.
@@ -64,6 +66,9 @@ pub const CALL_WAIT: Duration = Duration::from_secs(8);
 pub const LOAD_WAIT: Duration = Duration::from_secs(30);
 /// The time limit of one call into a plugin, in ticks of 100 ms (host functions included).
 pub const CALL_TICKS: u64 = 50;
+/// Events that wait for a plugin that is still busy with the last ones; more are dropped (the
+/// bus does the same with its own queue).
+pub const MAX_HELD: usize = 256;
 /// After this many failed calls in a row a plugin is stopped until it is switched on again.
 pub const MAX_FAILURES: u32 = 5;
 
@@ -298,6 +303,7 @@ pub struct Plugins {
     deps: Deps,
     requests: mpsc::Receiver<Request>,
     requests_tx: mpsc::Sender<Request>,
+    waiting: api::Waiting,
     registry: Registry,
     pub active: ActiveContributions,
     bus: Bus,
@@ -307,8 +313,11 @@ pub struct Plugins {
     /// What the counter items of the bars show, by their channel (`plugin.<id>.<item>`).
     pub counters: BTreeMap<String, crate::plugin::counter::Reading>,
     catalog: Catalog,
-    /// Events are delivered one batch at a time, in order.
-    pub events_in_flight: bool,
+    /// Plugins with events under way: a plugin gets its events one batch at a time, in order,
+    /// and a slow one holds up only itself (`held`).
+    pub events_busy: BTreeSet<PluginId>,
+    /// Events for plugins that are busy, in order; at most [`MAX_HELD`] per plugin.
+    held: Vec<(PluginId, wit::Event)>,
     /// The listing of the folder is under way.
     pub listing: bool,
     /// Typed text of an input waits for its pause: the newest event of a tree.
@@ -368,6 +377,7 @@ impl Plugins {
             deps,
             requests,
             requests_tx,
+            waiting: api::Waiting::default(),
             registry,
             active: ActiveContributions::default(),
             bus: Bus::new(),
@@ -375,7 +385,8 @@ impl Plugins {
             trees: BTreeMap::new(),
             counters: BTreeMap::new(),
             catalog: Catalog::new(Locale::new("en")),
-            events_in_flight: false,
+            events_busy: BTreeSet::new(),
+            held: Vec::new(),
             listing: false,
             pending_input: BTreeMap::new(),
             input_seq: 0,
@@ -546,6 +557,7 @@ impl Plugins {
             Some(dir) => crate::plugin::values::Values::load(dir, &manifest).0,
             None => crate::plugin::values::Values::defaults(&manifest),
         };
+        self.waiting.reset(id);
         let api = api::PluginApi::new(api::Parts {
             manifest: manifest.clone(),
             key: installed.package.signer.clone(),
@@ -556,6 +568,7 @@ impl Plugins {
             net: self.deps.net.clone(),
             approved: installed.consent.targets.iter().cloned().collect(),
             ui: self.requests_tx.clone(),
+            waiting: self.waiting.clone(),
         });
         self.gate.set(&plugin_id, consented);
         let l10n = installed
@@ -584,7 +597,19 @@ impl Plugins {
     /// The result of a load (and `init`): the plugin runs and its contributions are taken, or it
     /// failed with a reason.
     pub fn finish_load(&mut self, id: &str, result: Result<Vec<(String, String)>, String>) {
-        let Some(api) = self.find(id).and_then(|p| p.api.clone()) else {
+        let loading = self.find(id).is_some_and(|p| p.state == State::Loading);
+        let Some(api) = self
+            .find(id)
+            .and_then(|p| p.api.clone())
+            .filter(|_| loading)
+        else {
+            // Switched off (or removed) while it loaded: the worker that the load made has no
+            // owner and no one to ask for anything; it goes.
+            if self.find(id).is_none_or(|p| p.state != State::Running) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.unload(&PluginId(id.to_owned()));
+                }
+            }
             return;
         };
         let outcome = result.and_then(|l10n| {
@@ -680,6 +705,8 @@ impl Plugins {
         self.gate.forget(&plugin_id);
         self.bus.unsubscribe_plugin(&plugin_id);
         self.subscribed.remove(id);
+        self.events_busy.remove(&plugin_id);
+        self.held.retain(|(held, _)| *held != plugin_id);
         self.trees.retain(|k, _| k.plugin != id);
         let own = format!("plugin.{id}.");
         self.counters
@@ -729,6 +756,7 @@ impl Plugins {
     pub fn take_requests(&self) -> Vec<Request> {
         std::iter::from_fn(|| self.requests.try_recv().ok())
             .take(256)
+            .inspect(|request| self.waiting.left(&request.plugin().0))
             .collect()
     }
 
@@ -777,6 +805,36 @@ impl Plugins {
             }
         });
         out
+    }
+
+    /// The events and timers to deliver now, one batch per plugin that is not busy with an
+    /// earlier one; for a plugin that is busy they wait (in order, at most [`MAX_HELD`]). The
+    /// plugins of the batch are busy until [`Self::events_done`].
+    pub fn events_to_deliver(
+        &mut self,
+        timers: Vec<(PluginId, wit::Event)>,
+    ) -> Vec<(PluginId, wit::Event)> {
+        let mut all = std::mem::take(&mut self.held);
+        all.extend(timers);
+        all.extend(self.due_events());
+        let mut out = Vec::new();
+        for (id, event) in all {
+            if self.events_busy.contains(&id) {
+                if self.held.iter().filter(|(held, _)| *held == id).count() < MAX_HELD {
+                    self.held.push((id, event));
+                }
+            } else {
+                out.push((id, event));
+            }
+        }
+        self.events_busy
+            .extend(out.iter().map(|(id, _)| id.clone()));
+        out
+    }
+
+    /// The events handed to `plugin` were answered: the next ones may go.
+    pub fn events_done(&mut self, plugin: &PluginId) {
+        self.events_busy.remove(plugin);
     }
 
     /// An event for one plugin: only when it runs and the user allowed it events of this kind.
@@ -847,6 +905,11 @@ impl Plugins {
         let Some(p) = self.find_mut(&plugin.0) else {
             return;
         };
+        // The answer of a call that was under way when the plugin was stopped (or failed): the
+        // plugin is not running, whatever the answer says.
+        if p.state != State::Running {
+            return;
+        }
         if p.used.add(std::time::Instant::now(), took) {
             let reason = format!(
                 "stopped: it held the plugin worker for more than {} of the last {} seconds",
@@ -861,8 +924,15 @@ impl Plugins {
             Ok(_) => p.failures = 0,
             // The plugin answered with an error of its own: that is its business.
             Err(CallError::Plugin(_)) => {}
-            // Busy or late: not the plugin's fault.
-            Err(CallError::Busy | CallError::Queued | CallError::Timeout) => {}
+            // Busy or late: not the plugin's fault. Nor is it when it was unloaded and loaded
+            // again meanwhile: the old run's calls find no worker or an ended one.
+            Err(
+                CallError::Busy
+                | CallError::Queued
+                | CallError::Timeout
+                | CallError::NoPlugin
+                | CallError::Stopped,
+            ) => {}
             Err(_) => p.failures += 1,
         }
         if p.failures >= MAX_FAILURES {

@@ -43,6 +43,10 @@ pub const NOTICES_PER_10S: usize = 10;
 /// Requests without an answer to the UI thread (events, refreshes, subscriptions, settings
 /// saved to disk) in ten seconds.
 pub const REQUESTS_PER_10S: usize = 200;
+/// How many requests of one plugin may wait for the UI thread at once (the UI takes 256 of all
+/// plugins' requests every 100 ms): a plugin in a loop for the whole time of a call must not fill
+/// the memory, and one that does gets errors, the others are not slowed down.
+pub const MAX_WAITING: usize = 1024;
 /// What one request may take (the call's own limit is a little more).
 const FETCH_CONNECT: Duration = Duration::from_secs(2);
 const FETCH_TOTAL: Duration = Duration::from_secs(4);
@@ -110,6 +114,55 @@ pub enum Request {
     },
 }
 
+impl Request {
+    /// The plugin that asked.
+    pub fn plugin(&self) -> &PluginId {
+        match self {
+            Request::Pane { plugin, .. }
+            | Request::Run { plugin, .. }
+            | Request::Toast { plugin, .. }
+            | Request::Clipboard { plugin, .. }
+            | Request::Publish { plugin, .. }
+            | Request::Subscribe { plugin, .. }
+            | Request::Refresh { plugin, .. } => plugin,
+        }
+    }
+}
+
+/// The requests that wait for the UI thread, counted per plugin ([`MAX_WAITING`]).
+#[derive(Clone, Default)]
+pub struct Waiting(Arc<Mutex<BTreeMap<String, usize>>>);
+
+impl Waiting {
+    /// Counts a request of `plugin`; false when it has too many waiting.
+    fn enter(&self, plugin: &str) -> bool {
+        let mut map = lock(&self.0);
+        let n = map.entry(plugin.to_owned()).or_default();
+        if *n >= MAX_WAITING {
+            return false;
+        }
+        *n += 1;
+        true
+    }
+
+    /// A new run of `plugin` starts: what the old run left in the queue does not count against
+    /// it (the UI thread still takes those requests, `left` never goes below zero).
+    pub fn reset(&self, plugin: &str) {
+        lock(&self.0).remove(plugin);
+    }
+
+    /// The UI thread took a request of `plugin`.
+    pub fn left(&self, plugin: &str) {
+        let mut map = lock(&self.0);
+        if let Some(n) = map.get_mut(plugin) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                map.remove(plugin);
+            }
+        }
+    }
+}
+
 /// A timer a plugin started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Timer {
@@ -139,6 +192,7 @@ pub struct PluginApi {
     net: Arc<dyn Fetcher>,
     targets: BTreeMap<String, HostEntry>,
     ui: mpsc::Sender<Request>,
+    waiting: Waiting,
     timers: Mutex<BTreeMap<String, Timer>>,
     logs: Mutex<VecDeque<String>>,
     declared: Mutex<Option<Declared>>,
@@ -163,6 +217,7 @@ pub struct Parts {
     /// The approved network targets of the consent (`name=host[:port]`).
     pub approved: Vec<String>,
     pub ui: mpsc::Sender<Request>,
+    pub waiting: Waiting,
 }
 
 impl PluginApi {
@@ -185,6 +240,7 @@ impl PluginApi {
             net: parts.net,
             targets,
             ui: parts.ui,
+            waiting: parts.waiting,
             timers: Mutex::new(BTreeMap::new()),
             logs: Mutex::new(VecDeque::new()),
             declared: Mutex::new(None),
@@ -249,9 +305,7 @@ impl PluginApi {
 
     fn ask_ui<T>(&self, make: impl FnOnce(Reply<T>) -> Request) -> Result<T, Error> {
         let (reply, rx): (Reply<T>, Receiver<Result<T, Error>>) = mpsc::sync_channel(1);
-        self.ui
-            .send(make(reply))
-            .map_err(|_| error(ErrorCode::Unavailable, "the application is closing"))?;
+        self.tell_ui(make(reply))?;
         rx.recv_timeout(WAIT).map_err(|_| {
             error(
                 ErrorCode::Unavailable,
@@ -272,9 +326,16 @@ impl PluginApi {
     }
 
     fn tell_ui(&self, request: Request) -> Result<(), Error> {
-        self.ui
-            .send(request)
-            .map_err(|_| error(ErrorCode::Unavailable, "the application is closing"))
+        if !self.waiting.enter(&self.id.0) {
+            return Err(error(
+                ErrorCode::Unavailable,
+                "too many requests wait for the application; try again in a moment",
+            ));
+        }
+        self.ui.send(request).map_err(|_| {
+            self.waiting.left(&self.id.0);
+            error(ErrorCode::Unavailable, "the application is closing")
+        })
     }
 }
 

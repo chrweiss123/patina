@@ -25,7 +25,7 @@ mod drop_bar;
 mod final_shots;
 pub mod items;
 #[cfg(test)]
-mod rig;
+pub(crate) mod rig;
 #[cfg(test)]
 mod tests;
 mod view;

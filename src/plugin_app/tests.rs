@@ -19,7 +19,7 @@ use crate::plugin::archive;
 use crate::plugin::install::{self, InstallError};
 use crate::rights_gate::Engine;
 use crate::test_dir::TempDir;
-use crate::App;
+use crate::{App, Message};
 
 /// An engine that allows everything: what the consent does not grant never reaches it.
 struct AllowAll;
@@ -1248,6 +1248,250 @@ fn a_plugin_that_holds_the_worker_for_half_the_time_is_stopped() {
     for _ in 0..1000 {
         assert!(!used.add(now, Duration::from_millis(5)));
     }
+}
+
+/// A plugin that asks the UI for something in a loop (toasts, events, refreshes) for the whole
+/// time limit of a call must not fill the memory: only a bounded number of its requests wait for
+/// the UI thread, which takes 256 of them per tick.
+#[test]
+fn a_plugin_that_floods_the_ui_with_requests_cannot_fill_the_queue() {
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let flood = r#"
+function init()
+  patina.docks.register{ commands = {{id = "go", title = "t", category = "demo"}} }
+  patina.events.subscribe{"block.finished"}
+end
+function on_command(id, args)
+  for i = 1, 20000 do
+    pcall(patina.toast.show, "info", "flood")
+    pcall(patina.events.publish, "tick", "{}")
+    pcall(patina.docks.refresh, "go")
+  end
+end
+"#;
+    let rights = [
+        "dock.command",
+        "ui.toast",
+        "events.publish",
+        "events.block",
+        "dock.refresh",
+    ];
+    let bytes = package(&manifest("flood", &rights, "command = [\"go\"]"), flood);
+    install(&mut app, &data, &bytes, &rights).expect("installed");
+    start(&mut app, "flood").expect("runs");
+    let _ = app.plugins.take_requests();
+    let _ = call(
+        &app,
+        "flood",
+        Call::Command {
+            id: "go".into(),
+            args: vec![],
+        },
+    );
+    let mut waiting = 0;
+    loop {
+        let taken = app.plugins.take_requests().len();
+        if taken == 0 {
+            break;
+        }
+        waiting += taken;
+    }
+    assert!(
+        waiting <= 1024,
+        "{waiting} requests of one plugin waited for the UI thread"
+    );
+    // Stopped with its requests still waiting and started again: its `init` can ask for what it
+    // needs at once.
+    let go = || Call::Command {
+        id: "go".into(),
+        args: vec![],
+    };
+    let _ = call(&app, "flood", go());
+    app.plugins.stop("flood");
+    start(&mut app, "flood").expect("runs again with the old requests still queued");
+    let _ = app.plugins.take_requests();
+    // Once the UI took them, the plugin may ask again.
+    let _ = call(
+        &app,
+        "flood",
+        Call::Command {
+            id: "go".into(),
+            args: vec![],
+        },
+    );
+    assert!(!app.plugins.take_requests().is_empty());
+}
+
+fn block(n: u64) -> BusEvent {
+    BusEvent::BlockFinished {
+        pane: PaneId(1),
+        block: n,
+        exit: Some(0),
+        millis: 1,
+    }
+}
+
+fn blocks_of(events: &[(PluginId, wit::Event)], plugin: &str) -> Vec<u64> {
+    events
+        .iter()
+        .filter(|(id, _)| id.0 == plugin)
+        .map(|(_, e)| {
+            serde_json::from_str::<serde_json::Value>(&e.data).unwrap()["block"]
+                .as_u64()
+                .unwrap()
+        })
+        .collect()
+}
+
+/// A plugin that is still busy with its last events gets the next ones after it answered, in
+/// order; the other plugins are not held up, and the waiting events are bounded.
+#[test]
+fn a_plugin_busy_with_its_events_holds_up_only_itself() {
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    for id in ["slow", "quick"] {
+        let bytes = package(&manifest(id, DEMO_RIGHTS, DEMO_DOCKS), DEMO);
+        install(&mut app, &data, &bytes, DEMO_RIGHTS).expect("installed");
+        start(&mut app, id).expect("runs");
+    }
+    for request in app.plugins.take_requests() {
+        let _ = app.plugin_request_handle(request);
+    }
+    let (slow, quick) = (PluginId("slow".to_owned()), PluginId("quick".to_owned()));
+    for n in 1..=3 {
+        app.plugin_event(block(n));
+    }
+    let now = app.plugins.events_to_deliver(Vec::new());
+    assert_eq!(blocks_of(&now, "slow"), [1, 2, 3]);
+    assert_eq!(blocks_of(&now, "quick"), [1, 2, 3]);
+    // `quick` answered, `slow` has not yet.
+    app.plugins.events_done(&quick);
+    for n in 4..=5 {
+        app.plugin_event(block(n));
+    }
+    let now = app.plugins.events_to_deliver(Vec::new());
+    assert_eq!(blocks_of(&now, "quick"), [4, 5]);
+    assert!(blocks_of(&now, "slow").is_empty(), "{now:?}");
+    // `slow` answers: what waited comes in order, with what came meanwhile.
+    app.plugins.events_done(&slow);
+    app.plugin_event(block(6));
+    let now = app.plugins.events_to_deliver(Vec::new());
+    assert_eq!(blocks_of(&now, "slow"), [4, 5, 6]);
+    assert!(blocks_of(&now, "quick").is_empty());
+    // A plugin that never answers does not make the app keep everything.
+    for n in 7..(7 + 3 * super::MAX_HELD as u64) {
+        app.plugin_event(block(n));
+        if n % 100 == 0 {
+            let _ = app.plugins.events_to_deliver(Vec::new());
+        }
+    }
+    let _ = app.plugins.events_to_deliver(Vec::new());
+    app.plugins.events_done(&slow);
+    let now = app.plugins.events_to_deliver(Vec::new());
+    assert!(
+        blocks_of(&now, "slow").len() <= super::MAX_HELD,
+        "{} events waited",
+        blocks_of(&now, "slow").len()
+    );
+    // Switched off, nothing waits for it any more.
+    app.plugins.stop("slow");
+    app.plugins.events_done(&quick);
+    assert!(blocks_of(&app.plugins.events_to_deliver(Vec::new()), "slow").is_empty());
+}
+
+/// The tree a plugin drew arrives after the plugin was switched off: it must not come back as an
+/// entry, or the plugin's view is not asked for when the plugin runs again.
+#[test]
+fn a_tree_that_arrives_after_its_plugin_was_stopped_leaves_nothing() {
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let bytes = package(&manifest("treed", DEMO_RIGHTS, DEMO_DOCKS), DEMO);
+    install(&mut app, &data, &bytes, DEMO_RIGHTS).expect("installed");
+    start(&mut app, "treed").expect("runs");
+    let key = TreeKey::view("treed", "main");
+    let Ok(Reply::Tree(change)) = call(
+        &app,
+        "treed",
+        Call::View {
+            id: "main".into(),
+            size: wit::ViewSize {
+                width: 340,
+                height: 600,
+            },
+        },
+    ) else {
+        panic!("no tree");
+    };
+    app.plugins.stop("treed");
+    let answer = |result| {
+        Message::Plugin(super::Msg::Answered(vec![super::Answer {
+            plugin: PluginId("treed".to_owned()),
+            why: Why::Tree(key.clone()),
+            result,
+            took: Duration::ZERO,
+        }]))
+    };
+    let _ = app.update(answer(Ok(Reply::Tree(change))));
+    let _ = app.update(answer(Err(CallError::NoPlugin)));
+    assert!(
+        app.plugins.trees.is_empty(),
+        "{:?}",
+        app.plugins.trees.keys()
+    );
+    start(&mut app, "treed").expect("runs again");
+    app.w.plugin_side.open = Some(("treed".into(), "main".into()));
+    assert_eq!(app.plugin_wanted_trees(), [key]);
+}
+
+/// A plugin that is switched off while it loads must not stay behind as a worker with a plugin
+/// nobody owns.
+#[test]
+fn a_plugin_switched_off_while_it_loads_leaves_no_worker() {
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    // Its `init` asks for nothing, so the stopped plugin's rights do not end it.
+    let bytes = package(&manifest("slowload", &[], ""), "function init() end");
+    install(&mut app, &data, &bytes, &[]).expect("installed");
+    let job = app.plugins.prepare_load("slowload").expect("loads");
+    app.plugins.stop("slowload");
+    let result = job.run();
+    assert!(result.is_ok(), "{result:?}");
+    app.plugins.finish_load("slowload", result);
+    assert_eq!(
+        app.plugins.find("slowload").expect("listed").state,
+        State::Off
+    );
+    assert_eq!(app.plugins.runtime_handle().expect("a worker").workers(), 0);
+}
+
+/// Answers of calls that were still under way when a plugin was switched off (or removed) arrive
+/// later; they must not turn "off" into "failed" or stop the plugin that was started again.
+#[test]
+fn late_answers_of_a_plugin_that_was_stopped_change_nothing() {
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let bytes = package(&manifest("late", DEMO_RIGHTS, DEMO_DOCKS), DEMO);
+    install(&mut app, &data, &bytes, DEMO_RIGHTS).expect("installed");
+    start(&mut app, "late").expect("runs");
+    let id = PluginId("late".to_owned());
+    app.plugins.stop("late");
+    for _ in 0..super::MAX_FAILURES + 2 {
+        app.plugins
+            .note_result(&id, &Err(CallError::NoPlugin), Duration::ZERO);
+    }
+    assert_eq!(
+        app.plugins.find("late").expect("listed").state,
+        State::Off,
+        "a stopped plugin stays off"
+    );
+    // Started again, the old answers do not count against the new run.
+    start(&mut app, "late").expect("runs again");
+    for _ in 0..super::MAX_FAILURES + 2 {
+        app.plugins
+            .note_result(&id, &Err(CallError::Stopped), Duration::ZERO);
+    }
+    assert!(app.plugins.find("late").expect("listed").running());
 }
 
 #[test]
