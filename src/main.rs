@@ -6596,7 +6596,7 @@ impl App {
             ioc_marks: self.ioc_marker(pane),
             plugin_marks: self.plugin_pane_marks(pane),
             present: self.present_masker(),
-            time_hover: self.settings.terminal.time_hover,
+            time_hover: self.time_hover_on(),
         };
         let id = pane.id;
         let canvas = Element::from(

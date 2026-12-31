@@ -51,6 +51,10 @@ impl App {
     /// The highlighter for `pane`, if its profile (or, without its own value, the global
     /// switch) has log highlighting on.
     pub(crate) fn log_highlighter(&self, pane: &Pane) -> Option<&Highlighter> {
+        // The switches are settings of the `soc` module: off, the highlighting is gone too.
+        if !self.soc_on() {
+            return None;
+        }
         let own = pane
             .profile
             .as_deref()
@@ -63,13 +67,14 @@ impl App {
     /// After the settings changed: reads the IOC lists again if needed and redraws the panes
     /// when anything about the highlighting changed.
     pub(crate) fn apply_log_highlight(&mut self) {
+        let soc = self.soc_on();
         let switches: Switches = (
-            self.settings.terminal.log_highlight,
+            self.settings.terminal.log_highlight && soc,
             self.settings
                 .profiles
                 .list
                 .iter()
-                .map(|profile| profile.log_highlight)
+                .map(|profile| profile.log_highlight.filter(|_| soc))
                 .collect(),
         );
         let used = switches.0 || switches.1.contains(&Some(true));

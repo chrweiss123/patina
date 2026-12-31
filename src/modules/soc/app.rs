@@ -7,9 +7,20 @@ use crate::focus::{self, Scope};
 use crate::App;
 
 impl App {
+    /// Whether the module is on.
+    pub(crate) fn soc_on(&self) -> bool {
+        self.modules.is_enabled(ID)
+    }
+
     /// Whether the terminal marks indicators of compromise: the setting, and the module on.
     pub(crate) fn ioc_marks_on(&self) -> bool {
-        self.settings.terminal.mark_iocs && self.modules.is_enabled(ID)
+        self.settings.terminal.mark_iocs && self.soc_on()
+    }
+
+    /// Whether a timestamp under the pointer shows its UTC and local time: the setting, and the
+    /// module on.
+    pub(crate) fn time_hover_on(&self) -> bool {
+        self.settings.terminal.time_hover && self.soc_on()
     }
 
     /// The module went off: the cards of the module close in every window (a triage set that
@@ -34,5 +45,6 @@ impl App {
             app.w.ioc_mark_menu = None;
         });
         self.apply_ioc_marks();
+        self.apply_log_highlight();
     }
 }

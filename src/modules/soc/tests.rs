@@ -204,3 +204,39 @@ fn the_texts_are_in_german_and_english() {
     assert_eq!(entry.title, "Auswahl dekodieren");
     assert_eq!(entry.alt_title.as_deref(), Some("Decode selection"));
 }
+
+#[test]
+fn log_highlighting_and_the_timestamp_hover_go_with_the_module_and_its_ioc_lists_are_not_read() {
+    let dir = crate::test_dir::TempDir::new();
+    let list = dir.0.join("iocs.txt");
+    std::fs::write(&list, "evil.example\n198.51.100.9\n").unwrap();
+    let mut app = app();
+    app.settings.terminal.log_highlight = true;
+    app.settings.terminal.ioc_files = vec![list.display().to_string()];
+    app.apply_log_highlight();
+    assert!(app.log_highlighter(app.focused()).is_some());
+    assert_eq!(app.loghl.highlighter.iocs().len(), 2);
+    assert!(app.time_hover_on());
+
+    let _ = app.switch_module("soc", false);
+    assert!(app.log_highlighter(app.focused()).is_none());
+    assert!(!app.time_hover_on());
+    assert!(
+        app.loghl.highlighter.iocs().is_empty(),
+        "the lists are dropped and not read while it is off"
+    );
+    // A profile that asks for the highlighting gets none either; the settings stay.
+    app.settings.profiles.list.push(crate::profiles::Profile {
+        name: "Logs".to_owned(),
+        log_highlight: Some(true),
+        ..Default::default()
+    });
+    app.apply_log_highlight();
+    assert!(app.loghl.highlighter.iocs().is_empty());
+    assert!(app.settings.terminal.log_highlight && app.settings.terminal.time_hover);
+
+    let _ = app.switch_module("soc", true);
+    assert!(app.log_highlighter(app.focused()).is_some());
+    assert_eq!(app.loghl.highlighter.iocs().len(), 2);
+    assert!(app.time_hover_on());
+}
