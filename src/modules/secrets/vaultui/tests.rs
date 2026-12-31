@@ -419,6 +419,68 @@ fn the_notice_is_in_german_and_masks_the_path_in_presentation_mode() {
     assert!(!seen.contains(&path), "{seen}");
 }
 
+#[test]
+fn a_vault_of_3_0_that_waits_is_named_in_the_pill_and_creating_is_only_the_secondary_choice() {
+    let rig = Rig::with_files(|dir| {
+        drop(crate::modules::secrets::vault::test_vault(
+            &dir.join("vault"),
+        ));
+    });
+    assert_eq!(rig.page().shown.phase, Phase::NoVault);
+    assert!(rig.page().shown.legacy.is_some());
+    for lang in [Lang::En, Lang::De] {
+        set_language(lang);
+        crate::present_view::start_recording();
+        let element = super::page::header_action(rig.page());
+        let pill = crate::present_view::take_shown().join("\n");
+        assert!(element.is_some());
+        let (pill_text, no_vault, create) = match lang {
+            Lang::En => (
+                "Vault of the earlier version found",
+                "No vault yet",
+                "Create vault …",
+            ),
+            Lang::De => (
+                "Tresor der früheren Version gefunden",
+                "Noch kein Tresor",
+                "Tresor anlegen …",
+            ),
+        };
+        assert!(pill.contains(pill_text), "{pill}");
+        assert!(!pill.contains(no_vault), "{pill}");
+        let seen = rig.seen(false).join("\n");
+        assert!(!seen.contains(create) && !seen.contains(no_vault), "{seen}");
+        // The banner (not in the recorded page text) has the secondary way, see the dialogs.
+        assert!(rig.page().dialogs.banner(&rig.page().shown).is_some());
+    }
+    set_language(Lang::En);
+    // Without a vault of 3.0 the ordinary page is back.
+    let mut plain = Rig::new();
+    assert!(plain.says("Create vault …"));
+    plain.make_vault(false);
+}
+
+#[test]
+fn after_a_failed_unlock_the_password_field_gets_the_keyboard_back() {
+    use crate::modules::secrets::app::How;
+    use crate::modules::secrets::settings::{PASSWORD_FIELD, RECOVERY_FIELD};
+    let mut rig = Rig::new();
+    rig.make_vault(false);
+    rig.lock();
+    // The notice with the reason shifts the form in the widget tree: the field is focused by id.
+    assert_eq!(
+        rig.app.secrets_refocus(How::Unlocked, true),
+        Some(PASSWORD_FIELD)
+    );
+    rig.msg(Msg::Options(true));
+    assert_eq!(
+        rig.app.secrets_refocus(How::Unlocked, true),
+        Some(RECOVERY_FIELD)
+    );
+    assert_eq!(rig.app.secrets_refocus(How::Unlocked, false), None);
+    assert_eq!(rig.app.secrets_refocus(How::Created, true), None);
+}
+
 // ----- unlock and lock ------------------------------------------------------------------------
 
 #[test]

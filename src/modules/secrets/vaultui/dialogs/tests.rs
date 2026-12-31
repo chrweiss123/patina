@@ -898,6 +898,10 @@ fn taking_over_a_vault_of_3_0_keeps_a_copy_and_shows_the_new_code() {
     rig.input(Field::Password, "wrong horse battery");
     rig.msg(Msg::Submit);
     assert!(rig.error().is_some(), "a wrong password is told");
+    assert!(
+        rig.dialogs().form.password.is_empty(),
+        "the wrong password is wiped from the field"
+    );
     assert!(!rig.app.secrets.exists(), "nothing was made");
     rig.input(Field::Password, PASSWORD);
     rig.msg(Msg::Submit);

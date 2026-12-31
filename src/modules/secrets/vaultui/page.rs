@@ -213,6 +213,10 @@ pub fn header_action<'a>(state: &State) -> Option<Element<'a, Message>> {
     let look = ui::tokens();
     let (text, hue) = match state.shown.phase {
         Phase::Unavailable => return None,
+        Phase::NoVault if state.shown.legacy.is_some() => (
+            tr("Vault of the earlier version found").to_owned(),
+            Hue::Info,
+        ),
         Phase::NoVault => (tr("No vault yet").to_owned(), Hue::Neutral),
         Phase::Unreadable => (tr("Vault not readable").to_owned(), Hue::Warning),
         Phase::Locked => (tr("Vault locked").to_owned(), Hue::Warning),
@@ -1244,7 +1248,11 @@ pub fn view<'a>(state: &'a State, v: &View<'a>, removing: &[String]) -> Element<
             tr("Patina has no data folder here, so there can be no vault."),
         )),
         Phase::NoVault => {
-            main.push(no_vault_card());
+            // A vault of 3.0 waits: the banner asks, and "Create a new vault instead" there is
+            // the only way to a new one.
+            if state.shown.legacy.is_none() {
+                main.push(no_vault_card());
+            }
             side.push(scripts_card(state, v));
         }
         Phase::Unreadable => {

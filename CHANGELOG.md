@@ -57,6 +57,7 @@ Patina 3.1 gives the settings window and the vault a new look and rebuilds the v
 ### Fixed
 
 - A 3.0 vault whose header is damaged, a cut-off or unreadable vault file of either version, and a folder or link in the place of the vault no longer show as "no vault": the Secrets page says "Vault found, but it cannot be read" with the path, and offers nothing that could replace the file.
+- Secrets page: after a failed unlock the password field takes the keyboard again, a wrong password in the takeover dialog is wiped from its field, and a 3.0 vault that waits for takeover is named in the status pill instead of "No vault yet" (no "Create vault" button next to the takeover banner).
 - Customise: an item that fits several bars is one row of the list and lands in the bar it is dropped on. Saving a layout keeps preview panes and plugin views.
 - The keyboard highlight of a long context menu scrolls into view; the rights card scrolls its text so the Allow buttons stay in view in small windows.
 - Plugins: a result of an earlier load is no longer applied to a plugin that was switched off and on again, a stopped plugin runs nothing, a plugin hears that its pane closed, chatty events are merged, plugin notices yield to system notices, and the request limit is counted per kind.

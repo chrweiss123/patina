@@ -76,6 +76,13 @@ impl App {
     }
 
     /// A new job starts: the outcome of the last one is not the answer to it.
+    /// The password typed into the dialog is wiped (after a takeover that failed).
+    pub(crate) fn dialog_wipe_password(&mut self) {
+        if let Some(dialogs) = self.dialogs_mut() {
+            dialogs.form.password.clear();
+        }
+    }
+
     fn dialog_fresh(&mut self) {
         self.secrets_ui.result = None;
         self.secrets_ui.recovery_code = None;

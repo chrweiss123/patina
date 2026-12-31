@@ -3,6 +3,7 @@
 
 pub const ENTRIES: &[(&str, &str)] = &[
     ("No vault yet", "Noch kein Tresor"),
+    ("Vault of the earlier version found", "Tresor der früheren Version gefunden"),
     ("Vault not readable", "Tresor nicht lesbar"),
     ("Vault found, but it cannot be read", "Tresor gefunden, aber nicht lesbar"),
     (
