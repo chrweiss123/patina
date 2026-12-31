@@ -136,13 +136,19 @@ impl Vault {
                 if let Ok(parsed) = format::parse(&old, &env.policy) {
                     state.counter = state.counter.max(parsed.state.counter);
                 }
-                store::write_file(
-                    &suffixed(
-                        target,
-                        &format!(".vor-restore-{}", stamp(super::vault::now_unix())),
-                    ),
-                    &old,
-                )?;
+                // Never over an earlier copy: two restores in one second keep both.
+                let base = format!(".vor-restore-{}", stamp(super::vault::now_unix()));
+                let mut kept = suffixed(target, &base);
+                for n in 1..1000 {
+                    if std::fs::symlink_metadata(&kept).is_err() {
+                        break;
+                    }
+                    kept = suffixed(target, &format!("{base}-{n}"));
+                }
+                if std::fs::symlink_metadata(&kept).is_ok() {
+                    return Err(Error::Exists);
+                }
+                store::write_file(&kept, &old)?;
                 Some(store::sha256(&old))
             }
             Err(Error::NoVault) => None,

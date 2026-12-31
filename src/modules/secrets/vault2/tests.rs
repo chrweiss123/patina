@@ -1753,6 +1753,7 @@ fn a_failed_import_never_removes_a_file_that_is_not_its_own() {
 fn a_rekey_says_when_the_copy_of_the_old_vault_could_not_be_removed() {
     use std::os::unix::fs::PermissionsExt;
     // A folder that cannot be changed does not stop root.
+    // SAFETY: geteuid has no arguments and cannot fail.
     if unsafe { libc::geteuid() } == 0 {
         return;
     }
@@ -1789,4 +1790,42 @@ fn a_rekey_says_when_the_copy_of_the_old_vault_could_not_be_removed() {
         )
         .unwrap();
     assert!(!report.old_copy_left);
+}
+
+#[test]
+fn two_restores_in_one_second_keep_both_replaced_files() {
+    let fx = Fixture::new();
+    let (mut vault, code) = fx.create(Cipher::XChaCha20Poly1305);
+    vault.put(name("kept"), new_entry("1")).unwrap();
+    let folder = TempDir::new().0.join("backups");
+    let backup = vault.backup(&folder, &BackupLocks::All).unwrap();
+    vault.put(name("later"), new_entry("2")).unwrap();
+    let first = std::fs::read(fx.path()).unwrap();
+    drop(vault);
+    let restore = || {
+        Vault::restore(
+            fx.env.clone(),
+            &backup,
+            &fx.path(),
+            Credential::Recovery(&code),
+            RestoreOptions::default(),
+        )
+        .unwrap()
+    };
+    drop(restore());
+    let second = std::fs::read(fx.path()).unwrap();
+    drop(restore());
+    let mut kept: Vec<Vec<u8>> = std::fs::read_dir(fx.path().parent().unwrap())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().contains(".vor-restore-"))
+        .map(|e| std::fs::read(e.path()).unwrap())
+        .collect();
+    kept.sort();
+    let mut expected = vec![first, second];
+    expected.sort();
+    assert_eq!(
+        kept, expected,
+        "the vault before each restore is still there"
+    );
 }

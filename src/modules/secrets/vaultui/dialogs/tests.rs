@@ -789,6 +789,7 @@ fn the_weekly_backup_is_due_after_seven_days_without_one() {
 fn a_backup_folder_that_cannot_be_read_is_not_due_again_and_again() {
     use std::os::unix::fs::PermissionsExt;
     // A folder without rights does not stop root.
+    // SAFETY: geteuid has no arguments and cannot fail.
     if unsafe { libc::geteuid() } == 0 {
         return;
     }
