@@ -56,6 +56,7 @@ pub fn load_file(path: &Path) -> Result<HostsFile, String> {
         lists: app.host_lists().to_vec(),
         notes: app.notes(),
         connections: app.connections(),
+        details: app.details(),
     })
 }
 

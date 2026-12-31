@@ -951,7 +951,40 @@ impl InventoryApp {
         }
         self.replace_notes(file.notes.clone());
         self.replace_connections(file.connections.clone());
+        for detail in crate::hosts::lists::clean_details(file.details.clone()) {
+            let found = self.store.hosts.iter_mut().find(|h| {
+                h.hostname
+                    .as_deref()
+                    .unwrap_or(&h.name)
+                    .eq_ignore_ascii_case(&detail.host)
+            });
+            if let Some(host) = found {
+                host.port = detail.port_number();
+                if detail.user.is_some() {
+                    host.user = detail.user.clone();
+                }
+                host.tags = detail.tags.iter().map(|tag| tag.to_lowercase()).collect();
+            }
+        }
         self.commit()
+    }
+
+    /// What the typed-in hosts that lists name have besides their groups: the port, the user,
+    /// tags (the old shape names a host by its address, as the lists and notes do).
+    pub fn details(&self) -> Vec<crate::hosts::lists::HostDetail> {
+        let details = self
+            .store
+            .hosts
+            .iter()
+            .filter(|h| !h.groups.is_empty())
+            .map(|h| crate::hosts::lists::HostDetail {
+                host: h.hostname.clone().unwrap_or_else(|| h.name.clone()),
+                port: h.port.map(i64::from),
+                user: h.user.clone(),
+                tags: h.tags.iter().cloned().collect(),
+            })
+            .collect();
+        crate::hosts::lists::clean_details(details)
     }
 
     pub fn notes(&self) -> Vec<HostNote> {

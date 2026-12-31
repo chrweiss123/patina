@@ -1,0 +1,25 @@
+# Patina host lists
+[[list]]
+name = "web"
+hosts = ["10.0.0.7", "admin@web2"]
+
+[[host]]
+host = "10.0.0.7"
+port = 2222
+user = "admin"
+tags = ["prod", "db", "bad tag", "x,y"]
+
+[[host]]
+host = "10.0.0.7"
+port = 70000
+
+[[host]]
+host = "web2"
+port = 0
+
+[[host]]
+host = "-oProxyCommand=x"
+tags = ["a"]
+
+[[host]]
+host = "db1"
