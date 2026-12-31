@@ -31,6 +31,10 @@ Comfort gaps and small fixes found in the last review of 3.0, none of them a def
 
 - Change mode, BMC access (IPMI SOL), optional session handover
 
+## 3.2
+
+- One container per CI job (`--ephemeral`) for the self-hosted runners, so a hostile job script cannot falsify the checks of its own run
+
 ## Later
 
 - Ticket systems, containers, script automation, accessibility, a theme editor, a canvas, session replay, log queries
