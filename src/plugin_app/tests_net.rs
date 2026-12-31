@@ -214,3 +214,18 @@ fn a_wider_schema_in_an_update_is_a_new_question() {
         (vec![], vec![])
     );
 }
+
+#[test]
+fn a_typed_address_is_masked_while_presenting() {
+    // The settings page shows the address in a text field, which masks what the presentation
+    // mode recognises: names with dots and IP addresses.
+    use crate::modules::case::evidence::redact::Category;
+    let masker = crate::present::Masker::new(&Category::ALL, &[], vec![], vec![]);
+    for typed in [
+        "tracker.example.org",
+        "tracker.example.org:8443",
+        "203.0.113.7",
+    ] {
+        assert_ne!(masker.text(typed), typed, "{typed}");
+    }
+}

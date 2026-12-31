@@ -206,6 +206,8 @@ default = ""                   # empty, or an address that fits the schema
   (`only = ["net.fetch=a.example.org:8443"]`, `never` too), not the key, and a changed or
   cleared address takes effect at once. Over https only, like every target. At most 8 `net_target`
   settings (besides the 8 `[net]` targets).
+- **Presenting.** The field on the page is masked like every other text while presentation mode
+  is on (names with dots and IP addresses; a one-word name only when it is a host Patina knows).
 - **In `init`.** Register the item as `kind = "text"` in Lua (`text` in Rust); the manifest alone
   knows the schema. The plugin reads the value with `settings.get` (right `settings`).
 
