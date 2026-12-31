@@ -641,3 +641,23 @@ fn a_trusted_source_does_not_widen_the_list_of_patina_commands_unseen() {
     // A command the user never saw on the list is a new question, also for a trusted source.
     assert!(!quiet(&["tab.new", "hosts.connect"]));
 }
+
+#[test]
+fn the_review_names_the_patina_commands_and_the_new_ones_of_an_update() {
+    setup();
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    running(&mut app, &data, "shown", &["commands.patina"], &["tab.new"]);
+    let bytes = package_plain(&manifest_71(
+        "shown",
+        &["commands.patina", "dock.command"],
+        &["tab.new", "hosts.connect"],
+        "\n[docks]\ncommand = [\"noop\"]\n",
+    ));
+    let review = crate::plugin::install::inspect(&bytes, data.path()).expect("inspected");
+    let lines =
+        crate::settings_plugins::command_lines(&review.package.manifest, review.previous.as_ref());
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("tab.new") && lines[0].contains("hosts.connect"));
+    assert!(lines[1].contains("hosts.connect") && !lines[1].contains("tab.new"));
+}

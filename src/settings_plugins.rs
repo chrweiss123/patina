@@ -17,7 +17,7 @@ use iced::{Alignment, Element, Length};
 
 use crate::config::Settings;
 use crate::i18n::{fill, tr};
-use crate::plugin::install::{Need, Review};
+use crate::plugin::install::{Consent, Need, Review};
 use crate::plugin::net::NetSchema;
 use crate::plugin::repo::{self, IndexEntry, Offer};
 use crate::plugin::sources::{self, RepoUrl};
@@ -819,6 +819,13 @@ fn review_section<'a>(
         rows.push(tick(&label, r.granted.contains(&ask.id), move |on| {
             msg(Msg::ReviewRight(id.clone(), on))
         }));
+        // The right alone says nothing: the user sees which commands of Patina the plugin may
+        // ask for, and in an update which of them are new.
+        if ask.id == "commands.patina" {
+            for line in command_lines(m, r.review.previous.as_ref()) {
+                rows.push(muted(line));
+            }
+        }
     }
     if r.granted.contains("net.fetch") {
         for id in m.consent_targets() {
@@ -859,6 +866,34 @@ fn review_section<'a>(
         .into(),
     );
     section(Some(tr("Review")), rows)
+}
+
+/// What the review says about the Patina commands a plugin lists: all of them, and the ones the
+/// user has not seen on an earlier version.
+pub(crate) fn command_lines(
+    m: &crate::plugin::manifest::Manifest,
+    previous: Option<&Consent>,
+) -> Vec<String> {
+    let all = |list: &[String]| crate::plugin::shown(&list.join(", "), 400);
+    let mut lines = vec![fill(
+        tr("May ask you to run: {commands}"),
+        &[("commands", &all(&m.patina_commands))],
+    )];
+    if let Some(previous) = previous {
+        let new: Vec<String> = m
+            .patina_commands
+            .iter()
+            .filter(|c| !previous.commands.contains(*c))
+            .cloned()
+            .collect();
+        if !new.is_empty() {
+            lines.push(fill(
+                tr("New in this version: {commands}"),
+                &[("commands", &all(&new))],
+            ));
+        }
+    }
+    lines
 }
 
 fn repos_section<'a>(state: &'a State) -> Element<'a, Message> {
