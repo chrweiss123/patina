@@ -217,6 +217,8 @@ mod table_app;
 mod table_card;
 mod tabmenu;
 mod tap;
+#[cfg(test)]
+mod terminal_core_tests;
 mod terminal_settings;
 #[cfg(test)]
 mod test_dir;
