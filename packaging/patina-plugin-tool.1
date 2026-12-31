@@ -1,0 +1,83 @@
+.\" SPDX-License-Identifier: GPL-3.0-or-later
+.TH PATINA-PLUGIN-TOOL 1 "" "Patina" "User Commands"
+.SH NAME
+patina\-plugin\-tool \- make keys, pack and sign plugins, build and check plugin repositories
+.SH SYNOPSIS
+.B patina \-\-plugin\-tool keygen
+.I PREFIX
+.br
+.B patina \-\-plugin\-tool fingerprint
+.I FILE.pub
+|
+.I FILE.patina\-plugin
+.br
+.B patina \-\-plugin\-tool pack
+.I PLUGIN\-DIR OUT.patina\-plugin
+.RB [ \-\-key
+.IR K.key ]
+.RB [ \-\-component
+.IR FILE.wasm ]
+.br
+.B patina \-\-plugin\-tool sign
+.I FILE.patina\-plugin
+.B \-\-key
+.I K.key
+.br
+.B patina \-\-plugin\-tool index
+.I REPO\-DIR
+.B \-\-key
+.I REPO.key
+.RB [ \-\-name
+.IR TEXT ]
+.RB [ \-\-generated
+.IR UNIX\-SECONDS ]
+.br
+.B patina \-\-plugin\-tool verify
+.I FILE.patina\-plugin
+|
+.I REPO\-DIR
+.RB [ \-\-fingerprint
+.IR HEX ]
+.SH DESCRIPTION
+For plugin authors and the release job. The tool uses no network and never touches the installed
+plugins. Every argument after
+.B \-\-plugin\-tool
+belongs to it.
+.SH COMMANDS
+.TP
+.B keygen
+Make a signing key (Ed25519 and ML\-DSA\-87):
+.IB PREFIX .key
+stays secret,
+.IB PREFIX .pub
+is public.
+.TP
+.B fingerprint
+The fingerprint of a public key or of the signer of a package.
+.TP
+.B pack
+Make a package of
+.I plugin.toml
+and the files it names, signed with
+.BR \-\-key .
+.TP
+.B sign
+Sign a package (replaces its signature).
+.TP
+.B index
+Write
+.I index.json
+for
+.IR REPO\-DIR/files/*.patina\-plugin ,
+sign it and copy the public key.
+.TP
+.B verify
+Check a package (signature, hashes, manifest, component imports, scripts) or a repository
+folder, offline.
+.SH EXIT STATUS
+0 ok, otherwise not.
+.SH SEE ALSO
+.BR patina (1)
+.PP
+The handbook page
+.IR /usr/share/doc/patina/docs/formats.md .

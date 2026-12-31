@@ -1,0 +1,55 @@
+.\" SPDX-License-Identifier: GPL-3.0-or-later
+.TH PATINA-RUN 1 "" "Patina" "User Commands"
+.SH NAME
+patina\-run \- start a program with secrets in its environment
+.SH SYNOPSIS
+.B patina run
+.B \-\-env
+.IR VAR = secret : NAME
+.RB [ \-\-env
+.IR VAR = secret : NAME " ...]"
+.B \-\-
+.I PROGRAM
+.RI [ ARGS ...]
+.br
+.B patina run
+.B \-\-help
+.SH DESCRIPTION
+Asks the running Patina for every secret named by an
+.B \-\-env
+option, then starts
+.I PROGRAM
+directly (no shell) with the current environment plus exactly the variables asked for. If one
+secret is missing or denied, nothing is started. A value never goes anywhere else: not to a
+file, not to the output.
+.PP
+At most 64 variables. A variable name is letters, digits and underscore and does not start with a
+digit. The running Patina answers after your approval if the level of a secret asks for it.
+.SH OPTIONS
+.TP
+.BI \-\-env " VAR" = secret : NAME
+Give the variable
+.I VAR
+the value of the secret
+.IR NAME ,
+as in
+.BR patina\-secret (1).
+.TP
+.B \-\-
+End of the options; the program and its arguments follow.
+.SH EXIT STATUS
+Before the program starts: 1 denied, 2 not found, 3 locked or no answer in time, 4 no running Patina, 5 failed, 64 wrong use;
+126 when
+.I PROGRAM
+is not executable, 127 when it is not found. Once it runs, its status is the status of
+.BR patina\-run .
+.SH EXAMPLES
+.nf
+patina run \-\-env PGPASSWORD=secret:db.pw \-\- psql \-h db.example.com
+.fi
+.SH SEE ALSO
+.BR patina (1),
+.BR patina\-secret (1)
+.PP
+The handbook page
+.IR /usr/share/doc/patina/docs/secrets.md .

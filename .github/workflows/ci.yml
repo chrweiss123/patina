@@ -432,7 +432,7 @@ jobs:
           for i in "${!all[@]}"; do
             if (( i % SHARDS == SHARD - 1 )); then mine+=("${all[$i]}"); fi
           done
-          SECONDS_PER_TARGET=$(ci/fuzz-seconds.sh "${#mine[@]}" "$(nproc)" "$FUZZ_BUDGET" "$SECONDS_CAP")
+          SECONDS_PER_TARGET=$(bash ci/fuzz-seconds.sh "${#mine[@]}" "$(nproc)" "$FUZZ_BUDGET" "$SECONDS_CAP")
           export SECONDS_PER_TARGET
           echo "Targets (${SECONDS_PER_TARGET} s each): ${mine[*]}"
           mkdir -p fuzz-logs
@@ -635,7 +635,7 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "plain=${plain}" >> "$GITHUB_OUTPUT"
       - name: Install tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq rpm desktop-file-utils
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rpm desktop-file-utils groff-base
       - name: Download appimagetool (pinned version, verified checksum)
         run: |
           curl -fsSL -o appimagetool.AppImage "$APPIMAGETOOL_URL"
@@ -665,6 +665,21 @@ jobs:
           ls -la out
       - name: AppImage smoke test
         run: ./out/Patina-*.AppImage --appimage-extract-and-run --version
+      - name: Man pages and completions in every package
+        # The images of the smoke test leave man pages out when they install, so the files of
+        # each package are listed here (ci/check-package-files.sh); groff reads the pages.
+        run: |
+          for page in packaging/*.1; do
+            warnings=$(groff -man -ww -z -Tutf8 "$page" 2>&1)
+            test -z "$warnings" || { echo "$page: $warnings" >&2; exit 1; }
+          done
+          dpkg-deb -c out/patina_*_amd64.deb | sh ci/check-package-files.sh
+          rpm -qlp out/patina-*.x86_64.rpm | sh ci/check-package-files.sh
+          tar -tzf out/patina-*-x86_64-linux.tar.gz | sh ci/check-package-files.sh
+          app="$RUNNER_TEMP/appimage"
+          mkdir "$app"
+          (cd "$app" && "$OLDPWD"/out/Patina-*.AppImage --appimage-extract >/dev/null)
+          (cd "$app/squashfs-root" && find . -type f) | sh ci/check-package-files.sh
       - name: Package versions of a pre-release (packaging/pkg-version.sh)
         # The packages of this commit built once more as 1.0.0-rc.1 and 2.0.0-alpha.1: what a
         # pre-release carries, and that dpkg and rpm sort alpha < beta < rc < the release (else
@@ -757,6 +772,7 @@ jobs:
           for file in out/*.pkg.tar.zst aur/*.pkg.tar.zst; do
             [ -e "$file" ] || continue
             bsdtar -tvf "$file"
+            bsdtar -tf "$file" | sh ci/check-package-files.sh
             if bsdtar -tvf "$file" | awk '($3 != "root" && $3 != "0") || ($4 != "root" && $4 != "0")' | grep .; then
               echo "$file: files not owned by root" >&2
               exit 1
@@ -1214,6 +1230,11 @@ jobs:
           test -f /usr/share/doc/patina/README.md
           test -f /usr/share/doc/patina/docs/install.md
           test -f /usr/share/doc/patina/patina.terminfo
+          # The man pages of the command and its subcommands, and the completions of the shells.
+          for page in patina patina-secret patina-run patina-plugin-tool; do test -f "/usr/share/man/man1/$page.1"; done
+          test -f /usr/share/bash-completion/completions/patina
+          test -f /usr/share/zsh/site-functions/_patina
+          test -f /usr/share/fish/vendor_completions.d/patina.fish
           # The AppArmor profile for the commands of docs/vpn.md.
           test -f /usr/share/doc/patina/apparmor/patina
           # The optional terminfo entry (packaging/terminfo), readable by ncurses where it has infocmp.
