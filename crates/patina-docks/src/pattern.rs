@@ -296,8 +296,9 @@ impl Parser<'_> {
             b'd' | b'w' | b's' | b'D' | b'W' | b'S' => false,
             b't' | b'\\' | b'.' | b'|' | b'?' | b'*' | b'+' | b'(' | b')' | b'[' | b']' | b'{'
             | b'}' | b'^' | b'$' | b'-' | b'/' | b':' | b'@' | b'#' | b'%' | b'&' | b'=' | b'!'
-            | b'<' | b'>' | b',' | b';' | b'~' | b'"' | b'\'' | b' ' => true,
-            _ => return Err(self.unsupported()), // `\b`, `\1`, `\p{..}`, ...
+            | b',' | b';' | b'~' | b'"' | b'\'' | b' ' => true,
+            // `\b`, `\1`, `\p{..}`, and `\<` `\>` (word boundaries to the matcher, an error in a set)
+            _ => return Err(self.unsupported()),
         };
         self.i += 1;
         Ok(literal)
@@ -396,6 +397,8 @@ mod tests {
             ("a(?=b)", "look-ahead"),
             ("(?<=a)b", "look-behind"),
             ("\\bfoo", "word boundary"),
+            ("\\<foo\\>", "word boundary"),
+            ("[a\\>]x", "word boundary in a set"),
             ("^foo", "anchor"),
             ("foo$", "anchor"),
             ("a*?", "lazy"),
