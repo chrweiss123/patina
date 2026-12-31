@@ -109,4 +109,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "This pane cannot be split any further: the layout is nested {depth} levels deep.",
         "Dieses Pane lässt sich nicht weiter teilen: Das Layout ist {depth} Ebenen tief verschachtelt.",
     ),
+    (
+        "inventory.json was changed by another Patina process. Its version is loaded; your change was not saved. Please make it again.",
+        "inventory.json wurde von einem anderen Patina-Prozess geändert. Dessen Fassung ist geladen; deine Änderung wurde nicht gespeichert. Bitte mach sie noch einmal.",
+    ),
 ];
