@@ -1144,3 +1144,35 @@ fn a_program_with_the_kitty_protocol_gets_nothing_while_a_dock_panel_holds_the_k
     }
     assert_eq!(sent(&app), b"");
 }
+
+#[test]
+fn typing_pasting_and_the_word_keys_scroll_back_to_the_bottom() {
+    let mut app = app();
+    let lines: String = (0..200).map(|n| format!("line {n}\r\n")).collect();
+    crate::blocks::tests::feed_session(&app.focused().session, &lines);
+    for how in ["key", "paste", "word", "enter"] {
+        app.focused().session.scroll(50);
+        assert!(offset(&app) > 0);
+        match how {
+            "key" => type_text(&mut app, "a"),
+            "paste" => {
+                let _ = app.update(Message::Paste(Some("x".into())));
+            }
+            "word" => {
+                let _ = app.update(key_press(
+                    Key::Named(Named::ArrowLeft),
+                    Modifiers::CTRL,
+                    None,
+                ));
+            }
+            _ => {
+                let _ = app.update(key_press(
+                    Key::Named(Named::Enter),
+                    Modifiers::empty(),
+                    None,
+                ));
+            }
+        }
+        assert_eq!(offset(&app), 0, "{how}");
+    }
+}
