@@ -205,6 +205,18 @@ mod tests {
     }
 
     #[test]
+    fn a_forbidden_relay_is_forbidden_with_the_root_dot_too() {
+        let rules = rules("[rights]\nnever = [\"remote.relay.connect=bad.example\"]\n");
+        for host in ["bad.example", "Bad.Example.", "bad.example."] {
+            let mut bad = relay("bad");
+            bad.host = host.into();
+            assert_eq!(rules.check_relay(&bad), Err(Refusal::Relay), "{host}");
+            assert_eq!(rules.check_probe(&bad), Err(Refusal::Relay), "{host}");
+        }
+        assert_eq!(rules.check_relay(&relay("home")), Ok(()));
+    }
+
+    #[test]
     fn no_policy_restricts_nothing_and_deny_stops_all() {
         let open = RemoteRules::unrestricted();
         assert_eq!(open.check_relay(&relay("home")), Ok(()));

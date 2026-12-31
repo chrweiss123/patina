@@ -229,6 +229,26 @@ fn several_memories_share_one_memory_budget() {
 }
 
 #[test]
+fn a_shared_memory_does_not_escape_the_memory_budget() {
+    let rt = Runtime::start().unwrap();
+    // A memory marked `shared` (the threads proposal) of up to 4 GiB, grown over and over
+    // against a limit of 32 MiB: the limiter of the store must see it, or it is refused.
+    let grow = "(loop $l (drop (memory.grow (i32.const 1024))) (br $l)) (i32.const 0)";
+    let (_, r) = load(
+        &rt,
+        "shared",
+        component("(memory 1 65536 shared)\n", &[("init", grow)]),
+        Allowed::default(),
+        allow(),
+        small(),
+    );
+    assert!(
+        r.is_err(),
+        "a shared memory must not load: it is outside the limiter"
+    );
+}
+
+#[test]
 fn a_component_over_the_size_limit_is_refused() {
     let rt = Runtime::start().unwrap();
     let big = vec![0u8; crate::limits::MAX_COMPONENT + 1];
@@ -720,6 +740,61 @@ fn the_offline_check_ends_by_the_same_time_limit_and_nothing_starts_while_one_is
             }
             other => return other.unwrap(),
         }
+    }
+}
+
+#[test]
+fn only_a_few_compiles_run_at_once_and_the_others_wait_their_turn() {
+    use crate::wasm::{bounded, Compiles};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // A start with many large plugins must not compile them all together (a gigabyte each).
+    let compiles = Arc::new(Compiles::default());
+    let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let threads: Vec<_> = (0..6)
+        .map(|_| {
+            let (compiles, now, most) = (compiles.clone(), now.clone(), most.clone());
+            std::thread::spawn(move || {
+                bounded(WAIT, &compiles, move || {
+                    most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(50));
+                    now.fetch_sub(1, Ordering::SeqCst);
+                    Ok(())
+                })
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap().expect("every compile gets its turn");
+    }
+    let most = most.load(Ordering::SeqCst);
+    assert!(
+        (1..=crate::limits::COMPILE_SLOTS).contains(&most),
+        "{most} compiles at once"
+    );
+    // A compile that waits longer than its limit for a place is refused as busy, not left waiting.
+    let (up_tx, up) = std::sync::mpsc::channel::<()>();
+    let hold: Vec<_> = (0..crate::limits::COMPILE_SLOTS)
+        .map(|_| {
+            let (go, wait) = std::sync::mpsc::channel::<()>();
+            let (compiles, up_tx) = (compiles.clone(), up_tx.clone());
+            let t = std::thread::spawn(move || {
+                bounded(WAIT, &compiles, move || {
+                    up_tx.send(()).unwrap();
+                    let _ = wait.recv();
+                    Ok(())
+                })
+            });
+            (go, t)
+        })
+        .collect();
+    for _ in &hold {
+        up.recv_timeout(WAIT).expect("the compile runs");
+    }
+    let r = bounded(Duration::from_millis(200), &compiles, || Ok(()));
+    assert_eq!(r, Err(LoadError::CompileBusy));
+    for (go, t) in hold {
+        go.send(()).unwrap();
+        t.join().unwrap().unwrap();
     }
 }
 

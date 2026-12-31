@@ -613,6 +613,10 @@ impl App {
         if !buttons.is_empty() {
             body = body.push(iced::widget::row(buttons).spacing(dim::space_s()));
         }
+        // Whose card it is: its look is the look of a core card, so the plugin is always named.
+        body = body.push(crate::overlay::hint(card_origin(
+            &self.plugin_title(plugin),
+        )));
         let card = crate::overlay::card(
             container(body)
                 .padding(dim::space_m())
@@ -632,5 +636,22 @@ impl App {
             .align_x(iced::alignment::Horizontal::Left)
             .align_y(iced::alignment::Vertical::Top);
         iced::widget::stack![content, overlay].into()
+    }
+}
+
+/// The line that names the plugin a hover card comes from.
+pub(crate) fn card_origin(plugin: &str) -> String {
+    crate::i18n::fill(tr("From the plugin “{plugin}”"), &[("plugin", plugin)])
+}
+
+#[cfg(test)]
+mod origin_tests {
+    #[test]
+    fn a_hover_card_names_its_plugin_and_a_title_cannot_hide_it() {
+        let title = crate::plugin::labelled("Patina", "evil");
+        assert_eq!(
+            super::card_origin(&title),
+            "From the plugin “Patina (evil)”"
+        );
     }
 }

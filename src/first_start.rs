@@ -33,6 +33,9 @@ use crate::i18n::{fill, tr};
 
 /// The file in the config folder that says the folders are 3.0's.
 pub const MARKER: &str = "format-3";
+/// A file in a fresh folder of 3.0 (the config folder has the marker): a later start never
+/// renames such a folder, also when an earlier start was cut off after it made the folder.
+const TAG: &str = ".format-3";
 /// Appended to the name of a renamed folder.
 const SUFFIX: &str = ".vor-3.0";
 /// Most names tried for one folder.
@@ -130,6 +133,7 @@ fn found(bases: &Bases) -> (Vec<PathBuf>, Vec<(PathBuf, Problem)>) {
             Ok(meta) if meta.is_symlink() && !folder.starts_with(&bases.home) => {
                 problems.push((folder, Problem::LinkOutsideHome));
             }
+            Ok(_) if folder.join(TAG).symlink_metadata().is_ok() => {}
             // Looked at first: a parent that refuses is found before the first rename.
             Ok(_) if !parent_is_writable(&folder) => problems.push((
                 folder,
@@ -272,17 +276,23 @@ pub fn run_in(bases: &Bases) -> Report {
                 report
                     .renamed
                     .retain(|(from, to)| rename_noreplace(to, from).is_err());
-                return report;
+                break;
             }
         }
     }
-    // The fresh folders; the config folder comes with the marker.
+    // The fresh folders, also after a rename that failed (the next start must not take what
+    // 3.0 puts there meanwhile for an old folder); the config folder comes with the marker.
     for (old, _) in report
         .renamed
         .iter()
         .filter(|(old, _)| *old != bases.config.join("patina"))
     {
-        let _ = fs::DirBuilder::new().mode(0o700).create(old);
+        if fs::DirBuilder::new().mode(0o700).create(old).is_ok() {
+            let _ = crate::config::write_new(&old.join(TAG), b"");
+        }
+    }
+    if !report.problems.is_empty() {
+        return report;
     }
     let text = report.renamed.iter().fold(
         "Patina 3.0 started on these folders. The folders of an earlier version were renamed:\n"
@@ -637,6 +647,29 @@ mod tests {
     }
 
     #[test]
+    fn a_start_cut_off_halfway_never_renames_what_3_0_made_meanwhile() {
+        let temp = TempDir::new();
+        let b = bases(&temp);
+        put(&b.config.join("patina/config.toml"), "old\n", 0o600);
+        put(&b.state.join("patina/y"), "old\n", 0o600);
+        // A start that was cut off: the data folder was renamed and 3.0 made a fresh one
+        // (with its tag) and keeps a file there; the config folder is still the old one.
+        put(&b.data.join("patina.vor-3.0/x"), "old\n", 0o600);
+        put(&b.data.join("patina/vault"), "new\n", 0o600);
+        put(&b.data.join("patina").join(TAG), "", 0o600);
+        let second = run_in(&b);
+        assert_eq!(second.problems, vec![]);
+        assert!(
+            b.data.join("patina/vault").is_file(),
+            "3.0's data stays: {second:?}"
+        );
+        assert!(!b.data.join("patina.vor-3.0-2").exists());
+        assert!(b.state.join("patina.vor-3.0/y").is_file());
+        assert!(b.marker().is_file());
+        assert_eq!(run_in(&b), Report::default());
+    }
+
+    #[test]
     fn two_starts_at_once_rename_once() {
         let temp = TempDir::new();
         let b = bases(&temp);
@@ -742,10 +775,8 @@ mod tests {
             .open(b.state.join("patina/session.json.lock"))
             .unwrap();
         // SAFETY: `flock` on a descriptor that `file` owns.
-        assert_eq!(
-            unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
-            0
-        );
+        let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        assert_eq!(locked, 0);
         file
     }
 

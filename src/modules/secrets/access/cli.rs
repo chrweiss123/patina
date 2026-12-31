@@ -44,10 +44,10 @@ pub mod exit {
 }
 
 pub const USAGE: &str = "Usage: patina secret get NAME\n\
-       patina run --env VAR=secret:NAME [--env VAR=secret:NAME ...] -- PROGRAM [ARGS...]\n\
+\x20      patina run --env VAR=secret:NAME [--env VAR=secret:NAME ...] -- PROGRAM [ARGS...]\n\
 \n\
-  secret get NAME   print the value of the secret NAME (to a pipe or a file, not to a terminal)\n\
-  run               start PROGRAM with the secrets in its environment (no shell)\n\
+\x20 secret get NAME   print the value of the secret NAME (to a pipe or a file, not to a terminal)\n\
+\x20 run               start PROGRAM with the secrets in its environment (no shell)\n\
 \n\
 NAME is a secret of the vault, or an entry of a password manager unlocked on the\n\
 Secrets page: keyring:LABEL, kdbx:FILE/GROUP/TITLE, bw:NAME (quote names with blanks).\n\
@@ -405,6 +405,12 @@ mod tests {
         assert_eq!(run_from_args(args(&["--new-instance", "run"])), None);
         assert_eq!(run_from_args(args(&["secrets"])), None);
         assert_eq!(run_from_args(vec![OsString::from_vec(vec![0xff])]), None);
+    }
+
+    #[test]
+    fn the_help_keeps_its_indentation() {
+        assert!(USAGE.contains("\n       patina run --env"));
+        assert!(USAGE.contains("\n  secret get NAME   print"));
     }
 
     #[test]

@@ -432,8 +432,18 @@ impl App {
                     return Task::none();
                 };
                 let repos_file = self.plugins.repos_file.clone();
+                let secrets = self.plugins.secrets();
+                let forget = install::token_slots_to_forget(&review);
                 Task::perform(
                     crate::updater::blocking(move || {
+                        // A token saved for an earlier plugin of this name never reaches a
+                        // package nobody vouches for; if it cannot be removed, nothing is installed.
+                        for slot in &forget {
+                            match secrets.delete(slot) {
+                                Ok(()) | Err(crate::plugin::secret::SecretError::Unavailable) => {}
+                                Err(e) => return Err(e.message()),
+                            }
+                        }
                         let installed = install::commit(
                             &review,
                             Some(&granted),

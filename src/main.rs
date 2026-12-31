@@ -201,6 +201,8 @@ mod shell_modes;
 mod shellint;
 #[cfg(test)]
 mod shots;
+#[cfg(test)]
+mod shots_matrix;
 mod sidebar;
 mod snippet_card;
 mod snippet_scope;
@@ -445,11 +447,17 @@ fn main() -> iced::Result {
             return Ok(());
         }
         // For administrators; reads the policy (or the draft), changes nothing.
-        instance::Cli::CheckPolicy(file) => std::process::exit(policy::check_cli(file.as_deref())),
+        instance::Cli::CheckPolicy(file) => {
+            config_check::apply_cli_language();
+            std::process::exit(policy::check_cli(file.as_deref()))
+        }
         // For upgrades and bug reports; reads the user's files, writes nothing.
         instance::Cli::CheckConfig => std::process::exit(config_check::run()),
         // For packagers and scripts: the rename of the folders of 2.x, without a window.
-        instance::Cli::FirstStart => std::process::exit(first_start::run_cli()),
+        instance::Cli::FirstStart => {
+            config_check::apply_cli_language();
+            std::process::exit(first_start::run_cli())
+        }
         // For plugin authors and the release job; never touches the installed plugins.
         instance::Cli::PluginTool(args) => std::process::exit(plugin::tool::run(&args)),
         instance::Cli::Run {
@@ -3898,6 +3906,16 @@ impl App {
             Message::In(..) | Message::For(..) => {}
             Message::SettingsChanged(settings) => {
                 let mut settings = (*settings).clamped();
+                // Looser only with the vault unlocked, whichever page, import or reset asks:
+                // whoever sits at a locked Patina may make it stricter, not open it for scripts.
+                if settings.secrets.script_access < self.settings.secrets.script_access
+                    && !self.secrets.is_unlocked()
+                {
+                    settings.secrets.script_access = self.settings.secrets.script_access;
+                    self.show_toast(
+                        tr("Unlock the vault to loosen the level for scripts.").to_owned(),
+                    );
+                }
                 // A renamed layout keeps its workspaces.
                 workspaces::follow_layout_renames(
                     &mut settings.workspaces.list,

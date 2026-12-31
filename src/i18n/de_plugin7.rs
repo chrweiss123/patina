@@ -4,6 +4,7 @@
 
 pub const ENTRIES: &[(&str, &str)] = &[
     ("Documentation", "Dokumentation"),
+    ("From the plugin “{plugin}”", "Vom Plugin „{plugin}“"),
     (
         "Plugin “{plugin}”: its view was refused: {problem}",
         "Plugin „{plugin}“: Seine Ansicht wurde abgelehnt: {problem}",
