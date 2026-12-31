@@ -478,6 +478,11 @@ fn frame_with(app: &App, size: iced::Size, events: &[(iced::Point, iced::Event)]
             &bounds,
         );
     }
+    // Replaying events needs no picture.
+    if !events.is_empty() {
+        drop(element);
+        return messages;
+    }
     renderer.reset(bounds);
     let theme = app.theme();
     element.as_widget().draw(
@@ -574,24 +579,42 @@ fn laid_out() -> (App, impl Fn(usize, usize) -> iced::Point) {
     crate::blocks::tests::feed_session(&app.focused().session, "\x1b[?1000h\x1b[?1006h");
     let cell = app.metrics;
     let _ = sent(&app);
-    let mut found = None;
-    'scan: for y in (0..200).step_by(2) {
-        for x in (0..200).step_by(2) {
-            let at = iced::Point::new(x as f32, y as f32);
-            let events = [
-                (at, mouse(Event::CursorMoved { position: at })),
-                (at, mouse(Event::ButtonPressed(Button::Left))),
-            ];
-            let reported = frame_with(&app, SIZE, &events).iter().any(|m| {
-                matches!(m, Message::View(_, crate::view::ViewEvent::Press(b)) if b.ends_with(b";1;1M"))
-            });
-            if reported {
-                found = Some((x as f32, y as f32));
-                break 'scan;
+    // The (column, row), counted from 1, a press at `at` is reported as.
+    let reported = |at: iced::Point| -> Option<(usize, usize)> {
+        let events = [
+            (at, mouse(Event::CursorMoved { position: at })),
+            (at, mouse(Event::ButtonPressed(Button::Left))),
+        ];
+        frame_with(&app, SIZE, &events)
+            .iter()
+            .find_map(|m| match m {
+                Message::View(_, crate::view::ViewEvent::Press(bytes)) => {
+                    let text = String::from_utf8_lossy(bytes).into_owned();
+                    let mut parts = text
+                        .strip_prefix("\x1b[<0;")?
+                        .trim_end_matches('M')
+                        .split(';');
+                    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+                }
+                _ => None,
+            })
+    };
+    // Where cell `n` begins along one axis: the first position that reports it (a bisection).
+    let edge =
+        |along: &dyn Fn(f32) -> iced::Point, pick: &dyn Fn((usize, usize)) -> usize, size: f32| {
+            let n = pick(reported(along(300.0)).expect("a pointer inside the pane"));
+            let (mut lo, mut hi) = (300.0 - size * n as f32, 300.0);
+            while hi - lo > 0.05 {
+                let mid = (lo + hi) / 2.0;
+                match reported(along(mid)).map(pick) {
+                    Some(m) if m == n => hi = mid,
+                    _ => lo = mid,
+                }
             }
-        }
-    }
-    let (ox, oy) = found.expect("a pixel where a press is column 1, row 1");
+            hi - size * (n - 1) as f32
+        };
+    let ox = edge(&|x| iced::Point::new(x, 300.0), &|c| c.0, cell.width);
+    let oy = edge(&|y| iced::Point::new(300.0, y), &|c| c.1, cell.height);
     crate::blocks::tests::feed_session(&app.focused().session, "\x1b[?1000l\x1b[?1006l");
     (app, move |column, row| {
         iced::Point::new(
