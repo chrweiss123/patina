@@ -240,7 +240,7 @@ impl Category {
         match self {
             Category::General => ui::Name::Sliders,
             Category::Layouts => ui::Name::Grid,
-            Category::Appearance => ui::Name::Palette,
+            Category::Appearance | Category::Theme => ui::Name::Palette,
             Category::Meter => ui::Name::Clock,
             Category::Terminal => ui::Name::Terminal,
             Category::Profiles => ui::Name::Server,
@@ -270,6 +270,9 @@ impl Category {
             Category::General => "Start, updates, notifications and everyday behaviour.",
             Category::Layouts => "Saved arrangements of tabs and panes, and workspaces.",
             Category::Appearance => "Colour scheme, accent, font and window look.",
+            Category::Theme => {
+                "Your own color schemes: edit with a live preview, import and export."
+            }
             Category::Meter => "The performance meter in the status bar.",
             Category::Terminal => "Scrollback, cursor, bell, selection and the input editor.",
             Category::Profiles => "Shells, environments and colours per profile.",

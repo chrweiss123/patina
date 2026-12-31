@@ -28,6 +28,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Die Akzentfarbe des Farbschemas. Wähle eine, um sie zu ersetzen.",
     ),
     // Theme editor
+    (
+        "Your own color schemes: edit with a live preview, import and export.",
+        "Deine eigenen Farbschemata: mit Live-Vorschau bearbeiten, importieren und exportieren.",
+    ),
     ("Theme", "Theme"),
     ("Your themes", "Deine Themes"),
     (
