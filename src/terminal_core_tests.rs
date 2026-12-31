@@ -878,3 +878,98 @@ fn a_click_on_the_exit_marker_opens_the_menu_of_the_block_only_while_the_module_
         assert_eq!(opened, on, "module on: {on}");
     }
 }
+
+#[test]
+fn hostile_output_never_breaks_drawing() {
+    const PIECES: &[&str] = &[
+        "plain text ",
+        "日本語テキスト",
+        "e\u{301}\u{302}\u{303}",
+        "👩‍👩‍👧‍👦",
+        "\u{200b}\u{200d}",
+        "\u{202e}rtl",
+        "\t",
+        "\r\n",
+        "\r",
+        "\n",
+        "\x1b[1m",
+        "\x1b[3m",
+        "\x1b[4:3m",
+        "\x1b[58;5;196m",
+        "\x1b[7m",
+        "\x1b[8m",
+        "\x1b[9m",
+        "\x1b[0m",
+        "\x1b[38;2;1;2;3m",
+        "\x1b[48;5;250m",
+        "\x1b[2J",
+        "\x1b[H",
+        "\x1b[999;999H",
+        "\x1b[?25l",
+        "\x1b[?25h",
+        "\x1b[?1049h",
+        "\x1b[?1049l",
+        "\x1b[5S",
+        "\x1b[3T",
+        "\x1b[10@",
+        "\x1b[10P",
+        "\x1b[5L",
+        "\x1b[5M",
+        "\x1b[3b",
+        "\x1b#8",
+        "\x1b(0qqqq\x1b(B",
+        "\x1b]8;;http://example.test/\x07link\x1b]8;;\x07",
+        "\x1b]133;A\x07",
+        "\x1b]133;B\x07",
+        "\x1b]133;C\x07",
+        "\x1b]133;D;1\x07",
+        "\x1b]0;title\x07",
+        "\x1b]7;file:///tmp\x07",
+        "\x1b]52;c;aGVsbG8=\x07",
+        "\x1b_Gf=24,s=1,v=1,a=T;AAAA\x1b\\",
+        "\x1b[?2004h",
+        "\x1b[>1u",
+        "\x1b[?1004h",
+        "\x1b[?1000h\x1b[?1006h",
+        "\x1b[=5u",
+        "\x1bc",
+        "\x07",
+        "\x08",
+        "\x1b[?7l",
+        "\x1b[?6h",
+        "\x1b[2;3r",
+        "\x1b[r",
+        "\x1b[?69h\x1b[2;5s",
+        "\x1b[1;1;3;3$z",
+        "\x1b[?5h",
+        "\x1b[?5l",
+    ];
+    for seed in 1..=40u64 {
+        let mut rng = Rng(0x1234_5678_9ABC_DEF1 ^ (seed * 6151));
+        let mut app = app();
+        app.split_focused(crate::pages::Axis::Vertical);
+        for m in frame(&app, SIZE) {
+            let _ = app.update(m);
+        }
+        for round in 0..6 {
+            let mut text = String::new();
+            for _ in 0..300 {
+                text.push_str(PIECES[rng.next(PIECES.len())]);
+            }
+            for (_, pane) in app.tab().panes.iter() {
+                crate::blocks::tests::feed_session(&pane.session, &text);
+            }
+            let size = [
+                (800.0, 600.0),
+                (200.0, 100.0),
+                (50.0, 40.0),
+                (1500.0, 900.0),
+            ][rng.next(4)];
+            let messages = frame(&app, iced::Size::new(size.0, size.1));
+            for m in messages {
+                let _ = app.update(m);
+            }
+            let _ = round;
+        }
+    }
+}
