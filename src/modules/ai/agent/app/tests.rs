@@ -19,6 +19,7 @@ use crate::test_dir::TempDir;
 use crate::test_env::key_press;
 
 mod bar;
+mod shots;
 mod tools;
 
 /// Proposes two commands that read and one that names a credential (never offered).

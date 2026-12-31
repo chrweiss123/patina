@@ -11,7 +11,8 @@
 //! input. Every control is a stop of the keyboard focus (`Scope::Agent`); the first waiting
 //! approval answers to Alt+R (run), Alt+E (edit) and Alt+D (deny).
 
-use iced::widget::{button, column, container, row, scrollable, space, text_input, Row};
+use crate::present_view::text_input;
+use iced::widget::{button, column, container, row, scrollable, space, Row};
 use iced::{Alignment, Element, Length, Padding};
 
 use super::app::{panel_message, Msg, FOLDER_FIELD, INPUT_FIELD, SCROLL};
@@ -1253,7 +1254,7 @@ fn reach_chips<'a>(run: &'a Run) -> Element<'a, Message> {
             Hue::Warning,
         ));
     }
-    column![
+    let mut out = column![
         muted(if run.targets.len() == 1 {
             tr("Reach: 1 pane").to_owned()
         } else {
@@ -1261,8 +1262,12 @@ fn reach_chips<'a>(run: &'a Run) -> Element<'a, Message> {
         }),
         chips.wrap(),
     ]
-    .spacing(look.space.xs)
-    .into()
+    .spacing(look.space.xs);
+    if let Some(folder) = &run.folder {
+        let path = crate::present_view::shown(folder.path().to_string_lossy());
+        out = out.push(muted(tr("Folder: {path}").replace("{path}", &path)));
+    }
+    out.into()
 }
 
 /// Why the run will not work in every pane the reach names (more panes than the agent takes, or

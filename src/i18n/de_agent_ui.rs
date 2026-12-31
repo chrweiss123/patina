@@ -144,6 +144,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     // Settings
     ("What the AI agent may do", "Was der KI-Agent darf"),
+    ("1 waiting", "1 wartet"),
+    ("{count} waiting", "{count} warten"),
     ("Reading", "Lesen"),
     (
         "Commands that only read (a parser decides, in doubt a command counts as writing) run without asking.",
@@ -177,7 +179,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Short hints that a command finished, failed or printed something in a pane the AI reads. A hint holds no output, no command and no host name.",
         "Kurze Hinweise, dass in einem Pane, das die KI liest, ein Befehl fertig wurde, fehlschlug oder etwas ausgab. Ein Hinweis enthält keine Ausgabe, keinen Befehl und keinen Host-Namen.",
     ),
-    ("Plugin data", "Plugin-Daten"),
     (
         "Fixed: Patina or the system policy sets this.",
         "Fest: Patina oder die Systemrichtlinie legt das fest.",

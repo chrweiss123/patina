@@ -79,6 +79,9 @@ model = "nomic-embed-text" # the embedding model
 
 [agent]                    # the AI agent, see ai-agent.md; what it may do is chosen in its panel
 place = "channel"          # where read commands run: "channel" (beside the pane, invisible) or "pane" (typed into it)
+autonomous = false         # true: the panel offers autonomous mode (always with a warning, per window, never saved)
+hints = true               # tell the agent about events in its panes (a command ended, a prompt waits); shown as muted lines
+reach = "one"              # panes the agent may read at the start: "one" (the focused one) or "all" (every pane of the window)
 plugins = []               # ids of plugins whose published ai.* data the agent may read (at most 16)
 
 [shell]

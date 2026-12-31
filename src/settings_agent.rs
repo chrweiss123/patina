@@ -225,3 +225,112 @@ fn place_title(place: ExecPlace) -> &'static str {
         ExecPlace::Pane => tr("In the pane (visible)"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings_save::PageMode;
+    use crate::settings_ui::Category;
+    use crate::test_dir::TempDir;
+    use crate::test_env::app_with_config;
+    use crate::{titlebar, App, Message as AppMessage};
+
+    fn opened() -> (TempDir, App) {
+        let dir = TempDir::new();
+        let mut app = app_with_config(&dir);
+        let _ = app.update(AppMessage::Title(titlebar::Event::OpenSettings));
+        let _ = app.update(AppMessage::Settings(Message::Select(Category::Ai)));
+        (dir, app)
+    }
+
+    fn pending_keys(app: &App) -> Vec<String> {
+        let dialog = app.settings_dialog.as_ref().expect("the dialog");
+        dialog.pending.keyed().into_iter().map(|(_, k)| k).collect()
+    }
+
+    fn change(app: &mut App, change: Change) {
+        let _ = app.update(AppMessage::Settings(Message::Set(change)));
+    }
+
+    #[test]
+    fn the_agent_changes_wait_for_apply_and_apply_together() {
+        let (dir, mut app) = opened();
+        assert_eq!(Category::Ai.mode(), PageMode::Confirm);
+        let before = app.settings.agent.clone();
+        let other_place = match before.place {
+            ExecPlace::Channel => ExecPlace::Pane,
+            ExecPlace::Pane => ExecPlace::Channel,
+        };
+        change(&mut app, Change::AgentPlace(other_place));
+        change(&mut app, Change::AgentAutonomous(!before.autonomous));
+        change(&mut app, Change::AgentHints(!before.hints));
+        change(&mut app, Change::AgentReach(AgentReach::All));
+        // Nothing is applied or written before "Apply"; the bar lists each row.
+        assert_eq!(app.settings.agent, before);
+        let keys = pending_keys(&app);
+        for key in [
+            "agent.place",
+            "agent.autonomous",
+            "agent.hints",
+            "agent.reach",
+        ] {
+            assert!(keys.iter().any(|k| k == key), "{key} in {keys:?}");
+        }
+        let _ = app.update(AppMessage::Settings(Message::ApplyPending));
+        assert_eq!(app.settings.agent.place, other_place);
+        assert_eq!(app.settings.agent.autonomous, !before.autonomous);
+        assert_eq!(app.settings.agent.hints, !before.hints);
+        assert_eq!(app.settings.agent.reach, AgentReach::All);
+        let written =
+            crate::config::load_from(&dir.path().join("patina").join("config.toml")).settings;
+        assert_eq!(written.agent.place, other_place);
+        assert_eq!(written.agent.reach, AgentReach::All);
+        assert_eq!(written.agent.autonomous, !before.autonomous);
+    }
+
+    #[test]
+    fn a_change_back_leaves_nothing_pending_and_discard_drops_it() {
+        let (_dir, mut app) = opened();
+        let before = app.settings.agent.hints;
+        change(&mut app, Change::AgentHints(!before));
+        assert!(!pending_keys(&app).is_empty());
+        change(&mut app, Change::AgentHints(before));
+        assert!(pending_keys(&app).is_empty());
+        change(&mut app, Change::AgentReach(AgentReach::All));
+        let _ = app.update(AppMessage::Settings(Message::DiscardPending));
+        assert!(pending_keys(&app).is_empty());
+        assert_eq!(app.settings.agent.reach, AgentReach::One);
+    }
+
+    #[test]
+    fn autonomous_mode_is_not_offered_by_default() {
+        assert!(!crate::config::AgentSettings::default().autonomous);
+        assert!(crate::config::AgentSettings::default().hints);
+    }
+
+    #[test]
+    fn the_page_builds_in_every_scheme_scale_and_language_with_and_without_a_policy() {
+        let _ = crate::view::measure_cell(14.0);
+        let (_dir, app) = opened();
+        for policy in [
+            "version = 3\n",
+            "version = 3\n[rights]\ndeny = [\"ai.agent.autonomous\"]\nceiling = [\"ai.agent.read=ask\"]\n",
+        ] {
+            crate::policy::set_text_for_test(policy);
+            for language in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
+                crate::i18n::set_language(language);
+                for scheme in crate::schemes::BUILT_IN {
+                    crate::colors::set_scheme(scheme);
+                    for scale in [70, 100, 200] {
+                        crate::theme::dim::with_ui_scale(scale, || {
+                            let _ = app.view();
+                        });
+                    }
+                }
+            }
+        }
+        crate::policy::set_text_for_test("version = 3\n");
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        crate::colors::set_scheme(crate::schemes::Scheme::PatinaDark);
+    }
+}

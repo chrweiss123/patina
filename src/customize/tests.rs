@@ -128,8 +128,10 @@ fn the_defaults_are_the_bars_as_they_always_were() {
         rig.bar(Bar::PaneHeader),
         ["user-host", "git", "host-badges", "host-note"]
     );
-    // The footer and the status bar start empty: their items are there to be put in.
-    assert!(rig.bar(Bar::PaneFooter).is_empty() && rig.bar(Bar::StatusBar).is_empty());
+    // The footer and the status bar start empty (their items are there to be put in); the AI
+    // agent's item is the only one there, and it shows nothing until the agent is active.
+    assert!(rig.bar(Bar::PaneFooter).is_empty());
+    assert_eq!(rig.bar(Bar::StatusBar), ["agent"]);
     let listed: Vec<_> = available(&rig.state.entries, &rig.state.layout, "")
         .iter()
         .map(|e| e.r.item.clone())
@@ -164,7 +166,7 @@ fn a_drop_on_a_bar_the_item_does_not_belong_to_is_refused() {
     let size = r("core", "pane-size");
     let out = rig.drag(&size, Some((Bar::StatusBar, 0)));
     assert!(!out.changed);
-    assert!(rig.bar(Bar::StatusBar).is_empty());
+    assert_eq!(rig.bar(Bar::StatusBar), ["agent"]);
     assert!(rig.state.hover.is_none());
     // The keyboard says why when the bar is wrong: the item goes to its own bar.
     rig.state.sel = Some(Sel::Listed(size));

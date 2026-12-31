@@ -398,6 +398,20 @@ pub const ENTRIES: &[Entry] = &[
         .keywords(&["embedding", "index", "suche", "semantisch"])
         .needs(Feature::AiProvider),
     row(Ai, Some("Semantic search"), "Search index").needs(Feature::AiProvider),
+    part(Ai, "What the AI agent may do").keywords(&[
+        "rights",
+        "rechte",
+        "autonomous",
+        "autonom",
+        "panic",
+        "agent",
+    ]),
+    row(Ai, Some("What the AI agent may do"), "Reading"),
+    row(Ai, Some("What the AI agent may do"), "Writing and changing"),
+    row(Ai, Some("What the AI agent may do"), "Credentials"),
+    part(Ai, "Where commands run"),
+    part(Ai, "Reach and hints"),
+    part(Ai, "Plugin data"),
     // Export & Import
     whole(Transfer).keywords(&["backup", "sicherung"]),
     part(Transfer, "Export"),
