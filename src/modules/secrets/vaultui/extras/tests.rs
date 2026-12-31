@@ -5,8 +5,9 @@
 use super::*;
 use crate::modules::secrets::access::log::{Decision, Record};
 use crate::modules::secrets::session::testing;
-use crate::modules::secrets::settings::{Field, Msg as PageMsg};
+use crate::modules::secrets::settings::Msg as PageMsg;
 use crate::modules::secrets::tools::health::{self as tool, Finding, Limits, Usage};
+use crate::modules::secrets::tools::rotation::with_rotation;
 use crate::modules::secrets::vault::{Approval, NewEntry, SecretName, SecretValue};
 use crate::settings_ui::{Category, Message as SettingsMessage};
 use crate::{App, Message};
@@ -294,17 +295,19 @@ fn limit_in_note(note: &str) -> Option<Option<u32>> {
 
 #[test]
 fn the_access_log_filters_by_secret_caller_and_outcome_and_asks_before_clearing() {
-    let mut view = log::LogView::default();
-    view.lines = log::lines_of(&[
-        record(
-            300,
-            Decision::Allowed,
-            "DB_PASS,API_TOKEN",
-            "/usr/bin/patina",
-        ),
-        record(200, Decision::DeniedUser, "DB_PASS", "/usr/bin/curl"),
-        record(100, Decision::Timeout, "OTHER", "/usr/bin/patina"),
-    ]);
+    let mut view = log::LogView {
+        lines: log::lines_of(&[
+            record(
+                300,
+                Decision::Allowed,
+                "DB_PASS,API_TOKEN",
+                "/usr/bin/patina",
+            ),
+            record(200, Decision::DeniedUser, "DB_PASS", "/usr/bin/curl"),
+            record(100, Decision::Timeout, "OTHER", "/usr/bin/patina"),
+        ]),
+        ..Default::default()
+    };
     assert_eq!(view.filtered().1, 3);
     view.update(Msg::LogSecret("db_".into()));
     assert_eq!(view.filtered().1, 2);
@@ -412,4 +415,114 @@ fn every_view_builds_in_both_languages_and_both_widths() {
         }
     }
     crate::i18n::set_language(crate::i18n::Lang::En);
+}
+
+fn write_png(dir: &std::path::Path, name: &str, pixels: &[u8], size: iced::Size) {
+    let file = std::fs::File::create(dir.join(format!("{name}.png"))).unwrap();
+    let mut enc = png::Encoder::new(
+        std::io::BufWriter::new(file),
+        size.width as u32,
+        size.height as u32,
+    );
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header().unwrap();
+    writer.write_image_data(pixels).unwrap();
+    writer.finish().unwrap();
+}
+
+/// Pictures of the four parts, for the eye: `PATINA_SCREENS_DIR=… cargo test … -- --ignored`.
+#[test]
+#[ignore = "writes pictures to PATINA_SCREENS_DIR, to look at"]
+fn pictures_of_the_extras() {
+    use crate::i18n::Lang;
+    use crate::schemes::Scheme;
+    let Some(out) = std::env::var_os("PATINA_SCREENS_DIR") else {
+        eprintln!("PATINA_SCREENS_DIR is not set: no pictures");
+        return;
+    };
+    let out = std::path::PathBuf::from(out);
+    std::fs::create_dir_all(&out).unwrap();
+    for (lang, l) in [(Lang::En, "en"), (Lang::De, "de")] {
+        for (scheme, s) in [(Scheme::PatinaDark, "dark"), (Scheme::PatinaLight, "light")] {
+            let dir = crate::test_dir::TempDir::new();
+            let mut app = app_with(
+                &dir,
+                &[
+                    ("alpha", "v-1-alpha", &["a@host"]),
+                    ("beta", "v-1-alpha", &[]),
+                    ("gamma", "v-2-gamma", &[]),
+                ],
+            );
+            // An app sets its own language and scheme: set ours after it.
+            crate::i18n::set_language(lang);
+            crate::colors::set_scheme(scheme);
+            let theme = if scheme.light() {
+                iced::Theme::Light
+            } else {
+                iced::Theme::Dark
+            };
+            let tag = format!("{l}-{s}");
+            let size = iced::Size::new(900.0, 700.0);
+            let shoot = |name: &str, element: Element<'_, SettingsMessage>| {
+                let framed = iced::widget::container(element).padding(16);
+                let pixels = crate::shots::raster_of(framed.into(), size, &theme);
+                write_png(&out, &format!("{name}-{tag}"), &pixels, size);
+            };
+
+            msg(&mut app, Msg::CheckHealth);
+            {
+                let cards = extras(&app).cards(&page(&app).shown);
+                let mut cards = cards.into_iter();
+                shoot("health", cards.next().unwrap());
+                shoot("log-closed", cards.next().unwrap());
+            }
+            msg(&mut app, Msg::LogToggle);
+            let records = [
+                record(1_700_000_000, Decision::Allowed, "alpha", "/usr/bin/deploy"),
+                record(1_700_000_100, Decision::DeniedUser, "beta", "/opt/tool/run"),
+                record(
+                    1_700_000_200,
+                    Decision::Locked,
+                    "alpha, gamma",
+                    "/usr/bin/ssh",
+                ),
+            ];
+            app.settings_dialog
+                .as_mut()
+                .unwrap()
+                .secrets
+                .extras
+                .set_log(&records);
+            {
+                let cards = extras(&app).cards(&page(&app).shown);
+                shoot("log", cards.into_iter().nth(1).unwrap());
+            }
+            msg(&mut app, Msg::GenOpen);
+            for (mode, name) in [
+                (generator::Mode::Password, "generator-password"),
+                (generator::Mode::Passphrase, "generator-passphrase"),
+            ] {
+                msg(&mut app, Msg::GenMode(mode));
+                shoot(
+                    name,
+                    generator_popover(extras(&app), &page(&app).shown).unwrap(),
+                );
+            }
+            let notes = [
+                String::new(),
+                with_rotation("", Some(Some(90))),
+                with_rotation("", Some(None)),
+            ];
+            let field = iced::widget::column(
+                notes
+                    .iter()
+                    .map(|note| rotation_field(note, 180))
+                    .chain([health::summary(&page(&app).shown.extras)]),
+            )
+            .spacing(16);
+            shoot("rotation", field.into());
+        }
+    }
+    crate::i18n::set_language(Lang::En);
 }
