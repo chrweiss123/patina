@@ -172,9 +172,15 @@ fn write_out(path: &Path, bytes: &[u8]) -> Result<(), String> {
     })
 }
 
+/// Whether the first argument asks for the help (`patina --help` points to `--plugin-tool --help`).
+fn wants_help(args: &[OsString]) -> bool {
+    args.first()
+        .is_some_and(|c| c == "help" || c == "--help" || c == "-h")
+}
+
 /// `patina --plugin-tool <args>`: the exit code.
 pub fn run(args: &[OsString]) -> i32 {
-    if args.first().is_some_and(|c| c == "help") {
+    if wants_help(args) {
         print!("{USAGE}");
         return 0;
     }

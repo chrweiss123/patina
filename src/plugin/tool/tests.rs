@@ -354,3 +354,17 @@ fn wrong_arguments_are_exit_code_2_not_a_panic() {
     assert!(parse(&args(&["pack", "--nope", "x"])).is_err());
     assert!(parse(&args(&["pack", "--key", "a", "--key", "b"])).is_err());
 }
+
+#[test]
+fn the_help_is_asked_for_the_way_patina_help_says() {
+    for word in ["help", "--help", "-h"] {
+        assert!(wants_help(&[OsString::from(word)]), "{word}");
+        assert_eq!(run(&[OsString::from(word), OsString::from("pack")]), 0);
+    }
+    assert!(!wants_help(&[]));
+    assert!(!wants_help(&[
+        OsString::from("pack"),
+        OsString::from("--help")
+    ]));
+    assert_eq!(run(&[OsString::from("nonsense")]), 2);
+}
