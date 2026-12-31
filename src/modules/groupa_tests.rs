@@ -270,3 +270,82 @@ fn a_pane_of_an_ssh_host_with_a_port_of_its_own_is_an_ssh_pane_for_the_commands(
         assert_eq!(app.command_ssh_host().is_some(), ssh, "{connect:?}");
     }
 }
+
+#[test]
+fn switching_the_modules_in_every_order_with_everything_open_never_breaks_the_window() {
+    use crate::sidebar::Panel;
+    let mut app = app();
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = move |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let panels = [
+        Panel::Files,
+        Panel::Ai,
+        Panel::Agent,
+        Panel::Search,
+        Panel::Hosts,
+    ];
+    for round in 0..120 {
+        match next(6) {
+            0 | 1 => {
+                let owner = OWNERS[next(OWNERS.len())];
+                let on = next(2) == 0;
+                let _ = app.switch_module(owner, on);
+            }
+            2 => {
+                // Only what the user can reach: a view of a module that is off has no tab.
+                let panel = panels[next(panels.len())];
+                let reachable = crate::customize::docks::builtin_of(panel)
+                    .is_none_or(|b| b.module.is_empty() || app.modules.is_enabled(b.module));
+                if reachable {
+                    let _ = app.toggle_sidebar(panel);
+                }
+            }
+            3 => {
+                if app.settings_dialog.is_some() {
+                    app.settings_dialog = None;
+                } else {
+                    app.open_settings();
+                }
+            }
+            4 => {
+                let _ = right_click(&mut app);
+            }
+            _ => {
+                let _ = app.run_user_command(
+                    [
+                        "ai.toggle",
+                        "files.toggle",
+                        "clipboard.history",
+                        "secrets.details",
+                        "ai.log",
+                        "ai.docs",
+                    ][next(6)],
+                );
+            }
+        }
+        let _ = app.view();
+        for owner in OWNERS {
+            let on = app.modules.is_enabled(owner);
+            if !on {
+                let palette = palette_ids(&app);
+                let prefix = format!("cmd:{owner}.");
+                assert!(
+                    !palette.iter().any(|p| p.starts_with(&prefix)),
+                    "round {round}: {owner}"
+                );
+            }
+        }
+        if !app.modules.is_enabled("ai") {
+            assert!(!app.w.sidebar.shows(Panel::Ai) && !app.w.sidebar.shows(Panel::Agent));
+            assert!(!app.w.sidebar.shows(Panel::Search), "round {round}");
+        }
+        if !app.modules.is_enabled("files") {
+            assert!(!app.w.sidebar.shows(Panel::Files), "round {round}");
+        }
+    }
+}
