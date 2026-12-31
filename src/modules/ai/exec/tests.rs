@@ -147,6 +147,7 @@ fn every_failure_has_a_text() {
         Failed::Cancelled,
         Failed::NotStarted("x".into()),
         Failed::Credential,
+        Failed::RepoProgram,
     ] {
         assert!(!failed.message().starts_with("exec-"), "{failed:?}");
     }
@@ -162,4 +163,42 @@ fn a_relative_or_empty_path_entry_never_reaches_the_programs() {
     for none in [None, Some(OsStr::new("")), Some(OsStr::new(".:rel"))] {
         assert_eq!(absolute_path(none), "/usr/local/bin:/usr/bin:/bin");
     }
+}
+
+#[test]
+fn a_repository_that_configures_a_filter_program_runs_nothing() {
+    assert!(names_a_filter("core.bare\nfilter.x.clean\n"));
+    assert!(names_a_filter("Filter.LFS.Process"));
+    assert!(names_a_filter("filter.a.b.smudge"));
+    assert!(!names_a_filter(
+        "core.bare\nfilter.x.required\ndiff.x.binary\n"
+    ));
+    // A real repository (skipped where git is missing).
+    let git = |dir: &Path, args: &[&str]| {
+        Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .output()
+            .is_ok_and(|out| out.status.success())
+    };
+    let dir = Dir::new("filter");
+    if !git(&dir.0, &["init", "-q"]) {
+        return;
+    }
+    let status = plan("git status");
+    assert!(!repo_runs_programs(&status, Some(&dir.0)));
+    assert!(run_line("git status", Some(dir.0.clone())).is_ok());
+    assert!(git(&dir.0, &["config", "filter.x.clean", "cat"]));
+    assert!(repo_runs_programs(&status, Some(&dir.0)));
+    assert_eq!(
+        run_line("git status", Some(dir.0.clone())),
+        Err(Failed::RepoProgram)
+    );
+    // `-C` names the repository the git works in; a line without git asks nothing.
+    let outside = Dir::new("filter-outside");
+    let line = format!("git -C {} status", dir.0.display());
+    assert!(repo_runs_programs(&plan(&line), Some(&outside.0)));
+    assert!(!repo_runs_programs(&plan("ls"), Some(&dir.0)));
 }

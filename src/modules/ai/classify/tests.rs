@@ -285,6 +285,10 @@ fn git_runs_with_the_programs_of_a_repository_switched_off() {
     let line = argv.join(" ");
     assert!(line.contains("core.fsmonitor=false"), "{line}");
     assert!(
+        line.contains("status.ignoreSubmodules=all") && line.contains("diff.ignoreSubmodules=all"),
+        "{line}"
+    );
+    assert!(
         line.contains("gpg.program=false") && line.contains("--no-pager"),
         "{line}"
     );

@@ -121,6 +121,9 @@ impl App {
                 {
                     return Err(Why::Credential.message());
                 }
+                if local_cwd.is_some() && exec::repo_runs_programs(&plan, local_cwd.as_deref()) {
+                    return Err(exec::Failed::RepoProgram.message());
+                }
                 let in_dev = local_cwd
                     .as_deref()
                     .is_some_and(|cwd| cwd.starts_with("/dev"));

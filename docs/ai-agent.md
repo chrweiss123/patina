@@ -349,7 +349,9 @@ alias of the pane's shell does not apply).
   `list-units`, `list-unit-files`, `list-timers` or `show`; `ip` only to show addresses,
   routes, rules, links and neighbours; `ss` only with its listing flags; `git` without the
   options that write a file or run a program (`--output`, `--ext-diff`, `--textconv`, …),
-  with a pager and the like switched off. Abbreviated long options do not count.
+  with a pager, submodule recursion and the like switched off; on this computer a repository
+  whose own configuration names a clean or smudge filter runs nothing (git would run that
+  program for `git status` and `git diff`). Abbreviated long options do not count.
 - Devices: no path with a `dev` segment (`/dev/…`), no glob whose folder part could match
   it. In a pane on this computer whose shell is in `/dev` or below, a command with operands
   is a command that changes something.

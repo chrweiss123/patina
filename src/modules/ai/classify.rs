@@ -1112,6 +1112,11 @@ const GIT_CONFIG: &[&str] = &[
     "gpg.x509.program=false",
     "-c",
     "protocol.ext.allow=never",
+    // A submodule has a configuration of its own, which the check of `exec.rs` does not read.
+    "-c",
+    "status.ignoreSubmodules=all",
+    "-c",
+    "diff.ignoreSubmodules=all",
     "--no-pager",
     "--no-optional-locks",
 ];
