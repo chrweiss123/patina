@@ -53,7 +53,8 @@ the rights engine with the plugin, the command and every argument, and the call 
 after the user says yes. The call returns when the question is asked; the plugin learns the
 outcome by what the command does. A command that is not in the list, a command the user alone
 may start (`presentation.toggle`: it would show on a shared screen what presentation mode hides) and a plugin of a
-policy that denies `commands.patina` are refused with `denied`.
+policy that denies `commands.patina` are refused with `denied`. A plugin may start at most 20
+commands in ten seconds, of Patina or of plugins (`unavailable` after that).
 
 Arguments are typed by the schema of the command: a wrong name, a wrong type or a value out of
 range is `invalid`. `hosts.connect` takes `host`: a host of the inventory (by key or name) or a
@@ -76,8 +77,8 @@ An update that adds a command to `[commands] patina` asks for the right again, l
 `docks.open-view(id)` opens a sidebar view the plugin registered. It cannot open a view of
 another plugin (`not-found`), and it is limited to ten calls a minute. It works while the plugin
 handles something the user did (a command, a click in a view, a button of a card) with
-`dock.sidebar`; at any other time (a timer, an event) the plugin needs `dock.open`, which is
-shown in the rights card.
+`dock.sidebar`; at any other time (a timer, an event, a command that a plugin or a script started
+with `commands.run`) the plugin needs `dock.open`, which is shown in the rights card.
 
 ## Switching contributions off
 

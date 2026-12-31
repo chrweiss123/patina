@@ -453,3 +453,33 @@ end
         "a command that a plugin or a script started needs dock.open"
     );
 }
+
+#[test]
+fn a_plugin_cannot_run_commands_without_end() {
+    let script = r#"
+function init()
+  patina.docks.register{ commands = {{id = "go", title = "t", category = "demo"}, {id = "noop", title = "t", category = "demo"}} }
+end
+function on_command(id)
+  if id ~= "go" then return end
+  local n = 0
+  for i = 1, 40 do
+    if pcall(patina.commands.run, "plugin.runner.noop") then n = n + 1 end
+  end
+  patina.toast.show("info", "ran:" .. n)
+end
+"#;
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let rights = ["commands.run", "dock.command", "ui.toast"];
+    let manifest = manifest_71(
+        "runner",
+        &rights,
+        &[],
+        "\n[docks]\ncommand = [\"go\", \"noop\"]\n",
+    );
+    install(&mut app, &data, &package(&manifest, script), &rights).expect("installed");
+    start(&mut app, "runner").expect("runs");
+    handle_requests(&mut app);
+    assert_eq!(command(&mut app, "runner", "go"), ["ran:20"]);
+}
