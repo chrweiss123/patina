@@ -60,6 +60,19 @@ struct Saved {
     launch: Option<LaunchSnap>,
 }
 
+/// The state of a saved preview leaf as a layout file keeps it: the path (only a usable one) and
+/// the host (only a valid one, and then only with a path to read from there); nothing else.
+pub(crate) fn clean_saved(state: &serde_json::Value) -> serde_json::Value {
+    let saved: Saved = serde_json::from_value(state.clone()).unwrap_or_default();
+    let launch = saved.launch.filter(LaunchSnap::is_valid);
+    let path = if usable(&saved.path) {
+        saved.path
+    } else {
+        String::new()
+    };
+    serde_json::to_value(Saved { path, launch }).unwrap_or_default()
+}
+
 /// Whether `path` may be read at all: not empty, not absurdly long, no NUL.
 fn usable(path: &str) -> bool {
     !path.is_empty() && path.len() <= MAX_PATH && !path.contains('\0')
