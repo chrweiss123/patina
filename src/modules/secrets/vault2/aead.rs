@@ -104,7 +104,7 @@ pub struct Context<'a> {
     pub aad: &'a [u8],
 }
 
-fn subkey(
+pub(super) fn subkey(
     master: &[u8],
     salt: &[u8],
     ctx: &Context<'_>,

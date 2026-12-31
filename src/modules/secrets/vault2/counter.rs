@@ -63,6 +63,16 @@ pub struct MemoryCounters {
     pub unavailable: bool,
 }
 
+impl MemoryCounters {
+    /// A store that acts as if the keyring were missing.
+    pub fn without_keyring() -> MemoryCounters {
+        MemoryCounters {
+            unavailable: true,
+            ..Default::default()
+        }
+    }
+}
+
 impl CounterStore for MemoryCounters {
     fn get(&self, vault_id: &Id) -> Result<Option<Mark>, CounterError> {
         if self.unavailable {

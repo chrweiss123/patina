@@ -67,7 +67,7 @@ VK            32 random bytes (kernel), never stored in the clear
 sub-keys      HKDF-SHA-512(salt = blob salt, ikm = master key, info = "patina vault v2\0" || vault id || blob id || purpose)
               purpose: "enc" | "enc-inner" | "enc-outer" | "commit"
 password key  HKDF-SHA-512(salt = lock id, ikm = Argon2id(password, salt, params) [|| factor secret],
-              info = "patina vault v2 lock key\0" || ("password" | "password+factor") || vault id || lock id)
+              info = "patina vault v2 lock key\0" || ("password" | "password+factor") || 0x00 || vault id || lock id)
 recovery key  the same with ikm = the 32 bytes of the recovery code and the purpose "recovery"
 seal key      HKDF-SHA-512(salt = vault id, ikm = VK, info = "patina vault v2 file seal\0")
 aad           wrap:   preamble || lock header || "lock"        (blob id = lock id)
@@ -109,7 +109,7 @@ password, recovery code or security key, or the file was changed").
 | Old file put back | counter in the file (authenticated) and in the keyring; older = `Rollback` error, accepted only on purpose |
 | Hostile parameters (memory bomb) | ceiling checked before the first key work; the memory is checked against `MemAvailable`; allocation failure is an error, never an abort |
 | Wrong key opens a ciphertext (partitioning oracle) | key commitment, checked before decryption |
-| Memory disclosure | keys in `mlock`ed, `MADV_DONTDUMP` pages, wiped on drop; process undumpable (`PR_SET_DUMPABLE 0`, `RLIMIT_CORE 0`) |
+| Memory disclosure | keys in `mlock`ed, `MADV_DONTDUMP` pages, wiped on drop; process undumpable (`PR_SET_DUMPABLE 0`, soft `RLIMIT_CORE` 0) |
 | Two Patinas writing | `<vault>.lock` and a digest check (`ChangedElsewhere`) |
 
 The counter protects against an attacker who can write the file but not the keyring. Without a keyring

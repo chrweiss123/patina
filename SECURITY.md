@@ -1708,6 +1708,36 @@ store's. It does not hide that a vault exists, nor its rough size.
   vault; it cannot tell a real key from a program that holds that credential's
   private key (a hardware key never gives it out).
 
+## Patina Secrets: the vault format 2 (3.1)
+
+Patina 3.1 stores the vault in a new format ([description](docs/vault-format.md)); the file of
+3.0 is imported once and never changed or deleted (a copy `vault.vor-3.1` is made first).
+
+- **Keys.** A random 256-bit vault key; each lock (password, recovery code, one per security key) holds
+  its own sealed copy, so changing the password or the preset re-seals the locks and nothing else. Each
+  entry is sealed under sub-keys of its own (HKDF-SHA-512, a fresh 256-bit salt per entry and write,
+  info `vault id || entry id || purpose`), so a key never encrypts two messages.
+- **Ciphers.** XChaCha20-Poly1305 (default), AES-256-GCM-SIV, or both in a cascade with independent
+  keys. Every sealed blob carries an HMAC-SHA-512 key commitment (own sub-key) that is checked in
+  constant time before any decryption; the preamble is authenticated data of every wrap and entry and
+  a final HMAC-SHA-512 seal covers the whole file, so no byte can be changed and no entry or lock
+  swapped, dropped, added or cut off.
+- **Password hashing.** Argon2id, default 1 GiB x 4 passes (presets 256 MiB x 3, 1 GiB x 4, 2 GiB x 6, own
+  values), never below 64 MiB x 3 on read or write, never above 4 GiB x 16 x 8 lanes (checked before
+  any key work), and refused when the machine lacks the memory. A lock cannot be re-presented with
+  weaker parameters: the strongest one the vault has had is part of the sealed state and of the keyring's
+  counter, and lowering it is an explicit act.
+- **Rollback.** A counter in the file and in the system keyring: an older file is refused (unless
+  restored on purpose); a restore writes a counter above everything seen. Without a keyring the
+  vault says so.
+- **Memory.** Keys in `mlock`ed, wiped pages; no core dumps and no debugger attach once a vault is
+  used (`PR_SET_DUMPABLE 0`, soft `RLIMIT_CORE` 0).
+
+Accepted limits: the first file a keyring sees of a vault is trusted; an attacker who can change both the
+file and the keyring (a session of yours) can roll back; the recovery code opens the vault without the
+password and the second factor (that is its purpose: keep it elsewhere); Argon2's working memory is wiped
+but too large to lock; sub-keys of single entries are wiped but live on the stack for microseconds.
+
 ## Patina Secrets: scripts (2.4)
 
 `patina secret get` and `patina run` ask the running Patina for secrets

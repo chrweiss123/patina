@@ -1,1 +1,1545 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Properties of the vault format 2: round trips, every kind of tampering, downgrade and
+//! rollback, locks and factors, backups, the import. Small Argon2id parameters (`TEST_POLICY`),
+//! except where the real floors are the subject.
 
+use std::sync::Arc;
+
+use super::super::vault::{
+    Approval, Entry, Fido2, NewEntry, NoFido, Password, SecretName, SecretValue,
+};
+use super::aead::{self, Cipher, Context};
+use super::format::{self, FactorKind, FactorRef};
+use super::kdf::{self, KdfParams, Policy};
+use super::locks::{FactorError, FactorSecret, FactorSource, NewFactor, NoFactors};
+use super::vault::{
+    open_bytes, ChangeOptions, Credential, Env, KeyringState, LockType, OpenOptions, Phase,
+    Progress, Vault,
+};
+use super::{
+    inspect_legacy, migrate_legacy, BackupLocks, CounterStore, Error, MemoryCounters, RecoveryCode,
+    RestoreOptions,
+};
+use crate::test_dir::TempDir;
+
+const TEST_POLICY: Policy = Policy {
+    floor: KdfParams {
+        mem_kib: 64,
+        passes: 1,
+        lanes: 1,
+    },
+    ceiling: KdfParams {
+        mem_kib: 4096,
+        passes: 4,
+        lanes: 4,
+    },
+};
+const SMALL: KdfParams = KdfParams {
+    mem_kib: 64,
+    passes: 1,
+    lanes: 1,
+};
+const STRONGER: KdfParams = KdfParams {
+    mem_kib: 128,
+    passes: 2,
+    lanes: 2,
+};
+
+fn pw(text: &str) -> Password {
+    Password::new(text.as_bytes())
+}
+
+fn env() -> (Env, Arc<MemoryCounters>) {
+    let counters = Arc::new(MemoryCounters::default());
+    (Env::new(TEST_POLICY, counters.clone()), counters)
+}
+
+fn name(text: &str) -> SecretName {
+    SecretName::new(text).unwrap()
+}
+
+fn new_entry(value: &str) -> NewEntry {
+    NewEntry {
+        value: SecretValue::new(value.as_bytes()),
+        user: Some("admin".into()),
+        note: "a note\nwith two lines".into(),
+        approval: Approval::Confirm,
+        used_in: vec!["db.example.com".into()],
+    }
+}
+
+/// A source of second factors: descriptor to secret.
+struct Fake(Vec<(Vec<u8>, [u8; 32])>);
+
+impl FactorSource for Fake {
+    fn secret(&self, factor: &FactorRef) -> Result<FactorSecret, FactorError> {
+        self.0
+            .iter()
+            .find(|(descriptor, _)| *descriptor == factor.descriptor)
+            .map(|(_, secret)| FactorSecret::new(secret))
+            .ok_or(FactorError::Unavailable)
+    }
+}
+
+fn key(tag: u8) -> NewFactor {
+    NewFactor {
+        reference: FactorRef {
+            kind: FactorKind::Fido2HmacSecret,
+            descriptor: vec![tag; 40],
+        },
+        secret: FactorSecret::new(&[tag; 32]),
+    }
+}
+
+fn source(tags: &[u8]) -> Fake {
+    Fake(tags.iter().map(|t| (vec![*t; 40], [*t; 32])).collect())
+}
+
+const PASSWORD: &str = "correct horse battery";
+
+struct Fixture {
+    dir: TempDir,
+    env: Env,
+    counters: Arc<MemoryCounters>,
+}
+
+impl Fixture {
+    fn new() -> Fixture {
+        let (env, counters) = env();
+        Fixture {
+            dir: TempDir::new(),
+            env,
+            counters,
+        }
+    }
+
+    fn path(&self) -> std::path::PathBuf {
+        self.dir.0.join("secrets").join("vault2")
+    }
+
+    fn create(&self, cipher: Cipher) -> (Vault, RecoveryCode) {
+        Vault::create(
+            self.env.clone(),
+            &self.path(),
+            &pw(PASSWORD),
+            cipher,
+            SMALL,
+            None,
+            "",
+        )
+        .expect("create")
+    }
+
+    fn open(&self) -> Result<Vault, Error> {
+        self.open_with(&pw(PASSWORD), OpenOptions::default())
+    }
+
+    fn open_with(&self, password: &Password, options: OpenOptions) -> Result<Vault, Error> {
+        Vault::open(
+            self.env.clone(),
+            &self.path(),
+            Credential::Password {
+                password,
+                factors: &NoFactors,
+            },
+            options,
+        )
+    }
+}
+
+fn values(vault: &Vault) -> Vec<(String, Vec<u8>, Option<String>, String)> {
+    vault
+        .entries()
+        .map(|(n, e)| {
+            (
+                n.to_string(),
+                e.value().as_bytes().to_vec(),
+                e.user().map(str::to_owned),
+                e.note().to_owned(),
+            )
+        })
+        .collect()
+}
+
+// ----- round trips --------------------------------------------------------------------------
+
+#[test]
+fn every_cipher_round_trips_and_opens_with_password_and_recovery_code() {
+    for cipher in Cipher::ALL {
+        let fx = Fixture::new();
+        let (mut vault, code) = fx.create(cipher);
+        vault.put(name("db-prod"), new_entry("pw-1")).unwrap();
+        vault
+            .put(name("api.token"), new_entry("tok\u{0}en\u{ff}"))
+            .unwrap();
+        let before = values(&vault);
+        assert_eq!(vault.status().cipher, cipher);
+        drop(vault);
+
+        let again = fx.open().unwrap();
+        assert_eq!(values(&again), before, "{cipher:?}");
+        let e = again.get(&name("db-prod")).unwrap();
+        assert_eq!(
+            (e.approval(), e.used_in()),
+            (Approval::Confirm, &["db.example.com".to_owned()][..])
+        );
+        drop(again);
+
+        let by_code = Vault::open(
+            fx.env.clone(),
+            &fx.path(),
+            Credential::Recovery(&code),
+            OpenOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(values(&by_code), before);
+        // Wrong password, wrong code: the same error.
+        assert_eq!(
+            fx.open_with(&pw("correct horse batterz"), OpenOptions::default())
+                .err(),
+            Some(Error::Unlock)
+        );
+        let other = RecoveryCode::generate().unwrap();
+        let wrong = Vault::open(
+            fx.env.clone(),
+            &fx.path(),
+            Credential::Recovery(&other),
+            OpenOptions::default(),
+        );
+        assert_eq!(wrong.err(), Some(Error::Unlock));
+    }
+}
+
+#[test]
+fn files_and_folders_are_private_and_the_vault_never_prints_secrets() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fixture::new();
+    let (mut vault, code) = fx.create(Cipher::XChaCha20Poly1305);
+    vault
+        .put(name("one"), new_entry("hunter2-very-secret"))
+        .unwrap();
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&fx.path()), 0o600);
+    assert_eq!(mode(fx.path().parent().unwrap()), 0o700);
+    let shown = format!(
+        "{vault:?} {:?} {:?} {:?}",
+        vault.status(),
+        code,
+        FactorSecret::new(&[7; 32])
+    );
+    assert!(
+        !shown.contains("hunter2") && !shown.contains(&*code.to_text()),
+        "{shown}"
+    );
+    // Nothing of the content or the names is in the file.
+    let file = std::fs::read(fx.path()).unwrap();
+    for needle in ["hunter2", "admin", "db.example.com", "one", "a note"] {
+        assert!(
+            !file.windows(needle.len()).any(|w| w == needle.as_bytes()),
+            "{needle}"
+        );
+    }
+    for error in [
+        Error::Unlock,
+        Error::Rollback {
+            file: 1,
+            keyring: 2,
+        },
+        Error::Params,
+    ] {
+        assert!(!error.to_string().contains("hunter2"));
+    }
+}
+
+#[test]
+fn the_counter_grows_with_every_write_and_the_keyring_follows() {
+    let fx = Fixture::new();
+    let (mut vault, _) = fx.create(Cipher::XChaCha20Poly1305);
+    let first = vault.status().counter;
+    vault.put(name("a"), new_entry("1")).unwrap();
+    vault.put(name("a"), new_entry("2")).unwrap();
+    vault.remove(&name("a")).unwrap();
+    let status = vault.status();
+    assert_eq!(status.counter, first + 3);
+    assert_eq!(status.keyring, KeyringState::Present(status.counter));
+    let remembered = fx.counters.get(&status.vault_id).unwrap().unwrap();
+    assert_eq!(
+        (remembered.counter, remembered.mem_kib, remembered.passes),
+        (status.counter, 64, 1)
+    );
+}
+
+#[test]
+fn another_writer_is_noticed_and_nothing_is_overwritten() {
+    let fx = Fixture::new();
+    let (mut first, _) = fx.create(Cipher::XChaCha20Poly1305);
+    let mut second = fx.open().unwrap();
+    first.put(name("from-first"), new_entry("1")).unwrap();
+    assert_eq!(
+        second.put(name("from-second"), new_entry("2")).err(),
+        Some(Error::ChangedElsewhere)
+    );
+    assert!(fx.open().unwrap().get(&name("from-first")).is_some());
+}
+
+#[test]
+fn names_and_entries_are_checked() {
+    let fx = Fixture::new();
+    let (mut vault, _) = fx.create(Cipher::XChaCha20Poly1305);
+    vault.put(name("Token"), new_entry("1")).unwrap();
+    assert_eq!(
+        vault.put(name("token"), new_entry("1")).err(),
+        Some(Error::NameTaken)
+    );
+    assert!(matches!(
+        vault.put(name("x"), new_entry("")).err(),
+        Some(Error::Entry(_))
+    ));
+    assert_eq!(vault.remove(&name("nope")), Ok(false));
+}
+
+// ----- tampering ----------------------------------------------------------------------------
+
+fn sample_file(cipher: Cipher) -> (Vec<u8>, RecoveryCode, Fixture) {
+    let fx = Fixture::new();
+    let (mut vault, code) = fx.create(cipher);
+    vault.put(name("one"), new_entry("first value")).unwrap();
+    vault.put(name("two"), new_entry("second value")).unwrap();
+    vault.add_factor_lock(key(1), "key").unwrap();
+    drop(vault);
+    (std::fs::read(fx.path()).unwrap(), code, fx)
+}
+
+fn opens(file: &[u8], env: &Env, how: &Credential<'_>) -> Result<(), Error> {
+    open_bytes(file, env, how).map(|_| ())
+}
+
+#[test]
+fn a_changed_byte_anywhere_is_refused() {
+    for cipher in Cipher::ALL {
+        let (file, code, fx) = sample_file(cipher);
+        let factors = source(&[1]);
+        let password = pw(PASSWORD);
+        for credential in [
+            Credential::Password {
+                password: &password,
+                factors: &factors,
+            },
+            Credential::Recovery(&code),
+        ] {
+            opens(&file, &fx.env, &credential).expect("the original opens");
+            for at in 0..file.len() {
+                let mut bad = file.clone();
+                bad[at] ^= 0x01;
+                assert!(
+                    opens(&bad, &fx.env, &credential).is_err(),
+                    "{cipher:?}: byte {at} of {}",
+                    file.len()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_truncated_or_extended_file_is_refused() {
+    let (file, code, fx) = sample_file(Cipher::Cascade);
+    let credential = Credential::Recovery(&code);
+    for len in 0..file.len() {
+        assert!(
+            opens(&file[..len], &fx.env, &credential).is_err(),
+            "cut at {len}"
+        );
+    }
+    for extra in [&[0u8][..], &[0u8; 64], &file[..16]] {
+        let mut bad = file.clone();
+        bad.extend_from_slice(extra);
+        assert!(opens(&bad, &fx.env, &credential).is_err());
+    }
+}
+
+/// The positions of the records in a file: (offset of the length field, total size).
+fn record_spans(file: &[u8]) -> Vec<(usize, usize)> {
+    let parsed = format::parse(file, &TEST_POLICY).unwrap();
+    let mut at = parsed.body.len();
+    // The records are the last part of the body: walk back from the seal.
+    let mut spans = Vec::new();
+    for record in parsed.records.iter().rev() {
+        let size = 4 + 16 + record.sealed.len();
+        at -= size;
+        spans.push((at, size));
+    }
+    spans.reverse();
+    spans
+}
+
+#[test]
+fn records_cannot_be_swapped_dropped_or_copied() {
+    let (file, code, fx) = sample_file(Cipher::XChaCha20Poly1305);
+    let credential = Credential::Recovery(&code);
+    let spans = record_spans(&file);
+    assert_eq!(spans.len(), 2);
+    let (a, b) = (spans[0], spans[1]);
+    // Swapped places.
+    let mut swapped = file[..a.0].to_vec();
+    swapped.extend_from_slice(&file[b.0..b.0 + b.1]);
+    swapped.extend_from_slice(&file[a.0..a.0 + a.1]);
+    swapped.extend_from_slice(&file[b.0 + b.1..]);
+    assert_eq!(swapped.len(), file.len());
+    assert!(opens(&swapped, &fx.env, &credential).is_err());
+    // The id of one with the content of the other (what a splice would try).
+    let mut spliced = file.clone();
+    let (ida, idb) = (a.0 + 4..a.0 + 20, b.0 + 4..b.0 + 20);
+    let id_b = file[idb.clone()].to_vec();
+    spliced[ida].copy_from_slice(&id_b);
+    assert!(opens(&spliced, &fx.env, &credential).is_err());
+    // One dropped (the counts then disagree), one duplicated.
+    let mut dropped = file[..b.0].to_vec();
+    dropped.extend_from_slice(&file[b.0 + b.1..]);
+    assert!(opens(&dropped, &fx.env, &credential).is_err());
+    let mut twice = file[..b.0 + b.1].to_vec();
+    twice.extend_from_slice(&file[b.0..b.0 + b.1]);
+    twice.extend_from_slice(&file[b.0 + b.1..]);
+    assert!(opens(&twice, &fx.env, &credential).is_err());
+}
+
+#[test]
+fn a_sealed_blob_belongs_to_its_place_its_key_and_its_cipher() {
+    let vault_id = [1u8; 16];
+    let id = [2u8; 16];
+    let master = [9u8; 32];
+    let plain = vec![0x5a; 256];
+    for cipher in Cipher::ALL {
+        let ctx = Context {
+            vault_id: &vault_id,
+            id: &id,
+            aad: b"aad",
+        };
+        let sealed = aead::seal(cipher, &master, &ctx, &plain).unwrap();
+        assert_eq!(sealed.len(), cipher.sealed_len(plain.len()));
+        assert_eq!(
+            &**aead::open(cipher, &master, &ctx, &sealed).unwrap(),
+            &plain[..]
+        );
+        // Another key, another id, another vault, another aad: all refused.
+        assert!(aead::open(cipher, &[8u8; 32], &ctx, &sealed).is_err());
+        let other_id = Context {
+            id: &[3u8; 16],
+            ..ctx
+        };
+        assert!(aead::open(cipher, &master, &other_id, &sealed).is_err());
+        let other_vault = Context {
+            vault_id: &[4u8; 16],
+            ..ctx
+        };
+        assert!(aead::open(cipher, &master, &other_vault, &sealed).is_err());
+        let other_aad = Context { aad: b"aae", ..ctx };
+        assert!(aead::open(cipher, &master, &other_aad, &sealed).is_err());
+        // Two seals of the same plaintext differ everywhere (fresh salt and nonce).
+        let again = aead::seal(cipher, &master, &ctx, &plain).unwrap();
+        assert_ne!(sealed[..32], again[..32]);
+        assert_ne!(sealed[sealed.len() - 64..], again[again.len() - 64..]);
+        for other in Cipher::ALL.into_iter().filter(|c| *c != cipher) {
+            assert!(aead::open(other, &master, &ctx, &sealed).is_err());
+        }
+    }
+}
+
+#[test]
+fn the_cipher_layers_of_the_cascade_have_independent_keys() {
+    let ctx = Context {
+        vault_id: &[1; 16],
+        id: &[2; 16],
+        aad: b"",
+    };
+    let salt = [7u8; 32];
+    let keys: Vec<_> = [&b"enc"[..], b"enc-inner", b"enc-outer", b"commit"]
+        .iter()
+        .map(|purpose| *aead::subkey(&[9u8; 32], &salt, &ctx, purpose))
+        .collect();
+    for i in 0..keys.len() {
+        for j in i + 1..keys.len() {
+            assert_ne!(keys[i], keys[j]);
+        }
+    }
+    // Each layer alone is not enough: stripping the outer layer with the right key leaves the
+    // inner ciphertext, which does not open as plaintext.
+    let sealed = aead::seal(Cipher::Cascade, &[9u8; 32], &ctx, &[1u8; 256]).unwrap();
+    let ciphertext = &sealed[32 + 36 + 4..sealed.len() - 64];
+    assert_eq!(ciphertext.len(), 256 + 32);
+    assert_ne!(&ciphertext[..256], &[1u8; 256][..]);
+}
+
+#[test]
+fn the_commitment_is_checked_before_the_cipher() {
+    // A blob whose ciphertext is changed AND whose commitment is made valid for the change
+    // still fails (the tag of the cipher), and one with a changed commitment fails at once.
+    let ctx = Context {
+        vault_id: &[1; 16],
+        id: &[2; 16],
+        aad: b"x",
+    };
+    let master = [9u8; 32];
+    let sealed = aead::seal(Cipher::XChaCha20Poly1305, &master, &ctx, &[3u8; 256]).unwrap();
+    let mut forged = sealed.clone();
+    let at = 32 + 24 + 4 + 5;
+    forged[at] ^= 1;
+    let commit_key = aead::subkey(&master, &sealed[..32], &ctx, b"commit");
+    let tag = super::crypto::hmac_sha512(
+        &*commit_key,
+        &[
+            b"patina vault v2 commitment\0",
+            &1u64.to_be_bytes(),
+            b"x",
+            &forged[..32],
+            &forged[32..56],
+            &(272u32).to_be_bytes(),
+            &forged[60..60 + 272],
+        ],
+    );
+    let end = forged.len();
+    forged[end - 64..].copy_from_slice(&tag);
+    // The commitment is valid now, yet the blob is refused: the cipher's own tag.
+    assert!(aead::open(Cipher::XChaCha20Poly1305, &master, &ctx, &forged).is_err());
+    // And the unchanged blob opens, so the forged commitment above was the right one.
+    assert!(aead::open(Cipher::XChaCha20Poly1305, &master, &ctx, &sealed).is_ok());
+}
+
+// ----- parameters: floors, ceilings, marks ----------------------------------------------------
+
+#[test]
+fn the_floors_and_ceilings_are_enforced() {
+    let p = Policy::CURRENT;
+    let k = |mem_kib, passes, lanes| KdfParams {
+        mem_kib,
+        passes,
+        lanes,
+    };
+    assert!(p.acceptable(k(64 * 1024, 3, 1)));
+    for bad in [
+        k(64 * 1024 - 1, 3, 1),
+        k(64 * 1024, 2, 1),
+        k(64 * 1024, 3, 0),
+        k(4 * 1024 * 1024 + 1, 3, 1),
+        k(64 * 1024, 17, 1),
+        k(64 * 1024, 3, 9),
+        k(u32::MAX, u32::MAX, u32::MAX),
+    ] {
+        assert!(!p.acceptable(bad), "{bad:?}");
+    }
+    assert!(p.acceptable(k(4 * 1024 * 1024, 16, 8)));
+    // The presets are what the order says, and acceptable.
+    let lanes = super::lanes_here();
+    assert!((1..=4).contains(&lanes));
+    for (preset, mem, passes) in [
+        (super::Preset::Standard, 256, 3),
+        (super::Preset::High, 1024, 4),
+        (super::Preset::Maximum, 2048, 6),
+    ] {
+        assert_eq!(preset.params(lanes), k(mem * 1024, passes, lanes));
+        assert!(p.acceptable(preset.params(lanes)));
+    }
+    assert_eq!(super::Preset::DEFAULT, super::Preset::High);
+}
+
+#[test]
+fn the_real_floor_is_accepted_to_create_and_below_it_is_refused() {
+    let (_, counters) = env();
+    let real = Env::new(Policy::CURRENT, counters);
+    let dir = TempDir::new();
+    let floor = KdfParams {
+        mem_kib: 64 * 1024,
+        passes: 3,
+        lanes: 1,
+    };
+    let path = dir.0.join("vault2");
+    let (vault, _) = Vault::create(
+        real.clone(),
+        &path,
+        &pw(PASSWORD),
+        Cipher::Cascade,
+        floor,
+        None,
+        "",
+    )
+    .unwrap();
+    drop(vault);
+    for weak in [
+        KdfParams {
+            mem_kib: 64 * 1024 - 1,
+            ..floor
+        },
+        KdfParams { passes: 2, ..floor },
+        SMALL,
+    ] {
+        let other = dir.0.join("weak");
+        let result = Vault::create(
+            real.clone(),
+            &other,
+            &pw(PASSWORD),
+            Cipher::Cascade,
+            weak,
+            None,
+            "",
+        );
+        assert_eq!(result.err(), Some(Error::Params), "{weak:?}");
+        assert!(!other.exists());
+    }
+    // A file written with weak parameters is refused on read, before any key work.
+    let (file, _, fx) = sample_file(Cipher::XChaCha20Poly1305);
+    assert_eq!(
+        format::parse(&file, &Policy::CURRENT).err(),
+        Some(Error::Params)
+    );
+    drop(fx);
+}
+
+#[test]
+fn memory_that_the_machine_cannot_give_is_refused_not_allocated() {
+    let huge = KdfParams {
+        mem_kib: u32::MAX,
+        passes: 3,
+        lanes: 1,
+    };
+    assert!(matches!(kdf::check_memory(huge), Err(Error::Memory { .. })));
+    let wide = Policy {
+        floor: TEST_POLICY.floor,
+        ceiling: KdfParams {
+            mem_kib: u32::MAX,
+            passes: 4,
+            lanes: 4,
+        },
+    };
+    assert!(matches!(
+        kdf::derive(&pw(PASSWORD), &[0; 32], huge, &wide),
+        Err(Error::Memory { .. })
+    ));
+    let shown = Error::Memory {
+        needed_mib: 4096,
+        available_mib: Some(1000),
+    }
+    .to_string();
+    assert!(shown.contains("4096") && shown.contains("1000"), "{shown}");
+}
+
+#[test]
+fn calibration_measures_a_run_and_refuses_parameters_outside_the_limits() {
+    let took = kdf::calibrate(STRONGER, &TEST_POLICY).unwrap();
+    assert!(took.as_nanos() > 0);
+    assert_eq!(
+        kdf::calibrate(
+            KdfParams {
+                mem_kib: 1,
+                passes: 1,
+                lanes: 1
+            },
+            &TEST_POLICY
+        )
+        .err(),
+        Some(Error::Params)
+    );
+}
+
+#[test]
+fn weaker_parameters_need_the_users_say_so_and_lower_the_mark() {
+    let fx = Fixture::new();
+    let (mut vault, _) = fx.create(Cipher::XChaCha20Poly1305);
+    vault
+        .change_password(
+            Some(&pw(PASSWORD)),
+            &pw(PASSWORD),
+            STRONGER,
+            &NoFactors,
+            ChangeOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        (vault.status().mark_mem_kib, vault.status().mark_passes),
+        (128, 2)
+    );
+    let weaker = vault.change_password(
+        Some(&pw(PASSWORD)),
+        &pw(PASSWORD),
+        SMALL,
+        &NoFactors,
+        ChangeOptions::default(),
+    );
+    assert_eq!(weaker.err(), Some(Error::Downgrade));
+    let on_purpose = ChangeOptions {
+        allow_weaker: true,
+        ..Default::default()
+    };
+    vault
+        .change_password(
+            Some(&pw(PASSWORD)),
+            &pw(PASSWORD),
+            SMALL,
+            &NoFactors,
+            on_purpose,
+        )
+        .unwrap();
+    assert_eq!(
+        (vault.status().mark_mem_kib, vault.status().mark_passes),
+        (64, 1)
+    );
+    drop(vault);
+    assert!(fx.open().is_ok());
+}
+
+#[test]
+fn a_vault_with_weaker_parameters_than_the_keyring_remembers_is_refused() {
+    let fx = Fixture::new();
+    let (mut vault, _) = fx.create(Cipher::XChaCha20Poly1305);
+    let id = vault.status().vault_id;
+    vault.put(name("a"), new_entry("1")).unwrap();
+    drop(vault);
+    // The keyring has seen stronger parameters (an older, stronger file existed).
+    let mark = fx.counters.get(&id).unwrap().unwrap();
+    fx.counters
+        .set(
+            &id,
+            super::Mark {
+                mem_kib: 4096,
+                passes: 4,
+                ..mark
+            },
+        )
+        .unwrap();
+    assert_eq!(fx.open().err(), Some(Error::Downgrade));
+    assert!(fx
+        .open_with(&pw(PASSWORD), OpenOptions { accept_older: true })
+        .is_ok());
+}
+
+// ----- rollback ------------------------------------------------------------------------------
+
+#[test]
+fn an_old_copy_of_the_vault_is_refused_unless_accepted() {
+    let fx = Fixture::new();
+    let (mut vault, _) = fx.create(Cipher::XChaCha20Poly1305);
+    vault.put(name("a"), new_entry("1")).unwrap();
+    let old = std::fs::read(fx.path()).unwrap();
+    vault.put(name("b"), new_entry("2")).unwrap();
+    let now = vault.status().counter;
+    drop(vault);
+    std::fs::write(fx.path(), &old).unwrap();
+    let refused = fx.open().err();
+    assert!(
+        matches!(refused, Some(Error::Rollback { keyring, .. }) if keyring == now),
+        "{refused:?}"
+    );
+    let mut vault = fx
+        .open_with(&pw(PASSWORD), OpenOptions { accept_older: true })
+        .unwrap();
+    assert!(vault.get(&name("b")).is_none());
+    // Writing on counts above everything seen: the newer file cannot come back unnoticed.
+    vault.put(name("c"), new_entry("3")).unwrap();
+    assert!(vault.status().counter > now);
+}
+
+#[test]
+fn without_a_keyring_the_vault_works_and_says_so() {
+    let counters = Arc::new(MemoryCounters::without_keyring());
+    let fx = Fixture {
+        dir: TempDir::new(),
+        env: Env::new(TEST_POLICY, counters.clone()),
+        counters,
+    };
+    let (mut vault, _) = fx.create(Cipher::XChaCha20Poly1305);
+    vault.put(name("a"), new_entry("1")).unwrap();
+    assert!(matches!(vault.status().keyring, KeyringState::Missing(_)));
+    drop(vault);
+    let vault = fx.open().unwrap();
+    assert!(matches!(vault.status().keyring, KeyringState::Missing(_)));
+    assert_eq!(vault.len(), 1);
+}
+
+// ----- locks, factors ------------------------------------------------------------------------
+
+#[test]
+fn a_vault_made_with_a_security_key_needs_the_password_and_that_key() {
+    let fx = Fixture::new();
+    let (vault, _) = Vault::create(
+        fx.env.clone(),
+        &fx.path(),
+        &pw(PASSWORD),
+        Cipher::XChaCha20Poly1305,
+        SMALL,
+        Some(key(5)),
+        "blue",
+    )
+    .unwrap();
+    drop(vault);
+    let open = |password: &str, factors: &dyn FactorSource| {
+        Vault::open(
+            fx.env.clone(),
+            &fx.path(),
+            Credential::Password {
+                password: &pw(password),
+                factors,
+            },
+            OpenOptions::default(),
+        )
+        .map(|_| ())
+    };
+    assert_eq!(
+        open(PASSWORD, &NoFactors),
+        Err(Error::Factor(FactorError::Unavailable))
+    );
+    assert_eq!(
+        open(PASSWORD, &source(&[6])),
+        Err(Error::Factor(FactorError::Unavailable))
+    );
+    assert_eq!(
+        open("correct horse batterz", &source(&[5])),
+        Err(Error::Unlock)
+    );
+    // The same descriptor with another secret (a different key answering): wrong.
+    let imposter = Fake(vec![(vec![5; 40], [6; 32])]);
+    assert_eq!(open(PASSWORD, &imposter), Err(Error::Unlock));
+    assert_eq!(open(PASSWORD, &source(&[5])), Ok(()));
+}
+
+#[test]
+fn each_security_key_has_its_own_lock_and_a_lock_can_be_removed() {
+    let fx = Fixture::new();
+    let (mut vault, _) = fx.create(Cipher::Aes256GcmSiv);
+    vault.put(name("a"), new_entry("1")).unwrap();
+    let blue = vault.add_factor_lock(key(1), "blue").unwrap();
+    let red = vault.add_factor_lock(key(2), "red").unwrap();
+    let kinds: Vec<_> = vault.status().locks.iter().map(|l| l.kind).collect();
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|k| matches!(k, LockType::PasswordWithFactor(_)))
+            .count(),
+        2
+    );
+    drop(vault);
+    let open = |tags: &[u8]| {
+        Vault::open(
+            fx.env.clone(),
+            &fx.path(),
+            Credential::Password {
+                password: &pw(PASSWORD),
+                factors: &source(tags),
+            },
+            OpenOptions::default(),
+        )
+    };
+    // The plain password lock still works (nobody removed it); so do both keys.
+    assert!(open(&[]).is_ok() && open(&[1]).is_ok() && open(&[2]).is_ok());
+    let mut vault = open(&[]).unwrap();
+    // The session has the password: remove the plain lock, then the red key.
+    let plain = vault
+        .status()
+        .locks
+        .iter()
+        .find(|l| l.kind == LockType::Password)
+        .unwrap()
+        .id;
+    vault.remove_lock(&plain).unwrap();
+    vault.remove_lock(&red).unwrap();
+    drop(vault);
+    assert_eq!(
+        open(&[]).err(),
+        Some(Error::Factor(FactorError::Unavailable))
+    );
+    assert_eq!(
+        open(&[2]).err(),
+        Some(Error::Factor(FactorError::Unavailable))
+    );
+    let mut vault = open(&[1]).unwrap();
+    assert_eq!(
+        vault.remove_lock(&blue).err(),
+        Some(Error::LastLock),
+        "the last password lock stays"
+    );
+    assert_eq!(vault.remove_lock(&[0; 16]).err(), Some(Error::NoSuchLock));
+    // A vault opened with the recovery code has no password session: a key needs the password.
+    let (_, code) = (0, vault.regenerate_recovery().unwrap());
+    drop(vault);
+    let mut by_code = Vault::open(
+        fx.env.clone(),
+        &fx.path(),
+        Credential::Recovery(&code),
+        OpenOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        by_code.add_factor_lock(key(3), "x").err(),
+        Some(Error::PasswordNeeded)
+    );
+}
+
+#[test]
+fn at_most_sixteen_locks() {
+    let fx = Fixture::new();
+    let (mut vault, _) = fx.create(Cipher::XChaCha20Poly1305);
+    for tag in 0..14 {
+        vault.add_factor_lock(key(tag), "k").unwrap();
+    }
+    assert_eq!(vault.status().locks.len(), 16);
+    assert_eq!(
+        vault.add_factor_lock(key(99), "k").err(),
+        Some(Error::TooManyLocks)
+    );
+}
+
+#[test]
+fn changing_the_password_seals_the_locks_again_and_keeps_vault_key_and_entries() {
+    let fx = Fixture::new();
+    let (mut vault, code) = fx.create(Cipher::Cascade);
+    vault.put(name("a"), new_entry("1")).unwrap();
+    vault.add_factor_lock(key(1), "blue").unwrap();
+    let vk = vault.vk.as_slice().to_vec();
+    let before = values(&vault);
+    assert_eq!(
+        vault
+            .change_password(
+                Some(&pw("not the password")),
+                &pw("a new password"),
+                SMALL,
+                &source(&[1]),
+                ChangeOptions::default()
+            )
+            .err(),
+        Some(Error::Unlock)
+    );
+    assert_eq!(
+        vault
+            .change_password(
+                None,
+                &pw("a new password"),
+                SMALL,
+                &source(&[1]),
+                ChangeOptions::default()
+            )
+            .err(),
+        Some(Error::PasswordNeeded)
+    );
+    assert_eq!(
+        vault
+            .change_password(
+                Some(&pw(PASSWORD)),
+                &pw("short"),
+                SMALL,
+                &source(&[1]),
+                ChangeOptions::default()
+            )
+            .err(),
+        Some(Error::PasswordTooShort)
+    );
+    // The key is not at hand: refused, naming the lock; dropped when allowed.
+    let unavailable = vault.change_password(
+        Some(&pw(PASSWORD)),
+        &pw("a new password"),
+        SMALL,
+        &NoFactors,
+        ChangeOptions::default(),
+    );
+    assert!(matches!(unavailable, Err(Error::FactorsUnavailable(ids)) if ids.len() == 1));
+    let dropped = vault
+        .change_password(
+            Some(&pw(PASSWORD)),
+            &pw("a new password"),
+            SMALL,
+            &source(&[1]),
+            ChangeOptions::default(),
+        )
+        .unwrap();
+    assert!(dropped.is_empty());
+    assert_eq!(
+        vault.vk.as_slice(),
+        &vk[..],
+        "re-sealing the locks never changes the vault key"
+    );
+    drop(vault);
+    assert_eq!(
+        fx.open().err(),
+        Some(Error::Unlock),
+        "the old password is void"
+    );
+    let vault = fx
+        .open_with(&pw("a new password"), OpenOptions::default())
+        .unwrap();
+    assert_eq!(values(&vault), before);
+    // The recovery code is not affected.
+    drop(vault);
+    assert!(Vault::open(
+        fx.env.clone(),
+        &fx.path(),
+        Credential::Recovery(&code),
+        OpenOptions::default()
+    )
+    .is_ok());
+    // With the key gone, the lock is dropped on request.
+    let mut vault = fx
+        .open_with(&pw("a new password"), OpenOptions::default())
+        .unwrap();
+    let on_request = ChangeOptions {
+        drop_unavailable: true,
+        ..Default::default()
+    };
+    let dropped = vault
+        .change_password(
+            Some(&pw("a new password")),
+            &pw("a new password"),
+            SMALL,
+            &NoFactors,
+            on_request,
+        )
+        .unwrap();
+    assert_eq!(dropped.len(), 1);
+    assert_eq!(vault.status().locks.len(), 2);
+}
+
+#[test]
+fn rekey_makes_a_new_vault_key_seals_everything_again_and_voids_the_recovery_code() {
+    let fx = Fixture::new();
+    let (mut vault, code) = fx.create(Cipher::XChaCha20Poly1305);
+    for n in 0..5 {
+        vault
+            .put(
+                name(&format!("secret-{n}")),
+                new_entry(&format!("value-{n}")),
+            )
+            .unwrap();
+    }
+    let before = values(&vault);
+    let old_vk = vault.vk.as_slice().to_vec();
+    let old_file = std::fs::read(fx.path()).unwrap();
+    let old_counter = vault.status().counter;
+    let mut seen: Vec<Progress> = Vec::new();
+    let report = vault
+        .rekey(
+            Some(&pw(PASSWORD)),
+            &pw(PASSWORD),
+            Some(Cipher::Cascade),
+            &NoFactors,
+            ChangeOptions::default(),
+            &mut |p| seen.push(p),
+        )
+        .unwrap();
+    assert_ne!(vault.vk.as_slice(), &old_vk[..]);
+    assert_eq!(vault.status().cipher, Cipher::Cascade);
+    assert!(vault.status().counter > old_counter);
+    assert_eq!(values(&vault), before);
+    // Progress: every entry once while sealing, then the read-back.
+    let sealing: Vec<_> = seen
+        .iter()
+        .filter(|p| p.phase == Phase::Encrypt)
+        .map(|p| (p.done, p.total))
+        .collect();
+    assert_eq!(sealing, (1..=5).map(|d| (d, 5)).collect::<Vec<_>>());
+    assert!(seen.iter().any(|p| p.phase == Phase::Verify && p.done == 5));
+    // No record of the old file survives in the new one.
+    let (old, new) = (
+        format::parse(&old_file, &TEST_POLICY).unwrap(),
+        std::fs::read(fx.path()).unwrap(),
+    );
+    let new = format::parse(&new, &TEST_POLICY).unwrap();
+    for record in &new.records {
+        assert!(old.records.iter().all(|o| o.sealed != record.sealed));
+    }
+    assert!(
+        !super::vault::suffixed(&fx.path(), ".prev").exists(),
+        "the safety copy is removed after the check"
+    );
+    // The old recovery code is void, the new one works, the password still does.
+    drop(vault);
+    let by_old = Vault::open(
+        fx.env.clone(),
+        &fx.path(),
+        Credential::Recovery(&code),
+        OpenOptions::default(),
+    );
+    assert_eq!(by_old.err(), Some(Error::Unlock));
+    let new_code = report.recovery_code.unwrap();
+    let by_new = Vault::open(
+        fx.env.clone(),
+        &fx.path(),
+        Credential::Recovery(&new_code),
+        OpenOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(values(&by_new), before);
+    assert!(fx.open().is_ok());
+}
+
+#[test]
+fn rekey_with_an_absent_key_names_the_lock_instead_of_losing_it() {
+    let fx = Fixture::new();
+    let (mut vault, _) = fx.create(Cipher::XChaCha20Poly1305);
+    vault.add_factor_lock(key(1), "blue").unwrap();
+    let before = std::fs::read(fx.path()).unwrap();
+    let result = vault.rekey(
+        Some(&pw(PASSWORD)),
+        &pw(PASSWORD),
+        None,
+        &NoFactors,
+        ChangeOptions::default(),
+        &mut |_| {},
+    );
+    assert!(matches!(result, Err(Error::FactorsUnavailable(_))));
+    assert_eq!(
+        std::fs::read(fx.path()).unwrap(),
+        before,
+        "nothing was written"
+    );
+}
+
+// ----- recovery code -------------------------------------------------------------------------
+
+#[test]
+fn the_recovery_code_is_grouped_base32_with_a_checksum() {
+    let code = RecoveryCode::generate().unwrap();
+    let text = code.to_text();
+    assert_eq!(text.len(), 56 + 13, "{}", &*text);
+    assert!(text.split('-').all(|group| group.len() == 4));
+    assert!(text
+        .chars()
+        .all(|c| c == '-' || c.is_ascii_uppercase() || ('2'..='7').contains(&c)));
+    let again = RecoveryCode::parse(&text).unwrap();
+    assert_eq!(again.to_text().as_str(), text.as_str());
+    // As typed: lower case, blanks, no dashes.
+    let typed = text.to_lowercase().replace('-', "  ");
+    assert_eq!(
+        RecoveryCode::parse(&typed).unwrap().to_text().as_str(),
+        text.as_str()
+    );
+    // A typo is found by the checksum; so are a short code, a foreign character and nonzero padding.
+    let mut chars: Vec<char> = text.chars().collect();
+    let at = chars.iter().position(|c| *c != '-').unwrap();
+    chars[at] = if chars[at] == 'A' { 'B' } else { 'A' };
+    assert_eq!(
+        RecoveryCode::parse(&chars.iter().collect::<String>()).err(),
+        Some(Error::RecoveryCode)
+    );
+    assert_eq!(
+        RecoveryCode::parse(&text[..text.len() - 5]).err(),
+        Some(Error::RecoveryCode)
+    );
+    assert_eq!(
+        RecoveryCode::parse("1111-1111").err(),
+        Some(Error::RecoveryCode)
+    );
+    assert_eq!(RecoveryCode::parse("").err(), Some(Error::RecoveryCode));
+    // 32 zero bytes: fifty-two A, then the checksum; the checksum is what the format says
+    // (the first 20 bits of SHA-512 over the label and the key), so this is a fixed answer.
+    let zeros = RecoveryCode::parse(&format!("{}AAAA", "A".repeat(52)));
+    assert_eq!(
+        zeros.err(),
+        Some(Error::RecoveryCode),
+        "AAAA is not the checksum of zeros"
+    );
+}
+
+#[test]
+fn the_recovery_code_can_be_checked_and_regenerated() {
+    let fx = Fixture::new();
+    let (mut vault, code) = fx.create(Cipher::XChaCha20Poly1305);
+    assert!(vault.verify_recovery(&code));
+    assert!(!vault.verify_recovery(&RecoveryCode::generate().unwrap()));
+    let fresh = vault.regenerate_recovery().unwrap();
+    assert!(!vault.verify_recovery(&code) && vault.verify_recovery(&fresh));
+    assert_eq!(
+        vault
+            .status()
+            .locks
+            .iter()
+            .filter(|l| l.kind == LockType::Recovery)
+            .count(),
+        1
+    );
+}
+
+// ----- backup and restore --------------------------------------------------------------------
+
+#[test]
+fn a_backup_is_the_vault_in_its_own_format_with_the_chosen_locks() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fixture::new();
+    let (mut vault, code) = fx.create(Cipher::Cascade);
+    vault.put(name("a"), new_entry("1")).unwrap();
+    let recovery_only = vault
+        .status()
+        .locks
+        .iter()
+        .find(|l| l.kind == LockType::Recovery)
+        .unwrap()
+        .id;
+    let folder = TempDir::new().0.join("backups");
+    let file = vault
+        .backup(&folder, &BackupLocks::Only(vec![recovery_only]))
+        .unwrap();
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&file), 0o600);
+    assert_eq!(mode(&folder), 0o700);
+    let stem = file.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(
+        stem.starts_with("patina-vault-") && stem.ends_with(".pvault"),
+        "{stem}"
+    );
+    // Opens with the recovery code, not with the password (that lock is not in it).
+    assert_eq!(
+        Vault::check_backup(&fx.env, &file, Credential::Recovery(&code)),
+        Ok(1)
+    );
+    assert_eq!(
+        Vault::check_backup(
+            &fx.env,
+            &file,
+            Credential::Password {
+                password: &pw(PASSWORD),
+                factors: &NoFactors
+            }
+        )
+        .err(),
+        Some(Error::Unlock)
+    );
+    // A second backup in the same second does not overwrite the first.
+    let second = vault.backup(&folder, &BackupLocks::All).unwrap();
+    assert_ne!(second, file);
+    assert_eq!(
+        vault
+            .backup(&folder, &BackupLocks::Only(vec![[9; 16]]))
+            .err(),
+        Some(Error::NoSuchLock)
+    );
+    assert_eq!(
+        vault.backup(&folder, &BackupLocks::Only(vec![])).err(),
+        Some(Error::LastLock)
+    );
+    // A damaged or foreign file is no backup.
+    let junk = folder.join("junk.pvault");
+    std::fs::write(&junk, b"not a vault").unwrap();
+    assert_eq!(
+        Vault::check_backup(&fx.env, &junk, Credential::Recovery(&code)).err(),
+        Some(Error::BackupInvalid)
+    );
+}
+
+#[test]
+fn a_restore_replaces_the_vault_keeps_the_old_file_and_never_lowers_the_counter() {
+    let fx = Fixture::new();
+    let (mut vault, code) = fx.create(Cipher::XChaCha20Poly1305);
+    vault.put(name("kept"), new_entry("1")).unwrap();
+    let folder = TempDir::new().0.join("backups");
+    let backup = vault.backup(&folder, &BackupLocks::All).unwrap();
+    vault.put(name("later"), new_entry("2")).unwrap();
+    let counter = vault.status().counter;
+    let vault_id = vault.status().vault_id;
+    let current = std::fs::read(fx.path()).unwrap();
+    drop(vault);
+
+    let restored = Vault::restore(
+        fx.env.clone(),
+        &backup,
+        &fx.path(),
+        Credential::Recovery(&code),
+        RestoreOptions::default(),
+    )
+    .unwrap();
+    assert!(restored.get(&name("kept")).is_some() && restored.get(&name("later")).is_none());
+    assert!(restored.status().counter > counter, "above everything seen");
+    assert!(fx.counters.get(&vault_id).unwrap().unwrap().counter > counter);
+    drop(restored);
+    // What was replaced is still there, next to it.
+    let kept: Vec<_> = std::fs::read_dir(fx.path().parent().unwrap())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().contains(".vor-restore-"))
+        .collect();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(std::fs::read(kept[0].path()).unwrap(), current);
+    // The restored vault opens with the password, and the pre-restore file is now an old copy.
+    assert!(fx.open().is_ok());
+    std::fs::write(fx.path(), &current).unwrap();
+    assert!(matches!(fx.open().err(), Some(Error::Rollback { .. })));
+}
+
+#[test]
+fn a_restore_refuses_a_weaker_backup_unless_allowed() {
+    let fx = Fixture::new();
+    let (mut vault, code) = fx.create(Cipher::XChaCha20Poly1305);
+    let folder = TempDir::new().0.join("backups");
+    let weak_backup = vault.backup(&folder, &BackupLocks::All).unwrap();
+    vault
+        .change_password(
+            Some(&pw(PASSWORD)),
+            &pw(PASSWORD),
+            STRONGER,
+            &NoFactors,
+            ChangeOptions::default(),
+        )
+        .unwrap();
+    drop(vault);
+    let refused = Vault::restore(
+        fx.env.clone(),
+        &weak_backup,
+        &fx.path(),
+        Credential::Recovery(&code),
+        RestoreOptions::default(),
+    );
+    assert_eq!(refused.err(), Some(Error::Downgrade));
+    let allowed = Vault::restore(
+        fx.env.clone(),
+        &weak_backup,
+        &fx.path(),
+        Credential::Recovery(&code),
+        RestoreOptions { allow_weaker: true },
+    )
+    .unwrap();
+    assert_eq!(allowed.status().mark_mem_kib, 64);
+}
+
+// ----- import of the 3.0 vault ---------------------------------------------------------------
+
+#[test]
+fn the_import_keeps_a_copy_checks_every_entry_and_leaves_the_old_vault_alone() {
+    use super::super::vault::test_vault;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new();
+    let old_path = dir.0.join("secrets").join("vault");
+    let mut old = test_vault(&old_path);
+    old.put(name("db-prod"), new_entry("pw-1")).unwrap();
+    old.put(name("api.token"), new_entry("tok")).unwrap();
+    drop(old);
+    let old_bytes = std::fs::read(&old_path).unwrap();
+    let info = inspect_legacy(&old_path).unwrap();
+    assert!(!info.security_key && info.size == old_bytes.len() as u64);
+    // A vault of format 2 is no legacy vault, and a missing file is none either.
+    let (env, _) = env();
+    let new_path = dir.0.join("secrets").join("vault2");
+    assert_eq!(
+        inspect_legacy(&dir.0.join("nope")).err(),
+        Some(Error::NoVault)
+    );
+
+    let wrong = migrate_legacy(
+        env.clone(),
+        &old_path,
+        &new_path,
+        &pw("wrong password"),
+        &NoFido,
+        Cipher::XChaCha20Poly1305,
+        SMALL,
+        &mut |_| {},
+    );
+    assert_eq!(wrong.err(), Some(Error::Unlock));
+    assert!(!new_path.exists());
+
+    let mut steps = Vec::new();
+    let migrated = migrate_legacy(
+        env.clone(),
+        &old_path,
+        &new_path,
+        &pw("correct horse battery"),
+        &NoFido,
+        Cipher::Cascade,
+        SMALL,
+        &mut |p| steps.push((p.done, p.total)),
+    )
+    .unwrap();
+    assert_eq!(steps.last(), Some(&(2, 2)));
+    assert_eq!(values(&migrated.vault).len(), 2);
+    assert_eq!(
+        std::fs::read(&old_path).unwrap(),
+        old_bytes,
+        "the old vault is untouched"
+    );
+    assert_eq!(std::fs::read(&migrated.backup).unwrap(), old_bytes);
+    assert_eq!(
+        std::fs::metadata(&migrated.backup)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    assert!(migrated.backup.to_string_lossy().ends_with(".vor-3.1"));
+    // Times and every field came along; the new vault opens from disk.
+    let opened = Vault::open(
+        env.clone(),
+        &new_path,
+        Credential::Password {
+            password: &pw("correct horse battery"),
+            factors: &NoFactors,
+        },
+        OpenOptions::default(),
+    )
+    .unwrap();
+    let e: &Entry = opened.get(&name("db-prod")).unwrap();
+    assert_eq!(
+        (e.value().as_bytes(), e.user(), e.approval()),
+        (&b"pw-1"[..], Some("admin"), Approval::Confirm)
+    );
+    assert!(migrated.vault.verify_recovery(&migrated.recovery_code));
+    // A second import to the same place is refused; the copy is not overwritten.
+    drop((opened, migrated));
+    let again = migrate_legacy(
+        env.clone(),
+        &old_path,
+        &new_path,
+        &pw("correct horse battery"),
+        &NoFido,
+        Cipher::Cascade,
+        SMALL,
+        &mut |_| {},
+    );
+    assert_eq!(again.err(), Some(Error::Exists));
+    assert_eq!(inspect_legacy(&new_path).err(), Some(Error::NotLegacy));
+}
+
+// ----- process hardening ---------------------------------------------------------------------
+
+#[test]
+fn the_process_has_no_core_dumps_once_a_vault_is_used() {
+    let fx = Fixture::new();
+    let (vault, _) = fx.create(Cipher::XChaCha20Poly1305);
+    let status = vault.status();
+    assert!(status.hardening.dumpable_off && status.hardening.core_limit_zero);
+    // SAFETY: plain integer calls and a struct valid for the call.
+    unsafe {
+        assert_eq!(libc::prctl(libc::PR_GET_DUMPABLE), 0);
+        let mut limit = libc::rlimit {
+            rlim_cur: 1,
+            rlim_max: 1,
+        };
+        libc::getrlimit(libc::RLIMIT_CORE, &mut limit);
+        assert_eq!(limit.rlim_cur, 0);
+    }
+    // The vault key is locked where the limit allows (a tiny buffer fits any limit but 0).
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit writes into the struct.
+    unsafe { libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut limit) };
+    if limit.rlim_cur >= 1 << 20 {
+        assert_eq!(status.memory_lock, super::vault::MemoryLock::Locked);
+    }
+}
+
+// ----- texts ---------------------------------------------------------------------------------
+
+#[test]
+fn errors_have_texts_and_name_no_secret() {
+    for error in [
+        Error::NoVault,
+        Error::Unlock,
+        Error::Corrupt,
+        Error::Params,
+        Error::Downgrade,
+        Error::Rollback {
+            file: 1,
+            keyring: 2,
+        },
+        Error::Memory {
+            needed_mib: 1,
+            available_mib: None,
+        },
+        Error::PasswordTooShort,
+        Error::RecoveryCode,
+        Error::Factor(FactorError::Refused),
+        Error::FactorsUnavailable(vec![[0; 16]]),
+        Error::BackupInvalid,
+        Error::NotLegacy,
+    ] {
+        assert!(!error.to_string().is_empty());
+    }
+}
+
+// ----- fuzz seeds ----------------------------------------------------------------------------
+
+fn seed_dir() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fuzz/corpus/vault2")
+}
+
+/// Writes the seeds of the fuzz target `vault2` (run once, by hand):
+/// `PATINA_WRITE_SEEDS=1 cargo test --bin patina write_the_fuzz_seeds -- --ignored`.
+#[test]
+#[ignore = "writes files into fuzz/corpus/vault2; run by hand"]
+fn write_the_fuzz_seeds() {
+    assert!(std::env::var_os("PATINA_WRITE_SEEDS").is_some());
+    let dir = seed_dir();
+    for cipher in Cipher::ALL {
+        let fx = Fixture::new();
+        let (mut vault, _) = fx.create(cipher);
+        vault
+            .put(name("db-prod"), new_entry("first value"))
+            .unwrap();
+        vault
+            .put(name("api.token"), new_entry("second value"))
+            .unwrap();
+        vault.add_factor_lock(key(1), "blue key").unwrap();
+        let vk = vault.vk.as_slice().to_vec();
+        let file = std::fs::read(fx.path()).unwrap();
+        let word = format!("{cipher:?}").to_lowercase();
+        let with_key = |bytes: &[u8]| [&[0u8][..], &vk, bytes].concat();
+        std::fs::write(dir.join(format!("file-{word}-seed")), with_key(&file)).unwrap();
+        if cipher == Cipher::XChaCha20Poly1305 {
+            std::fs::write(dir.join("file-cut-seed"), with_key(&file[..file.len() / 2])).unwrap();
+            std::fs::write(
+                dir.join("file-padded-seed"),
+                with_key(&[&file[..], &[0u8; 8]].concat()),
+            )
+            .unwrap();
+            // The header asks for more than the ceiling (memory field of the first lock).
+            let mut hostile = file.clone();
+            let parsed = format::parse(&file, &TEST_POLICY).unwrap();
+            let at =
+                parsed.slots[0].header_bytes.as_ptr() as usize - file.as_ptr() as usize + 26 + 1;
+            hostile[at..at + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+            std::fs::write(dir.join("file-hostile-memory-seed"), with_key(&hostile)).unwrap();
+            let entry = vault
+                .entries()
+                .next()
+                .map(|(n, e)| super::entry::encode(n, e).unwrap())
+                .unwrap();
+            std::fs::write(
+                dir.join("entry-seed"),
+                [&[1u8][..], entry.as_slice()].concat(),
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn the_committed_fuzz_seeds_are_real_vaults() {
+    let mut opened = 0;
+    for entry in std::fs::read_dir(seed_dir()).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let bytes = std::fs::read(&path).unwrap();
+        if let Some(rest) = name
+            .strip_prefix("file-")
+            .filter(|_| bytes.first() == Some(&0))
+        {
+            let (key, file) = bytes[1..].split_at(32);
+            let parsed = format::parse(file, &TEST_POLICY);
+            let vk = crate::modules::secrets::vault::LockedBytes::from_slice(key);
+            match rest {
+                r if r.starts_with("hostile") => {
+                    assert_eq!(parsed.err(), Some(Error::Params), "{name}")
+                }
+                r if r.starts_with("cut") || r.starts_with("padded") => {
+                    assert!(parsed.is_err(), "{name}")
+                }
+                _ => {
+                    assert_eq!(
+                        super::image::open_records(&parsed.unwrap(), &vk).map(|e| e.len()),
+                        Ok(2),
+                        "{name}"
+                    );
+                    opened += 1;
+                }
+            }
+        } else if name == "entry-seed" {
+            assert!(super::entry::decode(&bytes[1..]).is_some());
+        }
+    }
+    assert_eq!(opened, 3, "one file seed per cipher");
+}

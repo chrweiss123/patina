@@ -4,7 +4,7 @@
 //!
 //! * `prctl(PR_SET_DUMPABLE, 0)`: the process is not dumped by the kernel and other processes of
 //!   the same user cannot `ptrace` it or read its memory through `/proc/<pid>/mem`;
-//! * `setrlimit(RLIMIT_CORE, 0)`: no core file, whatever the system's pattern says.
+//! * `setrlimit(RLIMIT_CORE)` with a soft limit of 0: no core file, whatever the system's pattern says.
 //!
 //! Key buffers also are `mlock`ed and `MADV_DONTDUMP` (`LockedBytes`); this covers the rest of
 //! the process (a password typed into a text field, for instance).
