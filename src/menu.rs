@@ -1394,7 +1394,10 @@ pub fn overlay<'a>(
 
 /// The card of `items` and `extras`, drawn in `size` (`size_of` them, or less: then the rows
 /// scroll, `scrolls`).
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one card: its rows, their sources, size, scrolling, fade and highlight"
+)]
 fn menu_widget<'a>(
     items: &[Item],
     extras: &[Extra],
