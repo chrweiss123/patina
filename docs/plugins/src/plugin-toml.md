@@ -9,7 +9,7 @@ ship.
 id = "alarm-list"              # a-z, 0-9 and "-", at most 40 characters; the folder name
 name = "Alarm list"
 version = "1.2.0"              # X.Y.Z, nothing else
-api = 7
+api = 7                        # or "7.1" for a plugin that needs API 7.1 (see What is new)
 authors = ["Jane Doe <jane@example.org>"]   # 1 to 8
 license = "MIT OR Apache-2.0"
 description = "The open alarms of a monitoring server"   # one line, at most 200 characters
@@ -65,6 +65,11 @@ These rules tie the lists together:
 - When the plugin starts, Patina compares what `init` registers with `[docks]` and the settings
   pages. More, less or other ids refuse the plugin, and the message lists every difference. The
   user decided about the rights on the strength of this file, so the plugin cannot add more later.
+
+Since 7.1 (`api = "7.1"`): `code_marks = true` for marks decided by code, and `[docks.enabled_by]`
+that maps `"<kind>.<id>"` to the key of a flag setting ([details](api-71.md)). `[commands]`
+has `patina`, the list of Patina commands the plugin may start (at most 16) with the right
+`commands.patina`.
 
 ## `[net]`
 

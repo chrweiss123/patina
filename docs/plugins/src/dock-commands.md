@@ -53,5 +53,6 @@ the arguments as text.
   on one chord with overlapping `applies` are shown as a conflict in the settings; the user
   resolves it.
 - A plugin runs commands with `commands.run` ([right](rights.md), resource: the command id); the
-  command's own `right` is checked as well.
+  command's own `right` is checked as well. A command of Patina needs `commands.patina` and the
+  user's confirmation ([API 7.1](api-71.md#patina-commands)).
 - Up to 256 commands and 256 shortcuts per plugin.

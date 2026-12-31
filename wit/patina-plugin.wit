@@ -634,7 +634,9 @@ interface panes {
 
 
 /// Right `commands.run`, resource = the command id. The command goes through the rights check of
-/// its own `right` as well.
+/// its own `right` as well. A command of Patina (7.1) needs the right `commands.patina` and an id
+/// of the manifest's `[commands] patina` list; the user confirms every run, and the call returns
+/// when the question is asked (the arguments are typed by the command's schema).
 interface commands {
     use types.{error};
     run: func(id: string, args: list<tuple<string, string>>) -> result<_, error>;
@@ -704,13 +706,13 @@ interface env {
     }
     now: func() -> clock;
     /// The language of the interface: `en` or `de`. When it changes, the plugin gets an event of
-    /// the kind `locale` (data `{"language":"de"}`) without asking for it.
+    /// the kind `locale.changed` (data `{"language":"de"}`) without asking for it.
     language: func() -> string;
 }
 
 /// Right `files.dialog` (7.1): files the user picks in a dialog of Patina, nothing else. The
 /// plugin never learns a path and never lists a folder. Both calls return at once; the dialog
-/// stays open as long as the user likes, and the answer is an event of the kind `file`
+/// stays open as long as the user likes, and the answer is an event of the kind `file.chosen`
 /// (`{"id":..,"kind":"open"|"save","name":..,"size":..,"ok":..}`; `name` is the file name
 /// without its folder). At most one dialog at a time and four a minute per plugin.
 interface files {

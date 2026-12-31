@@ -18,7 +18,11 @@ script gets `denied` for it. Every call is checked again at run time.
 | `pane.selection` | the pane | the selected text of a pane |
 | `pane.cwd` | the pane | a pane's working directory |
 | `pane.send` | the pane | typing text into a pane (every use asks) |
-| `commands.run` | the command id | running a command of Patina or another plugin |
+| `commands.run` | the command id | running a command of another plugin |
+| `commands.patina` | the command id | (7.1) running a command of Patina from the manifest list; every run is confirmed |
+| `pane.host` | the pane | (7.1) the host, user, protocol and port of a pane's connection |
+| `dock.open` | | (7.1) opening the plugin's own sidebar view without a user action |
+| `files.dialog` | `open` or `save` | (7.1) one file the user picks in a dialog of Patina |
 | `events.<kind>` | | receiving events of that kind ([events](dock-data.md)) |
 | `events.publish` | | publishing events of its own (also asks the engine right `data.channel.publish`, so a policy can forbid it) |
 | `ui.toast` | | a short notice |
@@ -39,7 +43,8 @@ script gets `denied` for it. Every call is checked again at run time.
 A plugin that can read a pane (`pane.read`, `pane.selection`) and can also send (`pane.send`),
 reach the network (`net.fetch`) or publish data is marked **powerful** in the install review,
 the plugin list and the rights prompts, because what it reads could leave through the second
-right. There is no right for files or programs: a plugin has none.
+right. There is no right for programs, and none for files except `files.dialog`, where the user picks
+the one file: a plugin never gets a path.
 
 ## Consent
 

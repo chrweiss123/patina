@@ -88,7 +88,14 @@ struct Declared(BTreeSet<String>);
 
 impl RightGate for Declared {
     fn check(&self, _: &PluginId, right: &Right, _: Option<&str>) -> Gate {
-        if self.0.contains(&right.0) {
+        // An event right is named by the family of the kind (`events.focus` for `focus.changed`),
+        // as the app's gate does.
+        let family = right
+            .0
+            .strip_prefix("events.")
+            .and_then(|kind| kind.split('.').next())
+            .map(|family| format!("events.{family}"));
+        if self.0.contains(&right.0) || family.is_some_and(|f| self.0.contains(&f)) {
             Gate::Allow
         } else {
             Gate::Deny(format!("{} is not in plugin.toml", right.0))
@@ -218,8 +225,13 @@ impl Loaded {
     fn assert_only_declared_rights(&self) {
         for call in self.api.calls() {
             let right = call.rsplit(' ').next().unwrap().split('[').next().unwrap();
+            // `events.focus.changed` is asked for as `events.focus`.
+            let right = match right.strip_prefix("events.") {
+                Some(kind) => format!("events.{}", kind.split('.').next().unwrap_or(kind)),
+                None => right.to_owned(),
+            };
             assert!(
-                right == "dock.register" || self.manifest.rights.iter().any(|r| r == right),
+                right == "dock.register" || self.manifest.rights.iter().any(|r| *r == right),
                 "{call}: the right {right} is not in plugin.toml"
             );
         }
@@ -661,6 +673,65 @@ fn example_ip_marks() {
     assert!(calls
         .iter()
         .any(|c| c.starts_with("refresh dock.refresh[ip-marks.inspected]")));
+    p.assert_only_declared_rights();
+}
+
+// ---------------------------------------------------------------------------------------------
+// board-71 (Lua, API 7.1)
+// ---------------------------------------------------------------------------------------------
+
+fn checkboxes(t: &Tree) -> Vec<(String, bool)> {
+    t.nodes
+        .iter()
+        .filter_map(|n| match &n.kind {
+            Kind::Checkbox(c) => Some((n.id.clone().unwrap_or_default(), c.checked)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn example_board_71() {
+    let p = load_lua("board-71");
+    let c = p.init();
+    // Two coloured counters in one status bar item.
+    assert!(matches!(&c.bar_items[0].content, ItemContent::Counters(v) if v.len() == 2));
+
+    // Three open tasks; a click on a box is a change event and the next tree is struck through.
+    let t = p.view("board");
+    assert_eq!(checkboxes(&t).len(), 3);
+    assert!(t
+        .nodes
+        .iter()
+        .all(|n| !matches!(&n.kind, Kind::Text(x) if x.spans.iter().any(|s| s.strike))));
+    p.ui(
+        "board",
+        UiEvent::Change(UiChange {
+            target: target("task-2", None),
+            value: "true".into(),
+        }),
+    );
+    let t = p.view("board");
+    assert!(checkboxes(&t).contains(&("task-2".to_owned(), true)));
+    assert!(t
+        .nodes
+        .iter()
+        .any(|n| matches!(&n.kind, Kind::Text(x) if x.spans.iter().any(|s| s.strike))));
+    let calls = p.api.calls();
+    assert!(
+        calls.iter().any(|c| c.starts_with("events_publish")),
+        "{calls:?}"
+    );
+
+    // The commands: open the own view; reconnect with no known pane says so.
+    p.command("open-board", &[]).unwrap();
+    p.command("reconnect", &[]).unwrap();
+    let calls = p.api.calls();
+    assert!(
+        calls.iter().any(|c| c.starts_with("open_view")),
+        "{calls:?}"
+    );
+    assert!(!calls.iter().any(|c| c.starts_with("run_command")));
     p.assert_only_declared_rights();
 }
 
