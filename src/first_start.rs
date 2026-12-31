@@ -774,8 +774,8 @@ mod tests {
             .truncate(false)
             .open(b.state.join("patina/session.json.lock"))
             .unwrap();
-        // SAFETY: `flock` on a descriptor that `file` owns.
         assert_eq!(
+            // SAFETY: `flock` on a descriptor that `file` owns.
             unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
             0
         );
