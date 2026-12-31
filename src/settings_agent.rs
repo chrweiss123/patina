@@ -248,6 +248,14 @@ fn place_title(place: ExecPlace) -> &'static str {
     }
 }
 
+fn keep_title(keep: KeepHistory) -> &'static str {
+    match keep {
+        KeepHistory::Off => tr("Never"),
+        KeepHistory::Ask => tr("Ask"),
+        KeepHistory::Case => tr("Always, into the case file"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -367,13 +375,5 @@ mod tests {
         crate::policy::set_text_for_test("version = 3\n");
         crate::i18n::set_language(crate::i18n::Lang::En);
         crate::colors::set_scheme(crate::schemes::Scheme::PatinaDark);
-    }
-}
-
-fn keep_title(keep: KeepHistory) -> &'static str {
-    match keep {
-        KeepHistory::Off => tr("Never"),
-        KeepHistory::Ask => tr("Ask"),
-        KeepHistory::Case => tr("Always, into the case file"),
     }
 }

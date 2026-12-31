@@ -1512,13 +1512,10 @@ fn draft_card(draft: &super::session::Draft) -> Element<'_, Message> {
         }
     }
     if draft.redacted > 0 {
-        parts.push(
-            ui::badge(
-                crate::modules::ai::tn("doc-card-redacted", draft.redacted),
-                Hue::Success,
-            )
-            .into(),
-        );
+        parts.push(ui::badge(
+            crate::modules::ai::tn("doc-card-redacted", draft.redacted),
+            Hue::Success,
+        ));
     }
     if let Some(error) = &draft.error {
         parts.push(ui::Notice::new(ui::Severity::Warning, error.clone()).into());
