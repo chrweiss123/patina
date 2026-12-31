@@ -69,7 +69,12 @@ pub use name::{NameError, SecretName};
 
 use format::{Header, OpenError, FIDO_SALT_LEN, MAX_FILE};
 use kdf::{argon2id, random, vault_key, KdfError, SALT_LEN};
-use memory::LockedBytes;
+
+// For the vault format 2 (../vault2/), which reuses the locked memory, the entry model and the
+// names, and reads this format for the import into it.
+pub(crate) use kdf::os_random;
+pub(crate) use memory::{ct_eq, LockedBytes};
+pub(crate) use model::{MAX_ENTRIES, MAX_NOTE, MAX_REFERENCE, MAX_USED_IN, MAX_USER};
 
 /// The Argon2 parameters vaults are made, opened and changed with (small ones in tests, so
 /// the tests of the settings page and the app need no half second per unlock).
@@ -112,6 +117,40 @@ pub(crate) fn test_vault(path: &Path) -> Vault {
         &kdf::tests::TEST_POLICY,
     )
     .expect("test vault")
+}
+
+/// What the header of a version 1 vault file says (for the import into the vault format 2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LegacyHeader {
+    pub kdf: KdfParams,
+    pub security_key: bool,
+}
+
+/// The header of `file` if it is a version 1 vault of this Patina; `None` otherwise.
+pub(crate) fn legacy_header(file: &[u8]) -> Option<LegacyHeader> {
+    let parsed = format::parse(file, &policy()).ok()?;
+    Some(LegacyHeader {
+        kdf: parsed.header.kdf,
+        security_key: parsed.header.fido.is_some(),
+    })
+}
+
+/// The entries of a version 1 vault file: opened with the password (and the security key, if it
+/// has one) and read, nothing written (`Vault::unlock` would encrypt an old file again with
+/// stronger parameters, which an import must not do to the original).
+pub(crate) fn legacy_entries(
+    file: &[u8],
+    password: &Password,
+    fido: &dyn Fido2,
+) -> Result<BTreeMap<SecretName, Entry>, Error> {
+    let parsed = format::parse(file, &policy())?;
+    let answer = match &parsed.header.fido {
+        Some(header) => Some(fido.hmac_secret(&header.credential, &header.salt)?),
+        None => None,
+    };
+    let key = derive(password, &parsed.header, answer.as_ref())?;
+    let plaintext = format::open(&key, &parsed)?;
+    format::decode_entries(&plaintext).ok_or(Error::Damaged)
 }
 
 /// Whether a vault file exists at `path` (a regular file, not through a link).

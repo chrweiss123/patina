@@ -106,6 +106,7 @@
 - [Settings](settings.md)
 - [Configuration file](configuration.md)
 - [Files and formats](formats.md)
+- [The vault format 2](vault-format.md)
 - [Export and import](export-import.md)
 
 # Reference

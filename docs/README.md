@@ -115,6 +115,7 @@ for writing plugins.
 - [Settings](settings.md), languages
 - [Configuration file](configuration.md)
 - [Files and formats](formats.md): where Patina keeps its files, format versions, backups, what is stable
+- [The vault format 2](vault-format.md): the encrypted vault file of 3.1, its keys and protections, and the API for the code that uses it
 - [Export and import](export-import.md)
 
 ## Reference

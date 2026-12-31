@@ -189,6 +189,8 @@ mod patina {
             #[path = "../../../fuzz/src/secrets_app_stub.rs"]
             pub mod app;
             pub mod vault;
+            // The vault format 2: its parser and the opening of its entries (no files, no keyring).
+            pub mod vault2;
         }
         pub mod checks {
             pub mod de_check_profiles;
@@ -419,6 +421,7 @@ mod team;
 mod times;
 mod tmux;
 mod tunnel_files;
+mod vault2_files;
 mod vault_files;
 mod wireguard;
 mod workspace_file;
@@ -473,6 +476,7 @@ pub use team::{team_entry, team_wire};
 pub use times::{timestamp, tzif};
 pub use tmux::tmux_control;
 pub use tunnel_files::tunnels_toml;
+pub use vault2_files::vault2;
 pub use vault_files::vault;
 pub use wireguard::wireguard_conf;
 pub use workspace_file::workspace_file;
