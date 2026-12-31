@@ -387,6 +387,7 @@ impl App {
                     kind: pill_kind(reading.color),
                     command: None,
                     tree: None,
+                    agent: None,
                 })
             })
             .collect()

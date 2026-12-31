@@ -897,8 +897,10 @@ every key.
   (`ceiling = ["ai.agent.read=ask"]`). (2) The line is word for word on the allow list
   ("Allow list"; never with `;`, `&`, `|`, redirections, `$`, backquotes, parentheses,
   braces, backslashes or line breaks). (3) "Autonomous", which runs every command, with
-  no time limit; the user switches it on per window after a warning, it is never stored
-  or set by configuration, the panes show it in red, and the system policy can forbid it
+  no time limit; it is offered only when the user switched on `[agent] autonomous` (off by
+  default), the user then switches it on per window after a warning whose default button is
+  Cancel, it is never stored, the window shows a red banner with the panic button and the
+  panes show it in red, and the system policy can forbid it
   (`deny = ["ai.agent.autonomous"]`). A live host, a broadcast, a run after a possible
   prompt injection (also one hidden with invisible characters or lookalike letters, in
   English or German) and a command that names a credential are asked or refused at every

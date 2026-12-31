@@ -9,7 +9,7 @@ use crate::schemes::Scheme;
 use crate::shots::{shot, terminal_lines};
 use iced::Size;
 
-const SIZE: Size = Size::new(1100.0, 720.0);
+const SIZE: Size = Size::new(1100.0, 900.0);
 
 fn variants() -> Vec<(Lang, Scheme, String)> {
     let mut all = Vec::new();
@@ -118,7 +118,8 @@ fn the_ai_bar_and_page() {
             Some(std::time::SystemTime::now() - Duration::from_secs(754));
         shot(&app, SIZE, &out, &format!("bar-autonomous-{tag}"));
 
-        // A command runs beside the pane: the running strip.
+        // A command runs beside the pane: the running strip (reading is free again).
+        crate::policy::set_text_for_test("version = 3\n");
         server.set_reply("```tool\n{\"tool\":\"run\",\"command\":\"journalctl -u nginx\"}\n```\n");
         let mut app = fresh(&server, &dir, lang, scheme);
         app.settings.agent.place = ExecPlace::Channel;
@@ -160,8 +161,25 @@ fn the_ai_settings_page() {
             let mut dialog =
                 State::with_hosts(crate::settings_hosts::State::with_paths(None, None));
             dialog.category = Category::Ai;
+            // Two providers (one approved, one not yet) so the agent's cards show.
+            let provider = |id: &str, name: &str, approved: bool| Provider {
+                id: id.into(),
+                name: name.into(),
+                kind: Kind::Ollama,
+                url: "http://127.0.0.1:11434".into(),
+                model: "llama3:8b".into(),
+                approved: approved.then(|| "http://127.0.0.1:11434".to_owned()),
+            };
             dialog.modules.set_rows(app.modules.rows());
             app.settings_dialog = Some(dialog);
+            app.ai.config = Config {
+                enabled: true,
+                providers: vec![
+                    provider("p1", "Local", true),
+                    provider("p2", "Bastion", false),
+                ],
+            };
+            app.ai_page_refresh();
             app.w.anims.settle(|_| true);
             shot(
                 &app,

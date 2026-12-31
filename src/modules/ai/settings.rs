@@ -354,31 +354,36 @@ fn list_section(state: &State) -> Element<'_, Message> {
                 let port = crate::modules::ai::levels::port_of(&endpoint.base, endpoint.secure);
                 crate::rights_app::ai_provider_allowed(&endpoint.host, port)
             });
-        let badge = if !allowed {
-            Some(tr("not allowed by the system policy"))
+        // The approval state is a chip: only an approved provider is ever sent a request.
+        let (state_text, hue) = if !allowed {
+            (
+                tr("not allowed by the system policy"),
+                crate::ui::Hue::Danger,
+            )
+        } else if provider.is_approved() {
+            (tr("approved"), crate::ui::Hue::Success)
         } else {
-            (!provider.is_approved()).then(|| crate::modules::ai::t("not-approved"))
+            (
+                crate::modules::ai::t("not-approved"),
+                crate::ui::Hue::Warning,
+            )
         };
+        // The key itself is never shown, only where it is kept and whether it is there.
         let hint = format!(
-            "{} · {} · {} · {}",
+            "{} · {} · {}",
             provider.kind.label(),
             crate::cleantext::one_line_max(&crate::present_view::shown(&provider.url), 40),
-            if provider.model.is_empty() {
-                tr("no model")
-            } else {
-                provider.model.as_str()
-            },
             key_text(data, &provider.id)
         );
         let selected = state
             .form
             .as_ref()
             .is_some_and(|form| form.id == provider.id);
-        rows.push(list_row(
+        rows.push(provider_row(
             group,
             msg(Msg::Select(provider.id.clone())),
             provider.label(),
-            badge,
+            crate::ui::badge(state_text, hue),
             hint,
             selected,
         ));
@@ -393,6 +398,33 @@ fn list_section(state: &State) -> Element<'_, Message> {
         Some(tr("Providers")),
         vec![column(rows).spacing(dim::space_xs()).into()],
     )
+}
+
+/// A provider of the list: its name and model with the approval chip, below it the kind, the
+/// address and where the key is. A keyboard stop of `group`; pressing it opens the form.
+fn provider_row<'a>(
+    group: u32,
+    message: Message,
+    name: String,
+    chip: Element<'a, Message>,
+    hint: String,
+    selected: bool,
+) -> Element<'a, Message> {
+    let top = row![
+        text(name).size(dim::font_ui()).width(Length::Shrink),
+        space::horizontal(),
+        chip
+    ]
+    .spacing(dim::space_m())
+    .align_y(iced::Alignment::Center);
+    let content = column![top, muted(hint)].spacing(dim::space_xxs());
+    let radius = dim::radius_button();
+    let item = iced::widget::button(content)
+        .on_press(message.clone())
+        .width(Length::Fill)
+        .padding([dim::space_xs(), dim::space_m()])
+        .style(overlay::row_style(selected, radius));
+    focus::control(item, Spec::list_row(group, Some(message)), radius)
 }
 
 fn text_field<'a>(

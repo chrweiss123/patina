@@ -926,7 +926,7 @@ fn an_item_that_fits_two_bars_is_one_row_and_lands_in_the_bar_it_is_dropped_on()
     assert_eq!(rig.state.family_bars(&clock), [Bar::TopBar, Bar::StatusBar]);
     // Dropped on the status bar: the item of that bar is placed, not the row's first one.
     assert!(rig.drag(&clock, Some((Bar::StatusBar, 0))).changed);
-    assert_eq!(rig.bar(Bar::StatusBar), ["clock-status"]);
+    assert_eq!(rig.bar(Bar::StatusBar), ["clock-status", "agent"]);
     assert!(!rig.bar(Bar::TopBar).contains(&"clock".to_owned()));
     // What is left of the row is the other bar's item.
     assert_eq!(rows(&rig), ["clock"]);

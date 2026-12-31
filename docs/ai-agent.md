@@ -18,7 +18,9 @@ agent** in the command palette, or **AI assistance for this pane** in a pane's c
 (the agent then works in that pane). It takes the place of the chat in the sidebar; its **AI
 chat** button goes back.
 
-1. **Rights**: what the agent may do with its commands (see [Rights](#rights)).
+1. **Rights**: what the agent may do with its commands (see [Rights](#rights)). The panel
+   shows them as a stepper, **‹ Reads free, ask before changes ›**: click the arrows, or
+   focus it and press Left and Right. A level the policy forbids is not in the row.
 2. **Reach**: **This pane** (the focused one, or the one whose context menu opened the
    agent), **Chosen panes** (tick them with a click, or with the arrow keys
    and Space; at most 8) or **All panes** of the window (the first
@@ -28,28 +30,38 @@ chat** button goes back.
    focused pane when that pane is on this computer. Leave it empty for a task without files.
 4. **Task**: what the agent should find out. **Start** (or Enter) begins a run.
 
-The panel names the panes of the run and marks an ssh host. With several panes each
+The panel names the panes of the run in chips (**Reach**, with the folder) and marks an ssh
+host. With several panes each
 proposed command is offered once for each pane ("For …:"), and the model hears how many
 panes there are and which are remote, never their names.
 
-Below the panes a line shows what the run does (waiting for the model, the model answers,
-reading files, a command runs, waiting for you), its requests (at most 40), and about how
-many tokens went out and came back (four bytes count as one token; the provider does not
-report them). **Stop** ends the run at any time.
+A card at the top shows what the run does (waiting for the model, the model answers,
+reading files, a command runs, waiting for you) and how many approvals wait, its requests
+(at most 40), and about how many tokens went out and came back (four bytes count as one
+token; the provider does not report them). It holds the red **Panic** button. While a command
+runs beside the pane or in it, a strip under the card names the command, the pane, where it
+runs and for how long, with **Cancel**. **Stop** ends the run at any time.
 
-Every step shows in the panel's log:
+Every step shows in the panel's log, in compact cards:
 
 - **Listed the folder**: how many files (the listing goes with the task; no content yet).
 - **Read …**: a file the model asked for, how many of its bytes were sent, or why it was
   not read.
 - **Sent … bytes to …**: each request, with its size.
 - The model's answer.
-- Each proposed command: **Run…** opens the approval dialog, **Skip** drops it. A command
-  that only reads runs by itself (unless the rights say otherwise); a command that names a
-  credential is shown with the reason and cannot be run.
+- Each proposed command is an **approval card** with a chip for what the classifier made of
+  it: **read** (only reads), **writes** (may change something) or **credential: denied**
+  (never runs). **Run…** opens the approval dialog (**Alt+R**), **Edit** puts the command
+  into the input line of its pane, never with Enter (**Alt+E**), **Deny** drops it
+  (**Alt+D**). The keys act on the first command that waits and are named in the tooltips.
+  A command that only reads runs by itself (unless the rights say otherwise); a command that
+  names a credential is shown with the reason and cannot be run. A card of a live host says
+  so. The octagon on an open card is the panic button.
+- **Hint to the AI**: an [event hint](#events), in a muted line, when the hints are on.
 - After a command ran: **Send output to the agent** sends what it printed; nothing is sent
-  without this click (unless the command ran without the dialog, see [Rights](#rights)). The output is the command's block when the shell marks its commands
-  (shell integration), else the pane's last 60 lines.
+  without this click (unless the command ran without the dialog, see [Rights](#rights)). The
+  output is the command's block when the shell marks its commands (shell integration), else
+  the pane's last 60 lines. The card folds open and shut with a click on its header.
 
 While the agent waits for the next step you can write to it in the field (**Send**).
 
@@ -87,10 +99,15 @@ the answer have ended, in one message.
   braces, a backslash or a line break never matches, so an allowed command cannot carry
   another one.
 - **Autonomous** is for a task you watch and trust, for example in a test environment.
-  It is switched on only by you, for this window and this session: choose it, read the
-  warning, click **Switch on**. It is never stored (a new start, a new window or a new run
-  begins without it) and nothing sets it in `config.toml`. While it is on, the panes of the
-  run show a red **AI autonomous** mark and the panel a red chip. It ends with **Stop**,
+  It is not offered until you switch on **Offer autonomous mode** (Settings → AI assistant,
+  `[agent] autonomous`, off by default). Then it is switched on only by you, for this window
+  and this session: choose it, read the warning (what runs without asking, that there is no
+  time limit, that live hosts still ask; **Cancel** has the focus, so Enter does not switch it
+  on), click **Switch on**. It is never stored (a new start, a new window or a new run
+  begins without it). While it is on, the window shows a red banner across the top
+  (**AI autonomous**, since when, how long, **Panic**), the panel has a red frame and a chip
+  with the time since it began, the status bar item turns red and the panes of the run show
+  a red **AI autonomous** mark. It ends with **Stop**,
   **New run**, **Panic**, another choice of rights or a run that stops at one of its
   [limits](#limits). It still asks (the dialog) for:
   - a **live host** and a pane that takes part in a **broadcast**, every time;
@@ -127,7 +144,9 @@ reads: **a command finished** (with its exit code), **an error** (a failed comma
 output**. A hint holds no output, no command and no host name, so it cannot carry a secret
 or an instruction. Hints of the same kind in a pane are merged, at most one message of at
 most two lines goes out per five seconds, and a hint never starts a request by itself: it
-rides on the next one. The agent reads the pane to learn more.
+rides on the next one. The agent reads the pane to learn more. The panel shows each hint in a
+muted line. **Event hints** (Settings → AI assistant, `[agent] hints`, on by default) switches
+them off: nothing is shown and nothing goes to the model.
 
 ## Where commands run
 
@@ -175,7 +194,12 @@ live host warning on top. Presentation mode masks the dialog like every other.
 ## Panic
 
 **Ctrl+Shift+Alt+S** (command `ai.panic`, **AI agent: panic**) works everywhere in Patina,
-also with a dialog open or a text field in front. It does five things at once:
+also with a dialog open or a text field in front. The same button, an octagon with the label
+**Panic** in the danger colour, stands where you will look for it while the AI is active: in
+the card at the top of the AI panel (always, while a run or autonomous mode is active), in
+the autonomous banner, as an icon on an open approval card, in the status bar (the **AI
+agent** item shows **AI active · Panic**, and is hidden while nothing runs; add or remove it in
+customise mode) and in the command palette. It does five things at once:
 
 1. cancels the request under way;
 2. ends the commands running beside the pane (their processes are killed);
@@ -185,10 +209,33 @@ also with a dialog open or a text field in front. It does five things at once:
 5. takes back every right: autonomous mode and the allow list are off, the level is **Run
    after approval**, and approvals or grants the agent had are forgotten.
 
-It then writes a report into the step log: what ran, what was ended, what was dropped, and
-which rights were taken back. The request log gets a line with counts only. Entries the agent
+It then shows a report in a card at the top of the AI panel that stays until you click
+**Dismiss** (or start a new run): what ran, what was ended, what was dropped, and which
+rights were taken back. The status bar item then reads **AI stopped · report** and opens the
+panel. The request log gets a line with counts only. Entries the agent
 already wrote to the case file stay (the case file only grows); the report says how many.
 Without a run it only says so.
+
+## The settings page
+
+Settings → AI assistant holds the agent's cards below the providers (they show once a
+provider exists). The page is a [sensitive page](settings-pages.md): changes wait for
+**Apply**, and each row has its **Reset**.
+
+- **Providers**: each with a chip for its approval (**approved**, **not approved**, **not
+  allowed by the system policy**), name and model, kind, address and where its key is kept
+  (the system keyring; the key is never shown).
+- **What the AI agent may do**: reading is free, writing and changing asks first,
+  credentials are blocked. These are fixed by Patina; where the system policy changed one,
+  the row carries a lock. **Offer autonomous mode** (`[agent] autonomous`, off by default) is
+  the one choice; it does not switch autonomous mode on, only lets a window ask for it.
+- **Where commands run**: **Beside the pane** (default) or **In the pane**, see [Where
+  commands run](#where-commands-run) (`[agent] place`).
+- **Reach and hints**: **Panes the AI may read at the start**, **This pane** (default) or
+  **All panes** (`[agent] reach`; a panel starts with it, and can change it per run), and
+  **Event hints** (`[agent] hints`).
+- **Plugin data**: the plugins whose published `ai.*` data the agent may read (`[agent]
+  plugins`), see below.
 
 ## Plugin data
 

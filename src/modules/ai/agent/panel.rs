@@ -332,7 +332,21 @@ impl App {
                 look.radius.l,
             ));
         } else if let Some(run) = &state.run {
-            bottom.push(reach_chips(run));
+            let stop = (phase == Some(Phase::Idle)).then(|| {
+                action(
+                    tr("Stop"),
+                    Kind::Ghost,
+                    Some(panel_message(Msg::Stop)),
+                    Some(tr("Ends the run and every step that waits").to_owned()),
+                )
+            });
+            let mut line = row![reach_chips(run)]
+                .spacing(look.space.s)
+                .align_y(Alignment::End);
+            if let Some(stop) = stop {
+                line = line.push(stop);
+            }
+            bottom.push(line.into());
         }
         let placeholder = if starting {
             crate::modules::ai::t("task-e-g-analyse-the-log-files-in-this-folder")
@@ -378,14 +392,6 @@ impl App {
                 .align_y(Alignment::Center)
                 .into(),
         );
-        if phase == Some(Phase::Idle) {
-            bottom.push(action(
-                tr("Stop"),
-                Kind::Ghost,
-                Some(panel_message(Msg::Stop)),
-                Some(tr("Ends the run and every step that waits").to_owned()),
-            ));
-        }
         column(top)
             .spacing(look.space.m)
             .push(log)
@@ -423,26 +429,28 @@ impl App {
             _ => (Hue::Danger, tr("Autonomous mode is on").to_owned()),
         };
         let tone = hue.tone(&look);
-        let mut head = row![
+        let head = row![
             dot(tone.solid),
             ui::label(line, look.font.body, c.text)
                 .font(fonts::UI_SEMIBOLD)
-                .width(Length::Fill)
+                .width(Length::Fill),
+            panic_button(),
         ]
         .spacing(look.space.s)
         .align_y(Alignment::Center);
+        let mut parts: Vec<Element<'a, Message>> = vec![head.into()];
+        let mut meta = Row::new().spacing(look.space.s).align_y(Alignment::Center);
         if waiting {
-            head = head.push(ui::badge(
+            meta = meta.push(ui::badge(
                 count_text(snap.pending.len(), "1 waiting", "{count} waiting"),
                 Hue::Warning,
             ));
         }
-        let mut parts: Vec<Element<'a, Message>> = vec![head.into()];
-        let mut meta = Row::new().spacing(look.space.s).align_y(Alignment::Center);
         if autonomous {
             meta = meta.push(ui::badge(self.autonomous_text(win), Hue::Danger));
         }
         if let Some(run) = win.agent.run.as_ref().filter(|_| snap.active) {
+            // The provider and model are on the pane's mark already.
             meta = meta.push(muted(fill(
                 tr("Request {round} of {max} · about {sent} tokens out, {received} in"),
                 &[
@@ -452,29 +460,20 @@ impl App {
                     ("received", &tokens(run.received).to_string()),
                 ],
             )));
-            meta = meta.push(muted(run.provider_label.clone()));
         }
         parts.push(meta.wrap().into());
-        if autonomous {
-            let suspect = win.agent.run.as_ref().is_some_and(|run| run.suspect);
+        // The banner and the rights line say what autonomous mode means; only a warning that
+        // changes it is added here.
+        if autonomous && win.agent.run.as_ref().is_some_and(|run| run.suspect) {
             parts.push(
                 ui::label(
-                    tr(if suspect {
-                        "A text may hold instructions to the AI: commands ask again in this run."
-                    } else {
-                        "Every command runs without asking. Live hosts, credentials and a possible prompt injection still stop it."
-                    }),
+                    tr("A text may hold instructions to the AI: commands ask again in this run."),
                     look.font.small,
                     c.danger.text,
                 )
                 .into(),
             );
         }
-        parts.push(
-            row![space::horizontal(), panic_button()]
-                .align_y(Alignment::Center)
-                .into(),
-        );
         let (fill_color, edge) = if autonomous {
             (c.danger.soft, c.danger.solid)
         } else {
@@ -550,6 +549,18 @@ impl App {
             Spec::adjust(step(less), step(more)),
             look.radius.l,
         );
+        // While a run goes on the log needs the room: the stepper alone, its meaning in a tip.
+        if state
+            .run
+            .as_ref()
+            .is_some_and(|run| run.phase != Phase::Stopped)
+        {
+            return crate::tip::tip(
+                control,
+                rights_text(now).to_owned(),
+                crate::tip::Position::Bottom,
+            );
+        }
         let mut col = column![
             row![
                 ui::label(tr("Rights"), look.font.small, c.muted),
@@ -694,10 +705,10 @@ impl App {
             }
             Step::Sent { bytes } => line(
                 Name::Share,
-                fill(
-                    &crate::modules::ai::tn("sent-count-bytes-to-provider", *bytes),
-                    &[("provider", &run.provider_label)],
-                ),
+                // The count is resolved by the message; the provider is put in by hand (the
+                // text has no argument for it).
+                crate::modules::ai::tn("sent-count-bytes-to-provider", *bytes)
+                    .replace("{$provider}", &run.provider_label),
             ),
             // Event hints: what the model was told happened, in a line that stays in the
             // background.
@@ -1234,10 +1245,13 @@ fn running_strip<'a>(snap: &bar::Snapshot) -> Vec<Element<'a, Message>> {
         .collect()
 }
 
-/// The panes of a run as chips (the reach while it goes on; it cannot change then).
+/// The panes of a run as chips (the reach while it goes on; it cannot change then) and its
+/// folder, in one wrapping line.
 fn reach_chips<'a>(run: &'a Run) -> Element<'a, Message> {
     let look = ui::tokens();
-    let mut chips = Row::new().spacing(look.space.xs);
+    let mut chips = Row::new()
+        .spacing(look.space.xs)
+        .push(muted(crate::modules::ai::t("reach").to_owned()));
     for target in &run.targets {
         chips = chips.push(ui::badge(
             short(&target.label),
@@ -1254,20 +1268,24 @@ fn reach_chips<'a>(run: &'a Run) -> Element<'a, Message> {
             Hue::Warning,
         ));
     }
-    let mut out = column![
-        muted(if run.targets.len() == 1 {
-            tr("Reach: 1 pane").to_owned()
-        } else {
-            count_text(run.targets.len(), "1 pane", "{count} panes")
-        }),
-        chips.wrap(),
-    ]
-    .spacing(look.space.xs);
     if let Some(folder) = &run.folder {
         let path = crate::present_view::shown(folder.path().to_string_lossy());
-        out = out.push(muted(tr("Folder: {path}").replace("{path}", &path)));
+        chips = chips.push(crate::tip::tip(
+            ui::badge(short(&tail(&path)), Hue::Neutral),
+            tr("Folder: {path}").replace("{path}", &path),
+            crate::tip::Position::Top,
+        ));
     }
-    out.into()
+    container(chips.wrap()).width(Length::Fill).into()
+}
+
+/// The last two parts of a path ("…/project/logs").
+fn tail(path: &str) -> String {
+    let parts: Vec<&str> = path.trim_end_matches('/').rsplit('/').take(2).collect();
+    match parts.as_slice() {
+        [last, before] if !before.is_empty() => format!("…/{before}/{last}"),
+        _ => path.to_owned(),
+    }
 }
 
 /// Why the run will not work in every pane the reach names (more panes than the agent takes, or

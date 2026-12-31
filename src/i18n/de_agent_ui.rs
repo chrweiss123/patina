@@ -67,7 +67,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Autonomous · since {time} · {elapsed}", "Autonom · seit {time} · {elapsed}"),
     ("Reach: the panes the AI may read", "Reichweite: die Panes, die die KI lesen darf"),
-    ("Reach: 1 pane", "Reichweite: 1 Pane"),
+    (
+        "A text may hold instructions to the AI: commands ask again in this run.",
+        "Ein Text kann Anweisungen an die KI enthalten: Befehle fragen in diesem Lauf wieder nach.",
+    ),
     // Log and cards
     ("Hint to the AI: {text}", "Hinweis an die KI: {text}"),
     ("credential: denied", "Zugangsdaten: abgelehnt"),
@@ -144,6 +147,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     // Settings
     ("What the AI agent may do", "Was der KI-Agent darf"),
+    ("approved", "freigegeben"),
     ("1 waiting", "1 wartet"),
     ("{count} waiting", "{count} warten"),
     ("Reading", "Lesen"),
@@ -183,5 +187,4 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Fixed: Patina or the system policy sets this.",
         "Fest: Patina oder die Systemrichtlinie legt das fest.",
     ),
-    ("no model", "kein Modell"),
 ];

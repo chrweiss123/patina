@@ -240,6 +240,19 @@ mod tests {
         let mut app = app_with_config(&dir);
         let _ = app.update(AppMessage::Title(titlebar::Event::OpenSettings));
         let _ = app.update(AppMessage::Settings(Message::Select(Category::Ai)));
+        // The agent's cards show once a provider exists.
+        app.ai.config = crate::modules::ai::provider::Config {
+            enabled: true,
+            providers: vec![crate::modules::ai::provider::Provider {
+                id: "p1".into(),
+                name: "Local".into(),
+                kind: crate::modules::ai::provider::Kind::Ollama,
+                url: "http://127.0.0.1:11434".into(),
+                model: "llama3:8b".into(),
+                approved: None,
+            }],
+        };
+        app.ai_page_refresh();
         (dir, app)
     }
 
