@@ -139,6 +139,12 @@ impl Waiting {
         true
     }
 
+    /// A new run of `plugin` starts: what the old run left in the queue does not count against
+    /// it (the UI thread still takes those requests, `left` never goes below zero).
+    pub fn reset(&self, plugin: &str) {
+        lock(&self.0).remove(plugin);
+    }
+
     /// The UI thread took a request of `plugin`.
     pub fn left(&self, plugin: &str) {
         let mut map = lock(&self.0);

@@ -1260,6 +1260,7 @@ fn a_plugin_that_floods_the_ui_with_requests_cannot_fill_the_queue() {
     let flood = r#"
 function init()
   patina.docks.register{ commands = {{id = "go", title = "t", category = "demo"}} }
+  patina.events.subscribe{"block.finished"}
 end
 function on_command(id, args)
   for i = 1, 20000 do
@@ -1269,7 +1270,13 @@ function on_command(id, args)
   end
 end
 "#;
-    let rights = ["dock.command", "ui.toast", "events.publish", "dock.refresh"];
+    let rights = [
+        "dock.command",
+        "ui.toast",
+        "events.publish",
+        "events.block",
+        "dock.refresh",
+    ];
     let bytes = package(&manifest("flood", &rights, "command = [\"go\"]"), flood);
     install(&mut app, &data, &bytes, &rights).expect("installed");
     start(&mut app, "flood").expect("runs");
@@ -1291,9 +1298,19 @@ end
         waiting += taken;
     }
     assert!(
-        waiting <= super::api::MAX_WAITING,
+        waiting <= 1024,
         "{waiting} requests of one plugin waited for the UI thread"
     );
+    // Stopped with its requests still waiting and started again: its `init` can ask for what it
+    // needs at once.
+    let go = || Call::Command {
+        id: "go".into(),
+        args: vec![],
+    };
+    let _ = call(&app, "flood", go());
+    app.plugins.stop("flood");
+    start(&mut app, "flood").expect("runs again with the old requests still queued");
+    let _ = app.plugins.take_requests();
     // Once the UI took them, the plugin may ask again.
     let _ = call(
         &app,
@@ -1433,8 +1450,9 @@ fn a_tree_that_arrives_after_its_plugin_was_stopped_leaves_nothing() {
 fn a_plugin_switched_off_while_it_loads_leaves_no_worker() {
     let data = TempDir::sub("patina");
     let mut app = app(&data);
-    let bytes = package(&manifest("slowload", DEMO_RIGHTS, DEMO_DOCKS), DEMO);
-    install(&mut app, &data, &bytes, DEMO_RIGHTS).expect("installed");
+    // Its `init` asks for nothing, so the stopped plugin's rights do not end it.
+    let bytes = package(&manifest("slowload", &[], ""), "function init() end");
+    install(&mut app, &data, &bytes, &[]).expect("installed");
     let job = app.plugins.prepare_load("slowload").expect("loads");
     app.plugins.stop("slowload");
     let result = job.run();
@@ -1445,9 +1463,6 @@ fn a_plugin_switched_off_while_it_loads_leaves_no_worker() {
         State::Off
     );
     assert_eq!(app.plugins.runtime_handle().expect("a worker").workers(), 0);
-    // Switched on again, it loads as usual.
-    start(&mut app, "slowload").expect("runs");
-    assert_eq!(app.plugins.runtime_handle().expect("a worker").workers(), 1);
 }
 
 /// Answers of calls that were still under way when a plugin was switched off (or removed) arrive

@@ -31,6 +31,7 @@ mod output;
 mod pane_limit;
 mod panes;
 pub(crate) mod payload;
+mod plugins;
 mod resize;
 mod rules;
 mod scrollback;
@@ -743,6 +744,7 @@ stress_test!(broadcast_many, broadcast);
 stress_test!(many_blocks, blocks);
 stress_test!(many_bookmarks, bookmarks);
 stress_test!(many_rules, rules);
+stress_test!(plugin_load, plugins);
 
 use output::{binary as output_binary, long as output_long, structured as output_structured};
 

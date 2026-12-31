@@ -53,6 +53,8 @@ pub use panes::PaneOpen;
 mod tests;
 
 pub(crate) use api::Request;
+#[cfg(test)]
+pub(crate) use app::run_calls;
 pub(crate) use convert::global;
 
 /// How often the UI looks for requests of plugins, due timers and events to deliver.
@@ -555,6 +557,7 @@ impl Plugins {
             Some(dir) => crate::plugin::values::Values::load(dir, &manifest).0,
             None => crate::plugin::values::Values::defaults(&manifest),
         };
+        self.waiting.reset(id);
         let api = api::PluginApi::new(api::Parts {
             manifest: manifest.clone(),
             key: installed.package.signer.clone(),

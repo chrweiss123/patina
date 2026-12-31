@@ -18,7 +18,7 @@ use crate::rights_gate::Engine;
 use crate::test_dir::TempDir;
 use crate::App;
 
-struct AllowAll;
+pub(crate) struct AllowAll;
 
 impl Engine for AllowAll {
     fn check(&self, _: &patina_rights::Subject, _: &str, _: Option<&str>) -> Gate {
