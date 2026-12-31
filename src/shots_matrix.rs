@@ -103,6 +103,7 @@ fn matrix() {
                 let mut dialog =
                     State::with_hosts(crate::settings_hosts::State::with_paths(None, None));
                 dialog.category = category;
+                dialog.modules.set_rows(app.modules.rows());
                 app.settings_dialog = Some(dialog);
                 app.w.anims.settle(|_| true);
                 shot(
