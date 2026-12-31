@@ -160,4 +160,5 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("There is no place for a vault.", "Es gibt keinen Platz für einen Tresor."),
     ("A vault of the earlier version was found. Settings → Secrets takes it over.", "Ein Tresor der früheren Version wurde gefunden. Einstellungen → Secrets übernimmt ihn."),
     ("The backup is restored and the vault is unlocked.", "Das Backup ist wiederhergestellt und der Tresor entsperrt."),
+    ("The copy of the old vault: {path}", "Die Kopie des alten Tresors: {path}"),
 ];

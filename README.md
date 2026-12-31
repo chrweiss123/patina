@@ -207,7 +207,10 @@ A short tour: [First steps](docs/getting-started.md). More in
 - **Secrets** (2.4): an encrypted vault of your own for passwords and tokens (Argon2id,
   XChaCha20-Poly1305, optionally a security key), read-only password managers (system keyring,
   KeePassXC and `.kdbx` files, Bitwarden), `patina secret get` and `patina run --env` for scripts
-  with approval levels, and the [password filler](docs/password-filler.md) – [Secrets](docs/secrets.md)
+  with approval levels, and the [password filler](docs/password-filler.md) – [Secrets](docs/secrets.md);
+  3.1: [dialogs](docs/secrets.md#dialogs-of-the-vault) for protection levels with measured unlock times,
+  cipher and second factor, a recovery code that is shown once and checked, encrypted backups
+  (weekly, optional) and restore, and taking over the vault of 3.0
 - **Connection checks** (2.5): opt-in health badges in the pane header for Linux servers and
   Junos, Cisco, Aruba, Comware, VyOS and UniFi devices, read-only over the shared ssh connection,
   with your own profiles – [Connection checks](docs/connection-checks.md),

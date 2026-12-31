@@ -83,6 +83,26 @@ What you type into the page's password and value fields is wiped from Patina's m
 was used or the dialog closes; a wrong password leaves the field empty. The toolkit keeps short
 copies of its own while you type, which Patina cannot reach.
 
+## Dialogs of the vault
+
+The buttons of the Secrets page open dialogs over the settings. **Escape** or "Cancel" closes one and
+wipes what you typed; **Tab** moves only between the controls of the dialog.
+
+- **Create vault.** Four protection levels (Standard, High, Maximum, your own values) with the unlock
+  time measured on this computer; the cipher (XChaCha20-Poly1305, AES-256-GCM-SIV or both); the password
+  with a strength hint; an optional second factor (security key or key file; add a spare key afterwards,
+  the dialog says why); a recovery code and an optional weekly encrypted backup into a folder. The
+  right-hand box says what the choices add up to. Without a recovery code, a lost password cannot be
+  recovered. The code is shown once; you tick that you stored it and type two groups back.
+- **Change parameters**, **New cipher or new key** (a bar shows the progress), **Change password**,
+  **Security keys and key files** (add, remove with a second press, remove all) and **New recovery code**.
+- **Backup** writes an encrypted copy into a folder (a full path; there is no file picker) and can switch
+  the weekly backup on (`[secrets] backup_dir`, `backup_weekly`). **Restore a backup** checks the file
+  completely first and keeps the old vault as a copy; a backup that is weaker than the vault was needs a tick.
+- **Take over the existing vault?** Patina finds the vault of 3.0 and asks, once per start, whether to take
+  it over: a copy of the old file is made, the entries are checked one by one, you get a recovery code.
+  "Not now" changes nothing; the page keeps a banner until you take it over (or create a new vault).
+
 ## Secret details
 
 "Secret details…" in the command palette lists the names of the unlocked vault; choosing one

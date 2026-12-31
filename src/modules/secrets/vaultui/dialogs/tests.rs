@@ -424,7 +424,7 @@ fn the_progress_of_a_long_job_reaches_the_dialog_and_moves_with_the_tick() {
     rig.msg(Msg::Cipher(Cipher::Cascade));
     assert_ne!(rig.dialogs().form.cipher(), Cipher::Cascade);
     crate::present_view::start_recording();
-    let _ = rig.dialogs().view(rig.shown());
+    let _ = rig.dialogs().view(rig.shown(), 900.0);
     let seen = crate::present_view::take_shown().join("\n");
     assert!(seen.contains("3 / 12"), "{seen}");
     rig.app.secrets_ui.progress.set(Progress {
@@ -512,14 +512,14 @@ fn a_security_key_and_a_spare_are_added_and_removed_with_a_second_press() {
     assert_eq!(rig.shown().info.factors.len(), 1, "{:?}", rig.error());
     // With one key only, the dialog warns (the text is in the body).
     crate::present_view::start_recording();
-    let _ = rig.dialogs().view(rig.shown());
+    let _ = rig.dialogs().view(rig.shown(), 900.0);
     let seen = crate::present_view::take_shown().join("\n");
     assert!(seen.contains("Only one security key"), "{seen}");
     // A spare key.
     rig.msg(Msg::AddKey);
     assert_eq!(rig.shown().info.factors.len(), 2);
     crate::present_view::start_recording();
-    let _ = rig.dialogs().view(rig.shown());
+    let _ = rig.dialogs().view(rig.shown(), 900.0);
     let seen = crate::present_view::take_shown().join("\n");
     assert!(!seen.contains("Only one security key"), "{seen}");
     // Remove: the first press only marks it.
@@ -846,6 +846,11 @@ fn taking_over_a_vault_of_3_0_keeps_a_copy_and_shows_the_new_code() {
     let copy = rig.shown().import_backup.clone().unwrap();
     assert_eq!(std::fs::read(copy).unwrap(), before);
     assert!(rig.shown().legacy.is_none(), "no banner any more");
+    // The code step names the copy.
+    crate::present_view::start_recording();
+    let _ = rig.dialogs().view(rig.shown(), 900.0);
+    let seen = crate::present_view::take_shown().join("\n");
+    assert!(seen.contains("The copy of the old vault"), "{seen}");
     assert!(rig.dialogs().form.password.is_empty());
 }
 
@@ -871,7 +876,7 @@ fn the_recovery_code_and_the_passwords_are_never_in_what_a_picture_shows() {
     for on in [false, true] {
         crate::present_view::set(on.then(masker));
         crate::present_view::start_recording();
-        let _ = rig.dialogs().view(rig.shown());
+        let _ = rig.dialogs().view(rig.shown(), 900.0);
         let seen = crate::present_view::take_shown().join("\n");
         assert!(!seen.contains(PASSWORD), "on={on}: {seen}");
     }
@@ -882,13 +887,13 @@ fn the_recovery_code_and_the_passwords_are_never_in_what_a_picture_shows() {
     let groups: Vec<String> = code.split('-').map(str::to_owned).collect();
     // Off: the code is there to be written down.
     crate::present_view::start_recording();
-    let _ = rig.dialogs().view(rig.shown());
+    let _ = rig.dialogs().view(rig.shown(), 900.0);
     let seen = crate::present_view::take_shown();
     assert!(seen.iter().any(|text| *text == groups[0]), "{seen:?}");
     // On: dots, whatever the masking knows.
     crate::present_view::set(Some(masker()));
     crate::present_view::start_recording();
-    let _ = rig.dialogs().view(rig.shown());
+    let _ = rig.dialogs().view(rig.shown(), 900.0);
     let seen = crate::present_view::take_shown();
     crate::present_view::set(None);
     for group in &groups {
@@ -903,7 +908,7 @@ fn the_recovery_code_and_the_passwords_are_never_in_what_a_picture_shows() {
     rig.msg(Msg::Submit);
     rig.input(Field::GroupA, &groups[0]);
     crate::present_view::start_recording();
-    let _ = rig.dialogs().view(rig.shown());
+    let _ = rig.dialogs().view(rig.shown(), 900.0);
     let seen = crate::present_view::take_shown().join("\n");
     assert!(!seen.contains(groups[0].as_str()), "{seen}");
 }
@@ -1005,7 +1010,7 @@ fn the_dialogs_build_in_both_languages() {
             // (Making the app sets the language from its settings.)
             set_language(lang);
             crate::present_view::start_recording();
-            let _ = rig.dialogs().view(rig.shown());
+            let _ = rig.dialogs().view(rig.shown(), 900.0);
             let seen = crate::present_view::take_shown();
             assert!(!seen.is_empty(), "{kind:?}");
             let title = match kind {
@@ -1077,4 +1082,116 @@ fn a_vault_that_locks_takes_what_was_typed_for_a_change_with_it() {
     rig.input(Field::File, "/x");
     rig.app.secrets_page_refresh();
     assert!(rig.dialogs().is_open());
+}
+
+// ----- pictures -----------------------------------------------------------------------------
+
+/// Every dialog and step in both languages and both schemes, drawn with the software renderer
+/// into `PATINA_SCREENS_DIR` (the fixed measured times of the tests stand in for real ones).
+#[test]
+#[ignore = "writes pictures to PATINA_SCREENS_DIR, to look at"]
+fn dialog_pictures() {
+    use crate::schemes::Scheme;
+    let Some(dir) = std::env::var_os("PATINA_SCREENS_DIR") else {
+        eprintln!("PATINA_SCREENS_DIR is not set: no pictures");
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let size = iced::Size::new(1240.0, 900.0);
+    for (lang, l) in [(Lang::En, "en"), (Lang::De, "de")] {
+        for (scheme, s) in [(Scheme::PatinaDark, "dark"), (Scheme::PatinaLight, "light")] {
+            // `PATINA_VARIANTS=en-dark,de-light` limits the pictures.
+            if std::env::var("PATINA_VARIANTS")
+                .is_ok_and(|v| !v.split(',').any(|t| t == format!("{l}-{s}")))
+            {
+                continue;
+            }
+            let mut rig = Rig::new();
+            rig.app.w.window_width = size.width;
+            rig.app.w.window_height = size.height;
+            let look = |rig: &mut Rig, name: &str| {
+                crate::i18n::set_language(lang);
+                crate::colors::set_scheme(scheme);
+                rig.app.w.anims.settle(|_| true);
+                crate::shots::shot(&rig.app, size, &dir, &format!("{l}-{s}-{name}"));
+            };
+            // Create vault: empty, filled with a security key, custom, then the code steps.
+            rig.open(Open::Create);
+            look(&mut rig, "create-01-empty");
+            rig.input(Field::Password, "correct horse battery staple");
+            rig.input(Field::Repeat, "correct horse battery staple");
+            rig.msg(Msg::Factor(FactorPick::SecurityKey));
+            rig.tick(Tick::Weekly);
+            rig.input(Field::Dir, "/home/anna/backups");
+            look(&mut rig, "create-02-filled");
+            rig.msg(Msg::Level(Level::Custom));
+            rig.msg(Msg::Factor(FactorPick::KeyFile));
+            rig.msg(Msg::Submit);
+            look(&mut rig, "create-03-custom-error");
+            rig.msg(Msg::Level(Level::High));
+            rig.msg(Msg::Factor(FactorPick::None));
+            rig.tick(Tick::Understood);
+            rig.msg(Msg::Submit);
+            look(&mut rig, "create-04-code");
+            rig.tick(Tick::Stored);
+            rig.msg(Msg::Submit);
+            look(&mut rig, "create-05-verify");
+            rig.verify_code();
+            look(&mut rig, "create-06-done");
+            rig.msg(Msg::Submit);
+            // The open vault: the other dialogs.
+            rig.put("db", "Quince-47");
+            rig.open(Open::Params);
+            rig.msg(Msg::Level(Level::Standard));
+            look(&mut rig, "params-lower");
+            rig.msg(Msg::Cancel);
+            rig.open(Open::NewKey);
+            rig.input(Field::Current, "correct horse battery staple");
+            rig.app.secrets_ui.working = Some(crate::modules::secrets::app::Working::Job);
+            rig.app
+                .secrets_ui
+                .progress
+                .set(crate::modules::secrets::vault2::Progress {
+                    phase: crate::modules::secrets::vault2::Phase::Encrypt,
+                    done: 7,
+                    total: 20,
+                });
+            let _ = rig.app.secrets_dialogs_tick();
+            look(&mut rig, "newkey-progress");
+            rig.app.secrets_ui.working = None;
+            rig.app.secrets_page_refresh();
+            rig.msg(Msg::Cancel);
+            rig.open(Open::Password);
+            rig.input(Field::Password, "new horse battery staple");
+            look(&mut rig, "password");
+            rig.msg(Msg::Cancel);
+            rig.open(Open::Factors);
+            rig.msg(Msg::AddKey);
+            look(&mut rig, "factors-one-key");
+            rig.msg(Msg::Cancel);
+            rig.open(Open::Recovery);
+            look(&mut rig, "recovery");
+            rig.msg(Msg::Cancel);
+            rig.open(Open::Backup);
+            rig.input(Field::Dir, "/home/anna/backups");
+            look(&mut rig, "backup");
+            rig.msg(Msg::ToRestore);
+            rig.input(
+                Field::File,
+                "/home/anna/backups/patina-vault-20261201-100000.pvault",
+            );
+            look(&mut rig, "restore");
+            rig.msg(Msg::Cancel);
+            // The vault of 3.0.
+            let (mut old, _) = Rig::with_legacy();
+            old.app.w.window_width = size.width;
+            old.app.w.window_height = size.height;
+            look(&mut old, "migrate");
+            old.msg(Msg::Cancel);
+            look(&mut old, "migrate-banner-page");
+        }
+    }
+    set_language(Lang::En);
+    crate::colors::set_scheme(crate::schemes::Scheme::PatinaDark);
 }

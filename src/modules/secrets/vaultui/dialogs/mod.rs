@@ -848,10 +848,11 @@ impl State {
         view::banner(shown)
     }
 
-    /// The dialog as a layer over the whole window (`None`: none is open).
-    pub fn view<'a>(&'a self, shown: &'a Shown) -> Option<Element<'a, Message>> {
+    /// The dialog as a layer over the whole window (`None`: none is open); `room` is the height
+    /// of the window, so a tall body scrolls.
+    pub fn view<'a>(&'a self, shown: &'a Shown, room: f32) -> Option<Element<'a, Message>> {
         self.form.kind?;
-        Some(view::dialog(&self.form, shown))
+        Some(view::dialog(&self.form, shown, room))
     }
 }
 

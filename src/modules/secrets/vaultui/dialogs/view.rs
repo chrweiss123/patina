@@ -39,26 +39,32 @@ fn notice<'a>(severity: Severity, text: impl Into<String>) -> El<'a> {
     Notice::new(severity, text).into()
 }
 
-fn scroll<'a>(body: El<'a>) -> El<'a> {
+/// A body that scrolls when the window is too low for it: `room` is the height of the window.
+fn scroll<'a>(body: El<'a>, room: f32) -> El<'a> {
     let look = ui::tokens();
-    scrollable(container(body).padding(Padding {
-        right: look.space.m,
-        ..Padding::ZERO
-    }))
-    .width(Length::Fill)
+    // What the frame itself takes: the title, the buttons, the footnote and the padding.
+    let chrome = crate::theme::dim::scaled(250.0);
+    container(
+        scrollable(container(body).padding(Padding {
+            right: look.space.m,
+            ..Padding::ZERO
+        }))
+        .width(Length::Fill),
+    )
+    .max_height((room - chrome).max(crate::theme::dim::scaled(160.0)))
     .into()
 }
 
 /// The dialog of the form: the frame of its step.
-pub(super) fn dialog<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
+pub(super) fn dialog<'a>(form: &'a Form, shown: &'a Shown, room: f32) -> El<'a> {
     let Some(kind) = form.kind else {
         return column![].into();
     };
     match form.step() {
-        Step::Form => form_step(kind, form, shown),
+        Step::Form => form_step(kind, form, shown, room),
         Step::Code => code_step(kind, form, shown),
         Step::Verify => verify_step(form, shown),
-        Step::Done => done_step(form),
+        Step::Done => done_step(form, shown),
     }
 }
 
@@ -140,17 +146,17 @@ fn submit_of(kind: Open) -> Msg {
     Msg::Submit
 }
 
-fn form_step<'a>(kind: Open, form: &'a Form, shown: &'a Shown) -> El<'a> {
+fn form_step<'a>(kind: Open, form: &'a Form, shown: &'a Shown, room: f32) -> El<'a> {
     match kind {
-        Open::Create => create(form, shown),
-        Open::Params => params(form, shown),
-        Open::NewKey => new_key(form, shown),
+        Open::Create => create(form, shown, room),
+        Open::Params => params(form, shown, room),
+        Open::NewKey => new_key(form, shown, room),
         Open::Password => password(form, shown),
-        Open::Factors => factors(form, shown),
+        Open::Factors => factors(form, shown, room),
         Open::Recovery => recovery(form, shown),
         Open::Backup => backup(form, shown),
-        Open::Restore => restore(form, shown),
-        Open::Migrate => migrate(form, shown),
+        Open::Restore => restore(form, shown, room),
+        Open::Migrate => migrate(form, shown, room),
     }
 }
 
@@ -311,7 +317,7 @@ fn kdf_text(kdf: KdfParams) -> String {
 
 // ----- Create vault ----------------------------------------------------------------------
 
-fn create<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
+fn create<'a>(form: &'a Form, shown: &'a Shown, room: f32) -> El<'a> {
     let look = ui::tokens();
     let secret_factor: El<'a> = match form.factor() {
         FactorPick::None => column![].into(),
@@ -412,7 +418,7 @@ fn create<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
     }
     frame(
         Open::Create,
-        scroll(body.into()),
+        scroll(body.into(), room),
         buttons(form, shown, tr("Create vault"), Kind::Primary),
         Some(tr(
             "Everything is encrypted on this computer; nothing leaves it.",
@@ -507,7 +513,7 @@ fn summary<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
 
 // ----- the other dialogs ---------------------------------------------------------------------
 
-fn params<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
+fn params<'a>(form: &'a Form, shown: &'a Shown, room: f32) -> El<'a> {
     let look = ui::tokens();
     let mut body = column![muted(tr(
         "A harder key derivation makes every guess of the password slower. The password locks are sealed again; the entries stay as they are.",
@@ -541,14 +547,14 @@ fn params<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
     }
     frame(
         Open::Params,
-        scroll(body.into()),
+        scroll(body.into(), room),
         buttons(form, shown, tr("Change parameters"), Kind::Primary),
         None,
         720.0,
     )
 }
 
-fn new_key<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
+fn new_key<'a>(form: &'a Form, shown: &'a Shown, room: f32) -> El<'a> {
     let look = ui::tokens();
     let mut body = column![
         muted(tr(
@@ -566,7 +572,7 @@ fn new_key<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
     }
     frame(
         Open::NewKey,
-        scroll(body.into()),
+        scroll(body.into(), room),
         buttons(form, shown, tr("Make a new key"), Kind::Primary),
         Some(tr(
             "The old file is replaced only when the new one is written and checked.",
@@ -608,7 +614,7 @@ fn password<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
     )
 }
 
-fn factors<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
+fn factors<'a>(form: &'a Form, shown: &'a Shown, room: f32) -> El<'a> {
     let look = ui::tokens();
     let working = busy(form, shown);
     let mut body = column![muted(tr(
@@ -730,7 +736,7 @@ fn factors<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
     }
     frame(
         Open::Factors,
-        scroll(body.into()),
+        scroll(body.into(), room),
         vec![act(
             tr("Close"),
             Kind::Secondary,
@@ -816,7 +822,7 @@ fn backup<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
     )
 }
 
-fn restore<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
+fn restore<'a>(form: &'a Form, shown: &'a Shown, room: f32) -> El<'a> {
     let look = ui::tokens();
     let mut body = column![
         notice(
@@ -899,14 +905,14 @@ fn restore<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
     }
     frame(
         Open::Restore,
-        scroll(body.into()),
+        scroll(body.into(), room),
         buttons(form, shown, tr("Restore"), Kind::Danger),
         None,
         640.0,
     )
 }
 
-fn migrate<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
+fn migrate<'a>(form: &'a Form, shown: &'a Shown, room: f32) -> El<'a> {
     let look = ui::tokens();
     let mut body = column![muted(tr(
         "Patina found the vault of the earlier version. It can be taken over into the new format with stronger protection.",
@@ -978,7 +984,7 @@ fn migrate<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
     let working = busy(form, shown);
     frame(
         Open::Migrate,
-        scroll(body.into()),
+        scroll(body.into(), room),
         vec![
             act(
                 tr("Not now"),
@@ -1023,6 +1029,9 @@ fn code_step<'a>(kind: Open, form: &'a Form, shown: &'a Shown) -> El<'a> {
     .spacing(look.space.m);
     if let Some(text) = &form.done {
         body = body.push(small(text.clone()));
+    }
+    if let Some(note) = copy_note(kind, shown) {
+        body = body.push(note);
     }
     frame(
         kind,
@@ -1095,15 +1104,18 @@ fn verify_step<'a>(form: &'a Form, _shown: &'a Shown) -> El<'a> {
     )
 }
 
-fn done_step<'a>(form: &'a Form) -> El<'a> {
+fn done_step<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
     let look = ui::tokens();
     let kind = form.kind.unwrap_or(Open::Create);
     let text = form.done.clone().unwrap_or_else(|| tr("Done.").to_owned());
-    let body = column![
+    let mut body = column![
         notice(Severity::Success, text),
         bar(1.0, look.c.success.solid),
     ]
     .spacing(look.space.m);
+    if let Some(note) = copy_note(kind, shown) {
+        body = body.push(note);
+    }
     frame(
         kind,
         body.into(),
@@ -1111,6 +1123,18 @@ fn done_step<'a>(form: &'a Form) -> El<'a> {
         None,
         520.0,
     )
+}
+
+/// After a take-over: where the copy of the old vault lies.
+fn copy_note<'a>(kind: Open, shown: &Shown) -> Option<El<'a>> {
+    let path = shown
+        .import_backup
+        .as_ref()
+        .filter(|_| kind == Open::Migrate)?;
+    Some(small(fill(
+        tr("The copy of the old vault: {path}"),
+        &[("path", path)],
+    )))
 }
 
 // ----- the banner of the page --------------------------------------------------------------

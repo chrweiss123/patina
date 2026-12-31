@@ -189,41 +189,45 @@ impl App {
 
     // ----- measuring ----------------------------------------------------------------------
 
-    /// Measures the next key derivation setting that is wanted and not known: the vault's own
-    /// (the unlock time of the page) and, while a dialog shows the levels, theirs. One at a
-    /// time, so the runs do not disturb each other.
+    /// The next key derivation setting that is wanted and not measured yet: the vault's own
+    /// (the unlock time of the page) and, while a dialog shows the levels, theirs.
+    fn secrets_measure_wanted(&self) -> Option<KdfParams> {
+        let mut wanted: Vec<KdfParams> = Vec::new();
+        if let Some(vault) = self.secrets.vault() {
+            wanted.extend(vault.status().locks.iter().find_map(|lock| lock.kdf));
+        }
+        if self.secrets_ui.measure_levels {
+            wanted.extend(Level::ALL.iter().filter_map(|level| level.params()));
+        }
+        wanted.into_iter().find(|params| {
+            !self
+                .secrets_ui
+                .calibrated
+                .iter()
+                .any(|(known, _)| known == params)
+        })
+    }
+
+    /// Measures the next wanted setting, one at a time so the runs do not disturb each other.
     pub(crate) fn secrets_measure_next(&mut self) -> Task<Message> {
         if !self.secrets_on() || self.secrets_ui.measuring {
             return Task::none();
         }
-        loop {
-            let mut wanted: Vec<KdfParams> = Vec::new();
-            if let Some(vault) = self.secrets.vault() {
-                wanted.extend(vault.status().locks.iter().find_map(|lock| lock.kdf));
-            }
-            if self.secrets_ui.measure_levels {
-                wanted.extend(Level::ALL.iter().filter_map(|level| level.params()));
-            }
-            let Some(next) = wanted.into_iter().find(|params| {
-                !self
-                    .secrets_ui
-                    .calibrated
-                    .iter()
-                    .any(|(known, _)| known == params)
-            }) else {
-                return Task::none();
-            };
-            #[cfg(test)]
-            if self.secrets_ui.inline.is_some() {
+        #[cfg(test)]
+        if self.secrets_ui.inline.is_some() {
+            while let Some(next) = self.secrets_measure_wanted() {
                 self.secrets_ui.calibrated.push((next, measure_once(next)));
-                self.secrets_page_refresh();
-                continue;
             }
-            self.secrets_ui.measuring = true;
-            return Task::perform(updater::blocking(move || measure_once(next)), move |time| {
-                Message::Secrets(SecretsMsg::Measured(next, time.unwrap_or(None)))
-            });
+            self.secrets_page_refresh();
+            return Task::none();
         }
+        let Some(next) = self.secrets_measure_wanted() else {
+            return Task::none();
+        };
+        self.secrets_ui.measuring = true;
+        Task::perform(updater::blocking(move || measure_once(next)), move |time| {
+            Message::Secrets(SecretsMsg::Measured(next, time.unwrap_or(None)))
+        })
     }
 
     // ----- what the page shows besides the vault --------------------------------------------

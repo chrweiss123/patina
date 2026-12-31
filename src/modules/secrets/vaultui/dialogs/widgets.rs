@@ -84,7 +84,7 @@ pub fn tick<'a>(label: &str, on: bool, which: Tick) -> Element<'a, Message> {
     let c = &look.c;
     let size = look.font.body * 1.25;
     let mark: Element<'a, Message> = if on {
-        ui::icon(ui::Name::Check, size * 0.7, c.accent.on).into()
+        ui::icon(ui::Name::Check, size * 0.7, c.accent.on)
     } else {
         space::horizontal().into()
     };
@@ -133,7 +133,7 @@ pub fn tick<'a>(label: &str, on: bool, which: Tick) -> Element<'a, Message> {
 
 /// "1 GiB", "256 MiB".
 pub fn memory_text(mem_kib: u32) -> String {
-    if mem_kib >= 1024 * 1024 && mem_kib % (1024 * 1024) == 0 {
+    if mem_kib >= 1024 * 1024 && mem_kib.is_multiple_of(1024 * 1024) {
         format!("{} GiB", mem_kib / (1024 * 1024))
     } else if mem_kib >= 1024 {
         format!("{} MiB", mem_kib / 1024)

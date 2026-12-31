@@ -2248,7 +2248,7 @@ impl State {
             // A dialog of the vault stands over the whole window; while it is open its
             // controls are the only stops of the keyboard focus.
             let mark = focus::mark();
-            let dialog = self.secrets.dialogs.view(&self.secrets.shown);
+            let dialog = self.secrets.dialogs.view(&self.secrets.shown, size.height);
             if dialog.is_some() {
                 focus::disable_before(mark);
             }

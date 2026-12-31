@@ -1738,6 +1738,29 @@ file and the keyring (a session of yours) can roll back; the recovery code opens
 password and the second factor (that is its purpose: keep it elsewhere); Argon2's working memory is wiped
 but too large to lock; sub-keys of single entries are wiped but live on the stack for microseconds.
 
+### The vault dialogs (3.1)
+
+- **Recovery code.** Shown once, in groups, after "Create vault", "New recovery code", "New key" (when the
+  vault has a code) and the take-over of a vault of 3.0. It stays in wiped memory until two groups typed
+  back match, or the dialog is closed; then it is wiped. Copy goes through the secret copy (never into the
+  clipboard history, cleared after the rule's time); there is no print button, because a print spool would
+  leave the code on disk. In presentation mode the groups are dots.
+- **What is typed.** Passwords, PINs and codes are in wiped buffers, always shown as dots, never in `Debug`
+  output or logs. After a failed step they stay so that one mistake can be fixed; a success, "Cancel", Escape
+  or a lock of the vault wipes them (a restore and a take-over start from a locked vault and keep their form).
+- **Levels.** The cards show the unlock time measured on this device (one Argon2id run, on a thread, one
+  setting at a time, nothing if the memory is not there). The floor (64 MiB x 3) and the ceiling are checked
+  before anything is made; lowering the settings of a vault needs an explicit tick and is told in the dialog.
+- **Backup and restore.** A backup is the vault file in its own encrypted format (mode 600, folder 700). A
+  restore opens the backup completely (structure, seal, every entry) with the password or code you give before
+  it replaces anything, keeps the old file as a copy, refuses a backup weaker than the vault ever was unless
+  you tick that, and never lowers the counter. The weekly backup writes the same file while the vault is
+  unlocked, at most when the newest one in the folder is a week old; no plaintext is written.
+- **Take-over of a vault of 3.0.** Asked once per start (a toast, then the dialog when the Secrets page is
+  opened). Declining changes nothing; the old file is never modified, and a copy is made before the import.
+- **Wording.** The vault uses symmetric ciphers with 256-bit keys, so quantum computers do not weaken it
+  meaningfully; it has no public-key part. The dialog says exactly that, not "post-quantum-safe".
+
 ## Patina Secrets: scripts (2.4)
 
 `patina secret get` and `patina run` ask the running Patina for secrets
