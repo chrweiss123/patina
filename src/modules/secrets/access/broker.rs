@@ -24,7 +24,8 @@ use super::log::Decision;
 use super::peer::Requester;
 use super::proto::{Answer, Denied};
 use crate::modules::secrets::sources::SecretRef;
-use crate::modules::secrets::vault::{Approval, Credential, FidoError, SecretValue, Vault};
+use crate::modules::secrets::vault::{Approval, Credential, FidoError, SecretValue};
+use crate::modules::secrets::vault2::Vault;
 use crate::rights_app::{self, SecretRun};
 use patina_rights::Subject;
 
@@ -32,12 +33,22 @@ use patina_rights::Subject;
 pub const ARM_DELAY: Duration = Duration::from_millis(1000);
 /// How long the card asks before the request is denied.
 pub const ASK_TIMEOUT: Duration = Duration::from_secs(60);
-/// How long a request waits for the vault to be unlocked.
-pub const UNLOCK_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a request waits for the vault to be unlocked unless the rule says otherwise
+/// ("Pending accesses expire after", 1 to 30 minutes, default 10).
+pub const UNLOCK_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// The longest wait for the unlock the rule allows.
+pub const MAX_UNLOCK_WAIT: Duration = Duration::from_secs(30 * 60);
+/// The shortest.
+pub const MIN_UNLOCK_WAIT: Duration = Duration::from_secs(60);
 /// How long a request waits for the security key (its tool gives up after 40 s).
 pub const TOUCH_WAIT: Duration = Duration::from_secs(45);
-/// The longest life of a waiting request, whatever it waits for.
-pub const MAX_LIFE: Duration = Duration::from_secs(170);
+/// The longest life a waiting request can have under any rule: the longest wait for the unlock,
+/// then the card, then the touch. (The broker ends it earlier by the rule in force: see
+/// [`Broker::life`].)
+pub const MAX_LIFE: Duration = MAX_UNLOCK_WAIT
+    .saturating_add(ASK_TIMEOUT)
+    .saturating_add(TOUCH_WAIT)
+    .saturating_add(Duration::from_secs(5));
 /// Most requests waiting for the user at once (the card shows one, the rest queue).
 pub const MAX_PENDING: usize = 4;
 
@@ -63,6 +74,11 @@ pub trait Source {
     fn value(&self, name: &SecretRef) -> Option<SecretValue>;
     /// The security key for "confirm + touch", if one is set up.
     fn credential(&self) -> Option<Credential>;
+    /// Every security key the vault knows (a spare opens it as well): "confirm + touch" is
+    /// satisfied by a touch on any of them.
+    fn credentials(&self) -> Vec<Credential> {
+        self.credential().into_iter().collect()
+    }
     /// Whether `name` (that has no level) is in a source that is locked: the answer is
     /// "locked" rather than "not found".
     fn locked(&self, _name: &SecretRef) -> bool {
@@ -86,7 +102,14 @@ impl Source for Vault {
     }
 
     fn credential(&self) -> Option<Credential> {
-        Vault::credential(self)
+        self.credentials().into_iter().next()
+    }
+
+    fn credentials(&self) -> Vec<Credential> {
+        self.factors()
+            .iter()
+            .filter_map(crate::modules::secrets::session::factors::credential_of)
+            .collect()
     }
 }
 
@@ -176,6 +199,19 @@ pub fn evaluate_for(
     source: Option<&dyn Source>,
     names: &[SecretRef],
 ) -> Verdict {
+    evaluate_held(requester, global, source, names, false)
+}
+
+/// [`evaluate_for`] for a request that waited for the unlock (`held`): the user did not see it
+/// when the vault was unlocked, so it is never answered without the card, whatever the levels
+/// say (a free secret asks once).
+pub fn evaluate_held(
+    requester: &Requester,
+    global: Approval,
+    source: Option<&dyn Source>,
+    names: &[SecretRef],
+    held: bool,
+) -> Verdict {
     if global == Approval::Blocked {
         return Verdict::Answer(Answer::Denied(Denied::Blocked), Approval::Blocked);
     }
@@ -207,13 +243,16 @@ pub fn evaluate_for(
     if runs.contains(&SecretRun::Card) {
         level = level.stricter(Approval::Confirm);
     }
+    if held {
+        level = level.stricter(Approval::Confirm);
+    }
     // A password manager's entry is never free, whatever a source says: at least the card.
     if level == Approval::Free && names.iter().any(|name| name.vault_name().is_none()) {
         level = Approval::Confirm;
     }
     match level {
         Approval::Blocked => Verdict::Answer(Answer::Denied(Denied::Blocked), level),
-        Approval::ConfirmTouch if source.credential().is_none() => {
+        Approval::ConfirmTouch if source.credentials().is_empty() => {
             Verdict::Answer(Answer::Denied(Denied::NoSecurityKey), level)
         }
         Approval::Free => {
@@ -222,6 +261,18 @@ pub fn evaluate_for(
         }
         Approval::Confirm | Approval::ConfirmTouch => Verdict::Ask(level),
     }
+}
+
+/// The program behind a request for the lists: the script that ran `patina secret`, else the
+/// process itself (the file name only; informative, as everything from `/proc`).
+fn who_of(requester: &Requester) -> String {
+    let process = requester.parent.as_ref().unwrap_or(&requester.process);
+    process
+        .exe
+        .as_deref()
+        .and_then(|exe| exe.rsplit('/').next())
+        .filter(|name| !name.is_empty())
+        .map_or_else(|| format!("pid {}", process.pid), str::to_owned)
 }
 
 /// The subject of the script behind a request: the program that started it, else the process.
@@ -283,6 +334,10 @@ pub struct Pending {
     pub level: Approval,
     pub phase: Phase,
     arrived: Instant,
+    /// The request waited for the unlock at some time: it is never answered without the card.
+    held: bool,
+    /// When the wait for the unlock began (the rule's time counts from here).
+    since: Instant,
     /// When this phase ends with a denial.
     deadline: Instant,
     /// When "Allow" becomes usable (set when it asks at the front).
@@ -300,14 +355,45 @@ impl Pending {
 #[derive(Debug)]
 pub struct TouchJob {
     pub id: u64,
-    pub credential: Credential,
+    /// Any of them satisfies the touch.
+    pub credentials: Vec<Credential>,
 }
 
 /// The waiting requests.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Broker {
     queue: VecDeque<Pending>,
     next_id: u64,
+    /// How long a request waits for the unlock ([`Broker::set_unlock_wait`]).
+    unlock_wait: Duration,
+}
+
+impl Default for Broker {
+    fn default() -> Self {
+        Broker {
+            queue: VecDeque::new(),
+            next_id: 0,
+            unlock_wait: UNLOCK_TIMEOUT,
+        }
+    }
+}
+
+/// A request that waits, as the lock notice lists it (data only; no value, never).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingInfo {
+    pub id: u64,
+    /// The program that asked: the script that ran `patina secret` (its file name), else the
+    /// process itself.
+    pub who: String,
+    /// The names of the secrets asked for.
+    pub names: Vec<String>,
+    pub phase: Phase,
+    /// Seconds since the request arrived.
+    pub age_secs: u64,
+    /// Seconds until the request expires (in this phase).
+    pub expires_in_secs: u64,
+    /// "Release" can be used now: it is the card in front, it asks and is armed.
+    pub can_release: bool,
 }
 
 impl Broker {
@@ -322,7 +408,7 @@ impl Broker {
         let (phase, level, deadline) =
             match evaluate_for(&incoming.requester, global, source, &incoming.names) {
                 Verdict::Answer(answer, level) => return send(&incoming, answer, Some(level)),
-                Verdict::Unlock => (Phase::Unlock, global, now + UNLOCK_TIMEOUT),
+                Verdict::Unlock => (Phase::Unlock, global, now + self.unlock_wait),
                 Verdict::Ask(level) => (Phase::Ask, level, now + ASK_TIMEOUT),
             };
         if self.queue.len() >= MAX_PENDING {
@@ -335,10 +421,49 @@ impl Broker {
             level,
             phase,
             arrived: now,
+            held: phase == Phase::Unlock,
+            since: now,
             deadline,
             armed_at: None,
         });
         self.settle(now);
+    }
+
+    /// The rule "Pending accesses expire after": how long a request waits for the unlock
+    /// (limited to the range of the rule). Requests that wait now follow it.
+    pub fn set_unlock_wait(&mut self, wait: Duration) {
+        self.unlock_wait = wait.clamp(MIN_UNLOCK_WAIT, MAX_UNLOCK_WAIT);
+    }
+
+    /// The longest life of a request under the rule in force.
+    pub fn life(&self) -> Duration {
+        self.unlock_wait
+            .saturating_add(ASK_TIMEOUT)
+            .saturating_add(TOUCH_WAIT)
+            .saturating_add(Duration::from_secs(5))
+    }
+
+    /// The requests that wait, front first, for the notice bar and the page.
+    #[allow(dead_code, reason = "called by the lock notice of the UI stage")]
+    pub fn pending(&self, now: Instant) -> Vec<PendingInfo> {
+        self.queue
+            .iter()
+            .enumerate()
+            .map(|(index, pending)| PendingInfo {
+                id: pending.id,
+                who: who_of(&pending.incoming.requester),
+                names: pending
+                    .incoming
+                    .names
+                    .iter()
+                    .map(|name| name.as_str().to_owned())
+                    .collect(),
+                phase: pending.phase,
+                age_secs: now.saturating_duration_since(pending.arrived).as_secs(),
+                expires_in_secs: pending.seconds_left(now),
+                can_release: index == 0 && self.armed(now),
+            })
+            .collect()
     }
 
     /// The regular check: requesters that hung up, ends of waiting, a vault that was unlocked
@@ -349,7 +474,7 @@ impl Broker {
             if pending.incoming.gone.load(Ordering::Relaxed) {
                 continue;
             }
-            if now >= pending.arrived + MAX_LIFE {
+            if now >= pending.arrived + self.life() {
                 send(&pending.incoming, Answer::Timeout, Some(pending.level));
                 continue;
             }
@@ -365,11 +490,16 @@ impl Broker {
                     continue;
                 }
                 Phase::Unlock | Phase::Ask => {
-                    match evaluate_for(
+                    if pending.phase == Phase::Unlock {
+                        // The rule may have changed while it waits.
+                        pending.deadline = pending.deadline.min(pending.since + self.unlock_wait);
+                    }
+                    match evaluate_held(
                         &pending.incoming.requester,
                         global,
                         source,
                         &pending.incoming.names,
+                        pending.held,
                     ) {
                         Verdict::Answer(answer, level) => {
                             send(&pending.incoming, answer, Some(level));
@@ -378,8 +508,10 @@ impl Broker {
                         Verdict::Unlock if pending.phase == Phase::Ask => {
                             // Locked while the card asked: back to waiting for the vault.
                             pending.phase = Phase::Unlock;
+                            pending.held = true;
+                            pending.since = now;
                             pending.armed_at = None;
-                            pending.deadline = now + UNLOCK_TIMEOUT;
+                            pending.deadline = now + self.unlock_wait;
                         }
                         Verdict::Unlock => {}
                         Verdict::Ask(level) => {
@@ -425,11 +557,12 @@ impl Broker {
             return None;
         }
         let pending = self.queue.front_mut()?;
-        match evaluate_for(
+        match evaluate_held(
             &pending.incoming.requester,
             global,
             source,
             &pending.incoming.names,
+            pending.held,
         ) {
             Verdict::Answer(answer, level) => {
                 let pending = self.queue.pop_front()?;
@@ -437,8 +570,10 @@ impl Broker {
             }
             Verdict::Unlock => {
                 pending.phase = Phase::Unlock;
+                pending.held = true;
+                pending.since = now;
                 pending.armed_at = None;
-                pending.deadline = now + UNLOCK_TIMEOUT;
+                pending.deadline = now + self.unlock_wait;
             }
             // The level changed since the card was drawn: it asks again.
             Verdict::Ask(level) if level != pending.level => {
@@ -446,10 +581,13 @@ impl Broker {
                 pending.armed_at = None;
             }
             Verdict::Ask(Approval::ConfirmTouch) => {
-                let credential = source?.credential()?;
+                let credentials = source?.credentials();
+                if credentials.is_empty() {
+                    return None;
+                }
                 pending.phase = Phase::Touch;
                 pending.deadline = now + TOUCH_WAIT;
-                return Some(TouchJob { id, credential });
+                return Some(TouchJob { id, credentials });
             }
             Verdict::Ask(level) => {
                 let pending = self.queue.pop_front()?;
@@ -498,11 +636,12 @@ impl Broker {
         };
         let answer = match (
             result,
-            evaluate_for(
+            evaluate_held(
                 &pending.incoming.requester,
                 global,
                 source,
                 &pending.incoming.names,
+                pending.held,
             ),
         ) {
             (Err(_), _) => Answer::Denied(Denied::Touch),

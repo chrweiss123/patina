@@ -606,6 +606,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "vault_factors"
+path = "fuzz_targets/vault_factors.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "when_expr"
 path = "fuzz_targets/when_expr.rs"
 test = false

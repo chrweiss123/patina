@@ -1295,7 +1295,9 @@ struct App {
     /// The semantic search's index (see `semsearch_app.rs`).
     semsearch: semsearch_app::Shared,
     /// Patina Secrets: the vault, locked or unlocked (see `secrets/`).
-    secrets: modules::secrets::vault::Secrets,
+    secrets: modules::secrets::session::Secrets,
+    /// What the Secrets page shows besides the list: a recovery code, progress, the import.
+    secrets_ui: modules::secrets::app::SecretsUi,
     /// Requests of scripts for secrets and their approval card (see `secret_access/`).
     secret_access: modules::secrets::access::app::State,
     /// The password managers of the Secrets page (see `secret_sources/`).
@@ -2175,7 +2177,16 @@ impl App {
             remote_paths,
             remote_shells: remote::shells_app::State::default(),
             library: library_app::State::at_start(),
-            secrets: modules::secrets::vault::Secrets::new(modules::secrets::vault::default_path()),
+            secrets: {
+                let secrets = modules::secrets::session::Secrets::new(
+                    modules::secrets::vault2::default_path(),
+                )
+                .with_legacy(modules::secrets::vault::default_path());
+                #[cfg(not(test))]
+                let secrets = secrets.with_system();
+                secrets
+            },
+            secrets_ui: modules::secrets::app::SecretsUi::default(),
             secret_access: modules::secrets::access::app::State::default(),
             secret_sources: modules::secrets::sources::Sources::default(),
         };
@@ -4313,6 +4324,7 @@ impl App {
                 if self.secrets_on() {
                     modules::secrets::access::serve();
                 }
+                return self.secret_clip_due(Instant::now());
             }
             Message::Secrets(message) => return self.secrets_message(message),
             Message::Housekeeping => {
@@ -7561,7 +7573,7 @@ impl App {
         if self.secrets_revealing() {
             subscriptions.push(Subscription::run(secrets_reveal_ticks));
         }
-        if self.secrets.is_unlocked() {
+        if self.secrets.wants_ticks() || self.secrets_ui.clip_pending() {
             subscriptions.push(Subscription::run(secrets_ticks));
         }
         // Redraws of panes whose output came within a frame of their last picture.
@@ -11441,7 +11453,7 @@ fn secrets_reveal_ticks() -> impl iced::futures::Stream<Item = Message> {
 }
 
 fn secrets_ticks() -> impl iced::futures::Stream<Item = Message> {
-    ticker::every(std::time::Duration::from_secs(5), || Message::SecretsTick)
+    ticker::every(std::time::Duration::from_secs(1), || Message::SecretsTick)
 }
 
 impl Pane {

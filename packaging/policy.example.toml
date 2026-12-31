@@ -119,3 +119,25 @@ max_guest_minutes = 10080
 
 # true: only devices with a security key (YubiKey or another FIDO key) connect, either way.
 require_security_key = false
+
+# ---- The secrets vault ----
+[secrets]
+# The vault locks after this many minutes without use at the latest (1 to 240; 240: no limit).
+# A user can choose less, never more.
+max_idle_minutes = 240
+
+# The vault must be unlocked again after this many hours at the latest (4, 8, 12 or 24; 24: no limit).
+max_unlocked_hours = 24
+
+# true: the vault locks with the screen, and the user cannot turn that off.
+force_screen_lock = false
+
+# Accesses that wait for an unlock expire after this many minutes at the latest (1 to 30; 30: no limit).
+max_pending_minutes = 30
+
+# Quick unlock (opening the vault again after the idle lock without the password): "any" (the
+# user's choice), "tpm" (only with the TPM) or "off" (not allowed).
+quick_unlock = "any"
+
+# A copied secret leaves the clipboard after this many seconds at the latest (5 to 300; 300: no limit).
+max_clipboard_seconds = 300

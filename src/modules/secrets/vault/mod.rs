@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Patina Secrets: the vault core.
+//! Patina Secrets: the vault of format 1 (3.0 and older) and the types shared with format 2.
+//!
+//! Since 3.1 the vault is written by `super::vault2`; this module reads a vault of 3.0 for the
+//! one-time import and keeps the model types (entries, names, approvals, locked memory) and the
+//! security key client that format 2 uses too.
 //!
 //! One encrypted file (`$XDG_DATA_HOME/patina/secrets/vault`, folder 700, file 600, written
 //! atomically) holds named secrets. The key comes from the vault password through Argon2id
@@ -42,10 +46,14 @@
 //! - Errors: [`Error`]; a wrong password, a wrong security key and a changed file are all
 //!   [`Error::Unlock`]. Messages never contain values.
 
+#![allow(
+    dead_code,
+    reason = "the writer of format 1 stays for the tests that make vaults of 3.0 and for the fuzz targets; the app reads this format only to import it"
+)]
+
 mod fido;
 mod format;
 mod kdf;
-mod lock;
 pub mod mask;
 mod memory;
 mod model;
@@ -55,14 +63,10 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
 
 pub use fido::{Credential, Fido2, Fido2Cli, FidoError, NoFido};
 pub use format::FidoHeader;
 pub use kdf::{KdfParams, Policy};
-pub use lock::{BootTime, LockReason, ScreenLock};
 pub use memory::{Password, SecretValue};
 pub use model::{Approval, Entry, EntryError, NewEntry, MAX_VALUE};
 pub use name::{NameError, SecretName};
@@ -750,228 +754,6 @@ fn new_fido(fido: &dyn Fido2, pin: Option<&Password>) -> Result<(FidoHeader, Loc
     let salt: [u8; FIDO_SALT_LEN] = random()?;
     let answer = fido.hmac_secret(&credential, &salt)?;
     Ok((FidoHeader { credential, salt }, answer))
-}
-
-/// The `[secrets]` settings.
-///
-/// ```toml
-/// [secrets]
-/// lock_after_minutes = 10   # the vault locks after this long without use (1 to 720)
-/// script_access = "confirm" # the level for scripts: free, confirm, confirm-touch, blocked
-/// kdbx_files = []           # KeePass files of the Secrets page: "path" or "path<TAB>key file"
-/// ```
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SecretSettings {
-    pub lock_after_minutes: u32,
-    /// The approval level for every script access (`patina secret get`, `patina run`); a
-    /// secret's own level applies where it is stricter.
-    pub script_access: Approval,
-    /// The KeePass files of the Secrets page (see `secret_sources::KdbxFile`); never a password.
-    pub kdbx_files: Vec<String>,
-}
-
-/// Smallest, default and largest idle time before the vault locks (minutes).
-pub const LOCK_MINUTES: (u32, u32, u32) = (1, 10, 720);
-
-impl Default for SecretSettings {
-    fn default() -> Self {
-        Self {
-            lock_after_minutes: LOCK_MINUTES.1,
-            script_access: Approval::Confirm,
-            kdbx_files: Vec::new(),
-        }
-    }
-}
-
-impl SecretSettings {
-    pub fn clamped(mut self) -> Self {
-        self.lock_after_minutes = self
-            .lock_after_minutes
-            .clamp(LOCK_MINUTES.0, LOCK_MINUTES.2);
-        self.kdbx_files
-            .truncate(crate::modules::secrets::sources::MAX_FILES);
-        self
-    }
-
-    pub fn idle(&self) -> Duration {
-        Duration::from_secs(u64::from(self.clone().clamped().lock_after_minutes) * 60)
-    }
-}
-
-/// The vault in the running Patina: locked (no [`Vault`]) or unlocked, and when it was last
-/// used.
-pub struct Secrets {
-    path: Option<PathBuf>,
-    vault: Option<Vault>,
-    last_use: BootTime,
-    screen: Option<Box<dyn ScreenLock>>,
-    /// An unlock is on its way ([`Secrets::begin_unlock`]): a screen lock meanwhile counts.
-    unlocking: bool,
-    /// The vault may have changed since the masking got its values ([`Secrets::sync_mask`]).
-    mask_stale: bool,
-    /// The masking's generation the app last saw ([`Secrets::mask_changed`]).
-    mask_seen: u64,
-    /// Counts the locks (shared with background reads: a value read for a script is dropped
-    /// when the vault locked meanwhile, see [`Secrets::lock_count`]).
-    locks: Arc<AtomicU64>,
-}
-
-impl Secrets {
-    /// Locked; `path` is the vault file (`None`: no vault possible, as in tests).
-    pub fn new(path: Option<PathBuf>) -> Secrets {
-        Secrets {
-            path,
-            vault: None,
-            last_use: BootTime::now(),
-            screen: None,
-            unlocking: false,
-            mask_stale: false,
-            mask_seen: 0,
-            locks: Arc::new(AtomicU64::new(0)),
-        }
-    }
-
-    /// The number of locks so far: it grows the moment the vault locks, so a background read
-    /// that started with one number and finds another when it is done knows the vault locked
-    /// meanwhile.
-    pub fn lock_count(&self) -> Arc<AtomicU64> {
-        self.locks.clone()
-    }
-
-    pub fn path(&self) -> Option<&Path> {
-        self.path.as_deref()
-    }
-
-    /// Whether there is a vault file.
-    pub fn exists(&self) -> bool {
-        self.path.as_deref().is_some_and(exists)
-    }
-
-    pub fn is_unlocked(&self) -> bool {
-        self.vault.is_some()
-    }
-
-    /// An unlock starts (Argon2 and the security key run on a thread): the screen lock is
-    /// watched from now on, and a lock before [`Secrets::opened`] keeps the vault locked.
-    pub fn begin_unlock(&mut self) {
-        self.watch_screen();
-        // A lock of the screen before this unlock does not count for it, but it locks a vault
-        // that is open (the regular check has not seen it yet).
-        if self
-            .screen
-            .as_mut()
-            .is_some_and(|screen| screen.locked_since_last())
-        {
-            self.lock();
-        }
-        self.unlocking = true;
-    }
-
-    fn watch_screen(&mut self) {
-        #[cfg(not(any(test, fuzzing)))]
-        if self.screen.is_none() {
-            self.screen = Some(lock::system_screen_lock());
-        }
-    }
-
-    /// Takes a vault that was just made or unlocked; starts watching the screen lock. After
-    /// [`Secrets::begin_unlock`], a screen lock while the unlock ran wins: the vault is wiped
-    /// and stays locked (false).
-    pub fn opened(&mut self, vault: Vault) -> bool {
-        self.watch_screen();
-        let locked = self
-            .screen
-            .as_mut()
-            .is_some_and(|screen| screen.locked_since_last());
-        // While the unlock ran, or while a vault was open (not seen yet by the regular check):
-        // the screen lock wins.
-        let during = std::mem::take(&mut self.unlocking) || self.vault.is_some();
-        if locked && during {
-            log::info!(
-                "secrets: the screen was locked while the vault was unlocked; it stays locked"
-            );
-            drop(vault);
-            self.lock();
-            return false;
-        }
-        // Without `begin_unlock`, a lock of the screen before this unlock does not count.
-        self.vault = Some(vault);
-        mask::publish(self.vault.as_ref());
-        self.mask_stale = false;
-        self.touch();
-        true
-    }
-
-    /// The open vault, for reading (does not count as use).
-    pub fn vault(&self) -> Option<&Vault> {
-        self.vault.as_ref()
-    }
-
-    /// The open vault, for changes (counts as use).
-    pub fn vault_mut(&mut self) -> Option<&mut Vault> {
-        if self.vault.is_some() {
-            self.touch();
-            self.mask_stale = true;
-        }
-        self.vault.as_mut()
-    }
-
-    /// After a change through [`Secrets::vault_mut`] (the app calls it after every message):
-    /// the masking gets the values as they are now.
-    pub fn sync_mask(&mut self) {
-        if std::mem::take(&mut self.mask_stale) {
-            mask::publish(self.vault.as_ref());
-        }
-    }
-
-    /// Whether the masking got other values since the last call (the vault's, or ones read from
-    /// a password manager): what was kept before may hold one.
-    pub fn mask_changed(&mut self) -> bool {
-        let generation = mask::generation();
-        std::mem::replace(&mut self.mask_seen, generation) != generation
-    }
-
-    /// Counts as use: the idle time starts again.
-    pub fn touch(&mut self) {
-        self.last_use = BootTime::now();
-    }
-
-    /// Locks: the key and all values are wiped. True if it was unlocked.
-    pub fn lock(&mut self) -> bool {
-        let was = self.vault.take().is_some();
-        if was {
-            self.locks.fetch_add(1, Ordering::SeqCst);
-            // Nothing of the values stays in the masking either.
-            mask::publish(None);
-            self.mask_stale = false;
-        }
-        was
-    }
-
-    /// The regular check while unlocked: locks after the idle time or a screen lock.
-    pub fn tick(&mut self, settings: &SecretSettings) -> Option<LockReason> {
-        self.tick_at(BootTime::now(), settings.idle())
-    }
-
-    fn tick_at(&mut self, now: BootTime, idle: Duration) -> Option<LockReason> {
-        self.vault.as_ref()?;
-        let reason = lock::due(self.screen.as_deref_mut(), self.last_use, now, idle)?;
-        self.lock();
-        log::info!("secrets: vault locked ({})", reason.why());
-        Some(reason)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_screen(mut self, screen: Box<dyn ScreenLock>) -> Self {
-        self.screen = Some(screen);
-        self
-    }
-}
-
-impl Drop for Secrets {
-    fn drop(&mut self) {
-        self.lock();
-    }
 }
 
 #[cfg(test)]

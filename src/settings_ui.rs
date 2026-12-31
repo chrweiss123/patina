@@ -2469,6 +2469,14 @@ impl State {
                     &self.view_of(settings, keymap, update_check),
                     &[
                         "secrets.lock_after_minutes",
+                        "secrets.lock_on_screen_lock",
+                        "secrets.max_unlocked_hours",
+                        "secrets.lock_notice",
+                        "secrets.pending_minutes",
+                        "secrets.quick_unlock",
+                        "secrets.quick_unlock_minutes",
+                        "secrets.clipboard_clear_seconds",
+                        "secrets.rotation_days",
                         "secrets.script_access",
                         "secrets.kdbx_files"
                     ]

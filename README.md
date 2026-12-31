@@ -204,10 +204,13 @@ A short tour: [First steps](docs/getting-started.md). More in
   [host cockpit](docs/host-cockpit.md)
 - **File preview** (3.0): Markdown, JSON, YAML, CSV, logs and PNG in a read-only pane, for
   files of this computer and of ssh hosts – [File preview](docs/file-preview.md)
-- **Secrets** (2.4): an encrypted vault of your own for passwords and tokens (Argon2id,
-  XChaCha20-Poly1305, optionally a security key), read-only password managers (system keyring,
-  KeePassXC and `.kdbx` files, Bitwarden), `patina secret get` and `patina run --env` for scripts
-  with approval levels, and the [password filler](docs/password-filler.md) – [Secrets](docs/secrets.md)
+- **Secrets** (2.4, vault format 2 in 3.1): an encrypted vault of your own for passwords and tokens
+  (Argon2id, XChaCha20-Poly1305 or AES-256-GCM-SIV, security keys and a key file as extra factors,
+  lock rules, optional quick unlock, a password generator, rotation reminders and a health check),
+  read-only password managers (system keyring, KeePassXC and `.kdbx` files, Bitwarden),
+  `patina secret get` and `patina run --env` for scripts with approval levels (requests that wait
+  for the unlock are released one by one), and the [password filler](docs/password-filler.md) –
+  [Secrets](docs/secrets.md)
 - **Connection checks** (2.5): opt-in health badges in the pane header for Linux servers and
   Junos, Cisco, Aruba, Comware, VyOS and UniFi devices, read-only over the shared ssh connection,
   with your own profiles – [Connection checks](docs/connection-checks.md),

@@ -5,9 +5,7 @@
 
 use std::sync::Arc;
 
-use super::super::vault::{
-    Approval, Entry, Fido2, NewEntry, NoFido, Password, SecretName, SecretValue,
-};
+use super::super::vault::{Approval, Entry, NewEntry, NoFido, Password, SecretName, SecretValue};
 use super::aead::{self, Cipher, Context};
 use super::format::{self, FactorKind, FactorRef};
 use super::kdf::{self, KdfParams, Policy};

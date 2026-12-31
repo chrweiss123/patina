@@ -333,14 +333,26 @@ impl App {
             Core::SecretsState => {
                 // The vault counts: "locked" must never be shown while its entries are open.
                 let open = self.secrets.is_unlocked() || self.secret_sources.any_open();
+                let left = self
+                    .secrets
+                    .status(&self.secret_rules())
+                    .minutes_left
+                    .map(|minutes| minutes.to_string());
+                let waiting = self.secrets_pending().len();
+                let label = match (open, left, waiting) {
+                    (true, Some(minutes), _) => {
+                        fill(tr("Secrets open · {minutes} min"), &[("minutes", &minutes)])
+                    }
+                    (true, None, _) => tr("Secrets open").to_owned(),
+                    (false, _, 0) => tr("Secrets locked").to_owned(),
+                    (false, _, count) => fill(
+                        tr("Secrets locked · {count} waiting"),
+                        &[("count", &count.to_string())],
+                    ),
+                };
                 Some(pill_of(
                     &id,
-                    tr(if open {
-                        "Secrets open"
-                    } else {
-                        "Secrets locked"
-                    })
-                    .to_owned(),
+                    label,
                     tr("State of the secret sources").to_owned(),
                     if open {
                         PillKind::Copper
@@ -698,14 +710,13 @@ mod tests {
                 .text
         };
         assert_eq!(text(&app), "Secrets locked");
-        let vault = crate::modules::secrets::vault::Vault::create(
+        let vault = crate::modules::secrets::session::testing::create(
             &path,
-            &crate::modules::secrets::vault::SecretValue::new(b"correct horse battery"),
-            crate::modules::secrets::vault::SecondFactor::None,
-        )
-        .unwrap();
-        app.secrets = crate::modules::secrets::vault::Secrets::new(Some(path));
+            crate::modules::secrets::session::testing::PASSWORD,
+        );
+        app.secrets = crate::modules::secrets::session::Secrets::new(Some(path));
         app.secrets.opened(vault);
-        assert_eq!(text(&app), "Secrets open");
+        // The minutes left: the idle time of 15 minutes, rounded up.
+        assert_eq!(text(&app), "Secrets open · 15 min");
     }
 }

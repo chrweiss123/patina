@@ -5,10 +5,10 @@
 use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::fido::tests::{FakeTools, SoftKey, CHALLENGE, ONE_KEY};
 use super::kdf::tests::TEST_POLICY;
-use super::lock::tests::FakeScreen;
 use super::*;
 use crate::test_dir::TempDir;
 
@@ -373,108 +373,6 @@ fn new_vaults_use_the_target_parameters_and_weaker_ones_are_upgraded_on_unlock()
         Vault::unlock_with(&path, &pw("correct horse battery"), &NoFido, &stricter).err(),
         Some(Error::Unlock)
     );
-}
-
-#[test]
-fn locking_wipes_the_key_and_every_value() {
-    let dir = TempDir::missing("secrets");
-    let before = memory::live_buffers();
-    let mut secrets = Secrets::new(Some(dir.0.join("vault")));
-    let mut vault = create(&dir, "correct horse battery");
-    for i in 0..5 {
-        vault.put(name(&format!("n{i}")), entry("value")).unwrap();
-    }
-    secrets.opened(vault);
-    assert!(secrets.is_unlocked() && secrets.exists());
-    assert!(memory::live_buffers() > before);
-    assert!(secrets.lock());
-    assert!(!secrets.is_unlocked() && secrets.vault().is_none());
-    // Every locked buffer (the key, each value, the plaintext) was dropped, which wipes it.
-    assert_eq!(memory::live_buffers(), before);
-    assert!(!secrets.lock());
-}
-
-#[test]
-fn the_vault_locks_after_the_idle_time_and_on_a_screen_lock() {
-    let dir = TempDir::missing("secrets");
-    let screen = FakeScreen::default();
-    let mut secrets = Secrets::new(Some(dir.0.join("vault"))).with_screen(Box::new(screen.clone()));
-    // A screen lock from before the unlock does not count.
-    screen.0.store(true, Ordering::Release);
-    secrets.opened(create(&dir, "correct horse battery"));
-    let idle = Duration::from_secs(600);
-    let start = secrets.last_use;
-    assert_eq!(secrets.tick_at(start, idle), None);
-    assert!(secrets.is_unlocked());
-    let later = BootTime::now();
-    assert_eq!(
-        secrets.tick_at(later, Duration::ZERO),
-        Some(LockReason::Idle)
-    );
-    assert!(!secrets.is_unlocked());
-    // Locked: nothing more to do.
-    assert_eq!(secrets.tick_at(later, Duration::ZERO), None);
-
-    secrets.opened(unlock(&dir, "correct horse battery", &NoFido).unwrap());
-    screen.0.store(true, Ordering::Release);
-    assert_eq!(
-        secrets.tick_at(secrets.last_use, idle),
-        Some(LockReason::ScreenLocked)
-    );
-    assert!(!secrets.is_unlocked());
-    // Reading does not count as use; changing does.
-    secrets.opened(unlock(&dir, "correct horse battery", &NoFido).unwrap());
-    let used = secrets.last_use;
-    let _ = secrets.vault();
-    assert_eq!(secrets.last_use, used);
-    std::thread::sleep(Duration::from_millis(2));
-    let _ = secrets.vault_mut();
-    assert!(secrets.last_use > used);
-    let settings = SecretSettings::default();
-    assert_eq!(settings.idle(), Duration::from_secs(600));
-    assert_eq!(
-        SecretSettings {
-            lock_after_minutes: 0,
-            ..SecretSettings::default()
-        }
-        .idle(),
-        Duration::from_secs(60)
-    );
-}
-
-/// Attack: the screen locks while an unlock runs (Argon2, the security key); the unlock
-/// finishing afterwards must not leave the vault open behind the locked screen.
-#[test]
-fn a_screen_lock_during_the_unlock_keeps_the_vault_locked() {
-    let dir = TempDir::missing("secrets");
-    drop(create(&dir, "correct horse battery"));
-    let screen = FakeScreen::default();
-    let mut secrets = Secrets::new(Some(dir.0.join("vault"))).with_screen(Box::new(screen.clone()));
-    // A lock before the unlock started does not count.
-    screen.0.store(true, Ordering::Release);
-    secrets.begin_unlock();
-    assert!(secrets.opened(unlock(&dir, "correct horse battery", &NoFido).unwrap()));
-    assert!(secrets.lock());
-    // A lock while it ran does.
-    secrets.begin_unlock();
-    let vault = unlock(&dir, "correct horse battery", &NoFido).unwrap();
-    screen.0.store(true, Ordering::Release);
-    assert!(!secrets.opened(vault));
-    assert!(!secrets.is_unlocked());
-    // The next unlock opens it again.
-    secrets.begin_unlock();
-    assert!(secrets.opened(unlock(&dir, "correct horse battery", &NoFido).unwrap()));
-    assert!(secrets.is_unlocked());
-    // A screen lock the regular check has not seen yet is not swallowed by an unlock that
-    // starts or ends meanwhile: the open vault locks.
-    screen.0.store(true, Ordering::Release);
-    secrets.begin_unlock();
-    assert!(!secrets.is_unlocked());
-    secrets.begin_unlock();
-    assert!(secrets.opened(unlock(&dir, "correct horse battery", &NoFido).unwrap()));
-    screen.0.store(true, Ordering::Release);
-    assert!(!secrets.opened(unlock(&dir, "correct horse battery", &NoFido).unwrap()));
-    assert!(!secrets.is_unlocked());
 }
 
 #[test]
@@ -886,13 +784,6 @@ fn errors_name_no_values() {
 }
 
 #[test]
-fn the_real_vault_path_is_off_in_tests() {
-    assert_eq!(default_path(), None);
-    let secrets = Secrets::new(default_path());
-    assert!(!secrets.exists() && !secrets.is_unlocked() && secrets.path().is_none());
-}
-
-#[test]
 fn values_live_in_locked_memory_where_the_limit_allows() {
     let dir = TempDir::missing("secrets");
     let mut vault = create(&dir, "correct horse battery");
@@ -910,25 +801,6 @@ fn values_live_in_locked_memory_where_the_limit_allows() {
 }
 
 #[test]
-fn concurrent_flags_are_not_shared_between_vault_holders() {
-    // Two holders, two screens: a lock seen by one is not taken from the other.
-    let a = FakeScreen(Arc::new(AtomicBool::new(false)));
-    let b = FakeScreen(Arc::new(AtomicBool::new(false)));
-    let dir = TempDir::missing("secrets");
-    let mut one = Secrets::new(None).with_screen(Box::new(a.clone()));
-    let mut two = Secrets::new(None).with_screen(Box::new(b.clone()));
-    one.opened(create(&dir, "correct horse battery"));
-    two.opened(unlock(&dir, "correct horse battery", &NoFido).unwrap());
-    a.0.store(true, Ordering::Release);
-    let idle = Duration::from_secs(600);
-    assert_eq!(
-        one.tick_at(one.last_use, idle),
-        Some(LockReason::ScreenLocked)
-    );
-    assert_eq!(two.tick_at(two.last_use, idle), None);
-}
-
-#[test]
 fn every_text_has_a_german_translation() {
     for source in [
         include_str!("mod.rs"),
@@ -937,7 +809,6 @@ fn every_text_has_a_german_translation() {
         include_str!("fido.rs"),
         include_str!("format.rs"),
         include_str!("kdf.rs"),
-        include_str!("lock.rs"),
         include_str!("memory.rs"),
     ] {
         crate::i18n::tests::assert_translated(source);

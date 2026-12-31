@@ -191,6 +191,21 @@ mod patina {
             #[path = "../../../fuzz/src/secrets_app_stub.rs"]
             pub mod app;
             pub mod vault;
+            // The lock rules and the settings of the vault, the descriptors of the second
+            // factors and the sealed blob of quick unlock (no clock, no D-Bus, no keyring).
+            pub mod session {
+                pub mod clock;
+                pub mod factors;
+                pub mod quick {
+                    pub mod blob;
+                    pub use blob::Reopened;
+                }
+                pub mod settings;
+                pub use settings::{
+                    LockRules, QuickCeiling, QuickMode, Rule, RuleId, RuleValue, SecretSettings,
+                    SecretsPolicy, Strength,
+                };
+            }
             // The vault format 2: its parser and the opening of its entries (no files, no keyring).
             pub mod vault2;
         }
@@ -432,6 +447,7 @@ mod times;
 mod tmux;
 mod tunnel_files;
 mod vault2_files;
+mod vault_factors;
 mod vault_files;
 mod wireguard;
 mod workspace_file;
@@ -489,6 +505,7 @@ pub use times::{timestamp, tzif};
 pub use tmux::tmux_control;
 pub use tunnel_files::tunnels_toml;
 pub use vault2_files::vault2;
+pub use vault_factors::vault_factors;
 pub use vault_files::vault;
 pub use wireguard::wireguard_conf;
 pub use workspace_file::workspace_file;
