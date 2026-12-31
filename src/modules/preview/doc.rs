@@ -427,13 +427,24 @@ mod tests {
         // The same file in UTF-16 (either byte order) is text, not a hex dump.
         for le in [true, false] {
             let text = "{\"name\": \"Grüße\"}\n";
-            let mut bytes = if le { vec![0xff, 0xfe] } else { vec![0xfe, 0xff] };
+            let mut bytes = if le {
+                vec![0xff, 0xfe]
+            } else {
+                vec![0xfe, 0xff]
+            };
             for unit in text.encode_utf16() {
-                bytes.extend_from_slice(&if le { unit.to_le_bytes() } else { unit.to_be_bytes() });
+                bytes.extend_from_slice(&if le {
+                    unit.to_le_bytes()
+                } else {
+                    unit.to_be_bytes()
+                });
             }
             let d = parse("a.json", &bytes, false);
             assert_eq!(d.kind, Kind::Json, "le={le}");
-            assert!(d.problem.is_none() && matches!(d.body, Body::Tree { .. }), "le={le}");
+            assert!(
+                d.problem.is_none() && matches!(d.body, Body::Tree { .. }),
+                "le={le}"
+            );
             assert_eq!(d.lines[0], "{\"name\": \"Grüße\"}");
             let d = parse("a.txt", &bytes, false);
             assert_eq!(d.kind, Kind::Text);
