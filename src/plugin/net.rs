@@ -574,6 +574,17 @@ mod tests {
             "localhost",
             "a.localhost",
             "a_b.example.org",
+            "a.example.org.",
+            "a..example.org",
+            ".a.example.org",
+            "\u{430}.example.org",
+            "a.example.org\u{200b}",
+            "a.example.org\u{202e}",
+            "a.example.org:+443",
+            "a.example.org:443:443",
+            "a.example.org%00",
+            "https://https://a.example.org",
+            "a.example.org\u{0}",
         ] {
             assert!(parse_target(bad, &s).is_err(), "{bad:?}");
         }
