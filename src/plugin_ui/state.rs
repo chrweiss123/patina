@@ -183,6 +183,10 @@ fn clean_kind(kind: &wit::Kind) -> wit::Kind {
             label: clean_inline(&c.label),
             ..c.clone()
         }),
+        Kind::Checkbox(c) => Kind::Checkbox(wit::Checkbox {
+            label: clean_inline(&c.label),
+            ..c.clone()
+        }),
         Kind::Tile(t) => Kind::Tile(wit::Tile {
             label: clean_inline(&t.label),
             value: clean_inline(&t.value),
@@ -945,7 +949,7 @@ impl UiState {
 
     fn record(&mut self, msg: &UiMsg) {
         match msg {
-            UiMsg::Click(_) | UiMsg::Remove(_) | UiMsg::ItemClick { .. } => {}
+            UiMsg::Click(_) | UiMsg::Remove(_) | UiMsg::ItemClick { .. } | UiMsg::Check { .. } => {}
             UiMsg::Input { slot, text, .. } => {
                 let Some(wit::Kind::Input(i)) = self.core.find(slot).map(|n| &n.kind) else {
                     return;

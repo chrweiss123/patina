@@ -22,6 +22,37 @@ pub struct Reading {
     pub color: &'static str,
 }
 
+/// The reading slot of the counter `index` of an item that has several.
+pub fn slot(channel: &str, index: usize) -> String {
+    format!("{channel}#{index}")
+}
+
+/// The most counters of one item.
+pub const MAX_COUNTERS: usize = 16;
+
+/// The readings of an item with several counters: a JSON list with one entry per counter that
+/// changes, each a whole number or an object as for one counter, or `null` to leave the counter
+/// as it is. Never longer than `previous`. `None` when anything is wrong (nothing changes then).
+pub fn parse_list(data: &str, previous: &[Reading]) -> Option<Vec<Reading>> {
+    if data.len() > MAX_LEN * MAX_COUNTERS {
+        return None;
+    }
+    let serde_json::Value::Array(list) = serde_json::from_str(data.trim()).ok()? else {
+        return None;
+    };
+    if list.len() > previous.len() {
+        return None;
+    }
+    let mut out = previous.to_vec();
+    for (i, entry) in list.iter().enumerate() {
+        if entry.is_null() {
+            continue;
+        }
+        out[i] = parse(&entry.to_string(), previous[i].color)?;
+    }
+    Some(out)
+}
+
 /// The colour token `name` names, if it is one.
 pub fn color_of(name: &str) -> Option<&'static str> {
     COLORS.iter().copied().find(|c| *c == name)

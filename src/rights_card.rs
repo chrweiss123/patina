@@ -216,10 +216,15 @@ impl App {
 
     pub(crate) fn rights_message(&mut self, msg: Msg) -> Task<Message> {
         if let Msg::Answer(id, answer) = msg {
-            if let Err(error) = rights_app::answer(id, answer) {
+            let answered = rights_app::answer(id, answer);
+            if let Err(error) = &answered {
                 log::debug!("rights answer not taken: {error:?}");
             }
             crate::focus::clear(FocusScope::RightsPrompt);
+            // A plugin's run of a command of Patina waits for this answer.
+            if answered.is_ok() {
+                return self.plugin_patina_answered(id, matches!(answer, Answer::Allow(_)));
+            }
         }
         Task::none()
     }

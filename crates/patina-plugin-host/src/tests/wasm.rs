@@ -295,7 +295,7 @@ fn a_component_importing_an_interface_without_the_right_fails_to_load() {
     assert_eq!(
         err,
         LoadError::Import {
-            import: "patina:plugin/log@7.0.0".into(),
+            import: "patina:plugin/log@7.1.0".into(),
             right: Some("log")
         }
     );
@@ -573,11 +573,18 @@ fn timers_have_a_minimum_interval_and_a_count_limit() {
 #[test]
 fn the_wit_package_has_the_version_of_the_plugin_api() {
     let wit = include_str!("../../../../wit/patina-plugin.wit");
-    let package = format!("package patina:plugin@{}.0.0;", crate::PLUGIN_API);
+    let package = format!(
+        "package patina:plugin@{}.{}.0;",
+        crate::PLUGIN_API,
+        patina_ids::PLUGIN_API_MINOR
+    );
     assert!(
         wit.lines().any(|l| l == package),
         "{package} is not in the WIT file"
     );
+    // The frozen 7.0 world stays as it was: plugins built for 7.0 are still loaded (compat70.rs).
+    let old = include_str!("../../../../wit/v7.0/patina-plugin.wit");
+    assert!(old.lines().any(|l| l == "package patina:plugin@7.0.0;"));
 }
 
 /// A compile that does not end by itself: it waits until the test lets it go (it cannot be

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Plugin API 7: the host of WebAssembly components (and, later, Lua scripts).
+//! Plugin API 7 (7.1; components of 7.0 load too): the host of WebAssembly components (and, later, Lua scripts).
 pub use patina_ids::PLUGIN_API;
 
 pub mod api;
 pub mod check;
+mod compat70;
 pub mod gate;
 pub mod guest;
 pub mod limits;

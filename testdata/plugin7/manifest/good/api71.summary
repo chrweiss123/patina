@@ -1,0 +1,24 @@
+demo 1.0.0 (api 7)
+name: Demo
+authors: Jane Doe <jane@example.org>
+license: MIT OR Apache-2.0
+script: main.lua
+api-minor: 1
+right: commands.patina
+right: dock.command
+right: dock.settings
+right: dock.sidebar
+right: dock.open
+right: dock.mark
+right: pane.read
+right: pane.host
+right: files.dialog
+patina commands: hosts.connect, tab.new
+code marks
+enabled by: command.go = show-board
+enabled by: sidebar.board = show-board
+dock.sidebar: board
+dock.mark: 
+dock.command: go
+settings general: show-board
+l10n: l10n/en.ftl

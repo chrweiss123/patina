@@ -36,6 +36,16 @@ pub const TITLES: &[(&str, &str)] = &[
     ("pane.host", "Read the host of a pane"),
     ("pane.send", "Type into a pane"),
     ("commands.invoke", "Run a command of Patina"),
+    (
+        "commands.patina",
+        "Run a command of Patina after you confirm it",
+    ),
+    (
+        "commands.patina.risky",
+        "Run a risky command of Patina after you confirm it",
+    ),
+    ("files.dialog", "Open or save one file that you choose"),
+    ("dock.open", "Open its own sidebar view"),
     ("clipboard.write", "Copy to the clipboard"),
     ("clipboard.history", "Keep a clipboard history"),
     ("notify.toast", "Show messages in the window"),

@@ -212,14 +212,16 @@ iface("store", { get = bind "store_get", set = bind "store_set", delete = bind "
                  keys = bind "store_keys", clear = bind "store_clear" })
 iface("secrets", { has = bind "secret_has", names = bind "secret_names" })
 iface("panes", { read_text = bind "pane_read_text", selection = bind "pane_selection",
-                 cwd = bind "pane_cwd", send_text = bind "pane_send_text" })
+                 cwd = bind "pane_cwd", send_text = bind "pane_send_text", host = bind "pane_host" })
 iface("commands", { run = bind "run_command" })
 iface("events", { subscribe = bind "events_subscribe", publish = bind "events_publish" })
 iface("toast", { show = bind "toast" })
 iface("clipboard", { write = bind "clipboard_write" })
 iface("settings", { get = bind "setting_get", set = bind "setting_set" })
 iface("timer", { start = bind "timer_start", cancel = bind "timer_cancel" })
-iface("docks", { register = bind "register", refresh = bind "refresh" })
+iface("docks", { register = bind "register", refresh = bind "refresh", open_view = bind "open_view" })
+iface("env", { now = H.clock, language = H.language })
+iface("files", { open = bind "files_open", save = bind "files_save", take = bind "files_take" })
 -- An interface the plugin has no right for: a clear error where WebAssembly would not load.
 rawsetmetatable(patina, {
   __index = function(_, k)
@@ -242,7 +244,7 @@ local function kind(k)
   end
 end
 for _, k in ipairs { "row", "column", "grid", "section", "chip", "tile", "since", "input", "select",
-                     "multi", "segment", "spacer", "separator", "list", "update", "list_update" } do
+                     "multi", "segment", "spacer", "separator", "list", "update", "list_update", "checkbox" } do
   ui[k] = kind(k)
 end
 ui.scroll = function(child)

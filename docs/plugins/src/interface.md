@@ -1,6 +1,6 @@
 # The interface
 
-The interface is the WIT package `patina:plugin@7.0.0`:
+The interface is the WIT package `patina:plugin@7.1.0` ([what is new](api-71.md); components of 7.0 still load):
 [`wit/patina-plugin.wit`](https://github.com/chrweiss123/patina/blob/main/wit/patina-plugin.wit)
 in Patina's repository. A plugin is a component of its world `plugin`; a Lua script implements
 the same functions ([Lua plugins](lua.md)).
@@ -24,7 +24,7 @@ memory between calls, use the [store](host.md#store).
 ## What a plugin imports
 
 One interface per family of [rights](rights.md): `log`, `net`, `store`, `secrets`, `panes`,
-`commands`, `events`, `toast`, `clipboard`, `settings`, `timer` and `docks`. They are described
+`commands`, `events`, `toast`, `clipboard`, `settings`, `timer`, `docks`, `env` and `files`. They are described
 in [Host functions](host.md). A component that imports an interface whose right it did not ask
 for, or the user did not grant, does not load. There is no WASI: a component that imports
 anything outside this file is refused.

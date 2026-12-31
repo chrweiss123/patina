@@ -1,0 +1,22 @@
+# expect: is no setting of kind "flag"
+id = "demo"
+name = "Demo"
+version = "1.0.0"
+api = "7.1"
+authors = ["Jane Doe <jane@example.org>"]
+license = "MIT OR Apache-2.0"
+description = "A demo plugin."
+component = "plugin.wasm"
+
+[[rights]]
+id = "dock.command"
+why = "Because."
+
+[docks]
+command = ["go"]
+
+[docks.enabled_by]
+"command.go" = "on"
+
+[l10n]
+files = ["l10n/en.ftl"]

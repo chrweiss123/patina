@@ -11,6 +11,7 @@ MIT OR Apache-2.0, so a plugin built from them can have any licence.
 | `alarm-list` | Rust | the template for a real plugin: invented alarms in a sidebar view and in a pane with a terminal below |
 | `status-counter` | JavaScript | a counter in the status bar, built with `jco` from the same WIT file |
 | `ip-marks` | Lua | marks with a hover card, without a toolchain |
+| `board-71` | Lua | the additions of API 7.1: check boxes, counters, `enabled_by`, own view, a confirmed Patina command |
 
 Look at the README of the folder for the exact names and the commands: they are the single place
 that stays in step with the code.

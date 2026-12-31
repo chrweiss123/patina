@@ -1,0 +1,690 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Patina plugin API 7.
+//
+// A plugin is a WebAssembly component of the world `plugin`. It exports what Patina calls
+// (`init`, `view`, `on-command`, ...) and may import what Patina offers (`host` interfaces). Every
+// import is behind a right: a component that imports an interface whose right the plugin did not
+// ask for in plugin.toml, or the user did not grant, does not instantiate. Every single call is
+// checked again at run time (the user may take a right back, a policy may deny it).
+//
+// There is no WASI: a component that imports anything outside this file is refused.
+//
+// Texts: contributions declared in `init` carry ids of messages (`msg-ref`) of the plugin's own
+// l10n/*.ftl; what the plugin returns at run time (trees, cards) carries ready display text.
+// Colours are names of design tokens, never RGB. Ids are `[a-z0-9._-]`; a plugin names its
+// ids without its own prefix, Patina adds `plugin.<id>.`.
+package patina:plugin@7.0.0;
+
+interface types {
+    enum error-code {
+        /// The right is missing or denied by policy.
+        denied,
+        /// The right must be approved by the user first; try again later.
+        needs-approval,
+        not-found,
+        invalid,
+        too-large,
+        /// Not possible now (offline, not during `init`, no such pane, ...).
+        unavailable,
+        failed,
+    }
+
+    record error {
+        code: error-code,
+        message: string,
+    }
+
+    enum level { debug, info, warn, error }
+
+    /// Names of the colour tokens of Patina (see the design tokens; `red` is `danger`).
+    enum color { default, dim, accent, success, warning, danger, info, yellow, orange, purple }
+
+    /// Settings values.
+    variant value {
+        flag(bool),
+        integer(s64),
+        number(f64),
+        text(string),
+    }
+
+    /// The room Patina gives a view, in logical pixels.
+    record view-size {
+        width: u32,
+        height: u32,
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The UI tree: a flat list of nodes, children by index. It maps one to one to the free
+    // layout of plugin API 5. Rules, checked by Patina before anything is drawn: the root is
+    // `root`; every node is the child of exactly one parent (no cycles, no sharing); at most
+    // 100,000 nodes and 24 levels; texts, ids and keys have size limits; icons are names from
+    // a fixed list.
+    // ---------------------------------------------------------------------------------------
+
+    variant length {
+        /// The default of the node kind.
+        auto,
+        /// A share of the room left, 1 to 12.
+        fill(u8),
+        content,
+        /// Logical pixels, 0 to 4096.
+        fixed(f32),
+    }
+
+    record node-size {
+        width: length,
+        height: length,
+        min-width: option<f32>,
+        max-width: option<f32>,
+        min-height: option<f32>,
+        max-height: option<f32>,
+    }
+
+    enum align { start, center, end }
+    enum frame { none, card, inset }
+    enum wrap { word, none, ellipsis }
+    enum icon-size { small, normal, large }
+    enum button-style { secondary, primary, danger }
+    enum button-look { solid, soft, ghost }
+
+    record padding {
+        vertical: f32,
+        horizontal: f32,
+    }
+
+    /// A piece of a text in one style.
+    record span {
+        text: string,
+        bold: bool,
+        dim: bool,
+        mono: bool,
+        small: bool,
+        large: bool,
+        color: color,
+    }
+
+    record stack {
+        spacing: f32,
+        padding: padding,
+        align: align,
+        frame: frame,
+    }
+
+    record text-node {
+        spans: list<span>,
+        wrap: wrap,
+        max-lines: option<u16>,
+        align: align,
+    }
+
+    record choice {
+        value: string,
+        label: string,
+        color: option<color>,
+    }
+
+    /// The value of a `multi`: the chosen options, or a tri-state (on/off per option).
+    variant multi-value {
+        chosen(list<string>),
+        tri(list<tuple<string, bool>>),
+    }
+
+    /// An item of a keyed list. `node` and `expand` are indexes into `tree.nodes`.
+    record list-item {
+        key: string,
+        node: u32,
+        expand: option<u32>,
+        open: option<bool>,
+        color: option<color>,
+    }
+
+    record list-node {
+        items: list<list-item>,
+        /// The height of a closed item, 24 to 400.
+        item-height: option<u16>,
+        spacing: option<f32>,
+        empty: option<string>,
+        toggle-events: bool,
+    }
+
+    variant kind {
+        /// Children side by side (`children` of the node).
+        row(row),
+        column(stack),
+        /// `children` are the cells, row by row.
+        grid(grid),
+        /// One child.
+        scroll,
+        section(section),
+        spacer,
+        separator,
+        text(text-node),
+        badge(badge),
+        chip(chip),
+        tile(tile),
+        icon(icon),
+        button(button),
+        since(since),
+        input(input),
+        select(select),
+        multi(multi),
+        segment(segment),
+        keyed-list(list-node),
+    }
+
+    record row {
+        stack: stack,
+        wrap: bool,
+    }
+
+    record grid {
+        columns: u16,
+        min-column-width: option<u16>,
+        spacing: f32,
+        frame: frame,
+    }
+
+    record section {
+        title: option<string>,
+        collapsible: bool,
+        open: bool,
+        toggle-events: bool,
+    }
+
+    record badge {
+        text: string,
+        color: color,
+    }
+
+    record chip {
+        label: string,
+        color: color,
+        active: bool,
+        dashed: bool,
+        removable: bool,
+    }
+
+    record tile {
+        label: string,
+        value: string,
+        color: color,
+        active: bool,
+        dim: bool,
+    }
+
+    record icon {
+        name: string,
+        color: color,
+        size: icon-size,
+    }
+
+    record button {
+        label: option<string>,
+        icon: option<string>,
+        style: button-style,
+        look: button-look,
+    }
+
+    /// A moment in unix seconds, shown as an age that counts up by itself.
+    record since {
+        at: s64,
+        prefix: option<string>,
+        bold: bool,
+        dim: bool,
+        small: bool,
+        color: color,
+    }
+
+    record input {
+        value: string,
+        placeholder: option<string>,
+        icon: option<string>,
+        /// The pause after typing before a `change`, 0 to 5000 ms.
+        debounce-ms: option<u32>,
+    }
+
+    record select {
+        options: list<choice>,
+        value: option<string>,
+        placeholder: option<string>,
+    }
+
+    record multi {
+        options: list<choice>,
+        value: multi-value,
+    }
+
+    record segment {
+        options: list<choice>,
+        value: option<string>,
+    }
+
+    record node {
+        /// 1 to 64 bytes of `A-Za-z0-9-_.:`; unique in the tree outside list items. Nodes that
+        /// send events need one.
+        id: option<string>,
+        size: node-size,
+        kind: kind,
+        /// Indexes into `tree.nodes`: the children of a row, column, grid or section, the one
+        /// child of a scroll. Empty for the other kinds (a list names its nodes in its items).
+        children: list<u32>,
+    }
+
+    record tree {
+        nodes: list<node>,
+        root: u32,
+    }
+
+    /// Changes the items of a list: remove, then upsert, then reorder. The nodes of the upserted
+    /// items (`node`, `expand` and their children) are in `pool`; every pool node must be used.
+    record list-patch {
+        id: string,
+        pool: list<node>,
+        upsert: list<list-item>,
+        remove: list<string>,
+        order: option<list<string>>,
+    }
+
+    variant patch {
+        /// Replaces the node with the same id as the root of the tree (outside list items).
+        replace(tree),
+        list-update(list-patch),
+    }
+
+    /// What a `view` or `pane` call answers: the whole tree, only what changed, or nothing new.
+    variant tree-change {
+        full(tree),
+        update(list<patch>),
+        unchanged,
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // What the user does in a view, and what happens in Patina.
+    // ---------------------------------------------------------------------------------------
+
+    /// The list item an event comes from.
+    record item-ref {
+        list-id: string,
+        key: string,
+    }
+
+    variant ui-event {
+        click(ui-target),
+        remove(ui-target),
+        change(ui-change),
+        toggle(ui-toggle),
+    }
+
+    record ui-target {
+        id: string,
+        item: option<item-ref>,
+    }
+
+    record ui-change {
+        target: ui-target,
+        value: string,
+    }
+
+    record ui-toggle {
+        target: ui-target,
+        open: bool,
+    }
+
+    /// An event of the bus the plugin subscribed to. `kind` is the name of the event
+    /// (`pane.opened`, `block.finished`, ...); `data` is JSON. Terminal output never comes as text.
+    record event {
+        kind: string,
+        pane: option<u64>,
+        data: string,
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Contributions: what a plugin adds to the dock points. Declared at `init` through
+    // `docks.register`; Patina checks each kind against the right `dock.<point>`.
+    // ---------------------------------------------------------------------------------------
+
+    enum dock-side { left, right }
+
+    record sidebar-view {
+        id: string,
+        title: string,
+        icon: option<string>,
+        default-dock: dock-side,
+        min-width: u16,
+    }
+
+    record pane-type {
+        kind: string,
+        title: string,
+        embeds-terminal: bool,
+        opens-with: option<string>,
+    }
+
+    enum bar { pane-header, pane-footer, top-bar, status-bar }
+
+    variant item-content {
+        text(string),
+        badge(badge),
+        /// A button that runs a command (its id).
+        button(command-button),
+        counter(counter),
+        /// The tree of the view with this id.
+        view(string),
+    }
+
+    record command-button {
+        label: string,
+        command: string,
+    }
+
+    record counter {
+        label: string,
+        value: s64,
+        color: color,
+    }
+
+    record bar-item {
+        id: string,
+        bar: bar,
+        title: string,
+        /// A `when` expression: where the item applies (`pane.is_ssh`).
+        applies: string,
+        default-on: bool,
+        order: s32,
+        content: item-content,
+    }
+
+    enum underline { none, solid, dotted, dashed, wavy }
+
+    record mark-style {
+        color: color,
+        underline: underline,
+        background: bool,
+    }
+
+    record mark-rule {
+        id: string,
+        /// A regular expression of the linear-time engine (no look-around, no back-references).
+        pattern: string,
+        style: mark-style,
+        /// The id of the hover card shown over the mark.
+        hover: option<string>,
+        applies: string,
+    }
+
+    record card-button {
+        label: string,
+        command: string,
+    }
+
+    record card {
+        title: string,
+        body: list<list<span>>,
+        buttons: list<card-button>,
+    }
+
+    /// A hover card declared in advance (texts are message ids).
+    record hover-card {
+        id: string,
+        title: string,
+        body: list<string>,
+        buttons: list<card-button>,
+    }
+
+    enum menu-group { selection, pane, link, other }
+
+    record menu-item {
+        id: string,
+        title: string,
+        command: string,
+        applies: string,
+        group: menu-group,
+    }
+
+    enum arg-kind { text, number, host, choice }
+
+    record arg-spec {
+        name: string,
+        kind: arg-kind,
+        choices: list<string>,
+    }
+
+    record command {
+        id: string,
+        title: string,
+        category: string,
+        args: list<arg-spec>,
+        applies: string,
+        /// A right the caller needs (when a script, the AI or another plugin runs it).
+        right: option<string>,
+    }
+
+    record binding {
+        chord: string,
+        command: string,
+        args: list<tuple<string, string>>,
+        applies: string,
+    }
+
+    variant setting-kind {
+        flag,
+        integer(tuple<s64, s64, s64>),
+        number(tuple<f64, f64, f64>),
+        text(setting-text),
+        choice(list<choice>),
+        color,
+    }
+
+    record setting-text {
+        secret: bool,
+        multiline: bool,
+    }
+
+    record setting {
+        key: string,
+        title: string,
+        help: option<string>,
+        kind: setting-kind,
+        default: value,
+        applies: string,
+        restart: bool,
+    }
+
+    record settings-section {
+        id: string,
+        title: string,
+        settings: list<setting>,
+    }
+
+    record contributions {
+        views: list<sidebar-view>,
+        pane-types: list<pane-type>,
+        bar-items: list<bar-item>,
+        marks: list<mark-rule>,
+        hovers: list<hover-card>,
+        menu: list<menu-item>,
+        commands: list<command>,
+        bindings: list<binding>,
+        settings: list<settings-section>,
+    }
+
+    /// A mark the plugin sets on a text it was given (`marks`): byte offsets of the text.
+    record mark {
+        start: u32,
+        end: u32,
+        style: mark-style,
+        hover: option<string>,
+        /// Handed back to `hover` as `ctx.data`.
+        data: option<string>,
+    }
+
+    record hover-ctx {
+        pane: option<u64>,
+        /// The marked text.
+        text: string,
+        data: option<string>,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// What Patina offers. One interface per right family.
+// ---------------------------------------------------------------------------------------------
+
+/// Right `log`.
+interface log {
+    use types.{level};
+    log: func(level: level, message: string);
+}
+
+/// Right `net.fetch`, resource = the target. Only targets the user approved for this plugin.
+/// A secret is added by Patina (`secret`), its value never reaches the plugin.
+interface net {
+    use types.{error};
+
+    enum method { get, post, put, delete }
+
+    record secret-header {
+        /// The name of a secret (right `secrets.use`).
+        secret: string,
+        header: string,
+        /// Put before the secret value, e.g. `Bearer `.
+        prefix: string,
+    }
+
+    record request {
+        /// A target of plugin.toml `[network]`, e.g. `github-api`.
+        target: string,
+        method: method,
+        /// Path and query below the target, starting with `/`.
+        path: string,
+        headers: list<tuple<string, string>>,
+        secret-headers: list<secret-header>,
+        body: option<list<u8>>,
+    }
+
+    record response {
+        status: u16,
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+    }
+
+    fetch: func(request: request) -> result<response, error>;
+}
+
+/// Right `store`: the plugin's own key-value store (never another plugin's).
+interface store {
+    use types.{error};
+    get: func(key: string) -> result<option<list<u8>>, error>;
+    set: func(key: string, value: list<u8>) -> result<_, error>;
+    delete: func(key: string) -> result<bool, error>;
+    keys: func(prefix: string) -> result<list<string>, error>;
+    clear: func() -> result<_, error>;
+}
+
+/// Right `secrets.use`, resource = the name. The value of a secret never reaches the plugin:
+/// it can ask whether a secret exists and name it in a request (`net.secret-header`).
+interface secrets {
+    use types.{error};
+    has: func(name: string) -> result<bool, error>;
+    names: func() -> result<list<string>, error>;
+}
+
+/// Rights `pane.read`, `pane.selection`, `pane.cwd`, `pane.send`, one for each function.
+interface panes {
+    use types.{error};
+    /// The last `lines` lines of the screen and scrollback (at most 1000).
+    read-text: func(pane: u64, lines: u32) -> result<string, error>;
+    selection: func(pane: u64) -> result<option<string>, error>;
+    cwd: func(pane: u64) -> result<option<string>, error>;
+    /// Types the text into the pane's program, like the user would.
+    send-text: func(pane: u64, text: string) -> result<_, error>;
+}
+
+/// Right `commands.run`, resource = the command id. The command goes through the rights check of
+/// its own `right` as well.
+interface commands {
+    use types.{error};
+    run: func(id: string, args: list<tuple<string, string>>) -> result<_, error>;
+}
+
+/// Rights `events.<kind>` (receive) and `events.publish` (send custom events).
+interface events {
+    use types.{error};
+    subscribe: func(kinds: list<string>) -> result<_, error>;
+    /// An event of the plugin's own (`plugin.<id>.<name>`).
+    publish: func(name: string, data: string) -> result<_, error>;
+}
+
+/// Right `ui.toast`.
+interface toast {
+    use types.{error, level};
+    show: func(level: level, text: string) -> result<_, error>;
+}
+
+/// Right `clipboard.write`.
+interface clipboard {
+    use types.{error};
+    write: func(text: string) -> result<_, error>;
+}
+
+/// The plugin's own settings (keys of its settings sections). Right `settings`.
+interface settings {
+    use types.{error, value};
+    get: func(key: string) -> result<option<value>, error>;
+    set: func(key: string, value: value) -> result<_, error>;
+}
+
+/// Right `timer`. A timer wakes the plugin with `on-event` (kind `timer`, `data` = the timer id)
+/// so that no call has to wait. At most 8 timers per plugin, the interval is at least 1000 ms.
+interface timer {
+    use types.{error};
+    /// Starts (or restarts) the timer `id`; `repeat` false fires once.
+    start: func(id: string, interval-ms: u32, repeat: bool) -> result<_, error>;
+    cancel: func(id: string) -> result<_, error>;
+}
+
+/// Rights `dock.<point>`: what the plugin adds to the interface.
+interface docks {
+    use types.{error, contributions};
+    /// Only during `init`. Each kind needs its right (`dock.sidebar`, `dock.pane`,
+    /// `dock.pane.header`, `dock.pane.footer`, `dock.mark`, `dock.hover`, `dock.menu`,
+    /// `dock.command`, `dock.topbar`, `dock.statusbar`, `dock.settings`); the whole call is
+    /// refused when one is missing, and what is declared must match plugin.toml.
+    register: func(contributions: contributions) -> result<_, error>;
+    /// Asks Patina to call `view` of this view or bar item again.
+    refresh: func(id: string) -> result<_, error>;
+}
+
+world plugin {
+    import log;
+    import net;
+    import store;
+    import secrets;
+    import panes;
+    import commands;
+    import events;
+    import toast;
+    import clipboard;
+    import settings;
+    import timer;
+    import docks;
+
+    use types.{error, event, ui-event, view-size, tree-change, mark, card, hover-ctx, value};
+
+    /// Once, after the component is instantiated: register the contributions.
+    export init: func() -> result<_, error>;
+    export on-event: func(event: event) -> result<_, error>;
+    /// A command of this plugin (id without the plugin prefix) was run.
+    export on-command: func(id: string, args: list<tuple<string, string>>) -> result<_, error>;
+    /// The user did something in a view or pane of this plugin.
+    export on-ui: func(view: string, event: ui-event) -> result<_, error>;
+    /// The tree of a sidebar view or bar item.
+    export view: func(id: string, size: view-size) -> result<tree-change, error>;
+    /// The tree of a pane of the plugin's pane type.
+    export pane: func(kind: string, pane: u64, size: view-size) -> result<tree-change, error>;
+    /// Marks on a text of a pane (the visible lines, at most 64 KiB).
+    export marks: func(text: string) -> result<list<mark>, error>;
+    export hover: func(id: string, ctx: hover-ctx) -> result<card, error>;
+    export settings-changed: func(key: string, value: value) -> result<_, error>;
+}

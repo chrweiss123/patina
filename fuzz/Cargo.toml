@@ -702,3 +702,17 @@ path = "fuzz_targets/modules_toml.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "plugin_patina_args"
+path = "fuzz_targets/plugin_patina_args.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plugin_card_args"
+path = "fuzz_targets/plugin_card_args.rs"
+test = false
+doc = false
+bench = false

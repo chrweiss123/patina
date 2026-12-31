@@ -68,6 +68,8 @@ pub enum UiMsg {
     Multi { slot: Slot, value: wit::MultiValue },
     /// A collapsible section was opened or closed.
     Section { slot: Slot, open: bool },
+    /// A check box was clicked: the state it should have now.
+    Check { slot: Slot, checked: bool },
 }
 
 fn item_target(list: &str, key: &str) -> wit::UiTarget {
@@ -111,6 +113,7 @@ impl UiMsg {
             }
             UiMsg::Pick { slot, value } => change(slot, value.clone()),
             UiMsg::Multi { slot, value } => change(slot, multi_json(value)),
+            UiMsg::Check { slot, checked } => change(slot, checked.to_string()),
             UiMsg::Section { slot, open } => state.section_events(slot).then(|| {
                 E::Toggle(wit::UiToggle {
                     target: slot.target(),
@@ -445,6 +448,7 @@ fn node_view<'a>(cx: &Cx<'a>, ix: usize) -> Element<'a, UiMsg> {
         wit::Kind::Segment(s) => segment_view(cx, node, s, width),
         wit::Kind::Multi(m) => multi_view(cx, node, m, width),
         wit::Kind::KeyedList(l) => list_view(&inner, node, l, width),
+        wit::Kind::Checkbox(c) => checkbox_view(cx, id, c, width),
     };
     limits_of(content, node, width, height)
 }
@@ -680,6 +684,7 @@ struct Piece {
     color: Color,
     /// How much wider than the plain font the piece is (bold, mono), for cutting.
     stretch: f32,
+    strike: bool,
 }
 
 fn pieces(t: &Tokens, spans: &[wit::Span]) -> Vec<Piece> {
@@ -713,6 +718,7 @@ fn pieces(t: &Tokens, spans: &[wit::Span]) -> Vec<Piece> {
             },
             color: c,
             stretch: if s.bold || s.mono { 1.08 } else { 1.0 },
+            strike: s.strike,
         }
     };
     // Masked as one text; if the masking changes it, the masked text whole in the first
@@ -754,19 +760,28 @@ fn pieces_widget<'a, M: 'a>(
     width: Length,
     align: iced::alignment::Horizontal,
 ) -> Element<'a, M> {
+    // Only a rich text can be struck through.
     if let [p] = parts.as_slice() {
-        return text(p.text.clone())
-            .size(p.size)
-            .font(p.font)
-            .color(p.color)
-            .wrapping(wrapping)
-            .width(width)
-            .align_x(align)
-            .into();
+        if !p.strike {
+            return text(p.text.clone())
+                .size(p.size)
+                .font(p.font)
+                .color(p.color)
+                .wrapping(wrapping)
+                .width(width)
+                .align_x(align)
+                .into();
+        }
     }
     let spans: Vec<iced::widget::text::Span<'a, (), Font>> = parts
         .into_iter()
-        .map(|p| span(p.text).size(p.size).font(p.font).color(p.color))
+        .map(|p| {
+            span(p.text)
+                .size(p.size)
+                .font(p.font)
+                .color(p.color)
+                .strikethrough(p.strike)
+        })
         .collect();
     rich_text(spans)
         .wrapping(wrapping)
@@ -859,6 +874,35 @@ fn badge_view<'a>(t: &Tokens, label: &str, c: wit::Color, width: Length) -> Elem
             },
             ..container::Style::default()
         })
+        .into()
+}
+
+/// A check box with its label: the state is the plugin's; a click asks for the other one.
+fn checkbox_view<'a>(
+    cx: &Cx<'a>,
+    id: Option<&str>,
+    c: &wit::Checkbox,
+    width: Length,
+) -> Element<'a, UiMsg> {
+    let t = cx.t();
+    let content = row![
+        crate::overlay::checkbox_mark(c.checked),
+        text(c.label.clone())
+            .size(dim::font_ui())
+            .color(color(t.color.text))
+            .wrapping(present_view::text::Wrapping::Word)
+    ]
+    .spacing(dim::space_s())
+    .align_y(Alignment::Center);
+    let checked = !c.checked;
+    button(content)
+        .padding([dim::space_xs(), dim::space_s()])
+        .width(width)
+        .on_press_maybe(id.map(|id| UiMsg::Check {
+            slot: cx.slot(id),
+            checked,
+        }))
+        .style(ghost_style(t, dim::radius_button()))
         .into()
 }
 
