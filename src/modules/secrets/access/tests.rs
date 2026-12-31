@@ -201,7 +201,7 @@ fn several_names_take_the_strictest_and_a_missing_one_is_named() {
 }
 
 #[test]
-fn free_is_answered_only_while_unlocked() {
+fn a_request_that_waited_for_the_unlock_is_never_answered_without_the_card() {
     let source = FakeSource::new(&[("s", Approval::Free, b"v")], false);
     let mut broker = Broker::default();
     let now = Instant::now();
@@ -212,9 +212,123 @@ fn free_is_answered_only_while_unlocked() {
     assert!(!broker.armed(now + Duration::from_secs(10)));
     broker.tick(now + Duration::from_secs(1), Approval::Free, None);
     assert!(rx.try_recv().is_err());
-    broker.tick(now + Duration::from_secs(2), Approval::Free, Some(&source));
+    // The vault is unlocked: the level is free, but the request waited, so the card asks.
+    let unlocked = now + Duration::from_secs(2);
+    broker.tick(unlocked, Approval::Free, Some(&source));
+    assert!(rx.try_recv().is_err(), "released without a confirmation");
+    let front = broker.front().unwrap();
+    assert_eq!((front.phase, front.level), (Phase::Ask, Approval::Confirm));
+    let id = front.id;
+    // Not before the arming delay; then one confirmation releases it.
+    assert!(broker
+        .allow(id, unlocked, Approval::Free, Some(&source))
+        .is_none());
+    assert!(rx.try_recv().is_err());
+    let later = unlocked + ARM_DELAY;
+    assert!(broker.allow(id, later, Approval::Free, Some(&source)).is_none());
     assert_eq!(values(rx.try_recv().unwrap()), vec![b"v".to_vec()]);
     assert!(broker.is_empty());
+}
+
+#[test]
+fn a_free_request_on_an_unlocked_vault_is_still_answered_at_once() {
+    let source = FakeSource::new(&[("s", Approval::Free, b"v")], false);
+    let mut broker = Broker::default();
+    let (request, rx) = incoming(&["s"]);
+    broker.arrive(request, Instant::now(), Approval::Free, Some(&source));
+    assert_eq!(values(rx.try_recv().unwrap()), vec![b"v".to_vec()]);
+}
+
+#[test]
+fn a_lock_while_the_card_asks_makes_the_request_wait_again_and_ask_after_the_unlock() {
+    let source = FakeSource::new(&[("s", Approval::Confirm, b"v")], false);
+    let mut broker = Broker::default();
+    let now = Instant::now();
+    let (request, rx) = incoming(&["s"]);
+    broker.arrive(request, now, Approval::Free, Some(&source));
+    assert_eq!(broker.front().unwrap().phase, Phase::Ask);
+    let locked = now + Duration::from_secs(5);
+    broker.tick(locked, Approval::Free, None);
+    assert_eq!(broker.front().unwrap().phase, Phase::Unlock);
+    assert!(rx.try_recv().is_err());
+    // The wait for the unlock starts again from the lock.
+    broker.tick(
+        locked + UNLOCK_TIMEOUT - Duration::from_secs(1),
+        Approval::Free,
+        None,
+    );
+    assert!(rx.try_recv().is_err());
+    broker.tick(locked + UNLOCK_TIMEOUT, Approval::Free, None);
+    assert!(matches!(rx.try_recv().unwrap().answer, Answer::Locked));
+}
+
+#[test]
+fn the_rule_sets_how_long_a_request_waits_for_the_unlock() {
+    for (minutes, wait) in [(1, 60), (5, 300), (30, 1800), (0, 60), (99, 1800)] {
+        let mut broker = Broker::default();
+        broker.set_unlock_wait(Duration::from_secs(minutes * 60));
+        let now = Instant::now();
+        let (request, rx) = incoming(&["s"]);
+        broker.arrive(request, now, Approval::Confirm, None);
+        let at = Duration::from_secs(wait);
+        broker.tick(now + at - Duration::from_secs(1), Approval::Confirm, None);
+        assert!(rx.try_recv().is_err(), "{minutes} min: ended early");
+        assert_eq!(broker.pending(now)[0].expires_in_secs, wait);
+        broker.tick(now + at, Approval::Confirm, None);
+        assert!(matches!(rx.try_recv().unwrap().answer, Answer::Locked));
+    }
+}
+
+#[test]
+fn a_shorter_rule_applies_to_requests_that_already_wait() {
+    let mut broker = Broker::default();
+    let now = Instant::now();
+    let (request, rx) = incoming(&["s"]);
+    broker.arrive(request, now, Approval::Confirm, None);
+    broker.set_unlock_wait(Duration::from_secs(2 * 60));
+    broker.tick(now + Duration::from_secs(120), Approval::Confirm, None);
+    assert!(matches!(rx.try_recv().unwrap().answer, Answer::Locked));
+}
+
+#[test]
+fn the_list_of_pending_requests_says_who_what_and_when_and_holds_no_value() {
+    let source = FakeSource::new(&[("db", Approval::Confirm, b"topsecret")], false);
+    let mut broker = Broker::default();
+    let now = Instant::now();
+    let (mut request, _rx) = incoming(&["db"]);
+    request.requester.parent = Some(super::peer::Process {
+        pid: 7,
+        exe: Some("/home/u/bin/backup.sh".to_owned()),
+        cmdline: String::new(),
+    });
+    broker.arrive(request, now, Approval::Free, None);
+    let list = broker.pending(now + Duration::from_secs(90));
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].who, "backup.sh");
+    assert_eq!(list[0].names, ["db"]);
+    assert_eq!((list[0].age_secs, list[0].phase), (90, Phase::Unlock));
+    assert_eq!(list[0].expires_in_secs, 600 - 90);
+    assert!(!list[0].can_release, "not while locked");
+    assert!(!format!("{list:?}").contains("topsecret"));
+    // After the unlock it can be released once the card is armed.
+    broker.tick(now + Duration::from_secs(100), Approval::Free, Some(&source));
+    let later = now + Duration::from_secs(100) + ARM_DELAY;
+    assert!(broker.pending(later)[0].can_release);
+    // A deny works at any time.
+    let id = list[0].id;
+    broker.deny(id, later);
+    assert!(broker.pending(later).is_empty());
+}
+
+#[test]
+fn the_unlock_wait_never_outlives_the_life_limit_the_socket_waits_for() {
+    let mut broker = Broker::default();
+    for minutes in [1, 10, 30] {
+        broker.set_unlock_wait(Duration::from_secs(minutes * 60));
+        assert!(broker.life() <= MAX_LIFE);
+        assert!(broker.life() > Duration::from_secs(minutes * 60));
+    }
+    assert!(super::sock::SERVER_WAIT > MAX_LIFE);
 }
 
 #[test]
@@ -377,7 +491,7 @@ fn a_flood_queues_a_few_and_denies_the_rest() {
         Answer::Timeout
     ));
     // Nobody waits longer than the life limit.
-    broker.tick(now + MAX_LIFE, Approval::Confirm, Some(&source));
+    broker.tick(now + broker.life(), Approval::Confirm, Some(&source));
     assert!(broker.is_empty());
     for rx in &waiting[2..] {
         assert!(matches!(rx.try_recv().unwrap().answer, Answer::Timeout));
@@ -1399,9 +1513,20 @@ fn free_needs_no_card_but_a_locked_vault_asks_for_its_password() {
     ))));
     assert!(rx.try_recv().is_err());
     assert!(app.secret_access_card(1.0, Some(0)).is_some());
-    // Unlocked: the free secret is answered at once.
+    // Unlocked: the request waited, so it is not answered at once even though the secret is
+    // free: it is listed as pending and the card asks once.
     let _ = app.secret_access_message(Msg::Unlocked(Unlocked::for_tests(Ok(vault.unwrap()))));
     assert!(app.secrets.is_unlocked());
+    assert!(rx.try_recv().is_err(), "released without a confirmation");
+    assert!(app.is_open(crate::modal::Modal::SecretAccess));
+    let list = app.secrets_pending();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].names, ["api"]);
+    assert_eq!(list[0].phase, Phase::Ask);
+    // The user releases it (the card is armed after its delay).
+    std::thread::sleep(ARM_DELAY + Duration::from_millis(50));
+    let _ = app.secret_access_message(Msg::Tick);
+    let _ = app.secrets_pending_release(list[0].id);
     assert_eq!(
         values(rx.try_recv().unwrap()),
         vec![b"value of api".to_vec()]

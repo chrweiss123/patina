@@ -338,6 +338,62 @@ fn keepass_file_added_unlocked_listed_and_locked_with_the_vault() {
     assert!(app.secret_sources.find(&id).is_none());
 }
 
+/// Regression: a KeePass file removed on the Sources page came back when the settings dialog
+/// closed (or another setting was changed): the dialog's list row still held the old list.
+#[test]
+fn a_removed_keepass_file_stays_removed_when_the_dialog_closes_or_changes_another_setting() {
+    let dir = TempDir::new();
+    let first = kdbx_copy(&dir.0, "argon2id-chacha20.kdbx", "work.kdbx");
+    let second = kdbx_copy(&dir.0, "aes-kdf.kdbx", "home.kdbx");
+    let (mut app, _vault_dir, _) = app_with(&[], true);
+    app.settings.secrets.kdbx_files = vec![
+        first.display().to_string(),
+        second.display().to_string(),
+    ];
+    open_page(&mut app);
+    let ids: Vec<String> = app.secret_sources.list.iter().map(|s| s.id()).collect();
+    assert_eq!(ids.len(), 2);
+    // The page was drawn with its rows (the list row of the settings keeps its own state).
+    let _ = crate::modules::secrets::settings::view(&app.settings_dialog.as_ref().unwrap().secrets);
+    sources_msg(&mut app, PageMsg::AskRemove(ids[0].clone()));
+    sources_msg(&mut app, PageMsg::Remove);
+    assert_eq!(app.settings.secrets.kdbx_files, [second.display().to_string()]);
+    // Another setting changes through the dialog: the removed file stays away.
+    let _ = app.update(Message::Settings(SettingsMessage::Item(
+        crate::settings_app::items::Msg::Set(
+            "secrets.lock_after_minutes",
+            patina_settings::Value::Int(20),
+        ),
+    )));
+    assert_eq!(app.settings.secrets.lock_after_minutes, 20);
+    assert_eq!(app.settings.secrets.kdbx_files, [second.display().to_string()]);
+    // And closing the dialog does not write the old list back.
+    let _ = app.update(Message::Settings(SettingsMessage::Close));
+    assert_eq!(app.settings.secrets.kdbx_files, [second.display().to_string()]);
+    assert_eq!(app.secret_sources.list.len(), 1);
+}
+
+/// Regression: the list shows a path once, so a second item for it (here with a key file, as a
+/// hand edit or an old version left it) came forward when the shown one was removed.
+#[test]
+fn removing_a_keepass_file_removes_every_item_for_its_path() {
+    let dir = TempDir::new();
+    let file = kdbx_copy(&dir.0, "argon2id-chacha20.kdbx", "work.kdbx");
+    let key = kdbx_copy(&dir.0, "ops-day-v2.keyx", "ops.keyx");
+    let (mut app, _vault_dir, _) = app_with(&[], true);
+    app.settings.secrets.kdbx_files = vec![
+        file.display().to_string(),
+        format!("{}\t{}", file.display(), key.display()),
+    ];
+    open_page(&mut app);
+    assert_eq!(app.secret_sources.list.len(), 1);
+    let id = app.secret_sources.list[0].id();
+    sources_msg(&mut app, PageMsg::AskRemove(id));
+    sources_msg(&mut app, PageMsg::Remove);
+    assert!(app.settings.secrets.kdbx_files.is_empty());
+    assert!(app.secret_sources.list.is_empty());
+}
+
 #[test]
 fn a_key_file_from_the_settings_is_used_and_offered() {
     let dir = TempDir::new();
