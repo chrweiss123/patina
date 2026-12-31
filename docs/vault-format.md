@@ -90,8 +90,8 @@ password, recovery code or security key, or the file was changed").
 * **Password lock:** Argon2id (RFC 9106, v1.3) of the password with the lock's salt and parameters, then
   HKDF as above. With a **second factor** the 32-byte secret of the factor (FIDO2 `hmac-secret` output) is
   mixed in by the HKDF, so password and factor are both needed; each security key has a lock of its own,
-  sealed the same way (all password locks of a vault share salt and parameters: one Argon2id run opens
-  or changes all of them).
+  sealed the same way (all password locks of a vault share salt and parameters, which the parser enforces: one Argon2id
+  run opens or changes all of them, and a file cannot make Patina run it once per lock).
 * **Recovery lock:** 256 random bits, shown once as 14 groups of four base32 characters (52 for the key,
   4 for a checksum). HKDF only; the code is not a password.
 * **Change password or preset = re-seal the password locks** (the VK and the entries stay). A lock whose

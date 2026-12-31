@@ -1195,6 +1195,32 @@ fn the_recovery_code_can_be_checked_and_regenerated() {
     );
 }
 
+#[test]
+fn the_password_locks_of_a_vault_share_one_key_derivation() {
+    let fx = Fixture::new();
+    let (vault, _) = fx.create(Cipher::XChaCha20Poly1305);
+    let mut slots = vault.slots.clone();
+    let (mut header, sealed) = slots[0].clone();
+    header.id = [9; 16];
+    if let format::SlotKind::Password { salt, .. } = &mut header.kind {
+        salt[0] ^= 1;
+    }
+    slots.push((header, sealed));
+    let file = super::image::build(
+        &vault.preamble,
+        &vault.state,
+        &slots,
+        &vault.entries,
+        &vault.vk,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    assert_eq!(
+        format::parse(&file, &TEST_POLICY).err(),
+        Some(Error::Corrupt)
+    );
+}
+
 // ----- backup and restore --------------------------------------------------------------------
 
 #[test]
@@ -1217,6 +1243,13 @@ fn a_backup_is_the_vault_in_its_own_format_with_the_chosen_locks() {
     let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&file), 0o600);
     assert_eq!(mode(&folder), 0o700);
+    // A folder that exists is left as it is (a USB stick, a shared folder).
+    let shared_dir = TempDir::new();
+    let shared = shared_dir.0.clone();
+    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let kept = vault.backup(&shared, &BackupLocks::All).unwrap();
+    assert_eq!(mode(&shared), 0o755);
+    assert_eq!(mode(&kept), 0o600);
     let stem = file.file_name().unwrap().to_string_lossy().into_owned();
     assert!(
         stem.starts_with("patina-vault-") && stem.ends_with(".pvault"),

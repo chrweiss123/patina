@@ -47,11 +47,45 @@ pub fn write_file(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Like [`write_file`] for a file in a folder the user chose (a backup): the folder is made 700
-/// when it does not exist, and set to 700 either way.
+/// Like [`write_file`] for a file in a folder the user chose (a backup): a missing folder is made
+/// 700 (and its missing parents); an existing folder is left as it is, whoever owns it. The file
+/// is 600, written to a temporary name first and renamed, never over an existing file or a link.
 pub fn write_file_in_folder(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     use std::io::Write;
-    crate::config::write_atomic_as(path, true, |out| out.write_all(bytes))?;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let dir = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .ok_or(Error::Io(io::ErrorKind::InvalidInput))?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    let name = path
+        .file_name()
+        .ok_or(Error::Io(io::ErrorKind::InvalidInput))?;
+    let mut temp_name = std::ffi::OsString::from(".");
+    temp_name.push(name);
+    temp_name.push(".tmp");
+    let temp = dir.join(temp_name);
+    let result = (|| -> io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        // Never over another file (a backup is not replaced). No hard link for this: a USB stick
+        // with a FAT file system has none.
+        if std::fs::symlink_metadata(path).is_ok() {
+            return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+        }
+        std::fs::rename(&temp, path)?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_file(&temp);
+    result?;
     sync_dir(path);
     Ok(())
 }

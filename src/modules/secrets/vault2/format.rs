@@ -338,9 +338,21 @@ pub fn parse<'a>(file: &'a [u8], policy: &Policy) -> Result<Parsed<'a>, Error> {
         {
             return Err(Error::Corrupt);
         }
-        if let SlotKind::Password { kdf, .. } = &header.kind {
+        if let SlotKind::Password { kdf, salt, .. } = &header.kind {
             if !policy.acceptable(*kdf) {
                 return Err(Error::Params);
+            }
+            // All password locks of a vault share salt and parameters (they are written together),
+            // so one Argon2id run opens whichever lock fits and a file cannot make Patina run
+            // the key derivation once per lock.
+            let same = |slot: &Slot<'_>| match &slot.header.kind {
+                SlotKind::Password {
+                    kdf: k, salt: s, ..
+                } => k == kdf && s == salt,
+                SlotKind::Recovery => true,
+            };
+            if !slots.iter().all(same) {
+                return Err(Error::Corrupt);
             }
         }
         slots.push(Slot {
