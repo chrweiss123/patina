@@ -32,6 +32,8 @@ use crate::settings_ui::Message;
 pub mod app;
 pub mod de;
 mod view;
+pub use view::cipher_name;
+pub use widgets::{memory_text, seconds_text};
 mod widgets;
 
 #[cfg(test)]

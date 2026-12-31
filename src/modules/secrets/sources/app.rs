@@ -541,32 +541,6 @@ impl App {
         let epoch = self.secret_sources.epoch;
         let unlocked = self.secrets.is_unlocked();
         let task = match request {
-            // Looser only with the vault unlocked: whoever sits at a locked Patina may make it
-            // stricter, not open it up for scripts.
-            Request::Level(level) if !unlocked && level < self.settings.secrets.script_access => {
-                if let Some(page) = self.sources_page() {
-                    page.level_refused(
-                        tr("Unlock the vault to loosen the level for scripts.").to_owned(),
-                    );
-                }
-                Task::none()
-            }
-            Request::Level(level) => {
-                let mut settings = self.settings.clone();
-                settings.secrets.script_access = level;
-                self.update_message(Message::settings_changed(settings))
-            }
-            Request::ClearLog => {
-                self.secret_sources.log.clear();
-                self.secret_sources.log_read = Some(Instant::now());
-                Task::perform(
-                    updater::blocking(|| {
-                        crate::modules::secrets::access::log::clear();
-                        crate::modules::secrets::access::log::recent(super::page::LOG_ROWS)
-                    }),
-                    |result| done(Done::Log(result.unwrap_or_default())),
-                )
-            }
             _ if !unlocked => Task::none(),
             Request::Refresh => {
                 self.secret_sources.log_read = None;

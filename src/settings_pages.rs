@@ -258,6 +258,11 @@ fn is_pending(label: &str) -> bool {
     })
 }
 
+/// The page area has two columns of cards (a wide window).
+pub(crate) fn two_columns() -> bool {
+    columns() >= 2
+}
+
 /// How many columns of cards the page area has.
 fn columns() -> usize {
     BUILD.with(|cell| cell.borrow().as_ref().map_or(1, |ctx| ctx.columns.max(1)))

@@ -25,11 +25,9 @@ use zeroize::Zeroizing;
 
 use crate::i18n::{fill, tr};
 use crate::modules::secrets::session::factors::Factors;
-use crate::modules::secrets::session::ops::{self, CreateSpec, Done, FactorChoice, Op, OpError};
+use crate::modules::secrets::session::ops::{self, CreateSpec, Done, Op, OpError};
 use crate::modules::secrets::session::{BootTime, VaultState};
-use crate::modules::secrets::settings::{
-    self as settings_secrets, KeyChange, Phase, Request, Row, Shown,
-};
+use crate::modules::secrets::settings::{self as settings_secrets, Phase, Request, Row, Shown};
 use crate::modules::secrets::tools::clip::{Action as ClipAction, Clip};
 use crate::modules::secrets::tools::{health, rotation};
 use crate::modules::secrets::vault::{
@@ -109,6 +107,11 @@ pub(crate) enum Msg {
     Job(Handoff<JobDone>),
     /// A shown value may have to go (every second while one is shown).
     RevealTick,
+    /// The security key was touched (or not) for showing this secret.
+    Touched(
+        String,
+        Result<(), crate::modules::secrets::vault::FidoError>,
+    ),
     /// The clipboard as it is now, read for the copy of this number (see `secret_clip_due`).
     ClipRead(u64, Option<String>),
     /// A message of the secret card.
@@ -213,6 +216,16 @@ pub(crate) fn env() -> Env {
     return Env::system();
     #[cfg(test)]
     return TEST_ENV.with(Env::clone);
+}
+
+fn entry_again_of(entry: &NewEntry) -> NewEntry {
+    NewEntry {
+        value: entry.value.clone(),
+        user: entry.user.clone(),
+        note: entry.note.clone(),
+        approval: entry.approval,
+        used_in: entry.used_in.clone(),
+    }
 }
 
 fn entry_again(entry: &secrets::Entry) -> NewEntry {
@@ -404,6 +417,7 @@ impl App {
                 },
                 VaultState::Locked => Shown {
                     phase: Phase::Locked,
+                    quick: self.secrets.quick_offer(),
                     job,
                     ..Shown::default()
                 },
@@ -668,8 +682,9 @@ impl App {
             return Task::none();
         }
         let task = match request {
-            Request::Create => self.secrets_create(),
             Request::Unlock => self.secrets_unlock(),
+            Request::UnlockRecovery => self.secrets_unlock_by_code(),
+            Request::QuickUnlock => self.secrets_quick_unlock(),
             Request::Lock => {
                 if self.secrets.lock() {
                     self.secrets_page_refresh();
@@ -702,18 +717,28 @@ impl App {
                 }
                 Task::none()
             }
-            Request::Reveal(name) => {
+            Request::Rotate(name) => {
                 self.secrets.touch();
                 let entry = SecretName::new(&name)
                     .ok()
                     .and_then(|key| self.secrets.vault()?.get(&key).cloned());
-                // Never while presentation mode is on (the page offers no button then).
-                if let (Some(entry), false) = (entry, self.present.on) {
-                    if let Some(page) = self.secrets_page() {
-                        page.reveal(&name, entry.value(), Instant::now());
-                    }
+                if let (Some(entry), Some(page)) = (entry, self.secrets_page()) {
+                    page.rotate(&name, &entry);
                 }
                 Task::none()
+            }
+            Request::Rename(from, to) => {
+                self.secrets_rename(&from, &to);
+                Task::none()
+            }
+            Request::Reveal(name, touch) => {
+                self.secrets.touch();
+                if touch {
+                    self.secrets_reveal_after_touch(name)
+                } else {
+                    self.secrets_reveal(&name);
+                    Task::none()
+                }
             }
             Request::Copy(name) => {
                 self.secrets.touch();
@@ -725,7 +750,6 @@ impl App {
                     None => Task::none(),
                 }
             }
-            Request::Rekey => self.secrets_rekey(),
             Request::Sources(request) => self.secret_sources_request(request),
             Request::Dialog(request) => self.secrets_dialog_request(request),
             Request::Extras(request) => self.secrets_extras_request(request),
@@ -734,23 +758,124 @@ impl App {
         task
     }
 
-    fn secrets_create(&mut self) -> Task<Message> {
-        let Some((password, with_key, pin)) = self.secrets_page().map(|page| page.take_create())
-        else {
+    fn secrets_unlock(&mut self) -> Task<Message> {
+        let Some((password, key_file)) = self.secrets_page().map(|page| page.take_unlock()) else {
             return Task::none();
         };
-        let mut spec = CreateSpec::standard(password);
-        if with_key {
-            spec.factor = FactorChoice::SecurityKey { pin };
-        }
-        self.secrets_create_vault(spec)
+        self.secrets_unlock_with(password, key_file)
     }
 
-    fn secrets_unlock(&mut self) -> Task<Message> {
-        let Some(password) = self.secrets_page().map(|page| page.take_unlock()) else {
+    fn secrets_unlock_by_code(&mut self) -> Task<Message> {
+        let Some(code) = self.secrets_page().map(|page| page.take_recovery()) else {
             return Task::none();
         };
-        self.secrets_unlock_with(password, None)
+        match RecoveryCode::parse(&code) {
+            Ok(code) => self.secrets_unlock_recovery(code),
+            Err(err) => {
+                self.secrets_finished(&err.to_string(), true);
+                Task::none()
+            }
+        }
+    }
+
+    /// Shows the value of `name` on the page for a moment (never while presentation mode is on).
+    fn secrets_reveal(&mut self, name: &str) {
+        let entry = SecretName::new(name)
+            .ok()
+            .and_then(|key| self.secrets.vault()?.get(&key).cloned());
+        if let (Some(entry), false) = (entry, self.present.on) {
+            if let Some(page) = self.secrets_page() {
+                page.reveal(name, entry.value(), Instant::now());
+            }
+        }
+    }
+
+    /// A secret of the level "ask and touch": the security key is touched first (a thread),
+    /// then [`Msg::Touched`] shows the value.
+    fn secrets_reveal_after_touch(&mut self, name: String) -> Task<Message> {
+        use crate::modules::secrets::access::broker::Source;
+        let credentials = self
+            .secrets
+            .vault()
+            .map(Source::credentials)
+            .unwrap_or_default();
+        if credentials.is_empty() {
+            self.secrets_finished(
+                tr("This secret asks for a security key, but the vault has none."),
+                true,
+            );
+            return Task::none();
+        }
+        let fido = self.secrets_fido();
+        let touch = move || {
+            let fido: Arc<dyn crate::modules::secrets::vault::Fido2> = match fido {
+                Some(fido) => fido,
+                None => match crate::modules::secrets::vault::Fido2Cli::find() {
+                    Ok(cli) => Arc::new(cli),
+                    Err(err) => return Err(err),
+                },
+            };
+            let mut last = crate::modules::secrets::vault::FidoError::NotConfirmed;
+            for credential in &credentials {
+                match fido.touch(credential) {
+                    Ok(()) => return Ok(()),
+                    Err(err) => last = err,
+                }
+            }
+            Err(last)
+        };
+        #[cfg(test)]
+        if self.secrets_ui.inline.is_some() {
+            return self.secrets_message(Msg::Touched(name, touch()));
+        }
+        let shown = name.clone();
+        Task::perform(updater::blocking(touch), move |result| {
+            let result =
+                result.unwrap_or(Err(crate::modules::secrets::vault::FidoError::NotConfirmed));
+            Message::Secrets(Msg::Touched(shown.clone(), result))
+        })
+    }
+
+    /// The new name of a secret: out with the old, in with the new (or back).
+    fn secrets_rename(&mut self, from: &str, to: &str) {
+        let result = (|| -> Result<(), Error> {
+            let from = SecretName::new(from).map_err(Error::Name)?;
+            let to = SecretName::new(to).map_err(Error::Name)?;
+            let vault = self.secrets.vault_mut().ok_or(Error::NoVault)?;
+            let before = vault.get(&from).map(entry_again).ok_or(Error::NoVault)?;
+            if from.same_ignoring_case(&to) {
+                vault.remove(&from)?;
+                if let Err(err) = vault.put(to, entry_again_of(&before)) {
+                    let _ = vault.put(from, before);
+                    return Err(err);
+                }
+                return Ok(());
+            }
+            if vault.get(&to).is_some() {
+                return Err(Error::NameTaken);
+            }
+            vault.put(to, entry_again_of(&before))?;
+            vault.remove(&from)?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                self.secrets.sync_mask();
+                self.secrets_forget_clips();
+                if let Some(page) = self.secrets_page() {
+                    page.renamed(Ok(tr("The secret is renamed.").to_owned()));
+                }
+            }
+            Err(err) => {
+                let text = match err {
+                    Error::NameTaken => tr("A secret with this name exists already.").to_owned(),
+                    other => other.to_string(),
+                };
+                if let Some(page) = self.secrets_page() {
+                    page.renamed(Err(text));
+                }
+            }
+        }
     }
 
     fn secrets_save(&mut self) {
@@ -807,34 +932,6 @@ impl App {
         }
     }
 
-    /// "Change password" of the page: the password (and the key derivation setting as it is),
-    /// and what happens to the security key.
-    fn secrets_rekey(&mut self) -> Task<Message> {
-        let Some((current, new, change, pin)) =
-            self.secrets_page().and_then(|page| page.take_rekey())
-        else {
-            return Task::none();
-        };
-        let mut operations = vec![Op::ChangePassword {
-            current: Some(current),
-            new,
-            params: None,
-            allow_weaker: false,
-            drop_unavailable: false,
-        }];
-        match change {
-            KeyChange::Keep => {}
-            KeyChange::Add => operations.push(Op::AddSecurityKey {
-                pin,
-                label: String::new(),
-            }),
-            KeyChange::Remove => operations.push(Op::RemoveFactors {
-                label: String::new(),
-            }),
-        }
-        self.secrets_job(operations, None)
-    }
-
     pub(crate) fn secrets_message(&mut self, message: Msg) -> Task<Message> {
         if !self.secrets_on() {
             // An unlock that was on its way finishes into nothing: the vault it opened is
@@ -879,6 +976,10 @@ impl App {
                     }
                 }
             }
+            Msg::Touched(name, result) => match result {
+                Ok(()) => self.secrets_reveal(&name),
+                Err(err) => self.secrets_finished(err.message(), true),
+            },
             Msg::ClipRead(token, current) => return self.secret_clip_read(token, current),
             Msg::Bar(message) => return self.secrets_lock_bar_message(message),
             Msg::Card(message) => return self.secret_card_message(message),
@@ -922,9 +1023,6 @@ impl App {
             }
             Err(err) => Err(err.to_string()),
         };
-        if let Some(page) = self.secrets_page() {
-            page.rekeyed(outcome.clone());
-        }
         match outcome {
             Ok(text) => self.secrets_finished(&text, false),
             Err(text) => self.secrets_finished(&text, true),

@@ -2160,6 +2160,10 @@ impl State {
         let searching = self.searching();
         let panel = focus::scoped(Scope::Settings, self.focus.shown(), || {
             let sidebar = self.sidebar();
+            // Built before the page, so the keyboard reaches it right after the navigation.
+            let head_action = (!searching && self.category == Category::Secrets)
+                .then(|| crate::modules::secrets::vaultui::page::header_action(&self.secrets))
+                .flatten();
             let (title, description) = if searching {
                 (tr("Search results").to_owned(), String::new())
             } else {
@@ -2196,7 +2200,7 @@ impl State {
                 built = ctx;
                 page
             };
-            let head = ui::page_header(title, description, None);
+            let head = ui::page_header(title, description, head_action);
             // The shortcut page scrolls its own list and keeps its buttons in view.
             let body: Element<'a, Message> = if self.category == Category::Keys && !searching {
                 column![head, page]
@@ -2514,23 +2518,34 @@ impl State {
             .into(),
             Category::Tunnels => settings_tunnels::view(&self.tunnels, settings),
             Category::Vpn => settings_vpn::view(&self.vpn),
-            Category::Secrets => column![
-                settings_secrets::view(&self.secrets),
-                app_page::rows_of(
-                    &self.view_of(settings, keymap, update_check),
-                    &[
-                        "secrets.clipboard_clear_seconds",
-                        "secrets.rotation_days",
-                        "secrets.backup_dir",
-                        "secrets.backup_weekly",
-                        "secrets.script_access",
-                        "secrets.kdbx_files"
-                    ]
-                ),
-            ]
-            .spacing(dim::space_xxl())
-            .width(Length::Fill)
-            .into(),
+            Category::Secrets => {
+                let view = self.view_of(settings, keymap, update_check);
+                let removing: Vec<String> = self
+                    .pending
+                    .messages()
+                    .filter_map(|message| match message {
+                        Message::Secrets(settings_secrets::Msg::Sources(
+                            crate::modules::secrets::sources::page::Msg::Remove(id, _),
+                        )) => Some(id.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                column![
+                    crate::modules::secrets::vaultui::page::view(&self.secrets, &view, &removing),
+                    app_page::rows_of(
+                        &view,
+                        &[
+                            "secrets.clipboard_clear_seconds",
+                            "secrets.rotation_days",
+                            "secrets.backup_dir",
+                            "secrets.backup_weekly",
+                        ]
+                    ),
+                ]
+                .spacing(dim::space_xxl())
+                .width(Length::Fill)
+                .into()
+            }
             Category::Remote => {
                 let mut sections = crate::remote::devices::page::sections(&self.remote_devices);
                 sections.push(crate::remote::share::settings::sharing_section(
@@ -2705,6 +2720,14 @@ impl State {
     pub fn escape_consumed(&mut self) -> bool {
         if settings_keys::capturing(&self.keys) {
             return false;
+        }
+        // The password generator's popover closes first; the editor below it stays.
+        if self.secrets.extras.generator_open() {
+            let _ = self.secrets.update(settings_secrets::Msg::Extras(
+                crate::modules::secrets::vaultui::extras::Msg::GenClose,
+            ));
+            self.focus.reset();
+            return true;
         }
         if self.focus.in_text() {
             let _ = self.escape_in_field();

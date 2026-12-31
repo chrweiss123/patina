@@ -162,7 +162,7 @@ fn form_step<'a>(kind: Open, form: &'a Form, shown: &'a Shown, room: f32) -> El<
 
 // ----- the blocks shared by several dialogs --------------------------------------------------
 
-fn cipher_name(cipher: Cipher) -> &'static str {
+pub fn cipher_name(cipher: Cipher) -> &'static str {
     match cipher {
         Cipher::XChaCha20Poly1305 => tr("XChaCha20-Poly1305"),
         Cipher::Aes256GcmSiv => tr("AES-256-GCM-SIV"),
