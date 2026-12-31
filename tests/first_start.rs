@@ -189,10 +189,8 @@ fn running_patina(sandbox: &Sandbox) -> fs::File {
         .open(sandbox.state().join("patina/session.json.lock"))
         .unwrap();
     // SAFETY: `flock` on a descriptor that `file` owns.
-    assert_eq!(
-        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
-        0
-    );
+    let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    assert_eq!(locked, 0);
     file
 }
 
@@ -325,9 +323,10 @@ fn odd_trees_are_renamed_whole_and_taken_names_are_kept() {
     fs::create_dir(data.join("closed")).unwrap();
     fs::write(data.join("closed/inner"), "x").unwrap();
     fs::set_permissions(data.join("closed"), fs::Permissions::from_mode(0o500)).unwrap();
-    // SAFETY: a NUL-terminated path that lives for the call.
     let fifo = std::ffi::CString::new(data.join("fifo").to_str().unwrap()).unwrap();
-    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    // SAFETY: a NUL-terminated path that lives for the call.
+    let made = unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) };
+    assert_eq!(made, 0);
     // An earlier attempt left two renamed folders: they stay, the new rename takes the next name.
     for taken in ["patina.vor-3.0", "patina.vor-3.0-2"] {
         fs::create_dir_all(sandbox.data().join(taken)).unwrap();
@@ -556,10 +555,8 @@ fn the_session_service_takes_the_first_step_before_it_writes_its_log() {
     assert_eq!(output.status.code(), Some(0));
     assert!(!sandbox.state().join("patina.vor-3.0-2").exists());
     // SAFETY: plain system call for the service this test started.
-    assert_eq!(
-        unsafe { libc::kill(daemon.0.id() as i32, libc::SIGTERM) },
-        0
-    );
+    let stopped = unsafe { libc::kill(daemon.0.id() as i32, libc::SIGTERM) };
+    assert_eq!(stopped, 0);
     let end = Instant::now() + Duration::from_secs(30);
     while daemon.0.try_wait().unwrap().is_none() {
         assert!(Instant::now() < end, "the service did not end");
