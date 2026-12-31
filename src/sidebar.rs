@@ -106,7 +106,13 @@ impl Slot {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Msg {
     /// The close button of the active panel.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "a route of tests that need a message to hand over"
+        )
+    )]
     Close,
     /// The close button of this panel's frame.
     ClosePanel(Panel),
