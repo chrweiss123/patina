@@ -364,8 +364,13 @@ a policy can restrict all of it. Packages carry a hybrid post-quantum
 signature; an unsigned plugin or a changed key needs your explicit yes. Plugin
 API 7.1 lets a plugin start commands of Patina (every run asks you and shows
 the arguments), open its own sidebar view, learn the host of a pane, the time
-zone and the language, and draw check boxes, struck text and several coloured
-counters; plugins of API 7.0 run unchanged.
+zone and the language, ask you for a file to open or a place to save to (you
+type the path; the plugin never sees it), take a server address you type in
+its settings (inside the schema it declared, public addresses only unless it
+says otherwise), and draw check boxes, struck text and
+several coloured counters; a plugin's settings page can show coloured values,
+a button that runs one of its commands and rows to read (design colours only,
+no plugin drawing there); plugins of API 7.0 run unchanged.
 
 Install them from a file or from signed plugin repositories
 ([Plugins](docs/plugins.md), [Plugin sidebars](docs/plugin-sidebars.md)). To

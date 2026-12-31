@@ -50,9 +50,24 @@ impl HostEntry {
     /// the action log write it.
     pub fn id(&self) -> String {
         if self.port == 443 {
-            self.name.clone()
+            self.bracketed()
         } else {
-            format!("{}:{}", self.name, self.port)
+            self.resource()
+        }
+    }
+
+    /// `name:port` with the port always there: how the rights engine and the policy write a
+    /// server (`net.fetch=host:443`).
+    pub fn resource(&self) -> String {
+        format!("{}:{}", self.bracketed(), self.port)
+    }
+
+    /// The name as it stands in a URL: an IPv6 address in brackets.
+    fn bracketed(&self) -> String {
+        if self.name.contains(':') {
+            format!("[{}]", self.name)
+        } else {
+            self.name.clone()
         }
     }
 }
@@ -116,6 +131,183 @@ pub fn valid_dns_name(name: &str) -> bool {
         && !labels.iter().all(|label| numeric_label(label))
 }
 
+/// The most ports a `net_target` setting may allow.
+pub const MAX_SCHEMA_PORTS: usize = 8;
+
+/// What a setting of the kind `net_target` allows (plugin.toml): an address the user types.
+/// Only https, like every target of a plugin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NetSchema {
+    /// `example.org`, or `*.example.org` for every name below it; `None`: no DNS name at all.
+    pub host: Option<String>,
+    pub ports: Vec<u16>,
+    /// IP address literals are accepted.
+    pub ip: bool,
+    /// Private, loopback, link-local and other addresses that are not public are accepted (for
+    /// a literal now, for the addresses a name resolves to when Patina connects).
+    pub private: bool,
+}
+
+/// `example.org` or `*.example.org`: a DNS name, and for a wildcard at least two labels behind the
+/// `*.` (`*.org` would be every site of a top-level domain).
+pub fn valid_host_pattern(pattern: &str) -> bool {
+    match pattern.strip_prefix("*.") {
+        Some(suffix) => valid_dns_name(suffix) && suffix.contains('.'),
+        None => valid_dns_name(pattern),
+    }
+}
+
+impl NetSchema {
+    /// The schema in one stable text: what a consent record keeps of it (see
+    /// `Manifest::consent_targets`), so a changed schema is a new question to the user.
+    pub fn key(&self) -> String {
+        let ports: Vec<String> = self.ports.iter().map(u16::to_string).collect();
+        format!(
+            "~{};{};{};{}",
+            self.host.as_deref().unwrap_or(""),
+            ports.join(","),
+            u8::from(self.ip),
+            u8::from(self.private)
+        )
+    }
+
+    /// The inverse of [`key`](Self::key) (without the `~`).
+    pub fn from_key(text: &str) -> Option<NetSchema> {
+        let mut parts = text.split(';');
+        let (host, ports, ip, private) =
+            (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+        if parts.next().is_some() {
+            return None;
+        }
+        Some(NetSchema {
+            host: (!host.is_empty()).then(|| host.to_owned()),
+            ports: ports
+                .split(',')
+                .map(|p| p.parse().ok())
+                .collect::<Option<Vec<u16>>>()?,
+            ip: ip == "1",
+            private: private == "1",
+        })
+    }
+
+    /// Whether the DNS name (lower case) is the pattern or below its wildcard.
+    pub fn host_matches(&self, name: &str) -> bool {
+        match self.host.as_deref() {
+            None => false,
+            Some(pattern) => match pattern.strip_prefix("*.") {
+                Some(suffix) => name
+                    .strip_suffix(suffix)
+                    .is_some_and(|front| front.len() > 1 && front.ends_with('.')),
+                None => name == pattern,
+            },
+        }
+    }
+}
+
+/// Whether an address is one of the public internet (not private, loopback, link-local, shared,
+/// documentation, multicast, reserved or unspecified).
+pub fn is_public(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip.to_canonical() {
+        IpAddr::V4(a) => {
+            let [a0, a1, a2, _] = a.octets();
+            !(a.is_private()
+                || a.is_loopback()
+                || a.is_link_local()
+                || a.is_unspecified()
+                || a.is_broadcast()
+                || a.is_multicast()
+                || a.is_documentation()
+                || a0 == 0
+                || a0 >= 240
+                || (a0 == 100 && (a1 & 0xc0) == 64)
+                || (a0 == 192 && a1 == 0 && a2 == 0)
+                || (a0 == 198 && (a1 & 0xfe) == 18))
+        }
+        IpAddr::V6(a) => {
+            let s = a.segments();
+            !(a.is_loopback()
+                || a.is_unspecified()
+                || a.is_multicast()
+                || (s[0] & 0xfe00) == 0xfc00
+                || (s[0] & 0xffc0) == 0xfe80
+                || (s[0] & 0xffc0) == 0xfec0
+                || (s[0] == 0x2001 && s[1] == 0x0db8)
+                || (s[0] == 0x0064 && s[1] == 0xff9b))
+        }
+    }
+}
+
+/// The address a user typed for a `net_target` setting, as a target: `https://` may be written
+/// and nothing else of a URL (no user information, path, query or fragment; one `/` at the end
+/// is fine); a port from the schema (443 without one); a DNS name that matches the schema's host
+/// pattern, or an IP address literal when the schema allows it, and a non-public one only when it
+/// allows that too. The name comes out in lower case. The error is a short English sentence.
+pub fn parse_target(text: &str, schema: &NetSchema) -> Result<HostEntry, String> {
+    let text = text.trim();
+    let rest = match text.split_once("://") {
+        Some((scheme, rest)) if scheme.eq_ignore_ascii_case("https") => rest,
+        Some(_) => return Err("only https addresses are allowed".to_owned()),
+        None => text,
+    };
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    if rest.is_empty()
+        || rest.len() > MAX_NAME + 8
+        || rest.chars().any(|c| {
+            c.is_whitespace() || c.is_control() || matches!(c, '/' | '?' | '#' | '@' | '\\')
+        })
+    {
+        return Err("write the address as host or host:port, with nothing else".to_owned());
+    }
+    let (host, port) = if let Some(inner) = rest.strip_prefix('[') {
+        let (host, after) = inner
+            .split_once(']')
+            .ok_or_else(|| "the bracket of the address is not closed".to_owned())?;
+        let port = match after.strip_prefix(':') {
+            Some(port) => parse_port(port),
+            None if after.is_empty() => Some(443),
+            None => None,
+        };
+        (host, port)
+    } else {
+        match rest.rsplit_once(':') {
+            Some((host, port)) if !host.contains(':') => (host, parse_port(port)),
+            Some(_) => return Err("an IPv6 address is written in brackets".to_owned()),
+            None => (rest, Some(443)),
+        }
+    };
+    let port = port.ok_or_else(|| "the port is not a number from 1 to 65535".to_owned())?;
+    if !schema.ports.contains(&port) {
+        return Err(format!("port {port} is not one this setting allows"));
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        if !schema.ip {
+            return Err("an IP address is not allowed here; use a name".to_owned());
+        }
+        if !schema.private && !is_public(ip) {
+            return Err("a private or local address is not allowed here".to_owned());
+        }
+        return Ok(HostEntry {
+            name: ip.to_string(),
+            port,
+        });
+    }
+    let name = host.to_ascii_lowercase();
+    if !valid_dns_name(&name) {
+        return Err("this is not a valid host name".to_owned());
+    }
+    if !schema.private && (name == "localhost" || name.ends_with(".localhost")) {
+        return Err("a local address is not allowed here".to_owned());
+    }
+    if !schema.host_matches(&name) {
+        return Err(match &schema.host {
+            Some(pattern) => format!("the host name must be {pattern}"),
+            None => "a host name is not allowed here; use an IP address".to_owned(),
+        });
+    }
+    Ok(HostEntry { name, port })
+}
+
 /// The request methods a plugin may use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
@@ -153,6 +345,9 @@ pub struct Plan {
     pub body: Option<Vec<u8>>,
     /// Limits and timeouts.
     pub transfer: Transfer,
+    /// Connect to public addresses only (an address the user typed, when its schema does not
+    /// allow private ones).
+    pub public_only: bool,
 }
 
 impl Plan {
@@ -329,6 +524,129 @@ mod tests {
             &format!("{0}.{0}.{0}.{0}.b", "a".repeat(63)),
         ] {
             assert_eq!(parse_host_entry(bad), None, "{bad}");
+        }
+    }
+
+    fn schema(host: Option<&str>, ports: &[u16], ip: bool, private: bool) -> NetSchema {
+        NetSchema {
+            host: host.map(str::to_owned),
+            ports: ports.to_vec(),
+            ip,
+            private,
+        }
+    }
+
+    #[test]
+    fn a_typed_address_must_fit_the_schema() {
+        let s = schema(Some("*.example.org"), &[443, 8443], false, false);
+        for (text, id) in [
+            ("a.example.org", "a.example.org"),
+            ("https://A.Example.org/", "a.example.org"),
+            ("a.b.example.org:8443", "a.b.example.org:8443"),
+            ("  a.example.org:443  ", "a.example.org"),
+        ] {
+            assert_eq!(parse_target(text, &s).unwrap().id(), id, "{text}");
+        }
+        for bad in [
+            "example.org",
+            "evil.com",
+            "a.example.org.evil.com",
+            "aexample.org",
+            "a.example.org:80",
+            "a.example.org:0",
+            "http://a.example.org",
+            "ftp://a.example.org",
+            "https://u:p@a.example.org",
+            "a.example.org/x",
+            "a.example.org?x=1",
+            "a.example.org#x",
+            "a.example.org:",
+            "a b.example.org",
+            "",
+            "10.0.0.1",
+            "127.0.0.1",
+            "[::1]",
+            "localhost",
+            "a.localhost",
+            "a_b.example.org",
+        ] {
+            assert!(parse_target(bad, &s).is_err(), "{bad:?}");
+        }
+        // An exact pattern is that name only.
+        let exact = schema(Some("api.example.org"), &[443], false, false);
+        assert!(parse_target("api.example.org", &exact).is_ok());
+        assert!(parse_target("x.api.example.org", &exact).is_err());
+    }
+
+    #[test]
+    fn ip_literals_and_private_addresses_only_when_declared() {
+        let names = schema(Some("*.example.org"), &[443], false, false);
+        assert!(parse_target("203.0.113.9", &names).is_err());
+        let public = schema(None, &[443], true, false);
+        assert_eq!(parse_target("8.8.8.8", &public).unwrap().id(), "8.8.8.8");
+        assert_eq!(
+            parse_target("[2606:4700::1111]:443", &public).unwrap().id(),
+            "[2606:4700::1111]"
+        );
+        assert_eq!(
+            parse_target("[2606:4700::1111]", &public)
+                .unwrap()
+                .resource(),
+            "[2606:4700::1111]:443"
+        );
+        for private in [
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "127.0.0.1",
+            "169.254.169.254",
+            "0.0.0.0",
+            "100.64.0.1",
+            "224.0.0.1",
+            "255.255.255.255",
+            "198.51.100.7",
+            "[::1]",
+            "[fe80::1]",
+            "[fd00::1]",
+            "[::ffff:10.0.0.1]",
+            "[::ffff:127.0.0.1]",
+        ] {
+            assert!(parse_target(private, &public).is_err(), "{private}");
+        }
+        // Spellings a resolver might read as an address are no address and no name.
+        for odd in [
+            "0x7f.1",
+            "127.1",
+            "2130706433",
+            "0177.0.0.1",
+            "[::1%eth0]",
+            "::1",
+        ] {
+            assert!(parse_target(odd, &public).is_err(), "{odd}");
+        }
+        let any = schema(Some("*.example.org"), &[8443], true, true);
+        assert_eq!(
+            parse_target("10.1.2.3:8443", &any).unwrap().id(),
+            "10.1.2.3:8443"
+        );
+        assert!(parse_target("[::1]:8443", &any).is_ok());
+        assert!(
+            parse_target("x.localhost:8443", &any).is_err(),
+            "no pattern match"
+        );
+        // A name with no pattern is refused where only IP addresses are meant.
+        assert!(parse_target("a.example.org", &public).is_err());
+        assert!(valid_host_pattern("*.example.org") && valid_host_pattern("a.example.org"));
+        for bad in [
+            "*.org",
+            "*",
+            "*example.org",
+            "a.*.org",
+            "*.",
+            "",
+            "A.example.org",
+        ] {
+            assert!(!valid_host_pattern(bad), "{bad}");
         }
     }
 

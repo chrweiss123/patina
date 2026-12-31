@@ -98,6 +98,16 @@ Patina has: code from someone else that runs inside it. They are kept small:
 - **Network.** `net.fetch` reaches only the targets of `[net]` that the user
   approved for this plugin, over HTTPS with the certificates of the system,
   and the system policy can narrow them (`only = ["net.fetch=host:443"]`).
+  An address the user types in a `net_target` setting (API 7.1) is a target
+  only inside the schema of plugin.toml (a tick in the install review, asked
+  again when an update changes it): the plugin cannot set it, the change
+  waits for Apply on the Plugins page, only public addresses are used (the
+  resolver drops the others) unless the schema says `private`, and the engine
+  and the policy see the typed `host:port`.
+  The settings page of a plugin (API 7.1: coloured choices, a button, read-only
+  rows) is drawn by Patina from plugin.toml and bounded plain text; a colour is
+  a name of a design token, a button runs only a command of the plugin through
+  the usual checks, and the plugin draws nothing in the settings window.
   Request and answer sizes, headers and timeouts are limited. A request can
   name a secret of Patina's secret store: Patina adds its value, and the
   plugin never sees it; a plugin can only ask whether a secret exists.
@@ -134,7 +144,11 @@ Patina has: code from someone else that runs inside it. They are kept small:
   pane (never a secret; masked while presenting). `dock.open` is the only way for a
   plugin to open its own sidebar view without a user action (own views only, ten a
   minute). `files.dialog` is limited to the one file the user picks and never gives
-  a path; the dialog is not built in yet, so the calls answer `unavailable`. Time,
+  a path: the user types the path in a card that names the plugin and starts on
+  Cancel; an opened file is a regular file of at most 4 MiB, read by Patina and
+  handed over once; a saved file is new with mode 600 and written whole, and an
+  existing file is replaced only after a second question (never a link, folder or
+  device); one dialog at a time, none over another question, four a minute. Time,
   time zone and language need no right. A card button's arguments are bounded and
   the name `match` is reserved for Patina. A 7.0 component is adapted by the host
   to the new interface and gets nothing it did not have.

@@ -25,7 +25,8 @@ local r = patina.net.fetch{
 if r.status == 200 then local alarms = patina.json.decode(r.body) end
 ```
 
-- `target` is a name of `[net]` in `plugin.toml`; `path` starts with `/`. Methods `get`, `post`,
+- `target` is a name of `[net]` in `plugin.toml` or, since 7.1, the key of a `net_target`
+  [setting](api-71.md#an-address-the-user-types) that holds an address now; `path` starts with `/`. Methods `get`, `post`,
   `put`, `delete`. At most 64 headers, 2 KiB path, 4 MiB request body, 16 MiB response.
 - **Secrets**: `secret-headers` names a secret (right `secrets.use`, resource: the name), the
   header and a prefix. Patina adds the value to the request; it never reaches the plugin.
@@ -109,10 +110,8 @@ time zone; `language()` returns `en` or `de`. A change of the language is the ev
 
 ## files
 
-(7.1, right `files.dialog`.) **Status:** the interface, the right, the limits and the policy are in
-place; the dialog itself is not built into Patina yet, so `open`, `save` and `take` return
-`unavailable` until a later release. A plugin can call them now and handle that error. The user picks the file in a dialog of Patina; the plugin never
-learns a path and never lists a folder.
+(7.1, right `files.dialog`.) The user picks the file in a dialog of Patina by typing its path; the
+plugin never learns the path and never lists a folder ([details](api-71.md#files-the-user-picks)).
 
 | Function | What it does |
 |---|---|
@@ -122,7 +121,9 @@ learns a path and never lists a folder.
 
 Both dialog calls return at once. The answer is an event of the kind `file.chosen` with
 `{"id", "kind", "name", "size", "ok"}` (the file name without its folder); the plugin gets it
-without asking for it. At most one dialog at a time and four a minute per plugin.
+without asking for it. At most one dialog at a time and four a minute per plugin. A call that
+finds another question open returns `unavailable`; the file name offered in `save` is a plain
+name (no `/`, no control characters).
 
 ## Not available
 

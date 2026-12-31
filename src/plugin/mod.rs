@@ -27,6 +27,7 @@ pub mod secret;
 pub mod sign;
 pub mod sources;
 pub mod store;
+pub mod tree;
 pub mod trust;
 pub mod values;
 

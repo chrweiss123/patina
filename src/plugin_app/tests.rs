@@ -77,12 +77,34 @@ pub(super) fn install(
     bytes: &[u8],
     granted: &[&str],
 ) -> Result<String, InstallError> {
+    install_targets(app, data, bytes, granted, false)
+}
+
+/// Like [`install`]; with `approve_targets` the user also ticks every network target (and every
+/// schema of an address to type) of the manifest.
+pub(super) fn install_targets(
+    app: &mut App,
+    data: &TempDir,
+    bytes: &[u8],
+    granted: &[&str],
+    approve_targets: bool,
+) -> Result<String, InstallError> {
     let review = install::inspect(bytes, data.path())?;
     let granted: BTreeSet<String> = granted.iter().map(|r| (*r).to_owned()).collect();
+    let targets: BTreeSet<String> = if approve_targets {
+        review
+            .package
+            .manifest
+            .consent_targets()
+            .into_iter()
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     let installed = install::commit(
         &review,
         Some(&granted),
-        Some(&BTreeSet::new()),
+        Some(&targets),
         true,
         data.path(),
         100,

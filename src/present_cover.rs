@@ -303,6 +303,27 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             });
             Some(true)
         }
+        // Open (0), save (1) and the question before a file is replaced (2).
+        Modal::FileDialog => (variant < 3).then(|| {
+            use crate::file_dialog::{Kind, State, Step};
+            let kind = if variant == 1 { Kind::Save } else { Kind::Open };
+            let mut state = State::new(
+                patina_ids::PluginId("alarm-list".to_owned()),
+                1,
+                SAMPLE.to_owned(),
+                "a".to_owned(),
+                kind,
+                SAMPLE,
+            );
+            state.path = format!("~/{SAMPLE}.txt");
+            state.suggested = format!("{SAMPLE}.txt");
+            state.note = Some(SAMPLE.to_owned());
+            if variant == 2 {
+                state.step = Step::Replace;
+            }
+            app.w.file_dialog = Some(state);
+            true
+        }),
         Modal::RunConfirm => {
             app.w.pending_run = Some(guard::PendingRun {
                 origin: broadcast::Origin::InputLine(tab),

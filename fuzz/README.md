@@ -6,7 +6,7 @@ stable (`tests/seeds.rs`, job "Fuzz targets over their seeds" in
 `.github/workflows/checks.yml`). The full CI (`.github/workflows/ci.yml`, four shard jobs)
 fuzzes each about two minutes, the nightly run (`nightly.yml`) fifteen minutes.
 
-Targets (88):
+Targets (89):
 
 - `terminal`: Program output through the PTY tap, the keyboard-mode stack guard and the OSC 133 scanner into the terminal (OSC 52 off, kitty keyboard modes on; the only bytes added are the pops right after a push past the limit), with images (kitty graphics, Sixel) placed on the grid, then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
 - `blocks`: Command blocks from OSC 133 marks and from guesses without marks, on a small terminal that scrolls, is resized and cleared (steps as bytes `0xF0..=0xFB`, see `src/blocks_marks.rs`): the blocks stay ordered and consistent, what is drawn, the header and the jumps stay in the viewport and on the right blocks, the texts keep their caps, and the scanner finds the same marks however the stream is cut
@@ -43,6 +43,7 @@ Targets (88):
 - `bar_layout`: A bar layout (the items of the bars): never panics, an accepted layout is valid and round-trips
 - `lua_script_load`: A Lua script as `main.lua` of a plugin (API 7) that holds every right: it loads or is refused (text only, no bytecode), and its calls (`init`, a command, a view, marks) end by their answer or by a limit within seconds, without a panic or a hang
 - `plugin7_manifest`: `plugin.toml` of plugin API 7 (strict parser): accepted input keeps every limit, rights and dock lists agree
+- `plugin7_target`: the address a user types for a `net_target` setting of plugin API 7.1 (first byte picks the schema): an accepted address is in its normal form, on an allowed port and name, and private only if the schema says so; with the top bit set the rest is the rows of a `tree` setting: within the limits, colours only of the design, kept in a form that reads back the same
 - `plugin7_archive`: `.patina-plugin` packages of API 7 (hash list, hybrid signature) and the signed repository list `index.json`: only the named members, within their limits, written and read again the same
 - `plugin_counter`: the number a plugin sends for a counter item of a bar (a whole number or a small JSON object): a reading has a known colour, the same text gives the same reading, a text over the limit gives none
 - `plugin_patina_args`: the arguments a plugin hands to a command of Patina (API 7.1): typed by the command's spec or refused; what is accepted has a name for the rights engine without control or invisible characters, within a bound

@@ -1,0 +1,11 @@
+demo 1.0.0 (api 7)
+name: Demo
+authors: Jane Doe <jane@example.org>
+license: MIT OR Apache-2.0
+script: main.lua
+api-minor: 1
+right: dock.settings
+right: net.fetch
+settings general: server
+net target server: host *.example.org ports 443,8443 ip false private false
+l10n: l10n/en.ftl

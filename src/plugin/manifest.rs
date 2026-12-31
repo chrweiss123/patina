@@ -48,7 +48,7 @@ use std::fmt;
 
 use serde::Deserialize;
 
-use super::net::{self, HostEntry};
+use super::net::{self, HostEntry, NetSchema};
 use crate::cleantext::is_hidden;
 
 /// The API this module reads and writes: the one constant of the plugin interface
@@ -74,6 +74,8 @@ pub const MAX_MODULES: usize = 16;
 pub const MAX_SECTIONS: usize = 8;
 pub const MAX_ITEMS: usize = 32;
 pub const MAX_CHOICES: usize = 32;
+/// The colour names a choice of a setting may use (design tokens, never a raw colour).
+pub const CHOICE_COLORS: &[&str] = &["accent", "success", "warning", "danger", "info", "purple"];
 pub const MAX_MSG_ID: usize = 64;
 pub const MAX_TEXT_DEFAULT: usize = 1024;
 /// A key of a setting, as everywhere (`[a-z0-9._-]`).
@@ -274,10 +276,23 @@ pub enum SettingKind {
         secret: bool,
         multiline: bool,
     },
-    /// `(value, label)`: the label is a message id.
-    Choice(Vec<(String, String)>),
+    /// `(value, label, color)`: the label is a message id, the colour (7.1) the name of a token
+    /// of [`CHOICE_COLORS`] the value is shown in.
+    Choice(Vec<(String, String, Option<String>)>),
+    /// A button on the settings page that runs one of the plugin's own commands (7.1). It holds
+    /// no value. `label` is a message id; without one the button says "Run".
+    Button {
+        command: String,
+        label: Option<String>,
+    },
+    /// Rows the plugin writes with `settings.set` and the user only reads (7.1): the value is
+    /// JSON text, see [`crate::plugin::tree`].
+    Tree,
     /// The name of a colour token.
     Color,
+    /// An address the user types (API 7.1): the value is `host[:port]` or empty. See
+    /// [`NetSchema`] for what it may be.
+    NetTarget(NetSchema),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -289,6 +304,29 @@ pub enum SettingValue {
 }
 
 impl Manifest {
+    /// What the user approves with the right `net.fetch`: the `[net]` targets (`name=host`) and
+    /// the schema of every `net_target` setting (`key=~schema`, see [`NetSchema::key`]). A schema
+    /// that changes with an update is a new question, like a new target.
+    pub fn consent_targets(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.net.iter().map(NetTarget::id).collect();
+        out.extend(self.net_target_ids().into_values());
+        out
+    }
+
+    /// The `net_target` settings: key → the id of its schema in a consent record.
+    pub fn net_target_ids(&self) -> BTreeMap<String, String> {
+        self.settings
+            .iter()
+            .flat_map(|s| &s.items)
+            .filter_map(|i| match &i.kind {
+                SettingKind::NetTarget(schema) => {
+                    Some((i.key.clone(), format!("{}={}", i.key, schema.key())))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn asks(&self, right: &str) -> bool {
         self.rights.iter().any(|r| r.id == right)
     }
@@ -348,6 +386,33 @@ impl Manifest {
         for s in &self.settings {
             let keys: Vec<&str> = s.items.iter().map(|i| i.key.as_str()).collect();
             out += &format!("settings {}: {}\n", s.id, keys.join(", "));
+            for i in &s.items {
+                match &i.kind {
+                    SettingKind::Button { command, .. } => {
+                        out += &format!("button {}: command {command}\n", i.key);
+                    }
+                    SettingKind::Tree => out += &format!("tree {}\n", i.key),
+                    SettingKind::Choice(list) if list.iter().any(|c| c.2.is_some()) => {
+                        let colours: Vec<String> = list
+                            .iter()
+                            .filter_map(|(v, _, c)| Some(format!("{v}={}", c.as_ref()?)))
+                            .collect();
+                        out += &format!("choice colours {}: {}\n", i.key, colours.join(", "));
+                    }
+                    _ => {}
+                }
+                if let SettingKind::NetTarget(n) = &i.kind {
+                    let ports: Vec<String> = n.ports.iter().map(u16::to_string).collect();
+                    out += &format!(
+                        "net target {}: host {} ports {} ip {} private {}\n",
+                        i.key,
+                        n.host.as_deref().unwrap_or("-"),
+                        ports.join(","),
+                        n.ip,
+                        n.private
+                    );
+                }
+            }
         }
         if !self.l10n.is_empty() {
             out += &format!("l10n: {}\n", self.l10n.join(", "));
@@ -546,6 +611,13 @@ struct RawItem {
     secret: Option<bool>,
     multiline: Option<bool>,
     choices: Option<Vec<RawChoice>>,
+    schemes: Option<Vec<String>>,
+    ports: Option<Vec<toml::Value>>,
+    host: Option<String>,
+    ip: Option<bool>,
+    private: Option<bool>,
+    command: Option<String>,
+    label: Option<String>,
     default: Option<toml::Value>,
     #[serde(default)]
     applies: String,
@@ -558,6 +630,7 @@ struct RawItem {
 struct RawChoice {
     value: String,
     label: String,
+    color: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1011,7 +1084,7 @@ fn build(raw: Raw, api_minor: u32) -> Result<Manifest, ManifestError> {
         l10n.sort();
     }
 
-    let settings = sections(raw.settings)?;
+    let settings = sections(raw.settings, api_minor)?;
 
     let m = Manifest {
         id: raw.id,
@@ -1103,13 +1176,46 @@ fn consistent(m: &Manifest) -> Result<(), ManifestError> {
             );
         }
     }
-    if !m.net.is_empty() && !m.asks("net.fetch") {
+    for i in m.settings.iter().flat_map(|s| &s.items) {
+        if let SettingKind::Button { command, .. } = &i.kind {
+            if !m.docks.command.contains(command) {
+                return fail(
+                    "settings",
+                    format!(
+                        "the button {:?} names the command {command:?}, which is not in [docks] command",
+                        i.key
+                    ),
+                );
+            }
+        }
+    }
+    let typed: Vec<&str> = m
+        .settings
+        .iter()
+        .flat_map(|s| &s.items)
+        .filter(|i| matches!(i.kind, SettingKind::NetTarget(_)))
+        .map(|i| i.key.as_str())
+        .collect();
+    if typed.len() > MAX_TARGETS {
+        return fail(
+            "settings",
+            format!("has more than {MAX_TARGETS} settings of the kind net_target"),
+        );
+    }
+    // Both kinds of target are the `target` of `net.fetch`: a name is one or the other.
+    if let Some(name) = typed.iter().find(|k| m.net.iter().any(|t| t.name == **k)) {
+        return fail(
+            "net",
+            format!("the target name {name:?} is also the key of a net_target setting"),
+        );
+    }
+    if (!m.net.is_empty() || !typed.is_empty()) && !m.asks("net.fetch") {
         return fail("net", "names targets but plugin.toml does not ask for the right \"net.fetch\"; add it to [[rights]]");
     }
-    if m.net.is_empty() && m.asks("net.fetch") {
+    if m.net.is_empty() && typed.is_empty() && m.asks("net.fetch") {
         return fail(
             right_at("net.fetch"),
-            "asks for \"net.fetch\" but there is no [net] target; add one (name = \"host\") or remove the right",
+            "asks for \"net.fetch\" but there is no [net] target or net_target setting; add one (name = \"host\") or remove the right",
         );
     }
     if m.asks("settings") && !settings_used {
@@ -1132,7 +1238,7 @@ fn consistent(m: &Manifest) -> Result<(), ManifestError> {
 // Settings
 // ---------------------------------------------------------------------------
 
-fn sections(raw: Vec<RawSection>) -> Result<Vec<SettingsSection>, ManifestError> {
+fn sections(raw: Vec<RawSection>, api_minor: u32) -> Result<Vec<SettingsSection>, ManifestError> {
     if raw.len() > MAX_SECTIONS {
         return fail("settings", format!("has more than {MAX_SECTIONS} pages"));
     }
@@ -1165,7 +1271,7 @@ fn sections(raw: Vec<RawSection>) -> Result<Vec<SettingsSection>, ManifestError>
             if !keys.insert(it.key.clone()) {
                 return fail(format!("{at}.key"), format!("{:?} is used twice", it.key));
             }
-            items.push(item(&at, it)?);
+            items.push(item(&at, it, api_minor)?);
         }
         out.push(SettingsSection {
             id: sec.id,
@@ -1194,7 +1300,98 @@ fn float(at: &str, v: &Option<toml::Value>, key: &str) -> Result<Option<f64>, Ma
     }
 }
 
-fn item(at: &str, it: RawItem) -> Result<SettingItem, ManifestError> {
+/// The schema of a `net_target` setting and its default.
+fn net_target(at: &str, it: &RawItem) -> Result<(SettingKind, SettingValue), ManifestError> {
+    let here = |k: &str| format!("{at}.{k}");
+    // The key is the `target` of `net.fetch`: the rules of a target name.
+    if it.key.len() > MAX_TARGET_NAME
+        || it.key.as_bytes()[0] == b'-'
+        || !it
+            .key
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return fail(
+            here("key"),
+            format!("the key of a net_target setting is a target name: lower-case letters, digits and - (at most {MAX_TARGET_NAME})"),
+        );
+    }
+    if let Some(schemes) = &it.schemes {
+        if schemes.len() != 1 || schemes[0] != "https" {
+            return fail(
+                here("schemes"),
+                "only schemes = [\"https\"] is possible: plugins reach the network over https only",
+            );
+        }
+    }
+    let ports = match &it.ports {
+        None => vec![443],
+        Some(list) => {
+            let mut ports: Vec<u16> = Vec::new();
+            for p in list {
+                match p {
+                    toml::Value::Integer(n) if (1..=65535).contains(n) => {
+                        let n = u16::try_from(*n).unwrap_or(443);
+                        if ports.contains(&n) {
+                            return fail(here("ports"), format!("{n} is listed twice"));
+                        }
+                        ports.push(n);
+                    }
+                    _ => return fail(here("ports"), "must be port numbers from 1 to 65535"),
+                }
+            }
+            if ports.is_empty() || ports.len() > net::MAX_SCHEMA_PORTS {
+                return fail(
+                    here("ports"),
+                    format!("needs 1 to {} ports", net::MAX_SCHEMA_PORTS),
+                );
+            }
+            ports
+        }
+    };
+    let ip = it.ip.unwrap_or(false);
+    let private = it.private.unwrap_or(false);
+    if let Some(host) = &it.host {
+        if !net::valid_host_pattern(host) {
+            return fail(
+                here("host"),
+                format!("{host:?} is no host pattern (a lower-case DNS name, or *.name with at least two labels behind the *.)"),
+            );
+        }
+    } else if !ip {
+        return fail(
+            here("host"),
+            "needs a host pattern (host = \"*.example.org\"), or ip = true for IP addresses only",
+        );
+    }
+    let schema = NetSchema {
+        host: it.host.clone(),
+        ports,
+        ip,
+        private,
+    };
+    let default = match &it.default {
+        Some(toml::Value::String(s)) if s.is_empty() => String::new(),
+        Some(toml::Value::String(s)) => match net::parse_target(s, &schema) {
+            Ok(entry) => entry.id(),
+            Err(why) => {
+                return fail(
+                    here("default"),
+                    format!("{s:?} does not fit the schema: {why}"),
+                )
+            }
+        },
+        _ => {
+            return fail(
+                here("default"),
+                "an address setting needs default = \"\" (none) or an address of the schema",
+            )
+        }
+    };
+    Ok((SettingKind::NetTarget(schema), SettingValue::Text(default)))
+}
+
+fn item(at: &str, it: RawItem, api_minor: u32) -> Result<SettingItem, ManifestError> {
     msg(&format!("{at}.title"), &it.title)?;
     if let Some(h) = &it.help {
         msg(&format!("{at}.help"), h)?;
@@ -1211,13 +1408,22 @@ fn item(at: &str, it: RawItem) -> Result<SettingItem, ManifestError> {
         "integer" | "number" => &["min", "max", "step"],
         "text" => &["secret", "multiline"],
         "choice" => &["choices"],
+        "net_target" => &["schemes", "ports", "host", "ip", "private"],
+        "button" => &["command", "label"],
+        "tree" => &[],
         other => {
             return fail(
                 format!("{at}.kind"),
-                format!("{other:?} is not a kind (flag, integer, number, text, choice or color)"),
+                format!("{other:?} is not a kind (flag, integer, number, text, choice, color, net_target, button or tree)"),
             )
         }
     };
+    if matches!(it.kind.as_str(), "net_target" | "button" | "tree") && api_minor < 1 {
+        return fail(
+            format!("{at}.kind"),
+            format!("{} is API 7.1; write api = \"7.1\"", it.kind),
+        );
+    }
     for (key, given) in [
         ("min", it.min.is_some()),
         ("max", it.max.is_some()),
@@ -1225,6 +1431,13 @@ fn item(at: &str, it: RawItem) -> Result<SettingItem, ManifestError> {
         ("secret", it.secret.is_some()),
         ("multiline", it.multiline.is_some()),
         ("choices", it.choices.is_some()),
+        ("schemes", it.schemes.is_some()),
+        ("ports", it.ports.is_some()),
+        ("host", it.host.is_some()),
+        ("ip", it.ip.is_some()),
+        ("private", it.private.is_some()),
+        ("command", it.command.is_some()),
+        ("label", it.label.is_some()),
     ] {
         if given && !allowed.contains(&key) {
             return fail(
@@ -1316,23 +1529,37 @@ fn item(at: &str, it: RawItem) -> Result<SettingItem, ManifestError> {
             if raw.is_empty() || raw.len() > MAX_CHOICES {
                 return fail(here("choices"), format!("needs 1 to {MAX_CHOICES} choices"));
             }
-            let mut list: Vec<(String, String)> = Vec::new();
+            let mut list: Vec<(String, String, Option<String>)> = Vec::new();
             for (c, ch) in raw.iter().enumerate() {
                 let cat = format!("{at}.choices[{c}]");
                 if ch.value.is_empty() || ch.value.len() > 64 || ch.value.chars().any(is_hidden) {
                     return fail(format!("{cat}.value"), "must be a short one-line text");
                 }
                 msg(&format!("{cat}.label"), &ch.label)?;
-                if list.iter().any(|(v, _)| *v == ch.value) {
+                if let Some(color) = &ch.color {
+                    if api_minor < 1 {
+                        return fail(
+                            format!("{cat}.color"),
+                            "a colour on a choice is API 7.1; write api = \"7.1\"",
+                        );
+                    }
+                    if !CHOICE_COLORS.contains(&color.as_str()) {
+                        return fail(
+                            format!("{cat}.color"),
+                            format!("{color:?} is none of {}", CHOICE_COLORS.join(", ")),
+                        );
+                    }
+                }
+                if list.iter().any(|(v, _, _)| *v == ch.value) {
                     return fail(
                         format!("{cat}.value"),
                         format!("{:?} is used twice", ch.value),
                     );
                 }
-                list.push((ch.value.clone(), ch.label.clone()));
+                list.push((ch.value.clone(), ch.label.clone(), ch.color.clone()));
             }
             match &it.default {
-                Some(toml::Value::String(s)) if list.iter().any(|(v, _)| v == s) => {
+                Some(toml::Value::String(s)) if list.iter().any(|(v, _, _)| v == s) => {
                     (SettingKind::Choice(list), SettingValue::Text(s.clone()))
                 }
                 _ => {
@@ -1342,6 +1569,47 @@ fn item(at: &str, it: RawItem) -> Result<SettingItem, ManifestError> {
                     )
                 }
             }
+        }
+        "net_target" => net_target(at, &it)?,
+        "button" => {
+            // No value: the default is absent or "".
+            if it.default.as_ref().is_some_and(|d| d.as_str() != Some("")) {
+                return fail(
+                    here("default"),
+                    "a button holds no value; leave default out",
+                );
+            }
+            let Some(command) = it.command.clone() else {
+                return fail(
+                    here("command"),
+                    "a button needs command = \"<id of a command in [docks]>\"",
+                );
+            };
+            if command.len() > MAX_DOCK_ID || !patina_ids::valid_id(&command) {
+                return fail(
+                    here("command"),
+                    format!("{command:?} is no valid command id"),
+                );
+            }
+            if let Some(label) = &it.label {
+                msg(&here("label"), label)?;
+            }
+            (
+                SettingKind::Button {
+                    command,
+                    label: it.label.clone(),
+                },
+                SettingValue::Text(String::new()),
+            )
+        }
+        "tree" => {
+            if it.default.as_ref().is_some_and(|d| d.as_str() != Some("")) {
+                return fail(
+                    here("default"),
+                    "rows are written by the plugin; leave default out",
+                );
+            }
+            (SettingKind::Tree, SettingValue::Text(String::new()))
         }
         _ => {
             // color: the name of a design token.

@@ -16,6 +16,7 @@ use crate::settings_pages::{
 };
 use crate::settings_ui::{Category, Message};
 use crate::theme::{dim, ButtonKind};
+use crate::ui::{self, Hue};
 use iced::widget::column;
 use iced::{Element, Length};
 use patina_settings::{Item, Kind, Schema, Value};
@@ -89,9 +90,12 @@ impl<'a> View<'a> {
         item.lock.as_ref().is_some_and(|r| rights::locked(&r.0))
     }
 
-    /// An item that differs from its default and can be reset.
+    /// An item that differs from its default and can be reset. A button has no value and the
+    /// rows of a tree belong to their owner, so neither is ever "changed".
     pub fn changed(&self, item: &Item) -> bool {
-        !self.locked(item) && self.value(item) != &item.default
+        !matches!(item.kind, Kind::Button(_) | Kind::Tree)
+            && !self.locked(item)
+            && self.value(item) != &item.default
     }
 
     fn shown_title(&self, item: &Item) -> String {
@@ -342,12 +346,34 @@ pub(crate) fn control<'a>(
             if v.locked(item) {
                 return Some(locked_value(options[selected].1.clone()));
             }
+            let hue = choices
+                .get(selected)
+                .and_then(|c| c.color.as_deref())
+                .and_then(Hue::named);
             let on = move |i: usize| set(Value::Text(values[i].clone()));
-            if choices.len() <= MAX_SEGMENTS {
+            let control = if choices.len() <= MAX_SEGMENTS {
                 segmented_of(options, selected, on)
             } else {
                 choice_pick(options, selected, on, 140.0)
+            };
+            // The colour of the value in force: a dot before the control.
+            match hue {
+                Some(hue) => iced::widget::row![ui::dot(hue), control]
+                    .spacing(dim::space_s())
+                    .align_y(iced::Alignment::Center)
+                    .into(),
+                None => control,
             }
+        }
+        (Kind::Button(label), _) => {
+            let text = label
+                .as_ref()
+                .map_or_else(|| tr("Run").to_owned(), |l| v.catalog.shown(l));
+            button_of(
+                &text,
+                ButtonKind::Secondary,
+                Some(Message::Item(Msg::Press(key))),
+            )
         }
         (Kind::Text { .. } | Kind::Path, Value::Text(now)) => {
             let shown = v.items.text.get(key).map_or(now.as_str(), String::as_str);
@@ -451,6 +477,51 @@ fn list_block<'a>(
     Some(block.padding([dim::space_m(), 0.0]).into())
 }
 
+/// The rows a plugin wrote for a `tree` item, read-only: the label with the value at the right,
+/// children indented, a value in its colour.
+fn tree_block<'a>(
+    v: &View<'a>,
+    item: &'a Item,
+    title: String,
+    help: Option<String>,
+) -> Option<Element<'a, Message>> {
+    if !matches!(item.kind, Kind::Tree) {
+        return None;
+    }
+    let Value::Text(text) = v.value(item) else {
+        return None;
+    };
+    let rows = crate::plugin::tree::parse(text).unwrap_or_default();
+    let mut block = column![pages::row_label(&title)].spacing(dim::space_s());
+    if let Some(help) = help {
+        block = block.push(muted(help));
+    }
+    if rows.is_empty() {
+        block = block.push(muted(tr("Nothing to show.").to_owned()));
+    }
+    for (level, row) in crate::plugin::tree::flat(&rows) {
+        let indent = dim::scaled(16.0) * (level - 1) as f32;
+        let mut line = iced::widget::row![
+            iced::widget::space::horizontal().width(indent),
+            crate::present_view::text(row.label.clone()).size(dim::font_ui()),
+            iced::widget::space::horizontal(),
+        ]
+        .spacing(dim::space_s())
+        .align_y(iced::Alignment::Center);
+        if !row.value.is_empty() {
+            line = line.push(match row.color.as_deref().and_then(Hue::named) {
+                Some(hue) => ui::badge(
+                    crate::present_view::shown(row.value.as_str()).into_owned(),
+                    hue,
+                ),
+                None => muted(row.value.clone()),
+            });
+        }
+        block = block.push(line);
+    }
+    Some(block.padding([dim::space_m(), 0.0]).into())
+}
+
 /// The row of one item.
 pub(crate) fn item_row<'a>(
     v: &View<'a>,
@@ -473,6 +544,9 @@ pub(crate) fn item_row<'a>(
         help = Some(help.map_or(restart.clone(), |h| format!("{h} {restart}")));
     }
     if let Some(block) = list_block(v, item, key, title.clone(), help.clone()) {
+        return Some(block);
+    }
+    if let Some(block) = tree_block(v, item, title.clone(), help.clone()) {
         return Some(block);
     }
     let control = control(v, item, key)?;

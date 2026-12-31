@@ -11,8 +11,8 @@
 use std::collections::BTreeSet;
 
 use patina_plugin_host::wit::patina::plugin::types::{
-    Bar, Choice, Contributions, Setting, SettingKind as WitKind, SettingText, SettingsSection,
-    Value,
+    Bar, Choice, Color, Contributions, Setting, SettingKind as WitKind, SettingText,
+    SettingsSection, Value,
 };
 
 use super::manifest::{right_known, Manifest, SettingKind, SettingValue, SettingsSection as Sec};
@@ -20,6 +20,20 @@ use super::manifest::{right_known, Manifest, SettingKind, SettingValue, Settings
 /// The settings pages of the manifest as `init` has to register them.
 pub fn declared_settings(m: &Manifest) -> Vec<SettingsSection> {
     m.settings.iter().map(section).collect()
+}
+
+/// The colour a choice names (a design token; the manifest only allows the names of
+/// `CHOICE_COLORS`).
+fn wit_color(name: &str) -> Option<Color> {
+    Some(match name {
+        "accent" => Color::Accent,
+        "success" => Color::Success,
+        "warning" => Color::Warning,
+        "danger" => Color::Danger,
+        "info" => Color::Info,
+        "purple" => Color::Purple,
+        _ => return None,
+    })
 }
 
 fn section(s: &Sec) -> SettingsSection {
@@ -45,14 +59,22 @@ fn section(s: &Sec) -> SettingsSection {
                     }),
                     SettingKind::Choice(list) => WitKind::Choice(
                         list.iter()
-                            .map(|(value, label)| Choice {
+                            .map(|(value, label, color)| Choice {
                                 value: value.clone(),
                                 label: label.clone(),
-                                color: None,
+                                color: color.as_deref().and_then(wit_color),
                             })
                             .collect(),
                     ),
                     SettingKind::Color => WitKind::Color,
+                    // Registered as plain text: the manifest alone knows the schema, and the
+                    // value is checked against it whoever sets it (`values::check`).
+                    SettingKind::NetTarget(_) | SettingKind::Button { .. } | SettingKind::Tree => {
+                        WitKind::Text(SettingText {
+                            secret: false,
+                            multiline: false,
+                        })
+                    }
                 },
                 default: match &i.default {
                     SettingValue::Flag(b) => Value::Flag(*b),

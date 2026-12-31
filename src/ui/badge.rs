@@ -69,14 +69,22 @@ pub fn access_chip<'a, M: 'a>(access: Access) -> Element<'a, M> {
     badge(access.label(), access.hue())
 }
 
+/// A small dot in `hue`.
+pub fn dot<'a, M: 'a>(hue: Hue) -> Element<'a, M> {
+    let look = tokens();
+    let tone = hue.tone(&look);
+    container(iced::widget::space::horizontal())
+        .width(look.space.s + 1.0)
+        .height(look.space.s + 1.0)
+        .style(boxed(tone.solid, tone.solid, 0.0, look.radius.pill))
+        .into()
+}
+
 /// A pill with a coloured dot: "Vault unlocked · locks in 8 min".
 pub fn status_pill<'a, M: 'a>(text: impl Into<String>, hue: Hue) -> Element<'a, M> {
     let look = tokens();
     let tone = hue.tone(&look);
-    let dot = container(iced::widget::space::horizontal())
-        .width(look.space.s + 1.0)
-        .height(look.space.s + 1.0)
-        .style(boxed(tone.solid, tone.solid, 0.0, look.radius.pill));
+    let dot = dot::<M>(hue);
     container(
         row![dot, label(text, look.font.body, tone.text)]
             .spacing(look.space.s)

@@ -1,0 +1,27 @@
+# expect: does not ask for the right
+id = "demo"
+name = "Demo"
+version = "1.0.0"
+api = "7.1"
+authors = ["Jane Doe <jane@example.org>"]
+license = "MIT OR Apache-2.0"
+description = "A demo plugin."
+script = "main.lua"
+
+[[rights]]
+id = "dock.settings"
+why = "Because."
+
+[[settings]]
+id = "general"
+title = "settings-general"
+
+[[settings.items]]
+key = "server"
+title = "setting-server"
+kind = "net_target"
+host = "*.example.org"
+default = ""
+
+[l10n]
+files = ["l10n/en.ftl"]

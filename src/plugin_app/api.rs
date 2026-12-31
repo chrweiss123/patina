@@ -64,6 +64,11 @@ const FETCH_TOTAL: Duration = Duration::from_secs(4);
 
 const TEN_SECONDS: Duration = Duration::from_secs(10);
 
+/// File dialogs a plugin may open in a minute (API 7.1), and how long a file the user opened
+/// waits for `files.take`.
+pub const FILE_DIALOGS_PER_MINUTE: usize = 4;
+pub const FILE_KEPT: Duration = Duration::from_secs(60);
+
 pub fn error(code: ErrorCode, message: impl Into<String>) -> Error {
     Error {
         code,
@@ -87,6 +92,22 @@ pub enum PaneAnswer {
     Maybe(Option<String>),
     Host(Option<patina_plugin_host::wit::patina::plugin::types::PaneHost>),
     Done,
+}
+
+/// What a plugin asks of a file dialog (API 7.1).
+#[derive(Debug)]
+pub enum FileAsk {
+    Open {
+        id: String,
+        title: String,
+        extensions: Vec<String>,
+    },
+    Save {
+        id: String,
+        title: String,
+        suggested: String,
+        data: Vec<u8>,
+    },
 }
 
 pub type Reply<T> = SyncSender<Result<T, Error>>;
@@ -124,6 +145,12 @@ pub enum Request {
         id: String,
         reply: Reply<()>,
     },
+    /// The plugin asks for a file dialog (API 7.1); the answer says whether it opened.
+    File {
+        plugin: PluginId,
+        ask: FileAsk,
+        reply: Reply<()>,
+    },
     Toast {
         plugin: PluginId,
         level: Level,
@@ -155,6 +182,7 @@ impl Request {
             Request::Pane { plugin, .. }
             | Request::Run { plugin, .. }
             | Request::OpenView { plugin, .. }
+            | Request::File { plugin, .. }
             | Request::SettingChanged { plugin }
             | Request::Toast { plugin, .. }
             | Request::Clipboard { plugin, .. }
@@ -238,6 +266,9 @@ pub struct PluginApi {
     declared: Mutex<Option<Declared>>,
     fetches: Mutex<RateLimit>,
     notices: Mutex<RateLimit>,
+    /// File dialogs asked for, and the file the user opened that waits for `files.take`.
+    dialogs: Mutex<RateLimit>,
+    taken: Mutex<Option<(String, Vec<u8>, Instant)>>,
     /// The budgets by kind of request; `requests` is the cap of all of them together.
     publishes: Mutex<RateLimit>,
     refreshes: Mutex<RateLimit>,
@@ -294,6 +325,11 @@ impl PluginApi {
             declared: Mutex::new(None),
             fetches: Mutex::new(RateLimit::new(FETCHES_PER_MINUTE, Duration::from_secs(60))),
             notices: Mutex::new(RateLimit::new(NOTICES_PER_10S, Duration::from_secs(10))),
+            dialogs: Mutex::new(RateLimit::new(
+                FILE_DIALOGS_PER_MINUTE,
+                Duration::from_secs(60),
+            )),
+            taken: Mutex::new(None),
             publishes: Mutex::new(RateLimit::new(PUBLISHES_PER_10S, TEN_SECONDS)),
             refreshes: Mutex::new(RateLimit::new(REFRESHES_PER_10S, TEN_SECONDS)),
             subscribes: Mutex::new(RateLimit::new(SUBSCRIBES_PER_10S, TEN_SECONDS)),
@@ -331,6 +367,51 @@ impl PluginApi {
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
         lock(&self.timers).clear();
+        lock(&self.taken).take();
+    }
+
+    /// The user opened a file for the request `id`: it waits for `files.take` (one file, for
+    /// [`FILE_KEPT`]; a newer one replaces it).
+    pub fn offer_file(&self, id: &str, data: Vec<u8>) {
+        *lock(&self.taken) = Some((id.to_owned(), data, Instant::now()));
+    }
+
+    /// The server a `net.fetch` target names, and whether only public addresses may be used for
+    /// it: a target of the manifest (approved at install), or the address the user typed in a
+    /// `net_target` setting, as far as it still fits that setting's schema.
+    fn target(&self, name: &str) -> Option<(HostEntry, bool)> {
+        if let Some(host) = self.targets.get(name) {
+            return Some((host.clone(), false));
+        }
+        let schema = self.net_schema(name)?;
+        let Some(SettingValue::Text(text)) = self.setting(name) else {
+            return None;
+        };
+        let host = net::parse_target(&text, schema).ok()?;
+        Some((host, !schema.private))
+    }
+
+    fn net_schema(&self, key: &str) -> Option<&net::NetSchema> {
+        self.manifest
+            .settings
+            .iter()
+            .flat_map(|s| s.items.iter())
+            .find_map(|i| match &i.kind {
+                SettingKind::NetTarget(schema) if i.key == key => Some(schema),
+                _ => None,
+            })
+    }
+
+    /// The `net_target` settings that hold an address now, as `name` → `host:port`: what the
+    /// rights gate and the policy see of them (see `Plugins::consented`).
+    pub fn net_targets(&self) -> BTreeMap<String, String> {
+        self.manifest
+            .settings
+            .iter()
+            .flat_map(|s| s.items.iter())
+            .filter(|i| matches!(i.kind, SettingKind::NetTarget(_)))
+            .filter_map(|i| Some((i.key.clone(), self.target(&i.key)?.0.resource())))
+            .collect()
     }
 
     pub fn setting(&self, key: &str) -> Option<SettingValue> {
@@ -356,6 +437,22 @@ impl PluginApi {
             .flat_map(|s| s.items.iter())
             .find(|i| i.key == name && matches!(i.kind, SettingKind::Text { secret: true, .. }))
             .map(|i| secret::slot(&self.id.0, Some(&i.key)))
+    }
+
+    /// A file dialog: counted against the budget of four a minute, then the UI thread opens it
+    /// (or says why not).
+    fn ask_file(&self, ask: FileAsk) -> Result<(), Error> {
+        if !lock(&self.dialogs).allow(Instant::now()) {
+            return Err(error(
+                ErrorCode::Unavailable,
+                "too many file dialogs; try again in a moment",
+            ));
+        }
+        self.ask_ui(|reply| Request::File {
+            plugin: self.id.clone(),
+            ask,
+            reply,
+        })
     }
 
     fn ask_ui<T>(&self, make: impl FnOnce(Reply<T>) -> Request) -> Result<T, Error> {
@@ -470,9 +567,8 @@ impl PluginApi {
     /// The request as a checked plan: the approved server, a path of plain characters, the few
     /// headers a plugin may set.
     fn plan(&self, request: &NetRequest) -> Result<Plan, Error> {
-        let host = self
-            .targets
-            .get(&request.target)
+        let (host, public_only) = self
+            .target(&request.target)
             .ok_or_else(|| error(ErrorCode::Denied, "this network target was not approved"))?;
         let path = request.path.as_str();
         if path.len() > net::MAX_URL
@@ -519,7 +615,8 @@ impl PluginApi {
         Ok(Plan {
             id: request.target.clone(),
             method,
-            host: host.clone(),
+            host,
+            public_only,
             path: path.to_owned(),
             headers,
             body,
@@ -744,6 +841,49 @@ impl HostApi for PluginApi {
         })
     }
 
+    fn files_open(
+        &self,
+        _: &Permit,
+        id: &str,
+        title: &str,
+        extensions: &[String],
+    ) -> Result<(), Error> {
+        self.ask_file(FileAsk::Open {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            extensions: extensions.to_vec(),
+        })
+    }
+
+    fn files_save(
+        &self,
+        _: &Permit,
+        id: &str,
+        title: &str,
+        suggested: &str,
+        data: &[u8],
+    ) -> Result<(), Error> {
+        self.ask_file(FileAsk::Save {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            suggested: suggested.to_owned(),
+            data: data.to_vec(),
+        })
+    }
+
+    fn files_take(&self, _: &Permit, id: &str) -> Result<Option<Vec<u8>>, Error> {
+        let mut taken = lock(&self.taken);
+        match taken.take() {
+            Some((kept, data, at)) if kept == id && at.elapsed() <= FILE_KEPT => Ok(Some(data)),
+            // The file of another request stays for its own `take`.
+            Some((kept, data, at)) if kept != id && at.elapsed() <= FILE_KEPT => {
+                *taken = Some((kept, data, at));
+                Ok(None)
+            }
+            _ => Ok(None),
+        }
+    }
+
     fn events_subscribe(&self, _: &[Permit], kinds: &[String]) -> Result<(), Error> {
         for kind in kinds {
             if kind != patina_plugin_host::limits::LOCALE_EVENT
@@ -813,6 +953,13 @@ impl HostApi for PluginApi {
         if self.secret_slot(key).is_some() {
             return Err(error(ErrorCode::Denied, "a secret is set by the user only"));
         }
+        // Where the plugin may connect to is the user's decision, made on the settings page.
+        if self.net_schema(key).is_some() {
+            return Err(error(
+                ErrorCode::Denied,
+                "an address for the network is set by the user only",
+            ));
+        }
         if self.stopped.load(Ordering::SeqCst) {
             return Err(error(ErrorCode::Unavailable, "the plugin is stopped"));
         }
@@ -820,7 +967,14 @@ impl HostApi for PluginApi {
         let changed = self
             .set_setting(key, value_out(value))
             .map_err(|m| error(ErrorCode::Invalid, m))?;
-        if changed && !self.manifest.docks.enabled_by.is_empty() {
+        // The rows of a tree show on the open settings page at once.
+        let tree = self
+            .manifest
+            .settings
+            .iter()
+            .flat_map(|s| &s.items)
+            .any(|i| i.key == key && matches!(i.kind, SettingKind::Tree));
+        if changed && (tree || !self.manifest.docks.enabled_by.is_empty()) {
             // Best effort: the value is saved either way; the contributions follow on the
             // next change of anything if the queue is full.
             let _ = self.tell_ui(Request::SettingChanged {
@@ -861,7 +1015,7 @@ impl HostApi for PluginApi {
         }
         crate::plugin::registration::check_registration(&self.manifest, &contributions)
             .map_err(|problems| error(ErrorCode::Invalid, problems.join("; ")))?;
-        let docks = super::convert::contributions(&self.id, &contributions)
+        let docks = super::convert::contributions(&self.id, &contributions, &self.manifest)
             .map_err(|m| error(ErrorCode::Invalid, m))?;
         let counters = super::convert::counters(&self.id, &contributions);
         *declared = Some(Declared { docks, counters });

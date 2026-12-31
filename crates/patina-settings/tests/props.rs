@@ -141,6 +141,8 @@ fn valid(kind: &Kind, r: &mut Rng) -> Value {
             ["", "ctrl+shift+t", "Alt+left", "super+x", "ctrl+,"][r.below(5)].to_owned(),
         ),
         Kind::Path => Value::Text(random_text(r, false, true)),
+        Kind::Button(_) => Value::Text(String::new()),
+        Kind::Tree => Value::Text(random_text(r, true, false)),
         Kind::Custom(_) => plain(r, 0),
     }
 }

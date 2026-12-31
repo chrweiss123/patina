@@ -25,6 +25,18 @@ id = "pane.host"
 why = "Reads the host of the active pane to offer a connection to it."
 
 [[rights]]
+id = "files.dialog"
+why = "Saves the task list as a file at a place you choose."
+
+[[rights]]
+id = "settings"
+why = "Writes the task summary that the settings page shows."
+
+[[rights]]
+id = "net.fetch"
+why = "Asks the tracker server you enter on the settings page whether it is up."
+
+[[rights]]
 id = "commands.patina"
 why = "Connects to the host of the active pane again when you ask for it."
 
@@ -34,7 +46,7 @@ why = "Adds the Board view."
 
 [[rights]]
 id = "dock.command"
-why = "Adds the commands Open board and Reconnect."
+why = "Adds the commands Open board, Reconnect, Export and Check tracker."
 
 [[rights]]
 id = "dock.statusbar"
@@ -50,14 +62,14 @@ why = "Redraws the board after a task changed."
 
 [[rights]]
 id = "ui.toast"
-why = "Tells the answer of the reconnect command."
+why = "Tells the answer of the reconnect and export commands."
 
 [commands]
 patina = ["hosts.connect"]
 
 [docks]
 sidebar = ["board"]
-command = ["open-board", "reconnect"]
+command = ["open-board", "reconnect", "export", "check"]
 statusbar = ["tasks"]
 
 # The board, its command and its status bar item are gone while the switch is off.
@@ -76,6 +88,41 @@ title = "setting-show-board"
 help = "setting-show-board-help"
 kind = "flag"
 default = true
+
+# A coloured choice, a button and rows to read (API 7.1). The colour names are design tokens.
+[[settings.items]]
+key = "level"
+title = "setting-level"
+kind = "choice"
+choices = [
+  { value = "calm", label = "level-calm", color = "success" },
+  { value = "busy", label = "level-busy", color = "warning" },
+  { value = "late", label = "level-late", color = "danger" },
+]
+default = "calm"
+
+[[settings.items]]
+key = "save-now"
+title = "setting-save-now"
+kind = "button"
+command = "export"
+label = "button-save-now"
+
+[[settings.items]]
+key = "summary"
+title = "setting-summary"
+kind = "tree"
+
+# An address the user types: a server below example.org on port 443 or 8443, public addresses
+# only. The key "tracker" is the target name for net.fetch.
+[[settings.items]]
+key = "tracker"
+title = "setting-tracker"
+help = "setting-tracker-help"
+kind = "net_target"
+host = "*.example.org"
+ports = [443, 8443]
+default = ""
 
 [l10n]
 files = ["l10n/en.ftl", "l10n/de.ftl"]

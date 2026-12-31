@@ -126,7 +126,7 @@ impl Consent {
 }
 
 fn target_ids(m: &Manifest) -> BTreeSet<String> {
-    m.net.iter().map(manifest::NetTarget::id).collect()
+    m.consent_targets().into_iter().collect()
 }
 
 fn asked_ids(m: &Manifest) -> BTreeSet<String> {

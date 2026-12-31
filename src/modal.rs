@@ -21,6 +21,8 @@ pub(crate) enum Modal {
     GroupConfirm,
     /// The settings dialog (in this window).
     Settings,
+    /// The file dialog of a plugin.
+    FileDialog,
     /// The live host confirmation.
     RunConfirm,
     /// The question before a program's link is opened.
@@ -89,10 +91,11 @@ pub(crate) enum Modal {
 
 impl Modal {
     /// The order in which a pressed key looks for an open one (the first open one gets it).
-    pub(crate) const KEY_ORDER: [Modal; 35] = [
+    pub(crate) const KEY_ORDER: [Modal; 36] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
+        Modal::FileDialog,
         Modal::RunConfirm,
         Modal::LinkConfirm,
         Modal::RemoteConfirm,
@@ -129,10 +132,11 @@ impl Modal {
 
     /// The same for a key a text field captured: the fields of the picker and the pane choice
     /// come before click mode.
-    pub(crate) const FIELD_ORDER: [Modal; 35] = [
+    pub(crate) const FIELD_ORDER: [Modal; 36] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
+        Modal::FileDialog,
         Modal::RunConfirm,
         Modal::LinkConfirm,
         Modal::RemoteConfirm,
@@ -194,6 +198,7 @@ impl Modal {
             Modal::CloseConfirm => anim::Key::CloseConfirm,
             Modal::GroupConfirm => anim::Key::GroupConfirm,
             Modal::Settings => anim::Key::Settings,
+            Modal::FileDialog => anim::Key::FileDialog,
             Modal::RunConfirm => anim::Key::RunConfirm,
             Modal::LinkConfirm => anim::Key::LinkConfirm,
             Modal::RemoteConfirm => anim::Key::RemoteConfirm,
@@ -238,6 +243,7 @@ impl App {
             Modal::CloseConfirm => w.pending_close.is_some(),
             Modal::GroupConfirm => w.pending_group.is_some(),
             Modal::Settings => self.settings_here(),
+            Modal::FileDialog => w.file_dialog.is_some(),
             Modal::RunConfirm => w.pending_run.is_some(),
             Modal::LinkConfirm => w.link_confirm.is_some(),
             Modal::RemoteConfirm => self.remote_devices.asked.is_some(),
@@ -322,6 +328,15 @@ impl App {
                 Task::none()
             }
             Modal::Settings => self.dialog_key(key, modifiers, text),
+            // Escape cancels (also from its field); Tab moves, Enter and Space press.
+            Modal::FileDialog if captured => {
+                if escape {
+                    self.file_dialog_key(key, modifiers)
+                } else {
+                    Task::none()
+                }
+            }
+            Modal::FileDialog => self.file_dialog_key(key, modifiers),
             // Ctrl+Enter runs, Enter and Escape cancel.
             Modal::RunConfirm => self.run_confirmation_key(key, modifiers),
             Modal::LinkConfirm => self.link_confirmation_key(key, modifiers),
