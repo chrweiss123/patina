@@ -585,11 +585,11 @@ pub(super) const ROWS: &[Row] = &[
         .kind(K::Texts)
         .group("Connection checks"),
     // Broadcast
-    row("broadcast.live_pattern", "broadcast", C::Hosts, "Live host pattern")
+    row("broadcast.live_pattern", "hosts", C::Hosts, "Live host pattern")
         .kind(K::Text)
         .group("Live hosts")
         .help("Comma-separated, e.g. -live-, *-prod-*"),
-    row("broadcast.confirm_commands", "broadcast", C::Hosts, "Commands that need confirmation on live hosts").words("confirm bestätigen rückfrage")
+    row("broadcast.confirm_commands", "hosts", C::Hosts, "Commands that need confirmation on live hosts").words("confirm bestätigen rückfrage")
         .kind(K::Texts)
         .group("Live hosts")
         .help("One per line. Options may come in any order; sudo and the like are ignored."),
