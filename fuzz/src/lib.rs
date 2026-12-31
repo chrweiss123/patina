@@ -337,6 +337,7 @@ mod patina {
     pub mod settings_profiles;
     pub mod settings_rights;
     pub mod settings_rules;
+    pub mod settings_save;
     pub mod settings_search;
     pub mod settings_selections;
     pub mod settings_snippets;
@@ -366,6 +367,7 @@ mod patina {
     pub mod tmux_layout;
     pub mod toast;
     pub mod tokens_iced;
+    pub mod ui;
     pub mod toolcheck;
     pub mod transfer;
     pub mod tzif;
