@@ -1365,7 +1365,7 @@ pub fn overlay<'a>(
     let size = size_of(&items, &extras);
     responsive(move |window| {
         // A menu taller than the window scrolls, so that no entry is out of reach.
-        let (shown, scrolls) = fit(size, window.height, edge_gap());
+        let shown = fit(size, window.height, edge_gap());
         let (items, extras) = (items.clone(), extras.clone());
         let (plugins, modules) = (plugins.clone(), modules.clone());
         anchored(
@@ -1374,23 +1374,18 @@ pub fn overlay<'a>(
             edge_gap(),
             Message::Close,
             move || {
-                menu_widget(
-                    &items, &extras, &plugins, &modules, shown, anim, highlight, scrolls,
-                )
+                menu_widget(&items, &extras, &plugins, &modules, shown, anim, highlight)
             },
         )
     })
     .into()
 }
 
-/// The size the card of `menu` size gets in a window `window` high (`gap` to its lower edge) and
-/// whether it scrolls: a menu that does not fit is cut to the window.
-fn fit(menu: Size, window: f32, gap: f32) -> (Size, bool) {
+/// The size the card of `menu` size gets in a window `window` high (`gap` to its lower edge): a
+/// menu that does not fit is cut to the window and scrolls.
+fn fit(menu: Size, window: f32, gap: f32) -> Size {
     let room = (window - 2.0 * gap).max(item_height());
-    (
-        Size::new(menu.width, menu.height.min(room)),
-        menu.height > room,
-    )
+    Size::new(menu.width, menu.height.min(room))
 }
 
 /// The card of `items` and `extras`; `size` is `size_of` them.
@@ -1402,8 +1397,9 @@ fn menu_widget<'a>(
     size: Size,
     anim: f32,
     highlight: Option<usize>,
-    scrolls: bool,
 ) -> Element<'a, Message> {
+    // The card is cut to the window (see `fit`): the rows scroll.
+    let scrolls = size.height < size_of(items, extras).height;
     let mut row_index = 0;
     let mut rows: Vec<Element<'a, Message>> = items
         .iter()
@@ -1647,12 +1643,12 @@ mod tests {
     fn a_menu_taller_than_the_window_is_cut_to_it_and_scrolls() {
         let menu = Size::new(260.0, 800.0);
         // Room enough: as it is.
-        assert_eq!(fit(menu, 900.0, 8.0), (menu, false));
-        assert_eq!(fit(menu, 816.0, 8.0), (menu, false));
+        assert_eq!(fit(menu, 900.0, 8.0), menu);
+        assert_eq!(fit(menu, 816.0, 8.0), menu);
         // Too little: the card ends at the gap above the window's lower edge and scrolls.
-        assert_eq!(fit(menu, 600.0, 8.0), (Size::new(260.0, 584.0), true));
+        assert_eq!(fit(menu, 600.0, 8.0), Size::new(260.0, 584.0));
         // A tiny window still shows a row.
-        assert!(fit(menu, 10.0, 8.0).0.height >= item_height());
+        assert!(fit(menu, 10.0, 8.0).height >= item_height());
     }
 
     #[test]
@@ -1676,7 +1672,6 @@ mod tests {
                 size_of(&items, &[]),
                 1.0,
                 highlight,
-                false,
             );
         }
     }

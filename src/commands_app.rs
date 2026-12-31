@@ -36,7 +36,7 @@ impl App {
         let ssh = pane
             .launch
             .as_ref()
-            .filter(|launch| launch.connect == crate::hosts::Connect::Ssh);
+            .filter(|launch| launch.connect.is_ssh());
         facts
             .set("pane.is_ssh", ssh.is_some())
             .set("key.bare", bare)
@@ -96,7 +96,7 @@ impl App {
         self.focused()
             .launch
             .as_ref()
-            .filter(|launch| launch.connect == crate::hosts::Connect::Ssh)
+            .filter(|launch| launch.connect.is_ssh())
             .map(|launch| crate::hosts::printable(&launch.title()))
     }
 

@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use iced::widget::{column, container, mouse_area, responsive, row, scrollable, Space};
+use iced::widget::{column, container, mouse_area, row, scrollable, Space};
 use iced::{border, Alignment, Background, Border, Element, Length, Padding};
 use patina_docks::{Bar, ItemRef};
 use patina_tokens::Tokens;
@@ -274,15 +274,10 @@ fn list_row<'a>(d: &Data<'a>, e: &'a Entry) -> Element<'a, Msg> {
     let body = container(
         row![
             grip(t),
-            // A long title is cut at the tag, not drawn over it.
-            container(
-                text(e.title.as_str())
-                    .size(t.font.ui_size)
-                    .font(UI_FONT)
-                    .wrapping(text::Wrapping::None)
-            )
-            .width(Length::Fill)
-            .clip(true),
+            text(e.title.as_str())
+                .size(t.font.ui_size)
+                .font(UI_FONT)
+                .width(Length::Fill),
             tag
         ]
         .spacing(t.space.s)
@@ -300,12 +295,20 @@ fn list_row<'a>(d: &Data<'a>, e: &'a Entry) -> Element<'a, Msg> {
     .into()
 }
 
-fn panel<'a>(t: &Tokens, content: impl Into<Element<'a, Msg>>, width: Length) -> Element<'a, Msg> {
+/// A side panel: `portion` of the width the window leaves (the middle has 20), at most `max` wide
+/// (a narrow window shrinks all three instead of pushing the right one and the buttons out).
+fn panel<'a>(
+    t: &Tokens,
+    content: impl Into<Element<'a, Msg>>,
+    portion: u16,
+    max: f32,
+) -> Element<'a, Msg> {
     let c = t.color;
     let tt = *t;
     container(content)
         .padding(t.space.l)
-        .width(width)
+        .width(Length::FillPortion(portion))
+        .max_width(max)
         .height(Length::Fill)
         .style(move |_| box_style(&tt, c.bg, c.border, tt.radius.xl))
         .into()
@@ -315,7 +318,7 @@ fn heading<'a>(t: &Tokens, s: impl text::IntoFragment<'a>) -> Element<'a, Msg> {
     text(s).size(t.font.ui_size + 4.0).font(UI_SEMIBOLD).into()
 }
 
-fn left<'a>(d: &Data<'a>, width: f32) -> Element<'a, Msg> {
+fn left<'a>(d: &Data<'a>) -> Element<'a, Msg> {
     let t = d.t;
     let search = crate::present_view::text_input(tr("Search …"), &d.state.search)
         .on_input(Msg::Search)
@@ -348,7 +351,8 @@ fn left<'a>(d: &Data<'a>, width: f32) -> Element<'a, Msg> {
             scrollable(list).height(Length::Fill)
         ]
         .spacing(t.space.m),
-        Length::Fixed(width),
+        9,
+        320.0,
     )
 }
 
@@ -589,7 +593,7 @@ fn middle<'a>(d: &Data<'a>) -> Element<'a, Msg> {
         ),
     ]
     .spacing(t.space.s)
-    .width(Length::Fill)
+    .width(Length::FillPortion(20))
     .height(Length::Fill);
     if let Some(s) = docks(d) {
         col = col.push(s);
@@ -727,7 +731,7 @@ fn plugin_card<'a>(d: &Data<'a>, p: &'a super::PluginCard) -> Element<'a, Msg> {
     .into()
 }
 
-fn right<'a>(d: &Data<'a>, width: f32) -> Element<'a, Msg> {
+fn right<'a>(d: &Data<'a>) -> Element<'a, Msg> {
     let t = d.t;
     let mut list = column![label(
         t,
@@ -757,7 +761,8 @@ fn right<'a>(d: &Data<'a>, width: f32) -> Element<'a, Msg> {
             .height(Length::Fill)
         ]
         .spacing(t.space.m),
-        Length::Fixed(width),
+        11,
+        370.0,
     )
 }
 
@@ -784,11 +789,12 @@ fn header<'a>(d: &Data<'a>) -> Element<'a, Msg> {
             text(tr("Customise"))
                 .size(t.font.ui_size + 2.0)
                 .font(UI_SEMIBOLD),
-            label(
+            // It wraps instead of pushing the buttons out of a narrow window.
+            container(label(
                 t,
                 tr("Drag items from the list into a bar, within a bar to reorder, out of a bar to remove."),
-            ),
-            Space::new().width(Length::Fill),
+            ))
+            .width(Length::Fill),
             outline_button(t, tr("Reset"), Msg::Reset),
             done
         ]
@@ -801,31 +807,16 @@ fn header<'a>(d: &Data<'a>) -> Element<'a, Msg> {
     mouse_area(bar).on_press(Msg::DragWindow).into()
 }
 
-/// The widths of the list at the left and of the modules at the right in a window `width` wide: the
-/// usual 320 and 370 px, less in a small window so that the bars in the middle keep room.
-pub fn side_widths(width: f32) -> (f32, f32) {
-    (
-        (width * 0.25).clamp(200.0, 320.0),
-        (width * 0.27).clamp(240.0, 370.0),
-    )
-}
-
 /// The whole mode as one element; `Msg::Done` and the rest come back to `State::update`.
 pub fn view<'a>(d: Data<'a>) -> Element<'a, Msg> {
     let t = d.t;
-    let (state, tokens) = (d.state, d.t);
-    // The lists give way in a small window: the bars in the middle keep room for their items.
-    let columns = responsive(move |size| {
-        let d = Data { state, t: tokens };
-        let (left_width, right_width) = side_widths(size.width);
-        row![left(&d, left_width), middle(&d), right(&d, right_width)]
-            .spacing(tokens.space.l)
-            .padding(tokens.space.l)
+    let base = column![
+        header(&d),
+        row![left(&d), middle(&d), right(&d)]
+            .spacing(t.space.l)
+            .padding(t.space.l)
             .height(Length::Fill)
-            .into()
-    })
-    .height(Length::Fill);
-    let base = column![header(&d), columns];
+    ];
     // The dragged item follows the pointer.
     let ghost = d.state.drag.as_ref().map(|(r, pos)| {
         let title = d

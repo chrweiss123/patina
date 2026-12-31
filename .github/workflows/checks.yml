@@ -8,7 +8,9 @@
 # required checks of the rulesets (pull requests into release/*): keep them as they are.
 # Where the jobs run: on GitHub's runners, unless the repository variable CI_RUNNER names the
 # label of the self-hosted runners of the build VM (ci/runner/README.md); then these three jobs
-# (no job that builds a release artefact) run there, except for pull requests, which never do.
+# (no job that builds a release artefact) run there, except for pull requests and tags, which
+# never do: a job runs as the same user as the runner and its files (ci/runner/README.md), so a
+# release is never decided by a result that a job of the branch runs could have forged.
 name: Checks
 
 on:
@@ -53,8 +55,9 @@ jobs:
   lint:
     name: Formatting and clippy
     # The lint level lives in Cargo.toml ([lints]); here every warning is an error.
-    runs-on: ${{ (github.event_name == 'pull_request' || !vars.CI_RUNNER) && 'ubuntu-latest' || vars.CI_RUNNER }}
-    timeout-minutes: 15
+    runs-on: ${{ (github.event_name == 'pull_request' || github.ref_type == 'tag' || !vars.CI_RUNNER) && 'ubuntu-latest' || vars.CI_RUNNER }}
+    # Generous: a cold build on a shared self-hosted runner took 25+ minutes; a timeout on a tag run would burn the tag.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # A tag without its CHANGELOG section fails here, within a minute; the release job
@@ -86,8 +89,8 @@ jobs:
     name: 2 · Tests (part ${{ matrix.part }}/3)
     # cargo-nextest (a process per test, in parallel on all cores; .config/nextest.toml) in
     # three parts; the job "Tests" below collects them.
-    runs-on: ${{ (github.event_name == 'pull_request' || !vars.CI_RUNNER) && 'ubuntu-latest' || vars.CI_RUNNER }}
-    timeout-minutes: 30
+    runs-on: ${{ (github.event_name == 'pull_request' || github.ref_type == 'tag' || !vars.CI_RUNNER) && 'ubuntu-latest' || vars.CI_RUNNER }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -229,8 +232,8 @@ jobs:
     name: 2 · Fuzz targets over their seeds (stable)
     # fuzz/tests/seeds.rs: every target over its seeds, the saved regressions and a fixed
     # sequence of mutations, without libFuzzer. The real fuzzing runs in ci.yml.
-    runs-on: ${{ (github.event_name == 'pull_request' || !vars.CI_RUNNER) && 'ubuntu-latest' || vars.CI_RUNNER }}
-    timeout-minutes: 30
+    runs-on: ${{ (github.event_name == 'pull_request' || github.ref_type == 'tag' || !vars.CI_RUNNER) && 'ubuntu-latest' || vars.CI_RUNNER }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install rustup (the self-hosted runner has none)

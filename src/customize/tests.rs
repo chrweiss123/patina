@@ -362,17 +362,6 @@ fn app() -> crate::App {
 }
 
 #[test]
-fn the_lists_give_way_in_a_small_window_and_keep_their_usual_width_in_a_large_one() {
-    assert_eq!(view::side_widths(1440.0), (320.0, 370.0));
-    let (left, right) = view::side_widths(900.0);
-    assert!(left + right <= 470.0 && left >= 200.0 && right >= 240.0);
-    // The bars in the middle keep their room at 900 px.
-    assert!(900.0 - left - right - 4.0 * 16.0 >= 330.0);
-    let (left, right) = view::side_widths(300.0);
-    assert_eq!((left, right), (200.0, 240.0));
-}
-
-#[test]
 fn the_command_opens_the_mode_and_escape_and_done_leave_it() {
     let mut app = app();
     assert!(app.w.customize.is_none());
@@ -867,5 +856,42 @@ fn the_chips_carry_the_role_of_their_item_and_the_modules_a_short_text() {
             "{}: shorter than the summary",
             row.id
         );
+    }
+}
+
+/// The pixels of `app`'s window in the accent colour (`Done` is the only accent fill in the
+/// header strip) within the top `strip` rows.
+fn accent_pixels(app: &crate::App, size: iced::Size, strip: usize) -> usize {
+    let c = crate::tokens_iced::color(crate::tokens_iced::tokens().color.accent);
+    let want = [c.r, c.g, c.b].map(|v| (v * 255.0).round() as i32);
+    let pixels = crate::shots::raster(app, size);
+    let width = size.width as usize;
+    pixels[..strip * width * 4]
+        .chunks_exact(4)
+        .filter(|p| (0..3).all(|i| (i32::from(p[i]) - want[i]).abs() <= 2))
+        .count()
+}
+
+#[test]
+fn the_done_button_stays_in_the_window_at_every_window_size() {
+    for lang in [Lang::En, Lang::De] {
+        for (w, h) in [
+            (640.0, 360.0),
+            (760.0, 480.0),
+            (900.0, 600.0),
+            (1440.0, 900.0),
+        ] {
+            let mut app = crate::test_env::app();
+            i18n::set_language(lang);
+            app.w.window_width = w;
+            app.w.window_height = h;
+            let _ = app.customize_open();
+            let size = iced::Size::new(w, h);
+            // The button is some 60 x 24 px: found only when it is inside the window.
+            assert!(
+                accent_pixels(&app, size, 44) > 500,
+                "{lang:?} {w}x{h}: no Done button in the header"
+            );
+        }
     }
 }

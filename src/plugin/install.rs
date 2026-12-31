@@ -17,7 +17,9 @@
 //! **Consent on an update.** The consent record notes which rights and network targets were
 //! asked for when the user decided. An update that asks for nothing outside that keeps the
 //! granted rights (those it still asks for); one that asks for a right or target that was not
-//! asked before needs the user's answer again ([`Need::Again`]).
+//! asked before needs the user's answer again ([`Need::Again`]). A package that is unsigned or
+//! signed with another key than the installed version keeps nothing: every right is decided
+//! again ([`Need::Fresh`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -330,8 +332,11 @@ pub fn inspect(bytes: &[u8], data_dir: &Path) -> Result<Review, InstallError> {
         .check_plugin(&id, trust.key())
         .map_err(InstallError::Policy)?;
     let previous = existing.as_ref().map(|i| i.consent.clone());
+    // A package that is unsigned or signed with another key than the installed one is not the
+    // same author's update: it inherits nothing the user granted.
     let need = match &previous {
         None => Need::Fresh,
+        Some(_) if trust.is_danger() => Need::Fresh,
         Some(c) => match added_by(c, &package.manifest) {
             (r, t) if r.is_empty() && t.is_empty() => Need::Keep,
             (rights, targets) => Need::Again { rights, targets },
@@ -439,6 +444,12 @@ pub fn commit(
     {
         return Err(InstallError::TooMany);
     }
+    // Nothing of this id is installed: what an earlier plugin of the name left (its store and
+    // setting values, when its folder was deleted outside Patina) is not for the new one.
+    if fs::symlink_metadata(&target).is_err() {
+        super::store::remove(data_dir, id).map_err(io_error)?;
+        super::values::remove(data_dir, id).map_err(io_error)?;
+    }
     let tmp = plugins.join(format!(".tmp-{id}-{}", std::process::id()));
     remove_entry(&tmp).map_err(io_error)?;
     fs::DirBuilder::new()
@@ -477,6 +488,24 @@ pub fn commit(
         package: review.package.clone(),
         consent,
     })
+}
+
+/// The keyring slots of the secret settings of a package that its install must clear first:
+/// those of a package nobody vouches for (unsigned, or another key than before: the saved token
+/// is bound to the plugin's key, and every unsigned plugin has the same one), whenever it
+/// decides every right again.
+pub fn token_slots_to_forget(review: &Review) -> Vec<String> {
+    if (review.package.signer.is_some() && !review.danger()) || !matches!(review.need, Need::Fresh)
+    {
+        return Vec::new();
+    }
+    let m = &review.package.manifest;
+    m.settings
+        .iter()
+        .flat_map(|s| &s.items)
+        .filter(|i| super::values::is_secret(i))
+        .map(|i| super::secret::slot(&m.id, Some(&i.key)))
+        .collect()
 }
 
 /// A directory builder with mode 700 (the folders of the data directory).
