@@ -116,6 +116,32 @@ fn a_plugin_without_the_right_or_the_list_cannot_run_a_patina_command() {
 }
 
 #[test]
+fn a_longer_command_list_in_an_update_is_a_new_question() {
+    setup();
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    running(&mut app, &data, "grows", &["commands.patina"], &["tab.new"]);
+    let consent = crate::plugin::install::read_consent(data.path(), "grows");
+    let rights = ["commands.patina", "dock.command"];
+    let open = |list: &[&str]| {
+        crate::plugin::archive::open(&package_plain(&manifest_71(
+            "grows",
+            &rights,
+            list,
+            "\n[docks]\ncommand = [\"noop\"]\n",
+        )))
+        .expect("opens")
+        .manifest
+    };
+    let added = |list: &[&str]| crate::plugin::install::added_by(&consent, &open(list));
+    assert_eq!(added(&["tab.new"]), (vec![], vec![]));
+    assert_eq!(
+        added(&["tab.new", "hosts.connect"]).0,
+        ["commands.patina".to_owned()]
+    );
+}
+
+#[test]
 fn a_patina_command_runs_only_after_the_user_confirmed_it() {
     setup();
     let data = TempDir::sub("patina");

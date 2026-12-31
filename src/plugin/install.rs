@@ -100,6 +100,10 @@ pub struct Consent {
     /// The rights the user granted, and the targets (`name=host`) they approved.
     pub granted: BTreeSet<String>,
     pub targets: BTreeSet<String>,
+    /// The Patina commands (`[commands] patina`) the manifest named when the user decided: a
+    /// longer list in an update is a new question, like a new right.
+    #[serde(default)]
+    pub commands: BTreeSet<String>,
     /// Unix seconds.
     pub installed: u64,
 }
@@ -117,6 +121,7 @@ impl Consent {
         }
         self.asked = asked;
         self.asked_targets = targets;
+        self.commands = m.patina_commands.iter().cloned().collect();
     }
 
     #[cfg(test)]
@@ -135,8 +140,17 @@ fn asked_ids(m: &Manifest) -> BTreeSet<String> {
 
 /// What `m` asks that the user did not decide about before.
 pub fn added_by(consent: &Consent, m: &Manifest) -> (Vec<String>, Vec<String>) {
+    let mut rights: Vec<String> = asked_ids(m).difference(&consent.asked).cloned().collect();
+    // A Patina command the user never saw on the plugin's list: the right is asked again.
+    if m.patina_commands
+        .iter()
+        .any(|c| !consent.commands.contains(c))
+        && !rights.iter().any(|r| r == "commands.patina")
+    {
+        rights.push("commands.patina".to_owned());
+    }
     (
-        asked_ids(m).difference(&consent.asked).cloned().collect(),
+        rights,
         target_ids(m)
             .difference(&consent.asked_targets)
             .cloned()

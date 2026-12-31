@@ -69,6 +69,7 @@ can lock, deny, or limit them like any right. `only` and `never` lines name the 
 (`never = ["commands.patina.risky=hosts.connect"]`) and hold whatever the arguments are; the
 question card and a remembered answer for one run go by the id with its arguments. The card
 shows every argument whole, so a value of more than 80 characters is refused (`invalid`).
+An update that adds a command to `[commands] patina` asks for the right again, like a new right.
 
 ## Own sidebar view
 
