@@ -148,8 +148,8 @@ impl Entry {
 
 use Category::{
     Ai, Appearance, Extras, General, Hosts, Keys, Layouts, Library, Meter, Modules, Plugins,
-    Policy, Privacy, Profiles, Remote, Rights, Rules, Secrets, Snippets, System, Terminal,
-    Transfer, Tunnels, Vpn,
+    Policy, Privacy, Profiles, Remote, Rights, Rules, Secrets, SecretsLock, Snippets, System,
+    Terminal, Transfer, Tunnels, Vpn,
 };
 
 const IMAGES: &str = "Show images in the terminal (kitty graphics, Sixel)";
@@ -439,6 +439,29 @@ pub const ENTRIES: &[Entry] = &[
     row(Secrets, Some("Create a vault"), "Vault password"),
     row(Secrets, Some("Create a vault"), "Repeat the password"),
     row(Secrets, Some("Create a vault"), "Security key").keywords(&["yubikey", "fido2"]),
+    whole(SecretsLock).keywords(&[
+        "lock",
+        "sperre",
+        "sperren",
+        "idle",
+        "leerlauf",
+        "timeout",
+        "tpm",
+        "keyring",
+        "schluesselbund",
+        "pending",
+    ]),
+    part(SecretsLock, "Locking and notices"),
+    row(
+        SecretsLock,
+        Some("Locking and notices"),
+        "Lock when the machine goes to sleep",
+    ),
+    row(
+        SecretsLock,
+        Some("Locking and notices"),
+        "Lock when Patina quits",
+    ),
     // Policy
     whole(Policy).keywords(&["administrator", "admin", "richtlinie"]),
     // Rights

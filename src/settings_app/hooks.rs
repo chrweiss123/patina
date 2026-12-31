@@ -50,6 +50,9 @@ pub fn group_view<'a>(
                 v.hosts, v.settings,
             )],
         )),
+        (Category::SecretsLock, "Locking and notices") => {
+            Some(crate::modules::secrets::vaultui::lock::page::group(v))
+        }
         _ => None,
     }
 }

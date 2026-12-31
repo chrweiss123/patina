@@ -39,6 +39,7 @@
 - [Check profiles](check-profiles.md)
 - [Password filler](password-filler.md)
 - [Secrets](secrets.md)
+  - [Locking the vault](secrets-locking.md)
 - [tmux](tmux.md)
 - [Connection types: mosh, telnet](connection-types.md)
 - [Serial consoles](serial-console.md)

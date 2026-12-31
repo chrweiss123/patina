@@ -111,6 +111,8 @@ pub(crate) enum Msg {
     ClipRead(u64, Option<String>),
     /// A message of the secret card.
     Card(crate::modules::secrets::card::Msg),
+    /// A button of the lock bar (`vaultui::lock::bar`).
+    Bar(crate::modules::secrets::vaultui::lock::bar::BarMsg),
     /// A background result for the password managers (`secret_sources/`).
     Sources(crate::modules::secrets::sources::app::Done),
 }
@@ -148,6 +150,8 @@ pub(crate) struct SecretsUi {
     /// How long one unlock takes with these parameters on this device (measured once on a
     /// thread, see `unlock_time_of`).
     pub unlock_time: Option<(KdfParams, std::time::Duration)>,
+    /// The lock bar under the tab bar: whether its list of waiting accesses is open.
+    pub bar: crate::modules::secrets::vaultui::lock::bar::BarState,
 }
 
 impl SecretsUi {
@@ -795,6 +799,7 @@ impl App {
                 }
             }
             Msg::ClipRead(token, current) => return self.secret_clip_read(token, current),
+            Msg::Bar(message) => return self.secrets_lock_bar_message(message),
             Msg::Card(message) => return self.secret_card_message(message),
             Msg::Sources(done) => return self.secret_sources_done(done),
         }

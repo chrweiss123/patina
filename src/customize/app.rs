@@ -128,6 +128,7 @@ fn pill_of(id: &str, text: String, tip: String, kind: PillKind) -> BarView {
         kind,
         command: None,
         tree: None,
+        icon: None,
     }
 }
 
@@ -333,11 +334,8 @@ impl App {
             Core::SecretsState => {
                 // The vault counts: "locked" must never be shown while its entries are open.
                 let open = self.secrets.is_unlocked() || self.secret_sources.any_open();
-                let left = self
-                    .secrets
-                    .status(&self.secret_rules())
-                    .minutes_left
-                    .map(|minutes| minutes.to_string());
+                let left_minutes = self.secrets.status(&self.secret_rules()).minutes_left;
+                let left = left_minutes.map(|minutes| minutes.to_string());
                 let waiting = self.secrets_pending().len();
                 let label = match (open, left, waiting) {
                     (true, Some(minutes), _) => {
@@ -350,16 +348,30 @@ impl App {
                         &[("count", &count.to_string())],
                     ),
                 };
-                Some(pill_of(
+                let tip = match (open, left_minutes) {
+                    (true, Some(minutes)) => fill(
+                        tr("The vault is open and locks itself in {minutes} min. Click to open the Secrets page."),
+                        &[("minutes", &minutes.to_string())],
+                    ),
+                    (true, None) => tr("The vault is open. Click to open the Secrets page.").to_owned(),
+                    (false, _) => tr("The vault is locked. Click to unlock it on the Secrets page.").to_owned(),
+                };
+                let mut view = pill_of(
                     &id,
                     label,
-                    tr("State of the secret sources").to_owned(),
-                    if open {
-                        PillKind::Copper
+                    tip,
+                    if !open || waiting > 0 {
+                        PillKind::Orange
                     } else {
-                        PillKind::Neutral
+                        PillKind::Success
                     },
-                ))
+                );
+                view.icon = Some(if open {
+                    crate::ui::Name::Unlock
+                } else {
+                    crate::ui::Name::Lock
+                });
+                Some(view)
             }
             _ => None,
         }
@@ -414,12 +426,19 @@ impl App {
                     });
                     return crate::tip::tip(tree, item.tip.clone(), crate::tip::Position::Bottom);
                 }
-                let press = (!item.plugin.is_empty()).then(|| {
-                    Message::Title(crate::titlebar::Event::PluginItem {
+                let press = if item.plugin.is_empty() {
+                    // The lock of the vault opens the Secrets page.
+                    (item.id == items::item_ref(Core::SecretsState).item).then(|| {
+                        Message::Secrets(crate::modules::secrets::app::Msg::Bar(
+                            crate::modules::secrets::vaultui::lock::bar::BarMsg::OpenPage,
+                        ))
+                    })
+                } else {
+                    Some(Message::Title(crate::titlebar::Event::PluginItem {
                         plugin: item.plugin.clone(),
                         command: item.command.clone(),
-                    })
-                });
+                    }))
+                };
                 pill(item, press)
             }))
             .spacing(dim::bar_gap())
