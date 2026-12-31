@@ -26,7 +26,9 @@ on a button that has the focus (Tab).
   staged settings as `current` on a confirm page, so a second change adds to the first.
 * **A message that is no setting** (a request to the application, a removal): add one arm to
   `settings_save::stage_label(page, &message)` that returns the `Row` (label, old, new) for the
-  bar. The message is kept and replayed on Apply.
+  bar. The message is kept and replayed on Apply. Without an arm the message runs at once, as an
+  action with its own confirmation does (install or remove a plugin, pairing, deleting). Today only
+  "Take answer back" on Rights is staged this way.
 * **A new page**: add the `Category`, its `Section`, `Category::icon`, `description`, and
   `mode()`; `every_page_is_reachable_through_the_navigation` checks the rest.
 

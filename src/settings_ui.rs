@@ -290,7 +290,9 @@ impl Category {
         });
         let how = match self.mode() {
             PageMode::Immediate => tr("Changes apply immediately."),
-            PageMode::Confirm => tr("Sensitive page: changes collect and apply after “Apply”."),
+            PageMode::Confirm => {
+                tr("Sensitive page: setting changes wait for “Apply”; actions ask on their own.")
+            }
         };
         format!("{what} {how}")
     }

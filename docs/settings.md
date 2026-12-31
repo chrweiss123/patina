@@ -60,8 +60,9 @@ change anything at once. Their changes collect in a bar at the bottom ("2 change
 "Discard" and "Apply"); the changed fields say "changed (not applied yet)". Nothing is written
 before "Apply". Closing the settings, choosing another page or ending Patina with changes
 waiting opens the dialog "Unsaved changes" with "Cancel", "Discard" and "Apply" (Esc cancels;
-Enter applies only when you moved to the button with Tab). Actions that are dangerous on their
-own keep their own confirmation.
+Enter applies only when you moved to the button with Tab). Actions (installing or removing a
+plugin, pairing, deleting) are no setting changes: they run when you press their button and
+keep their own confirmation.
 
 | Section › page | Option | Values (default first) |
 |---|---|---|

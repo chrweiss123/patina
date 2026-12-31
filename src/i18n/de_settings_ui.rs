@@ -102,8 +102,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Changes apply immediately.", "Änderungen gelten sofort."),
     (
-        "Sensitive page: changes collect and apply after “Apply”.",
-        "Heikle Seite: Änderungen sammeln sich und gelten erst nach „Übernehmen“.",
+        "Sensitive page: setting changes wait for “Apply”; actions ask on their own.",
+        "Heikle Seite: Änderungen an Einstellungen warten auf „Übernehmen“; Aktionen fragen selbst nach.",
     ),
     ("Unsaved changes", "Ungespeicherte Änderungen"),
     (
