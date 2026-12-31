@@ -33,6 +33,11 @@ fn rich_script() -> String {
         .replace(
             "pane_types = {{kind = \"board\"",
             "pane_types = {{kind = \"term-board\", title = \"view-term-board\", embeds_terminal = true}, {kind = \"board\"",
+        )
+        // Items like the pane header of the mockup: a check pill and a button.
+        .replace(
+            "bar_items = {",
+            "bar_items = {\n      {id = \"sod\", bar = \"pane-header\", title = \"item-sod\", applies = \"\", default_on = true, order = 10, content = {badge = {text = \"sod-text\", color = \"warning\"}}},\n      {id = \"compare\", bar = \"pane-header\", title = \"item-compare\", applies = \"\", default_on = true, order = 30, content = {button = {label = \"btn-compare\", command = \"ack\"}}},",
         );
     init + RICH_VIEW
 }
@@ -187,8 +192,11 @@ fn scene(out: &Out, size: Size) -> Scene {
     app.w.window_width = size.width;
     app.w.window_height = size.height;
     let script = rich_script();
-    let docks = "sidebar = [\"alarms\"]\npane = [\"board\", \"term-board\"]\npane_header = [\"badge\"]\npane_footer = [\"foot\"]\nmark = [\"alarm-id\"]\nhover = [\"alarm-card\"]\nmenu = [\"ack-selection\"]\ncommand = [\"refresh\", \"open-board\", \"ack\"]\ntopbar = [\"count\"]\nstatusbar = [\"summary\"]";
-    let ftl = format!("{}view-term-board = Alarm board with terminal\n", rig::ALARMS_FTL);
+    let docks = "sidebar = [\"alarms\"]\npane = [\"board\", \"term-board\"]\npane_header = [\"badge\", \"sod\", \"compare\"]\npane_footer = [\"foot\"]\nmark = [\"alarm-id\"]\nhover = [\"alarm-card\"]\nmenu = [\"ack-selection\"]\ncommand = [\"refresh\", \"open-board\", \"ack\"]\ntopbar = [\"count\"]\nstatusbar = [\"summary\"]";
+    let ftl = format!(
+        "{}view-term-board = Alarm board with terminal\nitem-sod = Check result\nsod-text = SoD: 1 unit failed\nitem-compare = Compare\nbtn-compare = Compare\n",
+        rig::ALARMS_FTL
+    );
     rig::install_and_start(&mut app, &data, &demo(&script, docks, &ftl));
     Scene {
         app,
@@ -228,6 +236,7 @@ fn mockup_one(out: &Out, size: Size, suffix: &str) {
     assert!(app.w.customize.is_none());
     assert_eq!(app.bars.place_of("files.tree"), Some(Place::Left));
     feed(app, NGINX);
+    let first = app.focused().id;
     app.focused_mut().note = Some("Primary of the web cluster".to_owned());
     let _ = app.update(Message::Menu(crate::menu::Message::Choose(
         crate::keymap::Action::SplitBelow,
@@ -255,15 +264,14 @@ fn mockup_one(out: &Out, size: Size, suffix: &str) {
     // The alarm dock at the right, the card of a mark.
     let _ = app.toggle_plugin_panel("alarms", "alarms");
     rig::fetch_trees(app);
-    let id = app.focused().id;
     app.w.plugin_card = Some((
-        id,
+        first,
         PluginMark {
             owner: "plugin.alarms".to_owned(),
             card: "alarm-card".to_owned(),
             text: "ALM-1042".to_owned(),
             data: None,
-            at: Point::new(198.0, 158.0),
+            at: Point::new(176.0, 96.0),
         },
     ));
     out.put(app, size, &format!("m1-alarms-right{suffix}"));
