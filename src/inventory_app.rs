@@ -1015,6 +1015,17 @@ pub fn row(host: &Host) -> hosts::Host {
             },
         },
     };
+    // The port travels with the row: two hosts of one address on different ports (a router
+    // that forwards them) stay apart, and a check probes the port ssh will use. One from the
+    // ssh configuration keeps its port in the file, where ssh reads it.
+    let connect = match (connect, host.port, &host.source) {
+        (Connect::Ssh, Some(port), Source::Manual | Source::Module(_))
+            if port != hosts::SSH_PORT =>
+        {
+            Connect::SshPort(port)
+        }
+        _ => connect,
+    };
     hosts::Host {
         name: row_name(host),
         user: host.user.clone(),
@@ -1155,6 +1166,39 @@ mod tests {
             },
             connect: Connect::Ssh,
         }
+    }
+
+    #[test]
+    fn two_hosts_of_one_address_keep_their_own_ports_in_their_rows() {
+        let mut app = InventoryApp::open(None, None);
+        for (name, port) in [("nas", 2201), ("pi", 2202)] {
+            app.add_manual(StoredHost {
+                name: name.to_owned(),
+                hostname: Some("home.example.org".to_owned()),
+                port: Some(port),
+                ..StoredHost::default()
+            })
+            .unwrap();
+        }
+        app.add_manual(StoredHost {
+            name: "plain".to_owned(),
+            port: Some(22),
+            ..StoredHost::default()
+        })
+        .unwrap();
+        let (rows, _) = app.rows(true, true);
+        let ports: Vec<_> = rows.iter().map(|r| r.connect).collect();
+        assert_eq!(
+            ports,
+            [Connect::SshPort(2201), Connect::SshPort(2202), Connect::Ssh]
+        );
+        // What ssh is started with, and where a connection check looks.
+        for (row, port) in rows.iter().zip(["2201", "2202"]) {
+            let (_, args) = hosts::command(row, None).unwrap();
+            assert_eq!(args[..2], ["-p", port]);
+            assert_eq!(args.iter().filter(|a| *a == "-p").count(), 1, "{args:?}");
+        }
+        assert_eq!(crate::cockpit::target(&rows[1], None).unwrap().port, 2202);
     }
 
     #[test]

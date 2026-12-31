@@ -36,7 +36,7 @@ impl App {
         let ssh = pane
             .launch
             .as_ref()
-            .filter(|launch| launch.connect == crate::hosts::Connect::Ssh);
+            .filter(|launch| launch.connect.is_ssh());
         facts
             .set("pane.is_ssh", ssh.is_some())
             .set("key.bare", bare)
@@ -96,7 +96,7 @@ impl App {
         self.focused()
             .launch
             .as_ref()
-            .filter(|launch| launch.connect == crate::hosts::Connect::Ssh)
+            .filter(|launch| launch.connect.is_ssh())
             .map(|launch| crate::hosts::printable(&launch.title()))
     }
 
@@ -425,6 +425,19 @@ mod tests {
         let _ = app.switch_module("ai", true);
         let ctx = app.command_context(false);
         assert!(visible(&app, &ctx).iter().any(|shown| shown == "ai.toggle"));
+    }
+
+    #[test]
+    fn a_pane_of_an_ssh_host_with_a_port_is_an_ssh_pane() {
+        let mut app = app();
+        app.focused_mut().launch = Some(crate::connection::Launch {
+            host: "web01".to_owned(),
+            user: None,
+            connect: crate::hosts::Connect::SshPort(2222),
+        });
+        let ctx = app.command_context(false);
+        assert_eq!(ctx.get("pane.is_ssh"), Some(&Value::Bool(true)));
+        assert!(app.command_ssh_host().is_some());
     }
 
     #[test]
