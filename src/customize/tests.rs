@@ -362,6 +362,17 @@ fn app() -> crate::App {
 }
 
 #[test]
+fn the_lists_give_way_in_a_small_window_and_keep_their_usual_width_in_a_large_one() {
+    assert_eq!(view::side_widths(1440.0), (320.0, 370.0));
+    let (left, right) = view::side_widths(900.0);
+    assert!(left + right <= 470.0 && left >= 200.0 && right >= 240.0);
+    // The bars in the middle keep their room at 900 px.
+    assert!(900.0 - left - right - 4.0 * 16.0 >= 330.0);
+    let (left, right) = view::side_widths(300.0);
+    assert_eq!((left, right), (200.0, 240.0));
+}
+
+#[test]
 fn the_command_opens_the_mode_and_escape_and_done_leave_it() {
     let mut app = app();
     assert!(app.w.customize.is_none());
