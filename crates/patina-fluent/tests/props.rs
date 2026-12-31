@@ -176,8 +176,8 @@ fn expansion_bombs_and_nesting_stay_bounded() {
         "}".repeat(MAX_OPENERS + 1)
     );
     assert!(cat.add(&module, &Locale::new("fr"), &deep).is_err());
-    let ok = format!("a = {}x{}\n", "{\"".repeat(1), "\"}".repeat(1));
-    assert!(cat.add(&module, &Locale::new("fr"), &ok).is_ok());
+    let ok = "a = {\"x\"}\n";
+    assert!(cat.add(&module, &Locale::new("fr"), ok).is_ok());
     // the largest allowed nesting formats without a crash
     let mut nested = String::from("a = ");
     for _ in 0..MAX_OPENERS / 2 {
@@ -216,7 +216,7 @@ fn modules_are_separate_and_removal_is_complete() {
         .unwrap();
     for _ in 0..200 {
         let long = "x".repeat(50);
-        let loc = Locale::new(*r.pick(&[
+        let tags = [
             "en",
             "de",
             "de-AT",
@@ -226,7 +226,8 @@ fn modules_are_separate_and_removal_is_complete() {
             long.as_str(),
             "DE",
             "en-US",
-        ]));
+        ];
+        let loc = Locale::new(tags[r.below(tags.len())]);
         assert_eq!(cat.tr(&loc, &b, "only-a", &Args::new()), "only-a");
         let xb = cat.tr(&loc, &b, "x", &Args::new());
         assert_eq!(xb, "in beta");
