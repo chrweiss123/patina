@@ -264,6 +264,9 @@ fn ui_holds_keys(app: &App) -> bool {
     app.top_modal(false).is_some()
         || app.w.customize.is_some()
         || app.w.bar_focus.is_some()
+        || app.focused().search.is_some()
+        || app.focused().rename.is_some()
+        || app.w.tab_rename.is_some()
         || (app.w.sidebar.open.is_some() && app.w.sidebar.focused)
 }
 
@@ -410,4 +413,345 @@ fn moving_the_pane_focus_takes_the_keyboard_out_of_a_dock_panel() {
     let _ = sent(&app);
     type_text(&mut app, "x");
     assert_eq!(sent(&app), b"x");
+}
+
+/// One frame of `app` in a `size` window, as a window shows it: laid out, one redraw event,
+/// drawn. What the widgets asked for (the sizes of their canvases) is returned.
+fn frame(app: &App, size: iced::Size) -> Vec<Message> {
+    frame_with(app, size, &[])
+}
+
+/// [`frame`], then the `events` (a pointer position and an event each) through the same
+/// widgets, so that a canvas keeps its state (a drag, a click count) between them.
+fn frame_with(app: &App, size: iced::Size, events: &[(iced::Point, iced::Event)]) -> Vec<Message> {
+    use iced::advanced::layout::Limits;
+    use iced::advanced::renderer::{Headless, Style};
+    use iced::advanced::widget::Tree;
+    use iced::advanced::{clipboard, Layout, Renderer as _, Shell};
+    let mut renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        crate::fonts::UI_FONT,
+        iced::Pixels(14.0),
+        Some("tiny-skia"),
+    ))
+    .expect("a renderer without a GPU");
+    let mut element = app.view();
+    let mut tree = Tree::new(&element);
+    let limits = Limits::new(iced::Size::ZERO, size);
+    let mut node = element
+        .as_widget_mut()
+        .layout(&mut tree, &renderer, &limits);
+    let bounds = iced::Rectangle::with_size(size);
+    let redraw = iced::Event::Window(iced::window::Event::RedrawRequested(
+        iced::time::Instant::now(),
+    ));
+    let mut messages = Vec::new();
+    let mut shell = Shell::new(&mut messages);
+    element.as_widget_mut().update(
+        &mut tree,
+        &redraw,
+        Layout::new(&node),
+        iced::mouse::Cursor::Unavailable,
+        &renderer,
+        &mut clipboard::Null,
+        &mut shell,
+        &bounds,
+    );
+    if shell.is_layout_invalid() {
+        node = element
+            .as_widget_mut()
+            .layout(&mut tree, &renderer, &limits);
+    }
+    drop(shell);
+    if !events.is_empty() {
+        messages.clear();
+    }
+    for (at, event) in events {
+        let mut shell = Shell::new(&mut messages);
+        element.as_widget_mut().update(
+            &mut tree,
+            event,
+            Layout::new(&node),
+            iced::mouse::Cursor::Available(*at),
+            &renderer,
+            &mut clipboard::Null,
+            &mut shell,
+            &bounds,
+        );
+    }
+    renderer.reset(bounds);
+    let theme = app.theme();
+    element.as_widget().draw(
+        &tree,
+        &mut renderer,
+        &theme,
+        &Style {
+            text_color: theme.palette().text,
+        },
+        Layout::new(&node),
+        iced::mouse::Cursor::Unavailable,
+        &bounds,
+    );
+    drop(element);
+    messages
+}
+
+#[test]
+fn frames_at_odd_window_sizes_lay_out_draw_and_fit_the_grids() {
+    use crate::sidebar::Panel;
+    for size in [
+        (1280.0, 800.0),
+        (640.0, 400.0),
+        (300.0, 200.0),
+        (120.0, 80.0),
+        (40.0, 30.0),
+        (1.0, 1.0),
+        (0.0, 0.0),
+        (3000.0, 2000.0),
+    ] {
+        let size = iced::Size::new(size.0, size.1);
+        for state in 0..6 {
+            let mut app = app();
+            app.split_focused(crate::pages::Axis::Vertical);
+            app.split_focused(crate::pages::Axis::Horizontal);
+            match state {
+                1 => {
+                    let _ = app.toggle_sidebar(Panel::Files);
+                }
+                2 => {
+                    let _ = app.run_user_command("pane.maximize");
+                }
+                3 => {
+                    let _ = app.run_user_command("ui.customize");
+                }
+                4 => {
+                    let _ = app.run_user_command("settings.open");
+                }
+                5 => {
+                    let _ = app.toggle_sidebar(Panel::Hosts);
+                    let _ = app.run_user_command("search.pane");
+                }
+                _ => {}
+            }
+            for _ in 0..3 {
+                let messages = frame(&app, size);
+                for m in messages {
+                    let _ = app.update(m);
+                }
+            }
+            let cell = app.metrics;
+            for (_, pane) in app.tab().panes.iter() {
+                let g = pane.session.window_size();
+                assert!(g.num_cols >= 1 && g.num_lines >= 1);
+                // A grid that fits its canvas (once the canvas holds at least one cell).
+                if pane.area.width >= cell.width && pane.area.height >= cell.height {
+                    assert!(
+                        f32::from(g.num_cols) * cell.width <= pane.area.width + 1.0
+                            && f32::from(g.num_lines) * cell.height <= pane.area.height + 1.0,
+                        "{size:?} state {state}: {g:?} in {:?}",
+                        pane.area
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn mouse(event: iced::mouse::Event) -> iced::Event {
+    iced::Event::Mouse(event)
+}
+
+const SIZE: iced::Size = iced::Size::new(800.0, 600.0);
+
+/// An app with one pane that has been laid out once (its grid fits the window), and the
+/// pixel of the middle of cell (`column`, `row`) of that pane: found by asking the canvas
+/// where a press counts as column 1, row 1.
+fn laid_out() -> (App, impl Fn(usize, usize) -> iced::Point) {
+    use iced::mouse::{Button, Event};
+    let mut app = app();
+    for m in frame(&app, SIZE) {
+        let _ = app.update(m);
+    }
+    crate::blocks::tests::feed_session(&app.focused().session, "\x1b[?1000h\x1b[?1006h");
+    let cell = app.metrics;
+    let _ = sent(&app);
+    let mut found = None;
+    'scan: for y in (0..200).step_by(2) {
+        for x in (0..200).step_by(2) {
+            let at = iced::Point::new(x as f32, y as f32);
+            let events = [
+                (at, mouse(Event::CursorMoved { position: at })),
+                (at, mouse(Event::ButtonPressed(Button::Left))),
+            ];
+            let reported = frame_with(&app, SIZE, &events).iter().any(|m| {
+                matches!(m, Message::View(_, crate::view::ViewEvent::Press(b)) if b.ends_with(b";1;1M"))
+            });
+            if reported {
+                found = Some((x as f32, y as f32));
+                break 'scan;
+            }
+        }
+    }
+    let (ox, oy) = found.expect("a pixel where a press is column 1, row 1");
+    crate::blocks::tests::feed_session(&app.focused().session, "\x1b[?1000l\x1b[?1006l");
+    (app, move |column, row| {
+        iced::Point::new(
+            ox + (column as f32 + 0.5) * cell.width,
+            oy + (row as f32 + 0.5) * cell.height,
+        )
+    })
+}
+
+/// Presses and releases the left button `times` in a row at `at`.
+fn clicks(at: iced::Point, times: usize) -> Vec<(iced::Point, iced::Event)> {
+    use iced::mouse::{Button, Event};
+    let mut events = vec![(at, mouse(Event::CursorMoved { position: at }))];
+    for _ in 0..times {
+        events.push((at, mouse(Event::ButtonPressed(Button::Left))));
+        events.push((at, mouse(Event::ButtonReleased(Button::Left))));
+    }
+    events
+}
+
+fn selected(app: &App) -> Option<String> {
+    app.focused().session.copy_text(false)
+}
+
+#[test]
+fn clicks_in_a_pane_select_a_character_range_a_word_and_a_line() {
+    let (mut app, at) = laid_out();
+    crate::blocks::tests::feed_session(
+        &app.focused().session,
+        "\x1bc\x1b[?1000l\x1b[?1006lhello world foo\r\nsecond line here\r\n",
+    );
+    // A double click on "world" selects the word, a triple click the line.
+    for (times, want) in [(2, "world"), (3, "hello world foo")] {
+        for m in frame_with(&app, SIZE, &clicks(at(8, 0), times)) {
+            let _ = app.update(m);
+        }
+        assert_eq!(
+            selected(&app).as_deref().map(str::trim_end),
+            Some(want),
+            "{times} clicks"
+        );
+    }
+    // A drag from "second" to "line" selects between the two cells.
+    use iced::mouse::{Button, Event};
+    // The left half of the first cell, the left half of the cell after the last one.
+    let (from, to) = (
+        iced::Point::new(at(0, 1).x - 3.0, at(0, 1).y),
+        iced::Point::new(at(10, 1).x - 3.0, at(10, 1).y),
+    );
+    let events = [
+        (from, mouse(Event::CursorMoved { position: from })),
+        (from, mouse(Event::ButtonPressed(Button::Left))),
+        (to, mouse(Event::CursorMoved { position: to })),
+        (to, mouse(Event::ButtonReleased(Button::Left))),
+    ];
+    for m in frame_with(&app, SIZE, &events) {
+        let _ = app.update(m);
+    }
+    assert_eq!(selected(&app).as_deref(), Some("second lin"));
+}
+
+#[test]
+fn a_program_that_asks_for_the_mouse_gets_the_reports_and_shift_keeps_the_selection() {
+    use iced::mouse::{Button, Event, ScrollDelta};
+    let (mut app, at) = laid_out();
+    crate::blocks::tests::feed_session(
+        &app.focused().session,
+        "\x1bc\x1b[?1000h\x1b[?1006hhello world\r\n",
+    );
+    let _ = sent(&app);
+    let p = at(2, 3);
+    let events = [
+        (p, mouse(Event::CursorMoved { position: p })),
+        (p, mouse(Event::ButtonPressed(Button::Left))),
+        (p, mouse(Event::ButtonReleased(Button::Left))),
+        (p, mouse(Event::ButtonPressed(Button::Right))),
+        (p, mouse(Event::ButtonReleased(Button::Right))),
+    ];
+    for m in frame_with(&app, SIZE, &events) {
+        let _ = app.update(m);
+    }
+    assert_eq!(
+        String::from_utf8_lossy(&sent(&app)),
+        "\x1b[<0;3;4M\x1b[<0;3;4m\x1b[<2;3;4M\x1b[<2;3;4m"
+    );
+    assert_eq!(
+        selected(&app),
+        None,
+        "a program that owns the mouse selects nothing"
+    );
+    // The wheel is a report too (3 lines per notch).
+    let events = [(
+        p,
+        mouse(Event::WheelScrolled {
+            delta: ScrollDelta::Lines { x: 0.0, y: -1.0 },
+        }),
+    )];
+    for m in frame_with(&app, SIZE, &events) {
+        let _ = app.update(m);
+    }
+    assert_eq!(
+        String::from_utf8_lossy(&sent(&app)),
+        "\x1b[<65;3;4M".repeat(3)
+    );
+    // With Shift held the terminal selects as usual, nothing goes to the program.
+    let events = [
+        (
+            p,
+            iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(
+                iced::keyboard::Modifiers::SHIFT,
+            )),
+        ),
+        (p, mouse(Event::CursorMoved { position: p })),
+        (p, mouse(Event::ButtonPressed(Button::Left))),
+        (p, mouse(Event::ButtonReleased(Button::Left))),
+    ];
+    let messages = frame_with(&app, SIZE, &events);
+    assert!(messages
+        .iter()
+        .any(|m| matches!(m, Message::View(_, crate::view::ViewEvent::Select(_)))));
+    for m in messages {
+        let _ = app.update(m);
+    }
+    assert_eq!(sent(&app), b"");
+}
+
+#[test]
+fn the_wheel_scrolls_the_history_and_moves_a_full_screen_program() {
+    use iced::mouse::{Event, ScrollDelta};
+    let (mut app, at) = laid_out();
+    let lines: String = (0..200).map(|n| format!("line {n}\r\n")).collect();
+    crate::blocks::tests::feed_session(&app.focused().session, &lines);
+    let p = at(2, 3);
+    let wheel = |y: f32| {
+        [(
+            p,
+            mouse(Event::WheelScrolled {
+                delta: ScrollDelta::Lines { x: 0.0, y },
+            }),
+        )]
+    };
+    assert_eq!(offset(&app), 0);
+    for m in frame_with(&app, SIZE, &wheel(1.0)) {
+        let _ = app.update(m);
+    }
+    assert!(offset(&app) > 0, "into the history");
+    for m in frame_with(&app, SIZE, &wheel(-5.0)) {
+        let _ = app.update(m);
+    }
+    assert_eq!(offset(&app), 0, "and back");
+    // A full-screen program without the mouse: the wheel is the arrow keys.
+    crate::blocks::tests::feed_session(&app.focused().session, "\x1b[?1049h");
+    let _ = sent(&app);
+    for m in frame_with(&app, SIZE, &wheel(1.0)) {
+        let _ = app.update(m);
+    }
+    let up = String::from_utf8_lossy(&sent(&app)).into_owned();
+    assert!(up.contains("\x1b[A") || up.contains("\x1bOA"), "{up:?}");
+}
+
+fn offset(app: &App) -> usize {
+    app.focused().session.term.lock().grid().display_offset()
 }
