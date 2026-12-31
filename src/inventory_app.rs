@@ -230,13 +230,13 @@ impl InventoryApp {
             .store
             .meta
             .iter()
-            .map(|(name, facts)| (name.to_lowercase(), facts))
+            .map(|(name, facts)| (hosts::host_key(name), facts))
             .collect();
         let with_facts = |mut host: Host| {
             let by_address = !matches!(host.source, Source::SshConfig { .. });
-            let found = facts_of.get(&host.name.to_lowercase()).or_else(|| {
+            let found = facts_of.get(&hosts::host_key(&host.name)).or_else(|| {
                 by_address
-                    .then(|| facts_of.get(&host.hostname.to_lowercase()))
+                    .then(|| facts_of.get(&hosts::host_key(&host.hostname)))
                     .flatten()
             });
             if let Some(facts) = found {
@@ -925,7 +925,7 @@ impl InventoryApp {
             self.set_fact(&name, NOTE, None);
         }
         for note in crate::hosts::lists::clean_notes(notes) {
-            if valid_name(&note.host) {
+            if hosts::validate_host(&note.host) {
                 self.set_fact(&note.host, NOTE, Some(note.text));
             }
         }
@@ -959,7 +959,7 @@ impl InventoryApp {
             self.set_fact(&name, SERIAL, None);
         }
         for entry in crate::hosts::lists::clean_connections(entries) {
-            let (Some(connect), true) = (entry.connect(), valid_name(&entry.host)) else {
+            let (Some(connect), true) = (entry.connect(), hosts::validate_host(&entry.host)) else {
                 continue;
             };
             self.set_fact(&entry.host, CONNECT, Some(connect.id()));
@@ -1556,6 +1556,29 @@ mod tests {
         assert!(app.is_live_tagged("db.example.org"), "by the address");
         assert!(app.is_live_tagged("b"));
         assert!(!app.is_live_tagged("a"), "an alias keeps its own tags");
+    }
+
+    #[test]
+    fn notes_and_connection_types_of_an_ipv6_host_are_kept() {
+        let mut app = InventoryApp::open(None, None);
+        app.set_notes(vec![HostNote {
+            host: "fe80::1".into(),
+            text: "core switch".into(),
+        }])
+        .unwrap();
+        app.set_connections(vec![HostConnection::new(
+            "[fe80::2]",
+            Connect::Telnet(2323),
+            None,
+        )])
+        .unwrap();
+        assert_eq!(app.notes().len(), 1);
+        assert_eq!(app.connections().len(), 1);
+        // They survive the file.
+        let text = store::serialize(&app.store).unwrap();
+        let (again, dropped) = store::parse(&text).unwrap();
+        assert_eq!(dropped, 0);
+        assert_eq!(again, app.store);
     }
 
     #[test]
