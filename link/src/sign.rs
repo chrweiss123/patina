@@ -366,6 +366,61 @@ mod tests {
         assert!(SigningKey::from_seed(sk.seed()).verifying_key() == vk);
     }
 
+    #[test]
+    fn another_key_context_or_signature_never_verifies() {
+        let a = SigningKey::from_seed(&[1; HYBRID_SEED_LEN]);
+        let b = SigningKey::from_seed(&[2; HYBRID_SEED_LEN]);
+        let sig = a.sign(b"ctx", b"message").unwrap();
+        assert_eq!(
+            b.verifying_key().verify(b"ctx", b"message", &sig),
+            Err(Error::BadSignature)
+        );
+        // Each half valid on its own is not enough: the Ed25519 half of one signature with
+        // the ML-DSA half of another over a different message.
+        let other = a.sign(b"ctx", b"other message").unwrap();
+        let mut mixed = sig.as_bytes().to_vec();
+        mixed[64..].copy_from_slice(&other.as_bytes()[64..]);
+        let mixed = Signature::from_bytes(&mixed).unwrap();
+        assert_eq!(
+            a.verifying_key().verify(b"ctx", b"message", &mixed),
+            Err(Error::BadSignature)
+        );
+        let mut mixed = other.as_bytes().to_vec();
+        mixed[..64].copy_from_slice(&sig.as_bytes()[..64]);
+        let mixed = Signature::from_bytes(&mixed).unwrap();
+        assert_eq!(
+            a.verifying_key().verify(b"ctx", b"other message", &mixed),
+            Err(Error::BadSignature)
+        );
+        // Context and message cannot trade bytes (the context is length-prefixed).
+        let s = a.sign(b"ab", b"c").unwrap();
+        assert!(a.verifying_key().verify(b"a", b"bc", &s).is_err());
+        // Every signature is fresh (ML-DSA signs hedged) but verifies.
+        let again = a.sign(b"ctx", b"message").unwrap();
+        assert!(again != sig);
+        a.verifying_key()
+            .verify(b"ctx", b"message", &again)
+            .unwrap();
+    }
+
+    #[test]
+    fn contexts_above_255_bytes_and_wrong_lengths_are_refused() {
+        let sk = SigningKey::from_seed(&[4; HYBRID_SEED_LEN]);
+        let vk = sk.verifying_key();
+        assert!(sk.sign(&[0; 255], b"m").is_ok());
+        assert!(sk.sign(&[0; 256], b"m").is_err());
+        let sig = sk.sign(b"", b"").unwrap();
+        vk.verify(b"", b"", &sig).unwrap();
+        assert!(vk.verify(&[0; 256], b"", &sig).is_err());
+        let bytes = sig.as_bytes();
+        assert!(Signature::from_bytes(&bytes[..HYBRID_SIG_LEN - 1]).is_err());
+        assert!(Signature::from_bytes(&[bytes.as_slice(), &[0]].concat()).is_err());
+        let key = vk.as_bytes();
+        assert!(VerifyingKey::from_bytes(&key[..HYBRID_PUBLIC_LEN - 1]).is_err());
+        assert!(VerifyingKey::from_bytes(&[key.as_slice(), &[0]].concat()).is_err());
+        assert!(VerifyingKey::from_bytes(&key[..]).unwrap() == vk);
+    }
+
     /// The expanded root key (SLH-DSA's SK.seed and SK.prf) is wiped when dropped, as the module
     /// promises; slh-dsa does that only with its `zeroize` feature.
     #[test]

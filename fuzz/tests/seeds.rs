@@ -417,6 +417,11 @@ fn link_protocol() {
 }
 
 #[test]
+fn hybrid_crypto() {
+    run("hybrid_crypto", patina_fuzz::hybrid_crypto);
+}
+
+#[test]
 fn link_handshake() {
     run("link_handshake", patina_fuzz::link_handshake);
 }

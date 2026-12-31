@@ -577,3 +577,48 @@ fn hybrid_kem_matches_the_three_component_combiner() {
 
 const HYBRID_KEM_REGRESSION: &str =
     "f110a50bd6c9b141bf632709a8fe1ae565463c8dd0095833a37390a7f22d41dd";
+
+/// The hybrid signature recomputed from its components: both halves sign
+/// `M' = Prefix || Label || len(ctx) || ctx || SHA-512(M)` (draft-ietf-lamps-pq-composite-sigs
+/// shape, written out here independently of `sign.rs`). Ed25519 is deterministic, so its half
+/// must match exactly; ML-DSA-87 signs hedged, so its half must verify with the label as the
+/// FIPS 204 context. Pinned values: any change of the keys or of the Ed25519 half is a
+/// protocol change.
+#[test]
+fn hybrid_signature_matches_the_composite_construction() {
+    use libcrux_ml_dsa::ml_dsa_87 as d;
+    use patina_link::sign::{SigningKey, HYBRID_SEED_LEN};
+    let seed = [0x5au8; HYBRID_SEED_LEN];
+    let sk = SigningKey::from_seed(&seed);
+    let vk = sk.verifying_key();
+    let (ctx, msg) = (b"kat-context".as_slice(), b"kat message".as_slice());
+    let sig = sk.sign(ctx, msg).unwrap();
+
+    let label = b"PATINA-MLDSA87-Ed25519-SHA512";
+    let mut m = b"CompositeAlgorithmSignatures2025".to_vec();
+    m.extend_from_slice(label);
+    m.push(u8::try_from(ctx.len()).unwrap());
+    m.extend_from_slice(ctx);
+    m.extend_from_slice(&libcrux_sha2::sha512(msg));
+
+    let mut ed_pk = [0u8; 32];
+    libcrux_ed25519::secret_to_public(&mut ed_pk, &seed[..32].try_into().unwrap());
+    assert_eq!(&vk.as_bytes()[..32], ed_pk.as_slice());
+    let kp = d::generate_key_pair(seed[32..].try_into().unwrap());
+    assert_eq!(&vk.as_bytes()[32..], kp.verification_key.as_slice());
+    let ed_sig = libcrux_ed25519::sign(&m, &seed[..32].try_into().unwrap()).unwrap();
+    assert_eq!(&sig.as_bytes()[..64], ed_sig.as_slice());
+    let ml_sig = d::MLDSA87Signature::new(sig.as_bytes()[64..].try_into().unwrap());
+    d::verify(&kp.verification_key, &m, label, &ml_sig).unwrap();
+    // Not valid as a plain ML-DSA signature over the message or with another context.
+    assert!(d::verify(&kp.verification_key, msg, label, &ml_sig).is_err());
+    assert!(d::verify(&kp.verification_key, &m, b"", &ml_sig).is_err());
+
+    assert_eq!(sha256_hex(vk.as_bytes()), HYBRID_VK_REGRESSION);
+    assert_eq!(sha256_hex(&sig.as_bytes()[..64]), HYBRID_ED_SIG_REGRESSION);
+}
+
+const HYBRID_VK_REGRESSION: &str =
+    "cfd0a6e2ce69cddc1f7f393c2527110148cd869b1355fd914313a48e335bb838";
+const HYBRID_ED_SIG_REGRESSION: &str =
+    "e6db93d75c0203a4b957b117ed85c06f1ecd90aba41794bffa1ebda876368b32";

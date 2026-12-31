@@ -499,6 +499,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "hybrid_crypto"
+path = "fuzz_targets/hybrid_crypto.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "link_handshake"
 path = "fuzz_targets/link_handshake.rs"
 test = false

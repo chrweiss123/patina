@@ -445,7 +445,7 @@ pub use kdbx_files::kdbx;
 pub use keyboard::kitty_keys;
 pub use layout_json::layout_json;
 pub use library_files::{host_info, library_conflict, library_manifest};
-pub use link::{link_handshake, link_pairing, link_protocol};
+pub use link::{hybrid_crypto, link_handshake, link_pairing, link_protocol};
 pub use plugin7_files::{plugin7_archive, plugin7_manifest};
 pub use preview_files::{preview_markdown, preview_structured};
 /// Lua scripts of the plugin host (crates/patina-plugin-host/src/lua/fuzz.rs).

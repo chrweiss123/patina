@@ -278,3 +278,125 @@ pub fn link_pairing(data: &[u8]) {
         }
     }
 }
+
+/// The hybrid primitives of the protocol on their own (KEM ML-KEM-1024 + FrodoKEM-1344 +
+/// X25519, signature Ed25519 + ML-DSA-87): first byte picks the object, the rest is a list of
+/// position/value edits applied to a genuine one (arbitrary lengths are tried too). What the
+/// parsers accept encodes back to the same bytes; a changed ciphertext never gives the secret
+/// of the original, a changed signature, message or context never verifies, an unchanged one
+/// always does.
+pub fn hybrid_crypto(data: &[u8]) {
+    use patina_link::kem::{KemCiphertext, KemPublicKey, KemSecretKey, KEM_ENCAPS_RANDOMNESS_LEN};
+    use patina_link::sign::{Signature, SigningKey, VerifyingKey};
+
+    struct Fixture {
+        kem: KemSecretKey,
+        ct: KemCiphertext,
+        ss: [u8; 32],
+        sig_key: SigningKey,
+        vk: VerifyingKey,
+        sig: Signature,
+    }
+    static FIXTURE: OnceLock<Fixture> = OnceLock::new();
+    const CONTEXT: &[u8] = b"fuzz";
+    const MESSAGE: &[u8] = b"hybrid fuzz message";
+    let f = FIXTURE.get_or_init(|| {
+        let kem = KemSecretKey::from_seed(&[0x11; 32]);
+        let (ct, ss) = kem
+            .public_key()
+            .encapsulate_derand(&[0x22; KEM_ENCAPS_RANDOMNESS_LEN])
+            .expect("encapsulate");
+        let sig_key = SigningKey::from_seed(&[0x33; 64]);
+        let sig = sig_key.sign(CONTEXT, MESSAGE).expect("sign");
+        Fixture {
+            kem,
+            ct,
+            ss: *ss,
+            vk: sig_key.verifying_key(),
+            sig_key,
+            sig,
+        }
+    });
+    let Some((&select, rest)) = data.split_first() else {
+        return;
+    };
+    match select % 6 {
+        0 => {
+            // Arbitrary bytes: only the exact length can parse, and then reads back unchanged.
+            if let Ok(k) = KemPublicKey::from_bytes(rest) {
+                assert_eq!(k.as_bytes().as_slice(), rest);
+            }
+            if let Ok(c) = KemCiphertext::from_bytes(rest) {
+                assert_eq!(c.as_bytes().as_slice(), rest);
+            }
+            if let Ok(k) = VerifyingKey::from_bytes(rest) {
+                assert_eq!(k.as_bytes().as_slice(), rest);
+            }
+            if let Ok(s) = Signature::from_bytes(rest) {
+                assert_eq!(s.as_bytes().as_slice(), rest);
+            }
+        }
+        1 => {
+            let mut bytes = f.kem.public_key().as_bytes().to_vec();
+            apply(&mut bytes, rest);
+            if let Ok(k) = KemPublicKey::from_bytes(&bytes) {
+                assert_eq!(k.as_bytes().as_slice(), bytes.as_slice());
+            }
+            // Cut or extended by the first edit byte: never accepted.
+            let cut = usize::from(rest.first().copied().unwrap_or(1)).clamp(1, 255);
+            let genuine = f.kem.public_key();
+            assert!(KemPublicKey::from_bytes(&genuine.as_bytes()[cut..]).is_err());
+            assert!(
+                KemPublicKey::from_bytes(&[genuine.as_bytes().as_slice(), &[0]].concat()).is_err()
+            );
+        }
+        2 => {
+            let mut bytes = f.ct.as_bytes().to_vec();
+            let changed = apply(&mut bytes, rest);
+            let ct = KemCiphertext::from_bytes(&bytes).expect("length unchanged");
+            match f.kem.decapsulate(&ct) {
+                // Implicit rejection: another ciphertext never gives the secret of this one.
+                Ok(ss) => assert_eq!(*ss == f.ss, !changed, "decapsulation"),
+                Err(_) => assert!(changed, "genuine ciphertext refused"),
+            }
+        }
+        3 => {
+            let mut bytes = f.sig.as_bytes().to_vec();
+            let changed = apply(&mut bytes, rest);
+            let sig = Signature::from_bytes(&bytes).expect("length unchanged");
+            assert_eq!(
+                f.vk.verify(CONTEXT, MESSAGE, &sig).is_ok(),
+                !changed,
+                "signature"
+            );
+        }
+        4 => {
+            // The verifying key changed: never verifies (only an unchanged key does).
+            let mut bytes = f.vk.as_bytes().to_vec();
+            let changed = apply(&mut bytes, rest);
+            let vk = VerifyingKey::from_bytes(&bytes).expect("length unchanged");
+            assert_eq!(
+                vk.verify(CONTEXT, MESSAGE, &f.sig).is_ok(),
+                !changed,
+                "verifying key"
+            );
+        }
+        _ => {
+            // Context and message from the input: a fresh signature verifies under exactly
+            // them; contexts above 255 bytes are refused.
+            let (ctx, msg) = rest.split_at(rest.len() / 2);
+            match f.sig_key.sign(ctx, msg) {
+                Ok(sig) => {
+                    assert!(ctx.len() <= 255);
+                    f.vk.verify(ctx, msg, &sig).expect("fresh signature");
+                    assert!(f.vk.verify(msg, ctx, &sig).is_err() || msg == ctx);
+                    assert!(
+                        f.vk.verify(CONTEXT, MESSAGE, &sig).is_err()
+                            || (ctx, msg) == (CONTEXT, MESSAGE)
+                    );
+                }
+                Err(_) => assert!(ctx.len() > 255),
+            }
+        }
+    }
+}

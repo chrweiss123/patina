@@ -115,6 +115,7 @@
 - [Compatibility](compatibility.md)
 - [Security](security.md)
 - [Protocol of remote access](protocol.md)
+- [Hybrid cryptography](hybrid-crypto.md)
 - [Building from source](building.md)
 - [Architecture of 3.0](architecture-3.md)
 - [Modules and dock points](modules.md)

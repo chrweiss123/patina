@@ -369,6 +369,22 @@ mod tests {
     }
 
     #[test]
+    fn every_encapsulation_is_fresh_and_secrets_follow_their_key() {
+        let a = KemSecretKey::from_seed(&[8u8; 32]);
+        let b = KemSecretKey::from_seed(&[9u8; 32]);
+        let (ct1, ss1) = a.public_key().encapsulate().unwrap();
+        let (ct2, ss2) = a.public_key().encapsulate().unwrap();
+        assert!(ct1 != ct2);
+        assert_ne!(*ss1, *ss2);
+        // A ciphertext for one key read with another key gives a third, unrelated secret, and
+        // never an error that tells which component refused it.
+        let wrong = b.decapsulate(&ct1).unwrap();
+        assert_ne!(*wrong, *ss1);
+        assert_ne!(*wrong, *ss2);
+        assert_eq!(*a.decapsulate(&ct2).unwrap(), *ss2);
+    }
+
+    #[test]
     fn every_part_feeds_the_combiner() {
         let sk = KemSecretKey::from_seed(&[7u8; 32]);
         let pk = sk.public_key();
