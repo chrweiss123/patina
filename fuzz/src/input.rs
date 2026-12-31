@@ -441,17 +441,20 @@ pub fn chord(data: &[u8]) {
     }
 
     let (keymap, first_notices) = Keymap::from_overrides(&overrides);
-    // No two actions share a chord; actions without one (unbound, `action=`) never clash.
+    // Two actions share a chord only when a line of the user took it over from the default of
+    // the other (legal, said in a notice, the user's wins); two defaults never share one, and
+    // actions without a chord (unbound, `action=`) never clash.
     for (i, first) in Action::ALL.iter().enumerate() {
         let Some(chord) = keymap.chord(*first) else {
             continue;
         };
         for second in &Action::ALL[i + 1..] {
-            assert_ne!(
-                Some(chord),
-                keymap.chord(*second),
-                "{first:?} and {second:?} share a chord"
-            );
+            if Some(chord) == keymap.chord(*second) {
+                assert!(
+                    !(keymap.is_default_id(first.id()) && keymap.is_default_id(second.id())),
+                    "{first:?} and {second:?} share a chord without a line of the user"
+                );
+            }
         }
     }
     // What Patina writes back into the config gives the same keymap.
