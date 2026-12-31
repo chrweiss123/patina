@@ -773,10 +773,28 @@ impl InventoryApp {
                     .or_insert_with(|| name.clone());
             }
         }
+        // An address that several hosts share stands for the one that is in the group already.
+        let members: HashSet<String> = self
+            .members_of(&list.name)
+            .iter()
+            .map(|n| n.to_lowercase())
+            .collect();
+        let member_at = |address: &str| {
+            all.iter()
+                .filter(|(_, hostname, source)| {
+                    !matches!(source, Source::SshConfig { .. })
+                        && hostname.eq_ignore_ascii_case(address)
+                })
+                .map(|(name, _, _)| name)
+                .find(|name| members.contains(&name.to_lowercase()))
+        };
         for entry in &list.hosts {
             let alias = alias_of(&entry.host);
             let lower = alias.to_lowercase();
             let name = match known.get(&lower) {
+                Some(name) if name.to_lowercase() != lower => {
+                    member_at(&lower).unwrap_or(name).clone()
+                }
                 Some(name) => name.clone(),
                 None => {
                     if self.store.hosts.len() >= store::MAX_HOSTS {
@@ -796,8 +814,22 @@ impl InventoryApp {
             wanted.insert(name.to_lowercase());
             self.join_group(&name, &list.name, entry.user.as_deref());
         }
+        // A list names a host by its address and keeps one entry for hosts that share it (a router
+        // that forwards ports to several): the other hosts of a listed address stay in the group.
+        let listed: HashSet<String> = list
+            .hosts
+            .iter()
+            .map(|e| alias_of(&e.host).to_lowercase())
+            .collect();
+        let same_address = |name: &str| {
+            all.iter().any(|(n, hostname, source)| {
+                n.eq_ignore_ascii_case(name)
+                    && !matches!(source, Source::SshConfig { .. })
+                    && listed.contains(&hostname.to_lowercase())
+            })
+        };
         for name in self.members_of(&list.name) {
-            if !wanted.contains(&name.to_lowercase()) {
+            if !wanted.contains(&name.to_lowercase()) && !same_address(&name) {
                 self.leave_group(&name, &list.name);
             }
         }
@@ -1517,6 +1549,68 @@ mod tests {
         assert_eq!(names(&app), ["nas"], "no second host for the same address");
         let host = app.inventory().by_name("nas").unwrap();
         assert!(host.groups.contains("home") && host.port == Some(2222));
+    }
+
+    #[test]
+    fn a_shared_address_in_a_list_stands_for_the_host_in_the_group() {
+        let mut app = InventoryApp::open(None, None);
+        for name in ["web", "web2"] {
+            let mut host = StoredHost {
+                name: name.to_owned(),
+                hostname: Some("10.0.0.1".to_owned()),
+                ..StoredHost::default()
+            };
+            if name == "web2" {
+                host.groups.insert("home".into());
+            }
+            app.add_manual(host).unwrap();
+        }
+        let list = app
+            .host_lists()
+            .iter()
+            .find(|l| l.name == "home")
+            .cloned()
+            .unwrap();
+        app.put_list(list, Some("home"), false).unwrap();
+        assert!(!app
+            .inventory()
+            .by_name("web")
+            .unwrap()
+            .groups
+            .contains("home"));
+        assert!(app
+            .inventory()
+            .by_name("web2")
+            .unwrap()
+            .groups
+            .contains("home"));
+    }
+
+    #[test]
+    fn saving_a_list_unchanged_keeps_every_host_of_a_shared_address() {
+        let mut app = InventoryApp::open(None, None);
+        for (name, port) in [("nas", 2201), ("pi", 2202)] {
+            let mut host = StoredHost {
+                name: name.to_owned(),
+                hostname: Some("home.example.org".to_owned()),
+                port: Some(port),
+                ..StoredHost::default()
+            };
+            host.groups.insert("home".into());
+            app.add_manual(host).unwrap();
+        }
+        let list = app
+            .host_lists()
+            .iter()
+            .find(|l| l.name == "home")
+            .cloned()
+            .unwrap();
+        app.put_list(list, Some("home"), false).unwrap();
+        assert_eq!(names(&app), ["nas", "pi"]);
+        for name in ["nas", "pi"] {
+            let host = app.inventory().by_name(name).unwrap();
+            assert!(host.groups.contains("home"), "{name} left the group");
+        }
     }
 
     #[test]
