@@ -113,12 +113,31 @@ fn environment() -> Vec<(&'static str, String)> {
         ("PAGER", "cat".to_owned()),
         ("SYSTEMD_PAGER", String::new()),
     ];
-    for name in ["PATH", "HOME", "USER", "LANG", "LC_ALL", "TZ"] {
+    for name in ["HOME", "USER", "LANG", "LC_ALL", "TZ"] {
         if let Ok(value) = std::env::var(name) {
             env.push((name, value));
         }
     }
+    env.push(("PATH", absolute_path(std::env::var_os("PATH").as_deref())));
     env
+}
+
+/// `PATH` without its relative and empty entries: those mean the working folder, where a
+/// program of that name could lie (a cloned repository), and the command runs unasked.
+fn absolute_path(path: Option<&std::ffi::OsStr>) -> String {
+    let kept: Vec<String> = path
+        .map(|path| {
+            std::env::split_paths(path)
+                .filter(|dir| dir.is_absolute())
+                .filter_map(|dir| dir.to_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    if kept.is_empty() {
+        "/usr/local/bin:/usr/bin:/bin".to_owned()
+    } else {
+        kept.join(":")
+    }
 }
 
 /// Whether a word of the plan names a credential after its links are resolved (relative to

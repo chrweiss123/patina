@@ -281,6 +281,21 @@ fn panic_without_a_run_only_says_so() {
 }
 
 #[test]
+fn panic_without_a_run_still_takes_back_a_standing_level() {
+    let server = Server::start();
+    let dir = TempDir::new();
+    let mut app = app_with(&server, &dir.join("state"));
+    ui(&mut app, Msg::Rights(Rights::AllowList));
+    assert_eq!(app.w.agent.rights, Rights::AllowList);
+    let _ = app.run_user_command("ai.panic");
+    assert_eq!(app.w.agent.rights, Rights::Confirm);
+    // A lower level (suggest, read) is not raised.
+    ui(&mut app, Msg::Rights(Rights::Read));
+    let _ = app.run_user_command("ai.panic");
+    assert_eq!(app.w.agent.rights, Rights::Read);
+}
+
+#[test]
 fn plugin_data_is_read_only_for_plugins_the_user_listed() {
     let server = Server::start();
     server.set_reply(
@@ -353,4 +368,17 @@ fn a_note_of_the_agent_says_who_wrote_it_and_drops_control_characters() {
     assert_eq!(draft.text, "ab\nc");
     let draft = crate::modules::ai::agent::tools_app::note_draft(NoteKind::Note, "x", "y");
     assert_eq!(draft.title, "AI agent: x");
+}
+
+#[test]
+fn a_secret_in_a_note_of_the_agent_is_replaced_before_it_reaches_the_case_file() {
+    use crate::modules::ai::toolcall::NoteKind;
+    let draft = crate::modules::ai::agent::tools_app::note_draft(
+        NoteKind::Note,
+        "export API_TOKEN=abcdef0123456789abcdef0123456789",
+        "found: export API_TOKEN=abcdef0123456789abcdef0123456789\nuptime",
+    );
+    assert!(!draft.title.contains("abcdef0123456789"), "{}", draft.title);
+    assert!(!draft.text.contains("abcdef0123456789"), "{}", draft.text);
+    assert!(draft.text.contains("uptime"));
 }

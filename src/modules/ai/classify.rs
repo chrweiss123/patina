@@ -261,6 +261,51 @@ const SEGMENTS: &[&str] = &[
     "master.key",
     "wallet.dat",
     "secring.gpg",
+    ".vault-token",
+    ".boto",
+    ".s3cfg",
+    ".terraformrc",
+    ".msmtprc",
+    ".fetchmailrc",
+    ".mbsyncrc",
+    ".authinfo",
+    ".vault-pass",
+    ".vault_pass",
+    "wp-config.php",
+    "logins.json",
+    "key3.db",
+    "key4.db",
+    "cookies.sqlite",
+    // Whole folders: tokens, private keys, saved logins and sessions.
+    ".mozilla",
+    ".thunderbird",
+    "wireguard",
+    "openvpn",
+    "system-connections",
+    "keyrings",
+    "kwalletd",
+];
+
+/// Folders below `.config` that hold tokens, saved logins or sessions of a program.
+const CONFIG_FOLDERS: &[&str] = &[
+    "gh",
+    "glab-cli",
+    "hub",
+    "rclone",
+    "gcloud",
+    "doctl",
+    "op",
+    "helm",
+    "google-chrome",
+    "chromium",
+    "bravesoftware",
+    "microsoft-edge",
+    "vivaldi",
+    "signal",
+    "discord",
+    "slack",
+    "bitwarden",
+    "keepassxc",
 ];
 
 /// Whether `raw` (a whole line or one word) names a credential. Read as pieces split at every
@@ -299,13 +344,18 @@ fn piece_is_credential(piece: &str, guard: &Guard) -> bool {
     let own = segments.windows(2).any(|pair| {
         matches!(pair[0], ".config" | ".cache" | "share" | "state") && pair[1].starts_with("patina")
     });
+    let program_config = segments
+        .windows(2)
+        .any(|pair| pair[0] == ".config" && CONFIG_FOLDERS.contains(&pair[1]));
     // The words as written count too: `link/..` is not the folder above `link` when `link` is
     // a symbolic link, so a credential's name before a `..` is no way out of the check.
     let written: Vec<&str> = piece
         .split('/')
         .filter(|s| !s.is_empty() && *s != "." && *s != "..")
         .collect();
-    own || segments_name_credential(&segments) || segments_name_credential(&written)
+    own || program_config
+        || segments_name_credential(&segments)
+        || segments_name_credential(&written)
 }
 
 fn segments_name_credential(segments: &[&str]) -> bool {
@@ -314,7 +364,17 @@ fn segments_name_credential(segments: &[&str]) -> bool {
             || segment.starts_with("id_")
             || segment.starts_with("ssh_host_")
             || segment.starts_with(".env")
-            || segment.starts_with("credentials")
+            || segment.contains("credentials")
+            || [
+                "keyfile",
+                "key-file",
+                "key_file",
+                "recovery-code",
+                "recovery_code",
+            ]
+            .iter()
+            .any(|name| segment.contains(name))
+            || segment.ends_with("_history")
             || segment.starts_with("patina-protokolle")
             || segment.contains("secret")
             || segment.contains("private")
@@ -330,6 +390,14 @@ fn segments_name_credential(segments: &[&str]) -> bool {
                 ".gpg",
                 ".pgp",
                 ".token",
+                ".keyx",
+                ".keytab",
+                ".ovpn",
+                ".ppk",
+                ".tfstate",
+                ".tfvars",
+                ".keyring",
+                ".psafe3",
             ]
             .iter()
             .any(|ext| segment.ends_with(ext))
@@ -361,6 +429,17 @@ fn normalize(path: &str) -> String {
     } else {
         joined
     }
+}
+
+/// [`device`] for a word and for the path inside it: the value of `--file=/dev/zero` or of an
+/// option with its value attached (`-O/dev/zero`).
+fn names_device(word: &str) -> bool {
+    let attached = word
+        .strip_prefix('-')
+        .and_then(|rest| rest.find('/').map(|at| &rest[at..]));
+    device(word)
+        || word.split_once('=').is_some_and(|(_, value)| device(value))
+        || attached.is_some_and(device)
 }
 
 /// Whether a word may name a device (`/dev/...`, or a relative path that climbs and then
@@ -1233,7 +1312,9 @@ fn check_ip(args: &[String]) -> Result<(), Why> {
         "maddr",
         "maddress",
     ];
-    const SHOW: &[&str] = &["show", "list", "ls", "s", "sh", "lst", "get"];
+    // No `s`: `ip` takes an abbreviation of the first command that fits, and `ip link s` is
+    // `ip link set`.
+    const SHOW: &[&str] = &["show", "list", "ls", "sh", "lst", "get"];
     let mut rest = args;
     while let Some(first) = rest.first() {
         if FLAGS.contains(&first.as_str()) {
@@ -1434,7 +1515,7 @@ pub fn plan(line: &str) -> Result<Plan, Why> {
         for argv in stages {
             let argv = check_command(&argv)?;
             for word in &argv[1..] {
-                if device(word) {
+                if names_device(word) {
                     return Err(Why::Device);
                 }
             }

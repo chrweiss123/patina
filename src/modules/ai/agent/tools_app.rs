@@ -560,6 +560,8 @@ impl App {
         let autonomous = state.autonomous_since.is_some() && state.rights == Rights::Autonomous
             || state.confirm_autonomous;
         if !live && !autonomous {
+            // No run to stop, but a standing level is a right too: the next run starts asking.
+            self.w.agent.rights = self.w.agent.rights.min(Rights::Confirm);
             return None;
         }
         let mut report = Report {
@@ -628,7 +630,7 @@ impl App {
 }
 
 /// The case file entry for a note of the agent. The chain format has no author field, so the
-/// title says who wrote it; control and invisible characters are dropped.
+/// title says who wrote it; control and invisible characters are dropped and secrets replaced.
 pub(super) fn note_draft(
     kind: NoteKind,
     title: &str,
@@ -644,10 +646,13 @@ pub(super) fn note_draft(
         NoteKind::Note => "AI agent: ",
         NoteKind::Evidence => "AI agent, evidence: ",
     };
+    // Stored at once, without a review: a secret the model saw is replaced like in a draft.
+    let (title, _) = crate::modules::ai::session_doc::redact(&clean(title));
+    let (text, _) = crate::modules::ai::session_doc::redact(&clean(text));
     crate::modules::case::file::Draft {
         kind: Some(crate::modules::case::file::Kind::Note),
-        title: format!("{prefix}{}", clean(title).replace(['\n', '\t'], " ")),
-        text: clean(text),
+        title: format!("{prefix}{}", title.replace(['\n', '\t'], " ")),
+        text,
         ..Default::default()
     }
 }

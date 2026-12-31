@@ -151,3 +151,15 @@ fn every_failure_has_a_text() {
         assert!(!failed.message().starts_with("exec-"), "{failed:?}");
     }
 }
+
+#[test]
+fn a_relative_or_empty_path_entry_never_reaches_the_programs() {
+    use std::ffi::OsStr;
+    let path = |text: &str| absolute_path(Some(OsStr::new(text)));
+    assert_eq!(path("/usr/bin:/bin"), "/usr/bin:/bin");
+    // An empty entry and `.` mean the working folder: a program lying there would run unasked.
+    assert_eq!(path(":/usr/bin::bin:.:./x:/opt/y"), "/usr/bin:/opt/y");
+    for none in [None, Some(OsStr::new("")), Some(OsStr::new(".:rel"))] {
+        assert_eq!(absolute_path(none), "/usr/local/bin:/usr/bin:/bin");
+    }
+}
