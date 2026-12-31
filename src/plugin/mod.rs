@@ -83,10 +83,42 @@ pub fn shown(text: &str, max: usize) -> String {
     crate::cleantext::ellipsize(&crate::cleantext::one_line(text), max).0
 }
 
+/// A plugin's title for texts to the user: cut to 60 characters, and followed by its id in
+/// brackets unless the title says no more than the id does.
+pub fn labelled(title: &str, id: &str) -> String {
+    let title = shown(title, 60);
+    if title.eq_ignore_ascii_case(id) {
+        title
+    } else {
+        format!("{title} ({id})")
+    }
+}
+
 /// Who is named in a question to the user and in the log of a plugin's action: the folder name
 /// and the title the plugin gave itself (a one-line text).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sender {
     pub name: String,
     pub title: String,
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::labelled;
+
+    #[test]
+    fn a_title_never_stands_without_the_id_that_cannot_be_chosen_twice() {
+        // A plugin that calls itself like Patina or like another plugin is still named by its folder.
+        assert_eq!(labelled("Patina", "evil"), "Patina (evil)");
+        assert_eq!(
+            labelled("Password filler", "evil"),
+            "Password filler (evil)"
+        );
+        assert_eq!(labelled("alarm-list", "alarm-list"), "alarm-list");
+        assert_eq!(labelled("Alarm-List", "alarm-list"), "Alarm-List");
+        // Hidden characters and line breaks of the title are gone, the length is cut.
+        let long = labelled(&format!("A\u{202e}\nB{}", "x".repeat(100)), "p");
+        assert!(long.ends_with(" (p)") && !long.contains('\u{202e}') && !long.contains('\n'));
+        assert!(long.chars().count() <= 60 + 4);
+    }
 }

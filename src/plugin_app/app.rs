@@ -262,11 +262,13 @@ impl App {
         Task::batch(tasks)
     }
 
-    /// The title of a plugin for texts to the user.
+    /// The title of a plugin for texts to the user, with its id (the folder name, which no plugin
+    /// can choose twice) unless the title is the id: a plugin titled like another one, or like
+    /// Patina, cannot pass for it in a toast or a question.
     pub(crate) fn plugin_title(&self, id: &str) -> String {
         self.plugins
             .find(id)
-            .map(|p| crate::plugin::shown(p.title(), 60))
+            .map(|p| crate::plugin::labelled(p.title(), id))
             .unwrap_or_else(|| id.to_owned())
     }
 
