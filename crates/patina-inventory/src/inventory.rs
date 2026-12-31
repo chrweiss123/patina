@@ -81,7 +81,10 @@ impl Inventory {
         let i = self.hosts.iter().position(|h| &h.key == key)?;
         let host = self.hosts.remove(i);
         self.keys.remove(&host.key.0);
-        self.overlay.remove(&host.name);
+        // Another host of the same name (a manual one next to an imported one) keeps the labels.
+        if !self.hosts.iter().any(|h| h.name == host.name) {
+            self.overlay.remove(&host.name);
+        }
         Some(host)
     }
 
@@ -169,29 +172,22 @@ impl Inventory {
         if add && !self.overlay.contains_key(name) && self.overlay.len() >= MAX_OVERLAY {
             return false;
         }
-        let entry = self.overlay.entry(name.to_owned()).or_default();
-        let (own, total) = if is_tag {
-            (
-                &mut entry.tags,
-                self.hosts
-                    .iter()
-                    .filter(|h| h.name == name)
-                    .map(|h| h.tags.len())
-                    .max(),
-            )
-        } else {
-            (
-                &mut entry.groups,
-                self.hosts
-                    .iter()
-                    .filter(|h| h.name == name)
-                    .map(|h| h.groups.len())
-                    .max(),
-            )
-        };
-        if add && total.is_some_and(|n| n >= MAX_LABELS) {
+        // Checked before the entry exists: a refused label must not leave an empty one behind.
+        let most = self
+            .hosts
+            .iter()
+            .filter(|h| h.name == name)
+            .map(|h| if is_tag { h.tags.len() } else { h.groups.len() })
+            .max();
+        if add && most.is_some_and(|n| n >= MAX_LABELS) {
             return false;
         }
+        let entry = self.overlay.entry(name.to_owned()).or_default();
+        let own = if is_tag {
+            &mut entry.tags
+        } else {
+            &mut entry.groups
+        };
         if add {
             own.insert(value.clone());
         } else {
