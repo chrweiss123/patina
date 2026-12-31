@@ -366,6 +366,13 @@ fn a_removed_keepass_file_stays_removed_when_the_dialog_closes_or_changes_anothe
             patina_settings::Value::Int(20),
         ),
     )));
+    // The Secrets page is a confirm page: the change waits until it is applied.
+    assert_eq!(app.settings.secrets.lock_after_minutes, 15);
+    assert_eq!(
+        app.settings.secrets.kdbx_files,
+        [second.display().to_string()]
+    );
+    let _ = app.update(Message::Settings(SettingsMessage::ApplyPending));
     assert_eq!(app.settings.secrets.lock_after_minutes, 20);
     assert_eq!(
         app.settings.secrets.kdbx_files,
