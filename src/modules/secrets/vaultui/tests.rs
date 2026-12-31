@@ -756,3 +756,88 @@ fn page_shots() {
     set_language(Lang::En);
     crate::colors::set_scheme(Scheme::PatinaDark);
 }
+
+/// The picture of the release notes (`assets/screenshots/release-<version>.png`): the unlocked
+/// page as a user sees it with the defaults of a new vault. The test vault uses tiny Argon2id
+/// parameters, so the protection chips are filled in by hand (preset High, a plausible unlock
+/// time, a recovery code); no 1 GiB run happens here. The footer shows the config file under
+/// `HOME`, so use a throwaway `HOME` (`mktemp -d`) with the config below it:
+/// `H=$(mktemp -d); HOME=$H XDG_CONFIG_HOME=$H/.config XDG_DATA_HOME=$H/.local/share
+/// XDG_STATE_HOME=$H/.local/state PATINA_RELEASE_SHOT_DIR=<dir> cargo test release_shot --
+/// --ignored`. The PNG is about 180 KB; it must stay below 400 KB.
+#[test]
+#[ignore = "writes the release-notes picture to PATINA_RELEASE_SHOT_DIR"]
+fn release_shot() {
+    use crate::modules::secrets::vault2::{Cipher, Preset};
+    let Some(dir) = std::env::var_os("PATINA_RELEASE_SHOT_DIR") else {
+        eprintln!("PATINA_RELEASE_SHOT_DIR is not set: no picture");
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let size = iced::Size::new(1400.0, 1000.0);
+    set_language(Lang::En);
+    crate::colors::set_scheme(crate::schemes::Scheme::PatinaDark);
+    let mut rig = Rig::new();
+    rig.make_vault(true);
+    for (name, value, user, approval, used) in [
+        (
+            "db-backup",
+            "Quince-47",
+            Some("backup"),
+            Approval::Confirm,
+            &["backup@db.example.com", "nightly backup job"][..],
+        ),
+        (
+            "deploy-token",
+            "Tamarind-99",
+            Some("ci"),
+            Approval::ConfirmTouch,
+            &["deploy.sh"][..],
+        ),
+        (
+            "grafana",
+            "Pomelo-12",
+            Some("ops"),
+            Approval::Free,
+            &["grafana.example.net"][..],
+        ),
+        (
+            "registry-push",
+            "Medlar-58",
+            Some("builder"),
+            Approval::Confirm,
+            &["registry.example.net", "release.sh"][..],
+        ),
+        ("old-api", "Rowan-31", None, Approval::Blocked, &[][..]),
+    ] {
+        rig.put(name, value, user, approval, used);
+    }
+    let mut shown = rig.page().shown.clone();
+    shown.info.kdf = Some(Preset::High.params(4));
+    shown.info.cipher = Some(Cipher::XChaCha20Poly1305);
+    shown.info.recovery = true;
+    shown.info.unlock = Some(Duration::from_millis(1800));
+    for factor in &mut shown.info.factors {
+        factor.label = "YubiKey".to_owned();
+    }
+    rig.app
+        .settings_dialog
+        .as_mut()
+        .unwrap()
+        .secrets
+        .show(shown);
+    // A dialog size that ends the visible page after the "Health check" card: no card is cut
+    // in half (the next one, "Access log", would be).
+    rig.app.settings.general.settings_dialog = crate::config::DialogPlace {
+        width: 1340,
+        height: 922,
+        x: 50,
+        y: 50,
+    };
+    rig.app.w.window_width = size.width;
+    rig.app.w.window_height = size.height;
+    rig.app.w.anims.settle(|_| true);
+    let name = format!("release-{}", env!("CARGO_PKG_VERSION"));
+    crate::shots::shot(&rig.app, size, &dir, &name);
+}

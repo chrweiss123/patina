@@ -7,7 +7,10 @@ The version may be written 0.11.0 or v0.11.0. With --no-plugin-repo (the release
 build the official plugin repository: no key yet) the notes say so in one line. Prints Markdown,
 in this order:
 
-1. Paragraphs right below the version heading ("First public release.").
+1. Paragraphs right below the version heading ("First public release."), then, when
+   assets/screenshots/release-<X.Y.Z>.png exists next to the changelog, one image line for
+   it (alt text: the first line of release-<X.Y.Z>.txt beside it) from the tag on
+   raw.githubusercontent.com (from main for a pre-release, like the changelog link).
 2. Highlights: the entries of "### Highlights" when the section has one (as written, at most
    8). Otherwise the first 5 entries of "### Added" (entries starting with "CI:" left out),
    topped up to 3 from "### Changed", then "### Fixed", each cut to its first sentence.
@@ -353,11 +356,29 @@ NO_PLUGIN_REPO = (
 )
 
 
-def notes(section, numbers, version, tag, pubkey, plugin_repo=True):
+def image_line(changelog, release, ref):
+    """The Markdown image of the release picture next to `changelog`, or None without one."""
+    folder = os.path.join(os.path.dirname(os.path.abspath(changelog)), "assets", "screenshots")
+    if not os.path.isfile(os.path.join(folder, f"release-{release}.png")):
+        return None
+    alt = "screenshot"
+    try:
+        with open(os.path.join(folder, f"release-{release}.txt"), encoding="utf-8") as file:
+            # One line, no brackets: the alt text must not end the image early.
+            alt = re.sub(r"[\[\]\s]+", " ", file.readline()).strip() or alt
+    except (OSError, UnicodeDecodeError):
+        pass
+    return (f"![Patina {release}: {alt}](https://raw.githubusercontent.com/{REPO}/{ref}"
+            f"/assets/screenshots/release-{release}.png)")
+
+
+def notes(section, numbers, version, tag, pubkey, plugin_repo=True, image=None):
     """The release notes as Markdown text."""
     lines = []
     for paragraph in section.paragraphs:
         lines += [paragraph, ""]
+    if image:
+        lines += [image, ""]
     chosen, used = highlights(section)
     lines += ["### Highlights", ""] + [f"- {entry}" for entry in chosen] + [""]
     security = section.entries("Security")
@@ -418,7 +439,11 @@ def main(argv, stdout, stderr):
         print(f"release_notes.py: the section for {release} in {path} has no entries",
               file=stderr)
         return 1
-    stdout.write(notes(section, numbers, version, f"v{version}", pubkey, plugin_repo))
+    tag = f"v{version}"
+    # Like the changelog link: a pre-release's tag may not exist yet.
+    ref = "main" if CANDIDATE.match(version) else tag
+    image = image_line(path, release, ref)
+    stdout.write(notes(section, numbers, version, tag, pubkey, plugin_repo, image))
     return 0
 
 

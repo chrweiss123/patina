@@ -4,6 +4,8 @@
 import io
 import os
 import re
+import shutil
+import tempfile
 import unittest
 
 import release_notes
@@ -185,6 +187,36 @@ class Notes(unittest.TestCase):
         # Before the install block; nothing else changes.
         self.assertLess(notes.index("official plugin repository"), notes.index("### Install"))
         self.assertEqual(notes.replace(release_notes.NO_PLUGIN_REPO + "\n\n", ""), with_repo)
+
+    def test_a_release_picture_next_to_the_changelog_is_shown_below_the_paragraphs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            changelog = os.path.join(tmp, "CHANGELOG.md")
+            shutil.copy(EXAMPLE, changelog)
+            _, without, _ = run("2.0.0", changelog)
+            self.assertNotIn("![", without)
+            folder = os.path.join(tmp, "assets", "screenshots")
+            os.makedirs(folder)
+            with open(os.path.join(folder, "release-2.0.0.png"), "wb") as file:
+                file.write(b"\x89PNG")
+            # A picture of another version does not count.
+            with open(os.path.join(folder, "release-1.1.0.png"), "wb") as file:
+                file.write(b"\x89PNG")
+            url = ("https://raw.githubusercontent.com/chrweiss123/patina/{}"
+                   "/assets/screenshots/release-2.0.0.png")
+            code, notes, err = run("2.0.0", changelog)
+            self.assertEqual((code, err), (0, ""))
+            image = f"![Patina 2.0.0: screenshot]({url.format('v2.0.0')})"
+            self.assertTrue(notes.startswith(
+                f"The first release with the new engine.\n\n{image}\n\n### Highlights"), notes)
+            self.assertEqual(notes.replace(image + "\n\n", ""), without)
+            # The alt text is the first line of the .txt beside it, on one line without brackets.
+            with open(os.path.join(folder, "release-2.0.0.txt"), "w", encoding="utf-8") as file:
+                file.write("The [vault]  page\nsecond line\n")
+            _, notes, _ = run("v2.0.0", changelog)
+            self.assertIn(f"![Patina 2.0.0: The vault page]({url.format('v2.0.0')})", notes)
+            # A release candidate takes the picture of its release, from main.
+            _, notes, _ = run("2.0.0-rc.1", changelog)
+            self.assertIn(f"![Patina 2.0.0: The vault page]({url.format('main')})", notes)
 
     def test_a_missing_section_is_an_error(self):
         for version in ("3.0.0", "v1.0.0", "1.2.0-rc1"):
