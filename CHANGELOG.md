@@ -69,6 +69,7 @@ Patina 3.0 is a rebuild around a modular core, without backward compatibility wi
 - Preview: a pane that stood as a placeholder while its module was off shows its file again; rotated logs (`syslog.1`) open as logs; `~/` paths work over SFTP and in `preview.open`; Markdown emphasis around a nested pair renders correctly.
 - Several plugins together can no longer overfill a bar and block customise mode; the trees of closed plugin panes are released; `patina --plugin-tool --help` works.
 - The RPM no longer leaves its documentation folders behind when removed.
+- A mark pattern a plugin registers that the matcher cannot compile (large Unicode classes such as `\w{64}`) is refused at registration instead of silently never marking; a shortcut condition `k == false` against `k == ""` no longer hides a real conflict; removing one of two hosts with the same name keeps the labels of the other.
 
 ### Removed
 
