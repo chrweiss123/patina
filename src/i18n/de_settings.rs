@@ -145,7 +145,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Coding agents", "Coding-Agents"),
     ("Applies after a restart of Patina.", "Wirkt nach einem Neustart von Patina."),
     ("Colours IP addresses, hashes, URLs, timestamps and error words in the terminal, and entries of your IOC lists in a strong style. A click on a coloured text copies it. A profile can switch it on or off for its own panes (log_highlight).",
-     "Färbt IP-Adressen, Hashes, URLs, Zeitstempel und Fehlerwörter im Terminal, Einträge Ihrer IOC-Listen besonders kräftig. Ein Klick auf gefärbten Text kopiert ihn. Ein Profil kann es für seine Panes ein- oder ausschalten (log_highlight)."),
+     "Färbt IP-Adressen, Hashes, URLs, Zeitstempel und Fehlerwörter im Terminal, Einträge deiner IOC-Listen besonders kräftig. Ein Klick auf gefärbten Text kopiert ihn. Ein Profil kann es für seine Panes ein- oder ausschalten (log_highlight)."),
     ("Command blocks", "Befehlsblöcke"),
     ("File browser", "Dateibaum"),
     ("Font size", "Schriftgröße"),

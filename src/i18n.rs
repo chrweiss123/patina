@@ -708,6 +708,46 @@ pub(crate) mod tests {
         assert!(tr_literals("as_str(\"x\")").is_empty());
     }
 
+    /// The German texts address the reader with "du", never with "Sie" (an imperative or "Ihnen").
+    #[test]
+    fn german_texts_say_du_not_sie() {
+        let formal = [
+            "Geben Sie",
+            "Drücken Sie",
+            "Wählen Sie",
+            "Klicken Sie",
+            "Öffnen Sie",
+            "Starten Sie",
+            "Prüfen Sie",
+            "Stellen Sie",
+            "Legen Sie",
+            "Fügen Sie",
+            "Verwenden Sie",
+            "Beachten Sie",
+            "Lesen Sie",
+            "Tragen Sie",
+            "Ihnen",
+            "Ihrer IOC",
+        ];
+        let mut texts: Vec<(String, String)> = Vec::new();
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/i18n");
+        for entry in std::fs::read_dir(folder)
+            .expect("the i18n folder")
+            .flatten()
+        {
+            let text = std::fs::read_to_string(entry.path()).expect("a table");
+            texts.push((entry.path().display().to_string(), text));
+        }
+        for builtin in crate::modules::BUILTINS {
+            texts.push((format!("{} (de.ftl)", builtin.id), builtin.de.to_owned()));
+        }
+        for (name, text) in texts {
+            for phrase in formal {
+                assert!(!text.contains(phrase), "{name}: \"{phrase}\" (say du)");
+            }
+        }
+    }
+
     #[test]
     fn every_german_entry_is_used() {
         let mut used = std::collections::HashSet::new();
