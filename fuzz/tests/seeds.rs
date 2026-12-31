@@ -367,6 +367,11 @@ fn modules_toml() {
 }
 
 #[test]
+fn inventory_json() {
+    run("inventory_json", patina_fuzz::inventory_json);
+}
+
+#[test]
 fn rights_toml() {
     run("rights_toml", patina_fuzz::rights_toml);
 }

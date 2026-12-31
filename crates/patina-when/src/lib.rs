@@ -130,11 +130,11 @@ impl Expr {
     }
 
     /// The `key == literal` facts that hold along this `&&` chain (nested `||` and `!` add none).
-    fn facts<'a>(&'a self, out: &mut Vec<(&'a str, &'a str)>) {
+    fn facts<'a>(&'a self, out: &mut Vec<(&'a str, &'a Value)>) {
         match self {
             Expr::And(v) => v.iter().for_each(|e| e.facts(out)),
             Expr::Cmp(Operand::Key(k), Operand::Lit(l), false)
-            | Expr::Cmp(Operand::Lit(l), Operand::Key(k), false) => out.push((k, l.as_text())),
+            | Expr::Cmp(Operand::Lit(l), Operand::Key(k), false) => out.push((k, l)),
             _ => {}
         }
     }
@@ -150,8 +150,15 @@ impl Expr {
         self.facts(&mut a);
         other.facts(&mut b);
         !a.iter()
-            .any(|(k, v)| b.iter().any(|(k2, v2)| k == k2 && v != v2))
+            .any(|(k, v)| b.iter().any(|(k2, v2)| k == k2 && clash(v, v2)))
     }
+}
+
+/// Two literals one key is compared to cannot both hold. An unset key is `false` next to a bool
+/// and `""` next to text, so `k == false` and `k == ""` both hold for it and do not clash.
+fn clash(a: &Value, b: &Value) -> bool {
+    let unset = |x: &Value, y: &Value| *x == Value::Bool(false) && *y == Value::Text(String::new());
+    a.as_text() != b.as_text() && !unset(a, b) && !unset(b, a)
 }
 
 impl When {

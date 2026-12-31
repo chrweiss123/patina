@@ -3,8 +3,9 @@
 
 use patina_docks::{BarLayout, MarkPattern};
 
-/// A mark pattern: never panics; an accepted pattern is short, round-trips through JSON and is
-/// accepted again by the constructor.
+/// A mark pattern: never panics; an accepted pattern is short, round-trips through JSON, is
+/// accepted again by the constructor and compiles in the matcher of the marks (a pattern the
+/// matcher cannot compile would be accepted and never mark anything).
 pub fn mark_pattern(data: &[u8]) {
     let Ok(text) = std::str::from_utf8(data) else {
         return;
@@ -13,6 +14,10 @@ pub fn mark_pattern(data: &[u8]) {
         return;
     };
     assert!(p.as_str().len() <= patina_docks::pattern::MAX_LEN);
+    assert!(
+        crate::rules::pattern::compile(p.as_str(), true, false).is_ok(),
+        "accepted but not compilable: {text:?}"
+    );
     let json = serde_json::to_string(&p).unwrap();
     assert_eq!(serde_json::from_str::<MarkPattern>(&json).unwrap(), p);
 }

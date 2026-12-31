@@ -33,6 +33,10 @@ pub fn when_expr(data: &[u8]) {
     for n in 0..16usize {
         let mut ctx = Context::default();
         for (i, key) in words.iter().enumerate() {
+            // Some keys stay unset: an unset key is `false` or empty text by the comparison.
+            if (n + i) % 4 == 3 {
+                continue;
+            }
             let v = match (n * (i + 3) + i) % 5 {
                 0 => Value::Bool(true),
                 1 => Value::Bool(false),

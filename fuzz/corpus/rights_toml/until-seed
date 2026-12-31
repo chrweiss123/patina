@@ -1,0 +1,19 @@
+version = 1
+
+[[grant]]
+who = "ai:agent"
+right = "ai.agent.autonomous"
+level = "allow"
+until = 0
+
+[[grant]]
+who = "ai:agent"
+right = "ai.agent.read"
+level = "allow"
+until = 18446744073709551615
+
+[[grant]]
+who = "ai:agent"
+right = "ai.agent.read"
+level = "allow"
+until = -1

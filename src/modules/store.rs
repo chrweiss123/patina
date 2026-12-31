@@ -302,4 +302,81 @@ mod tests {
         std::fs::write(&path, [0xff, 0xfe]).unwrap();
         assert!(load(&path).unusable);
     }
+
+    /// A small deterministic generator (no extra crate): the same sequence on every run.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n.max(1) as u64) as usize
+        }
+    }
+
+    #[test]
+    fn any_choices_that_fit_are_written_and_read_back_exactly() {
+        let mut r = Rng(1);
+        let words = [
+            "ai",
+            "files",
+            "a-b",
+            "x_y",
+            "plugin.alarm-list",
+            "plugin.a.b",
+            "c0",
+        ];
+        for n in 0..500 {
+            let mut c = Choices::new();
+            for _ in 0..r.below(12) {
+                c.insert(words[r.below(words.len())].to_owned(), r.below(2) == 0);
+            }
+            let read = parse(&serialize(&c));
+            assert_eq!(read.choices, c, "#{n}");
+            assert!(!read.unusable && read.dropped == 0, "#{n}");
+        }
+        // the largest file that still reads
+        let full: Choices = (0..MAX_ENTRIES)
+            .map(|i| (format!("m{i}"), i % 2 == 0))
+            .collect();
+        assert_eq!(parse(&serialize(&full)).choices, full);
+    }
+
+    #[test]
+    fn a_damaged_file_is_unusable_or_keeps_only_valid_ids() {
+        let mut r = Rng(2);
+        let base = serialize(&choices(&[
+            ("ai", false),
+            ("plugin.alarm-list", true),
+            ("files", true),
+        ]));
+        let bytes = base.as_bytes();
+        for i in 0..bytes.len() {
+            for edit in 0..3 {
+                let mut v = bytes.to_vec();
+                match edit {
+                    0 => v[i] = b"\"=[]#\n.0x\xc3"[r.below(10)],
+                    1 => {
+                        v.remove(i);
+                    }
+                    _ => v.truncate(i),
+                }
+                let Ok(s) = String::from_utf8(v) else {
+                    continue;
+                };
+                let read = parse(&s);
+                if read.unusable {
+                    assert!(read.choices.is_empty());
+                }
+                for id in read.choices.keys() {
+                    assert!(valid_key(id), "{id:?} from {s:?}");
+                }
+                // what it kept is stable
+                assert_eq!(parse(&serialize(&read.choices)).choices, read.choices);
+            }
+        }
+    }
 }

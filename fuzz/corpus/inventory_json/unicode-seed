@@ -1,0 +1,1 @@
+{"version": 1, "hosts": [{"name": "ä", "hostname": "xn--bcher-kva.example"}, {"name": "ok", "tags": ["İ", "ß"], "groups": ["\u202e"]}, {"name": "ok2", "port": 65536}]}

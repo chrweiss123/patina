@@ -1,0 +1,19 @@
+version = 1
+
+[modules]
+"ai" = true
+"agents" = false
+"files" = true
+"blocks" = true
+"clipboard" = false
+"filler" = true
+"secrets" = true
+"case" = false
+"relay" = true
+"tunnels" = false
+"soc" = true
+"broadcast" = true
+"presentation" = false
+"checks" = true
+"preview" = true
+"plugin.a-b.c" = true

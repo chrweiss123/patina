@@ -105,6 +105,18 @@ pub fn check(s: &str) -> Result<(), PatternError> {
     Ok(())
 }
 
+/// The size of the class `\c`, in units of the size limit (about 256 bytes of compiled automaton
+/// each, from the limit of the matcher): the Unicode classes are far bigger than one character,
+/// and a pattern the matcher cannot compile would be accepted here and then never mark anything.
+fn class_size(c: u8) -> usize {
+    match c {
+        b'w' | b'W' => 200,
+        b'D' => 50,
+        b'd' => 20,
+        _ => 1,
+    }
+}
+
 /// What a part of the pattern tells the caller: can it match nothing, and how big is it.
 struct Node {
     nullable: bool,
@@ -249,13 +261,19 @@ impl Parser<'_> {
             }
             Some(b'[') => {
                 self.i += 1;
-                self.set()?;
-                Ok(one)
+                let size = self.set()?;
+                Ok(Node {
+                    nullable: false,
+                    size,
+                })
             }
             Some(b'\\') => {
                 self.i += 1;
                 self.escape()?;
-                Ok(one)
+                Ok(Node {
+                    nullable: false,
+                    size: class_size(self.b[self.i - 1]),
+                })
             }
             Some(b'.') => {
                 self.i += 1;
@@ -285,20 +303,31 @@ impl Parser<'_> {
         Ok(literal)
     }
 
-    fn set(&mut self) -> Result<(), PatternError> {
-        if self.peek() == Some(b'^') {
+    /// Parses a set after its `[`; returns its size (see [`class_size`]).
+    fn set(&mut self) -> Result<usize, PatternError> {
+        let negated = self.peek() == Some(b'^');
+        if negated {
             self.i += 1;
         }
         let mut members = 0;
+        let mut size = 1;
         loop {
             let c = self.peek().ok_or_else(|| self.syntax())?;
             self.i += 1;
             let lo = match c {
-                b']' if members > 0 => return Ok(()),
+                b']' if members > 0 => {
+                    // the complement of a Unicode class is about as big as `\D`
+                    return Ok(if negated && size > 1 {
+                        size.max(class_size(b'D'))
+                    } else {
+                        size
+                    });
+                }
                 b'[' => return Err(self.unsupported()), // nested sets, `[[:alpha:]]`
                 b'\\' => {
                     if !self.escape()? {
                         members += 1;
+                        size += class_size(self.b[self.i - 1]) - 1;
                         continue; // a class cannot start a range
                     }
                     self.b[self.i - 1]
@@ -401,6 +430,27 @@ mod tests {
         }
         assert!(check("a*b").is_ok());
         assert!(check("(a*)+b?c").is_ok());
+    }
+
+    #[test]
+    fn unicode_classes_count_by_their_real_size() {
+        // The matcher (Unicode mode, 256 KiB of automaton) compiles five `\w` but not six: a
+        // pattern it cannot compile must be refused here, not accepted and then never mark.
+        assert!(check(r"\w{5}").is_ok());
+        for bad in [
+            r"\w{6}",
+            r"\w{64}\D[^x]-{1,}",
+            r"[\w-]{6}",
+            r"[^\w]{6}",
+            r"\D{21}",
+            r"[^\d]{21}",
+        ] {
+            assert_eq!(check(bad), Err(PatternError::TooComplex), "{bad:?}");
+        }
+        assert!(check(r"\D{20}").is_ok());
+        assert!(check(r"\d{50}").is_ok());
+        assert!(check(r"\w+@\w+\.\w+").is_ok());
+        assert!(check(r"[a-z]{64}.{64}\s{64}").is_ok());
     }
 
     #[test]
