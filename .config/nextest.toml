@@ -19,13 +19,13 @@ test-group = 'keyring'
 [[profile.default.overrides]]
 # The remote tests wait up to 60 s for a state (shells_client.rs, tests::wait: the German job
 # is slow); 120 s lets that wait end with its own message.
-filter = 'test(/^remote::(paths|shells_app)::/)'
+filter = 'test(/^modules::relay::(paths|shells_app)::/)'
 slow-timeout = { period = "30s", terminate-after = 4 }
 
 [[profile.default.overrides]]
-# The two IOC scan tests run about 6 s of work in a debug build on an idle machine; a runner
+# The IOC scan and decoder tests run about 6 s of work in a debug build on an idle machine; a runner
 # shared with other jobs needs ten times that.
-filter = 'test(/^iocs::tests::(scans_are_bounded|hostile_terminal_output_is_searched_in_linear_time)$/)'
+filter = 'test(/^modules::soc::(iocs|decoder)::tests::(scans_are_bounded|hostile_terminal_output_is_searched_in_linear_time|hostile_text_takes_linear_time_in_every_decoder)$/)'
 slow-timeout = { period = "30s", terminate-after = 6 }
 
 [[profile.default.overrides]]
