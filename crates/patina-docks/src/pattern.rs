@@ -90,6 +90,7 @@ pub fn check(s: &str) -> Result<(), PatternError> {
         b: body.as_bytes(),
         i: 0,
         off,
+        icase: off > 0,
     };
     if let Some(&c) = body.as_bytes().iter().find(|c| !(0x20..0x7f).contains(*c)) {
         let at = body.bytes().position(|x| x == c).unwrap_or(0) + off;
@@ -113,9 +114,14 @@ fn class_size(c: u8) -> usize {
         b'w' | b'W' => 200,
         b'D' => 50,
         b'd' => 20,
+        b'S' => 8,
+        b's' => 3,
         _ => 1,
     }
 }
+
+/// The size of a character that is not a literal (`.`, a negated set), in the same units.
+const ANY_CHAR: usize = 8;
 
 /// What a part of the pattern tells the caller: can it match nothing, and how big is it.
 struct Node {
@@ -128,7 +134,13 @@ struct Parser<'a> {
     i: usize,
     /// Bytes cut off in front (`(?i)`), for error offsets.
     off: usize,
+    /// The pattern starts with `(?i)`.
+    icase: bool,
 }
+
+/// A set under `(?i)` also holds the other case of every member, which costs the matcher about
+/// four units (measured: [a-zA-Z0-9_] compiles 696 times, 2728 times without `(?i)`).
+const ICASE_SET: usize = 4;
 
 impl Parser<'_> {
     fn syntax(&self) -> PatternError {
@@ -261,7 +273,10 @@ impl Parser<'_> {
             }
             Some(b'[') => {
                 self.i += 1;
-                let size = self.set()?;
+                let mut size = self.set()?;
+                if self.icase {
+                    size = size.max(ICASE_SET);
+                }
                 Ok(Node {
                     nullable: false,
                     size,
@@ -277,7 +292,11 @@ impl Parser<'_> {
             }
             Some(b'.') => {
                 self.i += 1;
-                Ok(one)
+                // any Unicode character: measured at about six units (`.{64}` six times over)
+                Ok(Node {
+                    nullable: false,
+                    size: ANY_CHAR,
+                })
             }
             Some(b'^' | b'$') => Err(self.unsupported()),
             Some(b'*' | b'+' | b'?' | b'{' | b'}' | b']') => Err(self.syntax()),
@@ -318,10 +337,10 @@ impl Parser<'_> {
             let lo = match c {
                 b']' if members > 0 => {
                     // the complement of a Unicode class is about as big as `\D`
-                    return Ok(if negated && size > 1 {
-                        size.max(class_size(b'D'))
-                    } else {
-                        size
+                    return Ok(match (negated, size) {
+                        (true, 1) => ANY_CHAR, // `[^x]` is any other Unicode character
+                        (true, _) => size.max(class_size(b'D')),
+                        _ => size,
                     });
                 }
                 b'[' => return Err(self.unsupported()), // nested sets, `[[:alpha:]]`
@@ -483,6 +502,20 @@ mod tests {
         assert!(check(r"\d{50}").is_ok());
         assert!(check(r"\w+@\w+\.\w+").is_ok());
         assert!(check(r"[a-z]{64}.{64}\s{64}").is_ok());
+        // `.` and a negated set are Unicode too (measured: 252 of them compile, not 1000), and a
+        // set under `(?i)` holds both cases: nested repetition must multiply their weight.
+        for bad in [
+            "(Ta)(T.{6}){64}",
+            "(.{64}){3}",
+            "([^x]{64}){3}",
+            "(?i)([a-z]{20}){50}",
+            "(?i)(([ -~]{1}){20}){50}",
+        ] {
+            assert_eq!(check(bad), Err(PatternError::TooComplex), "{bad:?}");
+        }
+        assert!(check(".{64}").is_ok());
+        assert!(check("[^x]{64}").is_ok());
+        assert!(check("(?i)[a-z]{64}").is_ok());
     }
 
     #[test]
