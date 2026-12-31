@@ -6624,11 +6624,7 @@ impl App {
             host_links: self.settings.extras.ctrl_click_hosts,
             link_modifier: self.settings.terminal.link_modifier,
             dim: extras_app::pane_dim(&self.settings.extras, ctx.several, focused),
-            stamps: self
-                .settings
-                .extras
-                .block_timestamps
-                .then_some(self.settings.meter.clock),
+            stamps: self.block_stamps(),
             flash: extras_app::flashing(pane, ctx.now),
             follow_focus: self.settings.extras.focus_follows_mouse,
             pane_zoom: self.settings.extras.pane_zoom,
