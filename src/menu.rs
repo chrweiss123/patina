@@ -1363,12 +1363,33 @@ pub fn overlay<'a>(
     let items = state_items(&state, keymap);
     let extras = extras(&state);
     let size = size_of(&items, &extras);
-    anchored(
-        state.position,
-        size,
-        edge_gap(),
-        Message::Close,
-        move || menu_widget(&items, &extras, &plugins, &modules, size, anim, highlight),
+    responsive(move |window| {
+        // A menu taller than the window scrolls, so that no entry is out of reach.
+        let (shown, scrolls) = fit(size, window.height, edge_gap());
+        let (items, extras) = (items.clone(), extras.clone());
+        let (plugins, modules) = (plugins.clone(), modules.clone());
+        anchored(
+            state.position,
+            shown,
+            edge_gap(),
+            Message::Close,
+            move || {
+                menu_widget(
+                    &items, &extras, &plugins, &modules, shown, anim, highlight, scrolls,
+                )
+            },
+        )
+    })
+    .into()
+}
+
+/// The size the card of `menu` size gets in a window `window` high (`gap` to its lower edge) and
+/// whether it scrolls: a menu that does not fit is cut to the window.
+fn fit(menu: Size, window: f32, gap: f32) -> (Size, bool) {
+    let room = (window - 2.0 * gap).max(item_height());
+    (
+        Size::new(menu.width, menu.height.min(room)),
+        menu.height > room,
     )
 }
 
@@ -1381,6 +1402,7 @@ fn menu_widget<'a>(
     size: Size,
     anim: f32,
     highlight: Option<usize>,
+    scrolls: bool,
 ) -> Element<'a, Message> {
     let mut row_index = 0;
     let mut rows: Vec<Element<'a, Message>> = items
@@ -1407,7 +1429,19 @@ fn menu_widget<'a>(
             ));
         }
     }
-    overlay::card(column(rows).spacing(0), CardKind::Menu, anim)
+    let rows: Element<'a, Message> = if scrolls {
+        // Room at the right for the scroll bar, so that it covers no shortcut.
+        iced::widget::scrollable(container(column(rows).spacing(0)).padding(Padding {
+            right: dim::space_m(),
+            ..Padding::ZERO
+        }))
+            .direction(theme::scroll_vertical())
+            .style(theme::scrollbar_style)
+            .into()
+    } else {
+        column(rows).spacing(0).into()
+    };
+    overlay::card(rows, CardKind::Menu, anim)
         .padding(menu_padding())
         .width(Length::Fixed(size.width))
         .height(Length::Fixed(size.height))
@@ -1610,6 +1644,18 @@ mod tests {
     }
 
     #[test]
+    fn a_menu_taller_than_the_window_is_cut_to_it_and_scrolls() {
+        let menu = Size::new(260.0, 800.0);
+        // Room enough: as it is.
+        assert_eq!(fit(menu, 900.0, 8.0), (menu, false));
+        assert_eq!(fit(menu, 816.0, 8.0), (menu, false));
+        // Too little: the card ends at the gap above the window's lower edge and scrolls.
+        assert_eq!(fit(menu, 600.0, 8.0), (Size::new(260.0, 584.0), true));
+        // A tiny window still shows a row.
+        assert!(fit(menu, 10.0, 8.0).0.height >= item_height());
+    }
+
+    #[test]
     fn the_menu_builds_with_a_highlight() {
         let keymap = Keymap::default();
         for highlight in [None, Some(0), Some(3), Some(9)] {
@@ -1622,7 +1668,16 @@ mod tests {
                 Vec::new(),
             );
             let items = items(true, &keymap);
-            let _ = menu_widget(&items, &[], &[], &[], size_of(&items, &[]), 1.0, highlight);
+            let _ = menu_widget(
+                &items,
+                &[],
+                &[],
+                &[],
+                size_of(&items, &[]),
+                1.0,
+                highlight,
+                false,
+            );
         }
     }
 
