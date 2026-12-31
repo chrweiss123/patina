@@ -87,6 +87,8 @@ pub enum Category {
     General,
     Layouts,
     Appearance,
+    /// The theme editor (see `theme_editor.rs`).
+    Theme,
     Meter,
     Terminal,
     Profiles,
@@ -119,10 +121,11 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 24] = [
+    pub const ALL: [Category; 25] = [
         Category::General,
         Category::Layouts,
         Category::Appearance,
+        Category::Theme,
         Category::Meter,
         Category::Terminal,
         Category::Profiles,
@@ -152,6 +155,7 @@ impl Category {
             Category::General => "General",
             Category::Appearance => "Appearance",
             Category::Terminal => "Terminal",
+            Category::Theme => "Theme",
             Category::Meter => "Performance meter",
             Category::Profiles => "Profiles",
             Category::Snippets => "Snippets",
@@ -353,7 +357,7 @@ impl Section {
     pub const fn pages(self) -> &'static [Category] {
         match self {
             Section::General => &[Category::General, Category::Layouts],
-            Section::Appearance => &[Category::Appearance, Category::Meter],
+            Section::Appearance => &[Category::Appearance, Category::Theme, Category::Meter],
             Section::Terminal => &[
                 Category::Terminal,
                 Category::Profiles,
@@ -658,6 +662,8 @@ pub enum Message {
     Item(items::Msg),
     /// A message of the shortcut editor page.
     Keys(settings_keys::Msg),
+    /// A message of the "Theme" page.
+    Theme(crate::theme_editor::Msg),
     /// A message of the "Hosts & Broadcast" page.
     Hosts(settings_hosts::Msg),
     /// A message of the "Tunnels" page.
@@ -770,6 +776,8 @@ pub enum Outcome {
     Transfer(settings_transfer::Request),
     /// "Delete search index…" was confirmed (the index is the application's).
     DeleteSearchIndex,
+    /// Something for the theme editor (the folder was changed: reload it, use a scheme).
+    Theme(crate::theme_editor::Request),
     /// Something for the VPN profiles (their file and keys are the application's).
     Vpn(settings_vpn::Request),
     /// Something for the vault (it is the application's).
@@ -841,6 +849,8 @@ pub struct State {
     pub editor: settings_editor::State,
     /// State of the "Export & Import" page (the areas and paths, what the application shows).
     pub transfer: settings_transfer::State,
+    /// The theme editor.
+    pub theme: crate::theme_editor::State,
     pub vpn: settings_vpn::State,
     /// The "Modules" page.
     pub modules: crate::modules::page::State,
@@ -920,6 +930,7 @@ impl State {
             selections: settings_selections::State::default(),
             editor: settings_editor::State::default(),
             transfer: settings_transfer::State::default(),
+            theme: crate::theme_editor::State::default(),
             vpn: settings_vpn::State::default(),
             modules: crate::modules::page::State::default(),
             on: crate::commands_facts::ModuleSet::default(),
@@ -1511,6 +1522,7 @@ impl State {
                         }
                         Category::Tunnels => self.tunnels.open(base),
                         Category::Meter => self.meter.open(base),
+                        Category::Theme => self.theme.open(self.theme.dir.clone()),
                         Category::Extras => self.extras.open(),
                         Category::Rules => self.rules.open(base),
                         Category::Transfer => self.transfer.open(self.hosts.lists_path()),
@@ -1614,6 +1626,10 @@ impl State {
                 .transfer
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Transfer),
+            Message::Theme(msg) => self
+                .theme
+                .update(msg, current.appearance.scheme.id())
+                .map_or(Outcome::Nothing, Outcome::Theme),
             Message::Vpn(msg) => self.vpn.update(msg).map_or(Outcome::Nothing, Outcome::Vpn),
             Message::Secrets(msg) => self
                 .secrets
@@ -2410,6 +2426,7 @@ impl State {
                 settings_pages::page(sections)
             }
             Category::Meter => settings_meter::view(&self.meter, settings, &self.plugins.rows),
+            Category::Theme => self.theme.view(settings),
             Category::Profiles => settings_profiles::view(&self.profiles, settings),
             Category::Snippets => settings_snippets::view(&self.snippets, settings),
             Category::Layouts => settings_layouts::view(
@@ -4891,6 +4908,7 @@ mod tests {
                 light: false,
                 tokens: *schemes::Scheme::Graphite.tokens(),
                 palette: schemes::Scheme::Graphite.palette().clone(),
+                semantic: schemes::Semantic::NONE,
             })
             .unwrap()
         };
@@ -5009,6 +5027,7 @@ mod tests {
                 "General",
                 "Layouts",
                 "Appearance",
+                "Theme",
                 "Performance meter",
                 "Terminal",
                 "Profiles",

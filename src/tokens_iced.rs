@@ -146,6 +146,14 @@ mod tests {
             "themefile.rs",
             "parses the colours of the user's theme files",
         ),
+        (
+            "accent.rs",
+            "reads the user's accent hex and picks black or white text on it by contrast",
+        ),
+        (
+            "theme_editor.rs",
+            "black under a translucent window color, to flatten it like the interface does",
+        ),
         ("tokens_iced.rs", "the converter and its tests"),
         (
             "ui/tokens.rs",

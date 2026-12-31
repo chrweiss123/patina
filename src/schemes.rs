@@ -47,6 +47,25 @@ pub struct SchemeDef {
     pub light: bool,
     pub tokens: &'static Tokens,
     pub palette: &'static Palette,
+    pub semantic: Semantic,
+}
+
+/// Status colours a custom scheme sets itself; `None`: the design tokens' own.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Semantic {
+    pub success: Option<Color>,
+    pub warning: Option<Color>,
+    pub danger: Option<Color>,
+    pub info: Option<Color>,
+}
+
+impl Semantic {
+    pub const NONE: Semantic = Semantic {
+        success: None,
+        warning: None,
+        danger: None,
+        info: None,
+    };
 }
 
 /// A handle to a scheme definition (see the module notes). Two handles are equal when they
@@ -97,6 +116,10 @@ impl Scheme {
     }
     pub fn palette(self) -> &'static Palette {
         self.0.palette
+    }
+    /// The status colours the scheme sets itself (custom schemes only).
+    pub fn semantic(self) -> Semantic {
+        self.0.semantic
     }
     #[cfg(test)]
     pub fn is_custom(self) -> bool {
@@ -186,6 +209,7 @@ pub struct CustomDef {
     pub light: bool,
     pub tokens: Tokens,
     pub palette: Palette,
+    pub semantic: Semantic,
 }
 
 /// Makes the definition a [`Scheme`]; an equal earlier one is reused. `None`: [`MAX_LEAKED`] is used up.
@@ -198,6 +222,7 @@ pub fn intern(def: CustomDef) -> Option<Scheme> {
             && d.light == def.light
             && *d.tokens == def.tokens
             && *d.palette == def.palette
+            && d.semantic == def.semantic
     }) {
         return Some(*found);
     }
@@ -210,6 +235,7 @@ pub fn intern(def: CustomDef) -> Option<Scheme> {
         light: def.light,
         tokens: Box::leak(Box::new(def.tokens)),
         palette: Box::leak(Box::new(def.palette)),
+        semantic: def.semantic,
     })));
     leaked.push(scheme);
     Some(scheme)
@@ -251,6 +277,7 @@ pub fn placeholder(id: &str) -> Option<Scheme> {
         light: false,
         tokens: &theme::DARK,
         palette: &PATINA_DARK,
+        semantic: Semantic::NONE,
     })));
     list.push(scheme);
     Some(scheme)
@@ -272,6 +299,7 @@ static DARK_DEF: SchemeDef = SchemeDef {
     light: false,
     tokens: &theme::DARK,
     palette: &PATINA_DARK,
+    semantic: Semantic::NONE,
 };
 static LIGHT_DEF: SchemeDef = SchemeDef {
     id: "patina-light",
@@ -279,6 +307,7 @@ static LIGHT_DEF: SchemeDef = SchemeDef {
     light: true,
     tokens: &theme::LIGHT,
     palette: &PATINA_LIGHT,
+    semantic: Semantic::NONE,
 };
 
 // ---- Building a scheme from a short description ----
@@ -581,6 +610,7 @@ static BLUE_WHITE_DEF: SchemeDef = SchemeDef {
     light: true,
     tokens: &BLUE_WHITE_TOKENS,
     palette: &BLUE_WHITE_PALETTE,
+    semantic: Semantic::NONE,
 };
 
 // ---- Deep Blue (dark) ----
@@ -651,6 +681,7 @@ static DEEP_BLUE_DEF: SchemeDef = SchemeDef {
     light: false,
     tokens: &DEEP_BLUE_TOKENS,
     palette: &DEEP_BLUE_PALETTE,
+    semantic: Semantic::NONE,
 };
 
 // ---- Graphite (dark, neutral grey) ----
@@ -721,6 +752,7 @@ static GRAPHITE_DEF: SchemeDef = SchemeDef {
     light: false,
     tokens: &GRAPHITE_TOKENS,
     palette: &GRAPHITE_PALETTE,
+    semantic: Semantic::NONE,
 };
 
 // ---- Paper (light, neutral) ----
@@ -791,6 +823,7 @@ static PAPER_DEF: SchemeDef = SchemeDef {
     light: true,
     tokens: &PAPER_TOKENS,
     palette: &PAPER_PALETTE,
+    semantic: Semantic::NONE,
 };
 
 // ---- High Contrast (dark) ----
@@ -861,6 +894,7 @@ static HIGH_CONTRAST_DEF: SchemeDef = SchemeDef {
     light: false,
     tokens: &HIGH_CONTRAST_TOKENS,
     palette: &HIGH_CONTRAST_PALETTE,
+    semantic: Semantic::NONE,
 };
 
 // ---- Contrast (WCAG 2.x) ----
@@ -1282,6 +1316,7 @@ mod tests {
             light: false,
             tokens: theme::DARK,
             palette: PATINA_DARK.clone(),
+            semantic: Semantic::NONE,
         };
         let a = intern(def("One")).unwrap();
         let b = intern(def("One")).unwrap();
@@ -1300,6 +1335,7 @@ mod tests {
             light: true,
             tokens: *Scheme::Paper.tokens(),
             palette: Scheme::Paper.palette().clone(),
+            semantic: Semantic::NONE,
         })
         .unwrap();
         set_custom(vec![custom_scheme]);

@@ -234,6 +234,7 @@ mod test_env;
 #[cfg(test)]
 mod test_https;
 mod theme;
+mod theme_editor;
 mod themefile;
 mod ticker;
 mod timestamp;
@@ -4983,6 +4984,7 @@ impl App {
             dialog.selections.open(&self.selections.list);
             dialog.editor.file_left = self.editor_history.file_left();
             dialog.editor.show(self.editor_history.hosts());
+            dialog.theme.dir.clone_from(&self.themes_dir.path);
             self.settings_dialog = Some(dialog);
             self.update_check = self.update_check.reopened();
         }
@@ -5153,6 +5155,7 @@ impl App {
             settings_ui::Outcome::Broadcast(request) => self.broadcast_settings_request(request),
             settings_ui::Outcome::Editor(request) => self.editor_settings_request(request),
             settings_ui::Outcome::Transfer(request) => self.transfer_request(request),
+            settings_ui::Outcome::Theme(request) => self.theme_request(request),
             settings_ui::Outcome::DeleteSearchIndex => self.search_delete_index(),
             settings_ui::Outcome::Vpn(request) => self.vpn_request(request),
             settings_ui::Outcome::Secrets(request) => self.secrets_request(request),
@@ -5741,6 +5744,30 @@ impl App {
             config::SavedFile::Workspaces => self.workspaces_edited_on_disk(),
         }
         true
+    }
+
+    /// The theme editor changed the files: read the folder now, and use the theme if asked.
+    fn theme_request(&mut self, request: theme_editor::Request) -> Task<Message> {
+        let theme_editor::Request::Reload { select } = request;
+        let Some(dir) = self.themes_dir.path.clone() else {
+            return Task::none();
+        };
+        for notice in themefile::reload(Some(&dir)) {
+            self.add_notice(notice);
+        }
+        self.themes_dir.stamp = themefile::dir_stamp(&dir);
+        if let Some(stem) = select {
+            if let Some(setting) =
+                config::SchemeSetting::from_id(&format!("{}{stem}", schemes::CUSTOM_PREFIX))
+            {
+                self.settings.appearance.scheme = setting;
+            }
+        }
+        self.refresh_scheme_settings();
+        self.apply_settings();
+        self.save_settings();
+        self.dialog_reload();
+        Task::none()
     }
 
     /// Re-reads the color scheme files if the folder changed. A scheme that is in use and was edited
@@ -6458,6 +6485,13 @@ impl App {
 
     /// What the window `win` shows.
     fn render<'a>(&'a self, win: &'a Win) -> Element<'a, Message> {
+        // An open draft of the theme editor is what the interface shows meanwhile.
+        ui::set_preview(
+            self.settings_dialog
+                .as_ref()
+                .filter(|dialog| dialog.category == settings_ui::Category::Theme)
+                .and_then(|dialog| dialog.theme.preview_look()),
+        );
         self.present_view_begin();
         if let Some(custom) = &win.customize {
             return self.customize_render(win, custom);
@@ -18676,7 +18710,7 @@ mod tests {
             }
         }
         assert_eq!(
-            flipped, 31,
+            flipped, 32,
             "every switch of the General, Terminal and Hosts pages"
         );
     }

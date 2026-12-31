@@ -7160,6 +7160,7 @@ mod tests {
             light: true,
             tokens: *Scheme::Paper.tokens(),
             palette: Scheme::Paper.palette().clone(),
+            semantic: schemes::Semantic::NONE,
         })
         .unwrap();
         schemes::set_custom(vec![custom]);
