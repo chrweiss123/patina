@@ -61,7 +61,8 @@ pub const BUILTIN: &[Builtin] = &[
     Builtin {
         view: "search.panel",
         title: "Semantic search",
-        module: "",
+        // It works through the AI gate: with the `ai` module off the panel does nothing.
+        module: "ai",
         panel: Panel::Search,
     },
     Builtin {

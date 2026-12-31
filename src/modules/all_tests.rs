@@ -190,6 +190,20 @@ fn a_module_that_is_off_is_gone_everywhere_and_back_when_on() {
                 "{id}: the page {page} of {module}"
             );
         }
+        // The dock tabs of the panels of a module.
+        for (module, view) in [
+            ("ai", "ai.chat"),
+            ("ai", "ai.agent"),
+            ("ai", "search.panel"),
+            ("files", "files.tree"),
+            ("relay", "remote.panel"),
+        ] {
+            assert_eq!(
+                off.docks.contains(view),
+                !gone.contains(&module),
+                "{id}: the dock tab {view} of {module}"
+            );
+        }
         // Back on: the module and what went with it.
         for module in gone.iter().rev() {
             let _ = app.switch_module(module, true);
@@ -246,4 +260,38 @@ fn all_modules_off_and_on_again_in_any_order_loses_nothing() {
         (Vec::<String>::new(), Vec::<String>::new())
     );
     let _ = key_command;
+}
+
+/// Every page of the settings and the window itself build while `off` modules are off, in both
+/// languages, and a page of a module that is off is not the one shown.
+fn builds_without(off: &[&str]) {
+    let _reset = super::probe::ResetLanguage;
+    for lang in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
+        crate::i18n::set_language(lang);
+        let mut app = crate::test_env::app();
+        for id in off {
+            let _ = app.switch_module(id, false);
+        }
+        app.open_settings();
+        let _ = app.view();
+        for category in crate::settings_ui::Category::ALL {
+            let _ = app.update(crate::Message::Settings(
+                crate::settings_ui::Message::Select(category),
+            ));
+            let shown = app.settings_dialog.as_ref().unwrap().category;
+            assert!(
+                app.settings_dialog.as_ref().unwrap().page_on(shown),
+                "{off:?}: {category:?} showed {shown:?}"
+            );
+            let _ = app.view();
+        }
+    }
+}
+
+#[test]
+fn the_window_and_every_settings_page_build_with_a_module_off_and_with_all_off() {
+    for id in ids() {
+        builds_without(&[id]);
+    }
+    builds_without(&ids());
 }
