@@ -530,9 +530,7 @@ impl State {
             Msg::CancelDelete => self.confirm_delete = None,
             Msg::ConfirmDelete(stem) => {
                 self.confirm_delete = None;
-                let Some(path) = self.path_of(&stem) else {
-                    return None;
-                };
+                let path = self.path_of(&stem)?;
                 match std::fs::remove_file(&path) {
                     Ok(()) => {
                         if self.editing.as_deref() == Some(stem.as_str()) {
@@ -581,9 +579,7 @@ impl State {
                 }
             }
             Msg::Save => {
-                let Some(draft) = self.draft.clone() else {
-                    return None;
-                };
+                let draft = self.draft.clone()?;
                 let editing = self.editing.clone();
                 match self.store(&draft, editing.as_deref()) {
                     Ok(stem) => {
@@ -866,7 +862,7 @@ impl State {
             row![
                 field(
                     "theme-name",
-                    &tr("Name"),
+                    tr("Name"),
                     &draft.name,
                     Msg::Name,
                     Length::Fill
@@ -989,7 +985,7 @@ impl State {
         let import = row![
             field(
                 "theme-import",
-                &tr("Full path of a theme file"),
+                tr("Full path of a theme file"),
                 &self.import_path,
                 Msg::ImportPath,
                 Length::Fill
@@ -1004,7 +1000,7 @@ impl State {
         .align_y(Alignment::Center);
         let mut export = row![field(
             "theme-export",
-            &tr("Full path of the new file"),
+            tr("Full path of the new file"),
             &self.export_path,
             Msg::ExportPath,
             Length::Fill
