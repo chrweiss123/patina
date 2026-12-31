@@ -171,7 +171,12 @@ mod tests {
         fs::create_dir_all(config.parent().unwrap()).unwrap();
         let mut settings = crate::config::Settings::default();
         settings.general.language = LanguageSetting::German;
-        crate::settings_app::file::write(&config, &settings).unwrap();
+        crate::settings_app::file::write(
+            &config,
+            &settings,
+            &mut crate::config::Backups::default(),
+        )
+        .unwrap();
         assert_eq!(
             super::language_setting(Some(&config), false),
             LanguageSetting::German
