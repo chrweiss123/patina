@@ -14,7 +14,7 @@ use crate::plugin::secret::SecretError;
 use super::Secrets;
 
 /// The schema of the items (the `xdg:schema` attribute).
-const SCHEMA: &str = "io.github.chrweiss123.Patina.VpnKeys";
+pub(crate) const SCHEMA: &str = "io.github.chrweiss123.Patina.VpnKeys";
 
 fn attributes(profile: &str) -> HashMap<&str, &str> {
     HashMap::from([

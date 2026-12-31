@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Two sections of the "Hosts & Broadcast" settings page: how hosts are reached (the
-//! `[[connection]]` tables of `hosts.toml`, see `hosts::lists`) and the serial consoles
+//! connection types of `inventory.json`, see `inventory_lists`) and the serial consoles
 //! (`serial.toml`, see `serial.rs`). Both are plain text editors like the host notes: one entry
 //! per line, checked after every edit, written on Save only (never through the config).
 
@@ -120,7 +120,7 @@ impl Page {
         }
     }
 
-    /// The page is shown: read both files (`lists_path`: `hosts.toml`).
+    /// The page is shown: read both files (`lists_path`: `inventory.json`).
     pub fn open(&mut self, lists_path: Option<&Path>) {
         let connections = match lists_path {
             Some(path) => crate::inventory_lists::load_file(path).map(|file| file.connections),
