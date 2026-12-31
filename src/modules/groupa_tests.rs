@@ -59,3 +59,46 @@ fn a_block_command_that_the_palette_lists_runs_when_it_is_chosen() {
         "choosing the palette entry did nothing"
     );
 }
+
+#[test]
+fn every_panel_of_these_modules_opens_and_draws_in_either_dock_in_both_languages() {
+    use crate::bars_store::{Place, Side};
+    use crate::customize::docks;
+    let _reset = ResetLanguage;
+    let mut app = app();
+    let _ = app.run_user_command("ui.customize");
+    for lang in [Lang::En, Lang::De] {
+        i18n::set_language(lang);
+        for view in ["files.tree", "ai.chat", "ai.agent", "search.panel"] {
+            let panel = docks::builtin_view(view).unwrap().panel;
+            for (place, side) in [(Place::Left, Side::Left), (Place::Right, Side::Right)] {
+                let _ = app.update(crate::Message::Customize(crate::customize::Msg::Place(
+                    view.to_owned(),
+                    place,
+                )));
+                let _ = app.toggle_sidebar(panel);
+                assert!(app.w.sidebar.shows(panel), "{view}");
+                assert_eq!(app.sidebar_side(&app.w), side, "{view}");
+                let _ = app.view();
+                let _ = app.toggle_sidebar(panel);
+                assert!(app.w.sidebar.open.is_none(), "{view}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_command_that_types_into_a_pane_names_the_right_to_do_so() {
+    let app = app();
+    let right = |name: &str| {
+        app.keymap
+            .registry()
+            .get(&id(name))
+            .and_then(|c| c.right.clone())
+            .map(|r| r.0)
+    };
+    // The same right as a paste (`edit.paste`).
+    assert_eq!(right("edit.paste").as_deref(), Some("pane.send"));
+    assert_eq!(right("blocks.run-again").as_deref(), Some("pane.send"));
+    assert_eq!(right("filler.insert").as_deref(), Some("secrets.read"));
+}
