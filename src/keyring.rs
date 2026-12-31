@@ -24,7 +24,7 @@ use crate::i18n::tr;
 use crate::plugin::secret::{SecretError, SecretStore, Token, TokenState};
 
 /// The schema of Patina's items (the `xdg:schema` attribute).
-const SCHEMA: &str = "io.github.chrweiss123.Patina.PluginToken";
+pub(crate) const SCHEMA: &str = "io.github.chrweiss123.Patina.PluginToken";
 const CONTENT_TYPE: &str = "text/plain";
 
 /// The Secret Service of the session (tests: of a private bus).
@@ -364,6 +364,35 @@ pub(crate) mod tests {
                 ("patina-plugin", "alarm-feed/api-key"),
                 ("patina-plugin-key", "unsigned"),
             ])
+        );
+    }
+
+    /// The first start of 3.0 renames the folders of 2.x and nothing in the keyring: every kind
+    /// of item keeps its schema, so what 2.x saved is found by the code that reads it (a plugin
+    /// token of a plugin with the same name and key, a relay's access, the identity and pairing
+    /// secrets of a device, the keys of a VPN profile). Items of what 3.0 does not read (a relay
+    /// or plugin of 2.x nobody registers again) stay in the keyring until the user removes them
+    /// there; Patina never deletes an item it did not make for the thing in use.
+    #[test]
+    fn the_schemas_of_every_keyring_item_of_2x_are_unchanged() {
+        use crate::modules::{relay, tunnels};
+        assert_eq!(
+            [
+                SCHEMA,
+                relay::paths::access::SCHEMA,
+                relay::team::keys::SCHEMA,
+                relay::devices::keys::IDENTITY_SCHEMA,
+                relay::devices::keys::PAIR_SCHEMA,
+                tunnels::vpn::keys::SCHEMA,
+            ],
+            [
+                "io.github.chrweiss123.Patina.PluginToken",
+                "io.github.chrweiss123.Patina.RelayAccess",
+                "io.github.chrweiss123.Patina.RelayTeam",
+                "io.github.chrweiss123.Patina.RemoteIdentity",
+                "io.github.chrweiss123.Patina.RemotePairSecret",
+                "io.github.chrweiss123.Patina.VpnKeys",
+            ]
         );
     }
 

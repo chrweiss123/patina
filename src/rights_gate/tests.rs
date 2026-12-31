@@ -107,7 +107,7 @@ fn the_names_of_the_host_are_mapped_to_the_catalogue() {
         ("log", None),
         ("timer", None),
         ("settings", None),
-        ("events.publish", None),
+        ("events.publish", Some("data.channel.publish")),
         ("dock.refresh", None),
     ] {
         assert_eq!(engine_right(host).as_deref(), engine, "{host}");
@@ -280,4 +280,21 @@ mod with_the_real_engine {
         );
         assert!(rights_app::asking());
     }
+}
+
+#[test]
+fn publishing_an_event_asks_the_engine_so_the_policy_can_forbid_it() {
+    let (gate, engine) = gate(&["events.publish"]);
+    assert_eq!(
+        gate.check(&id(), &right("events.publish"), None),
+        Gate::Allow
+    );
+    engine.answers.lock().unwrap().insert(
+        "data.channel.publish".to_owned(),
+        Gate::Deny("policy".to_owned()),
+    );
+    assert!(matches!(
+        gate.check(&id(), &right("events.publish"), None),
+        Gate::Deny(_)
+    ));
 }

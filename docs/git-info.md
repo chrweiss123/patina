@@ -37,13 +37,6 @@ git_info = false
 
 It is on by default. Without a `git` program on `PATH` nothing is shown, and nothing runs.
 
-## Plugins
-
-A plugin you granted the right `pane.git` (see [Plugins](plugins.md)) gets the branch, the
-upstream's branch name and the remote's host and repository path of the active pane, as the
-Git info found them: never a user name or password from the remote's address. The official
-plugin **GitHub** uses it to show the pull request and CI status of your branch. With the Git info switched off, plugins get nothing.
-
 ## Limits
 
 - Local panes only. Panes of hosts, tmux panes, SSH tunnel consoles, and panes with a remote

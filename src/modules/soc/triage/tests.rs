@@ -625,8 +625,10 @@ fn bypasses_of_the_old_denylist_are_refused() {
             "{command}"
         );
     }
+    // Not even a set that may use sudo reads credentials.
+    assert!(check_command("sudo cat /etc/shadow", true, &no_rules()).is_err());
     assert_eq!(
-        check_command("sudo cat /etc/shadow", true, &no_rules()),
+        check_command("sudo cat /etc/passwd", true, &no_rules()),
         Ok(())
     );
 }
@@ -1322,5 +1324,94 @@ fn reading_commands_of_other_families_still_pass() {
             check_command(command, false, &no_rules()).is_ok(),
             "{command}"
         );
+    }
+}
+
+#[test]
+fn credential_files_are_never_read() {
+    for path in [
+        "~/.ssh/id_ed25519",
+        "~/.ssh/id_ed25519_sk",
+        "~/.ssh/id_*",
+        "~/.ssh/*",
+        "/home/ops/.ssh/id_rsa",
+        "/home/ops/.ssh/backup/authorized_keys",
+        "/etc/shadow",
+        "/etc/gshadow-",
+        "/etc/ssh/ssh_host_ed25519_key",
+        "/etc/ssl/private/site.pem",
+        "/srv/app/server.key",
+        "~/vault.kdbx",
+        "~/Documents/Passwords.KDBX",
+        "~/.gnupg/private-keys-v1.d/x.key",
+        "~/.aws/credentials",
+        "~/.kube/config",
+        "~/.netrc",
+        "~/.pgpass",
+        "~/.git-credentials",
+        "~/.npmrc",
+        "~/.bash_history",
+        "~/.local/share/keyrings/login.keyring",
+        "~/.config/patina/config.toml",
+        "~/.config/patina/ai.toml",
+        "~/.local/share/patina/secrets/token",
+        "/var/lib/app/api_token",
+        "/opt/app/.env",
+        "/opt/app/.env.production",
+        "/proc/1/environ",
+        "/proc/self/mem",
+        "~/.mozilla/firefox/x.default/logins.json",
+        // A pattern that points at them, and a bulk read where they live.
+        "/etc/s*",
+        "/etc/sh*",
+        "~/*",
+        "/etc/*",
+        "/home/*",
+        "/root/*",
+        "~/.ss?/id_rsa",
+        "/etc/[s]hadow",
+    ] {
+        for command in ["cat", "head -n 5", "tail -n 5"] {
+            let full = format!("{command} {path}");
+            assert!(check(&full).is_err(), "{full}");
+        }
+        let full = format!("grep root {path}");
+        assert!(check(&full).is_err(), "{full}");
+    }
+    for path in [
+        "/etc/passwd",
+        "/etc/hosts",
+        "/etc/os-release",
+        "/etc/ssh/sshd_config",
+        "/etc/ssh/ssh_host_ed25519_key.pub",
+        "~/.ssh/authorized_keys",
+        "/root/.ssh/authorized_keys",
+        "~/.ssh/id_*.pub",
+        "~/.ssh/config",
+        "/etc/cron.d/*",
+        "/etc/pass*",
+        "/var/log/auth.log",
+        "/proc/1/cmdline",
+        "~/.bashrc",
+        "~/.config/fish/config.fish",
+    ] {
+        let full = format!("cat {path}");
+        assert_eq!(check(&full), Ok(()), "{full}");
+    }
+}
+
+#[test]
+fn no_word_of_a_built_in_set_names_a_credential() {
+    for set in &load(None, &no_rules()).sets {
+        for command in &set.commands {
+            for word in command.split_whitespace() {
+                let parts: Vec<&str> = word.split('/').filter(|p| !p.is_empty()).collect();
+                assert!(
+                    !allow::holds_credentials_for_test(&parts),
+                    "{}: {command}",
+                    set.name
+                );
+            }
+        }
     }
 }

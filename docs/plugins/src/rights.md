@@ -20,7 +20,7 @@ script gets `denied` for it. Every call is checked again at run time.
 | `pane.send` | the pane | typing text into a pane (every use asks) |
 | `commands.run` | the command id | running a command of Patina or another plugin |
 | `events.<kind>` | | receiving events of that kind ([events](dock-data.md)) |
-| `events.publish` | | publishing events of its own |
+| `events.publish` | | publishing events of its own (also asks the engine right `data.channel.publish`, so a policy can forbid it) |
 | `ui.toast` | | a short notice |
 | `clipboard.write` | | putting text on the clipboard |
 | `settings` | the key | reading and changing its own settings |

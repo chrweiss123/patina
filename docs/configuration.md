@@ -92,7 +92,7 @@ folder = ""                # empty = $XDG_DOCUMENTS_DIR/patina-protokolle; or an
 keep_days = 0              # delete logs older than this many days; 0 = never (0 to 3650)
 auto_hosts = ""            # host patterns that start the log by themselves, comma-separated; empty = never
 redact = ["secret"]        # ticked in exports: "ip", "host", "user", "secret", "email", "custom"
-redact_patterns = []       # own redaction patterns (regular expressions), at most 16
+redact_patterns = []       # own redaction patterns (regular expressions), at most 16; Settings → Terminal → Redaction, independent of the case module
 
 [presentation]             # presentation mode, see presentation-mode.md (on/off is not saved)
 mask = ["ip", "host", "user", "secret", "email", "custom"]  # what it masks; "custom" = redact_patterns

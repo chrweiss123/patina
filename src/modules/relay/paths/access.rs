@@ -23,7 +23,7 @@ use crate::plugin::secret::SecretError;
 use super::relays::RelayFingerprint;
 
 /// The schema of the items (the `xdg:schema` attribute).
-const SCHEMA: &str = "io.github.chrweiss123.Patina.RelayAccess";
+pub(crate) const SCHEMA: &str = "io.github.chrweiss123.Patina.RelayAccess";
 
 fn attributes(relay: &RelayFingerprint) -> HashMap<&str, &str> {
     HashMap::from([

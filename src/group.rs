@@ -20,7 +20,9 @@ use crate::theme;
 /// Identifier of an opened group; all tabs of one group share it.
 pub type GroupId = u64;
 
-/// Default number of panes per tab before a group is spread over several tabs.
+/// Default number of panes per tab before a group is spread over several tabs (the debug group
+/// and the tests; the app takes the setting).
+#[cfg(any(test, debug_assertions))]
 pub const DEFAULT_PER_TAB: usize = 12;
 
 /// Longest group name kept in tab titles (leaves room for " (12/12)").

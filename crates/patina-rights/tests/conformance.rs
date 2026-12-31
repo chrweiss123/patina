@@ -451,7 +451,7 @@ fn stored_grants_come_back_and_bad_ones_are_skipped() {
     };
     let mut fresh = Engine::new();
     fresh.load_policy(Policy {
-        lock: vec![pat("pane.git")],
+        lock: vec![pat("clipboard.write")],
         ..Policy::default()
     });
     let mut records = stored;
@@ -465,7 +465,7 @@ fn stored_grants_come_back_and_bad_ones_are_skipped() {
             grant: always,
         },
         GrantRecord {
-            key: key(Who::Subject(plugin("a")), "pane.git"),
+            key: key(Who::Subject(plugin("a")), "clipboard.write"),
             grant: always,
         },
         GrantRecord {
@@ -508,16 +508,8 @@ fn a_policy_loaded_later_still_wins_over_stored_grants() {
 }
 
 #[test]
-fn every_2x_plugin_right_maps_to_rights_that_exist() {
+fn the_dock_points_each_have_a_right() {
     let c = Catalog::builtin();
-    for (old, new) in V2_PLUGIN_RIGHTS {
-        assert!(!new.is_empty(), "{old}");
-        for id in new {
-            assert!(c.get(&r(id)).is_some(), "{old} -> {id}");
-        }
-    }
-    let olds: std::collections::BTreeSet<_> = V2_PLUGIN_RIGHTS.iter().map(|(o, _)| *o).collect();
-    assert_eq!(olds.len(), 25);
     // The dock points of the page each have a right.
     for id in [
         "dock.sidebar",

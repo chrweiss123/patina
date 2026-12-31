@@ -203,7 +203,6 @@ const ROWS: &[Row] = &[
     ("dock.statusbar",   A, K, D, D, 0, NO_ROLES),
     ("dock.settings",    A, K, D, D, 0, NO_ROLES),
     ("data.channel.publish", A, K, D, D, POWERFUL | NAMED, NO_ROLES),
-    ("data.channel.read",    A, K, D, D, NAMED, NO_ROLES),
     // Events a plugin or script may receive (`Output` never carries text).
     ("events.pane",    A, K, D, D, 0, NO_ROLES),
     ("events.focus",   A, K, D, D, 0, NO_ROLES),
@@ -215,32 +214,25 @@ const ROWS: &[Row] = &[
     ("events.setting", A, A, D, D, 0, NO_ROLES),
     ("events.module",  A, A, D, D, 0, NO_ROLES),
     ("events.custom",  A, K, D, D, 0, NO_ROLES),
-    ("events.rule",    A, K, D, D, 0, NO_ROLES),
     // Panes.
     ("pane.read",      A, K, D, D, READS, NO_ROLES),
     ("pane.selection", A, K, D, D, READS, NO_ROLES),
     ("pane.host",      A, K, D, D, READS, NO_ROLES),
     ("pane.send",      A, E, D, D, POWERFUL, NO_ROLES),
-    ("pane.git",       A, K, D, D, 0, NO_ROLES),
     ("commands.invoke", A, K, D, D, NAMED, NO_ROLES),
     // Clipboard, notifications, store, network.
     ("clipboard.write",   A, K, D, D, 0, NO_ROLES),
     ("clipboard.history", A, D, D, D, USER_ONLY, NO_ROLES),
-    ("notify.desktop", A, K, D, D, 0, NO_ROLES),
     ("notify.toast",   A, A, D, D, 0, NO_ROLES),
     ("store.use",      A, A, D, D, 0, NO_ROLES),
     ("net.fetch",      A, K, D, D, POWERFUL | NAMED, NO_ROLES),
     ("net.token",      A, K, D, D, POWERFUL | NAMED, NO_ROLES),
-    ("inventory.provide", A, K, D, D, 0, NO_ROLES),
-    ("snippets.read",     A, K, D, D, 0, NO_ROLES),
     ("rules.suggest", A, K, D, D, 0, NO_ROLES),
-    ("ioc.enrich",    A, K, D, D, 0, NO_ROLES),
     ("rules.auto",    A, D, D, D, USER_ONLY, NO_ROLES),
     ("rules.plugin",  A, D, D, D, USER_ONLY, NO_ROLES),
     // Never granted to plugins (files and programs of API 3 to 5).
     ("fs.read",  A, D, K, D, NO_PLUGIN | NAMED, NO_ROLES),
     ("exec.run", A, D, D, D, POWERFUL | USER_ONLY, NO_ROLES),
-    ("plugin.fs", A, D, D, D, POWERFUL | USER_ONLY, NO_ROLES),
     // Secrets (script access: Free = Allow, Confirm = AskEach, Blocked = Deny).
     ("secrets.read",   A, E, D, E, POWERFUL | NAMED, NO_ROLES),
     ("secrets.list",   A, K, D, D, NAMED, NO_ROLES),
@@ -396,6 +388,23 @@ mod tests {
     }
 
     #[test]
+    fn rights_nothing_ever_checked_are_gone() {
+        let c = Catalog::builtin();
+        for dead in [
+            "ioc.enrich",
+            "events.rule",
+            "pane.git",
+            "notify.desktop",
+            "inventory.provide",
+            "snippets.read",
+            "plugin.fs",
+            "data.channel.read",
+        ] {
+            assert!(c.get(&Right(dead.into())).is_none(), "{dead}");
+        }
+    }
+
+    #[test]
     fn powerful_set_is_the_rule_of_api_3_to_5() {
         let c = Catalog::builtin();
         let r = |s: &str| Right(s.into());
@@ -404,7 +413,7 @@ mod tests {
         assert!(c.powerful_set(&[r("pane.host"), r("data.channel.publish")]));
         assert!(!c.powerful_set(&[r("pane.read"), r("dock.command")]));
         assert!(!c.powerful_set(&[r("pane.send"), r("net.fetch")]));
-        assert!(!c.powerful_set(&[r("pane.git"), r("net.fetch")]));
+        assert!(!c.powerful_set(&[r("clipboard.write"), r("net.fetch")]));
         assert!(!c.powerful_set(&[r("data.channel.publish")]));
     }
 }

@@ -559,6 +559,68 @@ fn plugin_commands_never_take_a_chord_that_is_in_use() {
     assert!(keymap.overrides().contains_key("plugin.alarms.show"));
 }
 
+/// A chord that a line of the user keeps for the command of a plugin that is not loaded runs
+/// nothing, is no clash and does not keep another plugin from its default; the line stays and
+/// wins again when its plugin is back.
+#[test]
+fn the_chord_of_an_unloaded_plugin_command_is_dormant_and_comes_back() {
+    let mut overrides = BTreeMap::new();
+    overrides.insert("plugin.alarms.show".to_owned(), "ctrl+alt+j".to_owned());
+    let (mut keymap, notices) = Keymap::from_overrides(&overrides);
+    assert!(notices.is_empty(), "{notices:?}");
+    assert_eq!(keymap.overrides(), overrides, "the line is kept");
+    let ctrl_alt = Modifiers::CTRL | Modifiers::ALT;
+    assert_eq!(
+        pressed(&keymap, character("j"), ctrl_alt),
+        None,
+        "it runs nothing"
+    );
+    assert!(keymap
+        .clashes("pane.maximize", &chord("ctrl+alt+j"))
+        .is_empty());
+    assert!(!keymap
+        .ids()
+        .iter()
+        .any(|id| id.as_str().starts_with("plugin.")));
+    // Another plugin may have the chord as its default meanwhile.
+    keymap.sync_plugin_commands(vec![PluginCommand {
+        plugin: "other".into(),
+        command: "go".into(),
+        title: "Other: go".into(),
+        default: Some(chord("ctrl+alt+j")),
+        ..PluginCommand::default()
+    }]);
+    assert_eq!(
+        keymap.chord_of("plugin.other.go"),
+        Some(chord("ctrl+alt+j"))
+    );
+    // Its plugin is back: the user's line has the chord again (a plugin default never takes
+    // a chord that is in use), and nothing was lost.
+    let mut both = plugin_commands();
+    both.retain(|c| c.command == "show");
+    both[0].default = None;
+    keymap.sync_plugin_commands(
+        [
+            both,
+            vec![PluginCommand {
+                plugin: "other".into(),
+                command: "go".into(),
+                title: "Other: go".into(),
+                default: Some(chord("ctrl+alt+j")),
+                ..PluginCommand::default()
+            }],
+        ]
+        .concat(),
+    );
+    assert_eq!(
+        keymap.chord_of("plugin.alarms.show"),
+        Some(chord("ctrl+alt+j"))
+    );
+    assert_eq!(keymap.chord_of("plugin.other.go"), None);
+    assert!(!keymap.has_conflicts());
+    assert_eq!(keymap.overrides(), overrides);
+}
+
 #[test]
 fn the_context_decides_which_command_a_chord_runs() {
     let mut keymap = Keymap::default();

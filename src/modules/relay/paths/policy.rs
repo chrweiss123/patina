@@ -217,6 +217,35 @@ mod tests {
     }
 
     #[test]
+    fn a_forbidden_address_is_forbidden_in_every_spelling() {
+        let rules = rules("[rights]\nnever = [\"remote.relay.connect=10.1.2.3\"]\n");
+        for host in [
+            "10.1.2.3",
+            "::ffff:10.1.2.3",
+            "::ffff:a01:203",
+            "::10.1.2.3",
+            "::FFFF:A01:203",
+        ] {
+            let mut bad = relay("bad");
+            bad.host = host.into();
+            assert!(crate::remote::paths::relays::host_ok(host), "{host}");
+            assert_eq!(rules.check_relay(&bad), Err(Refusal::Relay), "{host}");
+            assert_eq!(rules.check_probe(&bad), Err(Refusal::Relay), "{host}");
+        }
+        // Forms the resolver would read as 10.1.2.3 are no relay host at all.
+        for host in [
+            "010.1.2.3",
+            "0xa.1.2.3",
+            "10.66051",
+            "167838211",
+            "10.1.2.0x3",
+        ] {
+            assert!(!crate::remote::paths::relays::host_ok(host), "{host}");
+        }
+        assert_eq!(rules.check_relay(&relay("home")), Ok(()));
+    }
+
+    #[test]
     fn no_policy_restricts_nothing_and_deny_stops_all() {
         let open = RemoteRules::unrestricted();
         assert_eq!(open.check_relay(&relay("home")), Ok(()));

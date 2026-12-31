@@ -197,7 +197,7 @@ pub struct State {
     pub status: HashMap<String, (String, bool)>,
     pub review: Option<Review>,
     pub outgoing: Option<Outgoing>,
-    /// `hosts.toml` (`None`: no host lists, as in tests).
+    /// `inventory.json` (`None`: no host lists, as in tests).
     pub hosts_file: Option<PathBuf>,
     /// Patina's data folder for the plugin stores (`None`: no plugin data).
     pub data_dir: Option<PathBuf>,

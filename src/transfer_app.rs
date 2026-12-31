@@ -7,7 +7,7 @@
 //! device changed since the file was loaded, it stops and the preview is made again), saves
 //! what it is about to change as an export file in Patina's state folder (the newest five are
 //! kept), then merges against the state as it is at that moment. The color
-//! scheme files and `hosts.toml` are written by the background task; the settings, snippets and
+//! scheme files and the inventory are written by the background task; the settings, snippets and
 //! layouts come back to the application and take the way of every settings change
 //! (`Message::SettingsChanged`: limits, protected saves, applying).
 
@@ -45,7 +45,7 @@ pub(crate) enum Msg {
 pub(crate) struct State {
     /// The export and import as the Export & Import page shows them.
     pub(crate) page: Snapshot,
-    /// `hosts.toml` (`None` in tests).
+    /// `inventory.json` (`None` in tests).
     pub(crate) hosts: Option<PathBuf>,
     /// Where the backups before an import go (`None` in tests: no import).
     pub(crate) backups: Option<PathBuf>,

@@ -37,7 +37,11 @@ Every call (`init`, `view`, `on-ui`, ...) starts in a fresh instance with:
 | a custom event's data | 16 KiB |
 | timers | 8, at least 1000 ms |
 | toasts and clipboard copies | 10 in 10 seconds |
-| custom events, view refreshes, subscriptions, changed settings | 200 in 10 seconds |
+| custom events (publishes) | 600 in 10 seconds |
+| view refreshes | 200 in 10 seconds |
+| subscriptions | 20 in 10 seconds |
+| changed settings | 60 in 10 seconds |
+| all requests together | 700 in 10 seconds |
 
 ## What a plugin returns
 

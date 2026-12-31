@@ -89,8 +89,9 @@ pub fn install_and_start(app: &mut App, data: &TempDir, demo: &Demo<'_>) {
     assert!(problems.is_empty(), "{problems:?}");
     app.plugins.set_listed(list, problems);
     let job = app.plugins.prepare_load(demo.id).expect("it loads");
+    let instance = job.instance();
     let result = job.run();
-    app.plugins.finish_load(demo.id, result);
+    app.plugins.finish_load(demo.id, instance, result);
     assert!(
         app.plugins.find(demo.id).expect("listed").running(),
         "the plugin runs: {:?}",

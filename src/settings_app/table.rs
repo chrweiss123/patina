@@ -185,6 +185,13 @@ pub(super) const SECTIONS: &[SectionDef] = &[
         title: "Evidence log",
         order: 38,
     },
+    // Not the case module's: presentation mode, the timeline and the AI mask with these too.
+    SectionDef {
+        id: "redaction",
+        owner: "core",
+        title: "Redaction",
+        order: 39,
+    },
     SectionDef {
         id: "meter",
         owner: "core",
@@ -500,9 +507,9 @@ pub(super) const ROWS: &[Row] = &[
         .kind(K::Set(CATEGORIES))
         .group("Evidence log")
         .help("Ticked in the export and used by “Copy block as evidence”."),
-    row("recording.redact_patterns", "case", C::Terminal, "Own patterns").words("redact schwärzen regex muster")
+    row("recording.redact_patterns", "redaction", C::Terminal, "Own patterns").words("redact schwärzen regex muster")
         .kind(K::Texts)
-        .group("Evidence log")
+        .group("Redaction")
         .help("One regular expression per line (no look-around, no backreferences)."),
     // Performance meter (the page draws the sources itself; the keys live here)
     row("meter.enabled", "meter", C::Meter, "Show the performance meter").words("cpu ram load")

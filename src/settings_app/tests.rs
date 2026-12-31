@@ -521,3 +521,14 @@ mod protected_file {
         assert!(!dir.0.join("settings.toml.bak").exists());
     }
 }
+
+#[test]
+fn the_own_redaction_patterns_stay_with_the_case_module_off() {
+    let all: Vec<&str> = crate::commands_facts::MODULES.to_vec();
+    let without_case: Vec<&str> = all.iter().copied().filter(|m| *m != "case").collect();
+    let schema = core_schema_for(&crate::commands_facts::ModuleSet::of(without_case));
+    assert!(schema.item("recording.redact_patterns").is_some());
+    // What only the evidence log uses goes with the module.
+    assert!(schema.item("recording.redact").is_none());
+    assert!(schema.item("recording.folder").is_none());
+}

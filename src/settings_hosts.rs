@@ -425,7 +425,7 @@ impl State {
         self.redact_parsed = redact_patterns_from_text(&self.redact_patterns.text());
     }
 
-    /// `hosts.toml` (`None` in tests).
+    /// `inventory.json` (`None` in tests).
     pub fn lists_path(&self) -> Option<&Path> {
         self.lists_path.as_deref()
     }
@@ -793,7 +793,7 @@ impl State {
         }
     }
 
-    /// `hosts.toml` as it is now (nothing in tests).
+    /// The lists, notes and connection types as they are now (nothing in tests).
     fn read_file(&self) -> Result<lists::HostsFile, String> {
         match &self.lists_path {
             Some(path) => crate::inventory_lists::load_file(path),
@@ -1260,7 +1260,7 @@ pub(crate) fn recording_rows<'a>(
         ),
     )];
     rows.extend(auto_hosts_rows(state, settings));
-    rows.push(redaction_rows(state, settings));
+    rows.push(redaction_rows(settings));
     rows
 }
 
@@ -1319,9 +1319,9 @@ pub(crate) fn recording_advanced_rows<'a>(
     rows
 }
 
-/// What exports and "Copy block as evidence" redact by default, and the own patterns.
-fn redaction_rows<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
-    use crate::modules::case::evidence::redact::{Category, MAX_REDACT_PATTERNS};
+/// What exports and "Copy block as evidence" redact by default.
+fn redaction_rows<'a>(settings: &'a Settings) -> Element<'a, Message> {
+    use crate::modules::case::evidence::redact::Category;
     let mut list = column![
         row_label(tr("Redact by default")),
         muted(tr("Ticked in the export and used by “Copy block as evidence”.").to_owned()),
@@ -1338,6 +1338,17 @@ fn redaction_rows<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, M
             .align_y(iced::Alignment::Center),
         );
     }
+    container(list).padding([dim::space_l(), 0.0]).into()
+}
+
+/// The own patterns that presentation mode, the timeline, the AI and the exports mask with.
+/// They do not belong to the case module: they work with it switched off.
+pub(crate) fn redaction_patterns_rows<'a>(
+    state: &'a State,
+    _settings: &'a Settings,
+) -> Element<'a, Message> {
+    use crate::modules::case::evidence::redact::MAX_REDACT_PATTERNS;
+    let mut list = column![].spacing(dim::space_s());
     list = list.push(row_label(tr("Own patterns")));
     list = list.push(muted(
         tr("One regular expression per line (no look-around, no backreferences).").to_owned(),

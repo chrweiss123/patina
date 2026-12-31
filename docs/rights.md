@@ -60,7 +60,7 @@ request and the text of commands never.
 Each of the 12 dock points of the [architecture](architecture-3.md) has a right: `dock.sidebar`,
 `dock.pane`, `dock.pane.header`, `dock.pane.footer`, `dock.mark`, `dock.hover`, `dock.menu`,
 `dock.command`, `dock.topbar`, `dock.statusbar`, `dock.settings`, and the data and event rights
-`data.channel.publish`, `data.channel.read`, `events.*`. Reading what a pane shows is a right of its
+`data.channel.publish` (what a plugin needs for `events.publish`), `events.*`. Reading what a pane shows is a right of its
 own (`pane.read`, `pane.selection`, `pane.host`): a plugin that can read a pane and also send,
 reach the network or publish data is marked **powerful**.
 

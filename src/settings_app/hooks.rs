@@ -23,7 +23,10 @@ pub fn drawn_elsewhere(key: &str) -> bool {
 pub fn group_drawn(category: Category, group: &str) -> bool {
     matches!(
         (category, group),
-        (Category::Terminal, "Input editor" | "Evidence log")
+        (
+            Category::Terminal,
+            "Input editor" | "Evidence log" | "Redaction"
+        )
     )
 }
 
@@ -40,6 +43,12 @@ pub fn group_view<'a>(
         (Category::Terminal, "Evidence log") => Some(pages::section(
             Some(tr("Evidence log")),
             crate::settings_hosts::recording_rows(v.hosts, v.settings),
+        )),
+        (Category::Terminal, "Redaction") => Some(pages::section(
+            Some(tr("Redaction")),
+            vec![crate::settings_hosts::redaction_patterns_rows(
+                v.hosts, v.settings,
+            )],
         )),
         _ => None,
     }

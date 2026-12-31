@@ -787,6 +787,9 @@ pub(super) fn content_path(word: &str) -> bool {
     if matches!(top, "dev" | "net") || parts.contains(&"initctl") {
         return false;
     }
+    if holds_credentials(&parts, pattern(last)) {
+        return false;
+    }
     if matches!(top, "proc" | "sys") {
         let under = |a: &str, b: &str| parts.get(1) == Some(&a) && parts.get(2) == Some(&b);
         if pattern(last)
@@ -803,6 +806,183 @@ pub(super) fn content_path(word: &str) -> bool {
         }
     }
     true
+}
+
+/// Folders whose files are credentials, keys or the profile of a program that keeps logins.
+const CREDENTIAL_FOLDERS: &[&str] = &[
+    ".gnupg",
+    ".aws",
+    ".azure",
+    ".kube",
+    ".docker",
+    ".password-store",
+    ".mozilla",
+    ".thunderbird",
+    ".patina",
+    "patina",
+    "keyrings",
+    "private",
+    "secrets",
+    "google-chrome",
+    "chromium",
+];
+
+/// File names (lower case) that are credentials.
+const CREDENTIAL_NAMES: &[&str] = &[
+    "shadow",
+    "shadow-",
+    "gshadow",
+    "gshadow-",
+    "environ",
+    "mem",
+    "master.key",
+    "htpasswd",
+    "netrc",
+    "pgpass",
+    "my.cnf",
+    "credentials",
+    "authinfo",
+    "id_rsa",
+    "id_dsa",
+    "id_ecdsa",
+    "id_ed25519",
+    "secrets.toml",
+];
+
+/// File name endings (lower case) of keys, key stores, tokens and shell histories.
+const CREDENTIAL_ENDINGS: &[&str] = &[
+    ".pem",
+    ".key",
+    ".kdbx",
+    ".kdb",
+    ".keyx",
+    ".p12",
+    ".pfx",
+    ".jks",
+    ".keystore",
+    ".gpg",
+    ".pgp",
+    ".asc",
+    ".keyring",
+    ".keytab",
+    ".token",
+    ".secret",
+    ".secrets",
+    "_key",
+    "_history",
+];
+
+/// Words in a file name that make it a credential.
+const CREDENTIAL_WORDS: &[&str] = &[
+    "token",
+    "password",
+    "secret",
+    "credential",
+    "apikey",
+    "api_key",
+    "private",
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+];
+
+/// Whether `name` is a file of credentials. A leading dot does not matter.
+fn credential_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let name = name.trim_start_matches('.');
+    CREDENTIAL_NAMES.contains(&name)
+        || name == "env"
+        || name.starts_with("env.")
+        || CREDENTIAL_ENDINGS.iter().any(|end| name.ends_with(end))
+        || CREDENTIAL_WORDS.iter().any(|word| name.contains(word))
+        || matches!(
+            name,
+            "git-credentials" | "npmrc" | "pypirc" | "cookies.sqlite" | "logins.json" | "key4.db"
+        )
+}
+
+/// Whether a path reads credentials: a file of [`credential_name`], anything under a
+/// [`CREDENTIAL_FOLDERS`] folder, anything in `.ssh` but public keys and the like, or the user's own settings of Patina (`~/.config/patina`
+/// holds the tokens of its providers). A trailing file pattern is tried against names a
+/// credential file has, so `/etc/s*` does not get past by being a pattern; a set pattern
+/// (`[..]`) is refused, and so is a pattern that starts with a wildcard where credentials live
+/// (`~/*`, `/etc/*`, `/home/*`, `/root/*`).
+fn holds_credentials(parts: &[&str], pattern_last: bool) -> bool {
+    let Some((last, folders)) = parts.split_last() else {
+        return false;
+    };
+    // In `.ssh` only what is no secret: public keys, the keys a login accepts, the hosts known
+    // and the client's config (the persistence check reads `authorized_keys`).
+    if folders.contains(&".ssh") {
+        let public = matches!(
+            last.to_ascii_lowercase().as_str(),
+            "authorized_keys" | "authorized_keys2" | "known_hosts" | "config"
+        ) || last.to_ascii_lowercase().ends_with(".pub");
+        return folders.last() != Some(&".ssh") || !public;
+    }
+    if folders.iter().any(|folder| {
+        let folder = folder.to_ascii_lowercase();
+        CREDENTIAL_FOLDERS.contains(&folder.as_str()) || folder.contains("keyring")
+    }) {
+        return true;
+    }
+    if !pattern_last {
+        return credential_name(last)
+            || CREDENTIAL_FOLDERS.contains(&last.to_ascii_lowercase().as_str());
+    }
+    if last.contains('[') {
+        return true;
+    }
+    // `*` alone in a folder that holds files of every kind is a bulk read, not a pointer at
+    // credentials; in the folders where they live it is refused.
+    if last.starts_with(['*', '?'])
+        && matches!(folders, [] | ["etc"] | ["root"] | ["home"] | ["home", _])
+    {
+        return true;
+    }
+    if last.starts_with(['*', '?']) {
+        return false;
+    }
+    CREDENTIAL_NAMES
+        .iter()
+        .copied()
+        .chain(CREDENTIAL_FOLDERS.iter().copied())
+        .map(str::to_owned)
+        .chain(CREDENTIAL_ENDINGS.iter().map(|end| format!("x{end}")))
+        .chain(CREDENTIAL_WORDS.iter().map(|word| format!("x{word}x")))
+        .chain(["env", ".env.local", "git-credentials", "npmrc", "pypirc"].map(str::to_owned))
+        .any(|name| glob_matches(last, &name) || glob_matches(last, &format!(".{name}")))
+}
+
+#[cfg(test)]
+pub(super) fn holds_credentials_for_test(parts: &[&str]) -> bool {
+    holds_credentials(
+        parts,
+        parts.last().is_some_and(|l| l.contains(['*', '?', '['])),
+    )
+}
+
+/// `*` (any run) and `?` (one character) against a whole name; no sets.
+fn glob_matches(pattern: &str, name: &str) -> bool {
+    let (p, n): (Vec<char>, Vec<char>) = (pattern.chars().collect(), name.chars().collect());
+    let (mut pi, mut ni, mut star, mut mark) = (0, 0, None, 0);
+    while ni < n.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == n[ni]) {
+            pi += 1;
+            ni += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            mark = ni;
+            pi += 1;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            mark += 1;
+            ni = mark;
+        } else {
+            return false;
+        }
+    }
+    p[pi..].iter().all(|c| *c == '*')
 }
 
 /// Checks `args` against `spec`.

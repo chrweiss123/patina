@@ -110,8 +110,9 @@ pub fn engine_right(right: &str) -> Option<String> {
         "ui.toast" => "notify.toast".to_owned(),
         "commands.run" => "commands.invoke".to_owned(),
         "secrets.use" => "net.token".to_owned(),
+        "events.publish" => "data.channel.publish".to_owned(),
         "pane.cwd" => "pane.host".to_owned(),
-        "log" | "timer" | "settings" | "events.publish" | "dock.refresh" => return None,
+        "log" | "timer" | "settings" | "dock.refresh" => return None,
         other => match other.strip_prefix("events.") {
             Some(kind) => format!("events.{}", event_family(kind)),
             None => other.to_owned(),

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! German translations (Git info in the pane header, its setting, the plugin right `pane.git`).
+//! German translations (Git info in the pane header, its setting).
 //! Key = English text exactly as passed to `tr()`.
 
 pub const ENTRIES: &[(&str, &str)] = &[

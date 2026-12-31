@@ -6,13 +6,13 @@
 //!
 //! # From Patina 2.x
 //!
-//! The plugin rights of API 3 to 6 are listed in [`V2_PLUGIN_RIGHTS`]. The keys of the system
+//! The keys of the system
 //! policy (`/etc/patina/policy.toml`) become rules of [`Policy`]; a rule applies to every subject.
 //!
 //! | 2.x key | 3.0 rule |
 //! |---|---|
 //! | `[plugins] enabled = false` | `deny` `plugin.install`, `plugin.run` |
-//! | `deny_rights = [..]` | `deny` the new ids of [`V2_PLUGIN_RIGHTS`] |
+//! | `deny_rights = [..]` | `deny` the ids of the plugin rights (`docs/plugins/src/rights.md`) |
 //! | `allowed_servers` | `only` `net.fetch`, each entry with its port (`api.example.com:443`) |
 //! | `trusted_sources = false` | `deny` `plugin.trust.*` |
 //! | `trusted_repos`, `trusted_keys` | `only` `plugin.trust.repo`, `plugin.trust.key` |
@@ -80,34 +80,3 @@ pub use patina_ids::Right;
 pub use pattern::{
     forbidden_matches, resource_matches, valid_resource_pattern, PatternError, RightPattern,
 };
-
-/// The plugin rights of Patina 2.x (API 3 to 5) and what they are called now. A right that
-/// maps to two says both are needed for what the old one did; the install review shows the
-/// new ones. `network` also needs `net.token` when the manifest has a `[secret]`.
-pub const V2_PLUGIN_RIGHTS: [(&str, &[&str]); 25] = [
-    ("palette", &["dock.command"]),
-    ("status", &["dock.topbar"]),
-    ("hosts", &["inventory.provide"]),
-    ("snippets", &["snippets.read"]),
-    ("screen.read", &["pane.read", "pane.selection"]),
-    ("pane.send", &["pane.send"]),
-    ("network", &["net.fetch"]),
-    ("channel.publish", &["data.channel.publish"]),
-    ("channel.read", &["data.channel.read"]),
-    ("rule.events", &["events.rule"]),
-    ("rule.suggest", &["rules.suggest"]),
-    ("ioc.enrich", &["ioc.enrich"]),
-    ("pane.git", &["pane.git"]),
-    ("notify", &["notify.desktop"]),
-    ("panel", &["dock.sidebar"]),
-    ("menu.pane", &["dock.menu"]),
-    ("menu.selection", &["dock.menu", "pane.selection"]),
-    ("menu.host", &["dock.menu", "pane.host"]),
-    ("hover.host", &["dock.hover", "pane.host"]),
-    ("pane.badge", &["dock.pane.header"]),
-    ("shortcut", &["dock.command"]),
-    ("clipboard", &["clipboard.write"]),
-    ("status.bar", &["dock.topbar"]),
-    ("files", &["plugin.fs"]),
-    ("programs", &["exec.run"]),
-];

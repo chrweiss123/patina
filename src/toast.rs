@@ -38,6 +38,8 @@ pub struct Toast {
     pub until: Instant,
     /// The pane a click shows (`None`: a click dismisses the hint).
     pub action: Option<PaneId>,
+    /// A notice of a plugin: it waits when a notice of Patina is shown, and gives way to one.
+    pub from_plugin: bool,
 }
 
 impl Toast {
@@ -57,6 +59,15 @@ impl Toast {
             text,
             until: now + SHOW_FOR,
             action: None,
+            from_plugin: false,
+        }
+    }
+
+    /// A notice of a plugin, shown from `now` on.
+    pub fn from_plugin(text: String, now: Instant) -> Self {
+        Self {
+            from_plugin: true,
+            ..Self::new(text, now)
         }
     }
 

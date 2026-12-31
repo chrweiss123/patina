@@ -59,6 +59,11 @@ A **right pattern** is an exact id (`net.fetch`), everything below a word (`tunn
 matter) or as `*.example.com` (any name below it, not `example.com` itself) or `*`. Where a
 request has a port, write it into the entry (`api.example.com:443`).
 
+Address literals are compared as addresses, not as text: `::ffff:10.0.0.1`, `[::ffff:10.0.0.1]`,
+`010.0.0.1`, `0xa.1` and `167772161` all name `10.0.0.1`, so a `never` line cannot be passed by
+another spelling. A relay host whose last part is a number is refused (write an address as a
+name or leave it to DNS).
+
 - **The strictest rule wins.** Any `deny`, any `never`, any `only` list that does not name the
   resource and any ceiling below the level refuses or tightens. Nothing in the file switches a
   right on.
@@ -89,7 +94,6 @@ this list; a policy with `deny = ["net.*"]` refuses `net.fetch` and `net.token`.
 | `dock.statusbar` | Add to the status bar |
 | `dock.settings` | Add a settings page |
 | `data.channel.publish` | Publish data on a channel |
-| `data.channel.read` | Read data from a channel |
 | `events.pane` | Learn when panes open and close |
 | `events.focus` | Learn which pane has the focus |
 | `events.host` | Learn which host a pane connects to |
@@ -100,29 +104,22 @@ this list; a policy with `deny = ["net.*"]` refuses `net.fetch` and `net.token`.
 | `events.setting` | Learn when a setting changes |
 | `events.module` | Learn when a module is switched on or off |
 | `events.custom` | Receive events of other modules |
-| `events.rule` | Learn when a rule fires |
 | `pane.read` | Read the text of a pane |
 | `pane.selection` | Read the selected text |
 | `pane.host` | Read the host of a pane |
 | `pane.send` | Type into a pane |
-| `pane.git` | Read the git state of a pane |
 | `commands.invoke` | Run a command of Patina |
 | `clipboard.write` | Copy to the clipboard |
 | `clipboard.history` | Keep a clipboard history |
-| `notify.desktop` | Show desktop notifications |
 | `notify.toast` | Show messages in the window |
 | `store.use` | Keep its own data |
 | `net.fetch` | Reach a server on the network |
 | `net.token` | Send a stored token to a server |
-| `inventory.provide` | Provide hosts to the inventory |
-| `snippets.read` | Read the snippets |
 | `rules.suggest` | Suggest rules |
-| `ioc.enrich` | Look up indicators of compromise you choose |
 | `rules.auto` | Run rule commands without asking |
 | `rules.plugin` | Run rules that came from a plugin |
 | `fs.read` | Read a file |
 | `exec.run` | Start a program |
-| `plugin.fs` | Use the files of the computer |
 | `secrets.read` | Read a secret |
 | `secrets.list` | List the names of secrets |
 | `ai.chat` | Send requests to an AI provider |

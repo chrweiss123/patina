@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Host notes beside their hosts: in the header row of a host pane and in the rows of the host
-//! picker. The notes live in `hosts.toml` (see `hosts::lists`) and are edited in Settings →
+//! picker. The notes live in `inventory.json` (see `inventory_lists`) and are edited in Settings →
 //! Hosts & Broadcast (`settings_hosts.rs`). The application reads them at the start, takes the
 //! ones the settings page saves, and reads them again whenever the host picker opens (so a note
 //! edited by hand shows there).
@@ -13,7 +13,7 @@ use crate::hosts::lists::Notes;
 use crate::windows::all_tabs_mut;
 use crate::{App, Message};
 
-/// The notes of `hosts.toml`; none without the file or when it cannot be read (the host
+/// The notes of `inventory.json`; none without the file or when it cannot be read (the host
 /// picker and the settings page report such a file).
 pub fn read() -> Notes {
     crate::inventory_lists::default_path()

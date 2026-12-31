@@ -99,6 +99,11 @@ Every command must pass an allow rule, not a list of bad commands:
   configuration space, `/sys/kernel/debug` or the links `/proc/<pid>/root`, `cwd`, `fd`,
   `map_files`, `exe`. A `grep` pattern holds no `*`, `?` or `[` (the shell would expand a
   pattern that looks like a path into more files than the rule has checked).
+- Never a file that holds credentials: keys and certificates, `.kdbx` files, token and
+  password files, keyrings, and everything below `.gnupg`, `.aws`, `.kube`, `.docker`,
+  `.password-store`, browser profiles and Patina's own folders. In `~/.ssh` only
+  `authorized_keys`, `known_hosts`, `config` and `*.pub` pass. A pattern that starts with a
+  wildcard is not allowed directly in `/`, `/etc`, `/root` or `/home`.
 - `sudo` only where the set allows it and without options (what follows passes the same
   rule), and nothing the [live host guard](live-hosts.md) calls dangerous (your list and the
   built-in one).

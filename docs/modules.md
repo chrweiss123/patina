@@ -63,7 +63,7 @@ atomically with mode 600.
 | Status bar item | `dock.statusbar` | an item in the bottom bar |
 | Settings section | `dock.settings` | a page in the settings window |
 
-Data channels and events are not dock points; they have rights of their own (`data.channel`,
+Data channels and events are not dock points; they have rights of their own (`data.channel.publish`,
 `events.*`).
 
 ## Rules

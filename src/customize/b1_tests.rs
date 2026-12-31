@@ -221,8 +221,9 @@ fn panes_of_a_plugin_that_stops_and_runs_again_keep_their_place_and_get_their_tr
     assert_eq!(leaves(&app.snapshot()), leaves(&before));
     // It runs again: the panes ask for their trees again.
     let job = app.plugins.prepare_load("alarms").expect("it loads");
+    let instance = job.instance();
     let result = job.run();
-    app.plugins.finish_load("alarms", result);
+    app.plugins.finish_load("alarms", instance, result);
     for request in app.plugins.take_requests() {
         let _ = app.plugin_request_handle(request);
     }

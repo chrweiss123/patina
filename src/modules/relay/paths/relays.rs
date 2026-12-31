@@ -205,9 +205,20 @@ pub fn name_ok(name: &str) -> bool {
     crate::vpn::file::name_ok(name) && name.chars().count() <= MAX_NAME_CHARS
 }
 
-/// A host name or an IP address (IPv6 without brackets).
+/// A host name or an IP address (IPv6 without brackets). A name whose last label is a number
+/// (`127.1`, `0x7f.1`, `2130706433`, `010.0.0.1`) is refused: the system resolver reads it as an
+/// IPv4 address in a form a `never` line of the policy would not recognise.
 pub fn host_ok(host: &str) -> bool {
-    host.parse::<std::net::IpAddr>().is_ok() || domain_ok(host)
+    host.parse::<std::net::IpAddr>().is_ok()
+        || (domain_ok(host) && !numeric_last_label(host.strip_suffix('.').unwrap_or(host)))
+}
+
+fn numeric_last_label(name: &str) -> bool {
+    let last = name.rsplit('.').next().unwrap_or(name);
+    last.bytes().all(|b| b.is_ascii_digit())
+        || last
+            .strip_prefix("0x")
+            .is_some_and(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 fn path_ok(path: &str) -> bool {
