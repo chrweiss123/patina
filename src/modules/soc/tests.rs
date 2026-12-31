@@ -213,7 +213,11 @@ fn the_settings_of_the_features_that_run_without_the_module_stay_on_the_page() {
     let mut app = app();
     let _ = app.switch_module("soc", false);
     app.open_settings();
-    let schema = &app.settings_dialog.as_ref().expect("the settings open").schema;
+    let schema = &app
+        .settings_dialog
+        .as_ref()
+        .expect("the settings open")
+        .schema;
     for key in [
         "terminal.log_highlight",
         "terminal.time_hover",
@@ -222,5 +226,8 @@ fn the_settings_of_the_features_that_run_without_the_module_stay_on_the_page() {
     ] {
         assert!(schema.item(key).is_some(), "{key} is gone with the module");
     }
-    assert!(schema.item("terminal.mark_iocs").is_none(), "the marks are the module's");
+    assert!(
+        schema.item("terminal.mark_iocs").is_none(),
+        "the marks are the module's"
+    );
 }

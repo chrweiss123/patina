@@ -289,7 +289,10 @@ fn the_emergency_stop_and_the_panel_stay_open_to_the_user_under_a_policy_against
             let result = run(&mut app, &Caller::User, false);
             assert!(result.is_ok(), "{command} under {deny:?}: {result:?}");
             let plugin = Caller::Plugin(patina_ids::PluginId("demo".to_owned()));
-            assert!(run(&mut app, &plugin, false).is_err(), "{command}: a plugin needs the right");
+            assert!(
+                run(&mut app, &plugin, false).is_err(),
+                "{command}: a plugin needs the right"
+            );
         }
         set_policy_for_test(Policy::unrestricted());
     }
@@ -312,7 +315,10 @@ fn sharing_a_pane_follows_the_sharing_right_and_not_the_ssh_connection_right() {
         set_policy_for_test(Policy::unrestricted());
         result.is_ok()
     };
-    assert!(run(&["ssh.share"]), "no ssh connection sharing, pane sharing still open");
+    assert!(
+        run(&["ssh.share"]),
+        "no ssh connection sharing, pane sharing still open"
+    );
     assert!(!run(&["share.start"]), "no sharing: the command is refused");
     assert!(!run(&["share.*"]));
 }

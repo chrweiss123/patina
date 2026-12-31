@@ -249,7 +249,11 @@ fn the_live_host_settings_stay_while_the_module_is_off() {
     app.settings.broadcast.live_pattern = "prod-*".to_owned();
     let _ = app.switch_module("broadcast", false);
     app.open_settings();
-    let schema = &app.settings_dialog.as_ref().expect("the settings open").schema;
+    let schema = &app
+        .settings_dialog
+        .as_ref()
+        .expect("the settings open")
+        .schema;
     for key in ["broadcast.live_pattern", "broadcast.confirm_commands"] {
         assert!(schema.item(key).is_some(), "{key} is gone with the module");
     }

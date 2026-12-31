@@ -51,11 +51,13 @@ pub fn bind_resource(bind: &str) -> String {
     use std::net::IpAddr;
     parse_bind(bind).map_or_else(
         || bind.to_owned(),
-        |address| match address {
-            IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(address, IpAddr::V4),
-            v4 => v4,
-        }
-        .to_string(),
+        |address| {
+            match address {
+                IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(address, IpAddr::V4),
+                v4 => v4,
+            }
+            .to_string()
+        },
     )
 }
 
