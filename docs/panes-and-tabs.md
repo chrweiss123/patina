@@ -18,6 +18,9 @@ action is also in the command palette (Ctrl+Shift+P).
 | Close the pane | Ctrl+Shift+W, or `exit` in the shell | context menu: close pane |
 | Bring back the last closed pane or tab | Ctrl+Shift+Alt+T | – |
 
+- Alt+Arrow keys and Ctrl+PageUp / Ctrl+PageDown move only while there is another
+  pane or tab to move to; with a single pane or tab they go to the program
+  (tmux, vim and the shell's word movement use them).
 - A split pane starts in the folder of the pane it is split from, with the same
   [profile](profiles.md).
 - **Show one pane alone** (Ctrl+Shift+X): the other panes keep running (and stay

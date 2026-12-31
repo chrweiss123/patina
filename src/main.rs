@@ -4807,6 +4807,8 @@ impl App {
         let tab = self.tab();
         if let Some(next) = tab.panes.adjacent(tab.focus(), direction) {
             self.set_focus(next);
+            // The keyboard goes with the focus, out of a dock panel into the pane.
+            self.w.sidebar.focused = false;
         }
     }
 
