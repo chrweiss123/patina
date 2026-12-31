@@ -329,10 +329,21 @@ impl Parser<'_> {
                     if !self.escape()? {
                         members += 1;
                         size += class_size(self.b[self.i - 1]) - 1;
-                        continue; // a class cannot start a range
+                        // a class cannot start a range: `[\s-z]` is an error for the matcher
+                        if self.peek() == Some(b'-')
+                            && self.b.get(self.i + 1).is_some_and(|&n| n != b']')
+                        {
+                            return Err(self.syntax());
+                        }
+                        continue;
                     }
-                    self.b[self.i - 1]
+                    unescaped(self.b[self.i - 1])
                 }
+                // A bare `-` is a member only first or last (`[-a]`, `[a-]`); in the middle the
+                // matcher reads it as a range operator in ways this subset does not follow
+                // (`[a-b-c]`, `[--|-x]`): write `\-`.
+                b'-' if members > 0 && self.peek() != Some(b']') => return Err(self.syntax()),
+                b'-' if self.peek() == Some(b'-') => return Err(self.syntax()),
                 c => c,
             };
             members += 1;
@@ -345,7 +356,7 @@ impl Parser<'_> {
                         if !self.escape()? {
                             return Err(self.syntax());
                         }
-                        self.b[self.i - 1]
+                        unescaped(self.b[self.i - 1])
                     }
                     b'[' | b']' => return Err(self.syntax()),
                     c => {
@@ -358,6 +369,15 @@ impl Parser<'_> {
                 }
             }
         }
+    }
+}
+
+/// The character an escape stands for, as a range boundary (`\t` is a tab, not a `t`).
+fn unescaped(c: u8) -> u8 {
+    if c == b't' {
+        b'\t'
+    } else {
+        c
     }
 }
 
@@ -399,6 +419,10 @@ mod tests {
             ("\\bfoo", "word boundary"),
             ("\\<foo\\>", "word boundary"),
             ("[a\\>]x", "word boundary in a set"),
+            ("[\\s-z]x", "a class starts a range"),
+            ("[a-b-c]x", "a bare dash in the middle"),
+            ("[--|-b]x", "a bare dash in the middle"),
+            ("[a\\d-|b]x", "a class starts a range"),
             ("^foo", "anchor"),
             ("foo$", "anchor"),
             ("a*?", "lazy"),
