@@ -53,8 +53,8 @@ footer says so. Text that is not valid UTF-8 is shown with replacement character
 
 The preview is a module (Settings → Modules, "File preview"). Switched off, its commands, the
 "Preview file" entry of the pane menu and its settings are gone, and the open previews are dropped
-from memory. A preview pane that stays open shows a placeholder until the module is on again and
-the window is restored. See [Modules](modules.md).
+from memory. A preview pane that stays open shows a placeholder while the module is off and shows
+its file again when the module is switched on. See [Modules](modules.md).
 
 ## Safety
 

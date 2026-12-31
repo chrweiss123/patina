@@ -85,8 +85,8 @@ pub struct Document {
 pub fn kind_of_name(name: &str) -> Kind {
     let base = name.rsplit('/').next().unwrap_or(name).to_ascii_lowercase();
     let mut parts: Vec<&str> = base.split('.').collect();
-    // `app.log.1`: a rotation number does not count
-    while parts.len() > 2
+    // `app.log.1`, `syslog.1`: a rotation number does not count
+    while parts.len() > 1
         && parts
             .last()
             .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
@@ -109,7 +109,7 @@ pub fn kind_of_name(name: &str) -> Kind {
             Kind::Image
         }
         None if matches!(
-            base.as_str(),
+            parts.join(".").as_str(),
             "syslog" | "messages" | "dmesg" | "auth.log" | "kern.log" | "daemon.log"
         ) =>
         {
@@ -287,6 +287,10 @@ mod tests {
             ("app.log", Kind::Log),
             ("app.log.12", Kind::Log),
             ("/var/log/syslog", Kind::Log),
+            ("/var/log/syslog.1", Kind::Log),
+            ("dmesg.0", Kind::Log),
+            ("auth.log.2", Kind::Log),
+            ("data.1", Kind::Text),
             ("pic.jpeg", Kind::Image),
             ("notes", Kind::Text),
             ("1.2.3", Kind::Text),
