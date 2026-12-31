@@ -113,3 +113,59 @@ fn matrix() {
     crate::i18n::set_language(Lang::En);
     crate::colors::set_scheme(Scheme::PatinaDark);
 }
+
+fn write_png(dir: &std::path::Path, name: &str, pixels: &[u8], size: Size) {
+    let (w, h) = (size.width as u32, size.height as u32);
+    let file = std::fs::File::create(dir.join(format!("{name}.png"))).unwrap();
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header().unwrap();
+    writer.write_image_data(pixels).unwrap();
+    writer.finish().unwrap();
+}
+
+#[test]
+#[ignore = "writes pictures to PATINA_SCREENS_DIR, to look at"]
+fn cards() {
+    use crate::rights_card::{dialog, View};
+    let Some(dir) = std::env::var_os("PATINA_SCREENS_DIR") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (lang, scheme, tag) in variants() {
+        crate::i18n::set_language(lang);
+        crate::colors::set_scheme(scheme);
+        for (w, h) in [(640.0, 360.0), (1100.0, 700.0)] {
+            let size = Size::new(w, h);
+            let long = "x".repeat(70) + " " + &"very-long-resource-name ".repeat(7);
+            let view = View {
+                id: 1,
+                subject: "Plugin Alarm list with a very long name indeed, longer than eighty chars"
+                    .to_owned(),
+                right_title: crate::rights_titles::title("net.fetch"),
+                right_id: "net.fetch".to_owned(),
+                resource: Some(long.clone()),
+                why: Some(long),
+                powerful: true,
+                scopes: vec![
+                    patina_rights::Scope::Once,
+                    patina_rights::Scope::Session,
+                    patina_rights::Scope::Always,
+                ],
+                level: patina_rights::Level::Ask,
+                armed: true,
+                waiting: 3,
+            };
+            let card = iced::widget::container(dialog(&view, 1.0, None)).center(iced::Length::Fill);
+            let theme = if scheme.light() {
+                iced::Theme::Light
+            } else {
+                iced::Theme::Dark
+            };
+            let pixels = crate::shots::raster_of(card.into(), size, &theme);
+            write_png(&dir, &format!("rights-{tag}-{w}x{h}"), &pixels, size);
+        }
+    }
+}
