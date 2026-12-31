@@ -79,6 +79,8 @@ pub(crate) enum How {
     Quick,
     /// Imported from the vault of 3.0.
     Imported,
+    /// A backup was restored.
+    Restored,
 }
 
 /// An opened vault and what came with it.
@@ -113,6 +115,8 @@ pub(crate) enum Msg {
     Card(crate::modules::secrets::card::Msg),
     /// A background result for the password managers (`secret_sources/`).
     Sources(crate::modules::secrets::sources::app::Done),
+    /// How long one Argon2id run with these parameters takes here (`None`: no memory for it).
+    Measured(KdfParams, Option<std::time::Duration>),
 }
 
 /// What the palette asks for.
@@ -145,9 +149,21 @@ pub(crate) struct SecretsUi {
     pub clip: Option<Clip>,
     pub clip_reading: Option<Clip>,
     pub clip_count: u64,
-    /// How long one unlock takes with these parameters on this device (measured once on a
-    /// thread, see `unlock_time_of`).
-    pub unlock_time: Option<(KdfParams, std::time::Duration)>,
+    /// How long one Argon2id run takes on this device for these parameters (`None`: not enough
+    /// memory); measured once per run on a thread, one setting at a time (see
+    /// `vaultui::dialogs::app`).
+    pub calibrated: Vec<(KdfParams, Option<std::time::Duration>)>,
+    /// A measurement runs; the levels of the dialogs are wanted too.
+    pub measuring: bool,
+    pub measure_levels: bool,
+    /// The question about the vault of 3.0 was asked in this run (toast, dialog).
+    pub migration_toasted: bool,
+    pub migration_opened: bool,
+    /// When the folder of the weekly backup was looked at last (Unix seconds).
+    pub backup_checked: Option<i64>,
+    /// Tests: the thread steps run in place, with this security key in place of the real tools.
+    #[cfg(test)]
+    pub inline: Option<std::sync::Arc<dyn crate::modules::secrets::vault::Fido2>>,
 }
 
 impl SecretsUi {
@@ -158,9 +174,10 @@ impl SecretsUi {
 
     /// The measured unlock time, if it was measured for `kdf`.
     pub fn unlock_time_of(&self, kdf: KdfParams) -> Option<std::time::Duration> {
-        self.unlock_time
-            .filter(|(measured, _)| *measured == kdf)
-            .map(|(_, time)| time)
+        self.calibrated
+            .iter()
+            .find(|(measured, _)| *measured == kdf)
+            .and_then(|(_, time)| *time)
     }
 }
 
@@ -180,11 +197,18 @@ pub(crate) struct ImportUi {
     pub error: Option<String>,
 }
 
-fn env() -> Env {
+#[cfg(test)]
+thread_local! {
+    /// One counter store per test (a thread), so what the vault remembers (the strongest
+    /// settings it had, the newest counter) holds from one step of a test to the next.
+    static TEST_ENV: Env = crate::modules::secrets::vault2::test_env();
+}
+
+pub(crate) fn env() -> Env {
     #[cfg(not(test))]
     return Env::system();
     #[cfg(test)]
-    return crate::modules::secrets::vault2::test_env();
+    return TEST_ENV.with(Env::clone);
 }
 
 fn entry_again(entry: &secrets::Entry) -> NewEntry {
@@ -225,6 +249,36 @@ pub(crate) fn unlock_job(
     })
 }
 
+/// The operations of a job, one after the other (a thread). `fido`: tests pass a fake key.
+fn run_job(
+    mut vault: Vault,
+    operations: Vec<Op>,
+    key_file: Option<std::path::PathBuf>,
+    progress: &ops::Shared,
+    fido: Option<Arc<dyn crate::modules::secrets::vault::Fido2>>,
+) -> JobDone {
+    let mut done = Vec::new();
+    for op in operations {
+        let result = match &fido {
+            Some(fido) => ops::run_with(&mut vault, op, key_file.clone(), progress, fido.as_ref()),
+            None => ops::run(&mut vault, op, key_file.clone(), progress),
+        };
+        match result {
+            Ok(one) => done.push(one),
+            Err(err) => {
+                return JobDone {
+                    vault: Some(vault),
+                    result: Err(err),
+                }
+            }
+        }
+    }
+    JobDone {
+        vault: Some(vault),
+        result: Ok(done),
+    }
+}
+
 impl App {
     /// Whether the module is on (see `modules.toml`). Off, the vault stays locked and nothing of
     /// it answers.
@@ -260,6 +314,14 @@ impl App {
         }
     }
 
+    /// The security key tools tests stand in for the real ones (`None`: the real ones).
+    pub(crate) fn secrets_fido(&self) -> Option<Arc<dyn crate::modules::secrets::vault::Fido2>> {
+        #[cfg(test)]
+        return self.secrets_ui.inline.clone();
+        #[cfg(not(test))]
+        None
+    }
+
     /// What the "Secrets" page shows of the vault now.
     pub(crate) fn secrets_page_refresh(&mut self) {
         let rules = self.secret_rules();
@@ -276,7 +338,7 @@ impl App {
                 .as_ref()
                 .map(|code| settings_secrets::Typed::new(code.to_string())),
         };
-        let shown = match self.secrets.vault() {
+        let mut shown = match self.secrets.vault() {
             Some(vault) => {
                 let due = self.secrets_rotation_due();
                 let status = vault.status();
@@ -287,6 +349,7 @@ impl App {
                     .filter_map(|lock| match lock.kind {
                         crate::modules::secrets::vault2::LockType::PasswordWithFactor(kind) => {
                             Some(settings_secrets::FactorChip {
+                                id: lock.id,
                                 kind,
                                 label: lock.label.clone(),
                             })
@@ -325,6 +388,7 @@ impl App {
                         minutes_left: self.secrets.status(&rules).minutes_left,
                     },
                     job,
+                    ..Shown::default()
                 }
             }
             None => match self.secrets.state() {
@@ -354,6 +418,7 @@ impl App {
                 },
             },
         };
+        self.secrets_extra_shown(&mut shown);
         if let Some(dialog) = &mut self.settings_dialog {
             if dialog.secrets.shown != shown {
                 dialog.secrets.show(shown);
@@ -397,21 +462,29 @@ impl App {
             return Task::none();
         };
         self.secrets_ui.working = Some(Working::Creating);
-        Task::perform(
-            updater::blocking(move || {
-                ops::create(env(), &path, spec).map(|(vault, recovery)| Opened {
-                    vault,
-                    recovery,
-                    full_unlock: None,
-                    backup: None,
-                })
-            }),
-            |result| {
-                let result =
-                    result.unwrap_or(Err(OpError::Vault(Error::Io(std::io::ErrorKind::Other))));
-                Message::Secrets(Msg::Opened(How::Created, Handoff::new(result)))
-            },
-        )
+        let fido = self.secrets_fido();
+        let make = move || {
+            match fido {
+                Some(fido) => ops::create_with(env(), &path, spec, fido.as_ref()),
+                None => ops::create(env(), &path, spec),
+            }
+            .map(|(vault, recovery)| Opened {
+                vault,
+                recovery,
+                full_unlock: None,
+                backup: None,
+            })
+        };
+        #[cfg(test)]
+        if self.secrets_ui.inline.is_some() {
+            self.secrets_opened(How::Created, make());
+            return Task::none();
+        }
+        Task::perform(updater::blocking(make), |result| {
+            let result =
+                result.unwrap_or(Err(OpError::Vault(Error::Io(std::io::ErrorKind::Other))));
+            Message::Secrets(Msg::Opened(How::Created, Handoff::new(result)))
+        })
     }
 
     /// Unlocks with the password; `key_file` for a lock whose factor is a key file.
@@ -504,31 +577,21 @@ impl App {
         operations: Vec<Op>,
         key_file: Option<std::path::PathBuf>,
     ) -> Task<Message> {
-        let Some(mut vault) = self.secrets.start_job() else {
+        let Some(vault) = self.secrets.start_job() else {
             self.secrets_finished(tr("Unlock the vault first (Settings → Secrets)."), true);
             return Task::none();
         };
         self.secrets_ui.working = Some(Working::Job);
         let progress = self.secrets_ui.progress.clone();
+        let fido = self.secrets_fido();
+        #[cfg(test)]
+        if self.secrets_ui.inline.is_some() {
+            let done = run_job(vault, operations, key_file, &progress, fido);
+            self.secrets_job_done(done);
+            return Task::none();
+        }
         Task::perform(
-            updater::blocking(move || {
-                let mut done = Vec::new();
-                for op in operations {
-                    match ops::run(&mut vault, op, key_file.clone(), &progress) {
-                        Ok(one) => done.push(one),
-                        Err(err) => {
-                            return JobDone {
-                                vault: Some(vault),
-                                result: Err(err),
-                            }
-                        }
-                    }
-                }
-                JobDone {
-                    vault: Some(vault),
-                    result: Ok(done),
-                }
-            }),
+            updater::blocking(move || run_job(vault, operations, key_file, &progress, fido)),
             |result| match result {
                 Ok(done) => Message::Secrets(Msg::Job(Handoff::new(done))),
                 // The thread panicked: the vault is gone with it (wiped); nothing comes back.
@@ -540,7 +603,6 @@ impl App {
         )
     }
 
-    #[allow(dead_code, reason = "called by the pages of the UI stage")]
     /// Imports the vault of 3.0 (a thread): `password` opens the old one and becomes the new
     /// one's password. A copy of the old file is made first, the old file stays untouched.
     pub(crate) fn secrets_import(&mut self, password: Password, spec: CreateSpec) -> Task<Message> {
@@ -553,35 +615,43 @@ impl App {
         self.secrets_ui.working = Some(Working::Importing);
         self.secrets_ui.import = ImportUi::default();
         let progress = self.secrets_ui.progress.clone();
-        Task::perform(
-            updater::blocking(move || {
-                let fido = ops::security_key();
-                crate::modules::secrets::vault2::migrate_legacy(
-                    env(),
-                    &old,
-                    &new,
-                    &password,
-                    fido.as_ref(),
-                    (spec.cipher, spec.params),
-                    &mut |p| progress.set(p),
-                )
-                .map(|migrated| (migrated.vault, migrated.recovery_code, migrated.backup))
-                .map_err(OpError::from)
-            }),
-            |result| {
-                let result =
-                    result.unwrap_or(Err(OpError::Vault(Error::Io(std::io::ErrorKind::Other))));
-                Message::Secrets(Msg::Opened(
-                    How::Imported,
-                    Handoff::new(result.map(|(vault, code, backup)| Opened {
-                        vault,
-                        recovery: Some(code),
-                        full_unlock: None,
-                        backup: Some(backup),
-                    })),
-                ))
-            },
-        )
+        let injected = self.secrets_fido();
+        let work = move || {
+            let real;
+            let fido: &dyn crate::modules::secrets::vault::Fido2 = match &injected {
+                Some(fido) => fido.as_ref(),
+                None => {
+                    real = ops::security_key();
+                    real.as_ref()
+                }
+            };
+            crate::modules::secrets::vault2::migrate_legacy(
+                env(),
+                &old,
+                &new,
+                &password,
+                fido,
+                (spec.cipher, spec.params),
+                &mut |p| progress.set(p),
+            )
+            .map(|migrated| Opened {
+                vault: migrated.vault,
+                recovery: Some(migrated.recovery_code),
+                full_unlock: None,
+                backup: Some(migrated.backup),
+            })
+            .map_err(OpError::from)
+        };
+        #[cfg(test)]
+        if self.secrets_ui.inline.is_some() {
+            self.secrets_opened(How::Imported, work());
+            return Task::none();
+        }
+        Task::perform(updater::blocking(work), |result| {
+            let result =
+                result.unwrap_or(Err(OpError::Vault(Error::Io(std::io::ErrorKind::Other))));
+            Message::Secrets(Msg::Opened(How::Imported, Handoff::new(result)))
+        })
     }
 
     // ----- what the old page of this module asks for ---------------------------------------
@@ -776,6 +846,15 @@ impl App {
                     return Task::none();
                 };
                 self.secrets_opened(how, result);
+                // How long one unlock takes with the vault's own settings.
+                self.secrets_page_refresh();
+                return self.secrets_measure_next();
+            }
+            Msg::Measured(params, time) => {
+                self.secrets_ui.measuring = false;
+                self.secrets_ui.calibrated.push((params, time));
+                self.secrets_page_refresh();
+                return self.secrets_measure_next();
             }
             Msg::Job(done) => {
                 let Some(done) = done.take() else {
@@ -880,6 +959,7 @@ impl App {
                 let text = match how {
                     How::Created => tr("The vault is created and unlocked."),
                     How::Imported => tr("The vault of the earlier version is taken over."),
+                    How::Restored => tr("The backup is restored and the vault is unlocked."),
                     How::Unlocked | How::Quick => tr("The vault is unlocked."),
                 };
                 self.secrets_finished(text, false);
@@ -902,6 +982,15 @@ impl App {
         };
         self.secrets_page_refresh();
         self.show_toast(reason.text().to_owned());
+    }
+
+    /// The once-a-second work of the dialogs: the progress bar of a long job moves, and the
+    /// weekly backup is written when it is due.
+    pub(crate) fn secrets_dialogs_tick(&mut self) -> Task<Message> {
+        if self.secrets_ui.working.is_some() {
+            self.secrets_page_refresh();
+        }
+        self.secrets_weekly_backup()
     }
 
     /// Whether a value is shown for a moment (the reveal timer runs).
@@ -934,7 +1023,8 @@ impl App {
         }
         let sources = self.secret_sources_sync();
         let filler = self.password_vault_sync();
-        Task::batch([sources, filler])
+        let first = self.secrets_first_start();
+        Task::batch([sources, filler, first])
     }
 
     /// "Secret details…" and its list.

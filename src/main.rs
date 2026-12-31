@@ -4287,11 +4287,12 @@ impl App {
             }
             Message::SecretsTick => {
                 self.secrets_tick();
+                let backup = self.secrets_dialogs_tick();
                 // Serves the scripts once another Patina that did has ended.
                 if self.secrets_on() {
                     modules::secrets::access::serve();
                 }
-                return self.secret_clip_due(Instant::now());
+                return Task::batch([backup, self.secret_clip_due(Instant::now())]);
             }
             Message::Secrets(message) => return self.secrets_message(message),
             Message::Housekeeping => {
@@ -7485,7 +7486,11 @@ impl App {
         if self.secrets_revealing() {
             subscriptions.push(Subscription::run(secrets_reveal_ticks));
         }
-        if self.secrets.wants_ticks() || self.secrets_ui.clip_pending() {
+        // (The backup folder is looked at, the progress of a long job moves.)
+        if self.secrets.wants_ticks()
+            || self.secrets_ui.clip_pending()
+            || self.secrets_ui.working.is_some()
+        {
             subscriptions.push(Subscription::run(secrets_ticks));
         }
         // Redraws of panes whose output came within a frame of their last picture.

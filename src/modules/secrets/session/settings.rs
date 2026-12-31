@@ -18,6 +18,8 @@
 //! clipboard_clear_seconds = 30 # a copied secret leaves the clipboard (0: never)
 //! rotation_days = 0           # reminder for secrets older than this (0: off)
 //! script_access = "confirm"   # the level for scripts: free, confirm, confirm-touch, blocked
+//! backup_dir = ""             # folder for encrypted backups ("" = none)
+//! backup_weekly = false       # write an encrypted backup into it every week while unlocked
 //! kdbx_files = []             # KeePass files of the Secrets page: "path" or "path<TAB>key file"
 //! ```
 
@@ -79,6 +81,10 @@ pub struct SecretSettings {
     /// The approval level for every script access (`patina secret get`, `patina run`); a
     /// secret's own level applies where it is stricter.
     pub script_access: Approval,
+    /// The folder of the encrypted backups (empty: none; a full path).
+    pub backup_dir: String,
+    /// A backup is written into `backup_dir` every week while the vault is unlocked.
+    pub backup_weekly: bool,
     /// The KeePass files of the Secrets page (see `secret_sources::KdbxFile`); never a password.
     pub kdbx_files: Vec<String>,
 }
@@ -96,6 +102,8 @@ impl Default for SecretSettings {
             clipboard_clear_seconds: CLIPBOARD_SECONDS.1,
             rotation_days: 0,
             script_access: Approval::Confirm,
+            backup_dir: String::new(),
+            backup_weekly: false,
             kdbx_files: Vec::new(),
         }
     }

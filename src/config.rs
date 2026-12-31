@@ -2339,6 +2339,24 @@ impl Reader<'_> {
                     self.int_in(&name, &value, (0, 3650), base.secrets.rotation_days);
                 true
             }
+            ("secrets", "backup_dir") => {
+                self.out.secrets.backup_dir = match &value {
+                    Value::Str(text) if text.is_empty() => String::new(),
+                    Value::Str(text) if text.trim().starts_with('/') && usable_text(text) => {
+                        text.trim().to_owned()
+                    }
+                    _ => {
+                        self.invalid(&name);
+                        base.secrets.backup_dir.clone()
+                    }
+                };
+                true
+            }
+            ("secrets", "backup_weekly") => {
+                self.out.secrets.backup_weekly =
+                    self.boolean(&name, &value, base.secrets.backup_weekly);
+                true
+            }
             ("secrets", "kdbx_files") => {
                 self.out.secrets.kdbx_files =
                     self.kdbx_files(&name, value, &base.secrets.kdbx_files);
@@ -3574,6 +3592,8 @@ pub fn serialize(settings: &Settings) -> String {
         "script_access = \"{}\"\n",
         secrets.script_access.id()
     ));
+    out.push_str(&format!("backup_dir = {}\n", quote(&secrets.backup_dir)));
+    out.push_str(&format!("backup_weekly = {}\n", secrets.backup_weekly));
     out.push_str(&format!("kdbx_files = {}\n\n", array(&secrets.kdbx_files)));
     let checks = &settings.checks;
     out.push_str("[checks]\n");

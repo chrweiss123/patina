@@ -25,7 +25,7 @@ use crate::i18n::{count_text, fill, tr};
 use crate::modules::secrets::vault::{
     Approval, NewEntry, Password, SecretName, SecretValue, MIN_PASSWORD_CHARS,
 };
-use crate::modules::secrets::vault2::{Cipher, FactorKind, KdfParams, Progress};
+use crate::modules::secrets::vault2::{Cipher, FactorKind, Id, KdfParams, LegacyInfo, Progress};
 use crate::overlay;
 use crate::present_view::text;
 use crate::settings_pages::{
@@ -200,6 +200,8 @@ pub struct Row {
 /// One second factor of the vault, as the protection bar shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FactorChip {
+    /// The lock's id (to remove it).
+    pub id: Id,
     pub kind: FactorKind,
     /// The label the user gave the lock ("YubiKey, blue"; may be empty).
     pub label: String,
@@ -241,6 +243,16 @@ pub struct Shown {
     pub rows: Vec<Row>,
     pub info: Info,
     pub job: JobInfo,
+    /// How long one Argon2id run takes here with these parameters (`None`: the device cannot
+    /// give the memory); measured once per run on a thread.
+    pub calibrated: Vec<(KdfParams, Option<Duration>)>,
+    /// A vault of 3.0 that can be taken over (while there is no vault of 3.1).
+    pub legacy: Option<LegacyInfo>,
+    /// The copy of the old vault made by the import.
+    pub import_backup: Option<String>,
+    /// The folder of the backups and whether one is written every week.
+    pub backup_dir: String,
+    pub backup_weekly: bool,
 }
 
 /// The editor of one secret.
@@ -392,6 +404,7 @@ impl State {
                 self.confirm = None;
             }
         }
+        self.dialogs.sync(&shown);
         self.shown = shown;
     }
 

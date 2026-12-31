@@ -654,6 +654,13 @@ pub(super) const ROWS: &[Row] = &[
     row("secrets.rotation_days", "secrets", C::Secrets, "Remind to change secrets older than")
         .kind(K::Int(0, 3650, 30))
         .group("Protection"),
+    row("secrets.backup_dir", "secrets", C::Secrets, "Backup folder")
+        .kind(K::Text)
+        .group("Protection")
+        .help("A full path. Backups are the vault in its own encrypted format."),
+    row("secrets.backup_weekly", "secrets", C::Secrets, "Weekly backup")
+        .group("Protection")
+        .help("Writes an encrypted backup into the backup folder every week while the vault is unlocked."),
     row("secrets.script_access", "secrets", C::Secrets, "Access for scripts")
         .kind(K::Choice(ACCESS)),
     row("secrets.kdbx_files", "secrets", C::Secrets, "KeePass files").kind(K::Texts),

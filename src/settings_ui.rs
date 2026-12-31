@@ -1413,6 +1413,22 @@ impl State {
         self.secrets.dialogs.is_open()
     }
 
+    /// Opens a dialog of the vault from the application (the question about a vault of 3.0);
+    /// what it asks of the application comes back.
+    pub fn open_vault_dialog(
+        &mut self,
+        kind: crate::modules::secrets::vaultui::dialogs::Open,
+    ) -> Option<crate::modules::secrets::vaultui::dialogs::Request> {
+        use crate::modules::secrets::settings::{Msg, Request};
+        use crate::modules::secrets::vaultui::dialogs;
+        let request = self.secrets.update(Msg::Dialog(dialogs::Msg::Open(kind)));
+        self.focus.reset();
+        match request {
+            Some(Request::Dialog(request)) => Some(request),
+            _ => None,
+        }
+    }
+
     /// Whether the dialog "Unsaved changes" asks.
     pub fn is_leaving(&self) -> bool {
         self.leaving.is_some()
@@ -1934,13 +1950,10 @@ impl State {
             let rect = panel_rect(window, place);
             let wide = two_columns(window.width);
             // A click beside the panel closes the dialog; the layer keeps everything below inert.
-            let (panel, dialog) = self.panel(settings, keymap, update_check, rect.size(), anim, wide);
-            let layer = overlay::modal(
-                panel,
-                Place::At(rect.x, rect.y),
-                Some(Message::Close),
-                anim,
-            );
+            let (panel, dialog) =
+                self.panel(settings, keymap, update_check, rect.size(), anim, wide);
+            let layer =
+                overlay::modal(panel, Place::At(rect.x, rect.y), Some(Message::Close), anim);
             let layer = match dialog {
                 Some(dialog) => stack![layer, dialog].into(),
                 None => layer,
@@ -2476,6 +2489,8 @@ impl State {
                         "secrets.quick_unlock_minutes",
                         "secrets.clipboard_clear_seconds",
                         "secrets.rotation_days",
+                        "secrets.backup_dir",
+                        "secrets.backup_weekly",
                         "secrets.script_access",
                         "secrets.kdbx_files"
                     ]
