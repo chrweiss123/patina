@@ -182,7 +182,7 @@ host = "*.example.org"         # a name or *.suffix (two labels behind *.); omit
 ports = [443, 8443]            # 1 to 8 ports, default [443]
 ip = false                     # accept IP address literals (default false)
 private = false                # accept private and local addresses (default false)
-default = ""                   # empty, or an address that fits the schema
+default = ""                   # always empty: the user types the address
 ```
 
 - **The user approves the schema at install.** With the right `net.fetch` the install review has

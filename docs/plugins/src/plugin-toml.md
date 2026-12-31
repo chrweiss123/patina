@@ -113,7 +113,7 @@ restart = false                       # optional: a change needs a restart of th
 | `color` | | a colour name such as `"accent"` |
 | `button` (7.1) | `command` (one of `[docks] command`), `label` (message id, optional) | none |
 | `tree` (7.1) | | none (the plugin writes the rows, [details](api-71.md#settings-pages-with-colours-buttons-and-rows)) |
-| `net_target` (7.1) | `host`, `ports`, `ip`, `private` ([details](api-71.md#an-address-the-user-types)) | `""` or an address that fits the schema |
+| `net_target` (7.1) | `host`, `ports`, `ip`, `private` ([details](api-71.md#an-address-the-user-types)) | `""` (the user types the address; a default address is refused) |
 
 An extra key on the wrong kind is an error. Limits: 8 pages, 32 items each, every key unique in
 the plugin.
