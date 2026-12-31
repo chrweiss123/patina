@@ -439,6 +439,19 @@ mod tests {
     }
 
     #[test]
+    fn a_pane_of_an_ssh_host_with_a_port_is_an_ssh_pane() {
+        let mut app = app();
+        app.focused_mut().launch = Some(crate::connection::Launch {
+            host: "web01".to_owned(),
+            user: None,
+            connect: crate::hosts::Connect::SshPort(2222),
+        });
+        let ctx = app.command_context(false);
+        assert_eq!(ctx.get("pane.is_ssh"), Some(&Value::Bool(true)));
+        assert!(app.command_ssh_host().is_some());
+    }
+
+    #[test]
     fn the_context_of_the_focused_pane_restricts_what_runs() {
         let mut app = app();
         // A local pane: the ssh-only commands neither show nor run.

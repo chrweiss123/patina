@@ -24,7 +24,9 @@
 //! Plain Rust without the GUI (the fuzz target `inventory_store` compiles it).
 
 use patina_ids::valid_id;
-use patina_inventory::{valid_label, valid_name, valid_user, Host, Labels, MAX_LABELS};
+use patina_inventory::{
+    valid_hostname, valid_label, valid_name, valid_user, Host, Labels, MAX_LABELS,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -226,7 +228,8 @@ pub fn parse(text: &str) -> Result<(Stored, usize), String> {
             && facts.iter().all(|(k, v)| {
                 valid_id(k) && v.len() <= MAX_FACT && !v.chars().any(char::is_control)
             });
-        if kept.meta.len() < MAX_LABELLED && valid_name(&name) && facts_ok {
+        // By host name or address (notes and connection types of an IPv6 host).
+        if kept.meta.len() < MAX_LABELLED && valid_hostname(&name) && facts_ok {
             kept.meta.insert(name, facts);
         } else {
             dropped += 1;

@@ -114,11 +114,11 @@ fn save(path: &Path, entries: Vec<Entry>) -> Result<(), String> {
 /// Remembers a connection at the front. Host and user must be valid. An
 /// unreadable or corrupt history is replaced (it is only a convenience).
 ///
-/// Only ssh and tsh connections are remembered: an older Patina reads an unknown connection
+/// Only ssh (with or without a port) and tsh connections are remembered: an older Patina reads an unknown connection
 /// (mosh, telnet, serial) as a corrupt file and would replace the whole history. Those hosts
 /// come from the host lists and serial profiles instead.
 pub fn record(path: &Path, host: &str, user: Option<&str>, connect: Connect) -> Result<(), String> {
-    if !matches!(connect, Connect::Ssh | Connect::Tsh) {
+    if !(connect.is_ssh() || connect == Connect::Tsh) {
         return Ok(());
     }
     if !validate_host(host) {
@@ -251,6 +251,16 @@ mod tests {
         assert_eq!(load(&path).unwrap()[0].connect, Connect::Tsh);
         assert_eq!(mode(&path), 0o600);
         assert_eq!(mode(path.parent().unwrap()), 0o700);
+    }
+
+    #[test]
+    fn an_ssh_connection_with_a_port_is_remembered_with_its_port() {
+        let temp = TempDir::new();
+        let path = temp.0.join(FILE_NAME);
+        record(&path, "nas", Some("ann"), Connect::SshPort(2222)).unwrap();
+        let entries = load(&path).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].connect, Connect::SshPort(2222));
     }
 
     #[test]

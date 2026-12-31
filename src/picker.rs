@@ -762,7 +762,7 @@ impl Picker {
         let selected = self.is_selected(host);
         let typed = self.has_typed_row() && index == 0;
         let t = theme::tokens();
-        let name: Element<'_, Msg> = if typed && host.connect != Connect::Ssh {
+        let name: Element<'_, Msg> = if typed && !host.connect.is_ssh() {
             text(fill(
                 tr("Connect to {host} with {kind}"),
                 &[("host", &host.target()), ("kind", host.connect.kind())],
@@ -815,7 +815,7 @@ impl Picker {
         };
         line = line.push(iced::widget::space::horizontal());
         // How the host is reached, when it is not ssh (a serial profile's source says it).
-        if !matches!(host.connect, Connect::Ssh | Connect::Serial) {
+        if !host.connect.is_ssh() && host.connect != Connect::Serial {
             let kind = if host.connect.unencrypted() {
                 PillKind::Live
             } else {

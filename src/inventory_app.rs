@@ -223,9 +223,24 @@ impl InventoryApp {
     fn rebuild(&mut self) {
         let mut inv = Inventory::new();
         inv.set_overlay(self.store.overlay());
-        let with_facts = |mut host: Host, store: &Stored| {
-            if let Some(facts) = store.meta.get(&host.name) {
-                for (k, v) in facts {
+        // Facts are found without regard to case, by the name of the host, and for a host that
+        // is connected by its address (not by an ssh alias) by that address as well: the
+        // connection types and notes of 2.x were written by host name.
+        let facts_of: HashMap<String, &BTreeMap<String, String>> = self
+            .store
+            .meta
+            .iter()
+            .map(|(name, facts)| (hosts::host_key(name), facts))
+            .collect();
+        let with_facts = |mut host: Host| {
+            let by_address = !matches!(host.source, Source::SshConfig { .. });
+            let found = facts_of.get(&hosts::host_key(&host.name)).or_else(|| {
+                by_address
+                    .then(|| facts_of.get(&hosts::host_key(&host.hostname)))
+                    .flatten()
+            });
+            if let Some(facts) = found {
+                for (k, v) in facts.iter() {
                     host.meta.insert(k.clone(), v.clone());
                 }
             }
@@ -236,7 +251,7 @@ impl InventoryApp {
         for stored in &self.store.hosts {
             if let Some(host) = stored.to_host() {
                 taken.insert(host.name.to_lowercase());
-                let _ = inv.add(with_facts(host, &self.store));
+                let _ = inv.add(with_facts(host));
             }
         }
         // The files in the order they were read; a manual host of the same name hides a host
@@ -258,7 +273,7 @@ impl InventoryApp {
             let Source::SshConfig { file, .. } = &host.source else {
                 continue;
             };
-            let host = with_facts(host.clone(), &self.store);
+            let host = with_facts(host.clone());
             match by_file.iter_mut().find(|(f, _)| f == file) {
                 Some((_, hosts)) => hosts.push(host),
                 None => by_file.push((file.clone(), vec![host])),
@@ -277,7 +292,7 @@ impl InventoryApp {
             let (keep, shadowed): (Vec<Host>, Vec<Host>) = hosts
                 .iter()
                 .cloned()
-                .map(|h| with_facts(h, &self.store))
+                .map(&with_facts)
                 .partition(|h| !taken.contains(&h.name.to_lowercase()));
             if !shadowed.is_empty() {
                 self.notices.push(crate::i18n::fill(
@@ -293,17 +308,20 @@ impl InventoryApp {
             }
         }
         self.labels.clear();
+        // By address first: hosts that share one share it as a name too, and a tag of one of
+        // them counts (the tag `live` must not be missed because another alias came first).
         for host in inv.iter() {
-            let labels = Labels {
+            let shared = self.labels.entry(host.hostname.to_lowercase()).or_default();
+            shared.tags.extend(host.tags.iter().cloned());
+            shared.groups.extend(host.groups.iter().cloned());
+        }
+        // A host's own name is its own labels, whatever another host has for that address.
+        for host in inv.iter() {
+            let own = Labels {
                 tags: host.tags.clone(),
                 groups: host.groups.clone(),
             };
-            self.labels
-                .entry(host.name.to_lowercase())
-                .or_insert_with(|| labels.clone());
-            self.labels
-                .entry(host.hostname.to_lowercase())
-                .or_insert(labels);
+            self.labels.insert(host.name.to_lowercase(), own);
         }
         self.inv = Arc::new(inv);
         self.lists = Arc::new(self.build_lists());
@@ -398,6 +416,23 @@ impl InventoryApp {
             .position(|h| h.name.eq_ignore_ascii_case(name))
     }
 
+    /// The name of the host that `name` stands for: the old shapes (the cockpit, the lists) call
+    /// a typed-in or module host by its address, which may differ from its name. A name no host
+    /// has stays as it is.
+    fn name_of(&self, name: &str) -> String {
+        let found = self
+            .inv
+            .iter()
+            .find(|h| h.name.eq_ignore_ascii_case(name))
+            .or_else(|| {
+                self.inv.iter().find(|h| {
+                    !matches!(h.source, Source::SshConfig { .. })
+                        && h.hostname.eq_ignore_ascii_case(name)
+                })
+            });
+        found.map_or_else(|| name.to_owned(), |h| h.name.clone())
+    }
+
     /// Whether a host of this name exists, whatever its source.
     pub fn knows(&self, name: &str) -> bool {
         self.inv.iter().any(|h| h.name.eq_ignore_ascii_case(name))
@@ -457,6 +492,8 @@ impl InventoryApp {
         tags: &BTreeSet<String>,
         groups: &BTreeSet<String>,
     ) -> Result<(), String> {
+        let name = self.name_of(name);
+        let name = name.as_str();
         let tags: BTreeSet<String> = tags.iter().map(|t| t.to_lowercase()).collect();
         if tags.iter().chain(groups).any(|l| !valid_label(l)) {
             return Err(crate::i18n::tr(
@@ -494,6 +531,8 @@ impl InventoryApp {
     /// Gives the host `name` the tags `tags`, keeping its groups. A host the inventory does not
     /// know yet (one from the history) becomes a typed-in host with these tags.
     pub fn set_tags(&mut self, name: &str, tags: &BTreeSet<String>) -> Result<(), String> {
+        let name = self.name_of(name);
+        let name = name.as_str();
         if !self.knows(name) {
             if tags.is_empty() {
                 return Ok(());
@@ -708,22 +747,35 @@ impl InventoryApp {
         let mut wanted: HashSet<String> = HashSet::new();
         // The hosts that exist: those of other sources as of the last build, the typed-in ones
         // as they are in the store (a list may have made or removed some just now).
-        let mut known: HashMap<String, String> = self
+        let mut known: HashMap<String, String> = HashMap::new();
+        let others = self
             .inv
             .iter()
             .filter(|h| h.source != Source::Manual)
-            .map(|h| (h.name.to_lowercase(), h.name.clone()))
-            .chain(
-                self.store
-                    .hosts
-                    .iter()
-                    .map(|h| (h.name.to_lowercase(), h.name.clone())),
+            .map(|h| (h.name.clone(), h.hostname.clone(), h.source.clone()));
+        let typed = self.store.hosts.iter().map(|h| {
+            (
+                h.name.clone(),
+                h.hostname.clone().unwrap_or_default(),
+                Source::Manual,
             )
-            .collect();
+        });
+        let all: Vec<_> = others.chain(typed).collect();
+        for (name, _, _) in &all {
+            known.insert(name.to_lowercase(), name.clone());
+        }
+        // A list names its hosts by address (the old shape): the host of that address is the
+        // one meant, not a second one (an ssh alias stands for what ssh makes of it).
+        for (name, hostname, source) in &all {
+            if !matches!(source, Source::SshConfig { .. }) && !hostname.is_empty() {
+                known
+                    .entry(hostname.to_lowercase())
+                    .or_insert_with(|| name.clone());
+            }
+        }
         for entry in &list.hosts {
             let alias = alias_of(&entry.host);
             let lower = alias.to_lowercase();
-            wanted.insert(lower.clone());
             let name = match known.get(&lower) {
                 Some(name) => name.clone(),
                 None => {
@@ -741,6 +793,7 @@ impl InventoryApp {
                     alias
                 }
             };
+            wanted.insert(name.to_lowercase());
             self.join_group(&name, &list.name, entry.user.as_deref());
         }
         for name in self.members_of(&list.name) {
@@ -872,7 +925,7 @@ impl InventoryApp {
             self.set_fact(&name, NOTE, None);
         }
         for note in crate::hosts::lists::clean_notes(notes) {
-            if valid_name(&note.host) {
+            if hosts::validate_host(&note.host) {
                 self.set_fact(&note.host, NOTE, Some(note.text));
             }
         }
@@ -906,7 +959,7 @@ impl InventoryApp {
             self.set_fact(&name, SERIAL, None);
         }
         for entry in crate::hosts::lists::clean_connections(entries) {
-            let (Some(connect), true) = (entry.connect(), valid_name(&entry.host)) else {
+            let (Some(connect), true) = (entry.connect(), hosts::validate_host(&entry.host)) else {
                 continue;
             };
             self.set_fact(&entry.host, CONNECT, Some(connect.id()));
@@ -1014,6 +1067,17 @@ pub fn row(host: &Host) -> hosts::Host {
                 label: module.to_string(),
             },
         },
+    };
+    // The port travels with the row: two hosts of one address on different ports (a router
+    // that forwards them) stay apart, and a check probes the port ssh will use. One from the
+    // ssh configuration keeps its port in the file, where ssh reads it.
+    let connect = match (connect, host.port, &host.source) {
+        (Connect::Ssh, Some(port), Source::Manual | Source::Module(_))
+            if port != hosts::SSH_PORT =>
+        {
+            Connect::SshPort(port)
+        }
+        _ => connect,
     };
     hosts::Host {
         name: row_name(host),
@@ -1155,6 +1219,39 @@ mod tests {
             },
             connect: Connect::Ssh,
         }
+    }
+
+    #[test]
+    fn two_hosts_of_one_address_keep_their_own_ports_in_their_rows() {
+        let mut app = InventoryApp::open(None, None);
+        for (name, port) in [("nas", 2201), ("pi", 2202)] {
+            app.add_manual(StoredHost {
+                name: name.to_owned(),
+                hostname: Some("home.example.org".to_owned()),
+                port: Some(port),
+                ..StoredHost::default()
+            })
+            .unwrap();
+        }
+        app.add_manual(StoredHost {
+            name: "plain".to_owned(),
+            port: Some(22),
+            ..StoredHost::default()
+        })
+        .unwrap();
+        let (rows, _) = app.rows(true, true);
+        let ports: Vec<_> = rows.iter().map(|r| r.connect).collect();
+        assert_eq!(
+            ports,
+            [Connect::SshPort(2201), Connect::SshPort(2202), Connect::Ssh]
+        );
+        // What ssh is started with, and where a connection check looks.
+        for (row, port) in rows.iter().zip(["2201", "2202"]) {
+            let (_, args) = hosts::command(row, None).unwrap();
+            assert_eq!(args[..2], ["-p", port]);
+            assert_eq!(args.iter().filter(|a| *a == "-p").count(), 1, "{args:?}");
+        }
+        assert_eq!(crate::cockpit::target(&rows[1], None).unwrap().port, 2202);
     }
 
     #[test]
@@ -1375,6 +1472,113 @@ mod tests {
         app.add_manual(manual("sw01")).unwrap();
         let host = app.inventory().by_name("sw01").unwrap();
         assert_eq!(row(host).connect, Connect::Telnet(2001));
+    }
+
+    #[test]
+    fn connection_types_find_their_host_without_regard_to_case_and_by_address() {
+        let mut app = InventoryApp::open(None, None);
+        app.add_manual(manual("sw01")).unwrap();
+        app.add_manual(StoredHost {
+            name: "console".into(),
+            hostname: Some("cons.example.org".into()),
+            ..StoredHost::default()
+        })
+        .unwrap();
+        app.set_connections(vec![
+            HostConnection::new("SW01", Connect::Telnet(2001), None),
+            HostConnection::new("Cons.Example.org", Connect::Mosh, None),
+        ])
+        .unwrap();
+        let (rows, _) = app.rows(true, true);
+        let connect = |name: &str| rows.iter().find(|r| r.name == name).unwrap().connect;
+        assert_eq!(connect("sw01"), Connect::Telnet(2001));
+        assert_eq!(connect("cons.example.org"), Connect::Mosh);
+    }
+
+    #[test]
+    fn saving_a_list_unchanged_keeps_a_host_whose_address_differs_from_its_name() {
+        let mut app = InventoryApp::open(None, None);
+        let mut nas = StoredHost {
+            name: "nas".into(),
+            hostname: Some("10.0.0.5".into()),
+            port: Some(2222),
+            ..StoredHost::default()
+        };
+        nas.groups.insert("home".into());
+        app.add_manual(nas).unwrap();
+        let list = app
+            .host_lists()
+            .iter()
+            .find(|l| l.name == "home")
+            .cloned()
+            .unwrap();
+        assert_eq!(list.hosts[0].host, "10.0.0.5");
+        app.put_list(list, Some("home"), false).unwrap();
+        assert_eq!(names(&app), ["nas"], "no second host for the same address");
+        let host = app.inventory().by_name("nas").unwrap();
+        assert!(host.groups.contains("home") && host.port == Some(2222));
+    }
+
+    #[test]
+    fn tagging_a_host_by_its_address_tags_the_host() {
+        let mut app = InventoryApp::open(None, None);
+        app.add_manual(StoredHost {
+            name: "nas".into(),
+            hostname: Some("10.0.0.5".into()),
+            ..StoredHost::default()
+        })
+        .unwrap();
+        app.set_tags("10.0.0.5", &tags(&["prod"])).unwrap();
+        assert_eq!(names(&app), ["nas"], "no second host for the same address");
+        assert!(app
+            .inventory()
+            .by_name("nas")
+            .unwrap()
+            .tags
+            .contains("prod"));
+        // A name nobody has still makes a host (one from the history).
+        app.set_tags("later.example.org", &tags(&["x"])).unwrap();
+        assert_eq!(names(&app), ["nas", "later.example.org"]);
+    }
+
+    #[test]
+    fn a_live_tag_counts_for_every_name_of_the_address() {
+        let mut app = InventoryApp::open(None, None);
+        for (name, tag) in [("a", "test"), ("b", "live")] {
+            let mut host = StoredHost {
+                name: name.into(),
+                hostname: Some("db.example.org".into()),
+                ..StoredHost::default()
+            };
+            host.tags.insert(tag.into());
+            app.add_manual(host).unwrap();
+        }
+        assert!(app.is_live_tagged("db.example.org"), "by the address");
+        assert!(app.is_live_tagged("b"));
+        assert!(!app.is_live_tagged("a"), "an alias keeps its own tags");
+    }
+
+    #[test]
+    fn notes_and_connection_types_of_an_ipv6_host_are_kept() {
+        let mut app = InventoryApp::open(None, None);
+        app.set_notes(vec![HostNote {
+            host: "fe80::1".into(),
+            text: "core switch".into(),
+        }])
+        .unwrap();
+        app.set_connections(vec![HostConnection::new(
+            "[fe80::2]",
+            Connect::Telnet(2323),
+            None,
+        )])
+        .unwrap();
+        assert_eq!(app.notes().len(), 1);
+        assert_eq!(app.connections().len(), 1);
+        // They survive the file.
+        let text = store::serialize(&app.store).unwrap();
+        let (again, dropped) = store::parse(&text).unwrap();
+        assert_eq!(dropped, 0);
+        assert_eq!(again, app.store);
     }
 
     #[test]
