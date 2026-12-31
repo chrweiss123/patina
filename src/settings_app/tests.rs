@@ -246,6 +246,33 @@ mod search_tests {
     }
 
     #[test]
+    fn every_setting_is_reachable_from_the_navigation_and_by_search() {
+        use crate::settings_ui::Section;
+        let schema = core_schema();
+        for row in super::super::table::ROWS {
+            // The page of the row is in a group of the navigation.
+            assert!(
+                Section::ALL
+                    .iter()
+                    .any(|section| section.pages().contains(&row.page)),
+                "{}: page {:?} is in no group",
+                row.key,
+                row.page
+            );
+            assert!(schema.item(row.key).is_some(), "{}", row.key);
+            // The search leads to it (rows that need a condition are hidden without it).
+            if row.when.is_none() {
+                assert!(
+                    hits(row.key).iter().any(|(page, _)| *page == row.page),
+                    "{} is not found by its key on {:?}",
+                    row.key,
+                    row.page
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_hit_leads_to_the_row_on_its_page() {
         let schema = core_schema();
         let found = find(

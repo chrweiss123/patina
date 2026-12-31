@@ -5242,8 +5242,15 @@ impl App {
             }
             _ => {}
         }
-        // Ctrl+F, only here: the search field of the dialog.
-        if settings_ui::State::is_search_chord(key, modifiers) {
+        // Ctrl+F, only here: the search field of the dialog; so is "/" outside a text field.
+        let typing = self
+            .settings_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.focus.in_text());
+        let slash = modifiers.is_empty()
+            && !typing
+            && matches!(key, Key::Character(c) if c.as_str() == "/");
+        if slash || settings_ui::State::is_search_chord(key, modifiers) {
             return self.focus_settings_search();
         }
         Task::none()
@@ -19049,6 +19056,26 @@ mod tests {
         let _ = app.update(Message::SearchKey(escape_event()));
         let dialog = app.settings_dialog.as_ref().unwrap();
         assert!(dialog.search.is_empty() && dialog.focus.in_text());
+    }
+
+    #[test]
+    fn a_slash_focuses_the_settings_search_but_types_in_a_text_field() {
+        let mut app = settings_app();
+        let slash = |app: &mut App| {
+            let _ = app.update(press(
+                Key::Character("/".into()),
+                Modifiers::empty(),
+                Some("/"),
+            ));
+        };
+        slash(&mut app);
+        let dialog = app.settings_dialog.as_ref().unwrap();
+        assert_eq!(dialog.focus.current(), Some(settings_ui::SEARCH_STOP));
+        assert!(dialog.focus.in_text());
+        // In the field the key is text: it must not jump anywhere (nothing to do, still there).
+        slash(&mut app);
+        let dialog = app.settings_dialog.as_ref().unwrap();
+        assert_eq!(dialog.focus.current(), Some(settings_ui::SEARCH_STOP));
     }
 
     #[test]

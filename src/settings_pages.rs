@@ -469,23 +469,6 @@ fn setting_row<'a>(
     }
 }
 
-/// The mark after the label of a changed option: a small verdigris dot.
-fn changed_dot<'a>() -> Element<'a, Message> {
-    let size = dim::scaled(6.0);
-    container(space::horizontal())
-        .width(Length::Fixed(size))
-        .height(Length::Fixed(size))
-        .style(move |_| container::Style {
-            background: Some(Background::Color(theme::tokens().verdigris_text)),
-            border: Border {
-                radius: (size / 2.0).into(),
-                ..Border::default()
-            },
-            ..container::Style::default()
-        })
-        .into()
-}
-
 /// The label of an option that is no [`setting`] row (a list or text field below its label):
 /// the search finds it like a row and highlights it when a hit leads to it.
 pub(crate) fn row_label<'a>(label: &str) -> Element<'a, Message> {
@@ -701,11 +684,6 @@ pub(crate) fn locked_tick<'a>(label: &str) -> Element<'a, Message> {
 /// The hint of a row the system policy holds.
 pub(crate) fn policy_hint() -> String {
     tr("Set by the system policy.").to_owned()
-}
-
-/// Which of the options is the selected one (exactly one at most).
-pub(crate) fn segment_states<T: PartialEq>(options: &[(T, String)], selected: &T) -> Vec<bool> {
-    options.iter().map(|(value, _)| value == selected).collect()
 }
 
 /// A track of buttons of which exactly one is selected (2–4 choices).
@@ -1829,7 +1807,7 @@ pub(crate) fn range_hint(min: u32, max: u32, whole: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{CursorShapeSetting, GroupLayout, MAX_FONT_SIZE, MIN_FONT_SIZE};
+    use crate::config::{MAX_FONT_SIZE, MIN_FONT_SIZE};
 
     #[test]
     fn a_pick_list_shows_its_entries_masked_in_presentation_mode() {
@@ -1982,30 +1960,6 @@ mod tests {
             step_targets(40.0, 1.0, MIN_FONT_SIZE, MAX_FONT_SIZE),
             (Some(32.0), None)
         );
-    }
-
-    #[test]
-    fn segmented_control_marks_exactly_the_selected_option() {
-        let options = vec![
-            (CursorShapeSetting::Block, "Block".to_owned()),
-            (CursorShapeSetting::Beam, "Beam".to_owned()),
-            (CursorShapeSetting::Underline, "Underline".to_owned()),
-        ];
-        assert_eq!(
-            segment_states(&options, &CursorShapeSetting::Block),
-            [true, false, false]
-        );
-        assert_eq!(
-            segment_states(&options, &CursorShapeSetting::Underline),
-            [false, false, true]
-        );
-        let two = vec![
-            (GroupLayout::Distributed, String::new()),
-            (GroupLayout::SingleTab, String::new()),
-        ];
-        assert_eq!(segment_states(&two, &GroupLayout::SingleTab), [false, true]);
-        // A value that is not among the options marks nothing.
-        assert_eq!(segment_states(&two[..1], &GroupLayout::SingleTab), [false]);
     }
 
     #[test]

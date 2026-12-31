@@ -160,14 +160,6 @@ pub fn layer_padding(place: Place, anim: f32) -> Padding {
 
 // ---- Text ----
 
-/// Dialog title: Inter SemiBold.
-pub fn title<'a, M: 'a>(label: impl IntoFragment<'a>) -> Element<'a, M> {
-    text(label)
-        .size(dim::font_heading())
-        .font(fonts::UI_SEMIBOLD)
-        .into()
-}
-
 /// Dialog title at a given size (the host list dialog's is a little larger).
 pub fn title_sized<'a, M: 'a>(label: impl IntoFragment<'a>, size: f32) -> Element<'a, M> {
     text(label).size(size).font(fonts::UI_SEMIBOLD).into()
@@ -605,14 +597,6 @@ pub fn switch_style(_: &iced::Theme, status: toggler::Status) -> toggler::Style 
 pub fn switch_bare<'a, M: 'a>(on: bool, on_toggle: impl Fn(bool) -> M + 'a) -> Element<'a, M> {
     toggler(on)
         .on_toggle(on_toggle)
-        .size(dim::scaled(20.0))
-        .style(switch_style)
-        .into()
-}
-
-/// A switch that cannot be changed (the system policy holds it): greyed out, shows `on`.
-pub fn switch_locked<'a, M: 'a>(on: bool) -> Element<'a, M> {
-    toggler(on)
         .size(dim::scaled(20.0))
         .style(switch_style)
         .into()

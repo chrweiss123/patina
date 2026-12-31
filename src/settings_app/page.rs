@@ -10,14 +10,14 @@ use super::{bridge, hooks, rights};
 use crate::config::Settings;
 use crate::i18n::{fill, tr};
 use crate::settings_pages::{
-    self as pages, advanced, button_of, choice_pick, error_hint, field, heading, locked_switch,
+    self as pages, advanced, button_of, choice_pick, error_hint, field, locked_switch,
     locked_value, muted, policy_hint, segmented_of, setting, step_targets, stepper, stepper_value,
     switch_with, text_area, tick, value_input,
 };
 use crate::settings_ui::{Category, Message};
 use crate::theme::{dim, ButtonKind};
-use iced::widget::{column, container, row};
-use iced::{Alignment, Element, Length};
+use iced::widget::column;
+use iced::{Element, Length};
 use patina_settings::{Item, Kind, Schema, Value};
 use patina_when::{Context, Value as When};
 use std::collections::BTreeMap;

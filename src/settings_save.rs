@@ -24,7 +24,7 @@ use patina_settings::{Kind, Schema, Value};
 
 use crate::config::{self, Settings};
 use crate::i18n::tr;
-use crate::settings_app::{items, Catalog};
+use crate::settings_app::Catalog;
 use crate::settings_ui::{Category, Message};
 
 /// How a page saves.
@@ -94,24 +94,9 @@ impl Pending {
         self.settings.as_ref().map_or(current, |(_, staged)| staged)
     }
 
-    /// The staged value of an item of modules and plugins.
-    pub fn extra_value(&self, key: &str) -> Option<&Value> {
-        self.extra.get(key).map(|(_, new)| new)
-    }
-
     /// The staged values of modules and plugins (they overlay the stored ones).
     pub fn extras(&self) -> impl Iterator<Item = (&String, &Value)> {
         self.extra.iter().map(|(key, (_, new))| (key, new))
-    }
-
-    /// Whether the item or row with this key waits.
-    pub fn has_key(&self, key: &str) -> bool {
-        self.rows.iter().any(|r| r.key.as_deref() == Some(key))
-    }
-
-    /// Whether a staged message satisfies `pred` (a page draws a pending removal differently).
-    pub fn has_message(&self, pred: impl Fn(&Message) -> bool) -> bool {
-        self.messages.iter().any(|s| pred(&s.message))
     }
 
     /// The keys of the items that wait, with their labels as shown.
@@ -265,10 +250,7 @@ pub fn patch(current: &Settings, base: &Settings, staged: &Settings) -> Settings
         .filter(|(key, value)| before.get(key) != Some(value))
         .collect();
     let text = patch_text(&changes);
-    let patched = config::apply_keys(&text, current);
-    // What the keys cannot say (lists that are no keys) goes with `staged` when nothing else
-    // of `current` differs from `base` there: the keys are the whole truth otherwise.
-    patched
+    config::apply_keys(&text, current)
 }
 
 fn entries_of(settings: &Settings) -> BTreeMap<String, config::Value> {
@@ -473,14 +455,7 @@ pub fn stage_label(page: Category, message: &Message) -> Option<Row> {
     }
 }
 
-/// Whether a message of the generated pages is a change of a setting (the dialog stages the
-/// settings it leads to; nothing to do here, kept for pages that want to ask).
-pub fn is_item_change(message: &Message) -> bool {
-    matches!(
-        message,
-        Message::Item(items::Msg::Set(..) | items::Msg::ResetGroup(..))
-    )
-}
-
+#[cfg(test)]
+mod app_tests;
 #[cfg(test)]
 mod tests;

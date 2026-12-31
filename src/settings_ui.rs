@@ -14,15 +14,13 @@
 //! text fields are applied after a pause in typing, when the page is left and
 //! when the dialog closes (`State::finish`).
 
-use crate::present_view::{text, text_input};
+use crate::present_view::text_input;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Instant;
 
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{
-    button, column, container, mouse_area, responsive, row, scrollable, space, stack,
-};
+use iced::widget::{column, container, mouse_area, responsive, row, scrollable, space, stack};
 use iced::{
     mouse, Alignment, Background, Border, Element, Length, Padding, Point, Rectangle, Size,
     Subscription, Task,
@@ -32,10 +30,9 @@ use crate::config::{DialogPlace, GroupLayout, SchemeSetting, Settings};
 use crate::focus::{self, Effect, Scope, Spec};
 use crate::fonts;
 use crate::i18n::{fill, tr};
-use crate::icons::{self, Glyph};
 use crate::keymap::Keymap;
 use crate::modules::secrets::settings as settings_secrets;
-use crate::overlay::{self, CardKind, Place};
+use crate::overlay::{self, Place};
 use crate::settings_app::{self, items, page as app_page, search as app_search, terms};
 use crate::settings_editor;
 use crate::settings_extras;
@@ -57,7 +54,7 @@ use crate::settings_transfer;
 use crate::settings_tunnels;
 use crate::settings_vpn;
 use crate::settings_workspaces;
-use crate::theme::{self, dim, ButtonKind};
+use crate::theme::{self, dim};
 use crate::tip;
 use crate::ui;
 use crate::update_check::ManualCheck;
@@ -1257,11 +1254,6 @@ impl State {
         }
     }
 
-    /// Whether something waits on the shown page.
-    pub fn has_pending(&self) -> bool {
-        !self.pending.is_empty()
-    }
-
     /// The dialog is about to close, the page to change or Patina to end: with changes waiting
     /// on a confirm page the dialog "Unsaved changes" opens instead (`true`).
     pub fn ask_before_leaving(&mut self, then: settings_save::Then, current: &Settings) -> bool {
@@ -1972,8 +1964,9 @@ impl State {
             let Some(first) = pages.first().copied() else {
                 continue;
             };
-            // The first page that bears the name of its group is the group's entry itself.
-            let merged = first.label() == section.label();
+            // The first page that bears the name of its group, or the only page of a group, is
+            // the group's entry itself.
+            let merged = first.label() == section.label() || pages.len() == 1;
             if merged {
                 pages.remove(0);
             }
@@ -2864,27 +2857,6 @@ pub fn config_location(path: Option<&Path>, home: Option<&Path>) -> String {
     match home.and_then(|home| path.strip_prefix(home).ok()) {
         Some(rest) => format!("~/{}", rest.display()),
         None => path.display().to_string(),
-    }
-}
-
-fn category_style(selected: bool, status: button::Status) -> button::Style {
-    let t = theme::tokens();
-    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let (background, text_color) = if selected {
-        (Some(Background::Color(t.verdigris_soft)), t.text)
-    } else if hovered {
-        (Some(Background::Color(t.fill_subtle)), t.text)
-    } else {
-        (None, t.text_secondary)
-    };
-    button::Style {
-        background,
-        text_color,
-        border: Border {
-            radius: dim::radius_button_large().into(),
-            ..Border::default()
-        },
-        ..button::Style::default()
     }
 }
 
@@ -5152,6 +5124,89 @@ mod tests {
             }
         }
         colors::set_scheme(Scheme::PatinaDark);
+    }
+
+    #[test]
+    fn every_page_builds_at_both_widths_in_every_scheme_scale_and_language() {
+        use crate::colors::{self, Scheme};
+        let _ = crate::view::measure_cell(14.0);
+        let keymap = Keymap::default();
+        let settings = Settings::default();
+        for language in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
+            crate::i18n::set_language(language);
+            for scheme in crate::schemes::BUILT_IN {
+                colors::set_scheme(scheme);
+                for scale in [70, 100, 200] {
+                    theme::dim::with_ui_scale(scale, || {
+                        let mut state = State::new();
+                        state.advanced = Category::ALL.into_iter().collect();
+                        for category in Category::ALL {
+                            state.category = category;
+                            for wide in [false, true] {
+                                let _ = state.panel(
+                                    &settings,
+                                    &keymap,
+                                    &ManualCheck::Idle,
+                                    preferred_size(),
+                                    1.0,
+                                    wide,
+                                );
+                            }
+                        }
+                    });
+                }
+            }
+        }
+        colors::set_scheme(Scheme::PatinaDark);
+        crate::i18n::set_language(crate::i18n::Lang::En);
+    }
+
+    #[test]
+    fn two_columns_start_at_1100_logical_pixels_of_the_window() {
+        assert!(!two_columns(1099.0));
+        assert!(two_columns(1100.0));
+        theme::dim::with_ui_scale(200, || {
+            assert!(!two_columns(2199.0), "the width counts in interface units");
+            assert!(two_columns(2200.0));
+        });
+        // The pages that are a list beside an editor keep one column.
+        assert!(!Category::Profiles.two_columns());
+        assert!(Category::Hosts.two_columns());
+    }
+
+    #[test]
+    fn every_page_is_reachable_through_the_navigation() {
+        let state = State::new();
+        for page in Category::ALL {
+            let mut state = State::new();
+            state.category = page;
+            let entries = state.nav_entries();
+            // Exactly one entry shows the page as the chosen one, and clicking it leads there.
+            let chosen: Vec<_> = entries.iter().filter(|e| e.selected).collect();
+            assert_eq!(chosen.len(), 1, "{page:?}");
+            // The group of the page is in the navigation, and its page list contains the page
+            // (as the group's entry or as a sub-page shown while the group is open).
+            let group = page.section();
+            assert!(
+                entries.iter().any(|e| e.label == group.label() && !e.sub),
+                "{page:?}: group {}",
+                group.label()
+            );
+            assert!(
+                entries.iter().any(|e| e.page == page),
+                "{page:?} has no entry while its group is open"
+            );
+        }
+        // Every group is in the navigation, each with the page it opens.
+        let groups: Vec<_> = state.nav_entries().into_iter().filter(|e| !e.sub).collect();
+        let shown: Vec<_> = Section::ALL
+            .into_iter()
+            .filter(|s| !state.pages_of(*s).is_empty())
+            .collect();
+        assert_eq!(groups.len(), shown.len());
+        for (entry, section) in groups.iter().zip(&shown) {
+            assert_eq!(entry.page, state.pages_of(*section)[0]);
+        }
     }
 
     #[test]

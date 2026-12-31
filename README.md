@@ -294,8 +294,10 @@ A short tour: [First steps](docs/getting-started.md). More in
 - **Extras** you can switch on, such as PuTTY mode or clickable host names –
   [Extras](docs/extras.md)
 - **A tidy interface:** a context menu you can trim, settings with a search
-  field and an "Advanced" block for rarely needed options –
+  field, a page per topic (two columns in a wide window), a message with "Undo" after each
+  change and a bar "Apply / Discard" on the pages that decide what Patina may do –
   [Context menu](docs/extras.md#context-menu),
+  [Saving](docs/settings.md#saving),
   [Searching the settings](docs/settings.md#searching-the-settings),
   [Advanced](docs/settings.md#advanced)
 - **Compatibility:** checked against vttest, tmux, vim, htop, fzf and more;
