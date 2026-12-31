@@ -308,17 +308,20 @@ impl InventoryApp {
             }
         }
         self.labels.clear();
+        // By address first: hosts that share one share it as a name too, and a tag of one of
+        // them counts (the tag `live` must not be missed because another alias came first).
         for host in inv.iter() {
-            let labels = Labels {
+            let shared = self.labels.entry(host.hostname.to_lowercase()).or_default();
+            shared.tags.extend(host.tags.iter().cloned());
+            shared.groups.extend(host.groups.iter().cloned());
+        }
+        // A host's own name is its own labels, whatever another host has for that address.
+        for host in inv.iter() {
+            let own = Labels {
                 tags: host.tags.clone(),
                 groups: host.groups.clone(),
             };
-            self.labels
-                .entry(host.name.to_lowercase())
-                .or_insert_with(|| labels.clone());
-            self.labels
-                .entry(host.hostname.to_lowercase())
-                .or_insert(labels);
+            self.labels.insert(host.name.to_lowercase(), own);
         }
         self.inv = Arc::new(inv);
         self.lists = Arc::new(self.build_lists());
@@ -1536,6 +1539,23 @@ mod tests {
         // A name nobody has still makes a host (one from the history).
         app.set_tags("later.example.org", &tags(&["x"])).unwrap();
         assert_eq!(names(&app), ["nas", "later.example.org"]);
+    }
+
+    #[test]
+    fn a_live_tag_counts_for_every_name_of_the_address() {
+        let mut app = InventoryApp::open(None, None);
+        for (name, tag) in [("a", "test"), ("b", "live")] {
+            let mut host = StoredHost {
+                name: name.into(),
+                hostname: Some("db.example.org".into()),
+                ..StoredHost::default()
+            };
+            host.tags.insert(tag.into());
+            app.add_manual(host).unwrap();
+        }
+        assert!(app.is_live_tagged("db.example.org"), "by the address");
+        assert!(app.is_live_tagged("b"));
+        assert!(!app.is_live_tagged("a"), "an alias keeps its own tags");
     }
 
     #[test]
