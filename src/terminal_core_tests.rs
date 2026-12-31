@@ -853,3 +853,28 @@ fn a_click_in_a_pane_gives_it_the_focus_and_the_keyboard_back_from_a_dock() {
     type_text(&mut app, "q");
     assert_eq!(sent(&app), b"q");
 }
+
+/// A finished command with an exit status, then an empty prompt.
+const FAILED_COMMAND: &str = "\x1bc\x1b]133;A\x07$ \x1b]133;B\x07false\r\n\x1b]133;C\x07\x1b]133;D;1\x07\x1b]133;A\x07$ \x1b]133;B\x07";
+
+#[test]
+fn a_click_on_the_exit_marker_opens_the_menu_of_the_block_only_while_the_module_is_on() {
+    for on in [true, false] {
+        let (mut app, at) = laid_out();
+        if !on {
+            let _ = app.switch_module(crate::modules::blocks::ID, false);
+        }
+        crate::blocks::tests::feed_session(&app.focused().session, FAILED_COMMAND);
+        let origin = at(0, 0);
+        let mut opened = false;
+        for dx in (-40..30).step_by(2) {
+            let p = iced::Point::new(origin.x + dx as f32, origin.y);
+            for m in frame_with(&app, SIZE, &clicks(p, 1)) {
+                let _ = app.update(m);
+            }
+            opened |= app.w.menu.is_some();
+            app.w.menu = None;
+        }
+        assert_eq!(opened, on, "module on: {on}");
+    }
+}
