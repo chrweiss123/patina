@@ -169,6 +169,9 @@ pub struct Secrets {
     /// Counts the locks (shared with background reads: a value read for a script is dropped
     /// when the vault locked meanwhile, see [`Secrets::lock_count`]).
     locks: Arc<AtomicU64>,
+    /// Counts the ends of quick unlock: a store that runs on its thread while this changes
+    /// removes what it made ([`store_quick_job`]).
+    quick_gen: Arc<AtomicU64>,
 }
 
 impl Secrets {
@@ -195,6 +198,7 @@ impl Secrets {
             mask_stale: false,
             mask_seen: 0,
             locks: Arc::new(AtomicU64::new(0)),
+            quick_gen: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -516,14 +520,39 @@ impl Secrets {
         }
     }
 
+    /// Prepares the quick unlock. The sealing may wait for the TPM (several tools, each with a
+    /// time limit) or the keyring's bus: it runs on a thread, the vault is wiped already.
     fn store_quick(&mut self, mode: QuickMode, expiry: Duration, id: &Id, key: &LockedBytes) {
         let Some(store) = self.store_for(mode).cloned() else {
             return;
         };
         let now = self.clock.boot();
-        match store.store(id, key, self.full_unlock, now.plus(expiry)) {
-            Ok(()) => self.quick_mode = Some(mode),
-            Err(err) => log::info!("secrets: quick unlock was not prepared ({err:?})"),
+        let job = move |at: u64, gen: Arc<AtomicU64>, id: Id, key: LockedBytes, full: BootTime| {
+            store_quick_job(&store, &gen, at, &id, &key, full, now.plus(expiry))
+        };
+        let (gen, at) = (
+            self.quick_gen.clone(),
+            self.quick_gen.load(Ordering::SeqCst),
+        );
+        let (id, key, full) = (
+            *id,
+            LockedBytes::from_slice(key.as_slice()),
+            self.full_unlock,
+        );
+        self.quick_mode = Some(mode);
+        #[cfg(test)]
+        if !job(at, gen, id, key, full) {
+            self.quick_mode = None;
+        }
+        #[cfg(not(test))]
+        if let Err(err) = std::thread::Builder::new()
+            .name("quick-unlock".to_owned())
+            .spawn(move || {
+                job(at, gen, id, key, full);
+            })
+        {
+            log::info!("secrets: quick unlock was not prepared ({err})");
+            self.quick_mode = None;
         }
     }
 
@@ -536,6 +565,7 @@ impl Secrets {
     }
 
     fn clear_quick(&mut self) {
+        self.quick_gen.fetch_add(1, Ordering::SeqCst);
         self.quick_mode = None;
         if let Some(id) = self.vault_id {
             for store in self.quick.iter().flatten() {
@@ -650,6 +680,30 @@ impl Secrets {
 impl Drop for Secrets {
     fn drop(&mut self) {
         self.quit();
+    }
+}
+
+/// The store of one quick unlock (on its thread). `at` is the generation when it began: if a
+/// lock, a screen lock or a rule ended quick unlock meanwhile, what was just stored goes again.
+fn store_quick_job(
+    store: &QuickStore,
+    gen: &AtomicU64,
+    at: u64,
+    id: &Id,
+    key: &LockedBytes,
+    full_unlock: BootTime,
+    expires: BootTime,
+) -> bool {
+    match store.store(id, key, full_unlock, expires) {
+        Ok(()) if gen.load(Ordering::SeqCst) != at => {
+            store.clear(id);
+            false
+        }
+        Ok(()) => true,
+        Err(err) => {
+            log::info!("secrets: quick unlock was not prepared ({err:?})");
+            false
+        }
     }
 }
 

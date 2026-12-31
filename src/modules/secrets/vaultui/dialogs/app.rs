@@ -26,9 +26,13 @@ const WEEK: i64 = 7 * 86_400;
 
 /// Whether the folder holds no backup of the last seven days (`now`: Unix seconds).
 pub fn backup_due(dir: &Path, now: i64) -> bool {
-    let newest = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
+    // A folder that is not there is made by the backup; one that cannot be read says nothing
+    // about its backups, and a new file every ten minutes would pile up in it.
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) => return err.kind() == std::io::ErrorKind::NotFound,
+    };
+    let newest = entries
         .flatten()
         .filter(|entry| {
             let name = entry.file_name();

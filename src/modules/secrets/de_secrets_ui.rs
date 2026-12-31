@@ -213,8 +213,20 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("There is no private runtime folder.", "Es gibt keinen privaten Laufzeitordner."),
     ("The vault was locked while it worked.", "Der Tresor wurde gesperrt, während er arbeitete."),
+    (
+        "The vault was locked while it worked, after the change was saved. Write the new recovery code down, then unlock the vault again.",
+        "Der Tresor wurde gesperrt, während er arbeitete, nachdem die Änderung gespeichert war. Schreibe den neuen Wiederherstellungscode auf und entsperre den Tresor dann erneut.",
+    ),
+    (
+        "The screen was locked meanwhile, after the vault was made. Write the recovery code down, then unlock the vault again.",
+        "Der Bildschirm wurde zwischenzeitlich gesperrt, nachdem der Tresor angelegt war. Schreibe den Wiederherstellungscode auf und entsperre den Tresor dann erneut.",
+    ),
     ("The change is saved.", "Die Änderung ist gespeichert."),
     ("The vault has a new key.", "Der Tresor hat einen neuen Schlüssel."),
+    (
+        "The vault has a new key, but the copy of the old vault next to it (the file ending in .prev) could not be removed. It still opens with the old password: delete it yourself.",
+        "Der Tresor hat einen neuen Schlüssel, aber die Kopie des alten Tresors daneben (die Datei mit der Endung .prev) konnte nicht entfernt werden. Sie öffnet sich noch mit dem alten Passwort: Lösche sie selbst.",
+    ),
     ("The backup is written: {name}", "Die Sicherung ist geschrieben: {name}"),
     (
         "The password is changed. {count} lock(s) without their key were removed.",
@@ -227,6 +239,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "The vault of the earlier version is taken over.",
         "Der Tresor der früheren Version ist übernommen.",
+    ),
+    (
+        "Copied. It could not be set to leave the clipboard by itself: clear the clipboard yourself.",
+        "Kopiert. Es konnte nicht so eingestellt werden, dass es von selbst aus der Zwischenablage verschwindet: Leere die Zwischenablage selbst.",
     ),
     (
         "Copied. It leaves the clipboard after {seconds} s if it is still there.",

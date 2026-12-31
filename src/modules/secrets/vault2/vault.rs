@@ -179,6 +179,9 @@ pub struct RekeyReport {
     pub recovery_code: Option<RecoveryCode>,
     /// Locks that were dropped because their factor was not available.
     pub dropped: Vec<Id>,
+    /// The copy of the old file (`<vault>.prev`, which opens with the old key and password)
+    /// could not be removed: the user has to.
+    pub old_copy_left: bool,
 }
 
 /// The Argon2id output of the password this vault was opened with (so adding a key needs no
@@ -1154,13 +1157,15 @@ impl Vault {
             done: total,
             total,
         });
-        let _ = std::fs::remove_file(&prev_path);
+        let old_copy_left = std::fs::remove_file(&prev_path)
+            .is_err_and(|err| err.kind() != std::io::ErrorKind::NotFound);
         self.vk = vk;
         self.install(written, Some(preamble), Some(slots), entries);
         self.session = Some(session);
         Ok(RekeyReport {
             recovery_code,
             dropped,
+            old_copy_left,
         })
     }
 }

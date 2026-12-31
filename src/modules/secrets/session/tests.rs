@@ -782,3 +782,25 @@ fn what_changes_who_can_open_the_vault_asks_for_the_password_also_after_a_quick_
     );
     assert!(matches!(done, Ok(Done::RecoveryCode(_))));
 }
+
+#[test]
+fn a_quick_unlock_ended_while_it_was_being_stored_leaves_nothing() {
+    use std::sync::atomic::AtomicU64;
+    let mut rig = rig();
+    let holder = rig.quick(QuickMode::Keyring);
+    rig.unlock();
+    let store = rig.secrets.store_for(QuickMode::Keyring).unwrap().clone();
+    let vault = rig.secrets.vault().unwrap();
+    let (id, key) = (vault.vault_id(), vault.vault_key());
+    let now = rig.secrets.clock().boot();
+    let expires = now.plus(Duration::from_secs(600));
+    // A manual lock or a screen lock came meanwhile (the count moved): what was made goes.
+    let gen = AtomicU64::new(5);
+    assert!(!store_quick_job(&store, &gen, 4, &id, &key, now, expires));
+    assert!(store.expires(&id).is_none());
+    assert!(holder.keys.lock().unwrap().is_empty());
+    // Nothing came meanwhile: it stays.
+    assert!(store_quick_job(&store, &gen, 5, &id, &key, now, expires));
+    assert!(store.expires(&id).is_some());
+    assert_eq!(holder.keys.lock().unwrap().len(), 1);
+}

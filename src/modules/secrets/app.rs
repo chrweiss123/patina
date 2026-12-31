@@ -998,7 +998,25 @@ impl App {
         self.secrets_ui.working = None;
         let JobDone { vault, result } = done;
         if !self.secrets.finish_job(vault) {
-            self.secrets_finished(tr("The vault was locked while it worked."), true);
+            // The change was written before the lock came. A new recovery code it made (the old
+            // one is void by now) is still owed to the user: it is shown, not dropped.
+            let owed = result.ok().and_then(|done| {
+                done.into_iter().find_map(|one| match one {
+                    Done::RecoveryCode(code) => Some(code),
+                    Done::Rekeyed(report) => report.recovery_code,
+                    _ => None,
+                })
+            });
+            match owed {
+                Some(code) => {
+                    self.secrets_ui.recovery_code = Some(code.to_text());
+                    self.secrets_finished(
+                        tr("The vault was locked while it worked, after the change was saved. Write the new recovery code down, then unlock the vault again."),
+                        false,
+                    );
+                }
+                None => self.secrets_finished(tr("The vault was locked while it worked."), true),
+            }
             return;
         }
         self.secrets_forget_clips();
@@ -1011,6 +1029,7 @@ impl App {
                             self.secrets_ui.recovery_code = Some(code.to_text());
                         }
                         Done::Rekeyed(report) => {
+                            let old_copy_left = report.old_copy_left;
                             if let Some(code) = report.recovery_code {
                                 self.secrets_ui.recovery_code = Some(code.to_text());
                             }
@@ -1020,6 +1039,9 @@ impl App {
                                     tr("The vault has a new key. {count} lock(s) without their key were removed."),
                                     &[("count", &report.dropped.len().to_string())],
                                 );
+                            }
+                            if old_copy_left {
+                                text = tr("The vault has a new key, but the copy of the old vault next to it (the file ending in .prev) could not be removed. It still opens with the old password: delete it yourself.").to_owned();
                             }
                         }
                         Done::PasswordChanged(dropped) => {
@@ -1067,11 +1089,25 @@ impl App {
                     None => self.secrets.opened(vault),
                 };
                 if !accepted {
-                    // The screen was locked while it ran.
-                    self.secrets_finished(
-                        tr("The screen was locked meanwhile: unlock the vault again."),
-                        true,
-                    );
+                    // The screen was locked while it ran. The vault is on the disk by now: the
+                    // recovery code it was made with (shown once) must not be dropped.
+                    if how == How::Imported {
+                        self.secrets.imported();
+                        self.secrets_ui.import.backup = backup;
+                    }
+                    match recovery {
+                        Some(code) => {
+                            self.secrets_ui.recovery_code = Some(code.to_text());
+                            self.secrets_finished(
+                                tr("The screen was locked meanwhile, after the vault was made. Write the recovery code down, then unlock the vault again."),
+                                false,
+                            );
+                        }
+                        None => self.secrets_finished(
+                            tr("The screen was locked meanwhile: unlock the vault again."),
+                            true,
+                        ),
+                    }
                     self.secrets_page_refresh();
                     return;
                 }
@@ -1268,6 +1304,11 @@ impl App {
         });
         self.secrets_ui.clip_reading = None;
         self.show_toast(match after {
+            // No random numbers for the digest: nothing is tracked, so nothing is promised.
+            Some(_) if self.secrets_ui.clip.is_none() => tr(
+                "Copied. It could not be set to leave the clipboard by itself: clear the clipboard yourself.",
+            )
+            .to_owned(),
             Some(after) => fill(
                 tr("Copied. It leaves the clipboard after {seconds} s if it is still there."),
                 &[("seconds", &after.as_secs().to_string())],
@@ -1693,6 +1734,102 @@ mod tests {
             .map(|e| e.text.to_string())
             .collect();
         assert_eq!(kept, ["ls"]);
+    }
+
+    /// The recovery code of a vault that was just made or rekeyed is shown once; a lock that
+    /// comes while the work runs must not eat it (the file has the new code by then, and a
+    /// rekey has voided the old one).
+    #[test]
+    fn a_lock_while_a_job_runs_still_shows_the_new_recovery_code() {
+        use crate::modules::secrets::vault2::{test_env, Credential, OpenOptions};
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = app_in(&dir);
+        create(&mut app, "correct horse battery");
+        let vault = app.secrets.start_job().expect("the vault");
+        let progress = app.secrets_ui.progress.clone();
+        let op = Op::NewRecoveryCode {
+            current: Some(Password::new(b"correct horse battery")),
+        };
+        let done = run_job(vault, vec![op], None, &progress, app.secrets_fido());
+        app.secrets.lock();
+        app.secrets_job_done(done);
+        assert!(!app.secrets.is_unlocked());
+        let code = app
+            .secrets_ui
+            .recovery_code
+            .clone()
+            .expect("the code is kept");
+        let (text, error) = app.secrets_ui.result.clone().expect("a result");
+        assert!(!error, "{text}");
+        let code = RecoveryCode::parse(&code).expect("a code");
+        let path = dir.path().join("vault");
+        Vault::open(
+            test_env(),
+            &path,
+            Credential::Recovery(&code),
+            OpenOptions::default(),
+        )
+        .expect("the code on the screen is the code in the file");
+        // A job that made no code says only that the lock came.
+        let other = crate::test_dir::TempDir::new();
+        let mut app = app_in(&other);
+        create(&mut app, "correct horse battery");
+        let vault = app.secrets.start_job().expect("the vault");
+        let op = Op::AddKeyFile {
+            current: Some(Password::new(b"correct horse battery")),
+            path: dir.path().join("no-such-file"),
+            label: String::new(),
+        };
+        let done = run_job(vault, vec![op], None, &progress, app.secrets_fido());
+        app.secrets.lock();
+        app.secrets_job_done(done);
+        assert!(app.secrets_ui.recovery_code.is_none());
+        assert!(app
+            .secrets_ui
+            .result
+            .clone()
+            .is_some_and(|(_, error)| error));
+    }
+
+    #[test]
+    fn a_screen_lock_while_a_vault_is_made_still_shows_its_recovery_code() {
+        use crate::modules::secrets::session::signals::fake::FakeSignals;
+        use crate::modules::secrets::session::Secrets;
+        use crate::modules::secrets::vault2::{test_env, Cipher};
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = app_in(&dir);
+        let signals = FakeSignals::default();
+        let path = dir.path().join("vault");
+        app.secrets = Secrets::new(Some(path.clone())).with_signals(Box::new(signals.clone()));
+        app.secrets.begin_unlock();
+        let (vault, code) = Vault::create(
+            test_env(),
+            &path,
+            &Password::new(b"correct horse battery"),
+            Cipher::XChaCha20Poly1305,
+            crate::modules::secrets::session::testing::SMALL,
+            None,
+            "",
+        )
+        .expect("a vault");
+        let shown = code.to_text().to_string();
+        signals.screen_lock();
+        app.secrets_opened(
+            How::Created,
+            Ok(Opened {
+                vault,
+                recovery: Some(code),
+                full_unlock: None,
+                backup: None,
+            }),
+        );
+        assert!(!app.secrets.is_unlocked(), "the lock won");
+        assert_eq!(app.secrets_ui.recovery_code.as_deref(), Some(&shown));
+        assert!(app
+            .secrets_ui
+            .result
+            .clone()
+            .is_some_and(|(_, error)| !error));
     }
 
     #[test]
