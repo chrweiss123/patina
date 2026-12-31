@@ -1,0 +1,130 @@
+.\" SPDX-License-Identifier: GPL-3.0-or-later
+.TH PATINA 1 "" "Patina" "User Commands"
+.SH NAME
+patina \- lean terminal with split panes
+.SH SYNOPSIS
+.B patina
+.RB [ \-\-toggle ]
+.RB [ \-\-new\-instance ]
+.RB [ \-\-no\-plugins ]
+.br
+.B patina \-\-check\-policy
+.RI [ file ]
+.br
+.B patina \-\-check\-config
+.br
+.B patina \-\-first\-start
+.br
+.B patina \-\-plugin\-tool
+.I command
+.RI [ argument ...]
+.br
+.B patina secret get
+.I NAME
+.br
+.B patina run \-\-env
+.IR VAR = secret : NAME
+.RB [ \-\-env
+.IR ... ]
+.B \-\-
+.I PROGRAM
+.RI [ ARGS ...]
+.br
+.B patina \-\-version
+|
+.B \-\-help
+.SH DESCRIPTION
+Patina is a terminal for Linux with split panes. It runs natively on Wayland and falls back to
+X11. Without an option it opens a window, in the running Patina if there is one.
+.PP
+The handbook is installed in
+.IR /usr/share/doc/patina/docs/ ;
+start with
+.IR install.md ,
+.I getting\-started.md
+and
+.IR upgrading\-to\-3.md .
+.SH OPTIONS
+.TP
+.B \-\-toggle
+Show or hide the dropdown window.
+.TP
+.B \-\-new\-instance
+Start a Patina of its own instead of a window of the running one.
+.TP
+.B \-\-no\-plugins
+Start a Patina of its own without plugins (safe mode). The same as
+.BR PATINA_NO_PLUGINS=1 .
+.TP
+.BR \-\-check\-policy " [" \fIfile\fR ]
+Check the system policy (or a draft file) and print what applies. Exit code 1 when it has problems.
+.TP
+.B \-\-check\-config
+Read your settings, lists and plugins as a start does and print any problem. Changes none of your
+files. Exit code 1 with problems, and before the first start of 3.0.
+.TP
+.B \-\-first\-start
+Do the first start of 3.0 without a window: rename the folders of an earlier Patina to
+.IR NAME.vor\-3.0 .
+Nothing is deleted or copied. Exit code 1 when a folder could not be renamed.
+.TP
+.B \-\-plugin\-tool
+Make keys, pack and sign plugins, build and check plugin repositories:
+.BR keygen ,
+.BR fingerprint ,
+.BR pack ,
+.BR sign ,
+.B index
+and
+.BR verify .
+.B patina \-\-plugin\-tool \-\-help
+lists the arguments. It uses no network.
+.TP
+.BI "secret get " NAME
+Print a secret of the running Patina (to a pipe or a file, not to a terminal), after your approval
+if the secret's level asks for it.
+.TP
+.B run \-\-env VAR=secret:NAME ... \-\- PROGRAM
+Start PROGRAM with secrets in its environment, without a shell.
+.TP
+.BR \-\-version ", " \-V
+Print the version.
+.TP
+.BR \-\-help ", " \-h
+Print the help.
+.SH EXIT STATUS
+.B secret get
+and
+.BR run :
+0 ok, 1 denied, 2 not found, 3 locked or no answer in time, 4 no running Patina, 5 failed, 64 wrong
+use; 126 or 127 when PROGRAM cannot be started.
+.SH FILES
+.TP
+.I $XDG_CONFIG_HOME/patina/
+Settings and lists (default
+.IR ~/.config/patina/ ).
+.TP
+.I $XDG_DATA_HOME/patina/
+Data, plugins and the vault (default
+.IR ~/.local/share/patina/ ).
+.TP
+.I $XDG_STATE_HOME/patina/
+Log, crash reports and the session (default
+.IR ~/.local/state/patina/ ).
+.TP
+.I /etc/patina/policy.toml
+The system policy of administrators; see
+.IR /usr/share/doc/patina/policy.example.toml .
+.SH ENVIRONMENT
+.TP
+.B PATINA_NO_PLUGINS
+.B 1
+starts without plugins, as
+.BR \-\-no\-plugins .
+.SH SEE ALSO
+.BR terminfo (5)
+for the optional entry
+.B patina
+(TERM stays xterm\-256color unless you set it).
+.PP
+https://github.com/chrweiss123/patina

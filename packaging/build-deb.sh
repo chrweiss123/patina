@@ -23,6 +23,9 @@ pkg="$work/pkg"
 mv "$pkg/usr/share/licenses/patina/LICENSE" "$pkg/usr/share/doc/patina/copyright"
 rm -r "$pkg/usr/share/licenses"
 
+# Debian policy: man pages are compressed.
+gzip -9n "$pkg/usr/share/man/man1/patina.1"
+
 # The AppArmor profile that allows the user namespace of the pane VPN where Ubuntu restricts
 # them (docs/vpn.md); loaded by postinst when AppArmor runs, unloaded by prerm on removal.
 install -Dm644 "$root/packaging/apparmor/patina" "$pkg/etc/apparmor.d/patina"
