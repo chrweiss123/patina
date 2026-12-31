@@ -440,7 +440,7 @@ pub fn chord(data: &[u8]) {
         }
     }
 
-    let (keymap, _notices) = Keymap::from_overrides(&overrides);
+    let (keymap, first_notices) = Keymap::from_overrides(&overrides);
     // No two actions share a chord; actions without one (unbound, `action=`) never clash.
     for (i, first) in Action::ALL.iter().enumerate() {
         let Some(chord) = keymap.chord(*first) else {
@@ -457,9 +457,11 @@ pub fn chord(data: &[u8]) {
     // What Patina writes back into the config gives the same keymap.
     let (again, notices) = Keymap::from_overrides(&keymap.overrides());
     assert_eq!(again, keymap, "the written shortcuts do not read back");
+    // A line that takes a chord over from a default of another command is said ("wins") each
+    // time it is read: the same notice again is right, a new problem is not.
     assert!(
-        notices.is_empty(),
-        "the written shortcuts give notices: {notices:?}"
+        notices.iter().all(|n| first_notices.contains(n)),
+        "the written shortcuts give new notices: {notices:?} (first read: {first_notices:?})"
     );
 }
 
