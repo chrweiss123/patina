@@ -15,6 +15,8 @@ Every call (`init`, `view`, `on-ui`, ...) starts in a fresh instance with:
 | Table elements | 100,000 |
 | Instances of a component | 16 |
 | Calls waiting for the worker of one plugin | 64; more are refused as busy (every plugin has its own worker thread, so a slow plugin delays no other) |
+| Requests of one plugin waiting for the app (toasts, published events, refreshes, pane questions) | 1,024; more fail with `unavailable` until the app has taken them (it takes 256 every 100 ms) |
+| Events waiting for a plugin that is still busy with the last ones | 256, in order; more are dropped. A plugin gets its events one batch at a time, so a slow plugin only misses events itself |
 | Plugins running at once | 256 |
 
 ## What a plugin hands to Patina

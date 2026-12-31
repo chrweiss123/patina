@@ -27,7 +27,7 @@ fn plugin_ticks() -> impl iced::futures::Stream<Item = Message> {
 }
 
 /// The calls of a batch, one after the other; the answers in the same order.
-fn run_calls(
+pub(crate) fn run_calls(
     runtime: patina_plugin_host::Runtime,
     calls: Vec<(PluginId, Call, Why)>,
 ) -> Vec<Answer> {
@@ -160,22 +160,45 @@ impl App {
         }
     }
 
-    /// A call into a plugin, off the UI thread.
+    /// Calls into plugins, off the UI thread: one thread per plugin, its calls one after the
+    /// other, so a plugin that takes its time holds up its own calls and no other's.
     pub(crate) fn plugin_calls(&mut self, calls: Vec<(PluginId, Call, Why)>) -> Task<Message> {
         let Some(runtime) = self.plugins.runtime_handle() else {
             return Task::none();
         };
-        if calls.is_empty() {
-            return Task::none();
+        let mut groups: std::collections::BTreeMap<PluginId, Vec<(PluginId, Call, Why)>> =
+            std::collections::BTreeMap::new();
+        for call in calls {
+            groups.entry(call.0.clone()).or_default().push(call);
         }
-        Task::perform(
-            crate::updater::blocking(move || run_calls(runtime, calls)),
-            |answers| Message::Plugin(Msg::Answered(answers.unwrap_or_default())),
-        )
+        Task::batch(groups.into_iter().map(|(plugin, group)| {
+            let runtime = runtime.clone();
+            Task::perform(
+                crate::updater::blocking(move || run_calls(runtime, group)),
+                move |answers| {
+                    // A group that never answered must not leave its plugin deaf to events.
+                    Message::Plugin(Msg::Answered(answers.unwrap_or_else(|_| {
+                        vec![Answer {
+                            plugin: plugin.clone(),
+                            why: Why::Event,
+                            result: Err(CallError::Crashed),
+                            took: Duration::ZERO,
+                        }]
+                    })))
+                },
+            )
+        }))
     }
 
     /// What happens every 100 ms: requests of plugins, timers, events.
     fn plugin_tick(&mut self) -> Task<Message> {
+        let (task, calls) = self.plugin_tick_calls();
+        Task::batch([task, self.plugin_calls(calls)])
+    }
+
+    /// The tick without the calls: what it did on the UI thread (the task) and the calls into
+    /// plugins it wants made (timers, events, marks), which the caller runs off the UI thread.
+    pub(crate) fn plugin_tick_calls(&mut self) -> (Task<Message>, Vec<(PluginId, Call, Why)>) {
         self.plugin_poll_events();
         self.plugin_poll_streams(Instant::now());
         let mut tasks = Vec::new();
@@ -183,32 +206,26 @@ impl App {
             tasks.push(self.plugin_request_handle(request));
         }
         let now = Instant::now();
+        let masker = self.present_masker_shared();
+        let timers = self.plugins.due_timers(now);
         let mut calls: Vec<(PluginId, Call, Why)> = self
             .plugins
-            .due_timers(now)
+            .events_to_deliver(timers)
             .into_iter()
-            .map(|(id, e)| (id, Call::Event(e), Why::Event))
-            .collect();
-        if !self.plugins.events_in_flight {
-            let masker = self.present_masker_shared();
-            calls.extend(self.plugins.due_events().into_iter().map(|(id, e)| {
+            .map(|(id, e)| {
                 let e = match &masker {
                     Some(masker) => super::mask_event(e, masker),
                     None => e,
                 };
                 (id, Call::Event(e), Why::Event)
-            }));
-        }
-        if calls.iter().any(|(_, _, why)| *why == Why::Event) {
-            self.plugins.events_in_flight = true;
-        }
+            })
+            .collect();
         calls.extend(self.plugin_code_marks_due(now));
-        tasks.push(self.plugin_calls(calls));
         if now >= self.plugins.daily_next {
             self.plugins.daily_next = now + Duration::from_secs(6 * 60 * 60);
             tasks.push(self.plugin_daily_check());
         }
-        Task::batch(tasks)
+        (Task::batch(tasks), calls)
     }
 
     fn plugin_answered_calls(&mut self, answers: Vec<Answer>) -> Task<Message> {
@@ -217,11 +234,16 @@ impl App {
             self.plugins
                 .note_result(&answer.plugin, &answer.result, answer.took);
             if let Why::Tree(key) = &answer.why {
+                // The answer of a plugin that was switched off meanwhile leaves nothing: an entry
+                // would keep the tree from being asked for when the plugin runs again.
+                if !self.plugins.find(&key.plugin).is_some_and(|p| p.running()) {
+                    continue;
+                }
                 // Even a failed call leaves an entry: it is not asked for again at once.
                 self.plugins.trees.entry(key.clone()).or_default();
             }
             match (&answer.why, answer.result) {
-                (Why::Event, _) => self.plugins.events_in_flight = false,
+                (Why::Event, _) => self.plugins.events_done(&answer.plugin),
                 (Why::Marks { pane, shown }, result) => {
                     self.plugin_marks_answered(&answer.plugin, *pane, shown, &result);
                 }
@@ -680,8 +702,13 @@ impl App {
     }
 
     pub(crate) fn plugin_refresh_trees(&mut self, keys: Vec<TreeKey>) -> Task<Message> {
-        let calls: Vec<_> = keys
-            .into_iter()
+        let calls = self.plugin_tree_calls(keys);
+        self.plugin_calls(calls)
+    }
+
+    /// The calls that ask the running plugins for the trees `keys`.
+    pub(crate) fn plugin_tree_calls(&self, keys: Vec<TreeKey>) -> Vec<(PluginId, Call, Why)> {
+        keys.into_iter()
             .filter(|k| self.plugins.find(&k.plugin).is_some_and(|p| p.running()))
             .map(|key| {
                 let plugin = PluginId(key.plugin.clone());
@@ -705,8 +732,7 @@ impl App {
                 };
                 (plugin, call, Why::Tree(key))
             })
-            .collect();
-        self.plugin_calls(calls)
+            .collect()
     }
 
     /// The user did something in a tree of a plugin.
