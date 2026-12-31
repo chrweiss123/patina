@@ -754,6 +754,47 @@ fn without_a_keyring_the_vault_works_and_says_so() {
     assert_eq!(vault.len(), 1);
 }
 
+#[test]
+fn the_counter_lives_in_the_secret_service_and_is_replaced_not_duplicated() {
+    let Some(bus) = crate::keyring::tests::start(true) else {
+        return;
+    };
+    let store = super::counter::SecretServiceCounters::at(&bus.address);
+    let id = [7u8; 16];
+    assert_eq!(store.get(&id).unwrap(), None);
+    let mark = super::Mark {
+        counter: 5,
+        mem_kib: 1 << 20,
+        passes: 4,
+    };
+    store.set(&id, mark).unwrap();
+    assert_eq!(store.get(&id).unwrap(), Some(mark));
+    let newer = super::Mark { counter: 6, ..mark };
+    store.set(&id, newer).unwrap();
+    assert_eq!(store.get(&id).unwrap(), Some(newer));
+    // Another vault has its own item.
+    assert_eq!(store.get(&[8u8; 16]).unwrap(), None);
+    // A vault on top of it, end to end.
+    let dir = TempDir::new();
+    let env = Env::new(TEST_POLICY, Arc::new(store));
+    let path = dir.0.join("vault2");
+    let (mut vault, _) = Vault::create(
+        env.clone(),
+        &path,
+        &pw(PASSWORD),
+        Cipher::Cascade,
+        SMALL,
+        None,
+        "",
+    )
+    .unwrap();
+    vault.put(name("a"), new_entry("1")).unwrap();
+    assert_eq!(
+        vault.status().keyring,
+        KeyringState::Present(vault.status().counter)
+    );
+}
+
 // ----- locks, factors ------------------------------------------------------------------------
 
 #[test]
@@ -1323,8 +1364,7 @@ fn the_import_keeps_a_copy_checks_every_entry_and_leaves_the_old_vault_alone() {
         &new_path,
         &pw("wrong password"),
         &NoFido,
-        Cipher::XChaCha20Poly1305,
-        SMALL,
+        (Cipher::XChaCha20Poly1305, SMALL),
         &mut |_| {},
     );
     assert_eq!(wrong.err(), Some(Error::Unlock));
@@ -1337,8 +1377,7 @@ fn the_import_keeps_a_copy_checks_every_entry_and_leaves_the_old_vault_alone() {
         &new_path,
         &pw("correct horse battery"),
         &NoFido,
-        Cipher::Cascade,
-        SMALL,
+        (Cipher::Cascade, SMALL),
         &mut |p| steps.push((p.done, p.total)),
     )
     .unwrap();
@@ -1384,8 +1423,7 @@ fn the_import_keeps_a_copy_checks_every_entry_and_leaves_the_old_vault_alone() {
         &new_path,
         &pw("correct horse battery"),
         &NoFido,
-        Cipher::Cascade,
-        SMALL,
+        (Cipher::Cascade, SMALL),
         &mut |_| {},
     );
     assert_eq!(again.err(), Some(Error::Exists));

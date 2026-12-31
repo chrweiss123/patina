@@ -355,7 +355,7 @@ pub fn parse<'a>(file: &'a [u8], policy: &Policy) -> Result<Parsed<'a>, Error> {
         let body = r.take(len).ok_or_else(corrupt)?;
         let (id, sealed) = body.split_first_chunk::<16>().ok_or_else(corrupt)?;
         let plain = cipher.plaintext_len(sealed.len()).ok_or_else(corrupt)?;
-        if plain == 0 || plain % PAD != 0 || plain > MAX_RECORD_PLAINTEXT {
+        if plain == 0 || !plain.is_multiple_of(PAD) || plain > MAX_RECORD_PLAINTEXT {
             return Err(Error::Corrupt);
         }
         records.push(Record { id: *id, sealed });

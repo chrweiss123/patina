@@ -163,6 +163,9 @@ pub(super) struct Session {
     kdf: KdfParams,
 }
 
+/// The locks of a vault: header and sealed vault key.
+pub(super) type Slots = Vec<(SlotHeader, Vec<u8>)>;
+
 /// An unlocked vault. Dropping it locks it: the vault key and every value are wiped.
 pub struct Vault {
     pub(super) env: Env,
@@ -791,7 +794,7 @@ impl Vault {
         kdf_params: KdfParams,
         factors: &dyn FactorSource,
         options: ChangeOptions,
-    ) -> Result<(Vec<(SlotHeader, Vec<u8>)>, Session, Vec<Id>), Error> {
+    ) -> Result<(Slots, Session, Vec<Id>), Error> {
         check_password(new)?;
         let salt: [u8; SALT_LEN] = random()?;
         let argon = kdf::derive(new, &salt, kdf_params, &self.env.policy)?;

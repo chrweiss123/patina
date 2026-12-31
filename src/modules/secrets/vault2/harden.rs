@@ -25,12 +25,19 @@ pub fn apply() -> Hardening {
     *DONE.get_or_init(|| {
         // SAFETY: prctl with PR_SET_DUMPABLE takes plain integers and touches no memory.
         let dumpable_off = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } == 0;
-        let none = libc::rlimit {
+        // Only the soft limit (the one the kernel checks): programs started from a pane inherit it
+        // and may raise it again up to the hard limit, as with any shell.
+        let mut limit = libc::rlimit {
             rlim_cur: 0,
             rlim_max: 0,
         };
-        // SAFETY: setrlimit reads the struct, which is valid for the call.
-        let core_limit_zero = unsafe { libc::setrlimit(libc::RLIMIT_CORE, &none) } == 0;
+        // SAFETY: getrlimit writes into the struct and setrlimit reads it; valid for both calls.
+        let core_limit_zero = unsafe {
+            libc::getrlimit(libc::RLIMIT_CORE, &mut limit) == 0 && {
+                limit.rlim_cur = 0;
+                libc::setrlimit(libc::RLIMIT_CORE, &limit) == 0
+            }
+        };
         if !dumpable_off || !core_limit_zero {
             log::warn!("secrets: core dumps could not be switched off completely");
         }

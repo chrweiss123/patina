@@ -75,15 +75,14 @@ fn free_backup_name(old: &Path, bytes: &[u8]) -> Result<(PathBuf, bool), Error> 
 
 /// Imports the vault at `old_path` into a new one at `new_path` (blocking: Argon2id twice, and
 /// the security key if the old vault has one). `password` opens the old vault and becomes the
-/// password of the new one.
+/// password of the new one; the new vault gets `cipher` and the key derivation `kdf`.
 pub fn migrate_legacy(
     env: Env,
     old_path: &Path,
     new_path: &Path,
     password: &Password,
     fido: &dyn Fido2,
-    cipher: Cipher,
-    kdf: KdfParams,
+    (cipher, kdf): (Cipher, KdfParams),
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Migrated, Error> {
     if std::fs::symlink_metadata(new_path).is_ok() {

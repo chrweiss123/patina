@@ -115,7 +115,9 @@ fn text(bytes: &[u8], max: usize, line: bool) -> Option<Zeroizing<String>> {
 
 /// The entry of a decrypted record; `None` if it is not well-formed.
 pub fn decode(plaintext: &[u8]) -> Option<(SecretName, Entry)> {
-    if plaintext.is_empty() || plaintext.len() % PAD != 0 || plaintext.len() > MAX_RECORD_PLAINTEXT
+    if plaintext.is_empty()
+        || !plaintext.len().is_multiple_of(PAD)
+        || plaintext.len() > MAX_RECORD_PLAINTEXT
     {
         return None;
     }

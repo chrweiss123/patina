@@ -79,10 +79,11 @@ fn lock_key(parts: &[&[u8]], purpose: &[u8], vault_id: &Id, id: &Id) -> LockedBy
         at += part.len();
     }
     let mut key = LockedBytes::zeroed(KEY_LEN);
+    // The purpose is followed by a zero byte, so "password" is never a prefix of another purpose.
     hkdf_sha512(
         id,
         ikm.as_slice(),
-        &[KEK_PREFIX, purpose, vault_id, id],
+        &[KEK_PREFIX, purpose, b"\0", vault_id, id],
         key.as_mut_slice(),
     );
     key
