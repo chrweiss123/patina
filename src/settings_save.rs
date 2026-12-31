@@ -89,6 +89,11 @@ impl Pending {
             .collect()
     }
 
+    /// The messages that wait for "Apply".
+    pub fn messages(&self) -> impl Iterator<Item = &Message> {
+        self.messages.iter().map(|staged| &staged.message)
+    }
+
     /// The settings the page is drawn with: the staged ones, or `current`.
     pub fn effective<'a>(&'a self, current: &'a Settings) -> &'a Settings {
         self.settings.as_ref().map_or(current, |(_, staged)| staged)
@@ -449,6 +454,17 @@ pub fn stage_label(page: Category, message: &Message) -> Option<Row> {
             label: tr("Take answer back").to_owned(),
             from: String::new(),
             to: rights::row_title(key),
+            key: None,
+        }),
+        (
+            Category::Secrets,
+            Message::Secrets(crate::modules::secrets::settings::Msg::Sources(
+                crate::modules::secrets::sources::page::Msg::Remove(_, title),
+            )),
+        ) => Some(Row {
+            label: crate::i18n::fill(tr("Remove KeePass file “{name}”"), &[("name", title)]),
+            from: String::new(),
+            to: tr("removed from the list").to_owned(),
             key: None,
         }),
         _ => None,

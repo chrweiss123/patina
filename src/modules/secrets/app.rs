@@ -25,17 +25,17 @@ use zeroize::Zeroizing;
 
 use crate::i18n::{fill, tr};
 use crate::modules::secrets::session::factors::Factors;
-use crate::modules::secrets::session::ops::{self, CreateSpec, Done, FactorChoice, Op, OpError};
+use crate::modules::secrets::session::ops::{self, CreateSpec, Done, Op, OpError};
 use crate::modules::secrets::session::{BootTime, VaultState};
-use crate::modules::secrets::settings::{
-    self as settings_secrets, KeyChange, Phase, Request, Row, Shown,
-};
+use crate::modules::secrets::settings::{self as settings_secrets, Phase, Request, Row, Shown};
 use crate::modules::secrets::tools::clip::{Action as ClipAction, Clip};
 use crate::modules::secrets::tools::{health, rotation};
 use crate::modules::secrets::vault::{
     self as secrets, NewEntry, Password, SecretName, SecretValue,
 };
-use crate::modules::secrets::vault2::{Credential, Env, Error, OpenOptions, RecoveryCode, Vault};
+use crate::modules::secrets::vault2::{
+    Credential, Env, Error, KdfParams, OpenOptions, RecoveryCode, Vault,
+};
 use crate::{updater, App, Message};
 
 /// A result handed from a background thread to the app once.
@@ -77,6 +77,8 @@ pub(crate) enum How {
     Quick,
     /// Imported from the vault of 3.0.
     Imported,
+    /// A backup was restored.
+    Restored,
 }
 
 /// An opened vault and what came with it.
@@ -105,12 +107,21 @@ pub(crate) enum Msg {
     Job(Handoff<JobDone>),
     /// A shown value may have to go (every second while one is shown).
     RevealTick,
+    /// The security key was touched (or not) for showing this secret.
+    Touched(
+        String,
+        Result<(), crate::modules::secrets::vault::FidoError>,
+    ),
     /// The clipboard as it is now, read for the copy of this number (see `secret_clip_due`).
     ClipRead(u64, Option<String>),
     /// A message of the secret card.
     Card(crate::modules::secrets::card::Msg),
+    /// A button of the lock bar (`vaultui::lock::bar`).
+    Bar(crate::modules::secrets::vaultui::lock::bar::BarMsg),
     /// A background result for the password managers (`secret_sources/`).
     Sources(crate::modules::secrets::sources::app::Done),
+    /// How long one Argon2id run with these parameters takes here (`None`: no memory for it).
+    Measured(KdfParams, Option<std::time::Duration>),
 }
 
 /// What the palette asks for.
@@ -143,6 +154,23 @@ pub(crate) struct SecretsUi {
     pub clip: Option<Clip>,
     pub clip_reading: Option<Clip>,
     pub clip_count: u64,
+    /// How long one Argon2id run takes on this device for these parameters (`None`: not enough
+    /// memory); measured once per run on a thread, one setting at a time (see
+    /// `vaultui::dialogs::app`).
+    pub calibrated: Vec<(KdfParams, Option<std::time::Duration>)>,
+    /// A measurement runs; the levels of the dialogs are wanted too.
+    pub measuring: bool,
+    pub measure_levels: bool,
+    /// The question about the vault of 3.0 was asked in this run (toast, dialog).
+    pub migration_toasted: bool,
+    pub migration_opened: bool,
+    /// When the folder of the weekly backup was looked at last (Unix seconds).
+    pub backup_checked: Option<i64>,
+    /// Tests: the thread steps run in place, with this security key in place of the real tools.
+    #[cfg(test)]
+    pub inline: Option<std::sync::Arc<dyn crate::modules::secrets::vault::Fido2>>,
+    /// The lock bar under the tab bar: whether its list of waiting accesses is open.
+    pub bar: crate::modules::secrets::vaultui::lock::bar::BarState,
 }
 
 impl SecretsUi {
@@ -150,11 +178,18 @@ impl SecretsUi {
     pub fn clip_pending(&self) -> bool {
         self.clip.is_some()
     }
+
+    /// The measured unlock time, if it was measured for `kdf`.
+    pub fn unlock_time_of(&self, kdf: KdfParams) -> Option<std::time::Duration> {
+        self.calibrated
+            .iter()
+            .find(|(measured, _)| *measured == kdf)
+            .and_then(|(_, time)| *time)
+    }
 }
 
-#[allow(dead_code, reason = "called by the pages of the UI stage")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Working {
+pub enum Working {
     Creating,
     Unlocking,
     Quick,
@@ -169,11 +204,28 @@ pub(crate) struct ImportUi {
     pub error: Option<String>,
 }
 
-fn env() -> Env {
+#[cfg(test)]
+thread_local! {
+    /// One counter store per test (a thread), so what the vault remembers (the strongest
+    /// settings it had, the newest counter) holds from one step of a test to the next.
+    static TEST_ENV: Env = crate::modules::secrets::vault2::test_env();
+}
+
+pub(crate) fn env() -> Env {
     #[cfg(not(test))]
     return Env::system();
     #[cfg(test)]
-    return crate::modules::secrets::vault2::test_env();
+    return TEST_ENV.with(Env::clone);
+}
+
+fn entry_again_of(entry: &NewEntry) -> NewEntry {
+    NewEntry {
+        value: entry.value.clone(),
+        user: entry.user.clone(),
+        note: entry.note.clone(),
+        approval: entry.approval,
+        used_in: entry.used_in.clone(),
+    }
 }
 
 fn entry_again(entry: &secrets::Entry) -> NewEntry {
@@ -214,6 +266,36 @@ pub(crate) fn unlock_job(
     })
 }
 
+/// The operations of a job, one after the other (a thread). `fido`: tests pass a fake key.
+fn run_job(
+    mut vault: Vault,
+    operations: Vec<Op>,
+    key_file: Option<std::path::PathBuf>,
+    progress: &ops::Shared,
+    fido: Option<Arc<dyn crate::modules::secrets::vault::Fido2>>,
+) -> JobDone {
+    let mut done = Vec::new();
+    for op in operations {
+        let result = match &fido {
+            Some(fido) => ops::run_with(&mut vault, op, key_file.clone(), progress, fido.as_ref()),
+            None => ops::run(&mut vault, op, key_file.clone(), progress),
+        };
+        match result {
+            Ok(one) => done.push(one),
+            Err(err) => {
+                return JobDone {
+                    vault: Some(vault),
+                    result: Err(err),
+                }
+            }
+        }
+    }
+    JobDone {
+        vault: Some(vault),
+        result: Ok(done),
+    }
+}
+
 impl App {
     /// Whether the module is on (see `modules.toml`). Off, the vault stays locked and nothing of
     /// it answers.
@@ -249,48 +331,118 @@ impl App {
         }
     }
 
+    /// The security key tools tests stand in for the real ones (`None`: the real ones).
+    pub(crate) fn secrets_fido(&self) -> Option<Arc<dyn crate::modules::secrets::vault::Fido2>> {
+        #[cfg(test)]
+        return self.secrets_ui.inline.clone();
+        #[cfg(not(test))]
+        None
+    }
+
     /// What the "Secrets" page shows of the vault now.
     pub(crate) fn secrets_page_refresh(&mut self) {
-        let shown = match self.secrets.vault() {
-            Some(vault) => Shown {
-                phase: Phase::Unlocked,
-                has_key: vault.status().locks.iter().any(|lock| {
-                    matches!(
-                        lock.kind,
-                        crate::modules::secrets::vault2::LockType::PasswordWithFactor(_)
-                    )
-                }),
-                rows: vault
-                    .entries()
-                    .map(|(name, entry)| Row {
-                        name: name.as_str().to_owned(),
-                        user: entry.user().map(str::to_owned),
-                        used_in: entry.used_in().to_vec(),
-                        approval: entry.approval(),
+        let rules = self.secret_rules();
+        let job = settings_secrets::JobInfo {
+            working: self.secrets_ui.working,
+            progress: self
+                .secrets_ui
+                .working
+                .and_then(|_| self.secrets_ui.progress.get()),
+            result: self.secrets_ui.result.clone(),
+            recovery_code: self
+                .secrets_ui
+                .recovery_code
+                .as_ref()
+                .map(|code| settings_secrets::Typed::new(code.to_string())),
+        };
+        let extras = self.secrets_extras_shown();
+        let mut shown = match self.secrets.vault() {
+            Some(vault) => {
+                let due = self.secrets_rotation_due();
+                let status = vault.status();
+                let kdf = status.locks.iter().find_map(|lock| lock.kdf);
+                let factors = status
+                    .locks
+                    .iter()
+                    .filter_map(|lock| match lock.kind {
+                        crate::modules::secrets::vault2::LockType::PasswordWithFactor(kind) => {
+                            Some(settings_secrets::FactorChip {
+                                id: lock.id,
+                                kind,
+                                label: lock.label.clone(),
+                            })
+                        }
+                        _ => None,
                     })
-                    .collect(),
-            },
+                    .collect::<Vec<_>>();
+                Shown {
+                    phase: Phase::Unlocked,
+                    has_key: !factors.is_empty(),
+                    rows: vault
+                        .entries()
+                        .map(|(name, entry)| Row {
+                            name: name.as_str().to_owned(),
+                            user: entry.user().map(str::to_owned),
+                            used_in: entry.used_in().to_vec(),
+                            approval: entry.approval(),
+                            overdue_days: due
+                                .iter()
+                                .find(|due| due.name == name.as_str())
+                                .map(rotation::Due::overdue_days),
+                        })
+                        .collect(),
+                    info: settings_secrets::Info {
+                        cipher: Some(status.cipher),
+                        unlock: kdf.and_then(|kdf| self.secrets_ui.unlock_time_of(kdf)),
+                        kdf,
+                        factors,
+                        recovery: status.locks.iter().any(|lock| {
+                            lock.kind == crate::modules::secrets::vault2::LockType::Recovery
+                        }),
+                        counter_missing: matches!(
+                            status.keyring,
+                            crate::modules::secrets::vault2::KeyringState::Missing(_)
+                        ),
+                        memory_weak: status.memory_lock
+                            == crate::modules::secrets::vault2::MemoryLock::NotLocked
+                            || !status.hardening.dumpable_off
+                            || !status.hardening.core_limit_zero,
+                        minutes_left: self.secrets.status(&rules).minutes_left,
+                    },
+                    job,
+                    ..Shown::default()
+                }
+            }
             None => match self.secrets.state() {
                 VaultState::Unavailable => Shown {
                     phase: Phase::Unavailable,
+                    job,
                     ..Shown::default()
                 },
                 VaultState::Locked => Shown {
                     phase: Phase::Locked,
+                    quick: self.secrets.quick_offer(),
+                    job,
                     ..Shown::default()
                 },
                 // Unlocked, but at work: the list comes back with the vault.
                 VaultState::Busy | VaultState::Unlocked => Shown {
                     phase: Phase::Unlocked,
+                    job,
                     ..self
                         .settings_dialog
                         .as_ref()
                         .map(|dialog| dialog.secrets.shown.clone())
                         .unwrap_or_default()
                 },
-                VaultState::NoVault | VaultState::MigrationPending(_) => Shown::default(),
+                VaultState::NoVault | VaultState::MigrationPending(_) => Shown {
+                    job,
+                    ..Shown::default()
+                },
             },
         };
+        shown.extras = extras;
+        self.secrets_extra_shown(&mut shown);
         if let Some(dialog) = &mut self.settings_dialog {
             if dialog.secrets.shown != shown {
                 dialog.secrets.show(shown);
@@ -334,21 +486,29 @@ impl App {
             return Task::none();
         };
         self.secrets_ui.working = Some(Working::Creating);
-        Task::perform(
-            updater::blocking(move || {
-                ops::create(env(), &path, spec).map(|(vault, recovery)| Opened {
-                    vault,
-                    recovery,
-                    full_unlock: None,
-                    backup: None,
-                })
-            }),
-            |result| {
-                let result =
-                    result.unwrap_or(Err(OpError::Vault(Error::Io(std::io::ErrorKind::Other))));
-                Message::Secrets(Msg::Opened(How::Created, Handoff::new(result)))
-            },
-        )
+        let fido = self.secrets_fido();
+        let make = move || {
+            match fido {
+                Some(fido) => ops::create_with(env(), &path, spec, fido.as_ref()),
+                None => ops::create(env(), &path, spec),
+            }
+            .map(|(vault, recovery)| Opened {
+                vault,
+                recovery,
+                full_unlock: None,
+                backup: None,
+            })
+        };
+        #[cfg(test)]
+        if self.secrets_ui.inline.is_some() {
+            self.secrets_opened(How::Created, make());
+            return Task::none();
+        }
+        Task::perform(updater::blocking(make), |result| {
+            let result =
+                result.unwrap_or(Err(OpError::Vault(Error::Io(std::io::ErrorKind::Other))));
+            Message::Secrets(Msg::Opened(How::Created, Handoff::new(result)))
+        })
     }
 
     /// Unlocks with the password; `key_file` for a lock whose factor is a key file.
@@ -441,31 +601,21 @@ impl App {
         operations: Vec<Op>,
         key_file: Option<std::path::PathBuf>,
     ) -> Task<Message> {
-        let Some(mut vault) = self.secrets.start_job() else {
+        let Some(vault) = self.secrets.start_job() else {
             self.secrets_finished(tr("Unlock the vault first (Settings → Secrets)."), true);
             return Task::none();
         };
         self.secrets_ui.working = Some(Working::Job);
         let progress = self.secrets_ui.progress.clone();
+        let fido = self.secrets_fido();
+        #[cfg(test)]
+        if self.secrets_ui.inline.is_some() {
+            let done = run_job(vault, operations, key_file, &progress, fido);
+            self.secrets_job_done(done);
+            return Task::none();
+        }
         Task::perform(
-            updater::blocking(move || {
-                let mut done = Vec::new();
-                for op in operations {
-                    match ops::run(&mut vault, op, key_file.clone(), &progress) {
-                        Ok(one) => done.push(one),
-                        Err(err) => {
-                            return JobDone {
-                                vault: Some(vault),
-                                result: Err(err),
-                            }
-                        }
-                    }
-                }
-                JobDone {
-                    vault: Some(vault),
-                    result: Ok(done),
-                }
-            }),
+            updater::blocking(move || run_job(vault, operations, key_file, &progress, fido)),
             |result| match result {
                 Ok(done) => Message::Secrets(Msg::Job(Handoff::new(done))),
                 // The thread panicked: the vault is gone with it (wiped); nothing comes back.
@@ -477,7 +627,6 @@ impl App {
         )
     }
 
-    #[allow(dead_code, reason = "called by the pages of the UI stage")]
     /// Imports the vault of 3.0 (a thread): `password` opens the old one and becomes the new
     /// one's password. A copy of the old file is made first, the old file stays untouched.
     pub(crate) fn secrets_import(&mut self, password: Password, spec: CreateSpec) -> Task<Message> {
@@ -490,35 +639,43 @@ impl App {
         self.secrets_ui.working = Some(Working::Importing);
         self.secrets_ui.import = ImportUi::default();
         let progress = self.secrets_ui.progress.clone();
-        Task::perform(
-            updater::blocking(move || {
-                let fido = ops::security_key();
-                crate::modules::secrets::vault2::migrate_legacy(
-                    env(),
-                    &old,
-                    &new,
-                    &password,
-                    fido.as_ref(),
-                    (spec.cipher, spec.params),
-                    &mut |p| progress.set(p),
-                )
-                .map(|migrated| (migrated.vault, migrated.recovery_code, migrated.backup))
-                .map_err(OpError::from)
-            }),
-            |result| {
-                let result =
-                    result.unwrap_or(Err(OpError::Vault(Error::Io(std::io::ErrorKind::Other))));
-                Message::Secrets(Msg::Opened(
-                    How::Imported,
-                    Handoff::new(result.map(|(vault, code, backup)| Opened {
-                        vault,
-                        recovery: Some(code),
-                        full_unlock: None,
-                        backup: Some(backup),
-                    })),
-                ))
-            },
-        )
+        let injected = self.secrets_fido();
+        let work = move || {
+            let real;
+            let fido: &dyn crate::modules::secrets::vault::Fido2 = match &injected {
+                Some(fido) => fido.as_ref(),
+                None => {
+                    real = ops::security_key();
+                    real.as_ref()
+                }
+            };
+            crate::modules::secrets::vault2::migrate_legacy(
+                env(),
+                &old,
+                &new,
+                &password,
+                fido,
+                (spec.cipher, spec.params),
+                &mut |p| progress.set(p),
+            )
+            .map(|migrated| Opened {
+                vault: migrated.vault,
+                recovery: Some(migrated.recovery_code),
+                full_unlock: None,
+                backup: Some(migrated.backup),
+            })
+            .map_err(OpError::from)
+        };
+        #[cfg(test)]
+        if self.secrets_ui.inline.is_some() {
+            self.secrets_opened(How::Imported, work());
+            return Task::none();
+        }
+        Task::perform(updater::blocking(work), |result| {
+            let result =
+                result.unwrap_or(Err(OpError::Vault(Error::Io(std::io::ErrorKind::Other))));
+            Message::Secrets(Msg::Opened(How::Imported, Handoff::new(result)))
+        })
     }
 
     // ----- what the old page of this module asks for ---------------------------------------
@@ -529,8 +686,9 @@ impl App {
             return Task::none();
         }
         let task = match request {
-            Request::Create => self.secrets_create(),
             Request::Unlock => self.secrets_unlock(),
+            Request::UnlockRecovery => self.secrets_unlock_by_code(),
+            Request::QuickUnlock => self.secrets_quick_unlock(),
             Request::Lock => {
                 if self.secrets.lock() {
                     self.secrets_page_refresh();
@@ -563,18 +721,28 @@ impl App {
                 }
                 Task::none()
             }
-            Request::Reveal(name) => {
+            Request::Rotate(name) => {
                 self.secrets.touch();
                 let entry = SecretName::new(&name)
                     .ok()
                     .and_then(|key| self.secrets.vault()?.get(&key).cloned());
-                // Never while presentation mode is on (the page offers no button then).
-                if let (Some(entry), false) = (entry, self.present.on) {
-                    if let Some(page) = self.secrets_page() {
-                        page.reveal(&name, entry.value(), Instant::now());
-                    }
+                if let (Some(entry), Some(page)) = (entry, self.secrets_page()) {
+                    page.rotate(&name, &entry);
                 }
                 Task::none()
+            }
+            Request::Rename(from, to) => {
+                self.secrets_rename(&from, &to);
+                Task::none()
+            }
+            Request::Reveal(name, touch) => {
+                self.secrets.touch();
+                if touch {
+                    self.secrets_reveal_after_touch(name)
+                } else {
+                    self.secrets_reveal(&name);
+                    Task::none()
+                }
             }
             Request::Copy(name) => {
                 self.secrets.touch();
@@ -586,30 +754,132 @@ impl App {
                     None => Task::none(),
                 }
             }
-            Request::Rekey => self.secrets_rekey(),
             Request::Sources(request) => self.secret_sources_request(request),
+            Request::Dialog(request) => self.secrets_dialog_request(request),
+            Request::Extras(request) => self.secrets_extras_request(request),
         };
         self.secrets_page_refresh();
         task
     }
 
-    fn secrets_create(&mut self) -> Task<Message> {
-        let Some((password, with_key, pin)) = self.secrets_page().map(|page| page.take_create())
-        else {
+    fn secrets_unlock(&mut self) -> Task<Message> {
+        let Some((password, key_file)) = self.secrets_page().map(|page| page.take_unlock()) else {
             return Task::none();
         };
-        let mut spec = CreateSpec::standard(password);
-        if with_key {
-            spec.factor = FactorChoice::SecurityKey { pin };
-        }
-        self.secrets_create_vault(spec)
+        self.secrets_unlock_with(password, key_file)
     }
 
-    fn secrets_unlock(&mut self) -> Task<Message> {
-        let Some(password) = self.secrets_page().map(|page| page.take_unlock()) else {
+    fn secrets_unlock_by_code(&mut self) -> Task<Message> {
+        let Some(code) = self.secrets_page().map(|page| page.take_recovery()) else {
             return Task::none();
         };
-        self.secrets_unlock_with(password, None)
+        match RecoveryCode::parse(&code) {
+            Ok(code) => self.secrets_unlock_recovery(code),
+            Err(err) => {
+                self.secrets_finished(&err.to_string(), true);
+                Task::none()
+            }
+        }
+    }
+
+    /// Shows the value of `name` on the page for a moment (never while presentation mode is on).
+    fn secrets_reveal(&mut self, name: &str) {
+        let entry = SecretName::new(name)
+            .ok()
+            .and_then(|key| self.secrets.vault()?.get(&key).cloned());
+        if let (Some(entry), false) = (entry, self.present.on) {
+            if let Some(page) = self.secrets_page() {
+                page.reveal(name, entry.value(), Instant::now());
+            }
+        }
+    }
+
+    /// A secret of the level "ask and touch": the security key is touched first (a thread),
+    /// then [`Msg::Touched`] shows the value.
+    fn secrets_reveal_after_touch(&mut self, name: String) -> Task<Message> {
+        use crate::modules::secrets::access::broker::Source;
+        let credentials = self
+            .secrets
+            .vault()
+            .map(Source::credentials)
+            .unwrap_or_default();
+        if credentials.is_empty() {
+            self.secrets_finished(
+                tr("This secret asks for a security key, but the vault has none."),
+                true,
+            );
+            return Task::none();
+        }
+        let fido = self.secrets_fido();
+        let touch = move || {
+            let fido: Arc<dyn crate::modules::secrets::vault::Fido2> = match fido {
+                Some(fido) => fido,
+                None => match crate::modules::secrets::vault::Fido2Cli::find() {
+                    Ok(cli) => Arc::new(cli),
+                    Err(err) => return Err(err),
+                },
+            };
+            let mut last = crate::modules::secrets::vault::FidoError::NotConfirmed;
+            for credential in &credentials {
+                match fido.touch(credential) {
+                    Ok(()) => return Ok(()),
+                    Err(err) => last = err,
+                }
+            }
+            Err(last)
+        };
+        #[cfg(test)]
+        if self.secrets_ui.inline.is_some() {
+            return self.secrets_message(Msg::Touched(name, touch()));
+        }
+        let shown = name.clone();
+        Task::perform(updater::blocking(touch), move |result| {
+            let result =
+                result.unwrap_or(Err(crate::modules::secrets::vault::FidoError::NotConfirmed));
+            Message::Secrets(Msg::Touched(shown.clone(), result))
+        })
+    }
+
+    /// The new name of a secret: out with the old, in with the new (or back).
+    fn secrets_rename(&mut self, from: &str, to: &str) {
+        let result = (|| -> Result<(), Error> {
+            let from = SecretName::new(from).map_err(Error::Name)?;
+            let to = SecretName::new(to).map_err(Error::Name)?;
+            let vault = self.secrets.vault_mut().ok_or(Error::NoVault)?;
+            let before = vault.get(&from).map(entry_again).ok_or(Error::NoVault)?;
+            if from.same_ignoring_case(&to) {
+                vault.remove(&from)?;
+                if let Err(err) = vault.put(to, entry_again_of(&before)) {
+                    let _ = vault.put(from, before);
+                    return Err(err);
+                }
+                return Ok(());
+            }
+            if vault.get(&to).is_some() {
+                return Err(Error::NameTaken);
+            }
+            vault.put(to, entry_again_of(&before))?;
+            vault.remove(&from)?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                self.secrets.sync_mask();
+                self.secrets_forget_clips();
+                if let Some(page) = self.secrets_page() {
+                    page.renamed(Ok(tr("The secret is renamed.").to_owned()));
+                }
+            }
+            Err(err) => {
+                let text = match err {
+                    Error::NameTaken => tr("A secret with this name exists already.").to_owned(),
+                    other => other.to_string(),
+                };
+                if let Some(page) = self.secrets_page() {
+                    page.renamed(Err(text));
+                }
+            }
+        }
     }
 
     fn secrets_save(&mut self) {
@@ -666,34 +936,6 @@ impl App {
         }
     }
 
-    /// "Change password" of the page: the password (and the key derivation setting as it is),
-    /// and what happens to the security key.
-    fn secrets_rekey(&mut self) -> Task<Message> {
-        let Some((current, new, change, pin)) =
-            self.secrets_page().and_then(|page| page.take_rekey())
-        else {
-            return Task::none();
-        };
-        let mut operations = vec![Op::ChangePassword {
-            current: Some(current),
-            new,
-            params: None,
-            allow_weaker: false,
-            drop_unavailable: false,
-        }];
-        match change {
-            KeyChange::Keep => {}
-            KeyChange::Add => operations.push(Op::AddSecurityKey {
-                pin,
-                label: String::new(),
-            }),
-            KeyChange::Remove => operations.push(Op::RemoveFactors {
-                label: String::new(),
-            }),
-        }
-        self.secrets_job(operations, None)
-    }
-
     pub(crate) fn secrets_message(&mut self, message: Msg) -> Task<Message> {
         if !self.secrets_on() {
             // An unlock that was on its way finishes into nothing: the vault it opened is
@@ -711,6 +953,15 @@ impl App {
                     return Task::none();
                 };
                 self.secrets_opened(how, result);
+                // How long one unlock takes with the vault's own settings.
+                self.secrets_page_refresh();
+                return self.secrets_measure_next();
+            }
+            Msg::Measured(params, time) => {
+                self.secrets_ui.measuring = false;
+                self.secrets_ui.calibrated.push((params, time));
+                self.secrets_page_refresh();
+                return self.secrets_measure_next();
             }
             Msg::Job(done) => {
                 let Some(done) = done.take() else {
@@ -729,7 +980,12 @@ impl App {
                     }
                 }
             }
+            Msg::Touched(name, result) => match result {
+                Ok(()) => self.secrets_reveal(&name),
+                Err(err) => self.secrets_finished(err.message(), true),
+            },
             Msg::ClipRead(token, current) => return self.secret_clip_read(token, current),
+            Msg::Bar(message) => return self.secrets_lock_bar_message(message),
             Msg::Card(message) => return self.secret_card_message(message),
             Msg::Sources(done) => return self.secret_sources_done(done),
         }
@@ -759,21 +1015,36 @@ impl App {
                                 self.secrets_ui.recovery_code = Some(code.to_text());
                             }
                             text = tr("The vault has a new key.").to_owned();
+                            if !report.dropped.is_empty() {
+                                text = fill(
+                                    tr("The vault has a new key. {count} lock(s) without their key were removed."),
+                                    &[("count", &report.dropped.len().to_string())],
+                                );
+                            }
                         }
-                        Done::PasswordChanged(_) => {
+                        Done::PasswordChanged(dropped) => {
                             text = tr("The password is changed.").to_owned();
+                            if !dropped.is_empty() {
+                                text = fill(
+                                    tr("The password is changed. {count} lock(s) without their key were removed."),
+                                    &[("count", &dropped.len().to_string())],
+                                );
+                            }
                         }
-                        Done::BackedUp(_) => text = tr("The backup is written.").to_owned(),
-                        Done::LockAdded(_) | Done::FactorsRemoved | Done::LockRemoved => {}
+                        Done::BackedUp(path) => {
+                            let name = path
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            text = fill(tr("The backup is written: {name}"), &[("name", &name)]);
+                        }
+                        Done::LockAdded | Done::FactorsRemoved | Done::LockRemoved => {}
                     }
                 }
                 Ok(text)
             }
             Err(err) => Err(err.to_string()),
         };
-        if let Some(page) = self.secrets_page() {
-            page.rekeyed(outcome.clone());
-        }
         match outcome {
             Ok(text) => self.secrets_finished(&text, false),
             Err(text) => self.secrets_finished(&text, true),
@@ -815,6 +1086,7 @@ impl App {
                 let text = match how {
                     How::Created => tr("The vault is created and unlocked."),
                     How::Imported => tr("The vault of the earlier version is taken over."),
+                    How::Restored => tr("The backup is restored and the vault is unlocked."),
                     How::Unlocked | How::Quick => tr("The vault is unlocked."),
                 };
                 self.secrets_finished(text, false);
@@ -837,6 +1109,15 @@ impl App {
         };
         self.secrets_page_refresh();
         self.show_toast(reason.text().to_owned());
+    }
+
+    /// The once-a-second work of the dialogs: the progress bar of a long job moves, and the
+    /// weekly backup is written when it is due.
+    pub(crate) fn secrets_dialogs_tick(&mut self) -> Task<Message> {
+        if self.secrets_ui.working.is_some() {
+            self.secrets_page_refresh();
+        }
+        self.secrets_weekly_backup()
     }
 
     /// Whether a value is shown for a moment (the reveal timer runs).
@@ -869,7 +1150,8 @@ impl App {
         }
         let sources = self.secret_sources_sync();
         let filler = self.password_vault_sync();
-        Task::batch([sources, filler])
+        let first = self.secrets_first_start();
+        Task::batch([sources, filler, first])
     }
 
     /// "Secret details…" and its list.
@@ -1134,28 +1416,22 @@ mod tests {
         &app.settings_dialog.as_ref().unwrap().secrets
     }
 
-    /// Runs the background step of the page here: what `Request::Create`/`Unlock` start.
+    /// A vault through the dialog "Create vault" (its steps run in place, with a key in memory).
     fn create(app: &mut App, password: &str) {
-        page_msg(app, PageMsg::Input(Field::Password, typed(password)));
-        page_msg(app, PageMsg::Input(Field::Repeat, typed(password)));
-        page_msg(app, PageMsg::Understood(true));
-        page_msg(app, PageMsg::Create);
-        assert_eq!(page(app).busy, Some(settings_secrets::Busy::Creating));
-        // The task took the password out of the page.
-        assert!(page(app).password.is_empty() && page(app).repeat.is_empty());
-        let path = app.secrets.path().unwrap().to_path_buf();
-        let result = ops::create(
-            env(),
-            &path,
-            CreateSpec::standard(Password::new(password.as_bytes())),
-        )
-        .map(|(vault, recovery)| Opened {
-            vault,
-            recovery,
-            full_unlock: None,
-            backup: None,
-        });
-        app.secrets_opened(How::Created, result);
+        use crate::modules::secrets::vaultui::dialogs::{Field as DField, Msg as DMsg, Open, Tick};
+        app.secrets_ui.inline = Some(std::sync::Arc::new(
+            crate::modules::secrets::session::testing::fake_key::FakeKey::new(7),
+        ));
+        let mut dialog = |msg: DMsg| page_msg(app, PageMsg::Dialog(msg));
+        dialog(DMsg::Open(Open::Create));
+        dialog(DMsg::Input(DField::Password, typed(password)));
+        dialog(DMsg::Input(DField::Repeat, typed(password)));
+        dialog(DMsg::Tick(Tick::Recovery, false));
+        dialog(DMsg::Tick(Tick::Understood, true));
+        dialog(DMsg::Submit);
+        dialog(DMsg::Submit);
+        assert!(app.secrets.is_unlocked());
+        assert!(!page(app).dialogs.is_open());
     }
 
     fn unlock(app: &mut App, password: &str) {
@@ -1398,55 +1674,6 @@ mod tests {
         app.secrets_page_refresh();
         assert!(page(&app).revealed.is_none());
         assert_eq!(page(&app).shown.phase, Phase::Locked);
-    }
-
-    #[test]
-    fn the_password_changes_off_the_ui_thread_and_the_old_one_stops_working() {
-        let dir = crate::test_dir::TempDir::new();
-        let mut app = app_in(&dir);
-        create(&mut app, "correct horse battery");
-        page_msg(&mut app, PageMsg::OpenRekey);
-        page_msg(
-            &mut app,
-            PageMsg::Input(Field::Current, typed("correct horse battery")),
-        );
-        page_msg(
-            &mut app,
-            PageMsg::Input(Field::New, typed("new horse battery")),
-        );
-        page_msg(
-            &mut app,
-            PageMsg::Input(Field::NewRepeat, typed("new horse battery")),
-        );
-        // What the task does, here.
-        let page_state = &mut app.settings_dialog.as_mut().unwrap().secrets;
-        assert_eq!(page_state.update(PageMsg::Rekey), Some(Request::Rekey));
-        let (current, new, _, _) = page_state.take_rekey().unwrap();
-        let mut vault = app.secrets.start_job().unwrap();
-        let result = ops::run(
-            &mut vault,
-            Op::ChangePassword {
-                current: Some(current),
-                new,
-                params: None,
-                allow_weaker: false,
-                drop_unavailable: false,
-            },
-            None,
-            &app.secrets_ui.progress.clone(),
-        );
-        let done = JobDone {
-            vault: Some(vault),
-            result: result.map(|done| vec![done]),
-        };
-        let _ = app.update(Message::Secrets(Msg::Job(Handoff::new(done))));
-        assert!(page(&app).rekey.is_none(), "{:?}", page(&app).rekey);
-        app.secrets.lock();
-        app.secrets_page_refresh();
-        unlock(&mut app, "correct horse battery");
-        assert!(!app.secrets.is_unlocked());
-        unlock(&mut app, "new horse battery");
-        assert!(app.secrets.is_unlocked());
     }
 
     #[test]

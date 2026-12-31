@@ -16,8 +16,10 @@
 //! Values leave Patina only in the answer to an approved request, straight from the vault's
 //! locked memory to the socket.
 
+#[cfg(not(fuzzing))]
 pub mod app;
 pub(crate) mod broker;
+#[cfg(not(fuzzing))]
 mod card;
 pub mod cli;
 pub mod log;

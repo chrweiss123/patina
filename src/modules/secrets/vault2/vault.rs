@@ -43,7 +43,7 @@ impl Env {
     }
 
     /// The real limits and the keyring of the session.
-    #[cfg(not(test))]
+    #[cfg(not(any(test, fuzzing)))]
     pub fn system() -> Env {
         Env::new(
             Policy::CURRENT,
@@ -158,16 +158,18 @@ pub struct LockInfo {
 /// What the Protection page shows.
 #[derive(Clone, Debug)]
 pub struct Status {
-    pub path: PathBuf,
+    #[cfg(test)]
     pub vault_id: Id,
     pub cipher: Cipher,
     pub locks: Vec<LockInfo>,
+    #[cfg(test)]
     pub counter: u64,
     /// The strongest key derivation (memory in KiB, passes) the vault has had.
+    #[cfg(test)]
     pub mark_mem_kib: u32,
+    #[cfg(test)]
     pub mark_passes: u32,
     pub keyring: KeyringState,
-    pub entries: usize,
     pub memory_lock: MemoryLock,
     pub hardening: Hardening,
 }
@@ -552,10 +554,6 @@ impl Vault {
 
     // ----- reading ---------------------------------------------------------------------------
 
-    pub fn names(&self) -> impl Iterator<Item = &SecretName> {
-        self.entries.keys()
-    }
-
     /// The entries, sorted by name.
     pub fn entries(&self) -> impl Iterator<Item = (&SecretName, &Entry)> {
         self.entries.iter().map(|(name, (_, entry))| (name, entry))
@@ -591,21 +589,19 @@ impl Vault {
         LockedBytes::from_slice(self.vk.as_slice())
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
     pub fn status(&self) -> Status {
         Status {
-            path: self.path.clone(),
+            #[cfg(test)]
             vault_id: self.preamble.vault_id,
             cipher: self.preamble.cipher,
             locks: self.slots.iter().map(|(h, _)| lock_info(h)).collect(),
+            #[cfg(test)]
             counter: self.state.counter,
+            #[cfg(test)]
             mark_mem_kib: self.state.mark_mem_kib,
+            #[cfg(test)]
             mark_passes: self.state.mark_passes,
             keyring: self.keyring,
-            entries: self.entries.len(),
             memory_lock: if self.vk.is_locked() {
                 MemoryLock::Locked
             } else {
@@ -1035,6 +1031,7 @@ impl Vault {
     }
 
     /// Whether `code` is the code of this vault's recovery lock (for the "check your code" step).
+    #[cfg(test)]
     pub fn verify_recovery(&self, code: &RecoveryCode) -> bool {
         let Some((header, sealed)) = self
             .slots

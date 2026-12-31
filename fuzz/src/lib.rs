@@ -195,21 +195,12 @@ mod patina {
             pub mod vault;
             // The lock rules and the settings of the vault, the descriptors of the second
             // factors and the sealed blob of quick unlock (no clock, no D-Bus, no keyring).
-            pub mod session {
-                pub mod clock;
-                pub mod factors;
-                pub mod quick {
-                    pub mod blob;
-                    pub use blob::Reopened;
-                }
-                pub mod settings;
-                pub use settings::{
-                    LockRules, QuickCeiling, QuickMode, Rule, RuleId, RuleValue, SecretSettings,
-                    SecretsPolicy, Strength,
-                };
-            }
+            pub mod access;
+            pub mod session;
             // The vault format 2: its parser and the opening of its entries (no files, no keyring).
+            pub mod tools;
             pub mod vault2;
+            pub mod vaultui;
         }
         pub mod checks {
             pub mod de_check_profiles;

@@ -9,3 +9,13 @@ pub(crate) enum Cmd {
     List,
     Show(String),
 }
+
+/// What a running job of the vault is (as in `src/modules/secrets/app.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Working {
+    Creating,
+    Unlocking,
+    Quick,
+    Job,
+    Importing,
+}

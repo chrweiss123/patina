@@ -134,6 +134,8 @@ quick_unlock_minutes = 60  # quick unlock stays possible this long, 5 to 1440
 clipboard_clear_seconds = 30  # a copied secret leaves the clipboard after this long (only if still there), 5 to 300; 0 = never
 rotation_days = 0          # remind to change secrets older than this many days, 0 = off, up to 3650
 script_access = "confirm"  # level for scripts: "free", "confirm", "confirm-touch", "blocked"; a secret's stricter level wins
+backup_dir = ""            # folder for encrypted vault backups (a full path; "" = none)
+backup_weekly = false      # write a backup into backup_dir every week while the vault is unlocked
 kdbx_files = []            # KeePass files of the Secrets page: "/path/file.kdbx" or "/path/file.kdbx\t/path/key.keyx" (never a password)
 
 [meter]                    # performance meter in the title bar

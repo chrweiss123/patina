@@ -45,6 +45,7 @@ for writing plugins.
 - [Check profiles](check-profiles.md): how the connection checks recognise a device and read its read-only commands; your own profiles
 - [Password filler](password-filler.md): saved passwords from your vault, a password manager or the system keyring at a password prompt, inserted on request
 - [Secrets](secrets.md): an encrypted vault of your own for passwords and tokens, with a security key as optional second factor; read-only password managers (Secret Service, KeePassXC, KeePass files, Bitwarden)
+- [Locking the vault](secrets-locking.md): when the vault locks by itself, quick unlock, and what a locked vault shows
 - [tmux](tmux.md): tmux windows on an SSH host as tabs, tmux panes as panes
 - [Host cockpit](host-cockpit.md): all hosts with tags, search, a reachability check on click
 - [Host info](host-info.md): notes with a level and documentation links per host, pattern or group

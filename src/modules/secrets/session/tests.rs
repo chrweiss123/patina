@@ -524,7 +524,7 @@ fn a_spare_key_has_its_own_lock_and_the_page_asks_for_it_until_there_is_one() {
         &second,
     )
     .unwrap();
-    assert!(matches!(done, Done::LockAdded(_)));
+    assert!(matches!(done, Done::LockAdded));
     assert!(!factors::needs_spare_key(&vault.status().locks));
     drop(vault);
     assert!(open_with(&path, &first, None).is_ok());

@@ -199,7 +199,7 @@ pub enum Op {
 pub enum Done {
     /// The ids of locks dropped for lack of their factor (only if the user said so).
     PasswordChanged(Vec<Id>),
-    LockAdded(Id),
+    LockAdded,
     FactorsRemoved,
     LockRemoved,
     RecoveryCode(RecoveryCode),
@@ -211,7 +211,7 @@ impl std::fmt::Debug for Done {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Done::PasswordChanged(_) => "PasswordChanged",
-            Done::LockAdded(_) => "LockAdded",
+            Done::LockAdded => "LockAdded",
             Done::FactorsRemoved => "FactorsRemoved",
             Done::LockRemoved => "LockRemoved",
             Done::RecoveryCode(_) => "RecoveryCode(<hidden>)",
@@ -336,9 +336,9 @@ fn add_with_factor(vault: &mut Vault, factor: NewFactor, label: &str) -> Result<
         .filter(|lock| lock.kind == LockType::Password)
         .map(|lock| lock.id)
         .collect();
-    let id = vault.add_factor_lock(factor, label)?;
+    vault.add_factor_lock(factor, label)?;
     for old in plain {
         vault.remove_lock(&old)?;
     }
-    Ok(Done::LockAdded(id))
+    Ok(Done::LockAdded)
 }

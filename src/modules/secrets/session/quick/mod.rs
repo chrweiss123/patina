@@ -19,7 +19,22 @@
 //! is logged but the mode and the kind of failure.
 
 pub mod blob;
+#[cfg_attr(
+    test,
+    allow(
+        dead_code,
+        reason = "the tests use fake holders; the system holders are built by the app outside tests"
+    )
+)]
+#[cfg(not(fuzzing))]
 mod keyring;
+#[cfg_attr(
+    test,
+    allow(
+        dead_code,
+        reason = "the tests use fake holders; the system holders are built by the app outside tests"
+    )
+)]
 mod tpm;
 
 use std::path::{Path, PathBuf};
@@ -27,15 +42,29 @@ use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
 use super::super::vault::LockedBytes;
-use super::super::vault2::aead::{self, Cipher, Context};
 use super::super::vault2::crypto::random;
 use super::super::vault2::Id;
 use super::clock::BootTime;
 use super::settings::QuickMode;
 
 pub use blob::Reopened;
+#[cfg_attr(
+    test,
+    allow(
+        unused_imports,
+        reason = "the tests use fake holders; the system holders are built by the app outside tests"
+    )
+)]
+#[cfg(not(fuzzing))]
 pub use keyring::KeyringHolder;
-pub use tpm::{TpmHolder, TpmTools};
+#[cfg_attr(
+    test,
+    allow(
+        unused_imports,
+        reason = "the tests use fake holders; the system holders are built by the app outside tests"
+    )
+)]
+pub use tpm::TpmHolder;
 
 /// Why quick unlock is not possible (the page says it next to the choice).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +137,7 @@ impl QuickStore {
     }
 
     /// With the blob files in `dir` (tests).
+    #[cfg(test)]
     pub fn in_dir(holder: Box<dyn KeyHolder>, dir: &Path) -> QuickStore {
         QuickStore {
             holder,

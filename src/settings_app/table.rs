@@ -644,23 +644,23 @@ pub(super) const ROWS: &[Row] = &[
     row("presentation.mask", "presentation", C::Privacy, "Mask").words("ip host user token password email")
         .kind(K::Set(CATEGORIES))
         .group("Presentation mode"),
-    row("secrets.lock_after_minutes", "secrets", C::Secrets, "Lock the vault after")
+    row("secrets.lock_after_minutes", "secrets", C::SecretsLock, "Lock the vault after")
         .kind(K::Int(1, 240, 5))
         .group("Locking and notices"),
-    row("secrets.lock_on_screen_lock", "secrets", C::Secrets, "Lock when the screen locks")
+    row("secrets.lock_on_screen_lock", "secrets", C::SecretsLock, "Lock when the screen locks")
         .group("Locking and notices"),
-    row("secrets.max_unlocked_hours", "secrets", C::Secrets, "Unlock again after at most")
+    row("secrets.max_unlocked_hours", "secrets", C::SecretsLock, "Unlock again after at most")
         .kind(K::Choice(UNLOCKED_HOURS))
         .group("Locking and notices"),
-    row("secrets.lock_notice", "secrets", C::Secrets, "Notice after an automatic lock")
+    row("secrets.lock_notice", "secrets", C::SecretsLock, "Notice after an automatic lock")
         .group("Locking and notices"),
-    row("secrets.pending_minutes", "secrets", C::Secrets, "Pending accesses expire after")
+    row("secrets.pending_minutes", "secrets", C::SecretsLock, "Pending accesses expire after")
         .kind(K::Int(1, 30, 1))
         .group("Locking and notices"),
-    row("secrets.quick_unlock", "secrets", C::Secrets, "Quick unlock")
+    row("secrets.quick_unlock", "secrets", C::SecretsLock, "Quick unlock")
         .kind(K::Choice(QUICK_UNLOCK))
         .group("Locking and notices"),
-    row("secrets.quick_unlock_minutes", "secrets", C::Secrets, "Quick unlock stays possible for")
+    row("secrets.quick_unlock_minutes", "secrets", C::SecretsLock, "Quick unlock stays possible for")
         .kind(K::Int(5, 1440, 5))
         .group("Locking and notices"),
     row("secrets.clipboard_clear_seconds", "secrets", C::Secrets, "Clear a copied secret after")
@@ -669,6 +669,13 @@ pub(super) const ROWS: &[Row] = &[
     row("secrets.rotation_days", "secrets", C::Secrets, "Remind to change secrets older than")
         .kind(K::Int(0, 3650, 30))
         .group("Protection"),
+    row("secrets.backup_dir", "secrets", C::Secrets, "Backup folder")
+        .kind(K::Text)
+        .group("Protection")
+        .help("A full path. Backups are the vault in its own encrypted format."),
+    row("secrets.backup_weekly", "secrets", C::Secrets, "Weekly backup")
+        .group("Protection")
+        .help("Writes an encrypted backup into the backup folder every week while the vault is unlocked."),
     row("secrets.script_access", "secrets", C::Secrets, "Access for scripts")
         .kind(K::Choice(ACCESS)),
     row("secrets.kdbx_files", "secrets", C::Secrets, "KeePass files").kind(K::Texts),

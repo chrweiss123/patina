@@ -4001,6 +4001,10 @@ impl App {
                     }
                     self.save_config_and_layouts(&old);
                     self.apply_settings();
+                    if old.secrets != self.settings.secrets {
+                        // The page shows the level for scripts and the lock rules as set.
+                        self.secrets_page_refresh();
+                    }
                     self.apply_extras(&old.extras, old.meter.clock);
                     self.sync_editor_settings(&old.editor, true);
                     self.plugin_setting_changed(&old);
@@ -4334,11 +4338,12 @@ impl App {
             }
             Message::SecretsTick => {
                 self.secrets_tick();
+                let backup = self.secrets_dialogs_tick();
                 // Serves the scripts once another Patina that did has ended.
                 if self.secrets_on() {
                     modules::secrets::access::serve();
                 }
-                return self.secret_clip_due(Instant::now());
+                return Task::batch([backup, self.secret_clip_due(Instant::now())]);
             }
             Message::Secrets(message) => return self.secrets_message(message),
             Message::Housekeeping => {
@@ -5104,7 +5109,16 @@ impl App {
         // The AI page asks the keyring where the keys stand when it shows up.
         let ai_page = message == settings_ui::Message::Select(settings_ui::Category::Ai)
             && dialog.category != settings_ui::Category::Ai;
+        let lock_page = message == settings_ui::Message::Select(settings_ui::Category::SecretsLock)
+            && dialog.category != settings_ui::Category::SecretsLock;
         let outcome = dialog.update(message, &self.settings, &self.keymap);
+        if lock_page {
+            // Which quick unlock modes work here (the keyring and the TPM are asked once).
+            self.secrets_lock_page_opened();
+        }
+        let Some(dialog) = &mut self.settings_dialog else {
+            return Task::none();
+        };
         // Texts of plugin settings that were flushed along (a page was left).
         let flushed_plugins = dialog.take_plugin_changes();
         // A selection that moved out of its list box (added, copied, moved) is scrolled to.
@@ -5268,6 +5282,18 @@ impl App {
                 .is_some_and(settings_ui::State::escape_consumed)
             {
                 return Task::none();
+            }
+            // A dialog of the vault ends first; the settings stay.
+            if self
+                .settings_dialog
+                .as_ref()
+                .is_some_and(settings_ui::State::vault_dialog_open)
+            {
+                return self.settings_message(settings_ui::Message::Secrets(
+                    modules::secrets::settings::Msg::Dialog(
+                        modules::secrets::vaultui::dialogs::Msg::Cancel,
+                    ),
+                ));
             }
             return self.close_settings();
         }
@@ -6692,6 +6718,11 @@ impl App {
             Some(banner) => column![on_window(banner), body].into(),
             None => body,
         };
+        // The bar after an automatic lock: right under the tab bar, no keyboard focus.
+        let body: Element<'_, Message> = match self.secrets_lock_bar() {
+            Some(bar) => column![on_window(bar), body].into(),
+            None => body,
+        };
         let labels = self.tab_labels(win, now);
         let broadcast = members.as_ref().map(|members| titlebar::BroadcastInfo {
             // The panes the next input reaches, as the input line counts them.
@@ -7598,7 +7629,11 @@ impl App {
         if self.secrets_revealing() {
             subscriptions.push(Subscription::run(secrets_reveal_ticks));
         }
-        if self.secrets.wants_ticks() || self.secrets_ui.clip_pending() {
+        // (The backup folder is looked at, the progress of a long job moves.)
+        if self.secrets.wants_ticks()
+            || self.secrets_ui.clip_pending()
+            || self.secrets_ui.working.is_some()
+        {
             subscriptions.push(Subscription::run(secrets_ticks));
         }
         // While the AI agent is active the bar's elapsed times move on.

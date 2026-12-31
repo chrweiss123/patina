@@ -102,6 +102,8 @@ pub enum Category {
     Privacy,
     /// Patina Secrets: the vault (see `settings_secrets.rs`).
     Secrets,
+    /// When the vault locks by itself, the notice after it, pending accesses (mockup 06).
+    SecretsLock,
     Policy,
     /// The answers to the rights questions and the audit log (see `settings_rights.rs`).
     Rights,
@@ -121,7 +123,7 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 25] = [
+    pub const ALL: [Category; 26] = [
         Category::General,
         Category::Layouts,
         Category::Appearance,
@@ -139,6 +141,7 @@ impl Category {
         Category::Modules,
         Category::Ai,
         Category::Secrets,
+        Category::SecretsLock,
         Category::Privacy,
         Category::Policy,
         Category::Rights,
@@ -166,6 +169,7 @@ impl Category {
             Category::Remote => "Remote access",
             Category::Privacy => "Privacy",
             Category::Secrets => "Secrets",
+            Category::SecretsLock => "Locking & notices",
             Category::Extras => "Extras",
             Category::Keys => "Keyboard shortcuts",
             Category::Rules => "Rules",
@@ -191,7 +195,7 @@ impl Category {
             Category::Ai => "ai",
             Category::Tunnels | Category::Vpn => "tunnels",
             Category::Remote => "relay",
-            Category::Secrets => "secrets",
+            Category::Secrets | Category::SecretsLock => "secrets",
             _ => "core",
         }
     }
@@ -208,6 +212,7 @@ impl Category {
     pub const fn mode(self) -> PageMode {
         match self {
             Category::Secrets
+            | Category::SecretsLock
             | Category::Remote
             | Category::Policy
             | Category::Rights
@@ -250,6 +255,7 @@ impl Category {
             Category::Remote => ui::Name::Share,
             Category::Privacy => ui::Name::EyeOff,
             Category::Secrets => ui::Name::Key,
+            Category::SecretsLock => ui::Name::Lock,
             Category::Policy => ui::Name::Shield,
             Category::Rights => ui::Name::Lock,
             Category::Snippets => ui::Name::Pencil,
@@ -283,6 +289,9 @@ impl Category {
             Category::Remote => "Paired devices, relays and sharing of sessions.",
             Category::Privacy => "Presentation mode and how data is classified for the AI.",
             Category::Secrets => "The vault, password managers and access by scripts.",
+            Category::SecretsLock => {
+                "When the vault locks, the notice after it and waiting accesses."
+            }
             Category::Policy => "What the system policy of your administrator holds.",
             Category::Rights => "Answers given to plugins and the AI, and the audit log.",
             Category::Snippets => "Text and commands you insert with a key or the palette.",
@@ -375,6 +384,7 @@ impl Section {
             Section::Ai => &[Category::Ai],
             Section::Security => &[
                 Category::Secrets,
+                Category::SecretsLock,
                 Category::Privacy,
                 Category::Policy,
                 Category::Rights,
@@ -686,6 +696,8 @@ pub enum Message {
     Vpn(settings_vpn::Msg),
     /// A message of the "Secrets" page.
     Secrets(settings_secrets::Msg),
+    /// The warning before a lock rule gets weaker (page "Locking & notices").
+    SecretsLock(crate::modules::secrets::vaultui::lock::Msg),
     /// A message of the "Sharing" section of the "Remote access" page.
     Sharing(crate::remote::share::settings::Msg),
     /// A message of the "Remote access" page (its devices sections).
@@ -872,6 +884,7 @@ pub struct State {
     on: crate::commands_facts::ModuleSet,
     /// The "Secrets" page (what the application shows of the vault, the forms).
     pub secrets: settings_secrets::State,
+    pub secrets_lock: crate::modules::secrets::vaultui::lock::State,
     pub sharing: crate::remote::share::settings::State,
     /// The devices sections of the "Remote access" page (what the application shows).
     pub remote_devices: crate::remote::devices::page::State,
@@ -949,6 +962,7 @@ impl State {
             modules: crate::modules::page::State::default(),
             on: crate::commands_facts::ModuleSet::default(),
             secrets: settings_secrets::State::default(),
+            secrets_lock: crate::modules::secrets::vaultui::lock::State::default(),
             sharing: crate::remote::share::settings::State::default(),
             remote_devices: crate::remote::devices::page::State::default(),
             remote_paths: crate::remote::paths::page::State::default(),
@@ -1448,6 +1462,27 @@ impl State {
         }
     }
 
+    /// Whether a dialog of the vault (create, parameters, recovery code …) is open.
+    pub fn vault_dialog_open(&self) -> bool {
+        self.secrets.dialogs.is_open() || self.secrets_lock.is_open()
+    }
+
+    /// Opens a dialog of the vault from the application (the question about a vault of 3.0);
+    /// what it asks of the application comes back.
+    pub fn open_vault_dialog(
+        &mut self,
+        kind: crate::modules::secrets::vaultui::dialogs::Open,
+    ) -> Option<crate::modules::secrets::vaultui::dialogs::Request> {
+        use crate::modules::secrets::settings::{Msg, Request};
+        use crate::modules::secrets::vaultui::dialogs;
+        let request = self.secrets.update(Msg::Dialog(dialogs::Msg::Open(kind)));
+        self.focus.reset();
+        match request {
+            Some(Request::Dialog(request)) => Some(request),
+            _ => None,
+        }
+    }
+
     /// Whether the dialog "Unsaved changes" asks.
     pub fn is_leaving(&self) -> bool {
         self.leaving.is_some()
@@ -1649,10 +1684,39 @@ impl State {
                 .update(msg, current.appearance.scheme.id())
                 .map_or(Outcome::Nothing, Outcome::Theme),
             Message::Vpn(msg) => self.vpn.update(msg).map_or(Outcome::Nothing, Outcome::Vpn),
-            Message::Secrets(msg) => self
-                .secrets
-                .update(msg)
-                .map_or(Outcome::Nothing, Outcome::Secrets),
+            Message::SecretsLock(msg) => {
+                let before = self.secrets_lock.is_open();
+                let out = match self.secrets_lock.update(msg) {
+                    Some((key, value)) => self.item_message(items::Msg::Set(key, value), current),
+                    None => Outcome::Nothing,
+                };
+                if before != self.secrets_lock.is_open() {
+                    self.focus.reset();
+                }
+                out
+            }
+            Message::Secrets(msg) => {
+                // Escape (sent as a cancel of the dialogs) also ends the lock warning.
+                if matches!(
+                    msg,
+                    settings_secrets::Msg::Dialog(
+                        crate::modules::secrets::vaultui::dialogs::Msg::Cancel
+                    )
+                ) {
+                    self.secrets_lock.ask = None;
+                    self.focus.reset();
+                }
+                let before = self.secrets.dialogs.is_open();
+                let out = self
+                    .secrets
+                    .update(msg)
+                    .map_or(Outcome::Nothing, Outcome::Secrets);
+                // A dialog opened or closed: the ring starts afresh (Tab goes to its first stop).
+                if before != self.secrets.dialogs.is_open() {
+                    self.focus.reset();
+                }
+                out
+            }
             Message::RemoteDevices(msg) => self
                 .remote_devices
                 .update(msg)
@@ -1966,12 +2030,14 @@ impl State {
             let rect = panel_rect(window, place);
             let wide = two_columns(window.width);
             // A click beside the panel closes the dialog; the layer keeps everything below inert.
-            let layer = overlay::modal(
-                self.panel(settings, keymap, update_check, rect.size(), anim, wide),
-                Place::At(rect.x, rect.y),
-                Some(Message::Close),
-                anim,
-            );
+            let (panel, dialog) =
+                self.panel(settings, keymap, update_check, rect.size(), anim, wide);
+            let layer =
+                overlay::modal(panel, Place::At(rect.x, rect.y), Some(Message::Close), anim);
+            let layer = match dialog {
+                Some(dialog) => stack![layer, dialog].into(),
+                None => layer,
+            };
             let layer = match &self.leaving {
                 Some(leaving) => stack![layer, self.leaving_dialog(leaving, settings)].into(),
                 None => layer,
@@ -2108,10 +2174,11 @@ impl State {
         size: Size,
         anim: f32,
         wide: bool,
-    ) -> Element<'a, Message> {
+    ) -> (Element<'a, Message>, Option<Element<'a, Message>>) {
         let build = settings_pages::BuildCtx::opened(self.advanced.clone());
-        self.panel_built(settings, keymap, update_check, size, anim, wide, build)
-            .0
+        let (panel, dialog, _) =
+            self.panel_built(settings, keymap, update_check, size, anim, wide, build);
+        (panel, dialog)
     }
 
     /// The panel, with the page built in the build context `build` (given back afterwards).
@@ -2125,7 +2192,11 @@ impl State {
         anim: f32,
         wide: bool,
         build: settings_pages::BuildCtx,
-    ) -> (Element<'a, Message>, settings_pages::BuildCtx) {
+    ) -> (
+        Element<'a, Message>,
+        Option<Element<'a, Message>>,
+        settings_pages::BuildCtx,
+    ) {
         let look = ui::tokens();
         let c = &look.c;
         let mut built = settings_pages::BuildCtx::default();
@@ -2134,6 +2205,10 @@ impl State {
         let searching = self.searching();
         let panel = focus::scoped(Scope::Settings, self.focus.shown(), || {
             let sidebar = self.sidebar();
+            // Built before the page, so the keyboard reaches it right after the navigation.
+            let head_action = (!searching && self.category == Category::Secrets)
+                .then(|| crate::modules::secrets::vaultui::page::header_action(&self.secrets))
+                .flatten();
             let (title, description) = if searching {
                 (tr("Search results").to_owned(), String::new())
             } else {
@@ -2170,7 +2245,7 @@ impl State {
                 built = ctx;
                 page
             };
-            let head = ui::page_header(title, description, None);
+            let head = ui::page_header(title, description, head_action);
             // The shortcut page scrolls its own list and keeps its buttons in view.
             let body: Element<'a, Message> = if self.category == Category::Keys && !searching {
                 column![head, page]
@@ -2254,9 +2329,20 @@ impl State {
                         anim,
                     )
                 });
-            stack![card, resize_edges()].into()
+            // A dialog of the vault stands over the whole window; while it is open its
+            // controls are the only stops of the keyboard focus.
+            let mark = focus::mark();
+            let dialog = self
+                .secrets
+                .dialogs
+                .view(&self.secrets.shown, size.height)
+                .or_else(|| self.secrets_lock.view());
+            if dialog.is_some() {
+                focus::disable_before(mark);
+            }
+            (stack![card, resize_edges()].into(), dialog)
         });
-        (panel, built)
+        (panel.0, panel.1, built)
     }
 
     /// The bottom of the page area: the confirm bar while a confirm page has changes waiting,
@@ -2478,28 +2564,34 @@ impl State {
             .into(),
             Category::Tunnels => settings_tunnels::view(&self.tunnels, settings),
             Category::Vpn => settings_vpn::view(&self.vpn),
-            Category::Secrets => column![
-                settings_secrets::view(&self.secrets),
-                app_page::rows_of(
-                    &self.view_of(settings, keymap, update_check),
-                    &[
-                        "secrets.lock_after_minutes",
-                        "secrets.lock_on_screen_lock",
-                        "secrets.max_unlocked_hours",
-                        "secrets.lock_notice",
-                        "secrets.pending_minutes",
-                        "secrets.quick_unlock",
-                        "secrets.quick_unlock_minutes",
-                        "secrets.clipboard_clear_seconds",
-                        "secrets.rotation_days",
-                        "secrets.script_access",
-                        "secrets.kdbx_files"
-                    ]
-                ),
-            ]
-            .spacing(dim::space_xxl())
-            .width(Length::Fill)
-            .into(),
+            Category::Secrets => {
+                let view = self.view_of(settings, keymap, update_check);
+                let removing: Vec<String> = self
+                    .pending
+                    .messages()
+                    .filter_map(|message| match message {
+                        Message::Secrets(settings_secrets::Msg::Sources(
+                            crate::modules::secrets::sources::page::Msg::Remove(id, _),
+                        )) => Some(id.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                column![
+                    crate::modules::secrets::vaultui::page::view(&self.secrets, &view, &removing),
+                    app_page::rows_of(
+                        &view,
+                        &[
+                            "secrets.clipboard_clear_seconds",
+                            "secrets.rotation_days",
+                            "secrets.backup_dir",
+                            "secrets.backup_weekly",
+                        ]
+                    ),
+                ]
+                .spacing(ui::tokens().space.l)
+                .width(Length::Fill)
+                .into()
+            }
             Category::Remote => {
                 let mut sections = crate::remote::devices::page::sections(&self.remote_devices);
                 sections.push(crate::remote::share::settings::sharing_section(
@@ -2539,6 +2631,10 @@ impl State {
             }
             Category::Transfer => settings_transfer::view(&self.transfer),
             Category::Policy => settings_policy::view(),
+            Category::SecretsLock => app_page::core_page(
+                &self.view_of(settings, keymap, update_check),
+                Category::SecretsLock,
+            ),
             Category::Rights => settings_rights::view(),
             Category::Modules => self.modules.view(),
         }
@@ -2568,6 +2664,7 @@ impl State {
             editor: &self.editor,
             keymap,
             tools: self.tools.as_ref(),
+            lock: &self.secrets_lock,
         }
     }
 
@@ -2577,6 +2674,13 @@ impl State {
     pub fn rebuild(&self, settings: &Settings, keymap: &Keymap) {
         let idle = ManualCheck::Idle;
         let _ = self.panel(settings, keymap, &idle, preferred_size(), 1.0, false);
+    }
+
+    /// [`State::rebuild`] with the two-column layout of a wide window.
+    #[cfg(test)]
+    pub fn rebuild_wide(&self, settings: &Settings, keymap: &Keymap) {
+        let idle = ManualCheck::Idle;
+        let _ = self.panel(settings, keymap, &idle, preferred_size(), 1.0, true);
     }
 
     /// Builds the panel like `rebuild` and returns what the page builders made.
@@ -2591,7 +2695,7 @@ impl State {
             record: Some(Vec::new()),
             ..settings_pages::BuildCtx::opened(self.advanced.clone())
         };
-        let (_, built) =
+        let (_, _, built) =
             self.panel_built(settings, keymap, &idle, preferred_size(), 1.0, false, build);
         built.record.unwrap_or_default()
     }
@@ -2673,6 +2777,14 @@ impl State {
     pub fn escape_consumed(&mut self) -> bool {
         if settings_keys::capturing(&self.keys) {
             return false;
+        }
+        // The password generator's popover closes first; the editor below it stays.
+        if self.secrets.extras.generator_open() {
+            let _ = self.secrets.update(settings_secrets::Msg::Extras(
+                crate::modules::secrets::vaultui::extras::Msg::GenClose,
+            ));
+            self.focus.reset();
+            return true;
         }
         if self.focus.in_text() {
             let _ = self.escape_in_field();
@@ -4629,6 +4741,10 @@ mod tests {
                 if matches!(key, "appearance.scheme" | "appearance.font_size") {
                     continue;
                 }
+                // The KeePass files are the rows of the "Sources" card of the Secrets page.
+                if key == "secrets.kdbx_files" {
+                    continue;
+                }
                 let title = state
                     .catalog
                     .shown(&state.schema.item(key).expect("in the schema").title);
@@ -5140,6 +5256,7 @@ mod tests {
                 "Modules",
                 "AI assistant",
                 "Secrets",
+                "Locking & notices",
                 "Privacy",
                 "Policy",
                 "Rights",

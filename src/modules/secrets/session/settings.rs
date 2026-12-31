@@ -18,6 +18,8 @@
 //! clipboard_clear_seconds = 30 # a copied secret leaves the clipboard (0: never)
 //! rotation_days = 0           # reminder for secrets older than this (0: off)
 //! script_access = "confirm"   # the level for scripts: free, confirm, confirm-touch, blocked
+//! backup_dir = ""             # folder for encrypted backups ("" = none)
+//! backup_weekly = false       # write an encrypted backup into it every week while unlocked
 //! kdbx_files = []             # KeePass files of the Secrets page: "path" or "path<TAB>key file"
 //! ```
 
@@ -79,6 +81,10 @@ pub struct SecretSettings {
     /// The approval level for every script access (`patina secret get`, `patina run`); a
     /// secret's own level applies where it is stricter.
     pub script_access: Approval,
+    /// The folder of the encrypted backups (empty: none; a full path).
+    pub backup_dir: String,
+    /// A backup is written into `backup_dir` every week while the vault is unlocked.
+    pub backup_weekly: bool,
     /// The KeePass files of the Secrets page (see `secret_sources::KdbxFile`); never a password.
     pub kdbx_files: Vec<String>,
 }
@@ -96,6 +102,8 @@ impl Default for SecretSettings {
             clipboard_clear_seconds: CLIPBOARD_SECONDS.1,
             rotation_days: 0,
             script_access: Approval::Confirm,
+            backup_dir: String::new(),
+            backup_weekly: false,
             kdbx_files: Vec::new(),
         }
     }
@@ -139,10 +147,6 @@ impl SecretsPolicy {
             quick_unlock: Some(QuickCeiling::Off),
             max_clipboard_seconds: Some(CLIPBOARD_SECONDS.1),
         }
-    }
-
-    pub fn is_open(&self) -> bool {
-        *self == SecretsPolicy::default()
     }
 }
 
@@ -191,6 +195,7 @@ impl RuleId {
     }
 
     /// The config key of the setting (None: fixed rules have none).
+    #[cfg(test)]
     pub fn key(self) -> Option<&'static str> {
         match self {
             RuleId::ScreenLock => Some("lock_on_screen_lock"),
@@ -303,6 +308,7 @@ impl LockRules {
         }
     }
 
+    #[cfg(test)]
     pub fn held(&self, id: RuleId) -> bool {
         self.held[id as usize]
     }
@@ -333,10 +339,6 @@ impl SecretSettings {
         self.kdbx_files
             .truncate(crate::modules::secrets::sources::MAX_FILES);
         self
-    }
-
-    pub fn idle(&self) -> Duration {
-        Duration::from_secs(u64::from(self.clone().clamped().lock_after_minutes) * 60)
     }
 
     /// The rules that apply under `policy`: the settings, tightened.

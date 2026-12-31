@@ -124,20 +124,17 @@ impl App {
         Subscription::batch(subscriptions)
     }
 
-    #[allow(dead_code, reason = "called by the lock notice of the UI stage")]
     /// The accesses that wait (for the unlock, the card or the key), front first: for the
     /// notice bar of a locked vault ("2 accesses wait") and its list. No values.
     pub(crate) fn secrets_pending(&self) -> Vec<super::broker::PendingInfo> {
         self.secret_access.broker.pending(Instant::now())
     }
 
-    #[allow(dead_code, reason = "called by the lock notice of the UI stage")]
     /// "Deny" on a pending access (also while the vault is locked).
     pub(crate) fn secrets_pending_deny(&mut self, id: u64) -> Task<Message> {
         self.secret_access_message(Msg::Deny(id))
     }
 
-    #[allow(dead_code, reason = "called by the lock notice of the UI stage")]
     /// "Release" on the pending access in front: it works only after the unlock, when the card
     /// asks and is armed, and then follows the level of the secret (a touch if it asks for one).
     pub(crate) fn secrets_pending_release(&mut self, id: u64) -> Task<Message> {

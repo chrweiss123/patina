@@ -82,10 +82,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Secrets open · {minutes} min", "Secrets offen · {minutes} Min."),
     ("Secrets locked · {count} waiting", "Secrets gesperrt · {count} warten"),
     ("Secrets locked", "Secrets gesperrt"),
-    (
-        "State of the secret sources",
-        "Zustand der Secret-Quellen",
-    ),
     ("{plugin}: {view}", "{plugin}: {view}"),
     // the built-in bar items (Tunnels, Search, Presentation mode and Broadcast are in other tables)
     ("Automatic rules", "Automatik-Regeln"),

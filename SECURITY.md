@@ -1829,6 +1829,56 @@ unlock trades some protection for comfort: while the blob exists, code running a
 keyring and open the vault (that is why it is off by default, single use, short and removed on every lock
 event); the clipboard is not cleared when Patina quits.
 
+### The vault dialogs (3.1)
+
+- **Recovery code.** Shown once, in groups, after "Create vault", "New recovery code", "New key" (when the
+  vault has a code) and the take-over of a vault of 3.0. It stays in wiped memory until two groups typed
+  back match, or the dialog is closed; then it is wiped. Copy goes through the secret copy (never into the
+  clipboard history, cleared after the rule's time); there is no print button, because a print spool would
+  leave the code on disk. In presentation mode the groups are dots.
+- **What is typed.** Passwords, PINs and codes are in wiped buffers, always shown as dots, never in `Debug`
+  output or logs. After a failed step they stay so that one mistake can be fixed; a success, "Cancel", Escape
+  or a lock of the vault wipes them (a restore and a take-over start from a locked vault and keep their form).
+- **Levels.** The cards show the unlock time measured on this device (one Argon2id run, on a thread, one
+  setting at a time, nothing if the memory is not there). The floor (64 MiB x 3) and the ceiling are checked
+  before anything is made; lowering the settings of a vault needs an explicit tick and is told in the dialog.
+- **Backup and restore.** A backup is the vault file in its own encrypted format (mode 600, folder 700). A
+  restore opens the backup completely (structure, seal, every entry) with the password or code you give before
+  it replaces anything, keeps the old file as a copy, refuses a backup weaker than the vault ever was unless
+  you tick that, and never lowers the counter. The weekly backup writes the same file while the vault is
+  unlocked, at most when the newest one in the folder is a week old; no plaintext is written.
+- **Take-over of a vault of 3.0.** Asked once per start (a toast, then the dialog when the Secrets page is
+  opened). Declining changes nothing; the old file is never modified, and a copy is made before the import.
+- **Wording.** The vault uses symmetric ciphers with 256-bit keys, so quantum computers do not weaken it
+  meaningfully; it has no public-key part. The dialog says exactly that, not "post-quantum-safe".
+
+### The Secrets page (3.1)
+
+The page ([description](docs/secrets.md#the-secrets-page)) shows only what the application gives it:
+names, users, places and levels, never a value. A value comes to the page only for the eye and the
+editor, and leaves it again.
+
+- **Reveal.** The eye shows one value for 10 seconds, after the question its level asks (free: none;
+  confirm and blocked: one; confirm and touch: the question, then a touch of the vault's security key, and
+  an error when the vault has none). The value is wiped when the time is up, when the vault locks and when
+  the page closes. In presentation mode there is no reveal at all, and the editor's value stays dots.
+- **Copy** goes through the secret copy (never into the clipboard history, cleared again after the rule's
+  time only while it is still on the clipboard).
+- **Unlock form.** The password, the key file path and the recovery code are wiped buffers shown as dots,
+  taken out at the moment of the step and empty afterwards, whether it worked or not. A change of the vault's
+  state clears the last message, so an old "unlocked" does not stand over the form.
+- **Looser, never while locked.** The level for scripts can be made stricter at a locked vault, never
+  looser: the page offers no looser level and the application refuses one again (a toast says why), whatever
+  asks (page, import, reset).
+- **Settings wait, the vault does not.** The level for scripts and the removal of a KeePass file wait for
+  "Apply" with their own line; saving or deleting a secret, a new key or a backup act on the vault and ask
+  on their own.
+- **Presentation mode** masks names, users and places of the page; the password fields and the recovery
+  code are dots; the access log card and the health check use the same masking.
+- **What the page says of the protection** comes from the open vault (key derivation, cipher, factors,
+  measured unlock time); the line on quantum computers is the one of the dialogs, true for symmetric
+  256-bit keys only.
+
 ## Patina Secrets: scripts (2.4)
 
 `patina secret get` and `patina run` ask the running Patina for secrets

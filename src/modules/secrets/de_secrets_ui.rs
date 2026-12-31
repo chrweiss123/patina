@@ -215,7 +215,15 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("The vault was locked while it worked.", "Der Tresor wurde gesperrt, während er arbeitete."),
     ("The change is saved.", "Die Änderung ist gespeichert."),
     ("The vault has a new key.", "Der Tresor hat einen neuen Schlüssel."),
-    ("The backup is written.", "Die Sicherung ist geschrieben."),
+    ("The backup is written: {name}", "Die Sicherung ist geschrieben: {name}"),
+    (
+        "The password is changed. {count} lock(s) without their key were removed.",
+        "Das Passwort ist geändert. {count} Schloss/Schlösser ohne ihren Schlüssel wurden entfernt.",
+    ),
+    (
+        "The vault has a new key. {count} lock(s) without their key were removed.",
+        "Der Tresor hat einen neuen Schlüssel. {count} Schloss/Schlösser ohne ihren Schlüssel wurden entfernt.",
+    ),
     (
         "The vault of the earlier version is taken over.",
         "Der Tresor der früheren Version ist übernommen.",

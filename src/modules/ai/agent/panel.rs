@@ -1081,6 +1081,7 @@ impl App {
                 command: None,
                 tree: None,
                 agent: Some(Msg::Open),
+                icon: None,
             });
         } else if snap.panic.is_some() {
             (
@@ -1100,6 +1101,7 @@ impl App {
             command: None,
             tree: None,
             agent: Some(msg),
+            icon: None,
         })
     }
 

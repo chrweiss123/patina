@@ -15,12 +15,6 @@
 //! The idle time counts from the last use: `vault_mut()` and `touch()` are use (interactive
 //! work), `vault()` is not (a status line may look every second).
 
-#![allow(
-    dead_code,
-    unused_imports,
-    reason = "the API is built ahead of the pages that call it; the allowances go when every part is used"
-)]
-
 pub mod clock;
 pub mod factors;
 pub mod ops;
@@ -34,7 +28,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use clock::{BootTime, Clock, SystemClock};
-pub use quick::{QuickError, QuickStore, Reopened, Unavailable};
+pub use quick::{QuickStore, Reopened, Unavailable};
 pub use settings::{
     LockRules, QuickCeiling, QuickMode, Rule, RuleId, RuleValue, SecretSettings, SecretsPolicy,
     Strength,
@@ -204,6 +198,7 @@ impl Secrets {
         }
     }
 
+    #[cfg(test)]
     pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
         self.last_use = clock.boot();
         self.full_unlock = clock.boot();
@@ -211,6 +206,7 @@ impl Secrets {
         self
     }
 
+    #[cfg(test)]
     pub fn with_signals(mut self, signals: Box<dyn Signals>) -> Self {
         self.signals = Some(signals);
         self

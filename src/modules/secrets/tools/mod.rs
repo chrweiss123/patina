@@ -3,11 +3,6 @@
 //! again, reminders to change old secrets and the health check. All of them are data in, data
 //! out: no I/O, no clock of their own (`now` comes in), no secret in what they return.
 
-#![allow(
-    dead_code,
-    reason = "the generator is called by the pages of the UI stage"
-)]
-
 pub mod clip;
 pub mod generator;
 pub mod health;

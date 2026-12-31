@@ -193,6 +193,28 @@ fn sources_msg(app: &mut App, msg: PageMsg) {
     )));
 }
 
+/// The confirm bar's "Apply".
+fn apply(app: &mut App) {
+    let _ = app.update(Message::Settings(SettingsMessage::ApplyPending));
+}
+
+/// Chooses a level for scripts on the page and applies it (the Secrets page stages its changes).
+fn set_level(app: &mut App, level: crate::modules::secrets::vault::Approval) {
+    let _ = app.update(Message::Settings(SettingsMessage::Item(
+        crate::settings_app::items::Msg::Set(
+            "secrets.script_access",
+            patina_settings::Value::Text(level.id().to_owned()),
+        ),
+    )));
+    apply(app);
+}
+
+/// Stages the removal of a KeePass file on the page and applies it.
+fn remove_file(app: &mut App, id: &str) {
+    sources_msg(app, PageMsg::Remove(id.to_owned(), "work.kdbx".to_owned()));
+    apply(app);
+}
+
 fn page(app: &App) -> &super::page::State {
     &app.settings_dialog.as_ref().unwrap().secrets.sources
 }
@@ -296,7 +318,6 @@ fn keepass_file_added_unlocked_listed_and_locked_with_the_vault() {
             "kdbx:work/Servers/web01"
         ]
     );
-    let _ = crate::modules::secrets::settings::view(&app.settings_dialog.as_ref().unwrap().secrets);
     // The vault locks: the listing goes at once, the key is forgotten on a thread.
     assert!(app.secrets.lock());
     let _ = app.update(Message::SecretsTick);
@@ -332,8 +353,14 @@ fn keepass_file_added_unlocked_listed_and_locked_with_the_vault() {
             app.secrets.path().unwrap(),
             crate::modules::secrets::session::testing::PASSWORD,
         ));
-    sources_msg(&mut app, PageMsg::AskRemove(id.clone()));
-    sources_msg(&mut app, PageMsg::Remove);
+    // The removal waits for "Apply": nothing changes before.
+    sources_msg(
+        &mut app,
+        PageMsg::Remove(id.clone(), "work.kdbx".to_owned()),
+    );
+    assert_eq!(app.settings.secrets.kdbx_files.len(), 1);
+    assert!(app.secret_sources.find(&id).is_some());
+    apply(&mut app);
     assert!(app.settings.secrets.kdbx_files.is_empty());
     assert!(app.secret_sources.find(&id).is_none());
 }
@@ -351,28 +378,23 @@ fn a_removed_keepass_file_stays_removed_when_the_dialog_closes_or_changes_anothe
     open_page(&mut app);
     let ids: Vec<String> = app.secret_sources.list.iter().map(|s| s.id()).collect();
     assert_eq!(ids.len(), 2);
-    // The page was drawn with its rows (the list row of the settings keeps its own state).
-    let _ = crate::modules::secrets::settings::view(&app.settings_dialog.as_ref().unwrap().secrets);
-    sources_msg(&mut app, PageMsg::AskRemove(ids[0].clone()));
-    sources_msg(&mut app, PageMsg::Remove);
-    assert_eq!(
-        app.settings.secrets.kdbx_files,
-        [second.display().to_string()]
-    );
-    // Another setting changes through the dialog: the removed file stays away.
+    // Another setting waits in the confirm bar together with the removal.
     let _ = app.update(Message::Settings(SettingsMessage::Item(
         crate::settings_app::items::Msg::Set(
             "secrets.lock_after_minutes",
             patina_settings::Value::Int(20),
         ),
     )));
-    // The Secrets page is a confirm page: the change waits until it is applied.
-    assert_eq!(app.settings.secrets.lock_after_minutes, 15);
-    assert_eq!(
-        app.settings.secrets.kdbx_files,
-        [second.display().to_string()]
+    sources_msg(
+        &mut app,
+        PageMsg::Remove(ids[0].clone(), "work.kdbx".to_owned()),
     );
-    let _ = app.update(Message::Settings(SettingsMessage::ApplyPending));
+    assert_eq!(
+        app.settings.secrets.kdbx_files.len(),
+        2,
+        "nothing before Apply"
+    );
+    apply(&mut app);
     assert_eq!(app.settings.secrets.lock_after_minutes, 20);
     assert_eq!(
         app.settings.secrets.kdbx_files,
@@ -402,8 +424,7 @@ fn removing_a_keepass_file_removes_every_item_for_its_path() {
     open_page(&mut app);
     assert_eq!(app.secret_sources.list.len(), 1);
     let id = app.secret_sources.list[0].id();
-    sources_msg(&mut app, PageMsg::AskRemove(id));
-    sources_msg(&mut app, PageMsg::Remove);
+    remove_file(&mut app, &id);
     assert!(app.settings.secrets.kdbx_files.is_empty());
     assert!(app.secret_sources.list.is_empty());
 }
@@ -908,10 +929,7 @@ fn the_script_level_and_the_access_log_on_the_page() {
         page(&app).shown.level,
         crate::modules::secrets::vault::Approval::Confirm
     );
-    sources_msg(
-        &mut app,
-        PageMsg::Level(crate::modules::secrets::vault::Approval::Blocked),
-    );
+    set_level(&mut app, crate::modules::secrets::vault::Approval::Blocked);
     assert_eq!(
         app.settings.secrets.script_access,
         crate::modules::secrets::vault::Approval::Blocked
@@ -938,15 +956,8 @@ fn the_script_level_and_the_access_log_on_the_page() {
     assert_eq!(log[0].decision, "Blocked");
     assert_eq!(log[0].names, "bw:api");
     assert_eq!(log[0].program, "/usr/bin/deploy (4242)");
-    let _ = super::page::scripts_section(page(&app));
-    sources_msg(&mut app, PageMsg::AskClear);
-    sources_msg(&mut app, PageMsg::ClearLog);
-    assert!(page(&app).shown.log.is_empty());
     // Unlocked, the level may be loosened.
-    sources_msg(
-        &mut app,
-        PageMsg::Level(crate::modules::secrets::vault::Approval::Confirm),
-    );
+    set_level(&mut app, crate::modules::secrets::vault::Approval::Confirm);
     assert_eq!(
         app.settings.secrets.script_access,
         crate::modules::secrets::vault::Approval::Confirm
@@ -954,9 +965,9 @@ fn the_script_level_and_the_access_log_on_the_page() {
     // Locked, only made stricter (and the page says why not looser).
     assert!(app.secrets.lock());
     let _ = app.update(Message::SecretsTick);
-    sources_msg(
+    set_level(
         &mut app,
-        PageMsg::Level(crate::modules::secrets::vault::Approval::ConfirmTouch),
+        crate::modules::secrets::vault::Approval::ConfirmTouch,
     );
     assert_eq!(
         app.settings.secrets.script_access,
@@ -967,7 +978,10 @@ fn the_script_level_and_the_access_log_on_the_page() {
         crate::modules::secrets::vault::Approval::Confirm,
         crate::modules::secrets::vault::Approval::Free,
     ] {
-        sources_msg(&mut app, PageMsg::Level(looser));
+        // The page offers no looser level while locked (it says why) and the application
+        // refuses it again whatever asks.
+        sources_msg(&mut app, PageMsg::LevelRefused);
+        set_level(&mut app, looser);
         assert_eq!(
             app.settings.secrets.script_access,
             crate::modules::secrets::vault::Approval::ConfirmTouch,
@@ -979,7 +993,6 @@ fn the_script_level_and_the_access_log_on_the_page() {
             crate::modules::secrets::vault::Approval::ConfirmTouch
         );
     }
-    let _ = super::page::scripts_section(page(&app));
 }
 
 #[test]
