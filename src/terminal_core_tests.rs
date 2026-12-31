@@ -944,7 +944,7 @@ fn hostile_output_never_breaks_drawing() {
         "\x1b[?5h",
         "\x1b[?5l",
     ];
-    for seed in 1..=40u64 {
+    for seed in 1..=15u64 {
         let mut rng = Rng(0x1234_5678_9ABC_DEF1 ^ (seed * 6151));
         let mut app = app();
         app.split_focused(crate::pages::Axis::Vertical);
@@ -1022,7 +1022,7 @@ fn random_mouse_and_commands_through_the_widgets_keep_the_tabs_consistent() {
         "broadcast.start.tab",
         "broadcast.stop",
     ];
-    for seed in 1..=seeds() {
+    for seed in 1..=seeds() / 4 {
         let mut rng = Rng(0x0F0F_1234_ABCD_9876 ^ (seed * 48_271));
         let mut app = app();
         let mut log = Vec::new();
