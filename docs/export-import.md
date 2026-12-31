@@ -26,7 +26,7 @@ the signing keys you trusted, the plugin repositories you added, the rule log,
 paired devices and relays, the AI assistant's settings,
 team libraries, serial consoles, evidence logs and case files, and the settings that belong
 to this computer: font size, interface size, blur, software rendering, log level, evidence
-log folder, IOC lists, dropdown screen, meter hardware and VPN interfaces, VPN names, the
+log folder, the folder and switch of the weekly vault backup, IOC lists, dropdown screen, meter hardware and VPN interfaces, VPN names, the
 switch of automatic rule runs (always written as off) and the environment variables of
 profiles and of workspaces.
 The hosts of lists marked "Only on this device" stay out of the other areas
@@ -43,7 +43,8 @@ also drop the file on the window). Nothing changes yet. For each area the page
 shows what an import would do (new, changed, removed, unchanged); "Show
 changes" lists the entries, and settings worth a second look (the live host
 pattern, the commands that ask before broadcast, keeping the broadcast
-history after a restart, the plugins switch, the update check, desktop
+history after a restart, the plugins switch, the update check, how the vault locks and who may read it by script, what the AI agent is
+offered, desktop
 notifications, the hosts whose evidence log starts by itself, what is
 redacted from evidence by default and the own redaction patterns, how long
 evidence logs are kept, where the input

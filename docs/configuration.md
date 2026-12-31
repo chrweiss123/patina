@@ -261,7 +261,11 @@ hidden = []                # ids of context menu entries to leave out; see below
   and digits Shift is ignored. Action ids this version does not know are kept
   for other versions, also when the shortcut page changes or resets shortcuts.
 - Changes made to the file while Patina runs take effect within about two
-  seconds, no restart needed.
+  seconds, no restart needed. The exception is whatever guards the vault and the AI
+  assistant: a change of the file while Patina runs can make these stricter, never looser
+  (the level for scripts, the lock rules of the vault, the weekly backup, `[agent]`
+  autonomous mode, reach, hints, kept history and readable plugins). A toast says so; the settings
+  page loosens them, and a restart reads the file as it is.
 - `patina --check-config` reads this file and the other files beside it as a start
   does and prints every problem, without changing any file.
 - Patina never crashes on a bad file. A missing or invalid value falls back

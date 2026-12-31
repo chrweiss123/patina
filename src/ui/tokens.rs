@@ -524,6 +524,45 @@ mod tests {
         }
     }
 
+    /// The contrast claims hold for accents nobody listed: a spread of corners and random
+    /// colours (a fixed seed), every scheme.
+    #[test]
+    fn every_pair_reaches_its_ratio_for_random_accents() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut accents: Vec<[u8; 3]> = Vec::new();
+        for r in [0, 1, 127, 128, 254, 255] {
+            for g in [0, 1, 127, 128, 254, 255] {
+                for b in [0, 1, 127, 128, 254, 255] {
+                    accents.push([r, g, b]);
+                }
+            }
+        }
+        accents.extend((0..400).map(|_| {
+            let n = next();
+            [n as u8, (n >> 8) as u8, (n >> 16) as u8]
+        }));
+        for scheme in BUILT_IN {
+            for accent in &accents {
+                let look = resolve(scheme, accent_of(Some(*accent)), false);
+                for p in look.pairs() {
+                    let ratio = contrast_ratio(p.fg, p.bg);
+                    assert!(
+                        ratio >= p.min,
+                        "{scheme:?} accent {accent:?}: {} is {ratio:.2}, needs {}",
+                        p.name,
+                        p.min
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_tokens_follow_the_scheme_the_scale_and_the_accent() {
         let dark = resolve(Scheme::PatinaDark, None, false);

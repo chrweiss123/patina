@@ -172,6 +172,11 @@ impl Ring {
         self.in_text
     }
 
+    /// The focus is in a text field that is no slot of the ring (one without an id).
+    pub fn enter_text(&mut self) {
+        self.in_text = true;
+    }
+
     /// The text field gave up the focus (Escape).
     pub fn leave_text(&mut self) {
         self.in_text = false;
@@ -697,6 +702,9 @@ pub fn release_text<M: Send + 'static>() -> Task<M> {
     iced::widget::operation::focus(Id::unique())
 }
 
+/// What [`focused_text_field`] gives for a focused field that has no id.
+pub const ANONYMOUS_FIELD: &str = "focus-anonymous-field";
+
 /// The text field that has the iced focus, `None` if none has (iced's `find_focused` gives no
 /// answer at all then, so a field that lost the focus to a click elsewhere would go unnoticed).
 pub fn focused_text_field() -> impl iced::advanced::widget::Operation<Option<Id>> {
@@ -711,8 +719,9 @@ pub fn focused_text_field() -> impl iced::advanced::widget::Operation<Option<Id>
             _bounds: iced::Rectangle,
             state: &mut dyn Focusable,
         ) {
-            if state.is_focused() && id.is_some() {
-                self.0 = id.cloned();
+            if state.is_focused() {
+                // A field without an id still has the focus: the keys are its own.
+                self.0 = Some(id.cloned().unwrap_or_else(|| Id::from(ANONYMOUS_FIELD)));
             }
         }
 

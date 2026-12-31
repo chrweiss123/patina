@@ -120,8 +120,11 @@ refused by `commands.patina` instead of being cut on the card. A longer `[comman
 list in an update asks again. Suggested file names with hidden or reordering characters get no
 dialog. A file chosen in the dialog is checked on the opened handle.
 
-**S1 and S2, settings.** A reload of `config.toml` can no longer make the level for scripts
-looser than the running one (the same rule as on the settings page); a toast says so. Ending the
+**S1 and S2, settings.** A reload of `config.toml` can no longer make the level for scripts,
+the lock rules of the vault (idle time, screen lock, longest unlock, pending accesses, quick
+unlock, clipboard time), the weekly backup or the offers of the AI agent (autonomous mode, reach,
+hints, kept history, readable plugins) looser than the running ones (the same rule as on the
+settings page); a toast says so. Ending the
 settings dialog without asking drops text typed on a page that asks for confirmation instead of
 applying it.
 

@@ -4052,6 +4052,14 @@ pub const DEVICE_KEYS: &[(&str, CopyValue)] = &[
     ("appearance.software_rendering", |to, from| {
         to.appearance.software_rendering = from.appearance.software_rendering;
     }),
+    // Where this computer's weekly vault backup goes: a settings file from elsewhere must not
+    // start copies of the vault into a folder it names.
+    ("secrets.backup_dir", |to, from| {
+        to.secrets.backup_dir.clone_from(&from.secrets.backup_dir);
+    }),
+    ("secrets.backup_weekly", |to, from| {
+        to.secrets.backup_weekly = from.secrets.backup_weekly;
+    }),
     ("recording.folder", |to, from| {
         to.recording.folder.clone_from(&from.recording.folder);
     }),
@@ -4196,6 +4204,81 @@ pub fn parse_over(text: &str, base: &Settings) -> LoadReport {
 /// "Reset" writes one key with its default value). An invalid value keeps that of `base`.
 pub(crate) fn apply_keys(text: &str, base: &Settings) -> Settings {
     parse_from(text, base, base.clone()).report.settings
+}
+
+/// Puts back the values of `running` that the settings `read` from a changed file would loosen:
+/// whoever edits `config.toml` behind the running Patina's back (a script in a pane, a program
+/// of the user) may make the vault and the AI agent stricter, never looser; that takes the
+/// settings page (with the vault unlocked for the level for scripts) or a restart. `true`:
+/// something was put back.
+pub fn keep_tighter(read: &mut Settings, running: &Settings) -> bool {
+    use crate::modules::ai::rights::{AgentReach, KeepHistory};
+    use crate::modules::secrets::session::QuickMode;
+    let (new, old) = (&mut read.secrets, &running.secrets);
+    let mut held = false;
+    let mut hold = |loosened: bool| {
+        held |= loosened;
+        loosened
+    };
+    if hold(new.script_access < old.script_access) {
+        new.script_access = old.script_access;
+    }
+    if hold(new.lock_after_minutes > old.lock_after_minutes) {
+        new.lock_after_minutes = old.lock_after_minutes;
+    }
+    if hold(old.lock_on_screen_lock && !new.lock_on_screen_lock) {
+        new.lock_on_screen_lock = true;
+    }
+    if hold(new.max_unlocked_hours > old.max_unlocked_hours) {
+        new.max_unlocked_hours = old.max_unlocked_hours;
+    }
+    if hold(new.pending_minutes > old.pending_minutes) {
+        new.pending_minutes = old.pending_minutes;
+    }
+    // Off, then only the TPM, then the keyring too.
+    let rank = |mode: QuickMode| match mode {
+        QuickMode::Off => 0,
+        QuickMode::Tpm => 1,
+        QuickMode::Keyring => 2,
+    };
+    if hold(rank(new.quick_unlock) > rank(old.quick_unlock)) {
+        new.quick_unlock = old.quick_unlock;
+    }
+    if hold(new.quick_unlock_minutes > old.quick_unlock_minutes) {
+        new.quick_unlock_minutes = old.quick_unlock_minutes;
+    }
+    // 0 is "never": the loosest.
+    let wait = |seconds: u32| if seconds == 0 { u32::MAX } else { seconds };
+    if hold(wait(new.clipboard_clear_seconds) > wait(old.clipboard_clear_seconds)) {
+        new.clipboard_clear_seconds = old.clipboard_clear_seconds;
+    }
+    // A copy of the vault goes where the running settings say, not where a file says.
+    if hold(new.backup_weekly && (new.backup_dir != old.backup_dir || !old.backup_weekly)) {
+        new.backup_dir.clone_from(&old.backup_dir);
+        new.backup_weekly = old.backup_weekly;
+    }
+    let (new, old) = (&mut read.agent, &running.agent);
+    if hold(new.autonomous && !old.autonomous) {
+        new.autonomous = false;
+    }
+    if hold(new.hints && !old.hints) {
+        new.hints = false;
+    }
+    if hold(new.reach == AgentReach::All && old.reach == AgentReach::One) {
+        new.reach = AgentReach::One;
+    }
+    let keep = |mode: KeepHistory| match mode {
+        KeepHistory::Off => 0,
+        KeepHistory::Ask => 1,
+        KeepHistory::Case => 2,
+    };
+    if hold(keep(new.keep_history) > keep(old.keep_history)) {
+        new.keep_history = old.keep_history;
+    }
+    if hold(new.plugins.iter().any(|id| !old.plugins.contains(id))) {
+        new.plugins.retain(|id| old.plugins.contains(id));
+    }
+    held
 }
 
 /// `target` with the values of the [`DEVICE_KEYS`] of `from`; each profile of `target` gets
@@ -6062,6 +6145,78 @@ mod tests {
         settings.notifications.finished_after_secs = 0;
         assert!(serialize(&settings).contains("finished_after_secs = 1\n"));
         assert_eq!(settings.clamped().notifications.finished_after_secs, 1);
+    }
+
+    #[test]
+    fn hostile_values_of_the_keys_new_in_3_1_are_refused_or_clamped_and_settle_in_one_round() {
+        let keys = [
+            "secrets.lock_after_minutes",
+            "secrets.lock_on_screen_lock",
+            "secrets.max_unlocked_hours",
+            "secrets.lock_notice",
+            "secrets.pending_minutes",
+            "secrets.quick_unlock",
+            "secrets.quick_unlock_minutes",
+            "secrets.clipboard_clear_seconds",
+            "secrets.rotation_days",
+            "secrets.script_access",
+            "secrets.backup_dir",
+            "secrets.backup_weekly",
+            "agent.place",
+            "agent.plugins",
+            "agent.autonomous",
+            "agent.hints",
+            "agent.reach",
+            "agent.keep_history",
+            "appearance.accent",
+            "general.whats_new",
+        ];
+        let values = [
+            "0",
+            "-1",
+            "99999999999999999999",
+            "9223372036854775807",
+            "-9223372036854775808",
+            "nan",
+            "inf",
+            "1e400",
+            "1.5",
+            "\"\"",
+            "\"   \"",
+            "\"../../etc\"",
+            "\"relative/dir\"",
+            "\"/a/../b\"",
+            "\"/tab\\there\"",
+            "\"\\u202e/x\"",
+            "\"#12345\"",
+            "[]",
+            "[\"../x\", \"ok\", \"ok\"]",
+            "[1, 2]",
+            "true",
+            "{ a = 1 }",
+            "\"\"\"\nmulti\n\"\"\"",
+        ];
+        for key in keys {
+            let (table, name) = key.split_once('.').unwrap();
+            for value in values {
+                let text = format!("[{table}]\n{name} = {value}\n");
+                let first = parse(&text);
+                let settings = first.settings.clone();
+                assert_eq!(settings.clone().clamped(), settings, "{key} = {value}");
+                let again = parse(&serialize(&settings));
+                assert_eq!(again.settings, settings, "{key} = {value}");
+                assert!(
+                    again.notices.is_empty(),
+                    "{key} = {value}: {:?}",
+                    again.notices
+                );
+                if table == "secrets" && name == "backup_dir" {
+                    let dir = &settings.secrets.backup_dir;
+                    assert!(dir.is_empty() || dir.starts_with('/'), "{value}: {dir:?}");
+                    assert!(!dir.chars().any(char::is_control), "{value}: {dir:?}");
+                }
+            }
+        }
     }
 
     #[test]

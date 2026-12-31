@@ -1518,6 +1518,9 @@ impl State {
                     .position(|slot| slot.text.as_ref() == Some(&id))
                 {
                     self.focus.set(index, &slots);
+                } else if id == iced::widget::Id::from(focus::ANONYMOUS_FIELD) {
+                    // A field outside the ring: "/", Enter and the arrows are its own.
+                    self.focus.enter_text();
                 }
                 // Another field got the focus: the interface size field was left.
                 let left = (id != iced::widget::Id::from(UI_SCALE_FIELD))
@@ -4319,8 +4322,8 @@ mod tests {
         );
         assert_eq!(
             count(&appearance, focus::Kind::Text),
-            1 + 2,
-            "the search field, the font size and the interface size"
+            1 + 3,
+            "the search field, the accent, the font size and the interface size"
         );
         assert_eq!(
             count(&appearance, focus::Kind::Adjust),

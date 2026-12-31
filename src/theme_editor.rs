@@ -284,6 +284,19 @@ fn free_stem(stem: &str, taken: &[String]) -> String {
         .unwrap_or_else(|| stem.to_owned())
 }
 
+/// The stems of all `.toml` files in `dir`, loaded or not.
+fn file_stems(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            name.strip_suffix(".toml").map(str::to_owned)
+        })
+        .collect()
+}
+
 /// `name`, or `name (2)`, `name (3)`... that no scheme has (any case).
 fn free_name(name: &str, taken: &[String]) -> String {
     let has = |s: &str| taken.iter().any(|t| t.eq_ignore_ascii_case(s));
@@ -472,7 +485,11 @@ impl State {
                         &[("limit", &themefile::MAX_THEMES.to_string())],
                     ));
                 }
-                free_stem(&slug(&name), &stems)
+                // Also the files that did not load (broken, a duplicate name): a new theme
+                // never replaces a file of the user's.
+                let mut taken = stems;
+                taken.extend(file_stems(&dir));
+                free_stem(&slug(&name), &taken)
             }
         };
         let mut draft = draft.clone();
@@ -1269,6 +1286,27 @@ mod tests {
         assert!(!file.exists());
         // A stem that is no stem touches nothing.
         assert_eq!(s.update(Msg::ConfirmDelete("../x".into()), "x"), None);
+        schemes::set_custom(Vec::new());
+    }
+
+    #[test]
+    fn a_new_theme_never_replaces_a_file_that_did_not_load() {
+        let d = dir("unloaded");
+        std::fs::create_dir_all(&*d).unwrap();
+        // A hand-edited file that is broken: the loader skips it, the user still wants it.
+        let broken = d.join("plum-night.toml");
+        std::fs::write(&broken, "# unfinished\nlight = true\n").unwrap();
+        reload(&d);
+        assert!(schemes::custom().is_empty());
+        let mut s = state(&d);
+        s.update(Msg::New("graphite"), "x");
+        s.update(Msg::Name("Plum Night".into()), "x");
+        assert!(s.update(Msg::Save, "x").is_some());
+        assert_eq!(
+            std::fs::read_to_string(&broken).unwrap(),
+            "# unfinished\nlight = true\n"
+        );
+        assert!(d.join("plum-night-2.toml").exists());
         schemes::set_custom(Vec::new());
     }
 

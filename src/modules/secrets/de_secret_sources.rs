@@ -111,7 +111,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Entsperre den Tresor, um die Stufe für Skripte zu lockern.",
     ),
     (
-        "The config file cannot loosen the level for scripts; use the settings.",
-        "Die Konfigurationsdatei kann die Stufe für Skripte nicht lockern; nutze die Einstellungen.",
+        "The config file cannot loosen the vault or the AI assistant; use the settings.",
+        "Die Konfigurationsdatei kann den Tresor und den KI-Assistenten nicht lockern; nutze die Einstellungen.",
     ),
 ];

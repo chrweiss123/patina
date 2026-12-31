@@ -22,7 +22,7 @@ const MAX_VALUE: usize = 60;
 
 /// Settings that change what runs, what is guarded or what is kept on the disk: marked "Check"
 /// in the preview.
-const SENSITIVE: [&str; 14] = [
+const SENSITIVE: [&str; 24] = [
     "broadcast.live_pattern",
     "broadcast.confirm_commands",
     "broadcast.history_file",
@@ -44,6 +44,18 @@ const SENSITIVE: [&str; 14] = [
     // hosts kept out of them.
     "hosts.share_connections",
     "hosts.share_except",
+    // How well the vault is guarded (and who may read it by script), and what the AI agent may
+    // be offered or reach.
+    "secrets.lock_after_minutes",
+    "secrets.lock_on_screen_lock",
+    "secrets.max_unlocked_hours",
+    "secrets.quick_unlock",
+    "secrets.script_access",
+    "secrets.kdbx_files",
+    "agent.autonomous",
+    "agent.place",
+    "agent.reach",
+    "agent.plugins",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -992,6 +1004,43 @@ mod tests {
             .find(|change| change.label == "editor.suggestions")
             .expect("listed");
         assert!(!suggestions.sensitive);
+    }
+
+    #[test]
+    fn the_vault_and_agent_settings_of_a_file_are_checked_and_the_backup_folder_never_travels() {
+        let current = current();
+        let mut other = current.settings.clone();
+        other.secrets.quick_unlock = crate::modules::secrets::session::QuickMode::Keyring;
+        other.secrets.lock_on_screen_lock = false;
+        other.secrets.lock_after_minutes = 240;
+        other.agent.autonomous = true;
+        other.agent.reach = crate::modules::ai::rights::AgentReach::All;
+        other.secrets.backup_dir = "/mnt/elsewhere".into();
+        other.secrets.backup_weekly = true;
+        let mut imported = imported();
+        imported.settings = Some(config::serialize_portable(&other));
+        let previews = preview(&imported, &current, &modes(Mode::Merge));
+        let settings = area(&previews, Area::Settings);
+        let marked: Vec<&str> = settings.changes[..settings.sensitive]
+            .iter()
+            .map(|change| change.label.as_str())
+            .collect();
+        for key in [
+            "secrets.quick_unlock",
+            "secrets.lock_on_screen_lock",
+            "secrets.lock_after_minutes",
+            "agent.autonomous",
+            "agent.reach",
+        ] {
+            assert!(marked.contains(&key), "{key}: {marked:?}");
+        }
+        for key in ["secrets.backup_dir", "secrets.backup_weekly"] {
+            assert!(config::is_device_key(key), "{key}");
+            assert!(
+                settings.changes.iter().all(|change| change.label != key),
+                "{key} is not in a file"
+            );
+        }
     }
 
     #[test]

@@ -245,7 +245,7 @@ max_unlocked_hours = 24
 force_screen_lock = false
 max_pending_minutes = 30
 quick_unlock = "any"
-max_clipboard_seconds = 300
+# max_clipboard_seconds = 300   # a limit; leave it out for none
 ```
 
 - `[plugins] store_mib`: the most one plugin's key-value store holds, 0 to 16 MiB (the default
@@ -269,8 +269,9 @@ max_clipboard_seconds = 300
   screen" on; `max_pending_minutes` (1 to 30) caps how long accesses wait for an unlock;
   `quick_unlock` is `"any"`, `"tpm"` (keyring unlock is not allowed) or `"off"`;
   `max_clipboard_seconds` (5 to 300) forces a copied secret off the clipboard after at most
-  that long. A value at the top of its range is no limit. A value that cannot be read counts
-  as the strictest one.
+  that long (also when the user chose "never"). A value at the top of the range of the other
+  keys is no limit; for `max_clipboard_seconds` leave the line out for no limit. A value that
+  cannot be read counts as the strictest one.
 
 ## Allowed plugins and repositories
 
