@@ -30,6 +30,8 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use crate::modules::ai::classify::{credential, Guard};
+
 /// The most entries a listing holds.
 pub const MAX_ENTRIES: usize = 400;
 /// The most names read of one folder in a listing (a huge folder costs bounded time and memory).
@@ -47,6 +49,8 @@ const MAX_PATH: usize = 512;
 pub struct Folder {
     root: PathBuf,
     dir: Arc<OwnedFd>,
+    /// What counts as a credential besides the built-in names (Patina's own folders).
+    guard: Guard,
 }
 
 /// Two handles on the folder are the same folder when they name the same path.
@@ -96,6 +100,8 @@ pub enum Refused {
     NotFound,
     /// A device, a socket, a pipe or a folder.
     NotRegular,
+    /// The folder or the file is a credential by the rules of the commands (`classify.rs`).
+    Credential,
     Binary,
     Io(String),
 }
@@ -117,6 +123,7 @@ impl Refused {
                 crate::modules::ai::t("there-is-no-such-file-in-the-folder").to_owned()
             }
             Refused::NotRegular => crate::modules::ai::t("not-a-regular-file").to_owned(),
+            Refused::Credential => crate::modules::ai::t("classify-credential").to_owned(),
             Refused::Binary => crate::modules::ai::t("a-binary-file-is-not-sent").to_owned(),
             Refused::Io(error) => {
                 crate::modules::ai::ta("could-not-be-read-error", &[("error", error)])
@@ -136,8 +143,15 @@ impl Refused {
 }
 
 impl Folder {
-    /// The folder at `path` (`~/` is the home folder).
+    /// [`Folder::open_with`] without extra folders.
+    #[cfg(test)]
     pub fn open(path: &str) -> Result<Folder, Refused> {
+        Folder::open_with(path, &Guard::default())
+    }
+
+    /// The folder at `path` (`~/` is the home folder). A folder or file that names a
+    /// credential (the rules of the commands) is neither listed nor read.
+    pub fn open_with(path: &str, guard: &Guard) -> Result<Folder, Refused> {
         let path = path.trim();
         let expanded = match path.strip_prefix("~/") {
             Some(rest) => std::env::var_os("HOME")
@@ -154,6 +168,9 @@ impl Folder {
         let root = fs::canonicalize(&expanded).map_err(|_| Refused::NoFolder)?;
         if root.parent().is_none() {
             return Err(Refused::Root);
+        }
+        if credential(&root.to_string_lossy(), guard) {
+            return Err(Refused::Credential);
         }
         let name = CString::new(root.as_os_str().as_bytes()).map_err(|_| Refused::NoFolder)?;
         // `O_NOFOLLOW`: a link put in place of the canonical folder since is not followed.
@@ -172,6 +189,7 @@ impl Folder {
         Ok(Folder {
             root,
             dir: Arc::new(dir),
+            guard: guard.clone(),
         })
     }
 
@@ -216,6 +234,9 @@ impl Folder {
                     continue;
                 };
                 let path = relative.join(&name);
+                if credential(&path.to_string_lossy(), &self.guard) {
+                    continue;
+                }
                 match stat.st_mode & libc::S_IFMT {
                     libc::S_IFDIR if depth + 1 > MAX_DEPTH => listing.cut = true,
                     libc::S_IFDIR => stack.push((Arc::clone(&dir), c_name, path, depth + 1)),
@@ -259,6 +280,9 @@ impl Folder {
         let Some(last) = parts.pop().filter(|_| plain) else {
             return Err(Refused::BadPath);
         };
+        if credential(relative, &self.guard) {
+            return Err(Refused::Credential);
+        }
         let c_name = |name: &OsStr| CString::new(name.as_bytes()).map_err(|_| Refused::BadPath);
         // Each folder on the way, opened relative to the one before it.
         let mut dir: Option<OwnedFd> = None;
@@ -423,15 +447,51 @@ mod tests {
         fs::write(root.join("app.log"), "line 1\nERROR disk full\n").unwrap();
         fs::write(root.join("sub/old.log"), "old\n").unwrap();
         fs::write(root.join(".env"), "TOKEN=hunter2\n").unwrap();
-        fs::write(dir.join("secret.txt"), "outside\n").unwrap();
+        fs::write(dir.join("outside.txt"), "outside\n").unwrap();
         let folder = Folder::open(&root.to_string_lossy()).unwrap();
         (dir, folder)
     }
 
     #[test]
+    fn a_credential_by_its_name_is_neither_listed_nor_read() {
+        let dir = TempDir::new();
+        let root = dir.join("proj");
+        fs::create_dir_all(root.join("secrets")).unwrap();
+        fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
+        fs::write(root.join("id_rsa"), "KEY\n").unwrap();
+        fs::write(root.join("deploy.pem"), "KEY\n").unwrap();
+        fs::write(root.join("credentials.json"), "{}\n").unwrap();
+        fs::write(root.join("secrets/a.txt"), "x\n").unwrap();
+        let folder = Folder::open(&root.to_string_lossy()).unwrap();
+        let listing = folder.list();
+        let paths: Vec<&str> = listing.files.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, ["main.rs"]);
+        for path in ["id_rsa", "deploy.pem", "credentials.json", "secrets/a.txt"] {
+            assert_eq!(folder.read(path), Err(Refused::Credential), "{path}");
+        }
+        assert!(folder.read("main.rs").is_ok());
+        // The folder itself, and a folder of Patina's own that the guard names.
+        let own = dir.join("own");
+        fs::create_dir_all(&own).unwrap();
+        let guard = Guard {
+            deny: vec![own.to_string_lossy().into_owned()],
+        };
+        assert_eq!(
+            Folder::open_with(&own.to_string_lossy(), &guard).err(),
+            Some(Refused::Credential)
+        );
+        let ssh = dir.join(".ssh");
+        fs::create_dir_all(&ssh).unwrap();
+        assert_eq!(
+            Folder::open(&ssh.to_string_lossy()).err(),
+            Some(Refused::Credential)
+        );
+    }
+
+    #[test]
     fn the_listing_holds_the_visible_regular_files() {
         let (dir, folder) = folder();
-        std::os::unix::fs::symlink(dir.join("secret.txt"), dir.join("logs/link.txt")).unwrap();
+        std::os::unix::fs::symlink(dir.join("outside.txt"), dir.join("logs/link.txt")).unwrap();
         let listing = folder.list();
         let paths: Vec<&str> = listing.files.iter().map(|e| e.path.as_str()).collect();
         assert_eq!(paths, ["app.log", "sub/old.log"]);
@@ -447,10 +507,10 @@ mod tests {
         assert!(!read.partial);
         assert_eq!(folder.read("./sub/old.log").unwrap().text, "old\n");
         for bad in [
-            "../secret.txt",
+            "../outside.txt",
             "/etc/passwd",
             ".env",
-            "sub/../../secret.txt",
+            "sub/../../outside.txt",
             "",
         ] {
             assert_eq!(folder.read(bad), Err(Refused::BadPath), "{bad}");
@@ -459,14 +519,14 @@ mod tests {
         assert_eq!(folder.read("app.log/x"), Err(Refused::NotFound));
         // No link is followed: not out of the folder, not inside it, not to a hidden file,
         // not as a folder on the way.
-        std::os::unix::fs::symlink(dir.join("secret.txt"), dir.join("logs/out.txt")).unwrap();
+        std::os::unix::fs::symlink(dir.join("outside.txt"), dir.join("logs/out.txt")).unwrap();
         assert_eq!(folder.read("out.txt"), Err(Refused::Link));
         std::os::unix::fs::symlink("app.log", dir.join("logs/in.txt")).unwrap();
         assert_eq!(folder.read("in.txt"), Err(Refused::Link));
         std::os::unix::fs::symlink(".env", dir.join("logs/env.txt")).unwrap();
         assert_eq!(folder.read("env.txt"), Err(Refused::Link));
         std::os::unix::fs::symlink(&dir, dir.join("logs/up")).unwrap();
-        assert_eq!(folder.read("up/secret.txt"), Err(Refused::Link));
+        assert_eq!(folder.read("up/outside.txt"), Err(Refused::Link));
         std::os::unix::fs::symlink("sub", dir.join("logs/sub2")).unwrap();
         assert_eq!(folder.read("sub2/old.log"), Err(Refused::Link));
     }
@@ -481,7 +541,7 @@ mod tests {
         fs::write(root.join("x.log"), "inside\n").unwrap();
         // Prepared once, then swapped in and out by renaming (atomic) as fast as possible:
         // the file itself and a folder on the way change between real and a link out.
-        std::os::unix::fs::symlink(dir.join("secret.txt"), dir.join("file-link")).unwrap();
+        std::os::unix::fs::symlink(dir.join("outside.txt"), dir.join("file-link")).unwrap();
         std::os::unix::fs::symlink(dir.join("away"), dir.join("dir-link")).unwrap();
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let swapper = {
@@ -648,7 +708,7 @@ mod tests {
         assert_eq!(Folder::open("relative"), Err(Refused::NoFolder));
         let (dir, _) = folder();
         assert_eq!(
-            Folder::open(&dir.join("secret.txt").to_string_lossy()),
+            Folder::open(&dir.join("outside.txt").to_string_lossy()),
             Err(Refused::NoFolder)
         );
     }

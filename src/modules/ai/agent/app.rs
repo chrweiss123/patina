@@ -557,9 +557,10 @@ impl App {
         }
         self.w.agent.gen += 1;
         let gen = self.w.agent.gen;
+        let guard = self.agent_guard();
         let listed = self.agent_io(move || Msg::Listed {
             gen,
-            result: Folder::open(&path).map(|folder| {
+            result: Folder::open_with(&path, &guard).map(|folder| {
                 let listing = folder.list();
                 (folder, listing)
             }),

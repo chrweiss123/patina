@@ -398,7 +398,9 @@ locale could read those bytes as editing keys, so the step says so and nothing i
   `..`, absolute paths and hidden names (`.ssh`, `.env`, `.git`) are refused. The folder is
   opened once and every path is resolved inside it part by part without following symbolic
   links (`openat` with `O_NOFOLLOW`), so a link is never followed, also not one swapped in
-  while the agent reads. Only regular files are opened, never devices, sockets or pipes;
+  while the agent reads. A folder or file whose name is a credential by the rules of the
+  commands (`id_rsa`, `*.pem`, `credentials.json`, `secrets/`, Patina's own folders) is not
+  listed and not read. Only regular files are opened, never devices, sockets or pipes;
   binary files are not sent. The folder cannot be `/`. Listing and reading run in the
   background, never in the window's own thread. Files elsewhere (`read_file`) are read as
   commands, so the command rules apply.
