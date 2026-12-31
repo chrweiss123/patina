@@ -316,7 +316,11 @@ fn random_tab_and_pane_operations_keep_every_page_sound() {
         if seed == 7 {
             // To the depth the layout allows and beyond.
             for i in 0..36 {
-                app.split_focused(if i % 2 == 0 { Axis::Vertical } else { Axis::Horizontal });
+                app.split_focused(if i % 2 == 0 {
+                    Axis::Vertical
+                } else {
+                    Axis::Horizontal
+                });
             }
             assert_sound(&app, "deep");
         }
@@ -348,7 +352,10 @@ fn random_tab_and_pane_operations_keep_every_page_sound() {
                     let _ = app.update(Message::PaneDragPress(a));
                     let _ = app.update(Message::PaneDragMove(iced::Point::new(100.0, 100.0)));
                     let _ = app.update(Message::PaneDragMove(iced::Point::new(300.0, 100.0)));
-                    let _ = app.update(Message::PaneDrop(crate::panedrag::Msg::Hover(b, Some(zone))));
+                    let _ = app.update(Message::PaneDrop(crate::panedrag::Msg::Hover(
+                        b,
+                        Some(zone),
+                    )));
                     if rng.below(3) == 0 {
                         let _ = app.run_action(op);
                     }
@@ -652,7 +659,6 @@ impl Frames {
     }
 }
 
-
 #[test]
 fn views_drawn_one_after_the_other_with_one_widget_tree_never_meet_a_foreign_state() {
     use crate::keymap::Action;
@@ -917,7 +923,11 @@ fn docks_places_widths_and_module_switches_in_any_order_keep_the_sidebar_consist
                     let _ = app.switch_module(id, rng.below(2) == 0);
                 }
                 6 => {
-                    let side = if rng.below(2) == 0 { Side::Left } else { Side::Right };
+                    let side = if rng.below(2) == 0 {
+                        Side::Left
+                    } else {
+                        Side::Right
+                    };
                     let _ = app.update(crate::Message::Sidebar(sidebar::Msg::Resize(
                         side,
                         rng.below(2000) as i32 - 1000,
@@ -925,7 +935,11 @@ fn docks_places_widths_and_module_switches_in_any_order_keep_the_sidebar_consist
                     let _ = app.update(crate::Message::Sidebar(sidebar::Msg::Resized));
                 }
                 _ => {
-                    let side = if rng.below(2) == 0 { Side::Left } else { Side::Right };
+                    let side = if rng.below(2) == 0 {
+                        Side::Left
+                    } else {
+                        Side::Right
+                    };
                     let shown: Vec<String> =
                         app.dock_views(side).into_iter().map(|v| v.id).collect();
                     if !shown.is_empty() {
@@ -955,4 +969,35 @@ fn docks_places_widths_and_module_switches_in_any_order_keep_the_sidebar_consist
             frames.show(&app, iced::Size::new(size.0, size.1));
         }
     }
+}
+
+#[test]
+fn the_tree_of_a_closed_plugin_pane_is_not_kept() {
+    let data = TempDir::sub("patina");
+    let mut app = app_with_plugin_panes(&data);
+    rig::fetch_trees(&mut app);
+    let panes: Vec<_> = app
+        .all_panes()
+        .filter(|p| p.plugin_view.as_deref().is_some_and(|o| !o.view))
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(panes.len(), 2);
+    let kept = app.plugins.trees.len();
+    for id in panes {
+        let (_, handle) = app.locate(id).unwrap();
+        let _ = app.close_pane(handle);
+    }
+    // The next time the trees are asked for, what no pane holds is dropped.
+    let _ = app.plugin_fetch_trees();
+    assert!(
+        app.plugins.trees.len() < kept,
+        "{} trees of {kept} are still kept: {:?}",
+        app.plugins.trees.len(),
+        app.plugins.trees.keys().collect::<Vec<_>>()
+    );
+    assert!(app
+        .plugins
+        .trees
+        .keys()
+        .all(|k| k.kind != crate::plugin_app::TreeKind::Pane));
 }

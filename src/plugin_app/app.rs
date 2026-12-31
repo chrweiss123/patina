@@ -675,6 +675,11 @@ impl App {
 
     /// Asks the plugins that have a tree open for a new one.
     pub(crate) fn plugin_fetch_trees(&mut self) -> Task<Message> {
+        // The tree of a pane that is closed is not kept (pane numbers are never used twice).
+        let open = self.plugin_pane_keys();
+        self.plugins
+            .trees
+            .retain(|key, _| key.kind != super::TreeKind::Pane || open.contains(key));
         let keys = self.plugin_wanted_trees();
         self.plugin_refresh_trees(keys)
     }
