@@ -1596,3 +1596,89 @@ fn a_script_gives_card_buttons_arguments_and_a_bar_item_several_counters() {
         ]
     );
 }
+
+#[test]
+fn a_command_that_a_plugin_ran_is_no_action_of_the_user() {
+    // `dock.open` is the right to open a view with no user action behind it: a plugin that runs
+    // its own command with `commands.run` must not get around it.
+    struct Sidebar;
+    impl crate::RightGate for Sidebar {
+        fn check(
+            &self,
+            _: &patina_ids::PluginId,
+            right: &patina_ids::Right,
+            _: Option<&str>,
+        ) -> Gate {
+            if matches!(right.0.as_str(), "store" | "dock.sidebar") {
+                Gate::Allow
+            } else {
+                Gate::Deny("not granted".into())
+            }
+        }
+    }
+    let main = "function on_command()
+        patina.store.set('r', tostring((pcall(patina.docks.open_view, 'main'))))
+    end";
+    let mut f = guest_with(files(main), Allowed::all(), Arc::new(Sidebar), budget()).unwrap();
+    let go = |call: Call, f: &mut Fixture| {
+        dispatch(&mut f.guest, &call).unwrap();
+        let kv = f.api.kv.lock().unwrap();
+        String::from_utf8(kv["r"].clone()).unwrap()
+    };
+    let (id, args) = ("t".to_owned(), Vec::new());
+    assert_eq!(
+        go(
+            Call::Command {
+                id: id.clone(),
+                args: args.clone()
+            },
+            &mut f
+        ),
+        "true",
+        "the user's command opens the view"
+    );
+    assert_eq!(
+        go(Call::PluginCommand { id, args }, &mut f),
+        "false",
+        "a command run by a plugin needs dock.open"
+    );
+}
+
+#[test]
+fn the_calls_of_api_71_refuse_what_does_not_fit_and_never_panic() {
+    // Wrong types, NUL bytes, invalid UTF-8, huge sizes, odd extensions.
+    let r = ok("local out = {}
+        local function try(name, f, ...)
+          local ok, e = pcall(f, ...)
+          out[#out + 1] = name .. '=' .. tostring(ok) .. ':' .. (type(e) == 'table' and tostring(e.code) or 'x')
+        end
+        local f = patina.files
+        try('ext-number', f.open, 'a', 't', {1, {}})
+        try('ext-nul', f.open, 'a', 't', {'a\\0'})
+        try('ext-long', f.open, 'a', 't', {('x'):rep(17)})
+        try('ext-many', f.open, 'a', 't', {'a','b','c','d','e','f','g','h','i'})
+        try('id-empty', f.open, '', 't', {})
+        try('id-nul', f.open, 'a\\0b', 't', {})
+        try('id-long', f.open, ('x'):rep(65), 't', {})
+        try('id-utf8', f.open, '\\xff', 't', {})
+        try('name-slash', f.save, 'a', 't', 'x/y', 'd')
+        try('name-nul', f.save, 'a', 't', 'x\\0y', 'd')
+        try('name-dots', f.save, 'a', 't', '..', 'd')
+        try('name-long', f.save, 'a', 't', ('x'):rep(256), 'd')
+        try('data-big', f.save, 'a', 't', 'x', ('x'):rep(4 * 1024 * 1024 + 1))
+        try('data-table', f.save, 'a', 't', 'x', {})
+        try('take-nul', f.take, 'a\\0')
+        try('host-str', patina.panes.host, 'x')
+        try('host-neg', patina.panes.host, -1)
+        return table.concat(out, ';')");
+    for part in r.split(';') {
+        let (name, rest) = part.split_once('=').unwrap();
+        // Every one of them is an error that says why (a code), none of them reached the API.
+        assert!(rest.starts_with("false:"), "{name}: {rest}");
+        // A value of the wrong Lua type is the interpreter's own error, the rest a code.
+        assert!(
+            name.starts_with("host-") || !rest.ends_with(":x"),
+            "{name}: {rest}"
+        );
+    }
+}

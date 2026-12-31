@@ -201,7 +201,41 @@ fn nothing(_: &Value) -> convert::R<()> {
     Ok(())
 }
 
+impl LuaGuest {
+    /// `on_command`; `interactive`: the user started it (see `Gated::open_view`).
+    fn command(
+        &mut self,
+        id: &str,
+        args: &[(String, String)],
+        interactive: bool,
+    ) -> CallResult<()> {
+        self.gated.set_interactive(interactive);
+        let r = self.call(
+            "on_command",
+            true,
+            |lua| {
+                let a = lua.create_table()?;
+                for (k, v) in args {
+                    a.raw_set(lua.create_string(k)?, lua.create_string(v)?)?;
+                }
+                Ok(MultiValue::from_vec(vec![text(lua, id)?, Value::Table(a)]))
+            },
+            nothing,
+        );
+        self.gated.set_interactive(false);
+        r
+    }
+}
+
 impl Guest for LuaGuest {
+    fn on_command(&mut self, id: &str, args: &[(String, String)]) -> CallResult<()> {
+        self.command(id, args, true)
+    }
+
+    fn on_plugin_command(&mut self, id: &str, args: &[(String, String)]) -> CallResult<()> {
+        self.command(id, args, false)
+    }
+
     fn init(&mut self) -> CallResult<()> {
         self.gated.set_registering(true);
         let r = self.call("init", false, |_| Ok(MultiValue::new()), nothing);
@@ -232,24 +266,6 @@ impl Guest for LuaGuest {
             },
             nothing,
         )
-    }
-
-    fn on_command(&mut self, id: &str, args: &[(String, String)]) -> CallResult<()> {
-        self.gated.set_interactive(true);
-        let r = self.call(
-            "on_command",
-            true,
-            |lua| {
-                let a = lua.create_table()?;
-                for (k, v) in args {
-                    a.raw_set(lua.create_string(k)?, lua.create_string(v)?)?;
-                }
-                Ok(MultiValue::from_vec(vec![text(lua, id)?, Value::Table(a)]))
-            },
-            nothing,
-        );
-        self.gated.set_interactive(false);
-        r
     }
 
     fn on_ui(&mut self, view: &str, event: &UiEvent) -> CallResult<()> {

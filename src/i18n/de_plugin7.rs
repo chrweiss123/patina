@@ -400,6 +400,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "May contact a server you type for {setting}: {schema}",
         "Darf einen Server erreichen, den Sie für {setting} eingeben: {schema}",
     ),
+    (
+        "May ask you to run: {commands}",
+        "Darf Sie bitten, auszuführen: {commands}",
+    ),
+    (
+        "New in this version: {commands}",
+        "Neu in dieser Version: {commands}",
+    ),
     (", IP addresses", ", IP-Adressen"),
     (
         ", also private and local addresses",

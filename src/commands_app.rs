@@ -201,7 +201,7 @@ impl App {
                 return Err(RunError::Denied(id.clone(), right.clone()));
             }
         }
-        Ok(self.run_handler(id.as_str(), args))
+        Ok(self.run_handler(id.as_str(), args, caller.is_user()))
     }
 
     /// What the user sees when a command does not run: only a refusal by the policy says
@@ -254,8 +254,8 @@ impl App {
     }
 
     /// The handler of an authorized command: the existing code of its feature.
-    fn run_handler(&mut self, id: &str, args: &Args) -> Task<Message> {
-        self.handler(id, args).unwrap_or_else(|| {
+    fn run_handler(&mut self, id: &str, args: &Args, by_user: bool) -> Task<Message> {
+        self.handler(id, args, by_user).unwrap_or_else(|| {
             log::warn!("command {id} has no handler");
             Task::none()
         })
@@ -286,7 +286,7 @@ impl App {
     }
 
     /// Runs the handler of `id`; `None` when no code answers to that id.
-    fn handler(&mut self, id: &str, args: &Args) -> Option<Task<Message>> {
+    fn handler(&mut self, id: &str, args: &Args, by_user: bool) -> Option<Task<Message>> {
         if let Some(name) = id.strip_prefix("preview.") {
             return Some(match name {
                 "selection" => self.preview_selection(self.focused().id),
@@ -313,7 +313,7 @@ impl App {
                 .iter()
                 .map(|(name, value)| (name.to_owned(), arg_text(value)))
                 .collect();
-            return Some(self.run_plugin_command_with(plugin, command, args));
+            return Some(self.run_plugin_command_as(plugin, command, args, by_user));
         }
         if let Some(task) = self.run_module_command(id) {
             return Some(task);
@@ -583,7 +583,7 @@ mod tests {
                 continue;
             }
             let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                app.handler(id.as_str(), &Args::new()).is_some()
+                app.handler(id.as_str(), &Args::new(), true).is_some()
             }));
             if !matches!(found, Ok(true)) {
                 failed.push(format!(

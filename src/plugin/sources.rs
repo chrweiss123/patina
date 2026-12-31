@@ -736,11 +736,17 @@ pub fn quiet_trust(
             .as_ref()
             .is_some_and(|c| c.targets.contains(target))
     };
+    // An update that lists a Patina command the user never saw on the plugin's list is a new
+    // question (`install::added_by`), whoever offers it.
+    let known_commands = review.previous.as_ref().is_none_or(|c| {
+        (review.package.manifest.patina_commands.iter()).all(|id| c.commands.contains(id))
+    });
     rights
         .iter()
         .filter(|right| !known_right(right))
         .all(|right| !risky(right))
         && targets.iter().all(known_target)
+        && known_commands
 }
 
 /// What a trusted source grants without a review: every right and target the manifest asks for

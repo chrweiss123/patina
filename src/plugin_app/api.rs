@@ -50,6 +50,9 @@ pub const REQUESTS_PER_10S: usize = 700;
 pub const PUBLISHES_PER_10S: usize = 600;
 /// Asks to draw a view again in ten seconds.
 pub const REFRESHES_PER_10S: usize = 200;
+/// Commands a plugin starts with `commands.run` in ten seconds (a standing "this session" answer
+/// must not let it open tabs without end, or two plugins run each other's commands in a loop).
+pub const RUNS_PER_10S: usize = 20;
 /// Subscriptions (each replaces the last one) in ten seconds.
 pub const SUBSCRIBES_PER_10S: usize = 20;
 /// Settings written to disk in ten seconds.
@@ -273,6 +276,7 @@ pub struct PluginApi {
     publishes: Mutex<RateLimit>,
     refreshes: Mutex<RateLimit>,
     subscribes: Mutex<RateLimit>,
+    runs: Mutex<RateLimit>,
     saves: Mutex<RateLimit>,
     requests: Mutex<RateLimit>,
 }
@@ -333,6 +337,7 @@ impl PluginApi {
             publishes: Mutex::new(RateLimit::new(PUBLISHES_PER_10S, TEN_SECONDS)),
             refreshes: Mutex::new(RateLimit::new(REFRESHES_PER_10S, TEN_SECONDS)),
             subscribes: Mutex::new(RateLimit::new(SUBSCRIBES_PER_10S, TEN_SECONDS)),
+            runs: Mutex::new(RateLimit::new(RUNS_PER_10S, TEN_SECONDS)),
             saves: Mutex::new(RateLimit::new(SETTING_SAVES_PER_10S, TEN_SECONDS)),
             requests: Mutex::new(RateLimit::new(REQUESTS_PER_10S, TEN_SECONDS)),
         })
@@ -808,6 +813,7 @@ impl HostApi for PluginApi {
     }
 
     fn run_command(&self, _: &Permit, id: &str, args: &[(String, String)]) -> Result<(), Error> {
+        self.within(&self.runs)?;
         self.ask_ui(|reply| Request::Run {
             plugin: self.id.clone(),
             id: id.to_owned(),

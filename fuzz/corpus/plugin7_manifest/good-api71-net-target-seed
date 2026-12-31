@@ -25,7 +25,7 @@ title = "setting-server"
 kind = "net_target"
 host = "*.example.org"
 ports = [443, 8443]
-default = "a.example.org"
+default = ""
 
 [l10n]
 files = ["l10n/en.ftl"]

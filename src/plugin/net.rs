@@ -228,7 +228,22 @@ pub fn is_public(ip: std::net::IpAddr) -> bool {
             let s = a.segments();
             // `::/96` holds the deprecated IPv4-compatible form (`::10.0.0.1`), `100::/64` is
             // discard-only and `2001::/23` is reserved for protocol use (Teredo, ORCHID, ...).
+            // `2002::/16` (6to4) and `64:ff9b:1::/48` (local NAT64) carry an IPv4 address that a
+            // gateway of the network may route to a private host.
+            let six_to_four = s[0] == 0x2002
+                && !is_public(
+                    std::net::Ipv4Addr::new(
+                        (s[1] >> 8) as u8,
+                        s[1] as u8,
+                        (s[2] >> 8) as u8,
+                        s[2] as u8,
+                    )
+                    .into(),
+                );
             !(s[..6] == [0; 6]
+                || six_to_four
+                || (s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 1)
+                || (s[0] == 0x3fff && s[1] < 0x1000)
                 || s[..4] == [0x0100, 0, 0, 0]
                 || (s[0] == 0x2001 && s[1] < 0x0200)
                 || a.is_loopback()
@@ -631,9 +646,16 @@ mod tests {
             "[100::1]",
             "[2001::1]",
             "[2001:1::1]",
+            "[2002:a00:1::1]",
+            "[2002:7f00:1::]",
+            "[2002:a9fe:a9fe::1]",
+            "[64:ff9b:1::a00:1]",
+            "[3fff::1]",
         ] {
             assert!(parse_target(private, &public).is_err(), "{private}");
         }
+        // 6to4 of a public address stays public.
+        assert!(parse_target("[2002:808:808::1]", &public).is_ok());
         // Spellings a resolver might read as an address are no address and no name.
         for odd in [
             "0x7f.1",

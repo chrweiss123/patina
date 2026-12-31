@@ -1373,7 +1373,14 @@ fn net_target(at: &str, it: &RawItem) -> Result<(SettingKind, SettingValue), Man
     let default = match &it.default {
         Some(toml::Value::String(s)) if s.is_empty() => String::new(),
         Some(toml::Value::String(s)) => match net::parse_target(s, &schema) {
-            Ok(entry) => entry.id(),
+            // An address the plugin chose is no address the user typed: the user approved the
+            // schema, not a server (`default` of a plugin would be a target at once).
+            Ok(_) => {
+                return fail(
+                    here("default"),
+                    "the user types the address; leave default = \"\" (a default would be a server nobody typed)",
+                )
+            }
             Err(why) => {
                 return fail(
                     here("default"),
@@ -1384,7 +1391,7 @@ fn net_target(at: &str, it: &RawItem) -> Result<(SettingKind, SettingValue), Man
         _ => {
             return fail(
                 here("default"),
-                "an address setting needs default = \"\" (none) or an address of the schema",
+                "an address setting needs default = \"\" (the user types the address)",
             )
         }
     };
