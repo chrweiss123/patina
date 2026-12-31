@@ -24,7 +24,7 @@ use crate::plugin::secret::SecretError;
 use crate::remote::paths::relays::RelayFingerprint;
 
 /// The schema of the items (the `xdg:schema` attribute).
-const SCHEMA: &str = "io.github.chrweiss123.Patina.RelayTeam";
+pub(crate) const SCHEMA: &str = "io.github.chrweiss123.Patina.RelayTeam";
 
 fn attributes(relay: &RelayFingerprint) -> HashMap<&str, &str> {
     HashMap::from([

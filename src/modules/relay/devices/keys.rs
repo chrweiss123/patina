@@ -23,9 +23,9 @@ use crate::keyring::{store_error, Keyring};
 use crate::plugin::secret::SecretError;
 
 #[cfg(not(fuzzing))]
-const IDENTITY_SCHEMA: &str = "io.github.chrweiss123.Patina.RemoteIdentity";
+pub(crate) const IDENTITY_SCHEMA: &str = "io.github.chrweiss123.Patina.RemoteIdentity";
 #[cfg(not(fuzzing))]
-const PAIR_SCHEMA: &str = "io.github.chrweiss123.Patina.RemotePairSecret";
+pub(crate) const PAIR_SCHEMA: &str = "io.github.chrweiss123.Patina.RemotePairSecret";
 #[cfg(not(fuzzing))]
 const CONTENT_TYPE: &str = "application/octet-stream";
 
