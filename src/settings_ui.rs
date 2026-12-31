@@ -4319,8 +4319,8 @@ mod tests {
         );
         assert_eq!(
             count(&appearance, focus::Kind::Text),
-            1 + 2,
-            "the search field, the font size and the interface size"
+            1 + 3,
+            "the search field, the accent, the font size and the interface size"
         );
         assert_eq!(
             count(&appearance, focus::Kind::Adjust),

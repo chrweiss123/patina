@@ -194,7 +194,8 @@ impl AiPolicy {
     }
 }
 
-/// Reads a key of `[secrets]`. A limit at or above what the settings allow anyway is no limit.
+/// Reads a key of `[secrets]`. A limit at or above what the settings allow anyway is no limit
+/// (except the clipboard: its "never" is below any limit).
 fn apply_secrets(
     policy: &mut crate::modules::secrets::session::SecretsPolicy,
     key: &str,
@@ -240,7 +241,8 @@ fn apply_secrets(
             let Some(v) = u32::try_from(n)
                 .ok()
                 .filter(|s| *s >= CLIPBOARD_SECONDS.0)
-                .map(|s| (s < CLIPBOARD_SECONDS.2).then_some(s))
+                // Never "no limit": the setting's 0 means "never clear", and a limit beats it.
+                .map(|s| Some(s.min(CLIPBOARD_SECONDS.2)))
             else {
                 return false;
             };
@@ -2015,6 +2017,34 @@ mod tests {
         let parsed = parse(text);
         assert_eq!(parsed.policy, Policy::strictest(), "{text}");
         parsed.broken.unwrap_or_else(|| panic!("usable: {text}"))
+    }
+
+    #[test]
+    fn a_clipboard_limit_at_the_top_of_its_range_still_beats_never() {
+        use crate::modules::secrets::session::settings::SecretSettings;
+        for text in ["300", "600"] {
+            let policy = policy_of(&format!(
+                "version = 3\n[secrets]\nmax_clipboard_seconds = {text}\n"
+            ));
+            let never = SecretSettings {
+                clipboard_clear_seconds: 0,
+                ..SecretSettings::default()
+            };
+            assert_eq!(
+                never.effective(&policy.secrets).clipboard_clear,
+                Some(std::time::Duration::from_secs(300)),
+                "{text}"
+            );
+        }
+        let none = SecretSettings {
+            clipboard_clear_seconds: 0,
+            ..SecretSettings::default()
+        };
+        assert_eq!(
+            none.effective(&Policy::unrestricted().secrets)
+                .clipboard_clear,
+            None
+        );
     }
 
     #[test]

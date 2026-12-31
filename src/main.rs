@@ -5909,13 +5909,13 @@ impl App {
                 let workspaces = std::mem::take(&mut self.settings.workspaces);
                 let layouts = std::mem::take(&mut self.settings.layouts.list);
                 let old = std::mem::replace(&mut self.settings, report.settings);
-                // A file edited behind the running Patina's back may make the level for scripts
-                // stricter, never looser (that takes the settings page, with the vault unlocked,
-                // see `Message::SettingsChanged`). A key or section removed counts as looser.
-                if self.settings.secrets.script_access < old.secrets.script_access {
-                    self.settings.secrets.script_access = old.secrets.script_access;
+                // A file edited behind the running Patina's back may make the vault's rules and
+                // the AI agent's offers stricter, never looser (that takes the settings page, with
+                // the vault unlocked for the level for scripts, see `Message::SettingsChanged`).
+                // A key or section removed counts as looser.
+                if config::keep_tighter(&mut self.settings, &old) {
                     self.show_toast(
-                        tr("The config file cannot loosen the level for scripts; use the settings.")
+                        tr("The config file cannot loosen the vault or the AI assistant; use the settings.")
                             .to_owned(),
                     );
                 }
@@ -15328,6 +15328,53 @@ mod tests {
         // Stricter is taken over.
         poll(&mut app, "[secrets]\nscript_access = \"blocked\"\n");
         assert_eq!(app.settings.secrets.script_access, Approval::Blocked);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_config_reload_never_loosens_the_vault_or_the_agent() {
+        use crate::modules::ai::rights::{AgentReach, KeepHistory};
+        use crate::modules::secrets::session::QuickMode;
+        let dir = temp_dir("reload-tighter");
+        let path = dir.join("patina").join("settings.toml");
+        let mut app = app_with_config(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        app.settings.secrets.lock_after_minutes = 5;
+        app.settings.secrets.pending_minutes = 3;
+        app.settings.secrets.max_unlocked_hours = 4;
+        app.settings.secrets.clipboard_clear_seconds = 10;
+        app.settings.agent.keep_history = KeepHistory::Off;
+        let poll = |app: &mut App, text: &str| {
+            std::fs::write(&path, text).unwrap();
+            let _ = app.update(Message::ConfigPoll);
+        };
+        poll(
+            &mut app,
+            "[secrets]\nlock_on_screen_lock = false\nlock_after_minutes = 240\n\
+             pending_minutes = 30\nmax_unlocked_hours = 24\nquick_unlock = \"keyring\"\n\
+             quick_unlock_minutes = 1440\nclipboard_clear_seconds = 0\n\
+             backup_dir = \"/tmp/x\"\nbackup_weekly = true\n\
+             [agent]\nautonomous = true\nreach = \"all\"\nkeep_history = \"case\"\n\
+             plugins = [\"weather\"]\n",
+        );
+        let s = &app.settings;
+        assert!(s.secrets.lock_on_screen_lock);
+        assert_eq!(s.secrets.lock_after_minutes, 5);
+        assert_eq!(s.secrets.pending_minutes, 3);
+        assert_eq!(s.secrets.max_unlocked_hours, 4);
+        assert_eq!(s.secrets.quick_unlock, QuickMode::Off);
+        assert_eq!(s.secrets.clipboard_clear_seconds, 10);
+        assert!(!s.secrets.backup_weekly && s.secrets.backup_dir.is_empty());
+        assert!(!s.agent.autonomous && s.agent.plugins.is_empty());
+        assert_eq!(s.agent.reach, AgentReach::One);
+        assert_eq!(s.agent.keep_history, KeepHistory::Off);
+        // Stricter values are taken over.
+        poll(
+            &mut app,
+            "[secrets]\nlock_after_minutes = 2\nclipboard_clear_seconds = 5\n",
+        );
+        assert_eq!(app.settings.secrets.lock_after_minutes, 2);
+        assert_eq!(app.settings.secrets.clipboard_clear_seconds, 5);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -21,6 +21,9 @@ pub const PRESETS: [(&str, &str, [u8; 3]); 5] = [
     ("rose", "Rose", [0xe5, 0x57, 0x8f]),
 ];
 
+/// The id of the hex field (a slot of the focus ring).
+const FIELD_ID: &str = "appearance.accent.hex";
+
 /// The longest text that is looked at.
 const MAX_CHARS: usize = 16;
 
@@ -176,7 +179,7 @@ fn swatch<'a, M: Clone + 'a>(
 /// The accent control: the default and the presets as swatches, a field for `#rrggbb` with live
 /// feedback and "Reset". `setting` is the stored text, `typed` what waits in the field.
 /// `set` stores a valid setting, `typing` keeps text that is no accent yet.
-pub fn view<'a, M: Clone + 'a>(
+pub fn view<'a, M: Clone + 'static>(
     setting: &str,
     typed: Option<&str>,
     scheme: Scheme,
@@ -210,14 +213,22 @@ pub fn view<'a, M: Clone + 'a>(
         .map(str::to_owned)
         .unwrap_or_else(|| current.map(hex).unwrap_or_default());
     let candidate = normalize(&shown_text).and_then(|n| rgb(&n));
-    let field = text_input("#rrggbb", &shown_text)
-        .on_input(move |t| match normalize(&t) {
-            Some(n) if !t.trim().is_empty() => set(n),
-            _ => typing(t),
-        })
-        .size(look.font.body)
-        .padding(look.space.s)
-        .width(Length::Fixed(look.font.body * 9.0));
+    // A field of the focus ring: while it has the keyboard focus, the dialog leaves Enter, Space,
+    // the arrows and "/" to it.
+    let id = iced::widget::Id::from(FIELD_ID);
+    let field = crate::focus::control(
+        text_input("#rrggbb", &shown_text)
+            .id(id.clone())
+            .on_input(move |t| match normalize(&t) {
+                Some(n) if !t.trim().is_empty() => set(n),
+                _ => typing(t),
+            })
+            .size(look.font.body)
+            .padding(look.space.s)
+            .width(Length::Fixed(look.font.body * 9.0)),
+        crate::focus::Spec::text(id),
+        look.radius.m,
+    );
     let mut controls = row![field].spacing(look.space.l).align_y(Alignment::Center);
     if !setting.is_empty() || typed.is_some() {
         controls = controls.push(ui::link(tr("Reset to default"), reset));

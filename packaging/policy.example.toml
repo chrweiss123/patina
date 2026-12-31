@@ -139,5 +139,6 @@ max_pending_minutes = 30
 # user's choice), "tpm" (only with the TPM) or "off" (not allowed).
 quick_unlock = "any"
 
-# A copied secret leaves the clipboard after this many seconds at the latest (5 to 300; 300: no limit).
-max_clipboard_seconds = 300
+# A copied secret leaves the clipboard after this many seconds at the latest (5 to 300). Leave
+# the line out for no limit: then the user may also choose "never".
+# max_clipboard_seconds = 300

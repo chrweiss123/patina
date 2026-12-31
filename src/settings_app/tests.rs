@@ -571,6 +571,43 @@ mod protected_file {
         );
     }
 
+    /// The copy of a file Patina could not take in holds the first state: starting again (new
+    /// `Backups`) and saving once more never replaces it with what the first save wrote.
+    #[test]
+    fn a_second_start_never_replaces_the_first_backup() {
+        let hostile: &[(&str, &str)] = &[
+            ("settings.toml", "\u{feff}[hosts]\r\nper_tab = 31 # mine\r\n"),
+            ("settings.toml", "[future]\na = 1\na = 2\n[future]\nb = \"x # y\"\n"),
+            ("settings.toml", "[hosts]\nper_tab = 31\nper_tab = 32\n[secrets]\nlock_after_minutes = 99999\n"),
+            ("settings.toml", "key = \"\"\"multi\nline\"\"\"\n[hosts]\nper_tab = [\n"),
+            ("settings.toml", "[secrets]\nlock_after_minutes = 1e400\nbackup_dir = \"../x\"\nquick_unlock = \"tpm2\"\n"),
+            ("config.toml", "# hello\n[general]\nlanguage = \"de\"\nlanguage = \"en\"\n[agent]\nreach = 7\nplugins = [\"a\", 3]\n"),
+            ("config.toml", "[[profile]]\nname = \"a\"\n[[profile]]\nname = \"a\"\n[nonsense\n"),
+            ("config.toml", "[secrets]\nbackup_dir = \"/x\" # note\nmax_unlocked_hours = nan\nlock_after_minutes = -5\n"),
+        ];
+        for (n, (name, original)) in hostile.iter().enumerate() {
+            let dir = TempDir::new();
+            let file = dir.0.join(name);
+            let backup = dir.0.join(format!("{name}.bak"));
+            std::fs::write(&file, original).unwrap();
+            let config = dir.0.join("config.toml");
+            // First start: load, change a setting, save.
+            let mut settings = config::load_from(&config).settings;
+            settings.hosts.per_tab = 20;
+            config::save(&config, &settings, &mut Backups::default()).expect("saved");
+            // Second start: the file is Patina's own now; a save must keep the first copy.
+            let mut settings = config::load_from(&config).settings;
+            settings.hosts.per_tab = 21;
+            config::save(&config, &settings, &mut Backups::default()).expect("saved again");
+            let kept = std::fs::read(&backup);
+            // A file that needed no copy has none; one that did still has its first text.
+            assert!(
+                kept.as_ref().map_or(true, |b| b == original.as_bytes()),
+                "{n} {name}: {kept:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_file_patina_wrote_or_a_missing_one_needs_no_backup() {
         let dir = TempDir::new();

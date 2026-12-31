@@ -297,3 +297,43 @@ fn quitting_with_text_typed_on_a_confirm_page_writes_nothing() {
     assert_eq!(app.settings.sharing.hint_hosts, before, "not applied");
     assert_eq!(on_disk(&dir).sharing.hint_hosts, before, "and not written");
 }
+
+#[test]
+fn a_reload_of_the_file_neither_applies_nor_drops_what_waits_and_apply_keeps_the_hand_edit() {
+    let (dir, mut app) = opened();
+    send(&mut app, Msg::Select(Category::Ai));
+    let before = search_enabled(&app.settings);
+    toggle(&mut app, CONFIRM, !before);
+    // The file is edited by hand meanwhile (another key) and the poll reloads it.
+    let path = file(&dir).with_file_name("settings.toml");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "[general]\nanimations = false\n").unwrap();
+    let _ = app.update(AppMessage::ConfigPoll);
+    assert_eq!(search_enabled(&app.settings), before, "still not applied");
+    assert_eq!(search_enabled(&on_disk(&dir)), before, "still not written");
+    assert!(!dialog(&app).pending.is_empty(), "still waiting");
+    send(&mut app, Msg::ApplyPending);
+    assert_eq!(search_enabled(&app.settings), !before);
+    assert!(!animations(&app.settings), "the hand edit is kept");
+    let disk = on_disk(&dir);
+    assert_eq!(search_enabled(&disk), !before);
+    assert!(!animations(&disk));
+}
+
+#[test]
+fn the_undo_of_a_toast_leaves_what_waits_on_a_confirm_page_alone() {
+    let (dir, mut app) = opened();
+    let animated = animations(&app.settings);
+    toggle(&mut app, IMMEDIATE, !animated);
+    assert!(dialog(&app).toast.is_some());
+    send(&mut app, Msg::Select(Category::Ai));
+    let before = search_enabled(&app.settings);
+    toggle(&mut app, CONFIRM, !before);
+    send(&mut app, Msg::Undo);
+    assert_eq!(animations(&app.settings), animated, "undone");
+    assert_eq!(search_enabled(&app.settings), before);
+    assert_eq!(search_enabled(&on_disk(&dir)), before);
+    assert!(!dialog(&app).pending.is_empty());
+    send(&mut app, Msg::DiscardPending);
+    assert_eq!(search_enabled(&on_disk(&dir)), before);
+}
