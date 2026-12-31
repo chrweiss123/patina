@@ -1449,6 +1449,6 @@ fn problem_text(kind: Kind, line: usize, why: super::tree::Why) -> String {
 }
 
 #[cfg(test)]
-mod shots;
+pub(crate) mod shots;
 #[cfg(test)]
 mod tests;
