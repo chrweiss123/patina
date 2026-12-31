@@ -108,6 +108,27 @@ fn report(folder: &Path, notices: &[String]) -> String {
     out
 }
 
+/// The language setting a command line report is shown in: the one of the settings file, unless
+/// the folders of an earlier version are still in place (3.0 reads none of their files).
+fn language_setting(
+    config: Option<&std::path::Path>,
+    pending: bool,
+) -> crate::config::LanguageSetting {
+    config
+        .filter(|_| !pending)
+        .map(|path| crate::config::load_from(path).settings.general.language)
+        .unwrap_or_default()
+}
+
+/// Sets the language of a command line report (`--check-config`, `--check-policy`,
+/// `--first-start`), as a start would show its texts.
+pub fn apply_cli_language() {
+    let pending = crate::first_start::Bases::from_env()
+        .is_some_and(|bases| crate::first_start::pending(&bases));
+    let config = crate::config::config_path();
+    crate::apply_language(language_setting(config.as_deref(), pending));
+}
+
 /// Runs the check; the exit code: 0 without a notice, 1 with notices, 2 without a config folder.
 pub fn run() -> i32 {
     let Some(config) = crate::config::config_path() else {
@@ -117,6 +138,7 @@ pub fn run() -> i32 {
         );
         return 2;
     };
+    apply_cli_language();
     // Before the first start of 3.0 the folder holds the files of an earlier version: 3.0 reads none.
     if crate::first_start::Bases::from_env()
         .is_some_and(|bases| crate::first_start::pending(&bases))
@@ -129,8 +151,6 @@ pub fn run() -> i32 {
         );
         return 1;
     }
-    // In the language of the settings, as a start would show them.
-    crate::apply_language(crate::config::load_from(&config).settings.general.language);
     let notices = notices(&config, crate::plugin::data_dir().as_deref());
     print!("{}", report(config.parent().unwrap_or(&config), &notices));
     i32::from(!notices.is_empty())
@@ -142,6 +162,27 @@ mod tests {
 
     use super::notices;
     use crate::test_dir::TempDir;
+
+    #[test]
+    fn a_report_is_shown_in_the_language_of_the_settings() {
+        use crate::config::LanguageSetting;
+        let temp = TempDir::new();
+        let config = temp.0.join("patina/config.toml");
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        let mut settings = crate::config::Settings::default();
+        settings.general.language = LanguageSetting::German;
+        crate::settings_app::file::write(&config, &settings).unwrap();
+        assert_eq!(
+            super::language_setting(Some(&config), false),
+            LanguageSetting::German
+        );
+        // The file of an earlier version is not read, and no file is no setting.
+        assert_eq!(
+            super::language_setting(Some(&config), true),
+            LanguageSetting::Auto
+        );
+        assert_eq!(super::language_setting(None, false), LanguageSetting::Auto);
+    }
 
     #[test]
     fn the_report_has_one_line_per_notice_without_control_characters() {

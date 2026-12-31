@@ -174,7 +174,10 @@ fn write_out(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 /// `patina --plugin-tool <args>`: the exit code.
 pub fn run(args: &[OsString]) -> i32 {
-    if args.first().is_some_and(|c| c == "help") {
+    if args
+        .first()
+        .is_some_and(|c| c == "help" || c == "--help" || c == "-h")
+    {
         print!("{USAGE}");
         return 0;
     }
