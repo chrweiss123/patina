@@ -24,11 +24,43 @@ use crate::sftp::Kind;
 /// Longest path accepted.
 const MAX_PATH: usize = 4096;
 
+/// What tells that a file is another one than it was: the follow timer reloads when any part
+/// differs. Size alone misses a log that was rotated or rewritten to the same length; the
+/// inode is known for a file of this computer only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stamp {
+    pub size: Option<u64>,
+    /// The time of the last change, in whole seconds (nanoseconds as well on this computer).
+    pub mtime: Option<i128>,
+    pub inode: Option<u64>,
+}
+
+impl Stamp {
+    fn of_file(meta: &std::fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            size: Some(meta.len()),
+            mtime: Some(i128::from(meta.mtime()) * 1_000_000_000 + i128::from(meta.mtime_nsec())),
+            inode: Some(meta.ino()),
+        }
+    }
+
+    fn of_attrs(attrs: &crate::sftp::Attrs) -> Self {
+        Self {
+            size: attrs.size,
+            mtime: attrs.times.map(|(_, modified)| i128::from(modified) * 1_000_000_000),
+            inode: None,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Loaded {
     pub bytes: Vec<u8>,
     /// The size of the file when it was opened.
     pub size: Option<u64>,
+    /// Size, time and inode of the file when it was opened.
+    pub stamp: Stamp,
     /// The file is longer than what was read.
     pub truncated: bool,
     /// The bytes are the end of the file (the first partial line is dropped).
@@ -58,8 +90,8 @@ fn on_host(path: &str) -> &str {
     }
 }
 
-/// The size of the file `path` if it is one fit to preview (a regular file).
-pub fn size_of(fs: &Fs, path: &str, follow_links: bool) -> Result<Option<u64>, String> {
+/// The [`Stamp`] of the file `path` if it is one fit to preview (a regular file).
+pub fn stamp_of(fs: &Fs, path: &str, follow_links: bool) -> Result<Stamp, String> {
     check_path(path)?;
     match fs {
         Fs::Remote(session) => {
@@ -67,12 +99,12 @@ pub fn size_of(fs: &Fs, path: &str, follow_links: bool) -> Result<Option<u64>, S
             if attrs.kind() != Kind::File {
                 return Err(no_preview());
             }
-            Ok(attrs.size)
+            Ok(Stamp::of_attrs(&attrs))
         }
         Fs::Local => {
             let file = open(path, follow_links)?;
             let meta = file.metadata().map_err(|err| files::io_text(&err))?;
-            Ok(Some(meta.len()))
+            Ok(Stamp::of_file(&meta))
         }
     }
 }
@@ -126,7 +158,8 @@ pub fn load(
     match fs {
         Fs::Local => {
             let mut file = open(path, follow_links)?;
-            let size = file.metadata().map_err(|err| files::io_text(&err))?.len();
+            let meta = file.metadata().map_err(|err| files::io_text(&err))?;
+            let (size, stamp) = (meta.len(), Stamp::of_file(&meta));
             let start = if tail { size.saturating_sub(limit) } else { 0 };
             file.seek(SeekFrom::Start(start))
                 .map_err(|err| files::io_text(&err))?;
@@ -135,7 +168,7 @@ pub fn load(
             read_all(&mut file, limit + 1, &mut bytes)?;
             let more = bytes.len() as u64 > limit;
             bytes.truncate(max);
-            Ok(done(bytes, Some(size), start, more))
+            Ok(done(bytes, Some(size), stamp, start, more))
         }
         Fs::Remote(session) => {
             let path = on_host(path);
@@ -143,7 +176,7 @@ pub fn load(
             if attrs.kind() != Kind::File {
                 return Err(no_preview());
             }
-            let size = attrs.size;
+            let (size, stamp) = (attrs.size, Stamp::of_attrs(&attrs));
             let start = match (tail, size) {
                 (true, Some(size)) => size.saturating_sub(limit),
                 _ => 0,
@@ -151,7 +184,7 @@ pub fn load(
             let mut bytes = Vec::new();
             let (_, more) = session
                 .run(|client| client.read_from(path, start, &mut bytes, limit, &mut |_| {}))?;
-            Ok(done(bytes, size, start, more))
+            Ok(done(bytes, size, stamp, start, more))
         }
     }
 }
@@ -174,7 +207,7 @@ fn read_all(file: &mut std::fs::File, max: u64, out: &mut Vec<u8>) -> Result<(),
 }
 
 /// A tail starts mid-line unless it starts at the first byte: drop that partial line.
-fn done(mut bytes: Vec<u8>, size: Option<u64>, start: u64, more: bool) -> Loaded {
+fn done(mut bytes: Vec<u8>, size: Option<u64>, stamp: Stamp, start: u64, more: bool) -> Loaded {
     let tail = start > 0;
     if tail {
         let cut = bytes
@@ -186,6 +219,7 @@ fn done(mut bytes: Vec<u8>, size: Option<u64>, start: u64, more: bool) -> Loaded
     Loaded {
         bytes,
         size,
+        stamp,
         truncated: tail || more,
         tail,
     }
@@ -214,7 +248,8 @@ mod tests {
         assert_eq!(loaded.bytes, b"hello\n");
         assert_eq!(loaded.size, Some(6));
         assert!(!loaded.truncated);
-        assert_eq!(size_of(&Fs::Local, path, true).unwrap(), Some(6));
+        assert_eq!(stamp_of(&Fs::Local, path, true).unwrap().size, Some(6));
+        assert_eq!(stamp_of(&Fs::Local, path, true).unwrap(), loaded.stamp);
         // a folder, a missing file, a FIFO, a device, procfs
         let fifo = dir.join("fifo");
         let name = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
@@ -234,7 +269,7 @@ mod tests {
                 load(&Fs::Local, bad, false, true, MAX_BYTES).is_err(),
                 "{bad}"
             );
-            assert!(size_of(&Fs::Local, bad, true).is_err(), "{bad}");
+            assert!(stamp_of(&Fs::Local, bad, true).is_err(), "{bad}");
         }
     }
 
@@ -309,7 +344,7 @@ mod tests {
                 b"remote text\n",
                 "{home}"
             );
-            assert_eq!(size_of(&fs, home, true).unwrap(), Some(12), "{home}");
+            assert_eq!(stamp_of(&fs, home, true).unwrap().size, Some(12), "{home}");
         }
         assert!(load(&fs, "~/", false, true, MAX_BYTES).is_err());
         // a path with shell characters is only a name

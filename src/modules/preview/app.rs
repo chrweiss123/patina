@@ -509,7 +509,7 @@ impl App {
         }
     }
 
-    /// Reads the file again (`quiet`: the follow timer, only when the size changed).
+    /// Reads the file again (`quiet`: the follow timer, only when the size, time or inode changed).
     fn preview_load(&mut self, id: PaneId, quiet: bool) -> Task<Message> {
         let settings = self.preview_settings();
         let Some(p) = self.previews.get_mut(&id) else {
@@ -530,7 +530,7 @@ impl App {
         if !quiet {
             p.state.start_loading();
         }
-        let known = quiet.then(|| p.state.known_size()).flatten();
+        let known = quiet.then(|| p.state.known_stamp()).flatten();
         let path = p.state.path.to_owned();
         view::load(fs, path, settings, known).map(move |m| Message::Preview(id, Msg::Ui(m)))
     }

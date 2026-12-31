@@ -152,7 +152,7 @@ fn links_go_to_the_owner_and_images_are_asked_for_once() {
         &mut s,
         Msg::Loaded(Reply(Arc::new(Ok(Answer::Doc(
             Box::new(doc),
-            Some(1),
+            super::source::Stamp { size: Some(1), ..Default::default() },
             false,
         ))))),
     );
@@ -213,20 +213,20 @@ fn reading_a_file_gives_a_document_and_the_follow_check_is_cheap() {
     std::fs::write(&file, "one\ntwo\n").unwrap();
     let path = file.to_str().unwrap();
     let settings = Settings::default();
-    let Ok(Answer::Doc(doc, size, tail)) = read(&Fs::Local, path, settings, None) else {
+    let Ok(Answer::Doc(doc, stamp, tail)) = read(&Fs::Local, path, settings, None) else {
         panic!()
     };
     assert_eq!(
-        (doc.kind, doc.lines.len(), size, tail),
+        (doc.kind, doc.lines.len(), stamp.size, tail),
         (Kind::Log, 2, Some(8), false)
     );
     assert!(matches!(
-        read(&Fs::Local, path, settings, Some(8)),
+        read(&Fs::Local, path, settings, Some(stamp)),
         Ok(Answer::Same)
     ));
     std::fs::write(&file, "one\ntwo\nthree\n").unwrap();
     assert!(matches!(
-        read(&Fs::Local, path, settings, Some(8)),
+        read(&Fs::Local, path, settings, Some(stamp)),
         Ok(Answer::Doc(..))
     ));
     assert!(read(&Fs::Local, "/nonexistent/x.log", settings, None).is_err());
@@ -262,12 +262,60 @@ fn a_failed_load_shows_the_reason_and_a_later_one_replaces_it() {
         &mut s,
         Msg::Loaded(Reply(Arc::new(Ok(Answer::Doc(
             Box::new(doc),
-            Some(2),
+            super::source::Stamp { size: Some(2), ..Default::default() },
             false,
         ))))),
     );
     assert!(matches!(s.phase, Phase::Ready));
     assert_eq!(s.row_count(), 1);
+}
+
+#[test]
+fn the_follow_check_sees_a_rewrite_of_the_same_size_and_a_new_file_under_the_old_name() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = crate::test_dir::TempDir::new();
+    let file = dir.join("app.log");
+    std::fs::write(&file, "one\ntwo\n").unwrap();
+    let path = file.to_str().unwrap();
+    let settings = Settings::default();
+    let Ok(Answer::Doc(_, stamp, _)) = read(&Fs::Local, path, settings, None) else {
+        panic!()
+    };
+    let same = |known| matches!(read(&Fs::Local, path, settings, Some(known)), Ok(Answer::Same));
+    assert!(same(stamp));
+    // The same length, other letters, a later time: the size alone would not tell.
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    std::fs::write(&file, "ONE\nTWO\n").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    assert!(!same(stamp), "a changed time is a change");
+    let Ok(Answer::Doc(doc, stamp, _)) = read(&Fs::Local, path, settings, None) else {
+        panic!()
+    };
+    assert_eq!(doc.lines, ["ONE", "TWO"]);
+    // Rotation: a new file of the same size and time takes the name (another inode).
+    let old_inode = std::fs::metadata(&file).unwrap().ino();
+    let other = dir.join("new.log");
+    std::fs::write(&other, "ONE\nTWO\n").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&other)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    std::fs::rename(&other, &file).unwrap();
+    assert_ne!(std::fs::metadata(&file).unwrap().ino(), old_inode);
+    assert!(!same(stamp), "another file under the name is a change");
+    // A file cut to nothing is a change (the size).
+    let Ok(Answer::Doc(_, stamp, _)) = read(&Fs::Local, path, settings, None) else {
+        panic!()
+    };
+    std::fs::File::options().write(true).truncate(true).open(&file).unwrap();
+    assert!(!same(stamp));
 }
 
 #[test]
