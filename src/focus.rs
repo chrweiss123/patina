@@ -599,6 +599,22 @@ pub fn forget_since(mark: Option<usize>) {
     });
 }
 
+/// Turns off the controls registered before `mark`: a dialog on top of a page keeps the slot
+/// numbers (the page below stays built) but Tab and the arrows pass over the page.
+pub fn disable_before(mark: Option<usize>) {
+    let Some(mark) = mark else {
+        return;
+    };
+    BUILDING.with(|building| {
+        if let Some(frame) = building.borrow_mut().as_mut() {
+            for slot in frame.slots.iter_mut().take(mark) {
+                slot.enabled = false;
+                slot.tab_stop = false;
+            }
+        }
+    });
+}
+
 /// Registers a control; true if the ring is on it.
 #[cfg(test)]
 pub fn register<M: Clone + 'static>(spec: Spec<M>) -> bool {

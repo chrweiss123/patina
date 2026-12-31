@@ -5221,6 +5221,18 @@ impl App {
             {
                 return Task::none();
             }
+            // A dialog of the vault ends first; the settings stay.
+            if self
+                .settings_dialog
+                .as_ref()
+                .is_some_and(settings_ui::State::vault_dialog_open)
+            {
+                return self.settings_message(settings_ui::Message::Secrets(
+                    modules::secrets::settings::Msg::Dialog(
+                        modules::secrets::vaultui::dialogs::Msg::Cancel,
+                    ),
+                ));
+            }
             return self.close_settings();
         }
         // Tab, Shift+Tab, the arrow keys, Enter and Space operate the controls.

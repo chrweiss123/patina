@@ -25,6 +25,7 @@ use crate::i18n::{count_text, fill, tr};
 use crate::modules::secrets::vault::{
     Approval, NewEntry, Password, SecretName, SecretValue, MIN_PASSWORD_CHARS,
 };
+use crate::modules::secrets::vault2::{Cipher, FactorKind, KdfParams, Progress};
 use crate::overlay;
 use crate::present_view::text;
 use crate::settings_pages::{
@@ -140,11 +141,13 @@ pub enum Msg {
     CancelRekey,
     /// A message of the "Sources" or "Scripts" section (`secret_sources/page.rs`).
     Sources(crate::modules::secrets::sources::page::Msg),
+    Dialog(crate::modules::secrets::vaultui::dialogs::Msg),
+    Extras(crate::modules::secrets::vaultui::extras::Msg),
 }
 
 /// What the application has to do for the page. Passwords and values are not in here: the
 /// application takes them from the page when it acts ([`State::take_create`] and the like).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Request {
     Create,
     Unlock,
@@ -160,6 +163,8 @@ pub enum Request {
     Rekey,
     /// Something for the password managers or the script level.
     Sources(crate::modules::secrets::sources::page::Request),
+    Dialog(crate::modules::secrets::vaultui::dialogs::Request),
+    Extras(crate::modules::secrets::vaultui::extras::Request),
 }
 
 /// Where the vault stands.
@@ -190,12 +195,50 @@ pub struct Row {
     pub approval: Approval,
 }
 
+/// One second factor of the vault, as the protection bar shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FactorChip {
+    pub kind: FactorKind,
+    /// The label the user gave the lock ("YubiKey, blue"; may be empty).
+    pub label: String,
+}
+
+/// What the page shows of the vault's protection (only while it is unlocked).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Info {
+    pub cipher: Option<Cipher>,
+    /// The key derivation of the password locks.
+    pub kdf: Option<KdfParams>,
+    pub factors: Vec<FactorChip>,
+    /// A recovery code exists.
+    pub recovery: bool,
+    /// No keyring holds the counter: the protection against an old copy is weaker (a warning).
+    pub counter_missing: bool,
+    /// How long one unlock takes on this device (measured for `kdf`; `None`: not measured yet).
+    pub unlock: Option<Duration>,
+    /// Minutes until the vault locks by itself.
+    pub minutes_left: Option<u32>,
+}
+
+/// What a running job shows (the dialogs read it).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct JobInfo {
+    pub working: Option<crate::modules::secrets::app::Working>,
+    pub progress: Option<Progress>,
+    /// The outcome of the last job; `true`: an error.
+    pub result: Option<(String, bool)>,
+    /// The recovery code of a new vault or of "New recovery code": shown once.
+    pub recovery_code: Option<Typed>,
+}
+
 /// What the application shows the page.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shown {
     pub phase: Phase,
     pub has_key: bool,
     pub rows: Vec<Row>,
+    pub info: Info,
+    pub job: JobInfo,
 }
 
 /// The editor of one secret.
@@ -253,6 +296,8 @@ pub struct State {
     pub revealed: Option<Reveal>,
     /// The "Sources" and "Scripts" sections.
     pub sources: crate::modules::secrets::sources::page::State,
+    pub dialogs: crate::modules::secrets::vaultui::dialogs::State,
+    pub extras: crate::modules::secrets::vaultui::extras::State,
 }
 
 /// A rough strength of a new password, from its length and kinds of characters: a hint, not a
@@ -334,6 +379,8 @@ impl State {
             self.revealed = None;
             self.search.clear();
             self.sources.locked();
+            self.dialogs.locked();
+            self.extras.locked();
             if self.shown.phase == Phase::Unlocked {
                 self.busy = None;
             }
@@ -531,6 +578,8 @@ impl State {
             }
             Msg::CancelRekey => self.rekey = None,
             Msg::Sources(msg) => return self.sources.update(msg).map(Request::Sources),
+            Msg::Dialog(msg) => return self.dialogs.update(msg, &self.shown).map(Request::Dialog),
+            Msg::Extras(msg) => return self.extras.update(msg, &self.shown).map(Request::Extras),
         }
         None
     }
@@ -1241,6 +1290,7 @@ mod tests {
             phase: Phase::Unlocked,
             has_key: false,
             rows: vec![row("db", Some("admin"), &["admin@db.example.com"])],
+            ..Shown::default()
         });
         state.reveal("db", &SecretValue::new(b"Fig-Jam-42"), Instant::now());
         state.update(Msg::New);
@@ -1265,6 +1315,7 @@ mod tests {
                 row("api-token", None, &["ci job"]),
                 row("mail", Some("ops"), &[]),
             ],
+            ..Shown::default()
         });
         state.update(Msg::Input(Field::Search, typed("EXAMPLE")));
         assert_eq!(state.rows().1, 1);

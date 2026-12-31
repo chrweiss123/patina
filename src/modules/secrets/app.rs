@@ -35,7 +35,9 @@ use crate::modules::secrets::tools::{health, rotation};
 use crate::modules::secrets::vault::{
     self as secrets, NewEntry, Password, SecretName, SecretValue,
 };
-use crate::modules::secrets::vault2::{Credential, Env, Error, OpenOptions, RecoveryCode, Vault};
+use crate::modules::secrets::vault2::{
+    Credential, Env, Error, KdfParams, OpenOptions, RecoveryCode, Vault,
+};
 use crate::{updater, App, Message};
 
 /// A result handed from a background thread to the app once.
@@ -143,6 +145,9 @@ pub(crate) struct SecretsUi {
     pub clip: Option<Clip>,
     pub clip_reading: Option<Clip>,
     pub clip_count: u64,
+    /// How long one unlock takes with these parameters on this device (measured once on a
+    /// thread, see `unlock_time_of`).
+    pub unlock_time: Option<(KdfParams, std::time::Duration)>,
 }
 
 impl SecretsUi {
@@ -150,11 +155,17 @@ impl SecretsUi {
     pub fn clip_pending(&self) -> bool {
         self.clip.is_some()
     }
+
+    /// The measured unlock time, if it was measured for `kdf`.
+    pub fn unlock_time_of(&self, kdf: KdfParams) -> Option<std::time::Duration> {
+        self.unlock_time
+            .filter(|(measured, _)| *measured == kdf)
+            .map(|(_, time)| time)
+    }
 }
 
-#[allow(dead_code, reason = "called by the pages of the UI stage")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Working {
+pub enum Working {
     Creating,
     Unlocking,
     Quick,
@@ -251,44 +262,91 @@ impl App {
 
     /// What the "Secrets" page shows of the vault now.
     pub(crate) fn secrets_page_refresh(&mut self) {
+        let rules = self.secret_rules();
+        let job = settings_secrets::JobInfo {
+            working: self.secrets_ui.working,
+            progress: self
+                .secrets_ui
+                .working
+                .and_then(|_| self.secrets_ui.progress.get()),
+            result: self.secrets_ui.result.clone(),
+            recovery_code: self
+                .secrets_ui
+                .recovery_code
+                .as_ref()
+                .map(|code| settings_secrets::Typed::new(code.to_string())),
+        };
         let shown = match self.secrets.vault() {
-            Some(vault) => Shown {
-                phase: Phase::Unlocked,
-                has_key: vault.status().locks.iter().any(|lock| {
-                    matches!(
-                        lock.kind,
-                        crate::modules::secrets::vault2::LockType::PasswordWithFactor(_)
-                    )
-                }),
-                rows: vault
-                    .entries()
-                    .map(|(name, entry)| Row {
-                        name: name.as_str().to_owned(),
-                        user: entry.user().map(str::to_owned),
-                        used_in: entry.used_in().to_vec(),
-                        approval: entry.approval(),
+            Some(vault) => {
+                let status = vault.status();
+                let kdf = status.locks.iter().find_map(|lock| lock.kdf);
+                let factors = status
+                    .locks
+                    .iter()
+                    .filter_map(|lock| match lock.kind {
+                        crate::modules::secrets::vault2::LockType::PasswordWithFactor(kind) => {
+                            Some(settings_secrets::FactorChip {
+                                kind,
+                                label: lock.label.clone(),
+                            })
+                        }
+                        _ => None,
                     })
-                    .collect(),
-            },
+                    .collect::<Vec<_>>();
+                Shown {
+                    phase: Phase::Unlocked,
+                    has_key: !factors.is_empty(),
+                    rows: vault
+                        .entries()
+                        .map(|(name, entry)| Row {
+                            name: name.as_str().to_owned(),
+                            user: entry.user().map(str::to_owned),
+                            used_in: entry.used_in().to_vec(),
+                            approval: entry.approval(),
+                        })
+                        .collect(),
+                    info: settings_secrets::Info {
+                        cipher: Some(status.cipher),
+                        unlock: kdf.and_then(|kdf| self.secrets_ui.unlock_time_of(kdf)),
+                        kdf,
+                        factors,
+                        recovery: status.locks.iter().any(|lock| {
+                            lock.kind == crate::modules::secrets::vault2::LockType::Recovery
+                        }),
+                        counter_missing: matches!(
+                            status.keyring,
+                            crate::modules::secrets::vault2::KeyringState::Missing(_)
+                        ),
+                        minutes_left: self.secrets.status(&rules).minutes_left,
+                    },
+                    job,
+                }
+            }
             None => match self.secrets.state() {
                 VaultState::Unavailable => Shown {
                     phase: Phase::Unavailable,
+                    job,
                     ..Shown::default()
                 },
                 VaultState::Locked => Shown {
                     phase: Phase::Locked,
+                    job,
                     ..Shown::default()
                 },
                 // Unlocked, but at work: the list comes back with the vault.
                 VaultState::Busy | VaultState::Unlocked => Shown {
                     phase: Phase::Unlocked,
+                    job,
                     ..self
                         .settings_dialog
                         .as_ref()
                         .map(|dialog| dialog.secrets.shown.clone())
                         .unwrap_or_default()
                 },
-                VaultState::NoVault | VaultState::MigrationPending(_) => Shown::default(),
+                VaultState::NoVault | VaultState::MigrationPending(_) => Shown {
+                    job,
+                    ..Shown::default()
+                },
             },
         };
         if let Some(dialog) = &mut self.settings_dialog {
@@ -588,6 +646,8 @@ impl App {
             }
             Request::Rekey => self.secrets_rekey(),
             Request::Sources(request) => self.secret_sources_request(request),
+            Request::Dialog(request) => self.secrets_dialog_request(request),
+            Request::Extras(request) => self.secrets_extras_request(request),
         };
         self.secrets_page_refresh();
         task

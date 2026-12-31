@@ -1408,6 +1408,11 @@ impl State {
         }
     }
 
+    /// Whether a dialog of the vault (create, parameters, recovery code …) is open.
+    pub fn vault_dialog_open(&self) -> bool {
+        self.secrets.dialogs.is_open()
+    }
+
     /// Whether the dialog "Unsaved changes" asks.
     pub fn is_leaving(&self) -> bool {
         self.leaving.is_some()
@@ -1604,10 +1609,18 @@ impl State {
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Transfer),
             Message::Vpn(msg) => self.vpn.update(msg).map_or(Outcome::Nothing, Outcome::Vpn),
-            Message::Secrets(msg) => self
-                .secrets
-                .update(msg)
-                .map_or(Outcome::Nothing, Outcome::Secrets),
+            Message::Secrets(msg) => {
+                let before = self.secrets.dialogs.is_open();
+                let out = self
+                    .secrets
+                    .update(msg)
+                    .map_or(Outcome::Nothing, Outcome::Secrets);
+                // A dialog opened or closed: the ring starts afresh (Tab goes to its first stop).
+                if before != self.secrets.dialogs.is_open() {
+                    self.focus.reset();
+                }
+                out
+            }
             Message::RemoteDevices(msg) => self
                 .remote_devices
                 .update(msg)
@@ -1921,12 +1934,17 @@ impl State {
             let rect = panel_rect(window, place);
             let wide = two_columns(window.width);
             // A click beside the panel closes the dialog; the layer keeps everything below inert.
+            let (panel, dialog) = self.panel(settings, keymap, update_check, rect.size(), anim, wide);
             let layer = overlay::modal(
-                self.panel(settings, keymap, update_check, rect.size(), anim, wide),
+                panel,
                 Place::At(rect.x, rect.y),
                 Some(Message::Close),
                 anim,
             );
+            let layer = match dialog {
+                Some(dialog) => stack![layer, dialog].into(),
+                None => layer,
+            };
             let layer = match &self.leaving {
                 Some(leaving) => stack![layer, self.leaving_dialog(leaving, settings)].into(),
                 None => layer,
@@ -2063,10 +2081,11 @@ impl State {
         size: Size,
         anim: f32,
         wide: bool,
-    ) -> Element<'a, Message> {
+    ) -> (Element<'a, Message>, Option<Element<'a, Message>>) {
         let build = settings_pages::BuildCtx::opened(self.advanced.clone());
-        self.panel_built(settings, keymap, update_check, size, anim, wide, build)
-            .0
+        let (panel, dialog, _) =
+            self.panel_built(settings, keymap, update_check, size, anim, wide, build);
+        (panel, dialog)
     }
 
     /// The panel, with the page built in the build context `build` (given back afterwards).
@@ -2080,7 +2099,11 @@ impl State {
         anim: f32,
         wide: bool,
         build: settings_pages::BuildCtx,
-    ) -> (Element<'a, Message>, settings_pages::BuildCtx) {
+    ) -> (
+        Element<'a, Message>,
+        Option<Element<'a, Message>>,
+        settings_pages::BuildCtx,
+    ) {
         let look = ui::tokens();
         let c = &look.c;
         let mut built = settings_pages::BuildCtx::default();
@@ -2209,9 +2232,16 @@ impl State {
                         anim,
                     )
                 });
-            stack![card, resize_edges()].into()
+            // A dialog of the vault stands over the whole window; while it is open its
+            // controls are the only stops of the keyboard focus.
+            let mark = focus::mark();
+            let dialog = self.secrets.dialogs.view(&self.secrets.shown);
+            if dialog.is_some() {
+                focus::disable_before(mark);
+            }
+            (stack![card, resize_edges()].into(), dialog)
         });
-        (panel, built)
+        (panel.0, panel.1, built)
     }
 
     /// The bottom of the page area: the confirm bar while a confirm page has changes waiting,
@@ -2541,7 +2571,7 @@ impl State {
             record: Some(Vec::new()),
             ..settings_pages::BuildCtx::opened(self.advanced.clone())
         };
-        let (_, built) =
+        let (_, _, built) =
             self.panel_built(settings, keymap, &idle, preferred_size(), 1.0, false, build);
         built.record.unwrap_or_default()
     }

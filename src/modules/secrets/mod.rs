@@ -27,6 +27,7 @@ pub mod sources;
 pub mod tools;
 pub mod vault;
 pub mod vault2;
+pub mod vaultui;
 
 pub(super) use module::MODULE;
 
