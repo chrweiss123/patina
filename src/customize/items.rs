@@ -35,6 +35,8 @@ pub enum Core {
     TunnelsRunning,
     SecretsState,
     ClockStatus,
+    /// The AI agent's panic button (only while the agent is active).
+    AiAgent,
 }
 
 struct Def {
@@ -197,6 +199,15 @@ const ITEMS: &[Def] = &[
         false,
         300,
         Core::SecretsState,
+    ),
+    def(
+        "ai",
+        "agent",
+        Bar::StatusBar,
+        "AI agent",
+        true,
+        50,
+        Core::AiAgent,
     ),
     def(
         "core",

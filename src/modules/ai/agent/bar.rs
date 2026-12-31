@@ -22,6 +22,8 @@ pub struct Line {
     pub pane: String,
     /// `true`: it runs beside the pane over the invisible channel.
     pub invisible: bool,
+    /// How long it has been running (`None`: waiting, or not known).
+    pub elapsed: Option<std::time::Duration>,
 }
 
 /// The state of the agent for the bar.
@@ -65,6 +67,7 @@ pub fn snapshot(state: &State, forbidden: &[Rights]) -> Snapshot {
             command: proposal.command.clone(),
             pane: label(run, proposal.target),
             invisible,
+            elapsed: run.started.get(&step).map(|since| since.elapsed()),
         };
         match proposal.state {
             ProposalState::Executing => out.running.push(line(true)),

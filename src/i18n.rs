@@ -13,6 +13,7 @@ use std::sync::OnceLock;
 mod de_agent;
 mod de_agent_rights;
 mod de_agent_stop;
+mod de_agent_ui;
 mod de_ai;
 mod de_ai_markdown;
 mod de_allsearch;
@@ -133,6 +134,7 @@ const TABLES: &[&[(&str, &str)]] = &[
     de_ai::ENTRIES,
     de_ai_markdown::ENTRIES,
     de_agent_rights::ENTRIES,
+    de_agent_ui::ENTRIES,
     de_rights::ENTRIES,
     de_docs::ENTRIES,
     de_confluence::ENTRIES,

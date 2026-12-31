@@ -518,6 +518,12 @@ pub enum Change {
     AgentPlace(crate::modules::ai::rights::ExecPlace),
     /// A plugin whose data the AI agent may read: on or off the list.
     AgentPlugin(String, bool),
+    /// The level "Autonomous" is offered in the agent's panel.
+    AgentAutonomous(bool),
+    /// Event hints go to the model.
+    AgentHints(bool),
+    /// The reach a new run starts with.
+    AgentReach(crate::modules::ai::rights::AgentReach),
 }
 
 impl Change {
@@ -620,6 +626,9 @@ impl Change {
             Change::SearchProvider(value) => settings.search.provider = value,
             Change::SearchModel(value) => settings.search.model = value,
             Change::AgentPlace(value) => settings.agent.place = value,
+            Change::AgentAutonomous(value) => settings.agent.autonomous = value,
+            Change::AgentHints(value) => settings.agent.hints = value,
+            Change::AgentReach(value) => settings.agent.reach = value,
             Change::AgentPlugin(name, on) => {
                 settings.agent.plugins.retain(|id| *id != name);
                 if on {
@@ -2482,18 +2491,18 @@ impl State {
                     .width(Length::Fill)
                     .into()
             }
-            Category::Ai => column![crate::modules::ai::settings::view(&self.ai)]
+            Category::Ai => {
+                let mut sections = crate::modules::ai::settings::sections(&self.ai);
                 // The semantic search needs a provider for its embeddings.
-                .push(self.ready(terms::Feature::AiProvider).then(|| {
-                    crate::settings_search::view(&self.semsearch, &self.ai.data, settings)
-                }))
-                .push(
-                    self.ready(terms::Feature::AiProvider)
-                        .then(|| crate::settings_agent::view(&self.plugins, settings)),
-                )
-                .spacing(dim::space_xxl())
-                .width(Length::Fill)
-                .into(),
+                if self.ready(terms::Feature::AiProvider) {
+                    sections.push((
+                        4.0,
+                        crate::settings_search::view(&self.semsearch, &self.ai.data, settings),
+                    ));
+                    sections.extend(crate::settings_agent::sections(&self.plugins, settings));
+                }
+                crate::settings_pages::page_weighted(sections)
+            }
             Category::Transfer => settings_transfer::view(&self.transfer),
             Category::Policy => settings_policy::view(),
             Category::Rights => settings_rights::view(),

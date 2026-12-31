@@ -10,6 +10,7 @@ use iced::keyboard::{Key, Modifiers};
 
 use super::*;
 use crate::blocks::tests::{command_output, feed_session};
+use crate::modules::ai::agent::panel::reach_note;
 use crate::modules::ai::fake_server::Server;
 use crate::modules::ai::log::RequestLog;
 use crate::modules::ai::provider::{Config, Kind, Provider};
@@ -17,6 +18,7 @@ use crate::modules::ai::rights::ExecPlace;
 use crate::test_dir::TempDir;
 use crate::test_env::key_press;
 
+mod bar;
 mod tools;
 
 /// Proposes two commands that read and one that names a credential (never offered).
@@ -37,6 +39,7 @@ fn app_with_shell(server: &Server, state: &std::path::Path, shell: crate::sessio
     let mut app = App::with_shell(Some(shell)).0;
     // The tests look at what is typed into the pane; the invisible channel has its own tests.
     app.settings.agent.place = ExecPlace::Pane;
+    app.settings.agent.autonomous = true;
     app.w.window = Some(iced::window::Id::unique());
     let url = server.url();
     app.ai.config = Config {

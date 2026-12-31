@@ -10,10 +10,11 @@ const READ_PANE: &str = "```tool\n{\"tool\":\"read_pane\",\"pane\":1,\"last\":20
 
 fn channel(app: &mut App) {
     app.settings.agent.place = ExecPlace::Channel;
+    app.settings.agent.autonomous = true;
 }
 
 /// The agent without the listing of the working folder (the tests send no file names).
-fn no_folder(app: &mut App) {
+pub(super) fn no_folder(app: &mut App) {
     ui(app, Msg::Open);
     ui(app, Msg::Folder(String::new()));
 }

@@ -33,6 +33,7 @@ pub mod app;
 #[allow(dead_code, reason = "the AI bar renders this state")]
 pub mod bar;
 pub mod folder;
+mod panel;
 pub mod panic;
 pub mod stop;
 mod tools_app;
@@ -126,6 +127,8 @@ pub enum Step {
     Message(String),
     /// A note (refused by the gate, a limit, stopped).
     Note(String),
+    /// The event hints that went to the model with the next request (never any output).
+    Hint(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -264,6 +267,8 @@ pub struct Run {
     pub ran: Vec<String>,
     /// Results of tool calls wait for the next request.
     pub results_waiting: bool,
+    /// When the command at a step began to run (the bar shows how long it has been going).
+    pub started: std::collections::BTreeMap<usize, std::time::Instant>,
 }
 
 impl Run {
@@ -361,6 +366,10 @@ pub struct State {
     pub chosen: Vec<PaneId>,
     /// The row of the pane list that has the keyboard (arrow keys, Space ticks it).
     pub choice_cursor: Option<usize>,
+    /// The keyboard focus of the panel's buttons (Tab, Enter, Space).
+    pub focus: crate::focus::Ring,
+    /// The steps of the log whose card is opened (a tool call, a command with its output).
+    pub expanded: BTreeSet<usize>,
     /// The pane whose context menu opened the agent ("AI assistance for this pane").
     pub target: Option<PaneId>,
     pub folder: String,
@@ -708,6 +717,7 @@ mod tests {
             case_entries: 0,
             ran: Vec::new(),
             results_waiting: false,
+            started: Default::default(),
         }
     }
 

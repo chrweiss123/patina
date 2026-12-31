@@ -6575,6 +6575,11 @@ impl App {
             Some(notices) => column![on_window(notices), body].into(),
             None => body,
         };
+        // Autonomous mode of the AI agent: a red banner across the window with the panic button.
+        let body: Element<'_, Message> = match self.agent_banner(win) {
+            Some(banner) => column![on_window(banner), body].into(),
+            None => body,
+        };
         let labels = self.tab_labels(win, now);
         let broadcast = members.as_ref().map(|members| titlebar::BroadcastInfo {
             // The panes the next input reaches, as the input line counts them.
@@ -7472,6 +7477,10 @@ impl App {
         }
         if self.secrets.is_unlocked() {
             subscriptions.push(Subscription::run(secrets_ticks));
+        }
+        // While the AI agent is active the bar's elapsed times move on.
+        if self.agent_ticking() {
+            subscriptions.push(Subscription::run(agent_ticks));
         }
         // Redraws of panes whose output came within a frame of their last picture.
         if self.frame_pace.wants_ticks(Instant::now()) {
@@ -11274,6 +11283,12 @@ fn housekeeping_ticks() -> impl iced::futures::Stream<Item = Message> {
 fn secrets_reveal_ticks() -> impl iced::futures::Stream<Item = Message> {
     ticker::every(std::time::Duration::from_secs(1), || {
         Message::Secrets(modules::secrets::app::Msg::RevealTick)
+    })
+}
+
+fn agent_ticks() -> impl iced::futures::Stream<Item = Message> {
+    ticker::every(std::time::Duration::from_secs(1), || {
+        Message::Sidebar(sidebar::Msg::Agent(modules::ai::agent::app::Msg::Tick))
     })
 }
 

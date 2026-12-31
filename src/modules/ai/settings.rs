@@ -24,7 +24,7 @@ use crate::modules::ai::provider::{
 use crate::overlay;
 use crate::plugin::secret::{SecretError, SecretText, Token, TokenState};
 use crate::settings_pages::{
-    button_of, confirm_row, error_hint, field, list_row, locked_switch, muted, note_hint, page,
+    button_of, confirm_row, error_hint, field, list_row, locked_switch, muted, note_hint,
     policy_hint, section, segmented_of, setting, switch_with,
 };
 use crate::settings_ui::Message;
@@ -298,7 +298,7 @@ fn key_text(data: &PageData, id: &str) -> &'static str {
     }
 }
 
-pub fn view(state: &State) -> Element<'_, Message> {
+pub fn sections(state: &State) -> Vec<(f32, Element<'_, Message>)> {
     let data = &state.data;
     let locked = !data.policy_allows;
     let switch: Element<'_, Message> = if locked {
@@ -319,12 +319,15 @@ pub fn view(state: &State) -> Element<'_, Message> {
     if let Some(notice) = &data.notice {
         intro.push(note_hint(notice.clone()));
     }
-    let mut sections = vec![section(Some(tr("Assistant")), intro)];
-    sections.push(list_section(state));
+    let mut sections = vec![(2.0, section(Some(tr("Assistant")), intro))];
+    sections.push((
+        2.0 + data.config.providers.len() as f32,
+        list_section(state),
+    ));
     if let Some(form) = &state.form {
-        sections.push(editor_section(state, form));
+        sections.push((6.0, editor_section(state, form)));
     }
-    page(sections)
+    sections
 }
 
 /// The classification levels and the redaction before sending (on the Privacy page).
@@ -357,9 +360,14 @@ fn list_section(state: &State) -> Element<'_, Message> {
             (!provider.is_approved()).then(|| crate::modules::ai::t("not-approved"))
         };
         let hint = format!(
-            "{} · {} · {}",
+            "{} · {} · {} · {}",
             provider.kind.label(),
             crate::cleantext::one_line_max(&crate::present_view::shown(&provider.url), 40),
+            if provider.model.is_empty() {
+                tr("no model")
+            } else {
+                provider.model.as_str()
+            },
             key_text(data, &provider.id)
         );
         let selected = state

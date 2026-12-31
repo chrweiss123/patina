@@ -280,6 +280,8 @@ pub enum Scope {
     SnippetScopeConfirm,
     WhatsNew,
     Bars,
+    /// The AI agent's panel in the sidebar.
+    Agent,
     SnippetCard,
     /// The confirmation before a runbook step runs.
     RunbookCard,

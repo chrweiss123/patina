@@ -22,24 +22,21 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::present_view::{text, text_input};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{column, container, pick_list, row, scrollable};
-use iced::{Element, Length, Task};
+use iced::Task;
 
 use super::folder::{Excerpt, Folder, Listing, Refused as FolderRefused};
 use super::panic::Abort;
 use super::tools_app::Way;
 use super::{
-    files_message, first_message, output_message, proposals, read_requests, stop, tokens, Output,
-    Phase, Proposal, ProposalState, Reach, ReplyState, Run, Step, StepRef, Target, MAX_FILES,
+    files_message, first_message, output_message, proposals, read_requests, stop, Output, Phase,
+    Proposal, ProposalState, Reach, ReplyState, Run, Step, StepRef, Target, MAX_FILES,
     MAX_FILE_BYTES, MAX_INPUT_CHARS, MAX_OUTPUT_BYTES, MAX_PANES, MAX_ROUNDS, OUTPUT_LINES,
     SYSTEM_PROMPT,
 };
 use crate::blocks::FinishedBlock;
-use crate::i18n::{count_text, fill, tr};
-use crate::icons::Glyph;
+use crate::i18n::tr;
 use crate::modules::ai::chat_app::{Event, Job, Route};
 use crate::modules::ai::client::{self, AiError, Answer, ChatMessage, Role};
 use crate::modules::ai::context;
@@ -47,24 +44,22 @@ use crate::modules::ai::exec;
 use crate::modules::ai::gate::{self, Purpose, Refused};
 use crate::modules::ai::hints::{Hint, Kind};
 use crate::modules::ai::injection;
-use crate::modules::ai::rights::Rights;
+use crate::modules::ai::rights::{AgentReach, Rights};
 use crate::modules::ai::toolcall;
 use crate::modules::broadcast::ring::Origin;
-use crate::overlay;
 use crate::rules::ask::Ask;
 use crate::rules::runtime::Outcome;
 use crate::rules::template::Part;
 use crate::session::PaneId;
-use crate::sidebar::{self, Content, Panel};
-use crate::theme::{self, dim, ButtonKind, PillKind};
-use crate::{focus, fonts, guard, App, Message, Win};
+use crate::sidebar::{self, Panel};
+use crate::{focus, guard, App, Message, Win};
 
 /// Id of the task (and message) field.
 pub const INPUT_FIELD: &str = "agent-input";
 /// Id of the folder field.
-const FOLDER_FIELD: &str = "agent-folder";
+pub(super) const FOLDER_FIELD: &str = "agent-folder";
 /// Id of the scrollable of the step log.
-const SCROLL: &str = "agent-scroll";
+pub(super) const SCROLL: &str = "agent-scroll";
 /// Longest path or command shown in one line of the log, in characters.
 const SHOWN_CHARS: usize = 60;
 
@@ -98,6 +93,14 @@ pub enum Msg {
     Stop,
     /// Forget the run.
     NewRun,
+    /// The panic button of the bar (the same as `ai.panic`).
+    Panic,
+    /// Hide the panic report.
+    DismissReport,
+    /// Open or close the card of the step (a command's output).
+    Toggle(usize),
+    /// Once a second while the agent is active: the bar's elapsed times move on.
+    Tick,
     /// Open the approval dialog for the proposal at this step.
     Review(usize),
     Skip(usize),
@@ -132,7 +135,7 @@ pub enum Msg {
     },
 }
 
-fn panel_message(message: Msg) -> Message {
+pub(super) fn panel_message(message: Msg) -> Message {
     Message::Sidebar(sidebar::Msg::Agent(message))
 }
 
@@ -146,6 +149,38 @@ impl App {
     /// move through the list of panes (the text fields give up the keys) and Space or Enter
     /// ticks the pane; Escape leaves the list (and the sidebar, as in every panel).
     pub(crate) fn agent_key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
+        // The warning before autonomous mode takes every key: Escape and Enter on the focused
+        // button (Cancel at first) decide, Tab moves between the two buttons.
+        if self.w.agent.confirm_autonomous {
+            let cancel = panel_message(Msg::Autonomous(false));
+            if matches!(key, Key::Named(Named::Escape)) {
+                return Some(self.update_message(cancel));
+            }
+            let message = focus::card_key(
+                &mut self.w.agent.focus,
+                focus::Scope::Agent,
+                key,
+                modifiers,
+                (Named::Enter, cancel),
+            );
+            let slots = focus::slots(focus::Scope::Agent);
+            return Some(match message {
+                Some(message) => self.update_message(message),
+                None => match (
+                    matches!(key, Key::Named(Named::Tab)),
+                    self.w.agent.focus.current(),
+                ) {
+                    (true, Some(index)) => focus::move_task(&slots, index),
+                    _ => Task::none(),
+                },
+            });
+        }
+        if let Some(task) = self.agent_shortcut(key, modifiers) {
+            return Some(task);
+        }
+        if let Some(task) = self.agent_focus_key(key, modifiers) {
+            return Some(task);
+        }
         let state = &self.w.agent;
         let starting = state
             .run
@@ -177,6 +212,69 @@ impl App {
             _ => return None,
         }
         Some(focus::release_text())
+    }
+
+    /// Alt+R, Alt+E and Alt+D answer the first command that waits for the user: run (the
+    /// approval dialog opens), edit (into the input line of its pane), deny.
+    fn agent_shortcut(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
+        if !modifiers.alt() || modifiers.control() || modifiers.shift() || modifiers.logo() {
+            return None;
+        }
+        let Key::Character(letter) = key else {
+            return None;
+        };
+        let letter = letter.to_lowercase();
+        let run = self.w.agent.run.as_ref()?;
+        let step = run
+            .steps
+            .iter()
+            .enumerate()
+            .find_map(|(index, step)| match step {
+                Step::Proposal(p) if p.state == ProposalState::Open && p.verdict.is_ok() => {
+                    Some(index)
+                }
+                _ => None,
+            })?;
+        let message = match letter.as_str() {
+            "r" if self.agent_rights() >= Rights::Confirm => Msg::Review(step),
+            "e" if self.agent_rights() >= Rights::Suggest => Msg::Suggest(step),
+            "d" => Msg::Skip(step),
+            _ => return None,
+        };
+        Some(self.agent_message(message))
+    }
+
+    /// Tab moves the keyboard focus over the panel's buttons; Enter and Space press the focused
+    /// one, the arrow keys step a value (the rights). A text field keeps its own keys.
+    fn agent_focus_key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
+        let slots = focus::slots(focus::Scope::Agent);
+        let ring = &mut self.w.agent.focus;
+        let on_button = ring
+            .shown()
+            .and_then(|index| slots.get(index))
+            .is_some_and(|slot| slot.kind != focus::Kind::Text);
+        if matches!(key, Key::Named(Named::Escape)) {
+            ring.reset();
+            return None;
+        }
+        if !on_button && !matches!(key, Key::Named(Named::Tab)) {
+            return None;
+        }
+        match ring.key(key, modifiers, &slots) {
+            focus::Effect::Moved => {
+                let index = ring.current()?;
+                Some(focus::move_task(&slots, index))
+            }
+            focus::Effect::Press(index) | focus::Effect::Choose(index) => {
+                let message = focus::press::<Message>(focus::Scope::Agent, index)?;
+                Some(self.update_message(message))
+            }
+            focus::Effect::Adjust(index, delta) => {
+                let message = focus::adjust::<Message>(focus::Scope::Agent, index, delta)?;
+                Some(self.update_message(message))
+            }
+            focus::Effect::Ignored => None,
+        }
     }
 
     /// Shows the panel (without closing it when it is open); the folder field starts with the
@@ -213,6 +311,10 @@ impl App {
                     .is_none_or(|run| run.phase == Phase::Stopped)
                 {
                     state.target = None;
+                    state.reach = match self.settings.agent.reach {
+                        AgentReach::One => Reach::One,
+                        AgentReach::All => Reach::All,
+                    };
                 }
                 return self.agent_show();
             }
@@ -229,8 +331,16 @@ impl App {
                 return self.agent_show();
             }
             Msg::Rights(rights) => {
+                if rights == Rights::Autonomous && !self.settings.agent.autonomous {
+                    self.w.agent.notice = Some(
+                        tr("Autonomous mode is switched off in Settings → AI assistant.")
+                            .to_owned(),
+                    );
+                    return Task::none();
+                }
                 let state = &mut self.w.agent;
                 state.confirm_autonomous = rights == Rights::Autonomous;
+                state.focus = focus::Ring::starting_at(0);
                 if rights != Rights::Autonomous {
                     state.rights = rights;
                     state.autonomous_since = None;
@@ -238,8 +348,9 @@ impl App {
                 return self.agent_advance();
             }
             Msg::Autonomous(on) => {
+                let forbidden = self.agent_forbidden();
                 let state = &mut self.w.agent;
-                let allowed = !crate::rights_app::agent_forbidden().contains(&Rights::Autonomous);
+                let allowed = !forbidden.contains(&Rights::Autonomous);
                 if on && state.confirm_autonomous && allowed {
                     state.rights = Rights::Autonomous;
                     state.autonomous_since = Some(std::time::SystemTime::now());
@@ -288,6 +399,15 @@ impl App {
                 self.w.agent.notice = None;
                 return task;
             }
+            Msg::Panic => return self.agent_panic(),
+            Msg::DismissReport => self.w.agent.panic = None,
+            Msg::Toggle(step) => {
+                let open = &mut self.w.agent.expanded;
+                if !open.remove(&step) {
+                    open.insert(step);
+                }
+            }
+            Msg::Tick => {}
             Msg::Review(index) => self.agent_review(index),
             Msg::Skip(index) => {
                 if let Some(proposal) = self
@@ -334,7 +454,7 @@ impl App {
     }
 
     /// Why no run can start now, if none can.
-    fn agent_blocked(&self) -> Option<String> {
+    pub(super) fn agent_blocked(&self) -> Option<String> {
         if let Some(why) = self.ai.not_ready() {
             return Some(why.to_owned());
         }
@@ -394,6 +514,7 @@ impl App {
             case_entries: 0,
             ran: Vec::new(),
             results_waiting: false,
+            started: Default::default(),
         });
         state.panic = None;
         if path.is_empty() {
@@ -445,9 +566,17 @@ impl App {
 
     /// The rights in force now (the chosen ones as far as the policy allows).
     pub(crate) fn agent_rights(&self) -> Rights {
-        self.w
-            .agent
-            .rights_now(&crate::rights_app::agent_forbidden())
+        self.w.agent.rights_now(&self.agent_forbidden())
+    }
+
+    /// The levels that cannot be chosen: those the policy closes, and "Autonomous" while the
+    /// setting does not offer it.
+    pub(crate) fn agent_forbidden(&self) -> Vec<Rights> {
+        let mut forbidden = crate::rights_app::agent_forbidden();
+        if !self.settings.agent.autonomous && !forbidden.contains(&Rights::Autonomous) {
+            forbidden.push(Rights::Autonomous);
+        }
+        forbidden
     }
 
     /// Runs blocking folder work on a thread; the message it makes comes back to the window.
@@ -475,6 +604,7 @@ impl App {
         gen: u64,
         result: Option<Result<(Folder, Listing), FolderRefused>>,
     ) -> Task<Message> {
+        let forbidden = self.agent_forbidden();
         let state = &mut self.w.agent;
         if gen != state.gen {
             return Task::none();
@@ -501,7 +631,7 @@ impl App {
                 cut: listing.cut,
             });
         }
-        let rights = state.rights_now(&crate::rights_app::agent_forbidden());
+        let rights = state.rights_now(&forbidden);
         let Some(run) = state.run.as_mut() else {
             return Task::none();
         };
@@ -523,6 +653,7 @@ impl App {
     /// Sends the run's conversation as the next request (through the gate).
     fn agent_send(&mut self) -> Task<Message> {
         let key = self.w.key;
+        let hints_on = self.settings.agent.hints;
         let state = &mut self.w.agent;
         let Some(run) = state.run.as_mut() else {
             return Task::none();
@@ -538,7 +669,10 @@ impl App {
         }
         // Events since the last request ride along (a message of its own, never a request).
         if let Some(events) = run.hints.take(Instant::now()) {
-            run.push_user(events);
+            if hints_on {
+                run.steps.push(Step::Hint(events.clone()));
+                run.push_user(events);
+            }
         }
         run.results_waiting = false;
         let bytes = context::size(&run.messages);
@@ -625,6 +759,7 @@ impl App {
     }
 
     fn agent_event(&mut self, gen: u64, event: Event) -> Task<Message> {
+        let forbidden = self.agent_forbidden();
         let state = &mut self.w.agent;
         if gen != state.gen {
             return Task::none();
@@ -678,7 +813,7 @@ impl App {
         let calls = toolcall::parse(&answer, run.targets.len());
         if !calls.is_empty() {
             // Tool calls take precedence: shell blocks of the same answer are not proposals.
-            let read_only = state.rights_now(&crate::rights_app::agent_forbidden()) == Rights::Read;
+            let read_only = state.rights_now(&forbidden) == Rights::Read;
             let calls = if read_only {
                 calls
                     .into_iter()
@@ -699,7 +834,7 @@ impl App {
             ]);
         }
         let found = proposals(&answer, run.targets.len());
-        let read_only = state.rights_now(&crate::rights_app::agent_forbidden()) == Rights::Read;
+        let read_only = state.rights_now(&forbidden) == Rights::Read;
         let Some(run) = state.run.as_mut() else {
             return Task::none();
         };
@@ -1285,6 +1420,11 @@ impl App {
                 crate::modules::ai::t("not-allowed-nothing-was-sent").to_owned(),
             ),
         };
+        if outcome == Outcome::Ran {
+            if let Some(run) = self.w.agent.run.as_mut() {
+                run.started.entry(step.step).or_insert_with(Instant::now);
+            }
+        }
     }
 
     /// A command ended in `pane`: the agent's command that ran there last takes its output
@@ -1462,543 +1602,6 @@ impl App {
         self.w.agent.notice = None;
         self.agent_send()
     }
-
-    /// What the sidebar shows for the agent.
-    pub(crate) fn agent_panel<'a>(&'a self, win: &'a Win) -> Content<'a> {
-        let state = &win.agent;
-        let buttons = vec![
-            sidebar::header_button(
-                Glyph::Cpu,
-                crate::modules::ai::t("ai-chat"),
-                panel_message(Msg::Chat),
-            ),
-            sidebar::header_button(
-                Glyph::Plus,
-                crate::modules::ai::t("new-run"),
-                panel_message(Msg::NewRun),
-            ),
-        ];
-        let hint = match state.run.as_ref().map(|run| run.phase) {
-            Some(Phase::Waiting) => crate::modules::ai::t("stop-cancels-the-request-esc-terminal"),
-            Some(Phase::Idle) => crate::modules::ai::t("enter-send-esc-terminal"),
-            _ => crate::modules::ai::t("enter-start-esc-terminal"),
-        };
-        Content {
-            title: crate::modules::ai::t("ai-agent").to_owned(),
-            buttons,
-            body: self.agent_body(win),
-            hint: hint.to_owned(),
-        }
-    }
-
-    fn agent_body<'a>(&'a self, win: &'a Win) -> Element<'a, Message> {
-        let state = &win.agent;
-        let t = theme::tokens();
-        let mut top: Vec<Element<'a, Message>> = Vec::new();
-        if let Some(why) = self.agent_blocked() {
-            top.push(overlay::hint(why));
-            top.push(overlay::compact_action(
-                tr("Open AI settings"),
-                ButtonKind::Secondary,
-                Some(Message::Sidebar(sidebar::Msg::Ai(
-                    crate::modules::ai::chat_app::Msg::OpenSettings,
-                ))),
-            ));
-        }
-        if state.confirm_autonomous {
-            top.push(autonomous_warning());
-            return column(top).spacing(dim::space_s()).into();
-        }
-        let forbidden = &crate::rights_app::agent_forbidden();
-        let choices: Vec<Rights> = Rights::ALL
-            .into_iter()
-            .filter(|rights| !forbidden.contains(rights))
-            .collect();
-        top.push(
-            column![
-                overlay::hint(tr("Rights")),
-                pick_list(choices, Some(state.rights_now(forbidden)), |rights| {
-                    panel_message(Msg::Rights(rights))
-                })
-                .text_size(dim::font_small())
-                .width(Length::Fill),
-            ]
-            .spacing(dim::space_xxs())
-            .into(),
-        );
-        if state.rights_now(forbidden) == Rights::Autonomous {
-            top.push(overlay::chip(
-                crate::modules::ai::t("autonomous-on").to_owned(),
-                PillKind::Live,
-            ));
-        }
-        let mut rows: Vec<Element<'a, Message>> = Vec::new();
-        match &state.run {
-            None => rows.push(overlay::hint(crate::modules::ai::t(
-                "give-the-agent-a-task-it-may-read-the-files",
-            ))),
-            Some(run) => {
-                top.push(run_header(run));
-                top.push(progress_line(run));
-                for (index, step) in run.steps.iter().enumerate() {
-                    rows.push(self.agent_step(run, index, step, state.rights_now(forbidden)));
-                }
-            }
-        }
-        let log = scrollable(column(rows).spacing(dim::space_s()))
-            .id(SCROLL)
-            .direction(theme::scroll_vertical())
-            .style(theme::scrollbar_style)
-            .height(Length::Fill);
-        let mut bottom: Vec<Element<'a, Message>> = Vec::new();
-        if let Some(notice) = &state.notice {
-            bottom.push(overlay::hint_colored(notice.clone(), t.copper_text));
-        }
-        let phase = state.run.as_ref().map(|run| run.phase);
-        let starting = matches!(phase, None | Some(Phase::Stopped));
-        if starting {
-            bottom.push(
-                column![
-                    overlay::hint(crate::modules::ai::t("reach")),
-                    pick_list(Reach::ALL, Some(state.reach), |reach| {
-                        panel_message(Msg::Reach(reach))
-                    })
-                    .text_size(dim::font_small())
-                    .width(Length::Fill),
-                ]
-                .spacing(dim::space_xxs())
-                .into(),
-            );
-            if state.reach == Reach::Several {
-                bottom.push(agent_pane_choice(win, self.w.sidebar.focused));
-            }
-            if let Some(note) = reach_note(win) {
-                bottom.push(overlay::hint(note));
-            }
-            bottom.push(
-                text_input(
-                    crate::modules::ai::t("folder-the-agent-may-read-optional"),
-                    &state.folder,
-                )
-                .id(iced::widget::Id::from(FOLDER_FIELD))
-                .on_input(|value| panel_message(Msg::Folder(value)))
-                .size(dim::font_small())
-                .padding(dim::space_s())
-                .width(Length::Fill)
-                .style(overlay::input_style(dim::radius_button()))
-                .into(),
-            );
-        }
-        let placeholder = if starting {
-            crate::modules::ai::t("task-e-g-analyse-the-log-files-in-this-folder")
-        } else {
-            crate::modules::ai::t("message-to-the-agent")
-        };
-        let input = text_input(placeholder, &state.input)
-            .id(iced::widget::Id::from(INPUT_FIELD))
-            .on_input(|value| panel_message(Msg::Input(value)))
-            .on_submit(panel_message(Msg::Submit))
-            .size(dim::font_ui())
-            .padding(dim::scaled(8.0))
-            .width(Length::Fill)
-            .style(overlay::input_style(dim::radius_button()));
-        let ready = !state.input.trim().is_empty() && self.agent_blocked().is_none();
-        let action = match phase {
-            Some(Phase::Waiting) => overlay::compact_action(
-                tr("Stop"),
-                ButtonKind::Secondary,
-                Some(panel_message(Msg::Stop)),
-            ),
-            Some(Phase::Idle) => overlay::compact_action(
-                tr("Send"),
-                ButtonKind::Primary,
-                ready.then(|| panel_message(Msg::Submit)),
-            ),
-            _ => overlay::compact_action(
-                tr("Start"),
-                ButtonKind::Primary,
-                ready.then(|| panel_message(Msg::Submit)),
-            ),
-        };
-        bottom.push(
-            row![input, action]
-                .spacing(dim::space_xs())
-                .align_y(iced::Alignment::Center)
-                .into(),
-        );
-        if phase == Some(Phase::Idle) {
-            bottom.push(overlay::compact_action(
-                tr("Stop"),
-                ButtonKind::Ghost,
-                Some(panel_message(Msg::Stop)),
-            ));
-        }
-        column(top)
-            .spacing(dim::space_s())
-            .push(log)
-            .push(column(bottom).spacing(dim::space_xs()))
-            .into()
-    }
-
-    /// Whether the pane of `proposal` is a live host.
-    fn agent_live(&self, run: &Run, proposal: &Proposal) -> bool {
-        run.target_of(proposal)
-            .and_then(|target| self.any_pane(target.pane))
-            .is_some_and(|pane| self.guard_live(pane))
-    }
-
-    /// One step of the log.
-    fn agent_step<'a>(
-        &'a self,
-        run: &'a Run,
-        index: usize,
-        step: &'a Step,
-        rights: Rights,
-    ) -> Element<'a, Message> {
-        let t = theme::tokens();
-        let small = |line: String| -> Element<'a, Message> {
-            text(line)
-                .size(dim::font_small())
-                .color(t.text_secondary)
-                .into()
-        };
-        match step {
-            Step::Listed { files, cut } => {
-                let mut line = crate::modules::ai::tn("listed-the-folder-count-files", *files);
-                if *cut {
-                    line.push(' ');
-                    line.push_str(crate::modules::ai::t("the-listing-is-cut"));
-                }
-                small(line)
-            }
-            Step::Read { path, result } => {
-                let path = shown_short(path);
-                small(match result {
-                    Ok((sent, size)) => crate::modules::ai::ta(
-                        "read-path-sent-of-size-bytes-sent",
-                        &[
-                            ("sent", &sent.to_string()),
-                            ("size", &size.to_string()),
-                            ("path", &path),
-                        ],
-                    ),
-                    Err(why) => crate::modules::ai::ta(
-                        "not-read-path-why",
-                        &[("why", why), ("path", &path)],
-                    ),
-                })
-            }
-            Step::Sent { bytes } => small(fill(
-                &crate::modules::ai::tn("sent-count-bytes-to-provider", *bytes),
-                &[("provider", &run.provider_label)],
-            )),
-            Step::Message(message) => text(message.clone())
-                .size(dim::font_ui())
-                .font(fonts::UI_SEMIBOLD)
-                .into(),
-            Step::Note(note) => overlay::hint_colored(note.clone(), t.copper_text),
-            Step::Reply {
-                text: answer,
-                state,
-            } => {
-                let mut parts: Vec<Element<'a, Message>> = Vec::new();
-                if !answer.is_empty() {
-                    // Masked whole before it is parsed (see the chat's answers).
-                    parts.extend(crate::host_info_app::markdown(
-                        &crate::present_view::shown(answer.as_str()),
-                        false,
-                        dim::font_small(),
-                    ));
-                }
-                match state {
-                    ReplyState::Streaming => {
-                        parts.push(overlay::hint(crate::modules::ai::t(
-                            "waiting-for-the-answer",
-                        )));
-                    }
-                    ReplyState::Cancelled => {
-                        parts.push(overlay::hint(crate::modules::ai::t("cancelled")))
-                    }
-                    ReplyState::Failed(why) => {
-                        parts.push(overlay::hint_colored(why.clone(), t.copper_text));
-                    }
-                    ReplyState::Done => {}
-                }
-                container(column(parts).spacing(dim::space_xs()))
-                    .padding(dim::space_s())
-                    .width(Length::Fill)
-                    .style(overlay::inset_style(dim::radius_button()))
-                    .into()
-            }
-            Step::Proposal(proposal) => self.agent_proposal(run, index, proposal, rights),
-        }
-    }
-
-    /// A proposed command: the command, its check, the decision and the result.
-    fn agent_proposal<'a>(
-        &'a self,
-        run: &'a Run,
-        index: usize,
-        proposal: &'a Proposal,
-        rights: Rights,
-    ) -> Element<'a, Message> {
-        let t = theme::tokens();
-        let code = overlay::inset(
-            text(proposal.command.clone())
-                .size(dim::font_small())
-                .font(fonts::TERMINAL_FONT),
-        )
-        .padding(dim::space_s())
-        .width(Length::Fill);
-        let mut parts: Vec<Element<'a, Message>> = vec![code.into()];
-        if let Err(refusal) = &proposal.verdict {
-            parts.push(overlay::hint_colored(
-                crate::modules::ai::ta("not-offered-why", &[("why", &refusal.message())]),
-                t.copper_text,
-            ));
-            return column(parts).spacing(dim::space_xxs()).into();
-        }
-        let action = |label: &'a str, kind: ButtonKind, message: Msg| {
-            overlay::compact_action(label, kind, Some(panel_message(message)))
-        };
-        let status = |line: &'a str| -> Element<'a, Message> { overlay::hint(line) };
-        if let (true, Some(target)) = (run.targets.len() > 1, run.target_of(proposal)) {
-            parts.insert(
-                0,
-                overlay::hint(crate::modules::ai::ta(
-                    "for-pane",
-                    &[("pane", &shown_short(&target.label))],
-                )),
-            );
-        }
-        match &proposal.state {
-            ProposalState::Open if run.phase != Phase::Stopped && rights == Rights::Suggest => {
-                parts.push(
-                    row![
-                        action(
-                            crate::modules::ai::t("put-into-input"),
-                            ButtonKind::Secondary,
-                            Msg::Suggest(index)
-                        ),
-                        action(
-                            crate::modules::ai::t("skip"),
-                            ButtonKind::Ghost,
-                            Msg::Skip(index)
-                        ),
-                    ]
-                    .spacing(dim::space_xs())
-                    .into(),
-                );
-            }
-            ProposalState::Open if run.phase != Phase::Stopped && rights >= Rights::Confirm => {
-                if rights > Rights::Confirm && self.agent_live(run, proposal) {
-                    parts.push(overlay::hint_colored(
-                        crate::modules::ai::t("live-host-this-command-needs-your-approval"),
-                        t.copper_text,
-                    ));
-                }
-                parts.push(
-                    row![
-                        action(tr("Run…"), ButtonKind::Secondary, Msg::Review(index)),
-                        action(
-                            crate::modules::ai::t("skip"),
-                            ButtonKind::Ghost,
-                            Msg::Skip(index)
-                        ),
-                    ]
-                    .spacing(dim::space_xs())
-                    .into(),
-                );
-            }
-            ProposalState::Open if run.phase != Phase::Stopped => {
-                parts.push(status(crate::modules::ai::t(
-                    "not-offered-with-the-rights-read-only",
-                )));
-            }
-            ProposalState::Open | ProposalState::Cancelled => {
-                parts.push(status(crate::modules::ai::t("cancelled")))
-            }
-            ProposalState::Asked => {
-                parts.push(status(crate::modules::ai::t("waiting-for-your-approval")))
-            }
-            ProposalState::Executing => {
-                parts.push(status(crate::modules::ai::t("running-beside-the-pane")))
-            }
-            ProposalState::Declined => parts.push(status(crate::modules::ai::t("declined"))),
-            ProposalState::Skipped => parts.push(status(crate::modules::ai::t("skipped"))),
-            ProposalState::NotSent(why) => {
-                parts.push(overlay::hint_colored(why.clone(), t.copper_text));
-            }
-            ProposalState::Ran { output } => {
-                parts.push(overlay::hint(match output {
-                    None => crate::modules::ai::ta(
-                        "ran-in-pane",
-                        &[(
-                            "pane",
-                            &shown_short(run.target_of(proposal).map_or("", |t| t.label.as_str())),
-                        )],
-                    ),
-                    Some(Output { text, exit, .. }) => {
-                        let exit = exit.map_or_else(|| "?".to_owned(), |code| code.to_string());
-                        crate::modules::ai::ta(
-                            "ran-in-pane-exit-code-exit-bytes-bytes-of",
-                            &[
-                                ("exit", &exit),
-                                ("bytes", &text.len().to_string()),
-                                (
-                                    "pane",
-                                    &shown_short(
-                                        run.target_of(proposal).map_or("", |t| t.label.as_str()),
-                                    ),
-                                ),
-                            ],
-                        )
-                    }
-                }));
-                if run.phase != Phase::Stopped {
-                    parts.push(action(
-                        crate::modules::ai::t("send-output-to-the-agent"),
-                        ButtonKind::Secondary,
-                        Msg::SendOutput(index),
-                    ));
-                }
-            }
-            ProposalState::OutputSent(bytes) => parts.push(overlay::hint(crate::modules::ai::ta(
-                "output-sent-bytes-bytes",
-                &[("bytes", &bytes.to_string())],
-            ))),
-        }
-        column(parts).spacing(dim::space_xxs()).into()
-    }
-}
-
-/// The run's panes (with "ssh host" when one is remote), folder and provider.
-fn run_header<'a>(run: &'a Run) -> Element<'a, Message> {
-    let labels: Vec<String> = run
-        .targets
-        .iter()
-        .map(|target| shown_short(&target.label))
-        .collect();
-    let mut chips: Vec<Element<'a, Message>> = vec![overlay::chip(
-        if let [label] = labels.as_slice() {
-            fill(tr("Pane: {pane}"), &[("pane", label)])
-        } else {
-            count_text(labels.len(), "1 pane", "{count} panes")
-        },
-        PillKind::Info,
-    )];
-    if run.targets.iter().any(|target| target.remote) {
-        chips.push(overlay::chip(
-            crate::modules::ai::t("ssh-host-read-only"),
-            PillKind::Copper,
-        ));
-    }
-    let mut lines: Vec<Element<'a, Message>> = vec![row(chips).spacing(dim::space_xs()).into()];
-    if labels.len() > 1 {
-        lines.push(overlay::hint(labels.join(", ")));
-    }
-    if let Some(folder) = &run.folder {
-        lines.push(overlay::hint(fill(
-            tr("Folder: {path}"),
-            &[("path", &shown_short(&folder.path().to_string_lossy()))],
-        )));
-    }
-    lines.push(overlay::hint(shown_short(&run.task)));
-    lines.push(overlay::hint(run.provider_label.clone()));
-    column(lines).spacing(dim::space_xxs()).into()
-}
-
-/// The panes of the window to tick for [`Reach::Several`].
-fn agent_pane_choice<'a>(win: &'a Win, keyboard: bool) -> Element<'a, Message> {
-    let cursor = win.agent.choice_cursor.filter(|_| keyboard);
-    let rows = win
-        .tabs
-        .iter()
-        .flat_map(|tab| tab.panes.iter().map(|(_, pane)| pane))
-        .enumerate()
-        .map(|(index, pane)| {
-            let on = win.agent.chosen.contains(&pane.id);
-            let line = row![
-                overlay::checkbox_mark(on),
-                text(shown_short(&App::pane_label(pane))).size(dim::font_small())
-            ]
-            .spacing(dim::space_xs())
-            .align_y(iced::Alignment::Center);
-            let button = iced::widget::button(line)
-                .padding([dim::space_xxs(), dim::space_xs()])
-                .width(Length::Fill)
-                .on_press(panel_message(Msg::Choose(pane.id, !on)))
-                .style(theme::button_style(ButtonKind::Ghost));
-            focus::ring(button, cursor == Some(index), dim::radius_button())
-        });
-    column(rows).spacing(dim::space_xxs()).into()
-}
-
-/// Why the run will not work in every pane the reach names: more than [`MAX_PANES`] in the
-/// window ("All panes"), or as many ticked as can be ("Chosen panes").
-fn reach_note(win: &Win) -> Option<String> {
-    let max = MAX_PANES.to_string();
-    match win.agent.reach {
-        Reach::All => {
-            let count: usize = win.tabs.iter().map(|tab| tab.panes.iter().count()).sum();
-            (count > MAX_PANES).then(|| {
-                crate::modules::ai::ta(
-                    "the-window-has-count-panes-the-agent-works-in",
-                    &[("count", &count.to_string()), ("max", &max)],
-                )
-            })
-        }
-        Reach::Several => (win.agent.chosen.len() >= MAX_PANES)
-            .then(|| crate::modules::ai::ta("at-most-max-panes-can-be-chosen", &[("max", &max)])),
-        Reach::One => None,
-    }
-}
-
-/// What the run does, its requests of the most, and about how many tokens went both ways.
-fn progress_line<'a>(run: &'a Run) -> Element<'a, Message> {
-    overlay::hint(crate::modules::ai::ta(
-        "activity-request-round-of-max-about-sent",
-        &[
-            ("activity", run.activity()),
-            ("round", &run.rounds.to_string()),
-            ("max", &MAX_ROUNDS.to_string()),
-            ("sent", &tokens(run.sent).to_string()),
-            ("received", &tokens(run.received).to_string()),
-        ],
-    ))
-}
-
-/// The warning before autonomous mode: Cancel first, then the switch.
-fn autonomous_warning<'a>() -> Element<'a, Message> {
-    let t = theme::tokens();
-    container(
-        column![
-            text(crate::modules::ai::t("switch-on-autonomous-mode"))
-                .size(dim::font_ui())
-                .font(fonts::UI_SEMIBOLD),
-            text(crate::modules::ai::t("autonomous-warning"))
-                .size(dim::font_small())
-                .color(t.text_secondary),
-            row![
-                overlay::compact_action(
-                    tr("Cancel"),
-                    ButtonKind::Secondary,
-                    Some(panel_message(Msg::Autonomous(false))),
-                ),
-                overlay::compact_action(
-                    crate::modules::ai::t("autonomous-switch-on"),
-                    ButtonKind::Copper,
-                    Some(panel_message(Msg::Autonomous(true))),
-                ),
-            ]
-            .spacing(dim::space_xs()),
-        ]
-        .spacing(dim::space_s()),
-    )
-    .padding(dim::space_s())
-    .width(Length::Fill)
-    .style(overlay::inset_style(dim::radius_button()))
-    .into()
 }
 
 /// The step log's line when text sent to the model (`what`: a file or a command) may hold

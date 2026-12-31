@@ -1084,6 +1084,7 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                 ],
                 provider: "p1".into(),
                 provider_label: "bastion/llama3".into(),
+                started: Default::default(),
                 messages: Vec::new(),
                 steps: vec![
                     Step::Listed {

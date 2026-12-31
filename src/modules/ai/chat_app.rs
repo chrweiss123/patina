@@ -373,7 +373,7 @@ impl App {
 
     /// Whether autonomous mode is in force for an AI agent run that works in `pane`.
     pub(crate) fn ai_autonomous(&self, pane: PaneId) -> bool {
-        let forbidden = &crate::rights_app::agent_forbidden();
+        let forbidden = &self.agent_forbidden();
         self.windows()
             .any(|win| win.agent.involves(pane) && win.agent.autonomous_active(forbidden))
     }

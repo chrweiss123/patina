@@ -227,6 +227,7 @@ impl App {
         proposal.auto = true;
         let command = proposal.command.clone();
         run.ran.push(command);
+        run.started.insert(index, std::time::Instant::now());
         let _ = self.agent_io(move || Msg::Exec {
             run: run_id,
             index,
@@ -524,9 +525,14 @@ impl App {
         // Whatever the engine was told for the agent (an approval of one use that was not
         // used, a grant for this session) goes.
         crate::rights_app::agent_forget();
-        if !any {
-            self.show_toast(crate::modules::ai::t("panic-nothing-running").to_owned());
-        }
+        self.show_toast(if any {
+            crate::i18n::tr(
+                "The AI was stopped and every right taken back. The report is in the AI panel.",
+            )
+            .to_owned()
+        } else {
+            crate::modules::ai::t("panic-nothing-running").to_owned()
+        });
         Task::batch(tasks)
     }
 

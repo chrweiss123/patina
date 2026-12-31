@@ -186,12 +186,31 @@ pub struct MenuSettings {
 
 /// The AI agent (Settings → AI assistant): where its read commands run and which plugins'
 /// data it may read. What it may do is chosen in its panel, never here.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentSettings {
     /// Where read commands run (`channel`: beside the pane; `pane`: typed into it).
     pub place: crate::modules::ai::rights::ExecPlace,
     /// Ids of the plugins whose published `ai.*` data the agent may read.
     pub plugins: Vec<String>,
+    /// The level "Autonomous" is offered in the panel at all (off by default; the policy can
+    /// close it for good). Switching it on in a window still needs the warning.
+    pub autonomous: bool,
+    /// Short event hints (a command finished, an error, new output) go to the model.
+    pub hints: bool,
+    /// The reach a new run starts with.
+    pub reach: crate::modules::ai::rights::AgentReach,
+}
+
+impl Default for AgentSettings {
+    fn default() -> Self {
+        Self {
+            place: Default::default(),
+            plugins: Vec::new(),
+            autonomous: false,
+            hints: true,
+            reach: Default::default(),
+        }
+    }
 }
 
 /// The most plugins `[agent] plugins` names.
@@ -2277,6 +2296,24 @@ impl Reader<'_> {
                 self.out.agent.plugins = self.agent_plugins(&name, value, &base.agent.plugins);
                 true
             }
+            ("agent", "autonomous") => {
+                self.out.agent.autonomous = self.boolean(&name, &value, base.agent.autonomous);
+                true
+            }
+            ("agent", "hints") => {
+                self.out.agent.hints = self.boolean(&name, &value, base.agent.hints);
+                true
+            }
+            ("agent", "reach") => {
+                let fallback = base.agent.reach;
+                self.out.agent.reach = self.choice(
+                    &name,
+                    &value,
+                    crate::modules::ai::rights::AgentReach::from_id,
+                    fallback,
+                );
+                true
+            }
             ("dropdown", "hide_on_unfocus") => {
                 self.out.dropdown.hide_on_unfocus =
                     self.boolean(&name, &value, base.dropdown.hide_on_unfocus);
@@ -3551,6 +3588,9 @@ pub fn serialize(settings: &Settings) -> String {
         .collect();
     out.push_str("[agent]\n");
     out.push_str(&format!("place = {}\n", quote(settings.agent.place.id())));
+    out.push_str(&format!("autonomous = {}\n", settings.agent.autonomous));
+    out.push_str(&format!("hints = {}\n", settings.agent.hints));
+    out.push_str(&format!("reach = {}\n", quote(settings.agent.reach.id())));
     let plugins: Vec<String> = settings
         .agent
         .plugins
@@ -5849,10 +5889,19 @@ mod tests {
 
     #[test]
     fn the_agent_settings_default_to_the_channel_and_round_trip() {
-        use crate::modules::ai::rights::ExecPlace;
+        use crate::modules::ai::rights::{AgentReach, ExecPlace};
         let defaults = Settings::default();
         assert_eq!(defaults.agent.place, ExecPlace::Channel);
         assert!(defaults.agent.plugins.is_empty());
+        assert!(!defaults.agent.autonomous && defaults.agent.hints);
+        assert_eq!(defaults.agent.reach, AgentReach::One);
+        let report = parse("[agent]\nautonomous = true\nhints = false\nreach = \"all\"\n");
+        assert!(report.settings.agent.autonomous && !report.settings.agent.hints);
+        assert_eq!(report.settings.agent.reach, AgentReach::All);
+        let again = parse(&serialize(&report.settings));
+        assert_eq!(again.settings.agent, report.settings.agent);
+        let report = parse("[agent]\nreach = \"several\"\n");
+        assert_eq!(report.settings.agent.reach, AgentReach::One);
         let report = parse("[agent]\nplace = \"pane\"\nplugins = [\"weather\", \"ops-tools\"]\n");
         assert!(report.notices.is_empty(), "{:?}", report.notices);
         assert_eq!(report.settings.agent.place, ExecPlace::Pane);

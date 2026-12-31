@@ -128,6 +128,7 @@ fn pill_of(id: &str, text: String, tip: String, kind: PillKind) -> BarView {
         kind,
         command: None,
         tree: None,
+        agent: None,
     }
 }
 
@@ -324,6 +325,7 @@ impl App {
                     kind,
                 ))
             }
+            Core::AiAgent => self.agent_status_item(&id, win),
             Core::ClockStatus => Some(pill_of(
                 &id,
                 self.clock_text(),
@@ -401,6 +403,12 @@ impl App {
                         })
                     });
                     return crate::tip::tip(tree, item.tip.clone(), crate::tip::Position::Bottom);
+                }
+                if let Some(msg) = &item.agent {
+                    return pill(
+                        item,
+                        Some(Message::Sidebar(crate::sidebar::Msg::Agent(msg.clone()))),
+                    );
                 }
                 let press = (!item.plugin.is_empty()).then(|| {
                     Message::Title(crate::titlebar::Event::PluginItem {

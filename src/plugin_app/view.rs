@@ -58,6 +58,8 @@ pub(crate) struct BarView {
     /// The view of the plugin an item of the kind `view` shows whole (its tree is in
     /// `Plugins::trees`); the bar gives it [`ITEM_SIZE`].
     pub tree: Option<TreeKey>,
+    /// A built-in item that a click answers with a message of the AI agent (the panic button).
+    pub agent: Option<crate::modules::ai::agent::app::Msg>,
 }
 
 /// The pill of a colour: a token of the design (`convert::color_name`, what a badge has) or a
@@ -359,6 +361,7 @@ impl App {
             kind,
             command,
             tree,
+            agent: None,
         })
     }
 

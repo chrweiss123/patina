@@ -320,6 +320,7 @@ const AGENT_PLACE: &[(&str, &str)] = &[
     ("channel", "Beside the pane (invisible)"),
     ("pane", "In the pane (visible)"),
 ];
+const AGENT_REACH: &[(&str, &str)] = &[("one", "This pane"), ("all", "All panes")];
 const CATEGORIES: &[(&str, &str)] = &[
     ("ip", "IP addresses"),
     ("host", "Host names"),
@@ -712,6 +713,22 @@ pub(super) const ROWS: &[Row] = &[
         .group("AI agent")
         .words("agent execution place channel pane ausführungsort")
         .help("Beside the pane: commands that only read run as a separate process on this computer or over the pane's shared ssh connection, and the pane is not touched. In the pane: every command is typed there, where you see it. Commands that change something are always typed into the pane, after your approval."),
+    row("agent.autonomous", "ai", C::Ai, "Offer autonomous mode")
+        .when("ai.provider")
+        .group("AI agent")
+        .words("agent autonomous autonom ki rights rechte")
+        .help("Autonomous mode runs every command without asking. Every window still asks with a warning first, it is never saved and live hosts keep asking. Off by default."),
+    row("agent.reach", "ai", C::Ai, "Panes the AI may read at the start")
+        .kind(K::Choice(AGENT_REACH))
+        .when("ai.provider")
+        .group("AI agent")
+        .words("agent reach panes reichweite")
+        .help("Which panes a new run reads. You can change it before each run in the panel; \"Chosen panes\" is picked there. At most 8 panes."),
+    row("agent.hints", "ai", C::Ai, "Event hints")
+        .when("ai.provider")
+        .group("AI agent")
+        .words("agent hints events hinweise ereignis")
+        .help("Short hints that a command finished, failed or printed something in a pane the AI reads. A hint holds no output, no command and no host name."),
     row("agent.plugins", "ai", C::Ai, "Plugins whose data the agent may read")
         .kind(K::Texts)
         .when("ai.provider")

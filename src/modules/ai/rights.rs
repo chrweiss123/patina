@@ -36,6 +36,30 @@ impl ExecPlace {
     }
 }
 
+/// The reach a new run starts with (`[agent] reach`): the focused pane or every pane of the
+/// window. "Chosen panes" is picked per run and never a default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AgentReach {
+    #[default]
+    One,
+    All,
+}
+
+impl AgentReach {
+    pub fn id(self) -> &'static str {
+        match self {
+            AgentReach::One => "one",
+            AgentReach::All => "all",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<AgentReach> {
+        [AgentReach::One, AgentReach::All]
+            .into_iter()
+            .find(|reach| reach.id() == id)
+    }
+}
+
 /// What the agent may do, lowest first.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rights {
