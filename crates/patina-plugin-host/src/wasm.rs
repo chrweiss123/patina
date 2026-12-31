@@ -15,7 +15,7 @@
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -412,27 +412,64 @@ pub(crate) fn bounded_check(
     limit: Duration,
     run: impl FnOnce() -> Result<(), LoadError> + Send + 'static,
 ) -> Result<(), LoadError> {
-    static ABANDONED: std::sync::OnceLock<Arc<AtomicUsize>> = std::sync::OnceLock::new();
-    bounded(limit, ABANDONED.get_or_init(Arc::default), run)
+    static COMPILES: std::sync::OnceLock<Arc<Compiles>> = std::sync::OnceLock::new();
+    bounded(limit, COMPILES.get_or_init(Arc::default), run)
+}
+
+/// What the compiles of one runtime share: how many ran past their limit and still run, and how
+/// many run now (a compile of a large component takes about a gigabyte: a start with many
+/// plugins must not compile them all at once).
+#[derive(Default)]
+pub struct Compiles {
+    abandoned: AtomicUsize,
+    running: Mutex<usize>,
+    freed: Condvar,
+}
+
+impl Compiles {
+    /// Waits at most `limit` for one of the [`COMPILE_SLOTS`] places.
+    fn take(&self, limit: Duration) -> bool {
+        let deadline = std::time::Instant::now() + limit;
+        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        while *running >= COMPILE_SLOTS {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            running = self
+                .freed
+                .wait_timeout(running, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        *running += 1;
+        true
+    }
+
+    fn give_back(&self) {
+        *self.running.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        self.freed.notify_one();
+    }
 }
 
 /// Runs `run` on a thread of its own and waits `limit` for it. Compiling cannot be interrupted:
 /// one that runs past the limit is left to end by itself (`abandoned` counts those), and while
 /// one is still running no new one starts, so a hostile package cannot pile up threads. Compiles
-/// that are within their limit run side by side.
+/// that are within their limit run side by side, [`COMPILE_SLOTS`] at a time; another waits for
+/// a place (at most `limit`, then it is refused as busy).
 pub(crate) fn bounded<T: Send + 'static>(
     limit: Duration,
-    abandoned: &Arc<AtomicUsize>,
+    compiles: &Arc<Compiles>,
     run: impl FnOnce() -> Result<T, LoadError> + Send + 'static,
 ) -> Result<T, LoadError> {
-    if abandoned.load(Ordering::SeqCst) > 0 {
+    if compiles.abandoned.load(Ordering::SeqCst) > 0 || !compiles.take(limit) {
         return Err(LoadError::CompileBusy);
     }
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     // Set by whoever of the two (the compile, the waiting caller) comes second.
     let left = Arc::new(AtomicBool::new(false));
     let theirs = left.clone();
-    let count = abandoned.clone();
+    let count = compiles.clone();
     let started = std::thread::Builder::new()
         .name("patina-compile".into())
         .stack_size(THREAD_STACK)
@@ -440,18 +477,20 @@ pub(crate) fn bounded<T: Send + 'static>(
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
                 .unwrap_or_else(|_| Err(LoadError::Invalid("compiling crashed".to_owned())));
             if theirs.swap(true, Ordering::SeqCst) {
-                count.fetch_sub(1, Ordering::SeqCst);
+                count.abandoned.fetch_sub(1, Ordering::SeqCst);
             }
+            count.give_back();
             let _ = tx.send(r);
         });
     if let Err(e) = started {
+        compiles.give_back();
         return Err(LoadError::Invalid(e.to_string()));
     }
     match rx.recv_timeout(limit) {
         Ok(r) => r,
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
             if !left.swap(true, Ordering::SeqCst) {
-                abandoned.fetch_add(1, Ordering::SeqCst);
+                compiles.abandoned.fetch_add(1, Ordering::SeqCst);
             }
             Err(LoadError::CompileTooLong)
         }
