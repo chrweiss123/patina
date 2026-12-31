@@ -124,7 +124,11 @@ impl BarLayout {
                     owner: i.owner.clone(),
                     item: i.value.id.clone(),
                 };
-                if !seen.contains(&r) && !removed.contains(&r) {
+                // What does not fit stays out (an overfull bar could not be edited or saved).
+                if !seen.contains(&r)
+                    && !removed.contains(&r)
+                    && out.layout.bar(bar).len() < MAX_PER_BAR
+                {
                     out.layout.bar_mut(bar).push(r.clone());
                     out.appended.push((bar, r));
                 }

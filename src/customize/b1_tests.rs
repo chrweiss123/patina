@@ -353,7 +353,12 @@ fn random_customise_operations_keep_the_stored_bars_a_file_that_reads_back() {
         .map(|row| row.id.clone())
         .collect();
     assert!(modules.len() >= 10, "{modules:?}");
-    let views = ["plugin.alarms.alarms", "files.tree", "hosts.cockpit", "x.nope"];
+    let views = [
+        "plugin.alarms.alarms",
+        "files.tree",
+        "hosts.cockpit",
+        "x.nope",
+    ];
     let keys = [
         Named::Tab,
         Named::ArrowUp,
@@ -410,7 +415,9 @@ fn random_customise_operations_keep_the_stored_bars_a_file_that_reads_back() {
                     let _ = app.customize_message(Msg::Reset);
                 }
                 6 => {
-                    let _ = app.customize_message(Msg::Search(["", "a", "é", "alarm"][rng.below(4)].to_owned()));
+                    let _ = app.customize_message(Msg::Search(
+                        ["", "a", "é", "alarm"][rng.below(4)].to_owned(),
+                    ));
                 }
                 7 => {
                     let _ = app.customize_message(Msg::Done);
@@ -424,7 +431,10 @@ fn random_customise_operations_keep_the_stored_bars_a_file_that_reads_back() {
             assert!(!read.unusable, "{what}: {text}");
             assert_eq!(read.dropped, 0, "{what}: {text}");
             assert_eq!(&read.stored, stored, "{what}: {text}");
-            stored.layout.validate().unwrap_or_else(|e| panic!("{what}: {e}"));
+            stored
+                .layout
+                .validate()
+                .unwrap_or_else(|e| panic!("{what}: {e}"));
             if step % 25 == 0 {
                 draw(&app);
             }
@@ -497,7 +507,11 @@ fn a_session_file_with_odd_values_anywhere_never_breaks_the_start() {
     let mut app = app_with_plugin_panes(&data);
     let size = crate::grid_size_of(&app.focused().session);
     let foreign = app
-        .foreign_pane(size, PaneKind("x.gone".to_owned()), serde_json::json!({"a": 1}))
+        .foreign_pane(
+            size,
+            PaneKind("x.gone".to_owned()),
+            serde_json::json!({"a": 1}),
+        )
         .expect("a pane");
     app.split_in(Axis::Horizontal, foreign);
     app.new_tab();
@@ -526,7 +540,10 @@ fn a_session_file_with_odd_values_anywhere_never_breaks_the_start() {
         assert_sound(&restored, &format!("seed {seed}"));
         draw(&restored);
     }
-    assert!(loaded > 20 && refused > 5, "{loaded} loaded, {refused} refused");
+    assert!(
+        loaded > 20 && refused > 5,
+        "{loaded} loaded, {refused} refused"
+    );
 }
 
 /// Frames of one window drawn one after the other with the same widget tree, as the toolkit
@@ -540,7 +557,11 @@ struct Frames {
 impl Frames {
     fn new() -> Self {
         use iced::advanced::renderer::Headless;
-        let _ = super::tests::render::<Message>(iced::widget::space().into(), iced::Size::new(1.0, 1.0), 1.0);
+        let _ = super::tests::render::<Message>(
+            iced::widget::space().into(),
+            iced::Size::new(1.0, 1.0),
+            1.0,
+        );
         let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
             crate::fonts::UI_FONT,
             iced::Pixels(14.0),
@@ -564,9 +585,11 @@ impl Frames {
             none => *none = Some(Tree::new(&element)),
         }
         let tree = self.tree.as_mut().unwrap();
-        let node = element
-            .as_widget_mut()
-            .layout(tree, &self.renderer, &Limits::new(iced::Size::ZERO, size));
+        let node = element.as_widget_mut().layout(
+            tree,
+            &self.renderer,
+            &Limits::new(iced::Size::ZERO, size),
+        );
         let bounds = iced::Rectangle::with_size(size);
         self.renderer.reset(bounds);
         let theme = iced::Theme::Dark;
@@ -656,17 +679,17 @@ fn views_drawn_one_after_the_other_with_one_widget_tree_never_meet_a_foreign_sta
                     let _ = app.open_preview("/etc/hostname", None);
                 }
                 5 => {
-                    let _ = app.update(Message::Key(
-                        iced::keyboard::Event::KeyReleased {
-                            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
-                            modified_key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
-                            physical_key: iced::keyboard::key::Physical::Unidentified(
-                                iced::keyboard::key::NativeCode::Unidentified,
-                            ),
-                            location: iced::keyboard::Location::Standard,
-                            modifiers: iced::keyboard::Modifiers::empty(),
-                        },
-                    ));
+                    let _ = app.update(Message::Key(iced::keyboard::Event::KeyReleased {
+                        key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+                        modified_key: iced::keyboard::Key::Named(
+                            iced::keyboard::key::Named::Escape,
+                        ),
+                        physical_key: iced::keyboard::key::Physical::Unidentified(
+                            iced::keyboard::key::NativeCode::Unidentified,
+                        ),
+                        location: iced::keyboard::Location::Standard,
+                        modifiers: iced::keyboard::Modifiers::empty(),
+                    }));
                 }
                 _ => {
                     let _ = app.run_action(op);
@@ -697,8 +720,10 @@ fn a_closed_pane_with_a_terminal_under_a_plugin_view_opens_again_with_its_view()
     let _ = app.run_user_command("reopen.closed");
     assert_eq!(app.all_panes().count(), before);
     assert!(
-        app.all_panes()
-            .any(|p| p.plugin_view.as_deref().is_some_and(|o| o.terminal && o.kind == "shell")),
+        app.all_panes().any(|p| p
+            .plugin_view
+            .as_deref()
+            .is_some_and(|o| o.terminal && o.kind == "shell")),
         "the pane type of the plugin is back on the terminal"
     );
     assert_sound(&app, "reopened");
@@ -708,9 +733,7 @@ fn a_closed_pane_with_a_terminal_under_a_plugin_view_opens_again_with_its_view()
 /// A session whose first tab holds a stack of three shells beside a fourth, as a hand-written or
 /// future file may: the panes of a stack are real panes, one shown.
 fn stack_session(file: &std::path::Path) {
-    let leaf = |id: u64| {
-        serde_json::json!({"type": "leaf", "id": id, "kind": "terminal", "state": {"cwd": "/tmp"}})
-    };
+    let leaf = |id: u64| serde_json::json!({"type": "leaf", "id": id, "kind": "terminal", "state": {"cwd": "/tmp"}});
     let page = serde_json::json!({
         "format": 1, "id": 1, "focus": 2,
         "root": {"type": "split", "axis": "vertical", "parts": [
@@ -719,7 +742,8 @@ fn stack_session(file: &std::path::Path) {
                 {"weight": 0.5, "node": leaf(4)},
                 {"weight": 0.5, "node": {"type": "stack", "active": 0, "items": [leaf(5), leaf(6)]}}]}}]}
     });
-    let snapshot = serde_json::json!({"version": 2, "active": 0, "tabs": [{"page": page}, {"page": page}]});
+    let snapshot =
+        serde_json::json!({"version": 2, "active": 0, "tabs": [{"page": page}, {"page": page}]});
     std::fs::write(file, serde_json::to_vec(&snapshot).unwrap()).unwrap();
 }
 
