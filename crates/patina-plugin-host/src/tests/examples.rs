@@ -231,7 +231,7 @@ impl Loaded {
                 None => right.to_owned(),
             };
             assert!(
-                right == "dock.register" || self.manifest.rights.iter().any(|r| *r == right),
+                right == "dock.register" || self.manifest.rights.contains(&right),
                 "{call}: the right {right} is not in plugin.toml"
             );
         }
