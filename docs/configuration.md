@@ -29,6 +29,7 @@ single_instance = true     # a second start opens a window in the running Patina
 on_start = "session"       # "session", "layout", "both"; see Saved layouts
 start_layout = ""          # name of the start layout
 animations = true          # subtle fades; see Troubleshooting
+whats_new = true           # show "What's new" once after an update (never on the first start)
 persistent_sessions = false # keep shells running in the background; see Persistent sessions
 default_profile = ""       # name of the profile for new tabs; empty = built-in Default
 log_level = "info"         # "error", "warn", "info", "debug", "trace"; PATINA_LOG overrides
@@ -44,6 +45,7 @@ font_size = 14.0           # 8 to 32; also the zoom level
 ligatures = false          # true: => == <= as one symbol where the font has them (see Font)
 ui_scale = 100             # interface size in percent, 70 to 200
 background_opacity = 100   # terminal area in percent, 30 to 100 (below 100: see-through)
+accent = ""                # accent colour: "blue", "green", "violet", "orange", "rose" or "#rrggbb"; empty = the scheme's own
 blur = false               # blur behind a see-through window (KDE Plasma on Wayland only)
 software_rendering = false # draw without the graphics card (after a restart; see Troubleshooting)
 

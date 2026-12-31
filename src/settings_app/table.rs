@@ -345,6 +345,8 @@ pub(super) const ROWS: &[Row] = &[
         .lock("settings.pin.persistent-sessions")
         .help("When you close Patina, it asks whether your shells and ssh connections keep running. The next start brings them back with their tabs and output. Applies to shells opened from now on."),
     row("general.animations", "general", C::General, "Animations").words("motion bewegung"),
+    row("general.whats_new", "general", C::General, "Show \"What's new\" after updates")
+        .words("changelog release notes neuigkeiten"),
     row("dropdown.height", "general", C::General, "Height")
         .kind(K::Int(10, 100, 10))
         .group("Dropdown window"),
@@ -365,6 +367,9 @@ pub(super) const ROWS: &[Row] = &[
         .help("Start layout: only the start layout. Both: the start layout, then the other tabs of the last session. Starting Patina again while it runs opens one new window with a fresh tab."),
     // Appearance
     row("appearance.scheme", "appearance", C::Appearance, "Color scheme")
+        .kind(K::Text),
+    row("appearance.accent", "appearance", C::Appearance, "Accent color")
+        .words("colour accent akzent farbe highlight")
         .kind(K::Text),
     row("appearance.font_size", "appearance", C::Appearance, "Font size")
         .kind(K::Float(8.0, 32.0, 1.0))

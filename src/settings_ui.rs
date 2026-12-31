@@ -4137,8 +4137,8 @@ mod tests {
         );
         assert_eq!(
             count(&general, focus::Kind::Press),
-            6 + 1 + 1,
-            "six switches, \"Check for updates now\" and the close button"
+            7 + 1 + 1,
+            "seven switches, \"Check for updates now\" and the close button"
         );
         let system = slots_of(&mut state, Category::System, &settings);
         assert_eq!(

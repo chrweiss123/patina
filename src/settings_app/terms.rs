@@ -167,6 +167,7 @@ pub const ENTRIES: &[Entry] = &[
     // Appearance
     whole(Appearance),
     part(Appearance, "Color scheme").keywords(&["theme", "dark", "light", "thema", "farben"]),
+    part(Appearance, "Accent color").keywords(&["colour", "accent", "akzent", "farbe"]),
     part(Appearance, "Font").keywords(&["font size", "family", "schrift"]),
     part(Appearance, "Transparency").keywords(&["opacity", "deckkraft"]),
     // Terminal
