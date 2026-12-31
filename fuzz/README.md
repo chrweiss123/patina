@@ -33,6 +33,14 @@ Targets (81):
 - `kitty_graphics`: kitty graphics commands (one APC body per line, split in two pieces): control keys, chunks, base64, zlib, PNG and raw pixels within small limits, carried out on a small terminal; replies have the fixed form
 - `kitty_keys`: Keys in the kitty keyboard protocol (key, position, modifiers, event type, flags, typed text): without flags every key keeps its classic bytes; every sequence is well formed and reads back to its modifiers and event type; the text never carries a control character
 - `sixel`: Sixel image data: colours, repeats, raster size, bands; the image stays inside the limits and the work is bounded
+- `when_expr`: `when` expressions (two, separated by a NUL byte): never panics, what parses writes back to an equal expression, evaluation is deterministic, and "cannot overlap" is never wrong
+- `core_chord`: Shortcut chords (one per line, bare or `command=chord`): every chord reads back from both text forms; the lines with a command are the `[keys]` overrides of a keymap, which never fail and write back what they applied
+- `core_args`: The JSON of the typed arguments of a command: what is accepted writes back, reads again and holds every bound
+- `fluent_text`: Fluent `.ftl` catalogues of modules and plugins: a refused file comes with 1 to 16 errors and changes nothing, an accepted one stays within the limits and formats every message to a bounded, non-empty text
+- `layout_json`: The layout tree (windows, pages, splits, stacks, docks) as JSON: strict validation within the node, depth and size limits, and what is accepted writes back to the same tree
+- `inventory_json`: `inventory.json` (hosts, tags, groups, notes, host info): what is kept is within the limits, every kept host is usable, and what is written reads back to the same value
+- `mark_pattern`: The patterns of plugin marks: never panics, an accepted pattern is short, round-trips through JSON and is accepted again by the constructor
+- `bar_layout`: A bar layout (the items of the bars): never panics, an accepted layout is valid and round-trips
 - `lua_script_load`: A Lua script as `main.lua` of a plugin (API 7) that holds every right: it loads or is refused (text only, no bytecode), and its calls (`init`, a command, a view, marks) end by their answer or by a limit within seconds, without a panic or a hang
 - `plugin7_manifest`: `plugin.toml` of plugin API 7 (strict parser): accepted input keeps every limit, rights and dock lists agree
 - `plugin7_archive`: `.patina-plugin` packages of API 7 (hash list, hybrid signature) and the signed repository list `index.json`: only the named members, within their limits, written and read again the same

@@ -49,7 +49,8 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("blocks.open-table", "pane.block_table", "commands.invoke"),
     ("blocks.mark-compare", "pane.block", "commands.invoke"),
     ("blocks.compare-marked", "pane.block", "commands.invoke"),
-    ("blocks.run-again", "pane.block_rerun", "commands.invoke"),
+    // It types the command into the pane's input line, as a paste does.
+    ("blocks.run-again", "pane.block_rerun", "pane.send"),
     ("blocks.create-rule", "pane.block", "commands.invoke"),
     // Asks the AI gate: it goes with the `ai` module.
     (

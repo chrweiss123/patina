@@ -96,8 +96,8 @@ post-quantum group) are in
 * NVIDIA GPU values (NVML) have not been tried on NVIDIA hardware yet.
 * Blur is only offered by KDE Plasma on Wayland, and switching from opaque to
   see-through takes effect after a restart, see [Transparency](colour-schemes.md#transparency).
-* Plugins are installed from a path typed into the settings (on X11 also by
-  dropping the file); the answer of a plugin command is dropped when its pane
+* Plugins are installed from a path typed into the settings, from a plugin
+  repository, or (on X11) by dropping the file; the answer of a plugin command is dropped when its pane
   closed meanwhile.
 * **Panes and windows**: at most 16 windows and 256 panes in all; fewer
   running panes with a low limit of open files (`ulimit -n`): about

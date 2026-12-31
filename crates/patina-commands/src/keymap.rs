@@ -332,6 +332,29 @@ impl Keymap {
             Some(chord) => {
                 self.unbound.remove(command);
                 let (args, when) = template.unwrap_or_default();
+                // Another command the user gave this chord loses it, as the newer choice wins:
+                // two bindings of one source would make the lookup ambiguous and neither would
+                // run. The loser is a removed shortcut, so a restart reads the same keymap.
+                let mut losers = BTreeSet::new();
+                self.bindings.retain(|b| {
+                    let loses = b.source == Source::User
+                        && b.chord == chord
+                        && &b.command != command
+                        && b.when.may_overlap(&when);
+                    if loses {
+                        losers.insert(b.command.clone());
+                    }
+                    !loses
+                });
+                for loser in losers {
+                    if !self
+                        .bindings
+                        .iter()
+                        .any(|b| b.source == Source::User && b.command == loser)
+                    {
+                        self.unbound.insert(loser);
+                    }
+                }
                 self.bindings.push(Binding {
                     chord,
                     command: command.clone(),

@@ -73,7 +73,7 @@ breaks anything. The keys include `pane.kind` (`terminal`, `ssh`, `preview` or a
 ## Limits per plugin
 
 16 sidebar views, 16 pane types, 64 bar items over all four bars, 32 mark rules, 64 hover cards,
-32 menu entries, 256 commands, 256 shortcuts and 16 settings pages. More is refused.
+32 menu entries, 256 commands, 256 shortcuts and 8 settings pages ([plugin.toml](plugin-toml.md#settings)). More is refused.
 
 ## Switching off
 

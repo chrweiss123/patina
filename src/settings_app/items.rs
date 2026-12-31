@@ -71,6 +71,9 @@ pub struct State {
     /// Why the typed text of an item is refused.
     pub errors: BTreeMap<&'static str, String>,
     pub areas: BTreeMap<&'static str, text_editor::Content>,
+    /// Values of modules and plugins that were applied together with something else (a flush
+    /// when a page is left or the dialog closes); the dialog hands them on ([`State::take_extra`]).
+    extra: Vec<(String, Value)>,
     save: SaveTimer,
 }
 
@@ -202,14 +205,19 @@ impl State {
                 }
             }
         }
-        if !extra.is_empty() {
-            return Some(Out::Extra(extra));
-        }
         if core.is_empty() {
-            return None;
+            return (!extra.is_empty()).then_some(Out::Extra(extra));
         }
+        // Core values and values of plugins together: the settings go out, the others wait for
+        // `take_extra`, so neither is dropped.
+        self.extra.extend(extra);
         let next = bridge::apply(current, core.iter().map(|(k, v)| (*k, v)));
         (&next != current).then_some(Out::Apply(next))
+    }
+
+    /// The values of modules and plugins that were applied without an `Out` of their own.
+    pub fn take_extra(&mut self) -> Vec<(String, Value)> {
+        std::mem::take(&mut self.extra)
     }
 
     /// Applies the numbers typed into the fields of [`deferred`] keys (`only`: just this one),
@@ -267,7 +275,11 @@ impl State {
         }
         match self.commit(schema, current, values, changes) {
             Some(Out::Apply(settings)) => Some(settings),
-            _ => None,
+            Some(Out::Extra(extra)) => {
+                self.extra.extend(extra);
+                None
+            }
+            None => None,
         }
     }
 
@@ -349,9 +361,13 @@ impl State {
                 self.refresh_after_reset(schema, values);
                 out
             }
-            Msg::Tick(now) if self.save.due(now) => {
-                self.flush(schema, current, values).map(Out::Apply)
-            }
+            Msg::Tick(now) if self.save.due(now) => match self.flush(schema, current, values) {
+                Some(settings) => Some(Out::Apply(settings)),
+                None => {
+                    let extra = self.take_extra();
+                    (!extra.is_empty()).then_some(Out::Extra(extra))
+                }
+            },
             Msg::Tick(_) => None,
         }
     }

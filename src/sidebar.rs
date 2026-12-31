@@ -332,11 +332,12 @@ impl App {
             self.w.sidebar.focused = false;
             return Some(Task::none());
         }
-        if self
+        if let Some(action) = self
             .key_action(key, modifiers, text)
-            .is_some_and(|action| self.shortcut_applies(action))
+            .filter(|action| self.shortcut_applies(*action))
         {
-            return None;
+            // A key that types into a terminal (the word keys) has nothing to type into here.
+            return action.shell_bytes().map(|_| Task::none());
         }
         // The shortcut of a command a module brought (Ctrl+Shift+Alt+F shows or hides the files):
         // not a typed action, but a shortcut all the same. A plugin's shortcut does not pass.

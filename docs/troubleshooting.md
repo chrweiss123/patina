@@ -36,7 +36,6 @@ distributions get a plain hint to use their package manager, without a command.
 | `notify-send` | desktop notifications |
 | `gdbus`, `gsettings` | following the desktop colour scheme and animation setting |
 | `less` | opening the scrollback in a pane when no editor is set |
-| `minisign` | signing plugins (`patina --plugin-tool`) |
 
 Coding agents (`claude`, `codex`, `aider`, `gemini`, `opencode`) are listed as
 information only. The check only looks for an executable file in `PATH`: it

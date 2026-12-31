@@ -255,6 +255,8 @@ redact_categories = ["ip", "host", "user", "secret", "email", "custom"]
 
 ## Allowed plugins and repositories
 
+Both kinds of table go below `version = 3`, like the rest of the file.
+
 With one or more `[[allowed_plugin]]` tables only the plugins they match are allowed (none if
 the list is empty because no table is valid). Each entry has a `key` (the fingerprint of the
 plugin's signing key: 64 hex digits, printed by `patina --plugin-tool fingerprint`), a `name`, or

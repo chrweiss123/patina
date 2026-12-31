@@ -52,7 +52,7 @@ by publishing on the channel that has the item's id as its name: `events.publish
 ([right](rights.md) `events.publish`). The text is a whole number, or a small JSON object with a
 colour: `{"value": 7, "color": "danger"}`. The colours are `default`, `dim`, `accent`, `success`,
 `warning`, `danger`, `info`, `yellow`, `orange`, `purple`; anything else (a fraction, a text of
-more than 256 characters, a colour that is not one of these) is ignored and the counter keeps
+more than 256 bytes, a colour that is not one of these) is ignored and the counter keeps
 what it shows. Only the plugin itself can set its own counters.
 
 ## The user decides

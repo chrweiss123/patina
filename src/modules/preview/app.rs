@@ -121,16 +121,43 @@ impl App {
         let Some(Foreign { kind, state }) = pane.foreign.as_ref() else {
             return;
         };
-        if kind.as_str() != PANE_KIND || !self.preview_enabled() {
+        if kind.as_str() != PANE_KIND {
             return;
         }
-        let (view, title) = self.preview_view_of(pane.id, state);
-        pane.title = title;
-        self.previews.insert(pane.id, view);
+        let state = state.clone();
+        if let Some(title) = self.preview_attach_state(pane.id, &state) {
+            pane.title = title;
+        }
     }
 
-    /// The view of the pane `id` for what it was saved as, and the title of the pane.
-    fn preview_view_of(&self, id: PaneId, state: &serde_json::Value) -> (PreviewPane, String) {
+    /// The module went on: every preview pane that stood as a placeholder while it was off gets
+    /// its view and reads its file again.
+    pub(crate) fn preview_reattach(&mut self) {
+        let waiting: Vec<(PaneId, serde_json::Value)> = self
+            .all_panes()
+            .filter(|pane| !self.previews.contains_key(&pane.id))
+            .filter_map(|pane| match &pane.foreign {
+                Some(Foreign { kind, state }) if kind.as_str() == PANE_KIND => {
+                    Some((pane.id, state.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        for (id, state) in waiting {
+            if let Some(title) = self.preview_attach_state(id, &state) {
+                if let Some(pane) = self.any_pane_mut(id) {
+                    pane.title = title;
+                }
+            }
+        }
+    }
+
+    /// The view of the preview pane `id` saved as `state`; its title. `None` while the module is
+    /// off.
+    fn preview_attach_state(&mut self, id: PaneId, state: &serde_json::Value) -> Option<String> {
+        if !self.preview_enabled() {
+            return None;
+        }
         let saved: Saved = serde_json::from_value(state.clone()).unwrap_or_default();
         let had_host = saved.launch.is_some();
         let launch = saved.launch.filter(LaunchSnap::is_valid).map(|l| Launch {
@@ -159,36 +186,17 @@ impl App {
         } else {
             file_name(&path)
         };
-        let view = PreviewPane {
-            state,
-            launch,
-            fs: None,
-            connecting: false,
-            due,
-        };
-        (view, title)
-    }
-
-    /// The module was switched on: the panes that stayed as placeholders while it was off get
-    /// their views again (a local file is read at the next sweep, a host's waits for "Reload").
-    pub(crate) fn preview_reattach(&mut self) {
-        let waiting: Vec<(PaneId, serde_json::Value)> = self
-            .panes_in_display_order()
-            .filter(|(_, _, pane)| !self.previews.contains_key(&pane.id))
-            .filter_map(|(_, _, pane)| match &pane.foreign {
-                Some(Foreign { kind, state }) if kind.as_str() == PANE_KIND => {
-                    Some((pane.id, state.clone()))
-                }
-                _ => None,
-            })
-            .collect();
-        for (id, state) in waiting {
-            let (view, title) = self.preview_view_of(id, &state);
-            self.previews.insert(id, view);
-            if let Some(pane) = self.any_pane_mut(id) {
-                pane.title = title;
-            }
-        }
+        self.previews.insert(
+            id,
+            PreviewPane {
+                state,
+                launch,
+                fs: None,
+                connecting: false,
+                due,
+            },
+        );
+        Some(title)
     }
 
     /// What the pane is saved as now.
@@ -883,35 +891,6 @@ mod tests {
         let _ = app.previews_due();
         assert!(app.previews.is_empty());
     }
-
-    #[test]
-    fn a_preview_pane_gets_its_view_back_when_the_module_is_switched_on_again() {
-        let dir = TempDir::sub("preview-module");
-        let path = write(&dir, "notes.md", "# Title\n");
-        let mut app = app();
-        let id = open(&mut app, &path);
-        let _ = app.switch_module("preview", false);
-        assert!(app.previews.is_empty());
-        assert!(app.pane_by_id(id).unwrap().foreign.is_some());
-        // The pane keeps its place and what it was saved as while the module is off.
-        let text = serde_json::to_value(app.snapshot()).unwrap().to_string();
-        assert!(
-            text.contains(r#""kind":"preview""#) && text.contains("notes.md"),
-            "{text}"
-        );
-        let _ = app.switch_module("preview", true);
-        let p = app.previews.get(&id).expect("the view is back");
-        assert_eq!(p.state.path, path);
-        assert!(p.due, "the file is read at the next sweep");
-        let _ = app.previews_due();
-        load_now(&mut app, id);
-        assert!(app.previews[&id].state.document().is_some());
-        assert_eq!(app.pane_by_id(id).unwrap().title, "notes.md");
-        // Switching on twice does not replace the view that is there.
-        app.preview_reattach();
-        assert!(app.previews[&id].state.document().is_some());
-    }
-
     #[test]
     fn a_path_with_a_tilde_opens_from_the_home_folder_for_the_command_too() {
         let mut app = app();

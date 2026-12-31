@@ -109,156 +109,93 @@ A built-in module is a folder `src/modules/<name>/`:
 The `clipboard` module (`src/modules/clipboard/`) is the worked example (`preview` is the second): its command, shortcut,
 pane-menu entry, capture and settings section live in its folder.
 
-All built-in modules have moved. A command that only a menu runs (such as `ai.ask`) can stay a row of
-`src/commands_table.rs` with the module as `owner`; the manifest picks it up from there, so the module
-switches it off. To move a feature into its folder:
-
-- Move its table rows into `contributes()`. A row among the first `ACTIONS` rows is a typed
-  shortcut: also remove its `Action` variant, its `Action::ALL` entry and its handler arm in
-  `main.rs`, and count `ACTIONS` down (`src/keymap/tests.rs` keeps the 2.x table that must still
-  come out the same). Run the command from `Builtin.run` instead.
-- Move the entry of the context menu into `menu:` (an entry that is a plain command, with its
-  title as `menu-<id>`). Entries of the pane menu whose command is owned by a module that is off
-  are hidden by the app.
-- Move the settings rows into a manifest section of the module. The 2.x rows stay in the core
-  table with the module as the section owner: the page is hidden while the module is off, the
-  values stay in `settings.toml`.
-- Move the code of the feature (`src/<feature>.rs`, `src/<feature>_app.rs`) into the folder with
-  `git mv`, and fix the `mod` lines in `main.rs` and, for pure files, in `fuzz/src/lib.rs`.
-- Make every background job check `is_enabled`, and stop what runs in `on_disable`.
-- An entry of the core's context menus that belongs to the module but is no command of its own
-  (such as "Add to case" in the block menu) is listed in `menu_entries_of` (`src/modules/mod.rs`):
-  it is hidden while the module is off, also when it was off from the start.
+A command that only a menu runs (such as `ai.ask`) can stay a row of `src/commands_table.rs` with the
+module as `owner`; the manifest picks it up from there, so the module switches it off. An entry of
+the core's context menus that belongs to a module but is no command of its own (such as "Add to
+case" in the block menu) is listed in `menu_entries_of` (`src/modules/mod.rs`): it is hidden while
+the module is off. Every background job checks `is_enabled`, and `on_disable` stops what runs.
 
 A module's rights are in the catalogue of `patina-rights`; the module uses its own prefix. A
 command names the right a plugin, script or the AI needs to run it (`right`); the user needs none.
 
 ## Built-in modules
 
-The id prefixes are those of [Commands](commands.md). "Commands" are the ids in the command table
-(`src/commands_table.rs`), "Settings" the sections of the settings window, "Rights" the prefixes of
-the rights catalogue (see [Rights](rights.md)). `core` is the shell itself (tabs, panes, search,
-editor, hosts, snippets, themes, the Modules page) and cannot be switched off.
+The id prefixes are those of [Commands](commands.md). "Commands" are the ids of the registry,
+"Settings" the sections of the settings window, "Rights" the prefixes of the rights catalogue (see
+[Rights](rights.md)). `core` is the shell itself (tabs, panes, search, editor, hosts, snippets,
+themes, the Modules page) and cannot be switched off. Two modules never own the same prefix.
 
-| Module | Commands | Settings | Rights | State |
-|---|---|---|---|---|
-| `ai` | `ai.*` (`toggle`, `ask`, `log`, `docs`, `level`, `agent`) | AI assistant | `ai.chat`, `ai.agent.*` (the agent rights go with `agents`) | moved |
-| `files` | `files.*` (`toggle`) | File browser | `fs.*`, `library.*` | moved |
-| `case` | `case.*` (`evidence.toggle`, `evidence.logs`, `open`, `new`, `list`, `add.pane`, `add.note`, `add.bookmarks`, `check`, `export`) | Evidence log | `evidence.record` | moved |
-| `secrets` | `secrets.*` (`details`) | Secrets | `secrets.*` | moved |
-| `checks` | none (a timer, no command) | Connection checks | none of its own | moved |
-| `soc` | `soc.*` (`timeline`, `triage`, `decode`, `iocs.find`, `iocs.block`, `iocs.copy`, `iocs.copy-defanged`) | SOC tools | `ioc.*` | moved |
-| `relay` | `relay.*` (`share.pane`, `panel`, `stop`) | Remote access | `relay.*`, `remote.*`, `share.*`, `ssh.share` | moved |
-| `broadcast` | `broadcast.*` (`menu`, `input.toggle`, `start.tab`, `start.group`, `stop`, `pick`, `click`, `result`, `copy-hosts`, `pane.toggle`) | Broadcast | none of its own | moved |
-| `agents` | `agents.*` (none yet) | Coding agents | `ai.agent.*` | moved |
-| `tunnels` | `tunnels.*` (`list`, `vpn`) | Tunnels, VPN | `tunnel.*`, `vpn.*` | moved |
-| `blocks` | `blocks.*` (`copy-output`, `copy-command`, `copy-block`, `copy-markdown`, `copy-evidence`, `add-to-case`, `save-output`, `select-output`, `open-table`, `mark-compare`, `compare-marked`, `run-again`, `create-rule`, `ask-ai`) | Command blocks | `ai.chat` (for `ask-ai`) | moved |
-| `filler` | `filler.*` (`insert`; needs `secrets`) | none | `secrets.read` | moved |
-| `presentation` | `presentation.*` (`toggle`) | Presentation mode | none of its own | moved |
-| `clipboard` | `clipboard.*` | Clipboard history | `clipboard.history` | moved |
-| `preview` | `preview.*` (`open`, `selection`, `reload`, `find`, `copy`, `source`, `wrap`, `follow`) | File preview | none of its own | moved |
+| Module | Commands | Settings | Rights |
+|---|---|---|---|
+| `ai` | `ai.*` (`toggle`, `ask`, `log`, `docs`, `level`, `agent`) | AI assistant | `ai.chat`, `ai.agent.*` (the agent rights go with `agents`) |
+| `files` | `files.*` (`toggle`) | File browser | `fs.*`, `library.*` |
+| `case` | `case.*` (`evidence.toggle`, `evidence.logs`, `open`, `new`, `list`, `add.pane`, `add.note`, `add.bookmarks`, `check`, `export`) | Evidence log | `evidence.record` |
+| `secrets` | `secrets.*` (`details`) | Secrets | `secrets.*` |
+| `checks` | none (a timer, no command) | Connection checks | none of its own |
+| `soc` | `soc.*` (`timeline`, `triage`, `decode`, `iocs.find`, `iocs.block`, `iocs.copy`, `iocs.copy-defanged`) | SOC tools | none of its own |
+| `relay` | `relay.*` (`share.pane`, `panel`, `stop`) | Remote access | `relay.*`, `remote.*`, `share.*` |
+| `broadcast` | `broadcast.*` (`menu`, `input.toggle`, `start.tab`, `start.group`, `stop`, `pick`, `click`, `result`, `copy-hosts`, `pane.toggle`) | Broadcast | none of its own |
+| `agents` | none | Coding agents | `ai.agent.*` |
+| `tunnels` | `tunnels.*` (`list`, `vpn`) | Tunnels, VPN | `tunnel.*`, `vpn.*` |
+| `blocks` | `blocks.*` (`copy-output`, `copy-command`, `copy-block`, `copy-markdown`, `copy-evidence`, `add-to-case`, `save-output`, `select-output`, `open-table`, `mark-compare`, `compare-marked`, `run-again`, `create-rule`, `ask-ai`) | Command blocks | `ai.chat` (for `ask-ai`) |
+| `filler` | `filler.*` (`insert`; needs `secrets`) | none | `secrets.read` |
+| `presentation` | `presentation.*` (`toggle`) | Presentation mode | none of its own |
+| `clipboard` | `clipboard.*` | Clipboard history | `clipboard.history` |
+| `preview` | `preview.*` (`open`, `selection`, `reload`, `find`, `copy`, `source`, `wrap`, `follow`) | File preview | none of its own |
 
-*Switchable* means the module is in the registry, owns its table rows and settings sections and
-can be switched off on the Modules page. *Moved* means its code, texts and manifest live in its
-folder. The agent that moves a module takes its prefixes from this table; two modules never own
-the same prefix. `case`, `secrets`, `checks` and `filler` have moved too: the feature's code is in
-`src/modules/<name>/` (the pure parts in `file/`, `evidence/`, `vault/`, `providers/`, `engine/`,
-`profiles/`), its commands and default shortcuts are in its `module.rs` and no longer rows of the
-command table, and its German texts of its own are tables in the folder (`de_*.rs`) beside the
-Fluent files. Off, they stop as follows: `case` ends the running evidence logs (each log is finished
-and kept), closes its cards, lets go of the open case and starts no automatic log, no clean-up of old
-logs and no "Add to case" or "Copy block as evidence"; `secrets` locks the vault (key and values are
-wiped, the file stays), locks the password managers, closes the socket for scripts and refuses a
-request that still arrives, and drops an unlock that was on its way; `filler` drops its offer and
-types nothing (it needs `secrets`, so it goes off first, and cannot come on while `secrets` is off);
-`checks` ends the runs under way, drops the badges and cards and stops the timer. Their settings sections stay
-rows of the core table with the module as owner: the page is gone while the module is off, the values
-stay.
+## What a module does when it is off
 
-`preview` (the file preview pane, `src/modules/preview/`) is the second module that
-has moved: its commands stay rows of the command table with the module as owner, its settings
-section is owned by it, and its pane type is in its manifest. Switched off, its open previews are
-dropped from memory and their panes show the placeholder of an unknown pane type.
+Everything of a module goes: commands, shortcuts, menu and palette entries, bar items, its settings
+section or page, and its background work. Its data and its settings values stay. What the work is,
+by module:
 
-`files`, `agents` and `ai` have moved as well (`src/modules/files/`, `src/modules/agents/`, `src/modules/ai/`).
+- `case` ends the running evidence logs (each log is finished and kept), closes its cards, lets go
+  of the open case, starts no automatic log, no clean-up of old logs and no "Add to case" or "Copy
+  block as evidence".
+- `secrets` locks the vault (key and values are wiped, the file stays), locks the password managers,
+  closes the socket for scripts and refuses a request that still arrives, and drops an unlock that
+  was on its way. `filler` drops its offer and types nothing; it needs `secrets`, so it goes off
+  first and cannot come on while `secrets` is off.
+- `checks` ends the runs under way, drops the badges and cards and stops the timer.
+- `preview` drops its open previews from memory; their panes show the placeholder of an unknown
+  pane type.
+- `files` closes the panel in every window and drops its listing, its SFTP sessions and its running
+  copies; the folder-follow timer stops. The "Preview in pane" button needs `preview` on.
+- `agents` has no command. Nothing is looked at, marked, listed in the palette or offered to
+  resume: the detection forgets every agent, the waiting marks leave the tabs and the timer stops.
+  The saved resume list stays.
+- `ai` stops every request and job (the AI gate refuses with the policy): the chat, the agent run,
+  the documentation job and a running semantic search are cancelled, the panels close and all AI
+  entries leave the menus. The semantic search and "Ask AI about this block" go through the same
+  gate and refuse while `ai` is off. The history, the levels file and the keys stay.
+- `relay` stops everything that listens or stays connected: shares, watched panes, offers and guest
+  codes end (the emergency stop), the device sessions and all relay connections close, the remote
+  end of the window stops with its direct listeners, a pairing that waits is dropped and the device
+  key leaves the memory. The session service (it serves the kept shells while no window is open)
+  reads `modules.toml` and starts no remote end while `relay` is off. The paired devices,
+  `relays.toml` and the keys in the keyring stay.
+- `tunnels` asks every ssh tunnel to stop like its "Stop" button does (SIGTERM, SIGKILL after the
+  grace time), closes the list and gives every pane in a VPN a plain shell again. `tunnels.toml`,
+  `vpn.toml` and the keys stay. The pages Tunnels and VPN belong to it.
+- `broadcast` ends every running broadcast and refuses to start one.
+- `blocks` removes the header of a block, the block menu and the entries for a block; nothing acts
+  on a block. The detection of blocks is the core's: done notices, the jump between prompts, the
+  evidence log and the SOC tools read the blocks whether the module is on or not.
+- `soc` has no command, palette entry or settings section; the context menu has no "Decode
+  selection", "Find IOCs" or "Copy IOC", the terminal marks no indicator, and its cards close (a
+  triage set that runs is stopped with Ctrl+C first). The triage sets of the user and what the case
+  file already holds stay. "Copy IOC" and "Copy IOC defanged" are entries of the menu on a marked
+  indicator only, so the palette does not offer them.
+- `presentation` ends a running mode explicitly (with a notice) and nothing can switch it on. The
+  masking engine is core security infrastructure and stays: it masks everything else whether or not
+  the module is on.
+- `clipboard` stops remembering copies.
 
-- `files` owns the toggle command with its shortcut. Switched off, the panel closes in every window and drops its
-  listing, its SFTP sessions and its running copies, and the folder-follow timer stops. The "Preview in pane" button
-  needs `preview` on; the file browser works without it.
-- `agents` has no command. Switched off, nothing is looked at, marked, listed in the palette or offered to resume:
-  the detection forgets every agent, the waiting marks leave the tabs and the timer stops. The saved resume list stays.
-- `ai` owns `ai.toggle` (shortcut), `ai.log`, `ai.docs` and `ai.agent`. Switched off, every request and every job
-  stops (the AI gate refuses with the policy), the chat, the agent run, the documentation job and a running
-  semantic search are cancelled and dropped, the panels close, and all AI entries leave the menus. The AI settings
-  page and its levels on the Privacy page are gone. The semantic search and "Ask AI about this block" belong to
-  other modules but go through the AI gate; they are hidden and refuse while `ai` is off. The history, the levels
-  file and the keys stay.
-- `ai.ask` and `ai.level` are entries of the context menu only. There is no menu-only flag for module commands, so
-  they stay rows of the command table with `ai` as owner.
-
-`relay` and `tunnels` have moved with their code (`src/modules/relay/`, `src/modules/tunnels/`): their
-commands are in `contributes()`, their texts in their `locales/`, and the texts of the pages stay
-`tr()` texts of the central tables for now. Two things are new for such a module:
-
-- **Pages.** A settings page that is not a generated section (Remote access, Tunnels, VPN) belongs
-  to a module (`Category::owner`). Switched off, its tab, its entry in the palette and its search
-  hits are gone and a stale link to it is ignored; the open settings window follows the switch.
-- **Menu entries with a state.** "Share pane…", "SSH tunnels…" and "VPN for this pane…" change their
-  label with the state of the pane, so they stay entries of the core menu; they belong to the
-  module through their command and are hidden with it.
-
-What `relay` stops when it goes off, so that nothing listens and nothing stays connected: shares,
-watched panes, offers and guest codes end (the emergency stop), the device sessions and all relay
-connections close, the remote end of the window stops with its direct listeners, a pairing that
-waits is dropped and the device key leaves the memory. The session service (it serves the kept
-shells while no window is open) reads `modules.toml` and starts no remote end while `relay` is off.
-The paired devices, `relays.toml` and the keys in the keyring stay. A relay administration job that
-is already running ends by itself.
-
-What `tunnels` stops: every ssh tunnel is asked to stop like its "Stop" button does (SIGTERM, SIGKILL
-after the grace time), the list closes, and every pane in a VPN gets a plain shell again. `tunnels.toml`,
-`vpn.toml` and the keys stay.
-
-`broadcast` has moved: its code is `src/modules/broadcast/` (`ring.rs`, `app.rs`, `menu.rs`, `pick.rs`,
-`save.rs`, `saved.rs`, `history.rs`, `filter.rs`), its ten commands are in its `module.rs`, and its texts are
-its own Fluent files. `App::set_ring` is the only way into a broadcast and refuses while the module is off;
-switching it off ends every running broadcast.
-
-`blocks` has moved: its code (the header of a block, the state a pane keeps about its blocks, copy, save,
-rerun) is `src/modules/blocks/`, its fourteen commands are in its `module.rs`, and its texts are its own Fluent files.
-Switched off, the header of a block, the block menu, the entries for a block in the context menu, the
-palette entries and the settings section are gone, and nothing acts on a block. The detection of the
-blocks (`blocks.rs`) is the core's: done notices, the jump between prompts, the evidence log and the SOC
-tools read the blocks whether the module is on or not, so they keep working. `soc.iocs.block` is the SOC module's.
-
-`soc` has moved: the decoder, the IOC search and marks, the timeline and the triage sets live in
-`src/modules/soc/`, its seven commands are in its `module.rs`, and its texts are its own Fluent files.
-Switched off, it has no command, palette entry or settings section, the context menu has no "Decode
-selection", "Find IOCs" or "Copy IOC", the terminal marks no indicator, and its cards close (a triage
-set that runs is stopped with Ctrl+C first). The settings, the triage sets of the user and what the case
-file already holds stay. "Copy IOC" and "Copy IOC defanged" are entries of the menu on a marked
-indicator only; their `when` is `false`, so the palette does not offer them.
-
-`presentation` has moved too: the command with its shortcut (`presentation.toggle`), the header button
-with its menu and the settings rows live in `src/modules/presentation/`. The masking engine (`present.rs`,
-`present_view.rs`, `present_app.rs`) is core security infrastructure and stays: it masks everything else
-whether or not the module is on. Switching the module off while presentation mode is on ends the mode
-explicitly (with a notice); nothing can switch the mode on while the module is off.
-
-The texts of a module that has moved are Fluent messages. Code that has no `App` reads them with
-`crate::modules::mt("<module>", "<id>")` (a `&'static str`), `mta` (text arguments) and `mtn` (a count that
-picks the plural form); the central table `src/i18n/de_*.rs` no longer holds them. Inside a module the
-helpers `t`, `ta` and `tn` of its `mod.rs` do the same for its own id. Words that several modules or the core use
-("Cancel", "Delete", …) stay in the central table. A test checks that every id a module asks for is in both of its
-Fluent files and that the two files have the same ids.
-
-## Notes for the plugin wiring
-
-A plugin module is added with `ModulesApp::registry_mut().add(manifest)` and its texts with
-`catalog_mut()`; after that `App::modules_changed()` re-applies commands, shortcuts, menus and the
-page. The choices in `modules.toml` are applied when the module is added (`apply_choices`). The
-entries a module adds to the pane menu are sent to `Message::Module`, the same path as the
-built-in ones.
+A settings page that is not a generated section (Remote access, Tunnels, VPN) belongs to a module:
+switched off, its tab, its entry in the palette and its search hits are gone, and the open
+settings window follows the switch. "Share pane…", "SSH tunnels…" and "VPN for this pane…" change
+their label with the state of the pane, so they are entries of the core menu; they belong to the
+module through their command and are hidden with it.
 
 ## Mark patterns
 
@@ -294,5 +231,5 @@ bar to remove them.
 - **Reset** drops your order and returns to the defaults.
 - An item belongs to one bar and cannot be dragged into another.
 
-The order is a JSON file (`"format": 1`). A damaged, too large or inconsistent file is refused
-as a whole.
+The choice is kept in `bars.toml` (see [Customise](customize.md#the-file)). A damaged, too large or
+inconsistent file is refused as a whole.

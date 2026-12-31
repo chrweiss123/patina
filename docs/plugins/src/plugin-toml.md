@@ -60,7 +60,8 @@ These rules tie the lists together:
 - A list needs its right and a right needs its list: `sidebar` needs `dock.sidebar`, `pane` needs
   `dock.pane`, and so on (`dock.pane.header`, `dock.pane.footer`, `dock.mark`, `dock.hover`,
   `dock.menu`, `dock.command`, `dock.topbar`, `dock.statusbar`). `[[settings]]` needs
-  `dock.settings`, and the other way round. `dock.refresh` needs no list.
+  `dock.settings`, and the other way round. `net.fetch` needs a `[net]` target and the right
+  `settings` a `[[settings]]` page, both ways too. `dock.refresh` needs no list.
 - When the plugin starts, Patina compares what `init` registers with `[docks]` and the settings
   pages. More, less or other ids refuse the plugin, and the message lists every difference. The
   user decided about the rights on the strength of this file, so the plugin cannot add more later.

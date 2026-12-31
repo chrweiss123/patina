@@ -176,7 +176,7 @@ setting-interval = Poll interval
 setting-interval-help = Seconds between two polls.
 ";
 
-const ALARMS_LUA: &str = r#"
+pub const ALARMS_LUA: &str = r#"
 local alarms = {
   { id = "ALM-1042", text = "Disk almost full on db-nbg-03", sev = "danger" },
   { id = "ALM-1043", text = "Certificate expires in 6 days", sev = "warning" },

@@ -7,7 +7,7 @@
 //! Switched off, the module adds nothing: no command in the palette, no shortcut, no entry in the
 //! context menu (the app hides it with the module), no settings section, and the open previews
 //! are dropped from memory. A pane that is already open keeps its place and its path (it shows
-//! the placeholder of an unknown pane type); switched on again, the pane gets its view back.
+//! the placeholder of an unknown pane type) and reads its file again when the module is on.
 
 use patina_docks::{Contributions, PaneType};
 use patina_ids::{CommandId, MsgRef, PaneKind};

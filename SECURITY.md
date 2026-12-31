@@ -14,13 +14,14 @@ or built.
 
 | Version                          | Supported |
 |----------------------------------|-----------|
-| 2.6.x                            | yes       |
-| 2.0.x – 2.5.x                    | no (update to 2.6.x; relay protocol 2 needs Patina and patina-relay 2.3 or newer) |
+| 3.0.x                            | yes       |
+| 2.5.x                            | yes (the last version that reads your files of 2.x; 3.0 reads none, see [Upgrading to 3.0](docs/upgrading-to-3.md)) |
+| 2.0.x – 2.4.x                    | no (update to 2.5.x or 3.0; relay protocol 2 needs Patina and patina-relay 2.3 or newer) |
 | 2.0.0-alpha.N, 2.0.0-beta.N      | no        |
 | 1.0.x                            | no (the update check offers 2.0; it reads the files of 1.x unchanged) |
 | < 1.0                            | no        |
 
-Only the latest release gets fixes. Please update before reporting. Alpha,
+Only the latest release of a supported line gets fixes. Please update before reporting. Alpha,
 beta and release candidate versions (`X.Y.Z-alpha.N`, `-beta.N`, `-rc.N`) are
 not releases: they are for testing. An installed pre-release of 2.0 is
 offered 2.0.0 by the update check: update to 2.0.x.
@@ -55,7 +56,7 @@ Patina has: code from someone else that runs inside it. They are kept small:
   it was given. A Lua script sees `string`, `table`, `math`, `utf8` and the
   table `patina`; no bytecode is ever loaded, and `require` finds only the
   files of its own package. Every call runs in a fresh instance with 128 MiB
-  of memory, a fuel budget of 2·10⁹ and a wall-clock limit of 2 seconds;
+  of memory, a fuel budget of 2·10⁹ and a wall-clock limit of 5 seconds;
   nothing carries over to the next call except what the plugin keeps in its
   store. Every plugin runs on its own thread with a queue of 64 calls, so a slow
   plugin delays no other (at most 256 plugins run at once); a trap, an
@@ -84,6 +85,16 @@ Patina has: code from someone else that runs inside it. They are kept small:
   through the rights check of whoever runs it. Marks use patterns of a
   linear-time matcher with a size limit. Texts from a plugin are plain text
   and masked in presentation mode like all others.
+- **Dock points.** Each place a plugin may add to has a right of its own, and
+  what it draws is drawn by Patina in a frame that names the plugin, so a
+  plugin cannot pass for a dialog, a rights card or a secret prompt of Patina.
+  Text a plugin sends into a pane goes to the user whole, in the card of the
+  password guard, before anything is typed. Marks scan a bounded part of the
+  screen (rules with a linear-time matcher; marks decided in code need
+  `pane.read` and never run while the presentation mode is on); hover cards are
+  rate-limited. What is delivered without a call (events, mark text) stops at
+  once when the user or the policy takes the right away, and in presentation
+  mode the names in events are masked.
 - **Network.** `net.fetch` reaches only the targets of `[net]` that the user
   approved for this plugin, over HTTPS with the certificates of the system,
   and the system policy can narrow them (`only = ["net.fetch=host:443"]`).
@@ -92,9 +103,10 @@ Patina has: code from someone else that runs inside it. They are kept small:
   plugin never sees it; a plugin can only ask whether a secret exists.
 - **Archive.** A `.patina-plugin` file is a strict tar subset: no compression,
   fixed member names that the manifest must list one by one, no link, no
-  path with `..`, size limits per member (component 8 MiB, whole package
+  path with `..`, size limits per member (component 16 MiB, whole package
   24 MiB), a `HASHES` list over every file. It is checked completely before
-  anything is written and unpacked into a folder of Patina's own (folders
+  anything is written; a component must also compile within 60 seconds, on a
+  helper thread of its own and never on a plugin's worker, and it is unpacked into a folder of Patina's own (folders
   700, files 600). Every start checks the installed files, their hashes and
   the signer again.
 - **Signatures.** A package is signed with a hybrid key (Ed25519 and
@@ -111,8 +123,8 @@ Patina has: code from someone else that runs inside it. They are kept small:
 - **Off switches.** `patina --no-plugins` or `PATINA_NO_PLUGINS=1` start a
   separate Patina without any plugin; `[plugins] enabled = false` switches
   all of them off.
-- **Plugin tool.** `patina --plugin-tool` (keygen, pack, verify, index,
-  fingerprint) makes and checks packages and repositories offline. It never
+- **Plugin tool.** `patina --plugin-tool` (keygen, fingerprint, pack, sign, index,
+  verify) makes and checks packages and repositories offline. It never
   installs anything and touches no installed plugin.
 
 ## Plugin repositories
@@ -602,10 +614,6 @@ Patina 3.0 has one rights engine and the system policy is written in its terms. 
 - **The log.** The decision log of the engine (2000 lines) holds names of rights, subjects and
   resources, never secret values, commands or reasons.
 
-The description of the policy below is that of 2.x; where it names keys such as
-`deny_rights`, `allowed_servers` or `[plugin_repos]`, read the rule from the table in
-[System policy](docs/policy.md) instead.
-
 ## System policy
 
 An administrator can limit Patina for every user of a machine with
@@ -636,24 +644,23 @@ every key.
 - **Fixed path.** No environment variable or option changes the path; tests
   use a constructor that exists only in test builds and never read `/etc`.
   The policy is read once at start (changes apply from the next start); only
-  the session service reads `[sessions]` again while it runs.
+  the session service reads the policy again while it runs.
 - **Enforced where it happens.** The plugin review and the install refuse a
   plugin that is not allowed; loading skips it (a plugin allowed by its key
   still has its signature checked with that key); every plugin action goes
   through the rights check, which includes the policy; every plugin request is
-  checked against the allowed servers right before it would be made; every
+  checked against the `net.fetch` rules right before it would be made; every
   repository request is checked against the rights `plugin.repo.use` and
-  `plugin.repo.add` before it is made;
-  the ssh command of a tunnel is not built when `[tunnels]` forbids it; an
-  evidence log does not start (by hand, by the shortcut or automatically) when
-  `[recording]` forbids it, and the input history is neither read nor written
-  when `[input_editor]` keeps it off the disk; the
-  update install refuses, and so does the root step that pkexec starts (it
-  reads the policy with the same check). `[ai]`, `[vpn]`, `[remote]` and
-  `[library]` are checked by their feature before it connects or starts (see
-  the sections below). The settings only show it (greyed
-  out, "Set by the system policy"). The user's own choices stay in their
-  files and count again when the policy allows them.
+  `plugin.repo.add` before it is made; the ssh command of a tunnel is not
+  built when `tunnel.*` is denied; an evidence log does not start (by hand, by
+  the shortcut or automatically) when `evidence.record` is denied, and the
+  input history is neither read nor written when `input.history.file` is
+  denied; the update install refuses, and so does the root step that pkexec
+  starts (it reads the policy with the same check). The AI, the VPN, remote
+  access and live sharing and team libraries check their rights before they
+  connect or start (see the sections below). The settings only show it
+  (greyed out, "Set by the system policy"). The user's own choices stay in
+  their files and count again when the policy allows them.
 - **Limit.** The policy binds Patina, not the user: a user can run another
   build of Patina without it. It is a guardrail against accidents, plugins
   and remote parties, not a sandbox against the local user.
@@ -730,7 +737,8 @@ every key.
   engine with a time limit per line; a line that cannot be searched in time is
   masked whole (fail closed). The masking is display-only: programs in the
   panes, the shell, logs, recordings, case files and saved files keep the real
-  data, and plugins reading the screen get the real text. Not masked: short
+  data, and plugins that may read a pane get the real text (the names in the events
+  they get are masked). Not masked: short
   host or user names Patina does not know, a value cut at the edge of a shortened text,
   desktop dialogs and other applications. Detection is pattern-based and can
   miss secrets in unusual shapes. It is no access control. Masked values are
@@ -772,8 +780,8 @@ every key.
   `Match` block, `CanonicalizeHostname`, unknown `%` tokens, an unresolvable
   `Include`), the host is not checked and `ssh -G` (which evaluates
   `Match exec` and so runs commands) runs only when the user clicks "Resolve
-  with ssh -G" for that one host. `~/.ssh/config` is never written; tags are
-  stored in `host-tags.txt` (0600) beside the config file. Connect uses the
+  with ssh -G" for that one host. `~/.ssh/config` is never written; tags and groups
+  you add are stored in `inventory.json` (0600, see "Host lists and notes"). Connect uses the
   host picker's validated argument vector, never a shell.
 
 - **File browser (SFTP).** The file browser ([docs](docs/file-browser.md))
@@ -1047,9 +1055,10 @@ every key.
 
 ## Host info (2.1)
 
-- **Text from others is only shown.** `host-info.toml` may come from a team
-  library. It is read with a size cap (256 KiB, 500 entries); an entry that
-  breaks a rule is left out and the file is then never rewritten. Texts keep only
+- **Text from others is only shown.** A host info entry may come from a team
+  library (`host-info/<name>.toml`). The entries live in `inventory.json`, read
+  with a size cap and at most 500 entries; an entry that breaks a rule is left
+  out and the file is then never overwritten. Texts keep only
   line breaks and tabs: control and invisible (direction) characters are removed.
   The Markdown subset renders headings, lists, emphasis, code and links; nothing
   in a note runs or is sent anywhere.
@@ -1784,8 +1793,7 @@ environment) or that is approved by mistake.
   evidence log, exports, copies, the clipboard history and the AI assistant
   treat it like a vault value, plugins get it as `[SECRET]` in everything a
   request holds (screen, selection, command, rule event data, channels and the
-  answers of servers; one place builds every request), and the IOC card sends
-  no such value to a lookup plugin. The matching ignores case (a password that
+  answers of servers; one place builds every request). The matching ignores case (a password that
   reads as a domain is found in any spelling) and costs one linear pass. What
   Patina does not read, it cannot know: a value another program prints from a
   manager is masked only after Patina read it too. Values of password managers
@@ -1818,7 +1826,8 @@ See also the [Security](docs/security.md) page of the documentation.
   host question (input line, typed keys, pastes, snippets, plugin texts) asks
   for every pane Patina shows as live (the LIVE mark and the red count of the
   input line: opened for a live host, or its host, its prompt's host or the
-  ssh/tsh started in its shell matches the live pattern), in every window.
+  ssh/tsh started in its shell matches the live pattern, or the host has the
+  tag `live`), in every window.
   While it is open, input for its panes from every other window is held back,
   and "Run" sends exactly the line it showed, to exactly the panes it listed;
   it sends nothing when one of them left the broadcast meanwhile. Click mode
@@ -1850,10 +1859,11 @@ See also the [Security](docs/security.md) page of the documentation.
   export or a log) and wiped when they go. A copy in which the redaction finds
   a secret, and one-time codes, are never kept; nothing is kept while
   presentation mode is on. Plugins cannot read it; choosing an entry only
-  copies it. The system policy can turn it off (`[clipboard] history`).
+  copies it. The system policy can turn it off (`clipboard.history`).
 - **Export and import.** Export files get mode 600 and are never written over
   an existing file or through a link. They never hold the session, histories,
-  secrets, the signing keys remembered for plugins, the rights given to plugins,
+  secrets, plugins (their packages, consent, rights and stored data, or the
+  signing keys remembered for them),
   host lists marked "Only on this device" (nor their hosts in layouts,
   snippets and saved broadcast selections, nor notes only they hold) or the
   settings of this computer (font size, interface size, blur, log level,
@@ -1868,24 +1878,27 @@ See also the [Security](docs/security.md) page of the documentation.
   arguments, evidence logs that start by themselves, the redaction defaults,
   "Delete evidence logs after", which makes the clean-up delete logs, keeping
   shells running in the background, and shared ssh connections with the hosts
-  kept out of them) and never installs or grants a
-  plugin by itself: every plugin goes through the install review again, with
-  its signature checked; only the rights and servers the other computer
-  granted are ticked, and an update from another publisher starts with the
-  low-risk rights and every server off. Before an
+  kept out of them). A file with plugin parts is
+  refused: plugins are never part of an export, so an import cannot install or
+  grant one. Before an
   import changes anything, the areas it touches (and the whole `config.toml`
   when settings are imported) are backed up to
   `~/.local/state/patina/backups/` (folder 700, files 600, the newest five
   kept); without a backup nothing is imported.
 - **Host lists and notes.** Host and user names are checked strictly at every
-  entry point (dialog, settings, `hosts.toml`, your own login name) and reach
+  entry point (dialog, settings, `inventory.json`, your own login name) and reach
   `ssh`/`tsh` only as arguments after `--`, never through a shell; "Own user"
   is looked up locally and never stored. Find and replace in the host dialog
   is plain text, and only valid results can be applied; nothing connects
   before "Open". Notes are cleaned to one plain line (control and invisible
   characters removed, at most 120 characters) and only drawn as text.
-  `hosts.toml` stays mode 600, written atomically, backed up before a rewrite
-  that would lose content and never overwritten when it could not be read.
+  `inventory.json` (the typed-in hosts, tags, groups, notes and host info) stays
+  mode 600 and is written atomically. It is read with a size cap (8 MiB) and
+  strictly: an unknown key, a wrong type or a newer version refuses the whole
+  file, which is then never overwritten; a single entry that breaks a rule is
+  left out. The hosts of `~/.ssh/config` are only read, with `Include` limited
+  to your home folder and `/etc/ssh`, no link out and bounded loops and depth.
+  The files of 2.x (`hosts.toml`, `host-info.toml`, `host-tags.txt`) are not read.
 - **Done notice.** The notice and the tab mark for a long command name the
   pane by what Patina knows (its name, its host, the checked `user@host` of its
   prompt, the tab number), never by a command, title or output. Desktop
@@ -1970,8 +1983,9 @@ See also the [Security](docs/security.md) page of the documentation.
   offered version is still a plain release, checked exactly as above, and
   nothing older than the installed version is ever offered.
 - **Network.** Patina connects only for the update check, for plugin
-  repositories (see "Plugin repositories"), for requests of plugins to
-  servers you approved (see "Network right"), for AI providers and
+  repositories (see "Plugin repositories"; only on your click, or once a day
+  for a repository you switched that on for), for requests of plugins to
+  servers you approved (see "Plugins", Network), for AI providers and
   documentation targets you approved (see "AI assistant (2.0)"), for team
   libraries at the address you entered, for the relays you registered or the
   system policy presets and the direct path on the addresses you approved
@@ -2040,6 +2054,11 @@ every release tag, and every night; a push to a work branch runs the fast checks
 (formatting, clippy, the tests in English and German, the fuzz targets over their seeds;
 for a change to the documentation alone only the documentation checks):
 
+- Where the fast checks run: on GitHub's runners, or, when the repository variable `CI_RUNNER`
+  is set, on self-hosted runners of the build VM (`ci/runner/`): locked-down containers (no
+  capabilities, read-only root file system, only TCP 80 and 443 and DNS out, an empty home for
+  every job) that get no secret, only push events of this repository and never a pull request.
+  Nothing that goes into a release is built there.
 - The test suite (cargo-nextest, every test in a process of its own, a time limit per
   test), with zsh and fish installed for the shell
   integration tests, and again on Arch Linux with German as the system
@@ -2121,9 +2140,12 @@ minisign -Vm <file> -P RWRkA0pqWKUD4hkGAuf8KcUeRlD/dLcItPYUhpc8XAjCQ5dXlivoXBOx
 ```
 
 The built-in updater installs only packages signed with this key (see
-"Updates" under "Other protections"). The same job signs the example plugins and the list of the official
-plugin repository (<https://chrweiss123.github.io/patina/plugins/>) with this
-key and checks them against `assets/minisign.pub` before they are published.
+"Updates" under "Other protections"). The same job builds the official plugin repository
+(<https://chrweiss123.github.io/patina/plugins/>): the example plugins and the
+list, signed with a key of their own (hybrid Ed25519 and ML-DSA-87, the secret
+`PLUGIN_REPO_KEY` of the release environment, never the minisign key), checked
+against `assets/plugin-repo.pub` before they are published. Patina has no
+repository built in: a user adds it with the fingerprint of that key.
 
 Only plain versions `vX.Y.Z` are published. A pre-release (alpha
 `X.Y.Z-alpha.N`, beta `X.Y.Z-beta.N` or release candidate `X.Y.Z-rc.N`) is

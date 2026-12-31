@@ -331,3 +331,180 @@ fn every_item_changes_exactly_its_setting() {
     }
     assert!(checked > 60, "{checked}");
 }
+
+/// Texts with quotes, backslashes, `#`, `=`, brackets and non-ASCII characters in every text and
+/// list setting: what the settings keep comes back from `settings.toml` unchanged and unreported.
+#[test]
+fn hostile_texts_survive_the_settings_file() {
+    use super::file::{overlay, text_for, Read_};
+    let nasty = [
+        "",
+        "a\"b",
+        "back\\slash",
+        "tab\there",
+        "ä日本語🙂",
+        "#hash",
+        "a = b",
+        "[x]",
+        "'single'",
+        "a,b",
+        "~/x",
+        "line # not comment",
+        "\"",
+        "\\",
+        "\\\"",
+        "[[x]]",
+        "a]b",
+        "key=val",
+    ];
+    let long = "x".repeat(300);
+    let schema = core_schema();
+    let mut bad = Vec::new();
+    for item in schema.items() {
+        let candidates: Vec<Value> = match &item.kind {
+            Kind::Text { .. } | Kind::Path => nasty
+                .iter()
+                .copied()
+                .chain([long.as_str()])
+                .map(|t| Value::Text(t.to_owned()))
+                .collect(),
+            Kind::List(inner) if matches!(**inner, Kind::Text { .. } | Kind::Path) => nasty
+                .iter()
+                .filter(|t| !t.is_empty())
+                .map(|t| {
+                    Value::List(vec![
+                        Value::Text((*t).to_owned()),
+                        Value::Text(format!("{t}2")),
+                    ])
+                })
+                .collect(),
+            _ => continue,
+        };
+        for value in candidates {
+            let Ok(value) = item.kind.validate(&value) else {
+                continue;
+            };
+            // The settings may normalise (trim, drop unknown names); the file must keep what they kept.
+            let settings = apply(&Settings::default(), [(item.key.as_str(), &value)]);
+            let kept = plain_values(&settings)[&item.key].clone();
+            let text = text_for(&settings, None);
+            let report = overlay(
+                config::LoadReport::default(),
+                &Settings::default(),
+                Read_::Text(text.clone()),
+            );
+            let back = plain_values(&report.settings)[&item.key].clone();
+            if back != kept || !report.notices.is_empty() {
+                bad.push(format!(
+                    "{}: {kept:?} -> {back:?} {:?}\n{text}",
+                    item.key, report.notices
+                ));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+fn a_text_typed_into_a_plugin_setting_is_handed_on_when_typing_pauses() {
+    use super::items::{intern, Msg, Out, State};
+    use std::time::{Duration, Instant};
+    let mut schema = core_schema();
+    let section = patina_settings::Section::new("plugin.demo", "plugin.demo", "demo-title", 900)
+        .item(patina_settings::Item::new(
+            "plugin.demo.url",
+            "demo-url",
+            Kind::Text {
+                secret: false,
+                multiline: false,
+            },
+            Value::Text(String::new()),
+        ));
+    schema.add_section(section).unwrap();
+    let base = Settings::default();
+    let mut values = plain_values(&base);
+    values.insert("plugin.demo.url".to_owned(), Value::Text(String::new()));
+    let key = intern("plugin.demo.url").unwrap();
+    let mut state = State::default();
+    assert!(state
+        .update(
+            Msg::Text(key, "https://x.example".to_owned()),
+            &schema,
+            &base,
+            &values
+        )
+        .is_none());
+    let later = Instant::now() + Duration::from_secs(10);
+    let out = state.update(Msg::Tick(later), &schema, &base, &values);
+    assert_eq!(
+        out,
+        Some(Out::Extra(vec![(
+            "plugin.demo.url".to_owned(),
+            Value::Text("https://x.example".to_owned())
+        )]))
+    );
+}
+
+mod protected_file {
+    use super::*;
+    use crate::config::{Backups, Saved};
+    use crate::test_dir::TempDir;
+
+    fn save(dir: &TempDir, settings: &Settings, backups: &mut Backups) -> Saved {
+        config::save(&dir.0.join("config.toml"), settings, backups).expect("saved")
+    }
+
+    #[test]
+    fn a_hand_written_settings_file_is_backed_up_before_it_is_rewritten() {
+        let dir = TempDir::new();
+        let path = dir.0.join("settings.toml");
+        let backup = dir.0.join("settings.toml.bak");
+        let mine = "# my own notes\n[hosts]\nper_tab = 31\nthis is not a setting\n";
+        std::fs::write(&path, mine).unwrap();
+        let mut settings = Settings::default();
+        settings.extras.visual_bell = true;
+        let mut backups = Backups::default();
+        let saved = save(&dir, &settings, &mut backups);
+        assert_eq!(saved, Saved::BackedUp(backup.clone()));
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), mine);
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("visual_bell = true"));
+        // The file is Patina's own now: another save needs no backup and keeps the first one.
+        settings.hosts.per_tab = 30;
+        assert_eq!(save(&dir, &settings, &mut backups), Saved::Written);
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), mine);
+    }
+
+    #[test]
+    fn a_settings_file_that_is_no_text_is_backed_up_not_lost() {
+        let dir = TempDir::new();
+        let bytes = b"[hosts]\nper_tab = 31 # caf\xe9\n".to_vec();
+        std::fs::write(dir.0.join("settings.toml"), &bytes).unwrap();
+        let saved = save(&dir, &Settings::default(), &mut Backups::default());
+        assert!(matches!(saved, Saved::BackedUp(_)), "{saved:?}");
+        assert_eq!(
+            std::fs::read(dir.0.join("settings.toml.bak")).unwrap(),
+            bytes
+        );
+    }
+
+    #[test]
+    fn a_file_patina_wrote_or_a_missing_one_needs_no_backup() {
+        let dir = TempDir::new();
+        let mut settings = Settings::default();
+        settings.hosts.per_tab = 30;
+        let mut backups = Backups::default();
+        assert_eq!(save(&dir, &settings, &mut backups), Saved::Written);
+        settings.extras.visual_bell = true;
+        assert_eq!(save(&dir, &settings, &mut backups), Saved::Written);
+        // Keys it does not know, and a value it refuses, are no reason for a copy.
+        std::fs::write(
+            dir.0.join("settings.toml"),
+            "[future]\nthing = 3\n[hosts]\nper_tab = \"many\"\n",
+        )
+        .unwrap();
+        assert_eq!(save(&dir, &settings, &mut backups), Saved::Written);
+        assert!(!dir.0.join("settings.toml.bak").exists());
+    }
+}
