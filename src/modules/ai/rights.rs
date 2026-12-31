@@ -36,6 +36,34 @@ impl ExecPlace {
     }
 }
 
+/// What happens to the conversation of an ended session (`[agent] keep_history`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KeepHistory {
+    /// Nothing is kept: the conversation is dropped from memory.
+    Off,
+    /// The user is asked: "Save this session to the case file?" (Save / Discard).
+    #[default]
+    Ask,
+    /// The redacted transcript is appended to the open case file as one entry.
+    Case,
+}
+
+impl KeepHistory {
+    pub const ALL: [KeepHistory; 3] = [KeepHistory::Off, KeepHistory::Ask, KeepHistory::Case];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            KeepHistory::Off => "off",
+            KeepHistory::Ask => "ask",
+            KeepHistory::Case => "case",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<KeepHistory> {
+        Self::ALL.into_iter().find(|keep| keep.id() == id)
+    }
+}
+
 /// What the agent may do, lowest first.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rights {

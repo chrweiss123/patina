@@ -555,6 +555,10 @@ pub enum CloseWhy {
     /// Closing ends Patina while shells are held by the session service (persistent
     /// sessions): keep them running, or end them all.
     KeepShells,
+    /// Closing ends Patina while this many AI sessions hold a conversation that the case file
+    /// could keep (`[agent] keep_history = ask`). Both answers go on closing: the first button
+    /// ("Discard", the default) drops the conversation, the second saves it first.
+    AiHistory(usize),
     /// Closing ends Patina while this many SSH tunnels run.
     Tunnels(usize),
 }
@@ -617,6 +621,7 @@ pub fn question(why: &CloseWhy) -> String {
             tr("Programs are still running in this window. Close it anyway?").to_owned()
         }
         CloseWhy::KeepShells => tr("Keep your shells running?").to_owned(),
+        CloseWhy::AiHistory(_) => crate::modules::ai::t("history-offer-question").to_owned(),
         CloseWhy::Tunnels(1) => tr("An SSH tunnel is active. Quit Patina and stop it?").to_owned(),
         CloseWhy::Tunnels(count) => fill(
             tr("{n} SSH tunnels are active. Quit Patina and stop them?"),
@@ -640,6 +645,7 @@ pub fn buttons(why: &CloseWhy) -> (&'static str, &'static str) {
         CloseWhy::Running(RunScope::Pane(_)) => (tr("Cancel"), tr("Close pane")),
         CloseWhy::Tunnels(_) => (tr("Cancel"), tr("Quit Patina")),
         CloseWhy::KeepShells => (tr("Cancel"), tr("End all")),
+        CloseWhy::AiHistory(_) => (tr("Discard"), tr("Save")),
     }
 }
 
@@ -650,7 +656,7 @@ pub fn confirm_dialog(
     shown: Option<usize>,
 ) -> Element<'_, CloseMsg> {
     let glyph = match pending.why {
-        CloseWhy::Running(_) | CloseWhy::KeepShells => Glyph::Prompt,
+        CloseWhy::Running(_) | CloseWhy::KeepShells | CloseWhy::AiHistory(_) => Glyph::Prompt,
         CloseWhy::Tunnels(_) => Glyph::Tunnel,
         _ => Glyph::Lock,
     };
@@ -671,6 +677,12 @@ pub fn confirm_dialog(
                 "Your shells can keep running in the background, ssh connections included. The next start of Patina brings them back with their tabs and output.",
             )));
         }
+        CloseWhy::AiHistory(count) => {
+            hints.push(overlay::hint(crate::modules::ai::tn(
+                "history-quit-hint",
+                count,
+            )));
+        }
         _ => {}
     }
     if !pending.running.is_empty() {
@@ -683,12 +695,18 @@ pub fn confirm_dialog(
         )));
     }
     let keep = matches!(pending.why, CloseWhy::KeepShells).then(|| tr("Keep running"));
+    // Saving a history is no danger: the second button is a plain one there.
+    let close_kind = match pending.why {
+        CloseWhy::AiHistory(_) => ButtonKind::Primary,
+        _ => ButtonKind::Danger,
+    };
     card(
         glyph,
         question(&pending.why),
         hints,
         Scope::CloseConfirm,
         buttons(&pending.why),
+        close_kind,
         keep,
         anim,
         shown,
@@ -713,6 +731,7 @@ pub fn confirm_card<'a>(
         hints,
         scope,
         (keep, close),
+        ButtonKind::Danger,
         None,
         anim,
         shown,
@@ -731,6 +750,7 @@ fn card<'a>(
     hints: Vec<Element<'a, CloseMsg>>,
     scope: Scope,
     (keep, close): (&'static str, &'static str),
+    close_kind: ButtonKind,
     keep_running: Option<&'static str>,
     anim: f32,
     shown: Option<usize>,
@@ -755,7 +775,7 @@ fn card<'a>(
                 radius
             ),
             focus::control(
-                overlay::action(close, ButtonKind::Danger, Some(CloseMsg::Confirm)),
+                overlay::action(close, close_kind, Some(CloseMsg::Confirm)),
                 Spec::press(Some(CloseMsg::Confirm)),
                 radius
             ),

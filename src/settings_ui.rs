@@ -523,6 +523,7 @@ pub enum Change {
     SearchModel(String),
     /// Where the AI agent's read commands run.
     AgentPlace(crate::modules::ai::rights::ExecPlace),
+    AgentKeepHistory(crate::modules::ai::rights::KeepHistory),
     /// A plugin whose data the AI agent may read: on or off the list.
     AgentPlugin(String, bool),
 }
@@ -627,6 +628,7 @@ impl Change {
             Change::SearchProvider(value) => settings.search.provider = value,
             Change::SearchModel(value) => settings.search.model = value,
             Change::AgentPlace(value) => settings.agent.place = value,
+            Change::AgentKeepHistory(value) => settings.agent.keep_history = value,
             Change::AgentPlugin(name, on) => {
                 settings.agent.plugins.retain(|id| *id != name);
                 if on {

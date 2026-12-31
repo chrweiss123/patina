@@ -13,6 +13,8 @@
 //! {"tool":"run","command":"df -h","panes":[1,2]}
 //! {"tool":"plugin_data","plugin":"weather","topic":"now"}
 //! {"tool":"case_note","kind":"evidence","title":"Disk full","text":"..."}
+//! {"tool":"write_runbook","title":"Free disk space","steps":[{"text":"Find it","command":"du -xh /var"}]}
+//! {"tool":"write_host_note","pane":1,"text":"Disk fills up every Monday."}
 //! ```
 //!
 //! A pane is its number in the run (1 to 8), never a host name. This file only reads and
@@ -27,8 +29,8 @@ use serde_json::Value;
 
 /// The most calls taken from one answer.
 pub const MAX_CALLS: usize = 8;
-/// The longest line of a call, in bytes.
-pub const MAX_CALL_BYTES: usize = 8192;
+/// The longest line of a call, in bytes (a runbook draft is the longest call).
+pub const MAX_CALL_BYTES: usize = 32 << 10;
 /// Lines of a pane returned when the call names none.
 pub const DEFAULT_LINES: usize = 60;
 /// The most lines of a pane returned.
@@ -46,6 +48,14 @@ pub const MAX_PATTERN: usize = 200;
 pub const MAX_TITLE: usize = 120;
 /// The longest note text, in bytes.
 pub const MAX_NOTE: usize = 8192;
+/// The most steps, tags and the longest text of a step, tag and host note a draft holds
+/// (characters; a command is bounded in bytes).
+pub const MAX_DRAFT_STEPS: usize = 40;
+pub const MAX_STEP_TEXT: usize = 1000;
+pub const MAX_STEP_COMMAND: usize = 2000;
+pub const MAX_TAGS: usize = 8;
+pub const MAX_TAG: usize = 30;
+pub const MAX_HOST_NOTE: usize = 4000;
 /// The most panes (and so hosts) one command runs on in parallel at a time.
 pub const MAX_PARALLEL: usize = 4;
 
@@ -60,6 +70,20 @@ pub enum Range {
     /// The lines that hold `pattern` (not case sensitive, plain text, no pattern language),
     /// with `context` lines around each.
     Search { pattern: String, context: usize },
+}
+
+/// One step of a runbook the model drafts: what it is for, and the command (as text only).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepSpec {
+    pub text: String,
+    pub command: Option<String>,
+}
+
+/// Where a host note goes: the host of a pane of the run, or a host name the user gave.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoteTarget {
+    Pane(usize),
+    Host(String),
 }
 
 /// What a case-file entry of the AI is.
@@ -97,6 +121,17 @@ pub enum Call {
         title: String,
         text: String,
     },
+    /// A runbook draft for the user to review (see `ai::session_doc`).
+    WriteRunbook {
+        title: String,
+        steps: Vec<StepSpec>,
+        tags: Vec<String>,
+    },
+    /// A host note draft for the user to review.
+    WriteHostNote {
+        target: NoteTarget,
+        text: String,
+    },
 }
 
 impl Call {
@@ -109,6 +144,8 @@ impl Call {
             Call::Run { .. } => "run",
             Call::PluginData { .. } => "plugin_data",
             Call::CaseNote { .. } => "case_note",
+            Call::WriteRunbook { .. } => "write_runbook",
+            Call::WriteHostNote { .. } => "write_host_note",
         }
     }
 }
@@ -285,11 +322,93 @@ fn one(line: &str, panes: usize) -> Result<Call, String> {
                 text: body.to_owned(),
             })
         }
+        "write_runbook" => {
+            allowed(&["title", "steps", "tags"])?;
+            let title = string("title", MAX_TITLE)?;
+            let Some(Value::Array(list)) = map.get("steps") else {
+                return Err("\"steps\" must be a list".to_owned());
+            };
+            if list.is_empty() || list.len() > MAX_DRAFT_STEPS {
+                return Err(format!("\"steps\" holds 1 to {MAX_DRAFT_STEPS} steps"));
+            }
+            let mut steps = Vec::new();
+            for item in list {
+                steps.push(match item {
+                    Value::String(text) => step(text, None)?,
+                    Value::Object(step_map) => {
+                        if let Some(key) = step_map
+                            .keys()
+                            .find(|k| !["text", "command"].contains(&k.as_str()))
+                        {
+                            return Err(format!(
+                                "unknown field \"{}\" in a step",
+                                key.chars().take(30).collect::<String>()
+                            ));
+                        }
+                        let command = match step_map.get("command") {
+                            None | Some(Value::Null) => None,
+                            Some(Value::String(command)) => Some(command.as_str()),
+                            Some(_) => return Err("a step's \"command\" must be text".to_owned()),
+                        };
+                        step(text(step_map.get("text")).unwrap_or_default(), command)?
+                    }
+                    _ => return Err("a step is text or an object".to_owned()),
+                });
+            }
+            let mut tags = Vec::new();
+            match map.get("tags") {
+                None => {}
+                Some(Value::Array(list)) if list.len() <= MAX_TAGS => {
+                    for item in list {
+                        let tag = text(Some(item)).ok_or("a tag is text")?;
+                        if tag.chars().count() > MAX_TAG {
+                            return Err("a tag is too long".to_owned());
+                        }
+                        tags.push(tag.to_owned());
+                    }
+                }
+                Some(_) => return Err(format!("\"tags\" is a list of at most {MAX_TAGS}")),
+            }
+            Ok(Call::WriteRunbook { title, steps, tags })
+        }
+        "write_host_note" => {
+            allowed(&["pane", "host", "text"])?;
+            let target = match (map.contains_key("pane"), map.contains_key("host")) {
+                (true, false) => NoteTarget::Pane(pane("pane")?),
+                (false, true) => NoteTarget::Host(string("host", 253)?),
+                _ => return Err("give either \"pane\" or \"host\"".to_owned()),
+            };
+            let body = text(map.get("text")).ok_or("missing \"text\"")?;
+            if body.chars().count() > MAX_HOST_NOTE {
+                return Err("\"text\" is too long".to_owned());
+            }
+            Ok(Call::WriteHostNote {
+                target,
+                text: body.to_owned(),
+            })
+        }
         other => Err(format!(
             "unknown tool \"{}\"",
             other.chars().take(30).collect::<String>()
         )),
     }
+}
+
+/// One step of a runbook draft, its fields bounded.
+fn step(text: &str, command: Option<&str>) -> Result<StepSpec, String> {
+    if text.chars().count() > MAX_STEP_TEXT {
+        return Err("a step's \"text\" is too long".to_owned());
+    }
+    if command.is_some_and(|command| command.len() > MAX_STEP_COMMAND) {
+        return Err("a step's \"command\" is too long".to_owned());
+    }
+    if text.trim().is_empty() && command.is_none_or(|command| command.trim().is_empty()) {
+        return Err("a step has neither text nor command".to_owned());
+    }
+    Ok(StepSpec {
+        text: text.to_owned(),
+        command: command.filter(|c| !c.trim().is_empty()).map(str::to_owned),
+    })
 }
 
 fn text(value: Option<&Value>) -> Option<&str> {

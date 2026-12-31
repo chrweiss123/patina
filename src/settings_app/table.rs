@@ -323,6 +323,11 @@ const AGENT_PLACE: &[(&str, &str)] = &[
     ("channel", "Beside the pane (invisible)"),
     ("pane", "In the pane (visible)"),
 ];
+const KEEP_HISTORY: &[(&str, &str)] = &[
+    ("off", "Never"),
+    ("ask", "Ask"),
+    ("case", "Always, into the case file"),
+];
 const CATEGORIES: &[(&str, &str)] = &[
     ("ip", "IP addresses"),
     ("host", "Host names"),
@@ -743,6 +748,12 @@ pub(super) const ROWS: &[Row] = &[
         .group("AI agent")
         .words("agent execution place channel pane ausführungsort")
         .help("Beside the pane: commands that only read run as a separate process on this computer or over the pane's shared ssh connection, and the pane is not touched. In the pane: every command is typed there, where you see it. Commands that change something are always typed into the pane, after your approval."),
+    row("agent.keep_history", "ai", C::Ai, "Keep the conversation of an ended session")
+        .kind(K::Choice(KEEP_HISTORY))
+        .when("ai.provider")
+        .group("AI agent")
+        .words("agent session history verlauf fallakte case file")
+        .help("A session ends when the last pane it reaches closes or Patina quits. Never: the conversation is dropped. Ask: you decide whether it goes into the open case file. Always: it goes there at once (as a redacted transcript, only while a case file is open). Only the log stays in every case."),
     row("agent.plugins", "ai", C::Ai, "Plugins whose data the agent may read")
         .kind(K::Texts)
         .when("ai.provider")

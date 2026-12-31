@@ -230,8 +230,11 @@ A short tour: [First steps](docs/getting-started.md). More in
   to an autonomous mode (session only, with a [panic button](docs/ai-agent.md#panic)), reading
   panes itself and running read commands beside the pane, for one, several or all panes,
   [classification levels](docs/ai-assistant.md#classification-levels),
-  [semantic search](docs/semantic-search.md) and [runbooks or wiki pages from
-  sessions](docs/ai-docs.md) for BookStack and Confluence
+  [semantic search](docs/semantic-search.md), [runbooks or wiki pages from
+  sessions](docs/ai-docs.md) for BookStack and Confluence, and [runbook and host note
+  drafts from an agent session](docs/ai-agent.md#documentation-from-sessions) that you
+  review and save yourself, with the [session end](docs/ai-agent.md#session-end) keeping
+  its conversation only if you say so
 - **Remote access** (2.0): reach this Patina from your other devices,
   end to end encrypted with post-quantum keys; pairing by QR code or typed
   code with digit comparison, on a relay or directly; trust levels with

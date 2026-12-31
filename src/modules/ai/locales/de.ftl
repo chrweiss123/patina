@@ -389,3 +389,57 @@ panic-rights-revoked = Die Rechte des Agenten sind zurückgenommen: Die Stufe is
 panic-case-entries = { $count } Einträge, die der Agent in die Fallakte geschrieben hat, bleiben (die Fallakte wächst nur).
 cmd-ai-panic = KI-Agent: Panik (alles stoppen)
 running-beside-the-pane = Läuft neben dem Pane, es wird nichts eingetippt …
+
+# Dokumentation aus Sitzungen (session_doc.rs, agent/draft_app.rs)
+cmd-ai-agent-runbook = KI-Agent: Runbook aus dieser Sitzung schreiben …
+cmd-ai-agent-hostnote = KI-Agent: Host-Notiz aus dieser Sitzung schreiben …
+cmd-ai-agent-runbook-case = KI-Agent: Runbook aus der Fallakte schreiben …
+cmd-ai-agent-hostnote-case = KI-Agent: Host-Notiz aus der Fallakte schreiben …
+doc-provenance = Mit dem KI-Assistenten am { $date } aus Sitzung { $session } erstellt.
+doc-draft-made = Der Entwurf wird dem Nutzer gezeigt, der ihn prüft und speichert. Noch ist nichts geschrieben.
+doc-limit-run = Der Agent darf in einem Lauf höchstens { $count } Dokumente entwerfen.
+doc-limit-open = Es warten noch Entwürfe auf den Nutzer; warte, bis sie gespeichert oder verworfen sind.
+doc-no-title = Das Runbook braucht einen Titel.
+doc-no-command = Das Runbook braucht mindestens einen Schritt mit einem Befehl.
+doc-hidden-in-command = Ein Befehl enthält Steuerzeichen oder unsichtbare Zeichen; er wird abgelehnt, nicht bereinigt.
+doc-hidden-in-text = Der Text enthält Steuerzeichen oder unsichtbare Zeichen.
+doc-too-large = Der Text ist zu groß.
+doc-not-a-runbook = Der Entwurf lässt sich nicht als Runbook schreiben, das Patina unverändert wieder einliest.
+doc-bad-host = Der Host muss ein einfacher Name sein (kein Muster, keine Leerzeichen).
+doc-empty-note = Die Notiz ist leer.
+doc-pane-has-no-host = Dieses Pane ist kein Host-Pane; gib den Hostnamen nur in „host“ an, wenn der Nutzer ihn genannt hat.
+doc-needs-a-session = Starte einen Lauf und warte, bis er bereit ist, dann bitte den Agenten, ihn zu dokumentieren.
+doc-no-config-folder = Es gibt keinen Konfigurationsordner für Runbooks.
+doc-no-free-name = Für dieses Runbook gibt es keinen freien Dateinamen.
+doc-write-failed = Konnte nicht gespeichert werden: { $error }
+doc-info-unreadable = Die Host-Infos enthalten Einträge, die Patina nicht lesen kann; sie werden nicht verändert.
+doc-too-many-entries = Die Host-Infos sind voll.
+doc-saved-runbook = Als Runbook { $name } gespeichert.
+doc-saved-note = Host-Notiz „{ $name }“ hinzugefügt.
+doc-ask-runbook-session = Runbook aus dieser Sitzung schreiben
+doc-ask-note-session = Host-Notiz aus dieser Sitzung schreiben
+doc-ask-runbook-case = Runbook aus der Fallakte schreiben
+doc-ask-note-case = Host-Notiz aus der Fallakte schreiben
+doc-card-runbook = Runbook-Entwurf: { $title }
+doc-card-note = Entwurf einer Host-Notiz
+doc-card-suspect = Die Sitzung hat vor diesem Entwurf eine mögliche Prompt-Injection gesehen: Lies ihn genau.
+doc-card-target-runbook = Wird als neue Datei { $name } im Runbook-Ordner gespeichert.
+doc-card-target-note = Wird als neuer Eintrag der Host-Infos für diesen Host hinzugefügt:
+doc-card-host = Host
+doc-card-redacted = { $count ->
+    [one] 1 Geheimnis wurde ersetzt.
+   *[other] { $count } Geheimnisse wurden ersetzt.
+}
+
+# Sitzungsende (agent/end_app.rs)
+session-ended = Sitzung beendet: { $requests } Anfragen, { $replies } Antworten, { $commands } Befehle. Nur dieses Protokoll bleibt.
+session-entry-title = KI-Sitzung { $session }: { $task }
+history-offer-question = Diese Sitzung in der Fallakte speichern?
+history-offer-hint = { $count ->
+    [one] 1 Nachricht, Geheimnisse ersetzt, als ein Eintrag. Beim Verwerfen bleibt nichts erhalten.
+   *[other] { $count } Nachrichten, Geheimnisse ersetzt, als ein Eintrag. Beim Verwerfen bleibt nichts erhalten.
+}
+history-quit-hint = { $count ->
+    [one] Patina wird beendet. Eine KI-Sitzung ginge verloren. Gespeichert wird sie ein Eintrag der offenen Fallakte (Geheimnisse ersetzt).
+   *[other] Patina wird beendet. { $count } KI-Sitzungen gingen verloren. Gespeichert wird jede ein Eintrag der offenen Fallakte (Geheimnisse ersetzt).
+}
