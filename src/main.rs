@@ -6460,7 +6460,9 @@ impl App {
             None => grid,
         };
         let grid: Element<'_, Message> = match self.sidebar_view(win) {
-            Some(sidebar) if self.plugin_side_left(win) => iced::widget::row![sidebar, grid].into(),
+            Some(sidebar) if self.sidebar_side(win) == bars_store::Side::Left => {
+                iced::widget::row![sidebar, grid].into()
+            }
             Some(sidebar) => iced::widget::row![grid, sidebar].into(),
             None => grid,
         };
