@@ -216,6 +216,12 @@ fn check_node(at: &str, n: &Node, in_item: bool, weight: &mut usize) -> Result<(
         }
         Kind::Badge(b) => text_len(&format!("{at}.text"), &b.text, MAX_TEXT, weight)?,
         Kind::Chip(c) => text_len(&format!("{at}.label"), &c.label, MAX_TEXT, weight)?,
+        Kind::Checkbox(c) => {
+            text_len(&format!("{at}.label"), &c.label, MAX_TEXT, weight)?;
+            if n.id.is_none() {
+                return fail(at, "a checkbox needs an id");
+            }
+        }
         Kind::Tile(t) => {
             text_len(&format!("{at}.label"), &t.label, MAX_TEXT, weight)?;
             text_len(&format!("{at}.value"), &t.value, MAX_TEXT, weight)?;
@@ -529,6 +535,37 @@ fn check_spans(at: &str, spans: &[Span], weight: &mut usize) -> Result<(), Probl
     Ok(())
 }
 
+/// The arguments a card button hands to its command: few, named like the arguments of a command,
+/// short values of plain text (the command checks them again against its own specs).
+pub fn check_button_args(
+    at: &str,
+    args: &[(String, String)],
+    weight: &mut usize,
+) -> Result<(), Problem> {
+    if args.len() > MAX_BUTTON_ARGS {
+        return fail(at, format_args!("more than {MAX_BUTTON_ARGS} arguments"));
+    }
+    for (i, (name, value)) in args.iter().enumerate() {
+        let name_ok = !name.is_empty()
+            && name.len() <= 32
+            && name
+                .bytes()
+                .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-'));
+        // `match` is the marked text of the card, which Patina puts there itself.
+        if !name_ok || name == "match" || args[..i].iter().any(|(n, _)| n == name) {
+            return fail(
+                format!("{at}[{i}]"),
+                "an argument has a name of a-z 0-9 _ - (at most 32, not \"match\") that is used once",
+            );
+        }
+        if value.chars().any(|c| c.is_control()) {
+            return fail(format!("{at}[{i}]"), "a value holds a control character");
+        }
+        text_len(&format!("{at}[{i}]"), value, MAX_BUTTON_ARG_VALUE, weight)?;
+    }
+    Ok(())
+}
+
 /// A hover card.
 pub fn check_card(c: &Card) -> Result<(), Problem> {
     let mut weight = 0;
@@ -561,6 +598,7 @@ pub fn check_card(c: &Card) -> Result<(), Problem> {
             MAX_KEY,
             &mut weight,
         )?;
+        check_button_args(&format!("card.buttons[{i}].args"), &b.args, &mut weight)?;
     }
     if weight > MAX_WEIGHT {
         return fail("card", "too heavy");
@@ -597,10 +635,14 @@ pub fn check_contributions(c: &Contributions) -> Result<(), Problem> {
     count("bindings", c.bindings.len())?;
     count("settings", c.settings.len())?;
     let mut w = 0;
-    let mut title = |at: String, s: &str| text_len(&at, s, MAX_TITLE, &mut w);
+    macro_rules! title {
+        ($at:expr, $s:expr) => {
+            text_len(&$at, $s, MAX_TITLE, &mut w)
+        };
+    }
     for (i, v) in c.views.iter().enumerate() {
         contribution_id(&format!("views[{i}].id"), &v.id)?;
-        title(format!("views[{i}].title"), &v.title)?;
+        title!(format!("views[{i}].title"), &v.title)?;
         if let Some(ic) = &v.icon {
             icon(&format!("views[{i}].icon"), ic)?;
         }
@@ -610,12 +652,23 @@ pub fn check_contributions(c: &Contributions) -> Result<(), Problem> {
     }
     for (i, p) in c.pane_types.iter().enumerate() {
         contribution_id(&format!("pane-types[{i}].kind"), &p.kind)?;
-        title(format!("pane-types[{i}].title"), &p.title)?;
+        title!(format!("pane-types[{i}].title"), &p.title)?;
     }
     for (i, b) in c.bar_items.iter().enumerate() {
         contribution_id(&format!("bar-items[{i}].id"), &b.id)?;
-        title(format!("bar-items[{i}].title"), &b.title)?;
-        title(format!("bar-items[{i}].applies"), &b.applies)?;
+        title!(format!("bar-items[{i}].title"), &b.title)?;
+        title!(format!("bar-items[{i}].applies"), &b.applies)?;
+        if let ItemContent::Counters(list) = &b.content {
+            if list.is_empty() || list.len() > MAX_COUNTERS {
+                return fail(
+                    format!("bar-items[{i}].content"),
+                    format_args!("1 to {MAX_COUNTERS} counters"),
+                );
+            }
+            for (k, c) in list.iter().enumerate() {
+                title!(format!("bar-items[{i}].counters[{k}].label"), &c.label)?;
+            }
+        }
     }
     for (i, m) in c.marks.iter().enumerate() {
         contribution_id(&format!("marks[{i}].id"), &m.id)?;
@@ -625,30 +678,33 @@ pub fn check_contributions(c: &Contributions) -> Result<(), Problem> {
                 format_args!("1 to {MAX_PATTERN} bytes"),
             );
         }
-        title(format!("marks[{i}].applies"), &m.applies)?;
+        title!(format!("marks[{i}].applies"), &m.applies)?;
     }
     for (i, h) in c.hovers.iter().enumerate() {
         contribution_id(&format!("hovers[{i}].id"), &h.id)?;
-        title(format!("hovers[{i}].title"), &h.title)?;
+        title!(format!("hovers[{i}].title"), &h.title)?;
         if h.body.len() > MAX_CARD_LINES || h.buttons.len() > MAX_CARD_BUTTONS {
             return fail(format!("hovers[{i}]"), "too many lines or buttons");
+        }
+        for (k, b) in h.buttons.iter().enumerate() {
+            check_button_args(&format!("hovers[{i}].buttons[{k}].args"), &b.args, &mut w)?;
         }
     }
     for (i, m) in c.menu.iter().enumerate() {
         contribution_id(&format!("menu[{i}].id"), &m.id)?;
-        title(format!("menu[{i}].title"), &m.title)?;
-        title(format!("menu[{i}].command"), &m.command)?;
+        title!(format!("menu[{i}].title"), &m.title)?;
+        title!(format!("menu[{i}].command"), &m.command)?;
     }
     for (i, k) in c.commands.iter().enumerate() {
         contribution_id(&format!("commands[{i}].id"), &k.id)?;
-        title(format!("commands[{i}].title"), &k.title)?;
+        title!(format!("commands[{i}].title"), &k.title)?;
         if k.args.len() > MAX_COMMAND_ARGS {
             return fail(format!("commands[{i}].args"), "too many arguments");
         }
     }
     for (i, b) in c.bindings.iter().enumerate() {
-        title(format!("bindings[{i}].chord"), &b.chord)?;
-        title(format!("bindings[{i}].command"), &b.command)?;
+        title!(format!("bindings[{i}].chord"), &b.chord)?;
+        title!(format!("bindings[{i}].command"), &b.command)?;
         if b.args.len() > MAX_COMMAND_ARGS {
             return fail(format!("bindings[{i}].args"), "too many arguments");
         }

@@ -33,7 +33,8 @@ select text anyway. More in [Keyboard shortcuts](shortcuts.md),
 Ctrl+Shift+E puts a new pane to the right of the focused one, Ctrl+Shift+O
 below it. Drag a divider to change the sizes, Alt+Arrow keys move the focus,
 Ctrl+Shift+X shows one pane alone and brings the others back. Everything about
-panes, tabs and windows is in [Panes and tabs](panes-and-tabs.md).
+panes, tabs and windows is in [Panes and tabs](panes-and-tabs.md). A layout is
+at most 32 levels deep; a split beyond that shows a notice instead.
 
 ## Open a host
 

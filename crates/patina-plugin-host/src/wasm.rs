@@ -22,6 +22,7 @@ use std::time::Duration;
 use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap};
 
+use crate::compat70;
 use crate::gate::{Allowed, Gated, Iface};
 use crate::guest::{CallError, CallResult, Guest};
 use crate::limits::*;
@@ -174,8 +175,8 @@ impl ResourceLimiter for Limiter {
 }
 
 /// The data of a store: the checked host access of the plugin and the limits.
-struct Ctx {
-    gated: Arc<Gated>,
+pub(crate) struct Ctx {
+    pub(crate) gated: Arc<Gated>,
     limits: Limiter,
 }
 
@@ -233,6 +234,9 @@ impl w::panes::Host for Ctx {
     fn send_text(&mut self, pane: u64, text: String) -> Result<(), Error> {
         self.gated.pane_send_text(pane, &text)
     }
+    fn host(&mut self, pane: u64) -> Result<Option<w::types::PaneHost>, Error> {
+        self.gated.pane_host(pane)
+    }
 }
 
 impl w::commands::Host for Ctx {
@@ -287,6 +291,36 @@ impl w::docks::Host for Ctx {
     fn refresh(&mut self, id: String) -> Result<(), Error> {
         self.gated.refresh(&id)
     }
+    fn open_view(&mut self, id: String) -> Result<(), Error> {
+        self.gated.open_view(&id)
+    }
+}
+
+impl w::env::Host for Ctx {
+    fn now(&mut self) -> w::env::Clock {
+        self.gated.clock()
+    }
+    fn language(&mut self) -> String {
+        self.gated.language()
+    }
+}
+
+impl w::files::Host for Ctx {
+    fn open(&mut self, id: String, title: String, extensions: Vec<String>) -> Result<(), Error> {
+        self.gated.files_open(&id, &title, &extensions)
+    }
+    fn save(
+        &mut self,
+        id: String,
+        title: String,
+        suggested: String,
+        data: Vec<u8>,
+    ) -> Result<(), Error> {
+        self.gated.files_save(&id, &title, &suggested, &data)
+    }
+    fn take(&mut self, id: String) -> Result<Option<Vec<u8>>, Error> {
+        self.gated.files_take(&id)
+    }
 }
 
 /// Links only the interfaces `allowed`; the others stay out, so a component importing one
@@ -309,7 +343,12 @@ fn linker(engine: &Engine, allowed: &Allowed) -> wasmtime::Result<Linker<Ctx>> {
             Iface::Settings => w::settings::add_to_linker::<Ctx, D>(&mut l, |c| c)?,
             Iface::Timer => w::timer::add_to_linker::<Ctx, D>(&mut l, |c| c)?,
             Iface::Docks => w::docks::add_to_linker::<Ctx, D>(&mut l, |c| c)?,
+            Iface::Env => w::env::add_to_linker::<Ctx, D>(&mut l, |c| c)?,
+            Iface::Files => w::files::add_to_linker::<Ctx, D>(&mut l, |c| c)?,
         }
+    }
+    if !allowed.0.contains(&Iface::Env) {
+        w::env::add_to_linker::<Ctx, D>(&mut l, |c| c)?;
     }
     Ok(l)
 }
@@ -354,7 +393,7 @@ pub fn check_component(
     let component =
         Component::new(engine, bytes).map_err(|e| LoadError::Invalid(first_line(&e)))?;
     for (name, _) in component.component_type().imports(engine) {
-        if name == "patina:plugin/types@7.0.0" {
+        if name.starts_with("patina:plugin/types@7.") {
             continue;
         }
         match Iface::of_import(name) {
@@ -376,18 +415,36 @@ pub fn check_component(
     Ok(component)
 }
 
+/// A component linked and checked, of API 7.1 or (frozen, see `compat70.rs`) 7.0.
+enum Pre {
+    V71(PluginPre<Ctx>),
+    V70(compat70::Pre),
+}
+
+/// One instance of either.
+enum Inst {
+    V71(Plugin),
+    V70(compat70::Instance70),
+}
+
 /// Links `component` against the interfaces of `allowed` and checks that it exports the world
-/// `plugin`; nothing runs.
-fn prepare(
-    engine: &Engine,
-    component: &Component,
-    allowed: &Allowed,
-) -> Result<PluginPre<Ctx>, LoadError> {
-    let linker = linker(engine, allowed).map_err(|e| LoadError::Invalid(first_line(&e)))?;
+/// `plugin`; nothing runs. A component whose imports carry the version 7.0.0 is linked as 7.0.
+fn prepare(engine: &Engine, component: &Component, allowed: &Allowed) -> Result<Pre, LoadError> {
+    let bad = |e: wasmtime::Error| LoadError::Invalid(first_line(&e));
+    if compat70::Pre::is_70(engine, component) {
+        let linker = compat70::linker(engine, allowed).map_err(bad)?;
+        return linker
+            .instantiate_pre(component)
+            .and_then(compat70::Pre::new)
+            .map(Pre::V70)
+            .map_err(bad);
+    }
+    let linker = linker(engine, allowed).map_err(bad)?;
     linker
         .instantiate_pre(component)
         .and_then(PluginPre::new)
-        .map_err(|e| LoadError::Invalid(first_line(&e)))
+        .map(Pre::V71)
+        .map_err(bad)
 }
 
 /// Everything [`WasmGuest::load`] checks, without making a guest: the size, the component, its
@@ -503,7 +560,7 @@ pub(crate) fn bounded<T: Send + 'static>(
 /// A loaded component: compiled once, instantiated for each call.
 pub struct WasmGuest {
     engine: Engine,
-    pre: PluginPre<Ctx>,
+    pre: Pre,
     gated: Arc<Gated>,
     budget: Budget,
 }
@@ -542,7 +599,7 @@ impl WasmGuest {
     /// Runs `f` on a fresh instance under the limits.
     fn run<R>(
         &mut self,
-        f: impl FnOnce(&Plugin, &mut Store<Ctx>) -> wasmtime::Result<R>,
+        f: impl FnOnce(&Inst, &mut Store<Ctx>) -> wasmtime::Result<R>,
     ) -> CallResult<R> {
         let mut store = Store::new(
             &self.engine,
@@ -563,13 +620,40 @@ impl WasmGuest {
         if let Err(e) = started {
             return Err(CallError::Trap(first_line(&e)));
         }
-        let result = self
-            .pre
-            .instantiate(&mut store)
-            .and_then(|instance| f(&instance, &mut store));
+        let result = match &self.pre {
+            Pre::V71(pre) => pre.instantiate(&mut store).map(Inst::V71),
+            Pre::V70(pre) => pre.instantiate(&mut store).map(Inst::V70),
+        }
+        .and_then(|instance| f(&instance, &mut store));
         let hit = store.data().limits.hit;
         result.map_err(|e| classify(&e, hit))
     }
+}
+
+/// The calls of a guest, whichever API its component was built for.
+macro_rules! calls {
+    ($($name:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {
+        impl Inst {
+            $(fn $name(&self, s: &mut Store<Ctx>, $($arg: $ty),*) -> wasmtime::Result<Result<$ret, Error>> {
+                match self {
+                    Inst::V71(p) => p.$name(s, $($arg),*),
+                    Inst::V70(p) => p.$name(s, $($arg),*),
+                }
+            })*
+        }
+    };
+}
+
+calls! {
+    call_init() -> ();
+    call_on_event(e: &Event) -> ();
+    call_on_command(id: &str, args: &[(String, String)]) -> ();
+    call_on_ui(view: &str, e: &UiEvent) -> ();
+    call_view(id: &str, size: ViewSize) -> TreeChange;
+    call_pane(kind: &str, pane: u64, size: ViewSize) -> TreeChange;
+    call_marks(text: &str) -> Vec<Mark>;
+    call_hover(id: &str, ctx: &HoverCtx) -> Card;
+    call_settings_changed(key: &str, value: &Value) -> ();
 }
 
 fn classify(e: &wasmtime::Error, memory_hit: bool) -> CallError {
@@ -602,11 +686,18 @@ impl Guest for WasmGuest {
     }
 
     fn on_command(&mut self, id: &str, args: &[(String, String)]) -> CallResult<()> {
-        plugin_err(self.run(|p, s| p.call_on_command(s, id, args))?)
+        // A command is something the user did (or a rule the user made).
+        self.gated.set_interactive(true);
+        let r = self.run(|p, s| p.call_on_command(s, id, args));
+        self.gated.set_interactive(false);
+        plugin_err(r?)
     }
 
     fn on_ui(&mut self, view: &str, event: &UiEvent) -> CallResult<()> {
-        plugin_err(self.run(|p, s| p.call_on_ui(s, view, event))?)
+        self.gated.set_interactive(true);
+        let r = self.run(|p, s| p.call_on_ui(s, view, event));
+        self.gated.set_interactive(false);
+        plugin_err(r?)
     }
 
     fn view(&mut self, id: &str, size: ViewSize) -> CallResult<TreeChange> {

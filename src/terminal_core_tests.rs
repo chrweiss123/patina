@@ -1226,3 +1226,65 @@ fn a_selection_started_with_shift_in_a_mouse_program_stays_a_selection_after_shi
     assert_eq!(sent(&app), b"", "nothing for the program");
     assert!(selected(&app).is_some_and(|text| text.contains("ello w")));
 }
+
+#[test]
+fn a_selection_dragged_past_the_pane_edge_scrolls_the_history_until_it_is_let_go() {
+    use crate::view::{Selecting, ViewEvent};
+    use alacritty_terminal::grid::Dimensions;
+    use alacritty_terminal::index::{Column, Line, Point, Side};
+    use alacritty_terminal::selection::SelectionType;
+    let mut app = app();
+    // A history of numbered lines.
+    let text: String = (0..300).map(|n| format!("line {n}\r\n")).collect();
+    crate::blocks::tests::feed_session(&app.focused().session, &text);
+    let id = app.focused().id;
+    let offset = |app: &App| app.focused().session.term.lock().grid().display_offset();
+    let bottom = |app: &App| app.focused().session.term.lock().screen_lines() as i32 - 1;
+    let start = Selecting::Start {
+        kind: SelectionType::Simple,
+        point: Point::new(Line(bottom(&app) - 1), Column(2)),
+        side: Side::Left,
+    };
+    let _ = app.update(Message::View(id, ViewEvent::Select(start)));
+    assert_eq!(offset(&app), 0);
+    // The pointer goes above the pane: each step shows older lines, the selection follows.
+    let edge = Selecting::Edge {
+        lines: 3,
+        column: 5,
+        side: Side::Right,
+    };
+    let _ = app.update(Message::View(id, ViewEvent::Select(edge)));
+    assert_eq!(offset(&app), 3, "the first step comes at once");
+    assert!(app.w.select_scroll.is_some());
+    let _ = app.update(Message::SelectScrollTick);
+    let _ = app.update(Message::SelectScrollTick);
+    assert_eq!(offset(&app), 9);
+    let text = app.focused().session.selection_text().expect("a selection");
+    assert!(
+        text.lines().count() > 9,
+        "{} lines selected",
+        text.lines().count()
+    );
+    // Back inside: it stops. Let go: it is over, a later tick does nothing.
+    let back = Selecting::Edge {
+        lines: 0,
+        column: 5,
+        side: Side::Right,
+    };
+    let _ = app.update(Message::View(id, ViewEvent::Select(back)));
+    let _ = app.update(Message::SelectScrollTick);
+    assert_eq!(offset(&app), 9);
+    let _ = app.update(Message::View(
+        id,
+        ViewEvent::Select(Selecting::Edge {
+            lines: -2,
+            column: 5,
+            side: Side::Right,
+        }),
+    ));
+    assert_eq!(offset(&app), 7, "below the pane the history comes back");
+    let _ = app.update(Message::View(id, ViewEvent::Select(Selecting::End)));
+    assert!(app.w.select_scroll.is_none());
+    let _ = app.update(Message::SelectScrollTick);
+    assert_eq!(offset(&app), 7);
+}

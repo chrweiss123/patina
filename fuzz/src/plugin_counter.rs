@@ -24,4 +24,20 @@ pub fn plugin_counter(data: &[u8]) {
     if text.len() > counter::MAX_LEN {
         assert!(first.is_none());
     }
+    // An item with several counters: a list that fits changes at most as many as there are,
+    // and gives the same answer twice; what is refused changes nothing.
+    let before = vec![
+        counter::Reading {
+            value: 1,
+            color: "danger",
+        };
+        3
+    ];
+    let list = counter::parse_list(text, &before);
+    assert_eq!(list, counter::parse_list(text, &before));
+    if let Some(after) = &list {
+        assert_eq!(after.len(), before.len());
+        assert!(after.iter().all(|r| counter::COLORS.contains(&r.color)));
+        assert!(text.len() <= counter::MAX_LEN * counter::MAX_COUNTERS);
+    }
 }

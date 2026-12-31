@@ -277,6 +277,7 @@ fn fill_area(preview: &mut AreaPreview, imported: &Imported, current: &Current, 
                     preview,
                 );
                 notes_change(&current.hosts.notes, &hosts.notes, preview);
+                details_change(&current.hosts.details, &hosts.details, preview);
             }
         }
         Area::Selections => {
@@ -577,6 +578,40 @@ fn notes_change(before: &[lists::HostNote], after: &[lists::HostNote], preview: 
         preview.push(Change {
             kind: ChangeKind::Changed,
             label: tr("Host notes").to_owned(),
+            detail: Some(summary_text(added, changed, removed, unchanged)),
+            sensitive: false,
+        });
+    }
+}
+
+/// What typed-in hosts have besides their groups (port, user, tags): how many are new, changed
+/// or gone.
+fn details_change(
+    before: &[lists::HostDetail],
+    after: &[lists::HostDetail],
+    preview: &mut AreaPreview,
+) {
+    let old: HashMap<String, &lists::HostDetail> = before
+        .iter()
+        .map(|entry| (lists::note_key(&entry.host), entry))
+        .collect();
+    let new: HashSet<String> = after
+        .iter()
+        .map(|entry| lists::note_key(&entry.host))
+        .collect();
+    let (mut added, mut changed, mut unchanged) = (0, 0, 0);
+    for entry in after {
+        match old.get(&lists::note_key(&entry.host)) {
+            None => added += 1,
+            Some(known) if **known != *entry => changed += 1,
+            Some(_) => unchanged += 1,
+        }
+    }
+    let removed = old.keys().filter(|key| !new.contains(*key)).count();
+    if added + changed + removed > 0 {
+        preview.push(Change {
+            kind: ChangeKind::Changed,
+            label: tr("Host details (port, user, tags)").to_owned(),
             detail: Some(summary_text(added, changed, removed, unchanged)),
             sensitive: false,
         });

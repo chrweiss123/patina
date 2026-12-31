@@ -1,0 +1,23 @@
+# expect: are API 7.1
+id = "demo"
+name = "Demo"
+version = "1.0.0"
+api = 7
+authors = ["Jane Doe <jane@example.org>"]
+license = "MIT OR Apache-2.0"
+description = "A demo plugin."
+component = "plugin.wasm"
+
+[[rights]]
+id = "dock.mark"
+why = "Because."
+
+[[rights]]
+id = "pane.read"
+why = "Because."
+
+[docks]
+code_marks = true
+
+[l10n]
+files = ["l10n/en.ftl"]

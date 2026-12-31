@@ -14,7 +14,7 @@
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use iced::widget::text::Wrapping;
-use iced::widget::{column, row};
+use iced::widget::{column, container, row};
 use iced::{Element, Length, Subscription, Task};
 use patina_rights::{Level, Scope};
 
@@ -106,7 +106,14 @@ fn hint(view: &View) -> &'static str {
     }
 }
 
-pub fn dialog<'a>(view: &View, anim: f32, shown: Option<usize>) -> Element<'a, Msg> {
+/// The card. `window_height` (0: unknown) is the room it has: a long text scrolls inside the
+/// card, so the buttons stay in view.
+pub fn dialog<'a>(
+    view: &View,
+    anim: f32,
+    shown: Option<usize>,
+    window_height: f32,
+) -> Element<'a, Msg> {
     let t = theme::tokens();
     let id = view.id;
     let header = row![
@@ -188,9 +195,20 @@ pub fn dialog<'a>(view: &View, anim: f32, shown: Option<usize>) -> Element<'a, M
         }
         buttons
     });
-    let card = overlay::card(content.push(buttons), CardKind::Panel, anim)
-        .padding(theme::dim::scaled(22.0))
-        .width(Length::Fixed(theme::dim::confirm_width()));
+    // The room left above the buttons: the card's padding, the buttons and the window's margin.
+    let text_room = if window_height > 0.0 {
+        (window_height - theme::dim::scaled(160.0)).max(theme::dim::scaled(80.0))
+    } else {
+        f32::INFINITY
+    };
+    let text = container(iced::widget::scrollable(content)).max_height(text_room);
+    let card = overlay::card(
+        column![text, buttons].spacing(theme::dim::scaled(14.0)),
+        CardKind::Panel,
+        anim,
+    )
+    .padding(theme::dim::scaled(22.0))
+    .width(Length::Fixed(theme::dim::confirm_width()));
     overlay::modal(
         card,
         Place::Center,
@@ -216,10 +234,15 @@ impl App {
 
     pub(crate) fn rights_message(&mut self, msg: Msg) -> Task<Message> {
         if let Msg::Answer(id, answer) = msg {
-            if let Err(error) = rights_app::answer(id, answer) {
+            let answered = rights_app::answer(id, answer);
+            if let Err(error) = &answered {
                 log::debug!("rights answer not taken: {error:?}");
             }
             crate::focus::clear(FocusScope::RightsPrompt);
+            // A plugin's run of a command of Patina waits for this answer.
+            if answered.is_ok() {
+                return self.plugin_patina_answered(id, matches!(answer, Answer::Allow(_)));
+            }
         }
         Task::none()
     }
@@ -251,10 +274,11 @@ impl App {
         &self,
         anim: f32,
         shown: Option<usize>,
+        window_height: f32,
     ) -> Option<Element<'_, Message>> {
         let (asked, waiting, armed) = rights_app::front()?;
         let view = view_of(&asked, waiting, armed, |raw| self.present_text(raw));
-        Some(Element::from(dialog(&view, anim, shown)).map(Message::Rights))
+        Some(Element::from(dialog(&view, anim, shown, window_height)).map(Message::Rights))
     }
 }
 
@@ -286,6 +310,36 @@ mod tests {
         }
     }
 
+    /// A card with long texts in a small window scrolls the texts: the buttons stay in view.
+    #[test]
+    fn the_allow_buttons_stay_in_view_in_a_small_window() {
+        let plugin = Subject::Plugin(PluginId("alarm-list".to_owned()));
+        let long = "very-long-resource-name ".repeat(40);
+        let view = view_of(&asked(plugin, Some(&long), Some(&long)), 2, true, |raw| raw);
+        let c = crate::tokens_iced::color(crate::tokens_iced::tokens().color.accent);
+        let want = [c.r, c.g, c.b].map(|v| (v * 255.0).round() as i32);
+        for (lang, w, h) in [
+            (crate::i18n::Lang::En, 640.0, 360.0),
+            (crate::i18n::Lang::De, 640.0, 360.0),
+            (crate::i18n::Lang::En, 760.0, 420.0),
+        ] {
+            crate::i18n::set_language(lang);
+            let size = iced::Size::new(w, h);
+            let card = iced::widget::container(dialog(&view, 1.0, None, h)).center(Length::Fill);
+            let pixels = crate::shots::raster_of(card.into(), size, &iced::Theme::Dark);
+            // The primary button ("Once") is some 80 x 30 px of the accent colour.
+            let found = pixels
+                .chunks_exact(4)
+                .filter(|p| (0..3).all(|i| (i32::from(p[i]) - want[i]).abs() <= 2))
+                .count();
+            assert!(
+                found > 800,
+                "{lang:?} {w}x{h}: {found} accent pixels, no button in view"
+            );
+        }
+        crate::i18n::set_language(crate::i18n::Lang::En);
+    }
+
     /// A resource or reason without a blank (a long path, a URL) breaks into lines inside the
     /// card instead of running over its edge.
     #[test]
@@ -294,7 +348,7 @@ mod tests {
         let long = "x".repeat(150);
         let view = view_of(&asked(plugin, Some(&long), Some(&long)), 0, true, |raw| raw);
         let size = iced::Size::new(1100.0, 700.0);
-        let card = iced::widget::container(dialog(&view, 1.0, None)).center(Length::Fill);
+        let card = iced::widget::container(dialog(&view, 1.0, None, 0.0)).center(Length::Fill);
         let pixels = crate::shots::raster_of(card.into(), size, &iced::Theme::Dark);
         let pixel =
             |x: usize, y: usize| pixels[(y * 1100 + x) * 4..(y * 1100 + x) * 4 + 3].to_vec();
@@ -365,7 +419,7 @@ mod tests {
                 let mut question = asked(Subject::User, Some("h.example:443"), None);
                 question.prompt.scopes = scopes.clone();
                 let view = view_of(&question, 0, armed, |raw| raw);
-                let _ = dialog(&view, 1.0, None);
+                let _ = dialog(&view, 1.0, None, 0.0);
             }
         }
     }

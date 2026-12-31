@@ -6,7 +6,7 @@ stable (`tests/seeds.rs`, job "Fuzz targets over their seeds" in
 `.github/workflows/checks.yml`). The full CI (`.github/workflows/ci.yml`, four shard jobs)
 fuzzes each about two minutes, the nightly run (`nightly.yml`) fifteen minutes.
 
-Targets (84):
+Targets (86):
 
 - `terminal`: Program output through the PTY tap, the keyboard-mode stack guard and the OSC 133 scanner into the terminal (OSC 52 off, kitty keyboard modes on; the only bytes added are the pops right after a push past the limit), with images (kitty graphics, Sixel) placed on the grid, then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
 - `blocks`: Command blocks from OSC 133 marks and from guesses without marks, on a small terminal that scrolls, is resized and cleared (steps as bytes `0xF0..=0xFB`, see `src/blocks_marks.rs`): the blocks stay ordered and consistent, what is drawn, the header and the jumps stay in the viewport and on the right blocks, the texts keep their caps, and the scanner finds the same marks however the stream is cut
@@ -45,6 +45,8 @@ Targets (84):
 - `plugin7_manifest`: `plugin.toml` of plugin API 7 (strict parser): accepted input keeps every limit, rights and dock lists agree
 - `plugin7_archive`: `.patina-plugin` packages of API 7 (hash list, hybrid signature) and the signed repository list `index.json`: only the named members, within their limits, written and read again the same
 - `plugin_counter`: the number a plugin sends for a counter item of a bar (a whole number or a small JSON object): a reading has a known colour, the same text gives the same reading, a text over the limit gives none
+- `plugin_patina_args`: the arguments a plugin hands to a command of Patina (API 7.1): typed by the command's spec or refused; what is accepted has a name for the rights engine without control or invisible characters, within a bound
+- `plugin_card_args`: the arguments on the button of a card a plugin builds (API 7.1): accepted only within every bound, never named `match`
 - `plugin_repos`: `plugin-repos.toml` (the user's repositories, the lists accepted from them, the repositories looked at daily and the trusted sources; the user may edit it by hand): every kept entry has a valid address and key within the limits, no choice is stored twice, and what is written reads back as the same file
 - `plugin_store`: The store file of a plugin's key-value store (plugin API 3; the plugin decides what is in it): an accepted file has only valid keys, its size is counted right and it is written back to a file that reads the same; anything else is corrupt or of a newer format, never a panic
 - `host_info`: `host-info.toml` (host notes and documentation links): what reads writes back to the same entries, every kept entry has a host pattern or list, a clean text and only http(s) links, and the Markdown of a text links only to http(s)

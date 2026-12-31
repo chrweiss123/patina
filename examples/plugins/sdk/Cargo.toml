@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 [package]
 name = "patina-plugin-sdk"
-description = "SDK for Patina plugins of API 7: the bindings of patina:plugin@7.0.0 and a builder for UI trees"
-version = "1.0.0"
+description = "SDK for Patina plugins of API 7: the bindings of patina:plugin@7.1.0 and a builder for UI trees"
+version = "1.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 publish = false

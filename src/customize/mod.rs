@@ -32,6 +32,7 @@ mod view;
 
 use iced::Point;
 use patina_docks::{ActiveContributions, Bar, BarError, BarLayout, ItemRef};
+use patina_ids::ModuleId;
 
 use crate::bars_store::{Place, Stored};
 use crate::modules::page;
@@ -200,13 +201,33 @@ fn find<'a>(entries: &'a [Entry], r: &ItemRef) -> Option<&'a Entry> {
     entries.iter().find(|e| &e.r == r)
 }
 
+/// The items of `e`'s family that are not in a bar: the items of one owner with one title, one
+/// for each bar it fits (the clock for the head bar and the clock for the status bar). The list
+/// shows a family as one row.
+pub fn family<'a>(entries: &'a [Entry], layout: &BarLayout, e: &Entry) -> Vec<&'a Entry> {
+    entries
+        .iter()
+        .filter(|o| o.r.owner == e.r.owner && o.title == e.title)
+        .filter(|o| bar_of(layout, &o.r).is_none())
+        .collect()
+}
+
 /// The items not in a bar that match `search`, grouped as listed: by group rank and name, then
-/// as the modules ordered them.
+/// as the modules ordered them. An item that fits several bars is one row (its first item; see
+/// [`family`]).
 pub fn available<'a>(entries: &'a [Entry], layout: &BarLayout, search: &str) -> Vec<&'a Entry> {
     let needle = search.trim().to_lowercase();
+    let mut seen: Vec<(&ModuleId, &str)> = Vec::new();
     let mut list: Vec<&Entry> = entries
         .iter()
         .filter(|e| bar_of(layout, &e.r).is_none())
+        .filter(|e| {
+            let key = (&e.r.owner, e.title.as_str());
+            !seen.contains(&key) && {
+                seen.push(key);
+                true
+            }
+        })
         .filter(|e| {
             needle.is_empty()
                 || e.title.to_lowercase().contains(&needle)
@@ -226,6 +247,19 @@ fn placed(layout: &BarLayout) -> Vec<ItemRef> {
 }
 
 impl State {
+    /// The bars the item `r` (or its family, see [`family`]) can still be put into.
+    pub fn family_bars(&self, r: &ItemRef) -> Vec<Bar> {
+        match find(&self.entries, r) {
+            // An item in a bar belongs to its own bar only.
+            Some(e) if bar_of(&self.layout, r).is_some() => vec![e.bar],
+            Some(e) => family(&self.entries, &self.layout, e)
+                .into_iter()
+                .map(|o| o.bar)
+                .collect(),
+            None => Vec::new(),
+        }
+    }
+
     /// Takes the layout as it is drawn now (call after the stored layout or the modules changed).
     pub fn refresh(&mut self, ctx: &Ctx<'_>) {
         self.layout = resolved(ctx.stored, ctx.active);
@@ -264,9 +298,8 @@ impl State {
             }) => {
                 if let Some(r) = item_of(&key, &self.entries) {
                     self.note = None;
-                    self.hover = self
-                        .hover
-                        .filter(|(bar, _)| find(&self.entries, &r).is_some_and(|e| e.bar == *bar));
+                    let bars = self.family_bars(&r);
+                    self.hover = self.hover.filter(|(bar, _)| bars.contains(bar));
                     self.drag = Some((r, pos));
                 }
             }
@@ -277,6 +310,16 @@ impl State {
                 let hover = self.hover.take();
                 self.drag = None;
                 if let Some(r) = item_of(&key, &self.entries) {
+                    // The row stands for the item of every bar it fits: the one of the bar it
+                    // lands in.
+                    let r = hover
+                        .and_then(|(bar, _)| {
+                            let e = find(&self.entries, &r)?;
+                            family(&self.entries, &self.layout, e)
+                                .into_iter()
+                                .find(|o| o.bar == bar)
+                        })
+                        .map_or(r, |o| o.r.clone());
                     out.changed = self.drop_item(&r, hover, ctx);
                 }
             }
@@ -290,8 +333,7 @@ impl State {
                 let belongs = |bar: Bar| {
                     self.drag
                         .as_ref()
-                        .and_then(|(r, _)| find(&self.entries, r))
-                        .is_some_and(|e| e.bar == bar)
+                        .is_some_and(|(r, _)| self.family_bars(r).contains(&bar))
                 };
                 self.hover = at.filter(|(bar, _)| belongs(*bar));
             }

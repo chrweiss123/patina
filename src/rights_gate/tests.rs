@@ -31,6 +31,13 @@ impl Engine for Fixed {
             .get(right)
             .is_none_or(|g| *g == Gate::Allow)
     }
+    fn open(&self, right: &str) -> bool {
+        self.answers
+            .lock()
+            .unwrap()
+            .get(right)
+            .is_none_or(|g| *g == Gate::Allow)
+    }
     fn grant_session(&self, _: &Subject, right: &str, resource: Option<&str>) {
         self.granted
             .lock()
@@ -58,6 +65,7 @@ fn consent(rights: &[&str]) -> Consented {
         lua: false,
         rights: rights.iter().map(|r| (*r).to_owned()).collect(),
         targets: [("api".to_owned(), "alarms.example.com:443".to_owned())].into(),
+        commands: ["hosts.connect".to_owned()].into(),
     }
 }
 
@@ -297,4 +305,58 @@ fn publishing_an_event_asks_the_engine_so_the_policy_can_forbid_it() {
         gate.check(&id(), &right("events.publish"), None),
         Gate::Deny(_)
     ));
+}
+
+#[test]
+fn a_patina_command_needs_the_right_and_a_place_on_the_manifest_list() {
+    // Without the right: refused, whatever the list says.
+    let (g, engine) = gate(&["store"]);
+    assert!(matches!(
+        g.check(&id(), &right("commands.patina"), Some("hosts.connect")),
+        Gate::Deny(_)
+    ));
+    assert!(!g.granted(&id(), "commands.patina"));
+    assert!(
+        engine.asked.lock().unwrap().len() <= 1,
+        "the engine is not asked"
+    );
+
+    // With the right: only the commands of the list, and the engine is not asked (the app
+    // puts the card in front of the user).
+    let (g, engine) = gate(&["commands.patina"]);
+    assert_eq!(
+        g.check(&id(), &right("commands.patina"), Some("hosts.connect")),
+        Gate::Allow
+    );
+    for other in [Some("tab.new"), Some("plugin.alarm-list.x"), None] {
+        assert!(
+            matches!(
+                g.check(&id(), &right("commands.patina"), other),
+                Gate::Deny(_)
+            ),
+            "{other:?}"
+        );
+    }
+    assert!(engine.asked.lock().unwrap().is_empty());
+    // No standing grant of the session is made for it: the app asks at every run.
+    assert!(engine
+        .granted
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|(right, _)| right != "commands.patina"));
+}
+
+#[test]
+fn the_policy_closes_commands_patina_at_the_gate() {
+    let (g, engine) = gate(&["commands.patina"]);
+    engine.answers.lock().unwrap().insert(
+        "commands.patina".to_owned(),
+        Gate::Deny("policy".to_owned()),
+    );
+    assert!(matches!(
+        g.check(&id(), &right("commands.patina"), Some("hosts.connect")),
+        Gate::Deny(_)
+    ));
+    assert!(!g.granted(&id(), "commands.patina"));
 }

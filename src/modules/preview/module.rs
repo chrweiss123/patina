@@ -18,7 +18,7 @@ use iced::Task;
 
 pub const ID: &str = "preview";
 /// The `Leaf.kind` of a preview pane.
-pub const PANE_KIND: &str = "preview";
+use super::saved::PANE_KIND;
 
 pub(crate) const MODULE: Builtin = Builtin {
     id: ID,

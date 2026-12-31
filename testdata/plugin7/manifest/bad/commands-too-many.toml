@@ -1,0 +1,16 @@
+# expect: lists more than 16 commands
+id = "demo"
+name = "Demo"
+version = "1.0.0"
+api = "7.1"
+authors = ["Jane Doe <jane@example.org>"]
+license = "MIT OR Apache-2.0"
+description = "A demo plugin."
+component = "plugin.wasm"
+
+[[rights]]
+id = "commands.patina"
+why = "Because."
+
+[commands]
+patina = ["c.0", "c.1", "c.2", "c.3", "c.4", "c.5", "c.6", "c.7", "c.8", "c.9", "c.10", "c.11", "c.12", "c.13", "c.14", "c.15", "c.16"]

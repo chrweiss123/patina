@@ -53,7 +53,26 @@ pub(crate) fn focus_follow_ticks() -> impl iced::futures::Stream<Item = Message>
     ticker::every(Duration::from_millis(50), || Message::FocusFollowTick)
 }
 
+/// Ticks while a selection is dragged past the edge of a pane (the history scrolls).
+pub(crate) fn select_scroll_ticks() -> impl iced::futures::Stream<Item = Message> {
+    ticker::every(Duration::from_millis(60), || Message::SelectScrollTick)
+}
+
 impl App {
+    /// One step of the history scrolling of a selection that is dragged past the edge of a pane.
+    pub(crate) fn select_scroll_step(&mut self) {
+        let Some((id, lines, column, side)) = self.w.select_scroll else {
+            return;
+        };
+        match self.any_pane(id) {
+            Some(pane) => {
+                pane.session.drag_scroll(lines, column, side);
+                pane.cache.clear();
+            }
+            None => self.w.select_scroll = None,
+        }
+    }
+
     /// Shows a short hint at the bottom of the window the message is for (replacing one that
     /// is shown).
     pub(crate) fn show_toast(&mut self, text: String) {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! SDK for Patina plugins of API 7.
+//! SDK for Patina plugins of API 7 (7.0 and 7.1; the 7.1 additions are marked in the docs).
 //!
 //! A plugin is a WebAssembly component of the world `plugin` (`wit/patina-plugin.wit`). Implement
 //! [`Guest`] on a type, call `export_plugin!(MyPlugin)`, build for `wasm32-unknown-unknown` and
@@ -30,7 +30,8 @@ pub mod bindings {
 pub use bindings::export_plugin;
 pub use bindings::patina::plugin::types::*;
 pub use bindings::patina::plugin::{
-    clipboard, commands, docks, events, log, net, panes, secrets, settings, store, timer, toast,
+    clipboard, commands, docks, env, events, files, log, net, panes, secrets, settings, store,
+    timer, toast,
 };
 pub use bindings::Guest;
 

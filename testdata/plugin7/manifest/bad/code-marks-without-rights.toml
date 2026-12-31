@@ -1,0 +1,19 @@
+# expect: needs the rights "dock.mark" and "pane.read"
+id = "demo"
+name = "Demo"
+version = "1.0.0"
+api = "7.1"
+authors = ["Jane Doe <jane@example.org>"]
+license = "MIT OR Apache-2.0"
+description = "A demo plugin."
+component = "plugin.wasm"
+
+[[rights]]
+id = "dock.mark"
+why = "Because."
+
+[docks]
+code_marks = true
+
+[l10n]
+files = ["l10n/en.ftl"]
