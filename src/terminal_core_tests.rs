@@ -392,3 +392,22 @@ fn the_pointer_takes_the_keyboard_out_of_a_dock_panel() {
     type_text(&mut app, "x");
     assert_eq!(sent(&app), b"x");
 }
+
+/// Moving the focus to a neighbour pane with its shortcut takes the keyboard out of a dock panel.
+#[test]
+fn moving_the_pane_focus_takes_the_keyboard_out_of_a_dock_panel() {
+    use crate::sidebar::Panel;
+    let mut app = app();
+    app.split_focused(crate::pages::Axis::Vertical);
+    let _ = app.toggle_sidebar(Panel::Files);
+    assert!(app.w.sidebar.focused);
+    let _ = app.update(key_press(
+        Key::Named(Named::ArrowLeft),
+        Modifiers::ALT,
+        None,
+    ));
+    assert!(!app.w.sidebar.focused);
+    let _ = sent(&app);
+    type_text(&mut app, "x");
+    assert_eq!(sent(&app), b"x");
+}
