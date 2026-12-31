@@ -62,6 +62,9 @@ Patina 3.1 gives the settings window and the vault a new look and rebuilds the v
 - Hosts: a save never overwrites a file that another Patina wrote (it loads that version instead), the backup is renewed, and groups from the ssh configuration show in the host lists.
 - A mistyped `when` of a module command hides the command and is logged once. Own redaction patterns belong to their own group and no longer follow the case module.
 - The notice "Sent N bytes to ..." of the AI showed a placeholder.
+- The vault no longer drops a new recovery code when it locks during the change, never unlocks the keyring on its own, says when it leaves a copy of the old vault behind, keeps an earlier copy when you restore twice in a second, and a backup folder that cannot be read no longer gets a new file every ten minutes.
+- A theme you write by hand is never replaced by a new theme of the same name, even when it does not load.
+- The accent colour field and the `/` shortcut no longer take keys meant for other controls.
 - The conformance test for `smcup`/`rmcup` no longer races the reset of the pane.
 - The self-hosted runner hooks ended with an error under `bash -e` and failed every job.
 
@@ -73,7 +76,9 @@ Patina 3.1 gives the settings window and the vault a new look and rebuilds the v
 
 - Vault format 2 authenticates its header, binds every entry to its place with sub-keys of HKDF-SHA-512, checks a key commitment before it decrypts, refuses a rolled-back file and clears keys from memory. The vault key is locked in memory, core dumps are switched off, and the Secrets page warns when either fails.
 - The AI runs on its own only commands that a parser calls read-only, and never reads credential files; live hosts always ask, autonomous mode is never stored and the policy can forbid it, and the panic button works with dialogs open. Documents the AI drafts are new files only and need your click.
+- AI agent: a program of a submodule's own filter can no longer run through `git status`, `git diff`, `git log` or `git show` (the submodules are always ignored; `--dirty` and `--ignore-submodules` are denied); `git branch -- name` asks first; a credential path glued to a short option (`grep -f.ssh/config`) is denied; the agent's folder hides and refuses credential names such as `id_rsa`, `*.pem`, `*.kdbx` and `terraform.tfstate`; links named by a read command on an ssh host are resolved on the host first.
 - A plugin never sees the path of a file dialog and cannot set a server address you type, and an update that widens the address schema asks again; only public addresses are used unless the schema allows private ones, with a resolver filter against DNS rebinding. Policy lines that name a Patina command hold whatever its arguments are.
+- Plugins: a command that a plugin, a script or the agent started no longer counts as an action of the user (a plugin could open its sidebar without `dock.open`), `commands.run` is limited to 20 starts per 10 seconds, an update from a trusted source can no longer add Patina commands unseen, a `net_target` setting has no default address, and the install review names the Patina commands a plugin may ask for and what an update adds. 6to4, local NAT64 and `3fff::` addresses count as non-public.
 - The triage allow list never reads credential files; relay host names with a numeric last label are refused; IP literals are compared as addresses.
 - The password prompt, the recovery code, typed server addresses and the rows of plugin pages are masked in presentation mode.
 - Vault: after a quick unlock, "change password" and "new key" ask for the real password; a new recovery code and any change of the security keys, key files or locks ask for the vault password.
@@ -81,7 +86,7 @@ Patina 3.1 gives the settings window and the vault a new look and rebuilds the v
 - Vault: taking over a 3.0 vault with a security key keeps the key as a requirement (two touches). A copied secret that waits to be cleared leaves the clipboard when Patina quits. Core dumps and debugger attach are off from the start of Patina. A key file that is a FIFO no longer blocks.
 - AI agent: read commands no longer run a program from the pane's folder; `ip link s …` is no longer read-only; `git status` and `git diff` refuse repositories with filter programs; option values that name devices are refused; many more credential stores are denied; case notes are redacted like drafts; the panic button also takes back a standing "Allow list" level.
 - Plugins: a name-based server address that must be public is refused behind a proxy (DNS rebinding), more non-public IPv6 ranges are refused, the confirmation card shows every argument whole (over 80 characters are refused), an update that adds Patina commands asks again, and hidden characters in suggested file names are refused.
-- Settings: editing `config.toml` while Patina runs can no longer loosen the level for scripts, and closing the settings window no longer applies text typed on a confirm page.
+- Settings: editing `config.toml` while Patina runs can only tighten the vault and agent rules (the lock rules, quick unlock, waiting time, clipboard time, backups, autonomous mode, hints, reach and history; a notice says so), a policy limit for the clipboard time always beats "never", and the backup folder never travels in an exported settings file.
 - The review of the new cryptography and AI rights, with its findings, fixes and remaining limits, is in `docs/security-review-3.1.md`.
 
 ## [3.0.0] - 2026-12-31

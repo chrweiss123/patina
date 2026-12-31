@@ -205,7 +205,48 @@ applying it.
 - **Proxy users and `net_target`.** A public-only name is not usable behind an environment
   proxy (Patina cannot pin the address the proxy connects to); an IP literal is.
 - **Edits of `config.toml` while Patina is not running** are the file's own truth at the next
-  start, as in 3.0; only the vault's script level is guarded against a reload while it runs.
+  start, as in 3.0; a reload while it runs can only tighten the vault and agent rules (see the final pass below).
 - **Tests that count locked pages.** `the_process_has_no_core_dumps_once_a_vault_is_used` checks
   that the vault key could be locked; run inside one process with many threads (`cargo test`) the
   per-process limit can be used up by other tests. The CI runs one process per test.
+
+## Final pass before the release
+
+A second pass, by four reviewers who each took one area and one who read only the source, found
+more. All of it is fixed, with a test for each; the CHANGELOG lists it.
+
+- **AI agent (blocker, fixed).** A submodule of a hostile repository could carry its own
+  `filter.*.clean` program and set `ignore = none` in `.gitmodules`; a plain `git status`,
+  `git diff`, `git log -p` or `git show` then ran the program without a question. Submodules are
+  now always ignored for these commands, and `--dirty` and `--ignore-submodules` are denied.
+  Also fixed: `git branch -- name` counted as a read; a credential glued to a short option
+  (`grep -f.ssh/config`) was not denied; the agent's folder listed and read `id_rsa`, `*.pem`,
+  `*.kdbx` and similar names; a link on an ssh host was not resolved before a read command ran.
+- **Plugins.** A command a plugin or a script started counted as a user action, so a plugin
+  could open its sidebar without `dock.open` (and around a `never dock.open` line). An update
+  from a trusted source could add Patina commands unseen. A `net_target` could carry a default
+  address. `commands.run` had no rate limit. Some IPv6 forms (6to4, local NAT64, `3fff::`) were
+  counted as public.
+- **Settings and policy.** A policy `max_clipboard_seconds` of 300 or more meant "no rule", so
+  "never clear" won. A reload of `config.toml` could loosen the lock rules, quick unlock, backup
+  settings and the agent's autonomous mode; it can only tighten now. The backup folder travelled
+  in exported settings files.
+- **Vault.** A lock during a rekey or a creation dropped the new recovery code. A restore twice
+  in a second overwrote the first copy kept. The counter unlocked the keyring on its own, and
+  the quick unlock was stored on the interface thread.
+
+Limits that remain after this pass:
+
+- **The key derivation ceiling** (4 GiB, 16 passes) is above the largest preset (2 GiB, 6
+  passes). A hostile vault or backup file can cost a minute or more of work after the password
+  is typed; the memory check refuses what cannot be allocated. A lower ceiling is a format
+  decision for a later release.
+- **Adding or removing a second factor writes several times.** If a later write fails, the user
+  gets an error and the old and the new lock both remain, so a new security key is not yet
+  required. One atomic change of all locks is planned for 3.2.
+- **Text in a vault entry** (user, note, place of use) may contain bidirectional format
+  characters; they are shown as they were typed. The names of entries are ASCII only, and the
+  card that asks for an access is safe.
+- **The read-only link check on an ssh host** needs `readlink -f`; a host without it (a router)
+  cannot be asked, and the line runs as before.
+- **Weekly backups are not rotated**; the folder grows by one file a week.
