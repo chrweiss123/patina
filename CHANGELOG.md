@@ -70,6 +70,7 @@ Patina 3.0 is a rebuild around a modular core, without backward compatibility wi
 - Several plugins together can no longer overfill a bar and block customise mode; the trees of closed plugin panes are released; `patina --plugin-tool --help` works.
 - The RPM no longer leaves its documentation folders behind when removed.
 - A mark pattern a plugin registers that the matcher cannot compile (large Unicode classes such as `\w{64}`) is refused at registration instead of silently never marking; a shortcut condition `k == false` against `k == ""` no longer hides a real conflict; removing one of two hosts with the same name keeps the labels of the other.
+- A slow plugin no longer delays the events, timers and answers of other plugins (each plugin has its worker); at most 1024 requests of one plugin wait for the window, and late answers of a plugin that was switched off no longer mark it failed, stop its restart or keep its view from appearing again. The stress scenario `plugin_load` (24 calm Lua plugins and hostile ones, loaded, driven and switched off under load) runs in the CI stress job.
 
 ### Removed
 
