@@ -476,13 +476,16 @@ impl App {
             .map(|b| DockRow {
                 view: b.view.to_owned(),
                 title: self.present_text(tr(b.title).to_owned()),
-                place: self.bars.place_of(b.view).map_or(Place::Right, |p| {
-                    if p.side().is_some() {
-                        p
-                    } else {
-                        Place::Right
-                    }
-                }),
+                place: self
+                    .bars
+                    .place_of(b.view)
+                    .map_or(Place::from(b.default_side), |p| {
+                        if p.side().is_some() {
+                            p
+                        } else {
+                            Place::from(b.default_side)
+                        }
+                    }),
                 built_in: true,
             });
         let plugins = self.plugins.active.views.iter().filter_map(|v| {
@@ -614,6 +617,7 @@ impl App {
 
     /// The layout changed: keep it, draw the bars from it.
     pub(crate) fn bars_changed(&mut self) {
+        self.docks_settle();
         if !self.bars.save() {
             self.add_notice(tr("bars.toml could not be saved.").to_owned());
         }

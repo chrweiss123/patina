@@ -54,28 +54,64 @@ pub enum Panel {
     Remote,
 }
 
-/// The slot of one window.
+/// The slot of one window: up to two panels, one in each dock.
 #[derive(Debug, Default)]
 pub struct Slot {
-    /// The panel shown, `None` while the sidebar is closed.
+    /// The active panel (the one that has or last had the keyboard), `None` while no sidebar is
+    /// open.
     pub open: Option<Panel>,
-    /// The sidebar has the keyboard (see the module docs).
+    /// The active panel has the keyboard (see the module docs).
     pub focused: bool,
+    /// The panel of the other dock while two docks are open at once.
+    pub back: Option<Panel>,
 }
 
 impl Slot {
-    /// Whether `panel` is shown.
+    /// Whether `panel` is shown, in either dock.
     pub fn shows(&self, panel: Panel) -> bool {
-        self.open == Some(panel)
+        self.open == Some(panel) || self.back == Some(panel)
+    }
+
+    /// Takes `panel` out. The panel of the other dock becomes the active one.
+    pub fn close(&mut self, panel: Panel) {
+        if self.open == Some(panel) {
+            self.open = self.back.take();
+            self.focused = false;
+        } else if self.back == Some(panel) {
+            self.back = None;
+        }
+    }
+
+    /// Makes a shown `panel` the active one.
+    pub fn activate(&mut self, panel: Panel) {
+        if self.back == Some(panel) {
+            self.back = self.open.replace(panel);
+        }
+    }
+
+    /// Shows `panel` in the dock `side` and makes it the active one. A panel that stands in that
+    /// dock already goes; the panel of the other dock stays. `open_side` is the dock of the
+    /// active panel now.
+    pub fn place(&mut self, panel: Panel, side: Side, open_side: Option<Side>) {
+        if self.shows(panel) {
+            return self.activate(panel);
+        }
+        if self.open.is_some() && open_side != Some(side) {
+            self.back = self.open;
+        }
+        self.open = Some(panel);
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Msg {
-    /// The close button.
+    /// The close button of the active panel.
+    #[cfg_attr(not(test), allow(dead_code))]
     Close,
-    /// A click into the sidebar: it takes the keyboard.
-    Focus,
+    /// The close button of this panel's frame.
+    ClosePanel(Panel),
+    /// A click into the frame of this panel: it becomes the active one and takes the keyboard.
+    FocusPanel(Panel),
     /// A message of the runbooks panel.
     Runbooks(crate::runbooks_app::Msg),
     /// A message of the host cockpit.
@@ -138,6 +174,7 @@ fn frame<'a>(
     tabs: Option<Element<'a, Message>>,
     handle: Element<'a, Message>,
     side: Side,
+    panel: Panel,
 ) -> Element<'a, Message> {
     let mut title_row = row![text(content.title)
         .size(dim::font_ui())
@@ -152,7 +189,7 @@ fn frame<'a>(
     title_row = title_row.push(header_button(
         Glyph::Close,
         tr("Close sidebar"),
-        Message::Sidebar(Msg::Close),
+        Message::Sidebar(Msg::ClosePanel(panel)),
     ));
     let mut body = column![].spacing(dim::space_s());
     if let Some(tabs) = tabs {
@@ -195,14 +232,28 @@ fn frame<'a>(
         left: 0.0,
     });
     mouse_area(framed)
-        .on_press(Message::Sidebar(Msg::Focus))
+        .on_press(Message::Sidebar(Msg::FocusPanel(panel)))
         .into()
 }
 
 impl App {
-    /// The sidebar of `win`, if one is open.
-    pub(crate) fn sidebar_view<'a>(&'a self, win: &'a Win) -> Option<Element<'a, Message>> {
-        let content = match win.sidebar.open? {
+    /// The panel of `win` that stands in the dock `side`, if one is open there. When a move in
+    /// customise mode put both on one side, only the active one shows.
+    pub(crate) fn dock_panel(&self, win: &Win, side: Side) -> Option<Panel> {
+        [win.sidebar.open, win.sidebar.back]
+            .into_iter()
+            .flatten()
+            .find(|p| self.panel_side(win, *p) == side)
+    }
+
+    /// The sidebar of `win` at the edge `side`, if a panel is open there.
+    pub(crate) fn sidebar_view<'a>(
+        &'a self,
+        win: &'a Win,
+        side: Side,
+    ) -> Option<Element<'a, Message>> {
+        let panel = self.dock_panel(win, side)?;
+        let content = match panel {
             Panel::Runbooks => self.runbooks_panel(win),
             Panel::Hosts => self.cockpit_panel(win),
             Panel::Files => self.files_panel(win),
@@ -212,7 +263,6 @@ impl App {
             Panel::Plugin => self.plugin_panel_view(win),
             Panel::Remote => self.share_panel(win),
         };
-        let side = self.sidebar_side(win);
         let tokens = crate::tokens_iced::tokens();
         let handle = crate::shell::grip::grip(
             patina_layout::Axis::Vertical,
@@ -231,18 +281,19 @@ impl App {
         );
         Some(frame(
             content,
-            win.sidebar.focused,
-            self.sidebar_width(win),
-            self.dock_tabs(win),
+            win.sidebar.focused && win.sidebar.open == Some(panel),
+            self.dock_width(win, side),
+            self.dock_tabs_at(win, side),
             handle.into(),
             side,
+            panel,
         ))
     }
 
     /// Opens `panel` with the keyboard in the sidebar, or closes it if it is open.
     pub(crate) fn toggle_sidebar(&mut self, panel: Panel) -> Task<Message> {
         if self.w.sidebar.shows(panel) {
-            self.close_sidebar();
+            self.w.sidebar.close(panel);
             return Task::none();
         }
         self.focus_sidebar(panel);
@@ -259,13 +310,23 @@ impl App {
         crate::focus::release_text()
     }
 
+    /// Closes the active panel; the panel of the other dock, if any, stays.
     pub(crate) fn close_sidebar(&mut self) {
-        self.w.sidebar = Slot::default();
+        if let Some(panel) = self.w.sidebar.open {
+            self.w.sidebar.close(panel);
+        }
+    }
+
+    /// Shows `panel` in its dock without the keyboard (it replaces the panel of that dock).
+    pub(crate) fn show_sidebar(&mut self, panel: Panel) {
+        let side = self.panel_side(&self.w, panel);
+        let open_side = self.w.sidebar.open.map(|_| self.sidebar_side(&self.w));
+        self.w.sidebar.place(panel, side, open_side);
     }
 
     /// Shows `panel` with the keyboard in the sidebar.
     pub(crate) fn focus_sidebar(&mut self, panel: Panel) {
-        self.w.sidebar.open = Some(panel);
+        self.show_sidebar(panel);
         self.w.sidebar.focused = true;
         // The keys leave any text field (the input line, a search bar keeps its text).
         self.w.input_line_focused = false;
@@ -274,8 +335,10 @@ impl App {
     pub(crate) fn sidebar_message(&mut self, message: Msg) -> Task<Message> {
         match message {
             Msg::Close => self.close_sidebar(),
-            Msg::Focus => {
-                if self.w.sidebar.open.is_some() {
+            Msg::ClosePanel(panel) => self.w.sidebar.close(panel),
+            Msg::FocusPanel(panel) => {
+                if self.w.sidebar.shows(panel) {
+                    self.w.sidebar.activate(panel);
                     self.w.sidebar.focused = true;
                     self.w.input_line_focused = false;
                 }
@@ -288,7 +351,7 @@ impl App {
             Msg::Search(message) => return self.search_message(message),
             Msg::Show(view) => return self.dock_show(&view),
             Msg::Resize(side, delta) => {
-                let current = self.sidebar_width(&self.w);
+                let current = self.dock_width(&self.w, side);
                 let width = crate::customize::docks::width_after(
                     current,
                     delta as f32 / dim::scaled(1.0),

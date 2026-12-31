@@ -6525,10 +6525,11 @@ impl App {
             }
             None => grid,
         };
-        let grid: Element<'_, Message> = match self.sidebar_view(win) {
-            Some(sidebar) if self.sidebar_side(win) == bars_store::Side::Left => {
-                iced::widget::row![sidebar, grid].into()
-            }
+        let grid: Element<'_, Message> = match self.sidebar_view(win, bars_store::Side::Left) {
+            Some(sidebar) => iced::widget::row![sidebar, grid].into(),
+            None => grid,
+        };
+        let grid: Element<'_, Message> = match self.sidebar_view(win, bars_store::Side::Right) {
             Some(sidebar) => iced::widget::row![grid, sidebar].into(),
             None => grid,
         };
