@@ -62,7 +62,21 @@ impl App {
                 "pane.shared_connection",
                 self.palette_shared_connection().is_some(),
             )
-            .set("tunnels.any", self.tunnel_menu_entry(pane.id).is_some());
+            .set("tunnels.any", self.tunnel_menu_entry(pane.id).is_some())
+            .set("broadcast.grouped", tab.group.is_some())
+            .set("broadcast.result", self.compare.has_result_for(tab.ring()))
+            .set(
+                "setting.copy_whole_block",
+                self.settings.extras.copy_without_prompt,
+            );
+        // The block the block commands act on (the palette's rule). Whether its output reads as
+        // a table is left to the command: parsing it here would cost every shortcut.
+        if let Some(block) = pane.palette_block() {
+            facts
+                .set("pane.block", true)
+                .set("pane.block_table", true)
+                .set("pane.block_rerun", pane.rerun_command(block).is_ok());
+        }
         if self.previews.contains_key(&pane.id) {
             facts.text("pane.kind", "preview");
         }
