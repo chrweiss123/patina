@@ -264,7 +264,11 @@ fn the_first_start_renames_everything_old_and_speaks_german() {
     for folder in [sandbox.config(), sandbox.data(), sandbox.state()] {
         assert_eq!(mode(&folder.join("patina")), 0o700);
     }
-    assert!(snapshot(&sandbox.data().join("patina")).is_empty());
+    // Only the tag that keeps a later start from taking the fresh folder for an old one.
+    assert_eq!(
+        snapshot(&sandbox.data().join("patina")),
+        [".format-3 600 []"]
+    );
     assert!(!sandbox.config().join("patina/config.toml").exists());
     // No cache folder existed: none was made.
     assert!(!sandbox.home().join(".cache/patina").exists());
