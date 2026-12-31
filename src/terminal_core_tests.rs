@@ -1176,3 +1176,30 @@ fn typing_pasting_and_the_word_keys_scroll_back_to_the_bottom() {
         assert_eq!(offset(&app), 0, "{how}");
     }
 }
+
+#[test]
+fn a_selection_started_with_shift_in_a_mouse_program_stays_a_selection_after_shift_is_released() {
+    use iced::mouse::{Button, Event};
+    let (mut app, at) = laid_out();
+    crate::blocks::tests::feed_session(
+        &app.focused().session,
+        "\x1bc\x1b[?1002h\x1b[?1006hhello world\r\n",
+    );
+    let _ = sent(&app);
+    let (a, b) = (at(0, 0), at(6, 0));
+    let shift = |m| iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(m));
+    let events = [
+        (a, shift(iced::keyboard::Modifiers::SHIFT)),
+        (a, mouse(Event::CursorMoved { position: a })),
+        (a, mouse(Event::ButtonPressed(Button::Left))),
+        (a, shift(iced::keyboard::Modifiers::empty())),
+        (b, mouse(Event::CursorMoved { position: b })),
+        (b, mouse(Event::ButtonReleased(Button::Left))),
+    ];
+    let messages = frame_with(&app, SIZE, &events);
+    for m in messages {
+        let _ = app.update(m);
+    }
+    assert_eq!(sent(&app), b"", "nothing for the program");
+    assert!(selected(&app).is_some_and(|text| text.contains("ello w")));
+}
