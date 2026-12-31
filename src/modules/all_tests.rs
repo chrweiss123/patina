@@ -335,3 +335,38 @@ fn a_modules_toml_of_any_shape_starts_the_defaults_and_the_next_switch_writes_a_
         assert!(!again.modules.is_enabled("clipboard"), "{name}");
     }
 }
+
+/// The user's own shortcut of a command of a module: while the module is off the key reaches the
+/// program, once it is on again the shortcut works as before.
+#[test]
+fn a_shortcut_of_the_user_follows_the_module_it_belongs_to() {
+    use iced::keyboard::key::Named;
+    use iced::keyboard::Key;
+    let key = Key::Named(Named::F9);
+    let mut live = 0;
+    for builtin in BUILTINS {
+        let Some(command) = builtin.manifest().contributes.commands.first().cloned() else {
+            continue;
+        };
+        let mut app = crate::test_env::app();
+        let chord = crate::keymap::Chord::parse("ctrl+shift+alt+f9").unwrap();
+        app.keymap.set_id(command.id.as_str(), chord).unwrap();
+        // Where the command applies is not what is asked here: its `when` may be false.
+        let runs = |app: &App| {
+            app.key_command(&key, super::probe::CSA, None)
+                .map(|(id, _)| id)
+        };
+        let before = runs(&app);
+        live += usize::from(before.is_some());
+        let _ = app.switch_module(builtin.id, false);
+        assert_eq!(runs(&app), None, "{}: {} while off", builtin.id, command.id);
+        let _ = app.switch_module(builtin.id, true);
+        assert_eq!(runs(&app), before, "{}: {} back on", builtin.id, command.id);
+        assert!(
+            app.keymap.chord_of(command.id.as_str()).is_some(),
+            "{}: the chord was lost",
+            builtin.id
+        );
+    }
+    assert!(live >= 6, "only {live} of the shortcuts ran a command at all");
+}

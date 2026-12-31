@@ -381,7 +381,13 @@ fn blocks(lines: &[String], nest: usize, ctx: &mut Ctx) -> Vec<Block> {
             let text = para.join("\n");
             match level {
                 Some(lv) => out.push(Block::Heading(lv, inlines(&text.replace('\n', " "), ctx))),
-                None => out.push(Block::Para(inlines(&text, ctx))),
+                None => {
+                    // A paragraph that is only HTML (a comment, a tag) is nothing, not a gap.
+                    let inline = inlines(&text, ctx);
+                    if !inline.is_empty() {
+                        out.push(Block::Para(inline));
+                    }
+                }
             }
         }
     }
@@ -701,7 +707,7 @@ impl Inl<'_, '_> {
                         && !after.is_ascii_whitespace()
                         && (b != b'_' || !before.is_ascii_alphanumeric());
                     let closer = if opens {
-                        self.closer(b, k, i + n, to)
+                        self.closer(b, k, i + n, to, 0)
                     } else {
                         None
                     };
@@ -774,7 +780,9 @@ impl Inl<'_, '_> {
     }
 
     /// The closing run of `k` of the emphasis character `c` after `from`.
-    fn closer(&mut self, c: u8, k: usize, from: usize, to: usize) -> Option<usize> {
+    /// A run that opens a pair of its own (`*a **b** c*`) is skipped together with that pair, as
+    /// deep as `MAX_INLINE_DEPTH` allows (`nest`).
+    fn closer(&mut self, c: u8, k: usize, from: usize, to: usize, nest: usize) -> Option<usize> {
         let slot = match c {
             b'*' => k - 1,
             b'_' => 3 + (k - 1).min(1),
@@ -804,7 +812,18 @@ impl Inl<'_, '_> {
                         // a longer run closes with its first `k` characters
                         return Some(i);
                     }
-                    i += len;
+                    let nested = len.min(3);
+                    let opens = next.is_some_and(|n| !n.is_ascii_whitespace())
+                        && (c != b'_' || !prev.is_ascii_alphanumeric())
+                        && (c != b'~' || len == 2)
+                        && nest < MAX_INLINE_DEPTH;
+                    match opens
+                        .then(|| self.closer(c, nested, i + len, to, nest + 1))
+                        .flatten()
+                    {
+                        Some(j) => i = j + nested,
+                        None => i += len,
+                    }
                 }
                 _ => i += 1,
             }
@@ -942,6 +961,49 @@ mod tests {
     }
 
     #[test]
+    fn a_pair_inside_emphasis_does_not_close_it() {
+        let para = |s: &str| match md(s).blocks.remove(0) {
+            Block::Para(p) => p,
+            other => panic!("{other:?}"),
+        };
+        let strong = |s: &str| Inline::Strong(vec![t(s)]);
+        assert_eq!(
+            para("*a **b** c*"),
+            vec![Inline::Emph(vec![t("a "), strong("b"), t(" c")])]
+        );
+        assert_eq!(
+            para("_a __b__ c_"),
+            vec![Inline::Emph(vec![t("a "), strong("b"), t(" c")])]
+        );
+        assert_eq!(
+            para("*a **b***"),
+            vec![Inline::Emph(vec![t("a "), strong("b")])]
+        );
+        // An opener without its closer stays text; the outer one still closes.
+        assert_eq!(
+            para("*a **b c*"),
+            vec![Inline::Emph(vec![t("a **b c")])]
+        );
+        // Strike inside emphasis.
+        assert_eq!(
+            para("*a ~~b~~ c*"),
+            vec![Inline::Emph(vec![
+                t("a "),
+                Inline::Strike(vec![t("b")]),
+                t(" c")
+            ])]
+        );
+        // A comment or a tag alone is no paragraph.
+        assert_eq!(
+            md("<!-- hidden -->\n\nafter\n").blocks,
+            vec![Block::Para(vec![t("after")])]
+        );
+        // Many openers are bounded and stay text.
+        let many = "*a ".repeat(5000);
+        let _ = md(&many);
+    }
+
+    #[test]
     fn headings_paragraphs_and_inline_formatting() {
         let d = md("# Title #\n\nHello *there* **big** ***both*** ~~gone~~ `code` \\* [a link](http://x.y/z \"t\") ![alt](img/a.png) <https://auto.link> &amp; <b>bold</b>\nnext  \nline\n\nSetext\n===\n");
         assert_eq!(d.blocks[0], Block::Heading(1, vec![t("Title")]));
@@ -1074,6 +1136,7 @@ mod tests {
         // unclosed delimiters, brackets, backticks, angle brackets
         for unit in [
             "*a ", "_a ", "[a ", "![", "`a ", "<a ", "**a ", "~~a ", "[a](b ", "&#x41 ",
+            "*a **b ", "_a __b ", "~~a ~~b ", "*a _b ~~c ", "***a ", "*a **b ***c ",
         ] {
             let s = unit.repeat(10_000);
             let _ = md(&s);
