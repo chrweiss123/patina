@@ -14,54 +14,47 @@ Patina is a private project. This roadmap shows direction, not dates.
 - 2.5 (2026-12-30): connection checks for SoD/NOC: opt-in health badges in the pane header, read-only over the shared ssh connection, Linux checks and profiles for Junos, Cisco IOS/NX-OS, Aruba, HPE Comware, VyOS and UniFi as editable TOML data files, a prepared enhancement issue for devices not supported.
 - 2.6 (never released alone, part of 3.0): SOC tools: a decoder card (Base64, hex, URL, gzip, JWT and more, chainable), IOC search with defang and export, IOC marks in the output, a timeline of all panes, read-only triage sets that run on approval and file their output into the case.
 - 3.0 (2026-12-31): the rebuild ("Neubau"), without backward compatibility (the first start renames the folders of 2.x, never deletes them): a modular core with a layout tree, docks and stacked tabs, one command registry, one rights engine, a settings schema, design tokens, Fluent texts and a host inventory; every built-in feature is a module you can switch off; plugin API 7 with WebAssembly components and Lua, a dock point and a right for each place a plugin may add to, signed packages (Ed25519 and ML-DSA-87) and plugin repositories; customise mode; a file preview pane. It includes 2.5 and 2.6. See [Upgrading to 3.0](docs/upgrading-to-3.md) and the [changelog](CHANGELOG.md).
-
-## 3.0.x
-
-Comfort gaps and small fixes found in the last review of 3.0, none of them a defect that blocks use:
-
-- Docks and customise mode: only one sidebar view is open per window (the mockups show a left and a right dock at once); the built-in views all start in the right dock; a view placed as pane or tab opens a new one on every toggle instead of focusing the existing one; "Save layout" turns plugin and preview panes into plain shells; an item that fits several bars shows as separate rows; a counter item shows one number and one colour; the rights card at 640x360 cuts its Allow buttons (Deny and Esc work); the keyboard highlight of a scrolled menu does not scroll into view; settings rows with a wide control squeeze the label below 800 px.
-- File preview: a keyboard shortcut and a picture for point 12 of the dock plan; Markdown without indented code blocks and reference links; UTF-16 files show as hex; a BOM in JSON is a syntax error; the follow timer sees only the size.
-- Terminal: input method support (CJK, Ctrl+Shift+U); a selection dragged past the pane edge scrolls the history; a split beyond depth 32 shows a notice; a tab-switch shortcut leaves the keyboard in a dock.
-- Hosts: the readers of the old shape key by address (two names for one address share tags and groups); groups from `# patina: group` in the ssh config are invisible to the host list dialogs; the settings export does not carry the port, user and tags of typed-in hosts; `inventory.json.bak` is not renewed; a change from another Patina process can be overwritten.
-- Plugins: plugin toasts share the toast slot with system toasts; events are not coalesced; a stop and start inside one load window can mix results; requests of a stopped plugin that are still queued are executed; a plugin is not told that its pane closed; a result of an earlier load can be applied to a plugin that was switched off and on again quickly (a load generation counter is needed); the limit of 200 requests per 10 seconds is shared by publish, subscribe, refresh and setting changes, so a plugin with several counters at 10 Hz meets it.
-- Rights and policy: remove the dead right `ioc.enrich` and the 2.x map `V2_PLUGIN_RIGHTS`; canonical forms of IP literals (`::ffff:1.2.3.4`) in `never` lines for relays; the triage allow list may read credential files (the user reviews each set before it runs); a mistyped `when` of a module command is always true (it should hide the command); `recording.redact_patterns` follows the case module although presentation mode and the timeline use it.
-- Packages and CI: a man page for `secret` and `run` and shell completions; the package smoke tests could check `man patina`; one container per CI job (`--ephemeral`) for the self-hosted runners.
-
-## 3.1
-
-- Change mode, BMC access (IPMI SOL), optional session handover
+- 3.1 (2027-01-01): a calmer settings window with a confirm bar, vault format 2 (header authentication, a random vault key, XChaCha20-Poly1305 or AES-256-GCM-SIV or both, Argon2id presets, recovery code, FIDO2 keys, rollback counter, TPM or keyring quick unlock) with a new Secrets page and locking rules, AI assistant 2 (reads panes, read-only commands over a hidden channel, autonomous mode, panic button, drafts), plugin API 7.1 and a theme editor with an accent colour. See the [changelog](CHANGELOG.md).
 
 ## 3.2
 
-- One container per CI job (`--ephemeral`) for the self-hosted runners, so a hostile job script cannot falsify the checks of its own run
+Connection checks and operations, and what 3.1 left open:
 
-## Later
-
-- Ticket systems, containers, script automation, accessibility, a theme editor, a canvas, session replay, log queries
+- Connection checks: more devices and checks, and the day-to-day work of an operator: change mode, BMC access (IPMI SOL), optional session handover.
+- CI: one container per CI job (`--ephemeral`) for the self-hosted runners, so a hostile job script cannot falsify the checks of its own run.
+- Terminal: input method support (CJK, `Ctrl+Shift+U`); it needs its own text widget because the canvas cannot ask for an input method.
+- Vault and AI: the password filler waits for the unlock (queue), quick unlock by TPM 2.0 tested on real hardware, the clipboard cleared on quit, a check of the recovery code and a printable code without a print spool, a Bitwarden login inside Patina, a cancel for one command of the assistant, the approval dialog drawn above the sidebar.
+- Plugins: the signed repository index lists the schema of `net_target` settings; behind a proxy the proxy resolves a typed name again.
+- Hosts: the cockpit and the host lists still key typed-in hosts by address.
+- Window: settings rows with a wide control squeeze their label below 800 px; the log of the assistant is small at 200 % scale in a window lower than about 500 px; the navigation has no selection transition; links "More" in the what's-new window; support for screen readers (see `docs/accessibility.md`).
 
 ## 4.0
 
-Deliberately six big features, above the [release scope guideline](#release-scope-guideline):
+- patina-hub, built on the relay: shift log, plugin repository mirror, login with an SSH key or an SSH CA, an invitation as fallback.
+- A first-setup wizard.
+- A final check: security, accessibility and performance of the whole program before the next big step.
 
-- Windows and macOS
+## 5.0
+
+Deliberately many big features, above the [release scope guideline](#release-scope-guideline):
+
 - Teleport natively: hosts with labels, login state, several clusters, ssh, tunnels and files over Teleport, access requests, recording notice and moderated sessions, App Access, databases and Kubernetes, labels in the cockpit
 - Quarantine pane
 - Fleet queries
-- patina-hub, built on the relay: shift log, plugin repository mirror, login with an SSH key or an SSH CA, an invitation as fallback
-- AI 2 (only listed here, not built; details below)
+- Script automation
+- A topology map
+- Ticket system integration
+- Container integration
+- Canvas mode
+- Session replay
 
-### AI 2
+## Deferred without a date
 
-- Reading along: the assistant reads the panes within its reach itself (the last lines, blocks, a search of the history) and gets short event hints (block finished, exit code). No more "send output to the assistant". The classification and redaction rules apply; what it reads is shown in the pane.
-- Running commands, a setting with two modes: A) read commands over a hidden second channel (shown in the assistant bar and logged), anything that writes visibly in the pane; B) everything visibly in the pane. The output goes back to the assistant automatically.
-- Rights: by default reading is free (checked with a shell parser; `/dev/null` and the assistant's own working folder are allowed) and writing asks. Autonomous mode: everything is free, no time limit, live hosts still ask, the policy can forbid it, a red indicator shows it.
-- Panic button in the head bar, the pane header and on a fixed shortcut: stops the command, ends the session and its rights, and gives a report (what, when, where, exit code).
-- Tools: read files (local and over ssh), query several hosts in parallel, read plugin data, keep the case file and its timeline.
-- Session: a button "End AI session" and an overview of all sessions. A session ends by itself when the last pane closes or Patina quits. Afterwards only the log stays; on request the history becomes a note in the case file.
+- Windows and macOS
 
 ## Small candidates
 
-Ed448, hybrid relay certificates, HQC, the crypto crates from 1.0 on. Plugin table columns measured instead of estimated. CI: the fast checks once per push while a pull request is open.
+Log queries. Ed448, hybrid relay certificates, HQC, the crypto crates from 1.0 on. Plugin table columns measured instead of estimated. CI: the fast checks once per push while a pull request is open.
 
 ## Release scope guideline
 

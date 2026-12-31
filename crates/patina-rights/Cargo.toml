@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "patina-rights"
-version = "3.0.0"
+version = "3.1.0"
 edition = "2021"
 rust-version = "1.90"
 description = "The one rights engine for plugins, Lua, the AI, script access, relay roles and policy"

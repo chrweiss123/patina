@@ -8,6 +8,73 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [3.1.0] - 2027-01-01
+
+Patina 3.1 gives the settings window and the vault a new look and rebuilds the vault and the AI assistant on a stronger base. Settings, vaults and plugins of 3.0 keep working.
+
+### Highlights
+
+- A calmer settings window: icons, a search (`/`), two columns, "Saved · Undo", and a confirm bar on the pages that matter (Secrets, Remote, Policy, Rights, AI, Plugins), so nothing sensitive changes before you press Apply.
+- Vault format 2: an authenticated header, a random vault key, XChaCha20-Poly1305 and/or AES-256-GCM-SIV, Argon2id presets, a recovery code, FIDO2 keys and a rollback counter. The 3.0 vault is taken over with a `.vor-3.1` backup.
+- A new Secrets page: protection at a glance, an entry table with reveal by level, a generator, rotation reminders, a health check, an access log, weekly encrypted backups and rules for when the vault locks.
+- AI assistant 2: it reads your panes and runs read-only commands over a hidden channel; writing asks. Autonomous mode is off until you allow it, and a panic button (`Ctrl+Shift+Alt+S`) works everywhere the AI works.
+- Plugin API 7.1 (additive; plugins for 7.0 run unchanged): Patina commands with your confirmation, a file dialog, a server address you type, buttons and trees on settings pages, the active pane's host, time zone and language.
+- An accent colour that stays readable in every scheme, an editor for your own colour schemes with contrast checks, and a "What's new" window.
+
+### Added
+
+- Settings window: header with version and search, navigation with icons, lock marks and sub-pages, page headers with a short description, cards, two columns from 1100 px, a reset per option, a confirm bar (Apply, Discard) with a list of what is staged, "Unsaved changes" when you leave, and the toast "Saved · Undo". See "Settings pages" in the handbook.
+- UI foundation: resolved design tokens (scheme, accent, scale, reduced motion; AA contrast by construction), 40 line icons and shared blocks (card, switch, segmented control, dialog, notice, toast, empty state). The gallery is in `docs/ui-foundation.md`.
+- Accent colour setting and a theme editor: your own colour schemes with a live preview, contrast warnings, import and export; status colours in theme files.
+- What's new as a window with highlight cards and paging.
+- Vault format 2 (`docs/vault-format.md`): see the highlights. Backup and restore with checks, a rollback counter in the file and in the system keyring, and `migrate_legacy` with the backup `.vor-3.1`.
+- Vault locking: rules (on screen lock, when idle, after a fixed time, on suspend), a state machine, a notice bar after an automatic lock with the waiting accesses, second factors (FIDO2 hmac-secret through the existing libfido2 client, a key file of which only a salt is stored), quick unlock (system keyring or TPM 2.0) and a policy for all of it (it can only be tightened).
+- Pending accesses: a script that needs a locked vault waits for 1 to 30 minutes (default 10), is listed with who, what and when, and is released only after the unlock and one confirmation.
+- Vault tools: password and passphrase generator (its own 2048-word list), clipboard cleared after the set time only if it still holds the copy, rotation reminders, a health check and an access log.
+- Weekly encrypted backup into a folder (`[secrets] backup_weekly`, `backup_dir`).
+- AI agent: tools `read_pane`, `read_file`, `run` over several panes (at most four at once), `plugin_data`, `case_note`, `write_runbook` and `write_host_note`; a parser that classifies commands as read, write or credential (credential files are always denied); short event hints; `[agent] place = "channel" | "pane"`, `autonomous`, `hints`, `reach` and `keep_history = off | ask | case`. See `docs/ai-agent.md`.
+- AI bar in the new style: approval cards with a class chip and `Alt+R`, `Alt+E`, `Alt+D`, a strip for what runs, a counter of what waits, draft and "Save this session?" cards, the panic report, and provider rows with approval chips on the AI settings page.
+- Hybrid cryptography (`docs/hybrid-crypto.md`): known-answer tests and a fuzz target for the key exchange (ML-KEM-1024, FrodoKEM-1344, X25519) and the signature (Ed25519 and ML-DSA-87).
+- Plugin API 7.1, SDK 1.1, example `board-71` and the chapter "What is new in 7.1": `commands.run` for Patina commands (rights `commands.patina` and `commands.patina.risky`), `dock.open`, `pane.host`, `files.open`, `files.save` and `files.take` (right `files.dialog`), the setting kind `net_target`, the kinds `button` and `tree`, coloured choices, code marks, card buttons with arguments, several counters in one status item, struck text and the checkbox node, the host of the active pane, time zone, language and a locale change event.
+- Man pages for `patina-secret`, `patina-run` and `patina-plugin-tool`, and completions for bash, zsh and fish in every package.
+- Docks: a left and a right dock open at once, files start at the left, and a view placed as pane or tab is shown again instead of opened again.
+- Terminal: a selection dragged past the pane edge scrolls the history, a split beyond the depth limit shows a notice, a tab switch by shortcut takes the keyboard out of a dock, and a rewrite or rotation of a followed file is seen.
+- File preview: the shortcut `Ctrl+Shift+Alt+O`, indented code blocks and reference links in Markdown, UTF-16 files, and a byte order mark in front of JSON.
+- Hosts: the settings export carries port, user and tags of typed-in hosts.
+
+### Changed
+
+- The settings window is drawn in the new frame; the pages Secrets, Remote, Policy, Rights, AI and Plugins stage their changes until Apply.
+- The vault of 3.0 (format 1) is read and, when you agree, taken over into format 2. Before that Patina writes a copy `.vor-3.1`.
+- Autonomous mode of the AI is offered only after `[agent] autonomous = true`.
+- The status bar starts with the item "AI agent" (hidden while idle).
+- `patina-settings` gains `Choice.color`, `Kind::Button` and `Kind::Tree`; existing settings files are unaffected.
+- The nightly fuzz shards divide a one-hour budget among their targets.
+
+### Fixed
+
+- Customise: an item that fits several bars is one row of the list and lands in the bar it is dropped on. Saving a layout keeps preview panes and plugin views.
+- The keyboard highlight of a long context menu scrolls into view; the rights card scrolls its text so the Allow buttons stay in view in small windows.
+- Plugins: a result of an earlier load is no longer applied to a plugin that was switched off and on again, a stopped plugin runs nothing, a plugin hears that its pane closed, chatty events are merged, plugin notices yield to system notices, and the request limit is counted per kind.
+- Hosts: a save never overwrites a file that another Patina wrote (it loads that version instead), the backup is renewed, and groups from the ssh configuration show in the host lists.
+- A mistyped `when` of a module command hides the command and is logged once. Own redaction patterns belong to their own group and no longer follow the case module.
+- The notice "Sent N bytes to ..." of the AI showed a placeholder.
+- The conformance test for `smcup`/`rmcup` no longer races the reset of the pane.
+- The self-hosted runner hooks ended with an error under `bash -e` and failed every job.
+
+### Removed
+
+- The rights `ioc.enrich` and the 2.x map of plugin rights, which nobody checked.
+
+### Security
+
+- Vault format 2 authenticates its header, binds every entry to its place with sub-keys of HKDF-SHA-512, checks a key commitment before it decrypts, refuses a rolled-back file and clears keys from memory. The vault key is locked in memory, core dumps are switched off, and the Secrets page warns when either fails.
+- The AI runs on its own only commands that a parser calls read-only, and never reads credential files; live hosts always ask, autonomous mode is never stored and the policy can forbid it, and the panic button works with dialogs open. Documents the AI drafts are new files only and need your click.
+- A plugin never sees the path of a file dialog and cannot set a server address you type, and an update that widens the address schema asks again; only public addresses are used unless the schema allows private ones, with a resolver filter against DNS rebinding. Policy lines that name a Patina command hold whatever its arguments are.
+- The triage allow list never reads credential files; relay host names with a numeric last label are refused; IP literals are compared as addresses.
+- The password prompt, the recovery code, typed server addresses and the rows of plugin pages are masked in presentation mode.
+- The review of the new cryptography and AI rights is in `docs/security-review-3.1.md`.
+
 ## [3.0.0] - 2026-12-31
 
 Patina 3.0 is a rebuild around a modular core, without backward compatibility with 2.x: the first start renames the folders of 2.x and begins with the defaults. It contains everything of 2.5.0 (connection checks) and 2.6.0 (SOC tools); 2.6.0 was never released on its own.
