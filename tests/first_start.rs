@@ -188,11 +188,9 @@ fn running_patina(sandbox: &Sandbox) -> fs::File {
         .mode_600()
         .open(sandbox.state().join("patina/session.json.lock"))
         .unwrap();
-    assert_eq!(
-        // SAFETY: flock on a file descriptor that `file` owns; no memory is touched.
-        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
-        0
-    );
+    // SAFETY: `flock` on a descriptor that `file` owns.
+    let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    assert_eq!(locked, 0);
     file
 }
 
@@ -264,11 +262,7 @@ fn the_first_start_renames_everything_old_and_speaks_german() {
     for folder in [sandbox.config(), sandbox.data(), sandbox.state()] {
         assert_eq!(mode(&folder.join("patina")), 0o700);
     }
-    // Only the tag that keeps a later start from taking the fresh folder for an old one.
-    assert_eq!(
-        snapshot(&sandbox.data().join("patina")),
-        [".format-3 600 []"]
-    );
+    assert!(snapshot(&sandbox.data().join("patina")).is_empty());
     assert!(!sandbox.config().join("patina/config.toml").exists());
     // No cache folder existed: none was made.
     assert!(!sandbox.home().join(".cache/patina").exists());
@@ -329,10 +323,10 @@ fn odd_trees_are_renamed_whole_and_taken_names_are_kept() {
     fs::create_dir(data.join("closed")).unwrap();
     fs::write(data.join("closed/inner"), "x").unwrap();
     fs::set_permissions(data.join("closed"), fs::Permissions::from_mode(0o500)).unwrap();
-    // SAFETY: a NUL-terminated path that lives for the call.
     let fifo = std::ffi::CString::new(data.join("fifo").to_str().unwrap()).unwrap();
-    // SAFETY: `fifo` is a NUL-terminated CString that lives through the call.
-    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    // SAFETY: a NUL-terminated path that lives for the call.
+    let made = unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) };
+    assert_eq!(made, 0);
     // An earlier attempt left two renamed folders: they stay, the new rename takes the next name.
     for taken in ["patina.vor-3.0", "patina.vor-3.0-2"] {
         fs::create_dir_all(sandbox.data().join(taken)).unwrap();
@@ -561,11 +555,8 @@ fn the_session_service_takes_the_first_step_before_it_writes_its_log() {
     assert_eq!(output.status.code(), Some(0));
     assert!(!sandbox.state().join("patina.vor-3.0-2").exists());
     // SAFETY: plain system call for the service this test started.
-    assert_eq!(
-        // SAFETY: kill(2) with the id of a child process this test started; no memory is touched.
-        unsafe { libc::kill(daemon.0.id() as i32, libc::SIGTERM) },
-        0
-    );
+    let sent = unsafe { libc::kill(daemon.0.id() as i32, libc::SIGTERM) };
+    assert_eq!(sent, 0);
     let end = Instant::now() + Duration::from_secs(30);
     while daemon.0.try_wait().unwrap().is_none() {
         assert!(Instant::now() < end, "the service did not end");

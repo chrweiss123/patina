@@ -105,6 +105,24 @@ pub fn valid_resource_pattern(p: &str) -> bool {
 /// match. ASCII case is ignored (host names). The resource is compared as the caller wrote it:
 /// `host:port` stays as it is, so `*.example.com:443` covers `a.example.com:443`.
 pub fn resource_matches(pattern: &str, resource: &str) -> bool {
+    exact_form_matches(pattern, resource)
+        || without_root_dot(resource).is_some_and(|plain| exact_form_matches(pattern, &plain))
+}
+
+/// The resource of a name with the root dot (`evil.example.`, `evil.example.:443`) without it:
+/// the same name for the resolver, so a list that forbids it must catch it too.
+fn without_root_dot(resource: &str) -> Option<String> {
+    if let Some(host) = resource.strip_suffix('.') {
+        return Some(host.to_owned());
+    }
+    let (host, port) = resource.rsplit_once(':')?;
+    let host = host.strip_suffix('.')?;
+    port.bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| format!("{host}:{port}"))
+}
+
+fn exact_form_matches(pattern: &str, resource: &str) -> bool {
     if pattern == "*" {
         true
     } else if let Some(rest) = pattern.strip_prefix('*').filter(|r| r.starts_with('.')) {
@@ -152,6 +170,18 @@ mod tests {
         ] {
             assert!(RightPattern::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_name_with_the_root_dot_is_the_same_resource() {
+        assert!(resource_matches("evil.example", "evil.example."));
+        assert!(resource_matches("evil.example:443", "Evil.Example.:443"));
+        assert!(resource_matches("*.example.com", "a.example.com."));
+        assert!(forbidden_matches("evil.example", "evil.example."));
+        assert!(forbidden_matches("evil.example", "evil.example.:8443"));
+        assert!(!resource_matches("evil.example", "evil.example.org."));
+        assert!(!resource_matches("evil.example", "other.example."));
+        assert!(!resource_matches("*.example.com", "example.com."));
     }
 
     #[test]

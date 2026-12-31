@@ -219,26 +219,28 @@ pub enum Cli {
 }
 
 /// The help of `patina --help`.
-pub const USAGE: &str = "Usage: patina [--toggle] [--new-instance] [--no-plugins]\n\
-       patina --check-policy [file]\n\
-       patina --check-config\n\
-       patina --first-start\n\
-       patina --plugin-tool <keygen|fingerprint|pack|sign|index|verify> ... (see patina --plugin-tool --help)\n\
-       patina secret get NAME\n\
-       patina run --env VAR=secret:NAME [--env ...] -- PROGRAM [ARGS...]\n\
-\n\
-  (no option)            open a window (in the running Patina, if there is one)\n\
-  --toggle               show or hide the dropdown window\n\
-  --new-instance         start a Patina of its own instead\n\
-  --no-plugins           start a Patina of its own without plugins (safe mode)\n\
-  --check-policy [file]  check the system policy (or a draft file) and print what applies\n\
-  --check-config         read your settings, lists and plugins and print any problem\n\
-  --first-start          rename the folders of an earlier Patina (see the manual, \"Upgrading to 3.0\")\n\
-  --plugin-tool          make keys, pack and sign plugins, build and check plugin repositories\n\
-  secret get NAME        print a secret of the running Patina (see patina secret --help)\n\
-  run ... -- PROGRAM     start PROGRAM with secrets in its environment (see patina run --help)\n\
-  --version, -V          print the version\n\
-  --help, -h             print this help\n";
+pub const USAGE: &str = concat!(
+    "Usage: patina [--toggle] [--new-instance] [--no-plugins]\n",
+    "       patina --check-policy [file]\n",
+    "       patina --check-config\n",
+    "       patina --first-start\n",
+    "       patina --plugin-tool <keygen|fingerprint|pack|sign|index|verify> ... (see patina --plugin-tool --help)\n",
+    "       patina secret get NAME\n",
+    "       patina run --env VAR=secret:NAME [--env ...] -- PROGRAM [ARGS...]\n",
+    "\n",
+    "  (no option)            open a window (in the running Patina, if there is one)\n",
+    "  --toggle               show or hide the dropdown window\n",
+    "  --new-instance         start a Patina of its own instead\n",
+    "  --no-plugins           start a Patina of its own without plugins (safe mode)\n",
+    "  --check-policy [file]  check the system policy (or a draft file) and print what applies\n",
+    "  --check-config         read your settings, lists and plugins and print any problem\n",
+    "  --first-start          rename the folders of an earlier Patina (see the manual, \"Upgrading to 3.0\")\n",
+    "  --plugin-tool          make keys, pack and sign plugins, build and check plugin repositories\n",
+    "  secret get NAME        print a secret of the running Patina (see patina secret --help)\n",
+    "  run ... -- PROGRAM     start PROGRAM with secrets in its environment (see patina run --help)\n",
+    "  --version, -V          print the version\n",
+    "  --help, -h             print this help\n",
+);
 
 pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> Cli {
     let mut toggle = false;
@@ -751,6 +753,18 @@ mod tests {
             parse_request(&encode(&bad)),
             Ok(Request::new(Command::OpenWindow))
         );
+    }
+
+    #[test]
+    fn the_help_keeps_its_indentation() {
+        let lines: Vec<&str> = USAGE.lines().collect();
+        assert!(lines[0].starts_with("Usage: patina"));
+        for line in &lines[1..7] {
+            assert!(line.starts_with("       patina "), "{line}");
+        }
+        for line in &lines[8..] {
+            assert!(line.starts_with("  "), "{line}");
+        }
     }
 
     #[test]

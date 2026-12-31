@@ -44,9 +44,21 @@ impl PolicyRefusal {
     }
 }
 
-/// The listen address as the policy lists name it: an IP literal in its short form.
+/// The listen address as the policy lists name it: an IP literal in its short form, an IPv4
+/// address in an IPv6 literal (`::ffff:0.0.0.0`) as the IPv4 address: a `never` line for
+/// `0.0.0.0` must catch it too.
 pub fn bind_resource(bind: &str) -> String {
-    parse_bind(bind).map_or_else(|| bind.to_owned(), |address| address.to_string())
+    use std::net::IpAddr;
+    parse_bind(bind).map_or_else(
+        || bind.to_owned(),
+        |address| {
+            match address {
+                IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(address, IpAddr::V4),
+                v4 => v4,
+            }
+            .to_string()
+        },
+    )
 }
 
 /// Whether `kind` may start under `policy`.
@@ -113,6 +125,23 @@ mod tests {
             any(&rules) && kind_allowed(&rules, Kind::Local) && !kind_allowed(&rules, Kind::Remote)
         );
         assert!(bind_limited(&rules));
+    }
+
+    #[test]
+    fn an_ipv4_address_written_as_ipv6_is_the_same_listen_address() {
+        let never = policy("never = [\"tunnel.listen=0.0.0.0\"]");
+        for bind in ["0.0.0.0", "::ffff:0.0.0.0", "::FFFF:0:0"] {
+            assert_eq!(
+                check(&never, Kind::Local, bind),
+                Err(PolicyRefusal::Bind),
+                "{bind}"
+            );
+        }
+        assert_eq!(check(&never, Kind::Local, "127.0.0.1"), Ok(()));
+        assert_eq!(check(&never, Kind::Local, "::"), Ok(()));
+        // The list for loopback only keeps working with the mapped form of loopback.
+        let only = policy("only = [\"tunnel.listen=127.0.0.1\"]");
+        assert_eq!(check(&only, Kind::Local, "::ffff:127.0.0.1"), Ok(()));
     }
 
     #[test]
