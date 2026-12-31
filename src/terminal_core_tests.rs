@@ -371,3 +371,24 @@ fn keys_never_reach_a_shell_while_a_dialog_or_dock_has_the_keyboard() {
         }
     }
 }
+
+/// With "Focus follows the mouse" the pointer takes the keyboard out of a dock panel, also into
+/// the pane that was already focused.
+#[test]
+fn the_pointer_takes_the_keyboard_out_of_a_dock_panel() {
+    use crate::sidebar::Panel;
+    use crate::view::ViewEvent;
+    let mut app = app();
+    app.settings.extras.focus_follows_mouse = true;
+    app.split_focused(crate::pages::Axis::Vertical);
+    let id = app.focused().id;
+    let _ = app.toggle_sidebar(Panel::Files);
+    assert!(app.w.sidebar.focused);
+    let _ = app.update(Message::View(id, ViewEvent::PointerEntered));
+    app.follow_focus_tick(std::time::Instant::now() + std::time::Duration::from_secs(5));
+    assert!(!app.w.sidebar.focused);
+    assert!(app.w.sidebar.open.is_some(), "the panel stays open");
+    let _ = sent(&app);
+    type_text(&mut app, "x");
+    assert_eq!(sent(&app), b"x");
+}

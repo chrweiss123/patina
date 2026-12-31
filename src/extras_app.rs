@@ -257,7 +257,9 @@ impl App {
             return;
         }
         let wanted = self.locate(id).is_some_and(|(index, handle)| {
-            index == self.w.active && handle != self.tab().focus() && !self.focus_follow_blocked()
+            index == self.w.active
+                && (handle != self.tab().focus() || self.w.sidebar.focused)
+                && !self.focus_follow_blocked()
         });
         // Coming back into the focused pane (or a blocked one) cancels a pending switch.
         self.w.hover_focus = wanted.then(|| (id, Instant::now()));
@@ -305,6 +307,8 @@ impl App {
         if let Some((index, handle)) = self.locate(id) {
             if index == self.w.active {
                 self.set_focus(handle);
+                // The keyboard goes with the pointer: out of a dock panel into the pane.
+                self.w.sidebar.focused = false;
             }
         }
     }
