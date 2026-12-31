@@ -205,38 +205,29 @@ fn the_texts_are_in_german_and_english() {
     assert_eq!(entry.alt_title.as_deref(), Some("Decode selection"));
 }
 
+/// Log highlighting, the time hover, the IOC lists and the CSV guard are settings of 2.4.0 and
+/// run whether or not the module is on (only the marks on IOCs are the module's): their rows
+/// must stay on the page, or the features would run with no way to switch them.
 #[test]
-fn log_highlighting_and_the_timestamp_hover_go_with_the_module_and_its_ioc_lists_are_not_read() {
-    let dir = crate::test_dir::TempDir::new();
-    let list = dir.0.join("iocs.txt");
-    std::fs::write(&list, "evil.example\n198.51.100.9\n").unwrap();
+fn the_settings_of_the_features_that_run_without_the_module_stay_on_the_page() {
     let mut app = app();
-    app.settings.terminal.log_highlight = true;
-    app.settings.terminal.ioc_files = vec![list.display().to_string()];
-    app.apply_log_highlight();
-    assert!(app.log_highlighter(app.focused()).is_some());
-    assert_eq!(app.loghl.highlighter.iocs().len(), 2);
-    assert!(app.time_hover_on());
-
     let _ = app.switch_module("soc", false);
-    assert!(app.log_highlighter(app.focused()).is_none());
-    assert!(!app.time_hover_on());
+    app.open_settings();
+    let schema = &app
+        .settings_dialog
+        .as_ref()
+        .expect("the settings open")
+        .schema;
+    for key in [
+        "terminal.log_highlight",
+        "terminal.time_hover",
+        "terminal.ioc_files",
+        "terminal.csv_formula_guard",
+    ] {
+        assert!(schema.item(key).is_some(), "{key} is gone with the module");
+    }
     assert!(
-        app.loghl.highlighter.iocs().is_empty(),
-        "the lists are dropped and not read while it is off"
+        schema.item("terminal.mark_iocs").is_none(),
+        "the marks are the module's"
     );
-    // A profile that asks for the highlighting gets none either; the settings stay.
-    app.settings.profiles.list.push(crate::profiles::Profile {
-        name: "Logs".to_owned(),
-        log_highlight: Some(true),
-        ..Default::default()
-    });
-    app.apply_log_highlight();
-    assert!(app.loghl.highlighter.iocs().is_empty());
-    assert!(app.settings.terminal.log_highlight && app.settings.terminal.time_hover);
-
-    let _ = app.switch_module("soc", true);
-    assert!(app.log_highlighter(app.focused()).is_some());
-    assert_eq!(app.loghl.highlighter.iocs().len(), 2);
-    assert!(app.time_hover_on());
 }

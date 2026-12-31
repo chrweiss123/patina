@@ -262,11 +262,13 @@ impl App {
         Task::batch(tasks)
     }
 
-    /// The title of a plugin for texts to the user.
+    /// The title of a plugin for texts to the user, with its id (the folder name, which no plugin
+    /// can choose twice) unless the title is the id: a plugin titled like another one, or like
+    /// Patina, cannot pass for it in a toast or a question.
     pub(crate) fn plugin_title(&self, id: &str) -> String {
         self.plugins
             .find(id)
-            .map(|p| crate::plugin::shown(p.title(), 60))
+            .map(|p| crate::plugin::labelled(p.title(), id))
             .unwrap_or_else(|| id.to_owned())
     }
 
@@ -681,6 +683,11 @@ impl App {
 
     /// Asks the plugins that have a tree open for a new one.
     pub(crate) fn plugin_fetch_trees(&mut self) -> Task<Message> {
+        // The tree of a pane that is closed is not kept (pane numbers are never used twice).
+        let open = self.plugin_pane_keys();
+        self.plugins
+            .trees
+            .retain(|key, _| key.kind != super::TreeKind::Pane || open.contains(key));
         let keys = self.plugin_wanted_trees();
         self.plugin_refresh_trees(keys)
     }

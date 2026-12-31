@@ -24,10 +24,7 @@ pub(crate) const MODULE: Builtin = Builtin {
     en: include_str!("locales/en.ftl"),
     de: include_str!("locales/de.ftl"),
     contributes,
-    on_enable: |app| {
-        app.apply_ioc_marks();
-        app.apply_log_highlight();
-    },
+    on_enable: |app| app.apply_ioc_marks(),
     on_disable,
     run,
 };

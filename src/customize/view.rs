@@ -277,7 +277,6 @@ fn list_row<'a>(d: &Data<'a>, e: &'a Entry) -> Element<'a, Msg> {
             text(e.title.as_str())
                 .size(t.font.ui_size)
                 .font(UI_FONT)
-                .wrapping(text::Wrapping::None)
                 .width(Length::Fill),
             tag
         ]
@@ -296,12 +295,20 @@ fn list_row<'a>(d: &Data<'a>, e: &'a Entry) -> Element<'a, Msg> {
     .into()
 }
 
-fn panel<'a>(t: &Tokens, content: impl Into<Element<'a, Msg>>, width: Length) -> Element<'a, Msg> {
+/// A side panel: `portion` of the width the window leaves (the middle has 20), at most `max` wide
+/// (a narrow window shrinks all three instead of pushing the right one and the buttons out).
+fn panel<'a>(
+    t: &Tokens,
+    content: impl Into<Element<'a, Msg>>,
+    portion: u16,
+    max: f32,
+) -> Element<'a, Msg> {
     let c = t.color;
     let tt = *t;
     container(content)
         .padding(t.space.l)
-        .width(width)
+        .width(Length::FillPortion(portion))
+        .max_width(max)
         .height(Length::Fill)
         .style(move |_| box_style(&tt, c.bg, c.border, tt.radius.xl))
         .into()
@@ -344,7 +351,8 @@ fn left<'a>(d: &Data<'a>) -> Element<'a, Msg> {
             scrollable(list).height(Length::Fill)
         ]
         .spacing(t.space.m),
-        Length::Fixed(320.0),
+        9,
+        320.0,
     )
 }
 
@@ -585,7 +593,7 @@ fn middle<'a>(d: &Data<'a>) -> Element<'a, Msg> {
         ),
     ]
     .spacing(t.space.s)
-    .width(Length::Fill)
+    .width(Length::FillPortion(20))
     .height(Length::Fill);
     if let Some(s) = docks(d) {
         col = col.push(s);
@@ -753,7 +761,8 @@ fn right<'a>(d: &Data<'a>) -> Element<'a, Msg> {
             .height(Length::Fill)
         ]
         .spacing(t.space.m),
-        Length::Fixed(370.0),
+        11,
+        370.0,
     )
 }
 
@@ -780,11 +789,12 @@ fn header<'a>(d: &Data<'a>) -> Element<'a, Msg> {
             text(tr("Customise"))
                 .size(t.font.ui_size + 2.0)
                 .font(UI_SEMIBOLD),
-            label(
+            // It wraps instead of pushing the buttons out of a narrow window.
+            container(label(
                 t,
                 tr("Drag items from the list into a bar, within a bar to reorder, out of a bar to remove."),
-            ),
-            Space::new().width(Length::Fill),
+            ))
+            .width(Length::Fill),
             outline_button(t, tr("Reset"), Msg::Reset),
             done
         ]

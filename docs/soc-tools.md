@@ -99,7 +99,6 @@ The tools of this page and the [timeline and triage](soc-timeline-triage.md) are
 palette, the marks on indicators in the terminal and the settings section are the module's.
 
 Switched off, all of that is gone, and no card of the module opens: the context menu has no "Decode
-selection", "Find IOCs" or "Copy IOC", the terminal marks nothing, [log highlighting](log-highlighting.md)
-and the UTC hover over timestamps stop (the IOC lists are not read), and the open cards close. Your
+selection", "Find IOCs" or "Copy IOC", the terminal marks nothing, and the open cards close. Your
 settings, your own triage sets and the entries the case file already holds stay; switching the module on
 again brings everything back.

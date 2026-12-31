@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -79,7 +79,7 @@ struct Shared {
     workers: Mutex<HashMap<PluginId, SyncSender<Job>>>,
     queue: usize,
     /// Compiles that ran past their limit and still run; none starts meanwhile.
-    abandoned: Arc<AtomicUsize>,
+    compiles: Arc<wasm::Compiles>,
 }
 
 /// A handle to the workers; cheap to clone. A worker ends when its plugin is unloaded or the last
@@ -115,7 +115,7 @@ impl Runtime {
                 clock,
                 workers: Mutex::new(HashMap::new()),
                 queue,
-                abandoned: Arc::default(),
+                compiles: Arc::default(),
             }),
             ticks,
         })
@@ -240,7 +240,7 @@ impl Runtime {
         compile: impl FnOnce(&Engine) -> Result<Component, LoadError> + Send + 'static,
     ) -> Result<Component, LoadError> {
         let engine = self.shared.engine.clone();
-        wasm::bounded(limit, &self.shared.abandoned, move || compile(&engine))
+        wasm::bounded(limit, &self.shared.compiles, move || compile(&engine))
     }
 
     /// Loads a Lua plugin; it fails when a file is not valid Lua source text.
