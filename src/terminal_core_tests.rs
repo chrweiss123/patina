@@ -755,3 +755,101 @@ fn the_wheel_scrolls_the_history_and_moves_a_full_screen_program() {
 fn offset(app: &App) -> usize {
     app.focused().session.term.lock().grid().display_offset()
 }
+
+#[test]
+fn a_divider_drag_through_the_widgets_resizes_both_panes_and_selects_nothing() {
+    use iced::mouse::{Button, Event};
+    let mut app = app();
+    app.split_focused(crate::pages::Axis::Vertical);
+    for m in frame(&app, SIZE) {
+        let _ = app.update(m);
+    }
+    let cols = |app: &App| -> Vec<u16> {
+        app.tab()
+            .panes
+            .iter()
+            .map(|(_, pane)| pane.session.window_size().num_cols)
+            .collect()
+    };
+    let before = cols(&app);
+    assert_eq!(before.len(), 2);
+    let y = 300.0;
+    let mut dragged = false;
+    for x in (0..800).step_by(2) {
+        let (from, to) = (
+            iced::Point::new(x as f32, y),
+            iced::Point::new(x as f32 + 120.0, y),
+        );
+        let events = [
+            (from, mouse(Event::CursorMoved { position: from })),
+            (from, mouse(Event::ButtonPressed(Button::Left))),
+            (to, mouse(Event::CursorMoved { position: to })),
+            (to, mouse(Event::ButtonReleased(Button::Left))),
+        ];
+        let messages = frame_with(&app, SIZE, &events);
+        if !messages
+            .iter()
+            .any(|m| matches!(m, Message::Shell(crate::shell::ShellMsg::Resize { .. })))
+        {
+            continue;
+        }
+        // The terminals under the drag saw no mouse at all.
+        assert!(!messages
+            .iter()
+            .any(|m| matches!(m, Message::View(_, crate::view::ViewEvent::Select(_)))));
+        for m in messages {
+            let _ = app.update(m);
+        }
+        dragged = true;
+        break;
+    }
+    assert!(dragged, "a press on the divider starts a resize");
+    for m in frame(&app, SIZE) {
+        let _ = app.update(m);
+    }
+    let after = cols(&app);
+    assert!(
+        after[0] > before[0] && after[1] < before[1],
+        "{before:?} -> {after:?}"
+    );
+    for (_, pane) in app.tab().panes.iter() {
+        assert!(!pane.session.has_selection());
+    }
+}
+
+#[test]
+fn a_click_in_a_pane_gives_it_the_focus_and_the_keyboard_back_from_a_dock() {
+    use crate::sidebar::Panel;
+    let mut app = app();
+    app.split_focused(crate::pages::Axis::Vertical);
+    let second = app.focused().id;
+    let first = app.tab().panes.order()[0];
+    assert_ne!(first, second);
+    let _ = app.toggle_sidebar(Panel::Files);
+    for m in frame(&app, SIZE) {
+        let _ = app.update(m);
+    }
+    assert!(app.w.sidebar.focused);
+    // A click somewhere in the window: the pane under it takes the focus (and the keyboard);
+    // every other place in the window leaves things as they are.
+    let mut clicked = false;
+    for x in (0..800).step_by(20) {
+        let at = iced::Point::new(x as f32, 300.0);
+        let messages = frame_with(&app, SIZE, &clicks(at, 1));
+        if messages.iter().any(
+            |m| matches!(m, Message::View(id, crate::view::ViewEvent::Select(_)) if *id == first),
+        ) {
+            for m in messages {
+                let _ = app.update(m);
+            }
+            clicked = true;
+            break;
+        }
+    }
+    assert!(clicked, "a click on the first pane");
+    assert_eq!(app.focused().id, first);
+    assert!(!app.w.sidebar.focused, "the keyboard is in the pane");
+    let _ = sent(&app);
+    type_text(&mut app, "q");
+    assert_eq!(sent(&app), b"q");
+}
