@@ -973,3 +973,30 @@ fn hostile_output_never_breaks_drawing() {
         }
     }
 }
+
+/// With one pane and one tab the keys that move between panes and tabs belong to the program
+/// (tmux, vim and readline bind Alt+arrows and Ctrl+PageUp).
+#[test]
+fn keys_that_move_between_panes_and_tabs_reach_the_program_while_there_is_nothing_to_move_to() {
+    let mut app = app();
+    let keys = [
+        (Named::ArrowLeft, Modifiers::ALT, b"\x1b[1;3D".as_slice()),
+        (Named::ArrowRight, Modifiers::ALT, b"\x1b[1;3C"),
+        (Named::ArrowUp, Modifiers::ALT, b"\x1b[1;3A"),
+        (Named::ArrowDown, Modifiers::ALT, b"\x1b[1;3B"),
+        (Named::PageUp, Modifiers::CTRL, b"\x1b[5;5~"),
+        (Named::PageDown, Modifiers::CTRL, b"\x1b[6;5~"),
+    ];
+    let _ = sent(&app);
+    for (key, modifiers, bytes) in &keys {
+        let _ = app.update(key_press(Key::Named(*key), *modifiers, None));
+        assert_eq!(sent(&app), *bytes, "{key:?}");
+    }
+    // With two panes and two tabs the shortcuts take them again.
+    let _ = app.run_user_command("tab.new");
+    app.split_focused(crate::pages::Axis::Vertical);
+    for (key, modifiers, _) in &keys {
+        let _ = app.update(key_press(Key::Named(*key), *modifiers, None));
+        assert_eq!(sent(&app), b"", "{key:?}");
+    }
+}
