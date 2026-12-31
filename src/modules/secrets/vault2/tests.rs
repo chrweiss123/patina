@@ -793,6 +793,34 @@ fn the_counter_lives_in_the_secret_service_and_is_replaced_not_duplicated() {
     );
 }
 
+#[test]
+fn a_locked_keyring_is_not_unlocked_for_the_counter() {
+    let Some(bus) = crate::keyring::tests::start(true) else {
+        return;
+    };
+    let keyring = crate::keyring::Keyring::at(&bus.address);
+    let store = super::counter::SecretServiceCounters::at(&bus.address);
+    let id = [9u8; 16];
+    let mark = super::Mark {
+        counter: 1,
+        mem_kib: 1 << 20,
+        passes: 4,
+    };
+    store.set(&id, mark).unwrap();
+    keyring
+        .connect()
+        .unwrap()
+        .get_default_collection()
+        .unwrap()
+        .lock()
+        .unwrap();
+    // Refused at once, with no prompt (nobody could answer one here).
+    assert_eq!(
+        store.set(&id, super::Mark { counter: 2, ..mark }),
+        Err(super::CounterError::Locked)
+    );
+}
+
 // ----- locks, factors ------------------------------------------------------------------------
 
 #[test]
@@ -1671,4 +1699,94 @@ fn the_committed_fuzz_seeds_are_real_vaults() {
         }
     }
     assert_eq!(opened, 3, "one file seed per cipher");
+}
+
+#[test]
+fn a_failed_import_never_removes_a_file_that_is_not_its_own() {
+    use super::super::session::testing::fake_key::FakeKey;
+    use super::super::vault::test_vault_with_key;
+    use crate::modules::secrets::vault::{Credential as FidoCredential, Fido2, FidoError};
+    /// A key that, when asked, makes another process put a file where the import will write.
+    struct Racing<'a>(FakeKey, &'a std::path::Path);
+    impl Fido2 for Racing<'_> {
+        fn make_credential(&self, pin: Option<&Password>) -> Result<FidoCredential, FidoError> {
+            self.0.make_credential(pin)
+        }
+        fn hmac_secret(
+            &self,
+            credential: &FidoCredential,
+            salt: &[u8; 32],
+        ) -> Result<super::super::vault::LockedBytes, FidoError> {
+            std::fs::write(self.1, b"another process wrote this").unwrap();
+            self.0.hmac_secret(credential, salt)
+        }
+        fn touch(&self, credential: &FidoCredential) -> Result<(), FidoError> {
+            self.0.touch(credential)
+        }
+    }
+    let dir = TempDir::new();
+    let old_path = dir.0.join("secrets").join("vault");
+    let key = FakeKey::new(7);
+    let mut old = test_vault_with_key(&old_path, &key);
+    old.put(name("db-prod"), new_entry("pw-1")).unwrap();
+    drop(old);
+    let (env, _) = env();
+    let new_path = dir.0.join("secrets").join("vault2");
+    let result = migrate_legacy(
+        env,
+        &old_path,
+        &new_path,
+        &pw("correct horse battery"),
+        &Racing(key, &new_path),
+        (Cipher::XChaCha20Poly1305, SMALL),
+        &mut |_| {},
+    );
+    assert_eq!(result.err(), Some(Error::Exists));
+    assert_eq!(
+        std::fs::read(&new_path).unwrap(),
+        b"another process wrote this",
+        "the foreign file stays"
+    );
+}
+
+#[test]
+fn a_rekey_says_when_the_copy_of_the_old_vault_could_not_be_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    // A folder that cannot be changed does not stop root.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let fx = Fixture::new();
+    let (mut vault, _) = fx.create(Cipher::XChaCha20Poly1305);
+    vault.put(name("a"), new_entry("1")).unwrap();
+    let folder = fx.path().parent().unwrap().to_owned();
+    let report = vault.rekey(
+        Some(&pw(PASSWORD)),
+        &pw(PASSWORD),
+        None,
+        &NoFactors,
+        ChangeOptions::default(),
+        // The read-back is done: from here nothing but the removal touches the folder.
+        &mut |p| {
+            if p.phase == Phase::Verify && p.done == p.total {
+                std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+            }
+        },
+    );
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let report = report.unwrap();
+    assert!(report.old_copy_left);
+    assert!(super::vault::suffixed(&fx.path(), ".prev").exists());
+    // Normally it is gone and nothing is said.
+    let report = vault
+        .rekey(
+            Some(&pw(PASSWORD)),
+            &pw(PASSWORD),
+            None,
+            &NoFactors,
+            ChangeOptions::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(!report.old_copy_left);
 }

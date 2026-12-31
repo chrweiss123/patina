@@ -117,9 +117,13 @@ pub fn migrate_legacy(
             (Some(factor), Some(Known(secret)))
         }
     };
+    // Whether the file at `new_path` is this call's own: only then does a failure remove it
+    // (another process may have made a vault there since the check above).
+    let mut made = false;
     let result = (|| -> Result<(Vault, RecoveryCode), Error> {
         let (mut vault, code) =
             Vault::create(env.clone(), new_path, password, cipher, kdf, factor, "")?;
+        made = true;
         vault.import(old.clone(), progress)?;
         // Read it back from the disk, not from memory.
         let file = store::read_file(new_path)?;
@@ -146,7 +150,9 @@ pub fn migrate_legacy(
             backup,
         }),
         Err(err) => {
-            let _ = std::fs::remove_file(new_path);
+            if made {
+                let _ = std::fs::remove_file(new_path);
+            }
             Err(err)
         }
     }

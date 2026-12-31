@@ -182,7 +182,11 @@ mod keyring_store {
                 .connect()
                 .map_err(|_| CounterError::Unavailable)?;
             let collection = service.get_default_collection().map_err(error)?;
-            collection.unlock().map_err(error)?;
+            // Never unlock it here: that opens the keyring's password dialog and blocks the
+            // thread of every write. A locked keyring is "no keyring" (the page says so).
+            if collection.is_locked().map_err(error)? {
+                return Err(CounterError::Locked);
+            }
             let id = hex(vault_id);
             collection
                 .create_item(

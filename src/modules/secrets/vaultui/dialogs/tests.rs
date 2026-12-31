@@ -786,6 +786,22 @@ fn the_weekly_backup_is_due_after_seven_days_without_one() {
 }
 
 #[test]
+fn a_backup_folder_that_cannot_be_read_is_not_due_again_and_again() {
+    use std::os::unix::fs::PermissionsExt;
+    // A folder without rights does not stop root.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let dir = crate::test_dir::TempDir::new();
+    let folder = dir.path().join("saves");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o300)).unwrap();
+    let due = app::backup_due(&folder, 1_000_000_000);
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(!due);
+}
+
+#[test]
 fn the_app_writes_the_weekly_backup_once_and_looks_again_only_every_ten_minutes() {
     let mut rig = Rig::new();
     rig.make_vault();
