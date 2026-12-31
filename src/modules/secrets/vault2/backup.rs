@@ -13,7 +13,9 @@
 
 use std::path::{Path, PathBuf};
 
-use super::format::{self, Id};
+#[cfg(test)]
+use super::format::Id;
+use super::format::{self};
 use super::image;
 use super::store;
 use super::vault::{keyring_read, open_bytes, suffixed, Credential, Env, MarkRule, Vault};
@@ -23,6 +25,7 @@ use super::Error;
 #[derive(Clone, Debug)]
 pub enum BackupLocks {
     All,
+    #[cfg(test)]
     Only(Vec<Id>),
 }
 
@@ -59,6 +62,7 @@ impl Vault {
     pub fn backup(&self, dir: &Path, locks: &BackupLocks) -> Result<PathBuf, Error> {
         let slots: Vec<_> = match locks {
             BackupLocks::All => self.slots.clone(),
+            #[cfg(test)]
             BackupLocks::Only(ids) => {
                 let slots: Vec<_> = self
                     .slots
@@ -177,6 +181,7 @@ impl Vault {
 
     /// Checks a backup file without restoring it: structure, seal and every entry, with the
     /// credential. Returns the number of entries.
+    #[cfg(test)]
     pub fn check_backup(
         env: &Env,
         backup: &Path,

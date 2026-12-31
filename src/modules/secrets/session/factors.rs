@@ -152,7 +152,7 @@ pub fn enroll_security_key(
 /// Whether the page should recommend a spare key: the vault has a security key lock but fewer
 /// than two. (A lost only key with the password lost is the end of the vault; the recovery code
 /// is the other way in.)
-#[cfg(not(fuzzing))]
+#[cfg(test)]
 pub fn needs_spare_key(locks: &[super::super::vault2::LockInfo]) -> bool {
     use super::super::vault2::LockType;
     let keys = locks

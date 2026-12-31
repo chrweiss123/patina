@@ -112,9 +112,3 @@ pub fn writer_lock(path: &Path) -> Result<std::fs::File, Error> {
     name.push(".lock");
     crate::instance::lock(&dir.join(name)).map_err(|_| Error::Io(io::ErrorKind::WouldBlock))
 }
-
-/// A private copy of `from` at `to` (600): used for the safety copies before a risky change.
-pub fn copy_private(from: &Path, to: &Path) -> Result<(), Error> {
-    let bytes = read_file(from)?;
-    write_file(to, &bytes)
-}

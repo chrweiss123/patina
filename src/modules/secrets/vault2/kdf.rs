@@ -10,7 +10,6 @@
 //! | Standard | 256 MiB  | 3      |                          |
 //! | High     | 1 GiB    | 4      | the default of new vaults |
 //! | Maximum  | 2 GiB    | 6      |                          |
-//! | Custom   | your own | your own | never below the floor   |
 //!
 //! The floor (no vault is written or read below it) is 64 MiB with 3 passes. The ceiling is
 //! what a header may ask for before the key is checked: 4 GiB, 16 passes, 8 lanes, so a
@@ -46,7 +45,6 @@ pub enum Preset {
     Standard,
     High,
     Maximum,
-    Custom(KdfParams),
 }
 
 impl Preset {
@@ -70,7 +68,6 @@ impl Preset {
                 passes: 6,
                 lanes,
             },
-            Preset::Custom(params) => params,
         }
     }
 }

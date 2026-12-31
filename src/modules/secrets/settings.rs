@@ -201,6 +201,9 @@ pub struct Info {
     pub recovery: bool,
     /// No keyring holds the counter: the protection against an old copy is weaker (a warning).
     pub counter_missing: bool,
+    /// The key could not be locked in memory, or core dumps could not be switched off: the key
+    /// may reach swap or a dump (a warning).
+    pub memory_weak: bool,
     /// How long one unlock takes on this device (measured for `kdf`; `None`: not measured yet).
     pub unlock: Option<Duration>,
     /// Minutes until the vault locks by itself.

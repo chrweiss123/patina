@@ -11,11 +11,10 @@
 
 use zeroize::Zeroizing;
 
-use super::super::vault::{LockedBytes, Password};
+use super::super::vault::LockedBytes;
 use super::aead::{self, Context};
 use super::crypto::{hkdf_sha512, KEY_LEN};
 use super::format::{FactorRef, Id, Preamble, SlotHeader, SlotKind};
-use super::kdf::{self, Policy};
 use super::recovery::RecoveryCode;
 use super::Error;
 
@@ -167,20 +166,6 @@ pub fn new_password_slot(
 ) -> Result<Vec<u8>, Error> {
     let key = password_key(argon, factor, &preamble.vault_id, &header.id);
     wrap(preamble, header, &key, vk)
-}
-
-/// The Argon2id output for a password lock's parameters, checked against `policy`.
-pub fn argon_for(
-    password: &Password,
-    kind: &SlotKind,
-    policy: &Policy,
-) -> Result<LockedBytes, Error> {
-    match kind {
-        SlotKind::Password {
-            kdf: params, salt, ..
-        } => kdf::derive(password, salt, *params, policy),
-        SlotKind::Recovery => Err(Error::Unlock),
-    }
 }
 
 /// The factor a header names.

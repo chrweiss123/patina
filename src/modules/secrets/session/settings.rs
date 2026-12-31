@@ -148,10 +148,6 @@ impl SecretsPolicy {
             max_clipboard_seconds: Some(CLIPBOARD_SECONDS.1),
         }
     }
-
-    pub fn is_open(&self) -> bool {
-        *self == SecretsPolicy::default()
-    }
 }
 
 /// The kinds of a rule (the three tags of the page).
@@ -199,6 +195,7 @@ impl RuleId {
     }
 
     /// The config key of the setting (None: fixed rules have none).
+    #[cfg(test)]
     pub fn key(self) -> Option<&'static str> {
         match self {
             RuleId::ScreenLock => Some("lock_on_screen_lock"),
@@ -311,6 +308,7 @@ impl LockRules {
         }
     }
 
+    #[cfg(test)]
     pub fn held(&self, id: RuleId) -> bool {
         self.held[id as usize]
     }
@@ -341,10 +339,6 @@ impl SecretSettings {
         self.kdbx_files
             .truncate(crate::modules::secrets::sources::MAX_FILES);
         self
-    }
-
-    pub fn idle(&self) -> Duration {
-        Duration::from_secs(u64::from(self.clone().clamped().lock_after_minutes) * 60)
     }
 
     /// The rules that apply under `policy`: the settings, tightened.

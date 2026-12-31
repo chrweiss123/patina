@@ -23,6 +23,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("New key …", "Neuer Schlüssel …"),
     ("Backup …", "Backup …"),
     ("Restore …", "Wiederherstellen …"),
+    (
+        "The key could not be fully protected in memory (locked pages, no core dumps). It may reach swap or a crash dump on this computer.",
+        "Der Schlüssel konnte im Speicher nicht vollständig geschützt werden (gesperrte Seiten, keine Core-Dumps). Er kann auf dieser Maschine in den Auslagerungsspeicher oder in einen Absturzabzug gelangen.",
+    ),
     ("No keyring on this computer holds the counter that tells an old copy of the vault from the current one. Protection against an old copy is weaker.", "Kein Schlüsselbund auf diesem Rechner hält den Zähler, der eine alte Kopie des Tresors vom aktuellen unterscheidet. Der Schutz vor einer alten Kopie ist schwächer."),
     ("Protection", "Schutz"),
     ("Used by", "Genutzt bei"),

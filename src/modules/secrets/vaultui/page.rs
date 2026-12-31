@@ -424,6 +424,12 @@ fn protection_card(state: &State) -> Element<'_, Message> {
             tr("No keyring on this computer holds the counter that tells an old copy of the vault from the current one. Protection against an old copy is weaker."),
         ));
     }
+    if info.memory_weak {
+        body = body.push(notice(
+            Severity::Warning,
+            tr("The key could not be fully protected in memory (locked pages, no core dumps). It may reach swap or a crash dump on this computer."),
+        ));
+    }
     ui::Card::new(body).title(tr("Protection")).into()
 }
 

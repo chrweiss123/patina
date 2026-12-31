@@ -403,6 +403,10 @@ impl App {
                             status.keyring,
                             crate::modules::secrets::vault2::KeyringState::Missing(_)
                         ),
+                        memory_weak: status.memory_lock
+                            == crate::modules::secrets::vault2::MemoryLock::NotLocked
+                            || !status.hardening.dumpable_off
+                            || !status.hardening.core_limit_zero,
                         minutes_left: self.secrets.status(&rules).minutes_left,
                     },
                     job,
@@ -1011,12 +1015,30 @@ impl App {
                                 self.secrets_ui.recovery_code = Some(code.to_text());
                             }
                             text = tr("The vault has a new key.").to_owned();
+                            if !report.dropped.is_empty() {
+                                text = fill(
+                                    tr("The vault has a new key. {count} lock(s) without their key were removed."),
+                                    &[("count", &report.dropped.len().to_string())],
+                                );
+                            }
                         }
-                        Done::PasswordChanged(_) => {
+                        Done::PasswordChanged(dropped) => {
                             text = tr("The password is changed.").to_owned();
+                            if !dropped.is_empty() {
+                                text = fill(
+                                    tr("The password is changed. {count} lock(s) without their key were removed."),
+                                    &[("count", &dropped.len().to_string())],
+                                );
+                            }
                         }
-                        Done::BackedUp(_) => text = tr("The backup is written.").to_owned(),
-                        Done::LockAdded(_) | Done::FactorsRemoved | Done::LockRemoved => {}
+                        Done::BackedUp(path) => {
+                            let name = path
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            text = fill(tr("The backup is written: {name}"), &[("name", &name)]);
+                        }
+                        Done::LockAdded | Done::FactorsRemoved | Done::LockRemoved => {}
                     }
                 }
                 Ok(text)

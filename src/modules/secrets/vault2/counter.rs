@@ -5,7 +5,9 @@
 //! [`CounterStore`] is that place. Without a keyring the vault says so ([`super::KeyringState`])
 //! and relies on the file alone.
 
+#[cfg(test)]
 use std::collections::HashMap;
+#[cfg(test)]
 use std::sync::Mutex;
 
 use super::format::Id;
@@ -56,6 +58,7 @@ pub trait CounterStore: Send + Sync {
 
 /// A counter store in memory: for tests, and for a session without a keyring when the caller
 /// wants the check to work at least until Patina ends.
+#[cfg(test)]
 #[derive(Default)]
 pub struct MemoryCounters {
     marks: Mutex<HashMap<Id, Mark>>,
@@ -63,6 +66,7 @@ pub struct MemoryCounters {
     pub unavailable: bool,
 }
 
+#[cfg(test)]
 impl MemoryCounters {
     /// A store that acts as if the keyring were missing.
     pub fn without_keyring() -> MemoryCounters {
@@ -73,6 +77,7 @@ impl MemoryCounters {
     }
 }
 
+#[cfg(test)]
 impl CounterStore for MemoryCounters {
     fn get(&self, vault_id: &Id) -> Result<Option<Mark>, CounterError> {
         if self.unavailable {

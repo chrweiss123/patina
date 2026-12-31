@@ -160,6 +160,7 @@ impl TpmHolder {
         }
     }
 
+    #[cfg(test)]
     pub fn new(tools: Box<dyn TpmTools>, dir: &Path) -> TpmHolder {
         TpmHolder {
             tools,

@@ -13,11 +13,6 @@
 //! * `vault.rs`, `store.rs`, `backup.rs`, `legacy.rs`: the vault (files), backups, the import of
 //!   the version 1 vault.
 
-#![allow(
-    dead_code,
-    reason = "API for the pages of the UI stage: restoring a backup, the presets and the timing of the key derivation, reading a typed recovery code, the status of the Protection page"
-)]
-
 pub mod aead;
 #[cfg(not(fuzzing))]
 mod backup;
@@ -52,8 +47,10 @@ pub use aead::Cipher;
 #[allow(unused_imports, reason = "for the pages of the UI stage")]
 #[cfg(not(fuzzing))]
 pub use backup::{BackupLocks, RestoreOptions};
+#[cfg(test)]
+pub use counter::MemoryCounters;
 #[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
-pub use counter::{CounterError, CounterStore, Mark, MemoryCounters};
+pub use counter::{CounterError, CounterStore, Mark};
 pub use format::{FactorKind, FactorRef, Id};
 #[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
 #[cfg(not(fuzzing))]
