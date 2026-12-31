@@ -113,6 +113,8 @@ pub(crate) enum Msg {
     ClipRead(u64, Option<String>),
     /// A message of the secret card.
     Card(crate::modules::secrets::card::Msg),
+    /// A button of the lock bar (`vaultui::lock::bar`).
+    Bar(crate::modules::secrets::vaultui::lock::bar::BarMsg),
     /// A background result for the password managers (`secret_sources/`).
     Sources(crate::modules::secrets::sources::app::Done),
     /// How long one Argon2id run with these parameters takes here (`None`: no memory for it).
@@ -164,6 +166,8 @@ pub(crate) struct SecretsUi {
     /// Tests: the thread steps run in place, with this security key in place of the real tools.
     #[cfg(test)]
     pub inline: Option<std::sync::Arc<dyn crate::modules::secrets::vault::Fido2>>,
+    /// The lock bar under the tab bar: whether its list of waiting accesses is open.
+    pub bar: crate::modules::secrets::vaultui::lock::bar::BarState,
 }
 
 impl SecretsUi {
@@ -874,6 +878,7 @@ impl App {
                 }
             }
             Msg::ClipRead(token, current) => return self.secret_clip_read(token, current),
+            Msg::Bar(message) => return self.secrets_lock_bar_message(message),
             Msg::Card(message) => return self.secret_card_message(message),
             Msg::Sources(done) => return self.secret_sources_done(done),
         }

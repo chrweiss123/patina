@@ -43,6 +43,7 @@ pub struct View<'a> {
     pub editor: &'a crate::settings_editor::State,
     pub keymap: &'a crate::keymap::Keymap,
     pub tools: Option<&'a crate::toolcheck::Report>,
+    pub lock: &'a crate::modules::secrets::vaultui::lock::State,
 }
 
 /// The values of the core settings and of `extra` (modules, plugins) over the schema defaults.
@@ -270,7 +271,7 @@ fn step_of(key: &str, value: &Value, kind: &Kind) -> (Option<Value>, Option<Valu
 }
 
 /// The control of an item and, for a list of text, nothing around it.
-pub(super) fn control<'a>(
+pub(crate) fn control<'a>(
     v: &View<'a>,
     item: &'a Item,
     key: &'static str,
@@ -451,7 +452,7 @@ fn list_block<'a>(
 }
 
 /// The row of one item.
-pub(super) fn item_row<'a>(
+pub(crate) fn item_row<'a>(
     v: &View<'a>,
     item: &'a Item,
     extra_help: Option<String>,

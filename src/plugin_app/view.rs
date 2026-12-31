@@ -58,6 +58,8 @@ pub(crate) struct BarView {
     /// The view of the plugin an item of the kind `view` shows whole (its tree is in
     /// `Plugins::trees`); the bar gives it [`ITEM_SIZE`].
     pub tree: Option<TreeKey>,
+    /// A line icon before the text (built-in items: the lock of the vault).
+    pub icon: Option<crate::ui::Name>,
 }
 
 /// The pill of a colour: a token of the design (`convert::color_name`, what a badge has) or a
@@ -359,6 +361,7 @@ impl App {
             kind,
             command,
             tree,
+            icon: None,
         })
     }
 
@@ -435,6 +438,16 @@ pub(crate) fn pill<'a, M: Clone + 'a>(item: &BarView, on_press: Option<M>) -> El
     let label = crate::present_view::text(item.text.clone())
         .size(dim::font_caption())
         .wrapping(iced::widget::text::Wrapping::None);
+    let label: Element<'a, M> = match item.icon {
+        Some(name) => iced::widget::row![
+            crate::ui::icon(name, 12.0, theme::pill_colors(item.kind).1),
+            label
+        ]
+        .spacing(dim::space_xs())
+        .align_y(iced::Alignment::Center)
+        .into(),
+        None => label.into(),
+    };
     let pill = container(label)
         .padding(theme::pill_padding())
         .style(theme::pill_style(item.kind));

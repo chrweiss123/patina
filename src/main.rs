@@ -5058,7 +5058,16 @@ impl App {
         // The AI page asks the keyring where the keys stand when it shows up.
         let ai_page = message == settings_ui::Message::Select(settings_ui::Category::Ai)
             && dialog.category != settings_ui::Category::Ai;
+        let lock_page = message == settings_ui::Message::Select(settings_ui::Category::SecretsLock)
+            && dialog.category != settings_ui::Category::SecretsLock;
         let outcome = dialog.update(message, &self.settings, &self.keymap);
+        if lock_page {
+            // Which quick unlock modes work here (the keyring and the TPM are asked once).
+            self.secrets_lock_page_opened();
+        }
+        let Some(dialog) = &mut self.settings_dialog else {
+            return Task::none();
+        };
         // Texts of plugin settings that were flushed along (a page was left).
         let flushed_plugins = dialog.take_plugin_changes();
         // A selection that moved out of its list box (added, copied, moved) is scrolled to.
@@ -6589,6 +6598,11 @@ impl App {
         };
         let body: Element<'_, Message> = match notices {
             Some(notices) => column![on_window(notices), body].into(),
+            None => body,
+        };
+        // The bar after an automatic lock: right under the tab bar, no keyboard focus.
+        let body: Element<'_, Message> = match self.secrets_lock_bar() {
+            Some(bar) => column![on_window(bar), body].into(),
             None => body,
         };
         let labels = self.tab_labels(win, now);
