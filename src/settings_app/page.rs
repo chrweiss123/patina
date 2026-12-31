@@ -502,14 +502,17 @@ fn tree_block<'a>(
         let indent = dim::scaled(16.0) * (level - 1) as f32;
         let mut line = iced::widget::row![
             iced::widget::space::horizontal().width(indent),
-            iced::widget::text(row.label.clone()).size(dim::font_ui()),
+            crate::present_view::text(row.label.clone()).size(dim::font_ui()),
             iced::widget::space::horizontal(),
         ]
         .spacing(dim::space_s())
         .align_y(iced::Alignment::Center);
         if !row.value.is_empty() {
             line = line.push(match row.color.as_deref().and_then(Hue::named) {
-                Some(hue) => ui::badge(row.value.clone(), hue),
+                Some(hue) => ui::badge(
+                    crate::present_view::shown(row.value.as_str()).into_owned(),
+                    hue,
+                ),
                 None => muted(row.value.clone()),
             });
         }
