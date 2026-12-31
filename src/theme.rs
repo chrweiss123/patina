@@ -532,8 +532,8 @@ pub mod dim {
         menu_width = 300.0;
         picker_width = 640.0;
         confirm_width = 460.0;
-        settings_width = 880.0;
-        settings_sidebar_width = 220.0;
+        settings_width = 1240.0;
+        settings_sidebar_width = 240.0;
         host_list_width = 900.0;
 
         // Font sizes
@@ -1047,7 +1047,7 @@ mod tests {
                 ),
                 (96.0, 16.0, 64.0, 32.0)
             );
-            assert_eq!(dim::settings_width(), 1760.0);
+            assert_eq!(dim::settings_width(), 2480.0);
             assert_eq!(dim::border_width(), 2.0);
         });
         assert_eq!(dim::header_height(), 48.0, "restored");

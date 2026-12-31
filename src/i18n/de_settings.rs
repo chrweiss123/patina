@@ -41,7 +41,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("The same value as zoom (Ctrl+Plus / Ctrl+Minus).", "Derselbe Wert wie der Zoom (Strg+Plus / Strg+Minus)."),
     ("Enter a number from {min} to {max}.", "Gib eine Zahl von {min} bis {max} ein."),
     // Footer of the dialog
-    ("Changes apply immediately and are saved to {path}", "Änderungen gelten sofort und werden in {path} gespeichert"),
     ("the config file", "der Konfigurationsdatei"),
     // Terminal
     ("Cursor", "Cursor"),
@@ -129,13 +128,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // Sections of the sidebar ("General", "Appearance", "Terminal", "Plugins", "Connections"
     // and "Advanced" have their entries elsewhere)
     ("Security & privacy", "Sicherheit & Datenschutz"),
-    ("Tools", "Werkzeuge"),
     // Pages
     ("Privacy", "Datenschutz"),
     ("System", "System"),
     // A changed option
     ("Reset", "Zurücksetzen"),
-    ("Back to the default value", "Zurück zum Standardwert"),
     // The generated settings window (settings_app/table.rs)
     ("A text field under the terminal for the command line: mouse, selection, several lines (Shift+Enter), suggestions. Active only while the shell waits at a recognised prompt, never in full-screen programs or at password prompts.",
      "Ein Textfeld unter dem Terminal für die Befehlszeile: Maus, Auswahl, mehrere Zeilen (Umschalt+Eingabe), Vorschläge. Nur aktiv, solange die Shell an einem erkannten Prompt wartet, nie in Vollbild-Programmen oder bei Passwortabfragen."),

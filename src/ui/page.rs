@@ -150,6 +150,9 @@ pub struct Field<'a, M> {
     help: Option<String>,
     default_text: Option<String>,
     on_reset: Option<M>,
+    pending: bool,
+    stacked: bool,
+    wrap_reset: Option<Box<dyn Fn(Element<'a, M>) -> Element<'a, M> + 'a>>,
 }
 
 impl<'a, M: Clone + 'a> Field<'a, M> {
@@ -160,7 +163,29 @@ impl<'a, M: Clone + 'a> Field<'a, M> {
             help: None,
             default_text: None,
             on_reset: None,
+            pending: false,
+            stacked: false,
+            wrap_reset: None,
         }
+    }
+
+    /// The change waits for "Apply" (a confirm page): "changed (not applied yet)".
+    pub fn pending(mut self, pending: bool) -> Self {
+        self.pending = pending;
+        self
+    }
+
+    /// The control below the label, across the whole width (a segmented control with long
+    /// labels, a text field), instead of at the right.
+    pub fn stacked(mut self, stacked: bool) -> Self {
+        self.stacked = stacked;
+        self
+    }
+
+    /// Passes the "reset" link through `f` (a page puts it into its keyboard focus there).
+    pub fn wrap_reset(mut self, f: impl Fn(Element<'a, M>) -> Element<'a, M> + 'a) -> Self {
+        self.wrap_reset = Some(Box::new(f));
+        self
     }
 
     pub fn help(mut self, help: impl Into<String>) -> Self {
@@ -191,11 +216,15 @@ impl<'a, M: Clone + 'a> From<Field<'a, M>> for Element<'a, M> {
         if let Some(help) = f.help {
             text = text.push(label(help, look.font.small, c.muted));
         }
-        let mut col = column![row![text, f.control]
-            .spacing(look.space.l)
-            .align_y(Alignment::Center)]
-        .spacing(look.space.xs);
-        if f.default_text.is_some() || f.on_reset.is_some() {
+        let mut col = if f.stacked {
+            column![text, f.control].spacing(look.space.s)
+        } else {
+            column![row![text, f.control]
+                .spacing(look.space.l)
+                .align_y(Alignment::Center)]
+            .spacing(look.space.xs)
+        };
+        if f.default_text.is_some() || f.on_reset.is_some() || f.pending {
             let mut foot = row![].align_y(Alignment::Center);
             if let Some(default) = f.default_text {
                 foot = foot.push(label(
@@ -205,11 +234,22 @@ impl<'a, M: Clone + 'a> From<Field<'a, M>> for Element<'a, M> {
                 ));
             }
             foot = foot.push(space::horizontal());
-            if let Some(reset) = f.on_reset {
+            if f.pending {
+                foot = foot.push(label(
+                    tr("changed (not applied yet)"),
+                    look.font.small,
+                    c.warning.text,
+                ));
+            } else if let Some(reset) = f.on_reset {
+                let reset = link(tr("reset"), reset);
+                let reset = match &f.wrap_reset {
+                    Some(wrap) => wrap(reset),
+                    None => reset,
+                };
                 foot = foot
                     .push(label(tr("changed"), look.font.small, c.warning.text))
                     .push(label(" · ", look.font.small, c.muted))
-                    .push(link(tr("reset"), reset));
+                    .push(reset);
             }
             col = col.push(foot);
         }

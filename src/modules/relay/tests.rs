@@ -49,9 +49,7 @@ fn menu_messages(app: &mut App) -> Vec<crate::menu::Message> {
 fn page_shown(app: &mut App) -> bool {
     app.open_settings();
     let dialog = app.settings_dialog.as_ref().expect("the settings open");
-    let shown = dialog
-        .pages_of(Section::Connections)
-        .contains(&Category::Remote);
+    let shown = dialog.pages_of(Section::Remote).contains(&Category::Remote);
     assert_eq!(shown, dialog.page_on(Category::Remote));
     // The values of the page's section and the section itself come and go with the page.
     assert_eq!(
@@ -183,15 +181,13 @@ fn an_open_settings_window_loses_the_remote_page_and_the_tab_of_it() {
         Category::Remote,
         "the page shown went with it"
     );
-    assert!(!dialog
-        .pages_of(Section::Connections)
-        .contains(&Category::Remote));
+    assert!(!dialog.pages_of(Section::Remote).contains(&Category::Remote));
     let _ = app.switch_module("relay", true);
     assert!(app
         .settings_dialog
         .as_ref()
         .unwrap()
-        .pages_of(Section::Connections)
+        .pages_of(Section::Remote)
         .contains(&Category::Remote));
 }
 

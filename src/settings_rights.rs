@@ -61,15 +61,24 @@ pub struct GrantRow {
     pub key: GrantKey,
 }
 
+/// "Who · what" of a standing answer, as the page and the confirm bar name it.
+pub fn row_title(key: &GrantKey) -> String {
+    let who = match &key.who {
+        patina_rights::Who::Subject(subject) => subject_label(subject),
+        patina_rights::Who::Kind(_) => who_text(&key.who),
+    };
+    format!(
+        "{} · {}",
+        cleantext::one_line_max(&who, 80),
+        rights_titles::title(key.right.as_str())
+    )
+}
+
 /// The rows of the standing answers: subjects and kinds in the order of the engine.
 pub fn grant_rows(records: &[GrantRecord]) -> Vec<GrantRow> {
     records
         .iter()
         .map(|record| {
-            let who = match &record.key.who {
-                patina_rights::Who::Subject(subject) => subject_label(subject),
-                patina_rights::Who::Kind(_) => who_text(&record.key.who),
-            };
             let mut detail = format!(
                 "{} · {}",
                 level_label(record.grant.level),
@@ -80,11 +89,7 @@ pub fn grant_rows(records: &[GrantRecord]) -> Vec<GrantRow> {
                 detail.push_str(&cleantext::one_line_max(resource, 120));
             }
             GrantRow {
-                title: format!(
-                    "{} · {}",
-                    cleantext::one_line_max(&who, 80),
-                    rights_titles::title(record.key.right.as_str())
-                ),
+                title: row_title(&record.key),
                 detail,
                 key: record.key.clone(),
             }

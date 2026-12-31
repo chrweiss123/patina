@@ -136,21 +136,31 @@ pub fn keys_of(category: Category) -> Vec<(&'static str, bool)> {
 }
 
 /// The rows of the page `category` whose value differs from the default and can be reset:
-/// (title as shown, key).
-pub fn changed_rows(
+/// the title as shown, the key and the default in words.
+pub(crate) fn changed_rows(
     schema: &Schema,
     catalog: &Catalog,
     values: &BTreeMap<String, Value>,
     category: Category,
-) -> Vec<(String, &'static str)> {
+) -> Vec<pages::Changed> {
     super::table::ROWS
         .iter()
         .filter(|row| row.page == category)
         .filter_map(|row| {
             let item = schema.item(row.key)?;
             let locked = item.lock.as_ref().is_some_and(|r| rights::locked(&r.0));
-            (!locked && values.get(row.key).is_some_and(|v| v != &item.default))
-                .then(|| (catalog.shown(&item.title), row.key))
+            (!locked && values.get(row.key).is_some_and(|v| v != &item.default)).then(|| {
+                pages::Changed {
+                    label: catalog.shown(&item.title),
+                    key: row.key,
+                    default: crate::settings_save::value_text(
+                        schema,
+                        catalog,
+                        row.key,
+                        &item.default,
+                    ),
+                }
+            })
         })
         .collect()
 }
@@ -465,19 +475,30 @@ pub(super) fn item_row<'a>(
         return Some(block);
     }
     let control = control(v, item, key)?;
-    let mut line = vec![setting(title, help, control)];
+    // Three or more segments and text fields get the whole width below the label.
+    let stacked = match &item.kind {
+        Kind::Choice(choices) => (3..=MAX_SEGMENTS).contains(&choices.len()) && !v.locked(item),
+        Kind::Text { .. } | Kind::Path => !v.locked(item),
+        _ => false,
+    };
+    let mut line = vec![if stacked {
+        pages::setting_stacked(title, help, control)
+    } else {
+        setting(title, help, control)
+    }];
     if let Some(error) = v.items.errors.get(key) {
         line.push(error_hint(error.clone()));
     }
     Some(column(line).into())
 }
 
-/// The sections of an "Advanced" block or of the page itself, by group.
+/// The cards of an "Advanced" block or of the page itself, by group, each with its weight (about
+/// how tall it is, for the two columns).
 fn groups<'a>(
     v: &View<'a>,
     rows: &[(&'a Item, &'static Row)],
     category: Category,
-) -> Vec<Element<'a, Message>> {
+) -> Vec<(f32, Element<'a, Message>)> {
     let mut order: Vec<Option<&'static str>> = Vec::new();
     for (_, row) in rows {
         if !order.contains(&row.group) {
@@ -490,7 +511,7 @@ fn groups<'a>(
             let members: Vec<&(&Item, &Row)> =
                 rows.iter().filter(|(_, row)| row.group == group).collect();
             if let Some(view) = group.and_then(|g| hooks::group_view(category, g, v)) {
-                return Some(view);
+                return Some((6.0, view));
             }
             let mut elements: Vec<Element<'a, Message>> = Vec::new();
             if let Some(intro) = group.and_then(hooks::group_intro) {
@@ -513,19 +534,19 @@ fn groups<'a>(
                 .filter(|(item, _)| v.changed(item))
                 .map(|(_, row)| row.key)
                 .collect();
-            Some(group_section(group, elements, reset))
+            let weight = 2.0 + elements.len() as f32;
+            Some((weight, group_section(group, elements, reset)))
         })
         .collect()
 }
 
-/// A group of rows under its heading; "Reset" at the right of the heading while any row differs
-/// from its default.
+/// A group of rows in a card with its title; "Reset" at the right of the title while any row
+/// differs from its default.
 fn group_section<'a>(
     group: Option<&'static str>,
     rows: Vec<Element<'a, Message>>,
     reset: Vec<&'static str>,
 ) -> Element<'a, Message> {
-    let body = pages::section(None, rows);
     let reset = (!reset.is_empty()).then(|| {
         button_of(
             tr("Reset"),
@@ -533,21 +554,7 @@ fn group_section<'a>(
             Some(Message::Item(Msg::ResetGroup(reset))),
         )
     });
-    match (group, reset) {
-        (None, None) => body,
-        (None, Some(reset)) => column![row![iced::widget::space::horizontal(), reset], body]
-            .spacing(dim::space_s())
-            .into(),
-        (Some(title), reset) => column![
-            row![iced::widget::container(heading(tr(title))).width(Length::Fill),]
-                .push(reset)
-                .align_y(Alignment::Center),
-            body
-        ]
-        .spacing(dim::space_s())
-        .width(Length::Fill)
-        .into(),
-    }
+    pages::card(group.map(tr), reset, rows)
 }
 
 /// A core page: its head, the groups of its items, the "Advanced" block, its tail.
@@ -567,18 +574,32 @@ pub fn core_page<'a>(v: &View<'a>, category: Category) -> Element<'a, Message> {
         .into_iter()
         .filter(|(_, row)| !hooks::drawn_elsewhere(row.key))
         .collect();
-    let mut sections = hooks::head(category, v);
+    let mut sections: Vec<(f32, Element<'a, Message>)> = hooks::head(category, v)
+        .into_iter()
+        .map(|e| (6.0, e))
+        .collect();
     sections.extend(groups(v, &basic, category));
+    let mut rest: Vec<Element<'a, Message>> = Vec::new();
     if !adv.is_empty() || hooks::has_advanced_views(category) {
         let changed = advanced_changed(v.schema, &v.values, category);
-        sections.push(advanced(category, changed, move || {
-            let mut sections = groups(v, &adv, category);
+        rest.push(advanced(category, changed, move || {
+            let mut sections: Vec<Element<'a, Message>> = groups(v, &adv, category)
+                .into_iter()
+                .map(|(_, e)| e)
+                .collect();
             sections.extend(hooks::advanced_views(category, v));
             sections
         }));
     }
-    sections.extend(hooks::tail(category, v));
-    pages::page(sections)
+    rest.extend(hooks::tail(category, v));
+    // The "Advanced" block and the tail stand across the whole width below the cards.
+    let columns = pages::page_weighted(sections);
+    if rest.is_empty() {
+        return columns;
+    }
+    let mut all = vec![columns];
+    all.extend(rest);
+    pages::page(all)
 }
 
 /// The rows of some items of a custom page that the page does not draw itself.
@@ -612,7 +633,6 @@ pub fn extra_sections<'a>(v: &View<'a>) -> Vec<Element<'a, Message>> {
                 .filter_map(|item| intern(&item.key))
                 .collect();
             let title = v.catalog.shown(&section.title);
-            let body = pages::section(None, rows);
             let reset = (!reset.is_empty()).then(|| {
                 button_of(
                     tr("Reset"),
@@ -620,15 +640,7 @@ pub fn extra_sections<'a>(v: &View<'a>) -> Vec<Element<'a, Message>> {
                     Some(Message::Item(Msg::ResetGroup(reset))),
                 )
             });
-            column![
-                row![container(heading(&title)).width(Length::Fill)]
-                    .push(reset)
-                    .align_y(Alignment::Center),
-                body
-            ]
-            .spacing(dim::space_s())
-            .width(Length::Fill)
-            .into()
+            pages::card(Some(&title), reset, rows)
         })
         .collect()
 }

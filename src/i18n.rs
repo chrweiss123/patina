@@ -104,6 +104,7 @@ mod de_search;
 mod de_security_key;
 mod de_sessions;
 mod de_settings;
+mod de_settings_ui;
 mod de_sharing;
 mod de_snippets;
 mod de_table;
@@ -149,6 +150,7 @@ const TABLES: &[&[(&str, &str)]] = &[
     de_palette::ENTRIES,
     de_panes::ENTRIES,
     de_settings::ENTRIES,
+    de_settings_ui::ENTRIES,
     de_keysui::ENTRIES,
     de_terminal::ENTRIES,
     de_broadcast::ENTRIES,

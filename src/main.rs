@@ -188,6 +188,7 @@ mod settings_policy;
 mod settings_profiles;
 mod settings_rights;
 mod settings_rules;
+mod settings_save;
 mod settings_search;
 mod settings_selections;
 mod settings_snippets;
@@ -2553,7 +2554,7 @@ impl App {
     /// Saves the layout and ends the app.
     fn quit(&mut self) -> Task<Message> {
         // Text edits of the settings dialog that wait for their pause are applied and saved.
-        let _ = self.close_settings();
+        let _ = self.close_settings_now();
         // The current state wins on a clean exit, also over a restore offer nobody answered.
         self.recovery.offer = None;
         self.save_session();
@@ -5078,9 +5079,31 @@ impl App {
         if let Some(rescan) = inventory_changed {
             self.inventory_changed(rescan);
         }
-        let task = match outcome {
+        let task = self.settings_outcome(outcome);
+        // The Tunnels page offers the hosts of the host sources.
+        let hosts = self.tunnel_hosts_task();
+        let keys = if ai_page {
+            self.ai_settings_opened()
+        } else {
+            self.ai_page_refresh();
+            Task::none()
+        };
+        let repos = self.plugin_repos_load();
+        let plugins = self.plugin_setting_changes(flushed_plugins);
+        Task::batch([task, reveal, scroll, hosts, keys, repos, plugins])
+    }
+
+    /// What the application does for an outcome of the settings dialog.
+    fn settings_outcome(&mut self, outcome: settings_ui::Outcome) -> Task<Message> {
+        match outcome {
             settings_ui::Outcome::Nothing => Task::none(),
-            settings_ui::Outcome::Close => self.close_settings(),
+            settings_ui::Outcome::Close => self.close_settings_now(),
+            settings_ui::Outcome::Many(list) => Task::batch(
+                list.into_iter()
+                    .map(|outcome| self.settings_outcome(outcome)),
+            ),
+            // The dialog is gone by now (answered "Apply" or "Discard"): the quit goes on.
+            settings_ui::Outcome::Quit => self.request_close_window(),
             settings_ui::Outcome::Apply(settings) => {
                 let task = self.update_message(Message::settings_changed(settings));
                 if let Some(dialog) = &mut self.settings_dialog {
@@ -5108,30 +5131,37 @@ impl App {
             settings_ui::Outcome::CheckUpdates => self.start_update_check(updater::enabled()),
             settings_ui::Outcome::Copy(text) => self.copy_to_clipboard(text),
             settings_ui::Outcome::EvidenceLogs => {
-                let close = self.close_settings();
+                let close = self.close_settings_now();
                 Task::batch([close, self.open_evidence_logs()])
             }
-        };
-        // The Tunnels page offers the hosts of the host sources.
-        let hosts = self.tunnel_hosts_task();
-        let keys = if ai_page {
-            self.ai_settings_opened()
-        } else {
-            self.ai_page_refresh();
-            Task::none()
-        };
-        let repos = self.plugin_repos_load();
-        let plugins = self.plugin_setting_changes(flushed_plugins);
-        Task::batch([task, reveal, scroll, hosts, keys, repos, plugins])
+        }
     }
 
-    /// Closes the settings dialog; text edits that wait to be applied are applied first.
     /// The settings dialog is open in the acting window.
     fn settings_here(&self) -> bool {
         self.settings_dialog.is_some() && self.settings_window == Some(self.w.key)
     }
 
+    /// Closes the settings dialog; with changes waiting on a confirm page the dialog
+    /// "Unsaved changes" asks first instead (Escape, the close button, the settings shortcut).
     fn close_settings(&mut self) -> Task<Message> {
+        if self.settings_ask_before(settings_save::Then::Close) {
+            return Task::none();
+        }
+        self.close_settings_now()
+    }
+
+    /// The dialog "Unsaved changes" opened because of `then` (`true`): nothing happens until it
+    /// is answered.
+    pub(crate) fn settings_ask_before(&mut self, then: settings_save::Then) -> bool {
+        let settings = self.settings.clone();
+        self.settings_dialog
+            .as_mut()
+            .is_some_and(|dialog| dialog.ask_before_leaving(then, &settings))
+    }
+
+    /// Closes the settings dialog; text edits that wait to be applied are applied first.
+    fn close_settings_now(&mut self) -> Task<Message> {
         self.settings_window = None;
         let mut plugin_changes = Vec::new();
         let pending = self.settings_dialog.take().and_then(|mut dialog| {
@@ -5162,6 +5192,13 @@ impl App {
                 return self.update_message(Message::settings_changed(settings));
             }
             return Task::none();
+        }
+        // "Unsaved changes" asks: its buttons take the keys (Escape cancels).
+        if let Some(dialog) = self.settings_dialog.as_mut().filter(|d| d.is_leaving()) {
+            return match dialog.leaving_key(key, modifiers) {
+                Some(message) => self.settings_message(message),
+                None => Task::none(),
+            };
         }
         if matches!(key, Key::Named(Named::Escape)) {
             // The first Escape only leaves a text field the keyboard focus moved into.
@@ -7539,6 +7576,7 @@ impl App {
         }
         if let Some(dialog) = &self.settings_dialog {
             subscriptions.push(dialog.subscription().map(Message::Settings));
+            subscriptions.push(dialog.clock().map(Message::Settings));
             // A click may have put the cursor into a text field; its keys are then the field's.
             subscriptions.push(iced::event::listen_with(|event, _status, _window| {
                 matches!(
@@ -18442,7 +18480,7 @@ mod tests {
             app.settings_dialog.as_mut().unwrap().advanced = Category::ALL.into_iter().collect();
             select_page(&mut app, category);
             let count = focus::slots(focus::Scope::Settings).len();
-            for index in settings_ui::SIDEBAR_STOPS..count {
+            for index in app.settings_dialog.as_ref().unwrap().sidebar_stops()..count {
                 let Some(message) =
                     focus::press::<settings_ui::Message>(focus::Scope::Settings, index)
                 else {
@@ -18496,11 +18534,11 @@ mod tests {
     }
 
     /// The id of the first text field of the page that is shown (after the search field).
-    fn first_text_field() -> iced::widget::Id {
+    fn first_text_field(app: &App) -> iced::widget::Id {
         let slots = focus::slots(focus::Scope::Settings);
         slots
             .iter()
-            .skip(settings_ui::SIDEBAR_STOPS)
+            .skip(app.settings_dialog.as_ref().unwrap().sidebar_stops())
             .find_map(|slot| slot.text.clone())
             .expect("the page has a text field")
     }
@@ -18513,7 +18551,7 @@ mod tests {
             select_page(&mut app, category);
             let before = app.settings.clone();
             // The user clicked into a field: the application learns of it as the click's follow-up.
-            let id = first_text_field();
+            let id = first_text_field(&app);
             let _ = app.update(Message::Settings(settings_ui::Message::FieldFocused(id)));
             rebuild_settings(&app);
             assert!(app.settings_dialog.as_ref().unwrap().focus.in_text());
@@ -18898,7 +18936,7 @@ mod tests {
         dialog_key(&mut app, Named::ArrowDown, Modifiers::empty());
         assert_eq!(
             app.settings_dialog.as_ref().map(|d| d.category),
-            Some(Category::Appearance)
+            Some(Category::Layouts)
         );
         assert_eq!(ring_index(&app), Some(2));
         dialog_key(&mut app, Named::ArrowUp, Modifiers::empty());
@@ -18906,24 +18944,11 @@ mod tests {
             app.settings_dialog.as_ref().map(|d| d.category),
             Some(Category::General)
         );
-        // Tab leaves the list for the section's tabs (the shown page's), then the first control of
-        // the page: the language segment that is chosen.
-        dialog_key(&mut app, Named::Tab, Modifiers::empty());
-        assert_eq!(ring_index(&app), Some(settings_ui::SIDEBAR_STOPS));
-        // Right on the tabs shows the section's next page; Left comes back.
-        dialog_key(&mut app, Named::ArrowRight, Modifiers::empty());
-        assert_eq!(
-            app.settings_dialog.as_ref().map(|d| d.category),
-            Some(Category::Layouts)
-        );
-        dialog_key(&mut app, Named::ArrowLeft, Modifiers::empty());
-        assert_eq!(
-            app.settings_dialog.as_ref().map(|d| d.category),
-            Some(Category::General)
-        );
+        // Tab leaves the list for the first control of the page: the language segment that is
+        // chosen.
         dialog_key(&mut app, Named::Tab, Modifiers::empty());
         let first = ring_index(&app).unwrap();
-        assert!(first > settings_ui::SIDEBAR_STOPS + 1);
+        assert!(first >= app.settings_dialog.as_ref().unwrap().sidebar_stops());
         assert_eq!(app.settings.general.language, config::LanguageSetting::Auto);
         // Right chooses the next segment and applies it at once; Left chooses back.
         dialog_key(&mut app, Named::ArrowRight, Modifiers::empty());
@@ -18935,9 +18960,7 @@ mod tests {
         dialog_key(&mut app, Named::ArrowLeft, Modifiers::empty());
         assert_eq!(app.settings.general.language, config::LanguageSetting::Auto);
         i18n::set_language(i18n::Lang::En);
-        // Shift+Tab goes back to the tabs, then to the section list.
-        dialog_key(&mut app, Named::Tab, Modifiers::SHIFT);
-        assert_eq!(ring_index(&app), Some(settings_ui::SIDEBAR_STOPS));
+        // Shift+Tab goes back to the navigation.
         dialog_key(&mut app, Named::Tab, Modifiers::SHIFT);
         assert_eq!(ring_index(&app), Some(1));
         // A stepper: Right and Up make more, Left and Down less.

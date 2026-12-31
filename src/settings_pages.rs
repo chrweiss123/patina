@@ -23,6 +23,7 @@ use crate::overlay;
 use crate::settings_ui::{Category, Change, Message};
 use crate::theme::{self, dim, ButtonKind};
 use crate::tip;
+use crate::ui;
 
 /// Height of the mock window in a scheme card.
 const PREVIEW_HEIGHT: f32 = 76.0;
@@ -137,7 +138,11 @@ pub(crate) struct BuildCtx {
     pub target: Option<Target>,
     /// The rows of the shown page whose value differs from the default and can be reset:
     /// their label as shown and their key (see `settings_index::changed_keys`).
-    pub changed: Vec<(String, &'static str)>,
+    pub changed: Vec<Changed>,
+    /// The rows of the shown confirm page with a change that waits for "Apply": label and key.
+    pub pending: Vec<(String, String)>,
+    /// How many columns of cards the page area has (2 from a wide window).
+    pub columns: usize,
     /// The target was built (only the first match is highlighted).
     pub found: bool,
     /// Tests: what the builders saw (labels of rows and headings, locked controls).
@@ -146,6 +151,14 @@ pub(crate) struct BuildCtx {
     /// Tests: an "Advanced" block is being built.
     #[cfg(test)]
     pub inside: bool,
+}
+
+/// A row whose value differs from the default: what "reset" needs and "Default: …" says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Changed {
+    pub label: String,
+    pub key: &'static str,
+    pub default: String,
 }
 
 impl BuildCtx {
@@ -227,16 +240,27 @@ fn target_hit(kind: RecordKind, label: &str) -> bool {
     hit
 }
 
-/// The key of the row with `label` when its value differs from the default and can be reset.
-fn changed_key(label: &str) -> Option<&'static str> {
+/// The row with `label` when its value differs from the default and can be reset.
+fn changed_row(label: &str) -> Option<Changed> {
     BUILD.with(|cell| {
-        cell.borrow().as_ref().and_then(|ctx| {
-            ctx.changed
-                .iter()
-                .find(|(shown, _)| shown == label)
-                .map(|(_, key)| *key)
-        })
+        cell.borrow()
+            .as_ref()
+            .and_then(|ctx| ctx.changed.iter().find(|row| row.label == label).cloned())
     })
+}
+
+/// Whether the row with `label` has a change that waits for "Apply".
+fn is_pending(label: &str) -> bool {
+    BUILD.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .is_some_and(|ctx| ctx.pending.iter().any(|(shown, _)| shown == label))
+    })
+}
+
+/// How many columns of cards the page area has.
+fn columns() -> usize {
+    BUILD.with(|cell| cell.borrow().as_ref().map_or(1, |ctx| ctx.columns.max(1)))
 }
 
 /// The search target, on a soft verdigris ground.
@@ -380,44 +404,63 @@ pub(crate) fn heading<'a>(title: &str) -> Element<'a, Message> {
 // Building blocks
 // ---------------------------------------------------------------------------
 
-/// A row: label (with an optional hint below) on the left, the control on the right.
+/// A row: label (with an optional hint below) on the left, the control on the right; below,
+/// "Default: …" and "changed · reset" while the value differs from the default.
 pub(crate) fn setting<'a>(
     label: String,
     hint: Option<String>,
     control: Element<'a, Message>,
 ) -> Element<'a, Message> {
+    setting_row(label, hint, control, false)
+}
+
+/// Like [`setting`], the control below the label across the width (segmented controls with
+/// several choices, text fields).
+pub(crate) fn setting_stacked<'a>(
+    label: String,
+    hint: Option<String>,
+    control: Element<'a, Message>,
+) -> Element<'a, Message> {
+    setting_row(label, hint, control, true)
+}
+
+fn setting_row<'a>(
+    label: String,
+    hint: Option<String>,
+    control: Element<'a, Message>,
+    stacked: bool,
+) -> Element<'a, Message> {
     let hit = !label.is_empty() && {
         record(RecordKind::Row, &label);
         target_hit(RecordKind::Row, &label)
     };
-    let changed = changed_key(&label);
+    let changed = changed_row(&label);
     if changed.is_some() {
         record(RecordKind::Changed, &label);
     }
-    let name = row![text(label).size(dim::font_ui())]
-        .push(changed.map(|_| changed_dot()))
-        .spacing(dim::space_s())
-        .align_y(Alignment::Center);
-    let mut texts = column![name].spacing(dim::space_xxs());
+    let pending = is_pending(&label);
+    let mut field = ui::Field::new(label, control)
+        .stacked(stacked)
+        .pending(pending);
     if let Some(hint) = hint {
-        texts = texts.push(overlay::hint(hint));
+        field = field.help(hint);
     }
-    // "Reset" after the control: the keyboard focus reaches it after the control, as it is shown.
-    let line = row![container(texts).width(Length::Fill), control]
-        .push(changed.map(|key| {
-            tip::tip(
-                button_of(
-                    tr("Reset"),
-                    ButtonKind::Secondary,
-                    Some(Message::Reset(key)),
-                ),
-                tr("Back to the default value"),
-                tip::Position::Bottom,
-            )
-        }))
-        .spacing(dim::space_xl())
-        .align_y(Alignment::Center)
-        .padding([dim::space_m(), 0.0]);
+    if let Some(changed) = changed {
+        let reset = Message::Reset(changed.key);
+        // "reset" after the control: the keyboard focus reaches it after the control, as it is
+        // shown.
+        field = field
+            .default_text(changed.default)
+            .changed(reset.clone())
+            .wrap_reset(move |link| {
+                focus::control(
+                    link,
+                    Spec::press(Some(reset.clone())),
+                    ui::tokens().radius.s,
+                )
+            });
+    }
+    let line = container(Element::from(field)).padding([ui::tokens().space.s, 0.0]);
     let line: Element<'a, Message> = line.into();
     if hit {
         highlighted(line)
@@ -455,33 +498,93 @@ pub(crate) fn row_label<'a>(label: &str) -> Element<'a, Message> {
     }
 }
 
-/// A group of rows below a small upper-case heading, with a hairline between the rows.
+/// A card: its title (searched for and highlighted like a heading), the rows with a hairline
+/// between them. Without a title the rows stand in a plain card.
 pub(crate) fn section<'a>(
     title: Option<&str>,
     rows: Vec<Element<'a, Message>>,
 ) -> Element<'a, Message> {
+    card(title, None, rows)
+}
+
+/// [`section`] with a control at the right end of the title row ("Reset", "Groups …").
+pub(crate) fn card<'a>(
+    title: Option<&str>,
+    action: Option<Element<'a, Message>>,
+    rows: Vec<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let look = ui::tokens();
     let mut body = column![].width(Length::Fill);
     for (i, element) in rows.into_iter().enumerate() {
         if i > 0 {
-            body = body.push(overlay::divider());
+            body = body.push(rule_line());
         }
         body = body.push(element);
     }
-    match title {
-        Some(title) => column![heading(title), body]
-            .spacing(dim::space_s())
-            .width(Length::Fill)
-            .into(),
-        None => body.into(),
+    let mut card = ui::Card::new(body);
+    let hit = title.is_some_and(|title| {
+        record(RecordKind::Section, title);
+        target_hit(RecordKind::Section, title)
+    });
+    if let Some(title) = title {
+        card = card.title(title);
     }
+    if let Some(action) = action {
+        card = card.action(action);
+    }
+    let card: Element<'a, Message> = card.into();
+    let _ = look;
+    if hit {
+        highlighted(card)
+    } else {
+        card
+    }
+}
+
+/// The hairline between the rows of a card.
+fn rule_line<'a>() -> Element<'a, Message> {
+    let c = ui::tokens().c.divider;
+    container(space::horizontal())
+        .width(Length::Fill)
+        .height(1)
+        .style(ui::boxed(c, c, 0.0, 0.0))
+        .into()
 }
 
 /// A page: its sections one below the other.
 pub(crate) fn page<'a>(sections: Vec<Element<'a, Message>>) -> Element<'a, Message> {
     column(sections)
-        .spacing(dim::space_xxl())
+        .spacing(ui::tokens().space.l)
         .width(Length::Fill)
         .into()
+}
+
+/// A page whose cards stand in two columns when the window is wide (`weight`: how tall the
+/// card is about, to keep the columns even); one column otherwise.
+pub(crate) fn page_weighted<'a>(
+    sections: Vec<(f32, Element<'a, Message>)>,
+) -> Element<'a, Message> {
+    if columns() < 2 || sections.len() < 2 {
+        return page(sections.into_iter().map(|(_, e)| e).collect());
+    }
+    let gap = ui::tokens().space.l;
+    let (mut left, mut right) = (Vec::new(), Vec::new());
+    let (mut lw, mut rw) = (0.0f32, 0.0f32);
+    for (weight, element) in sections {
+        if lw <= rw {
+            left.push(element);
+            lw += weight;
+        } else {
+            right.push(element);
+            rw += weight;
+        }
+    }
+    row![
+        column(left).spacing(gap).width(Length::FillPortion(1)),
+        column(right).spacing(gap).width(Length::FillPortion(1)),
+    ]
+    .spacing(gap)
+    .into()
 }
 
 pub(crate) fn error_hint<'a>(message: String) -> Element<'a, Message> {
@@ -504,8 +607,11 @@ pub(crate) fn switch_with<'a>(
 ) -> Element<'a, Message> {
     // Enter and Space flip the switch like a click does.
     let flipped = message(!on);
-    let toggler = overlay::switch_bare(on, message);
-    focus::control(toggler, Spec::press(Some(flipped)), dim::scaled(10.0))
+    focus::control(
+        ui::toggle(on, false, message),
+        Spec::press(Some(flipped)),
+        ui::tokens().radius.pill,
+    )
 }
 
 /// A switch the system policy holds: greyed out, shows `on`, skipped by the keyboard focus.
@@ -514,9 +620,9 @@ pub(crate) fn locked_switch<'a>(on: bool) -> Element<'a, Message> {
     row![
         lock_mark(),
         focus::control(
-            overlay::switch_locked(on),
+            ui::toggle_locked(on),
             Spec::press(None),
-            dim::scaled(10.0),
+            ui::tokens().radius.pill,
         )
     ]
     .spacing(dim::space_s())
@@ -612,67 +718,11 @@ pub(crate) fn segmented_of<'a, T: Copy + PartialEq + 'a, M: Clone + 'static>(
     selected: T,
     on: impl Fn(T) -> M + 'a,
 ) -> Element<'a, M> {
-    let states = segment_states(&options, &selected);
-    let group = focus::new_group();
-    let buttons = options
-        .into_iter()
-        .zip(states)
-        .map(|((value, label), is_selected)| {
-            let font = if is_selected {
-                fonts::UI_MEDIUM
-            } else {
-                fonts::UI_FONT
-            };
-            let message = on(value);
-            let segment = button(text(label).size(dim::font_ui()).font(font))
-                .padding([dim::scaled(5.0), dim::space_l()])
-                .on_press(message.clone())
-                .style(move |_, status| segment_style(is_selected, status));
-            // The arrow keys move between the segments and choose; Tab stops at the chosen one.
-            focus::control(
-                segment,
-                Spec::radio(group, is_selected, message),
-                dim::radius_button(),
-            )
-        });
-    // The focus ring of a segment takes the room the gaps and the track padding had.
-    let ring = dim::focus_ring_room();
-    container(row(buttons))
-        .padding((dim::scaled(3.0) - ring).max(0.0))
-        .style(|_| {
-            let t = theme::tokens();
-            container::Style {
-                background: Some(Background::Color(t.fill_subtle)),
-                border: Border {
-                    color: t.line,
-                    width: dim::border_width(),
-                    radius: dim::radius_button_large().into(),
-                },
-                ..container::Style::default()
-            }
-        })
+    // The arrow keys move between the segments and choose; Tab stops at the chosen one.
+    ui::Segmented::new(options, selected, on)
+        .focus_group(focus::new_group())
+        .compact()
         .into()
-}
-
-fn segment_style(selected: bool, status: button::Status) -> button::Style {
-    let t = theme::tokens();
-    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let (background, text_color) = if selected {
-        (Some(t.verdigris_soft_strong), t.verdigris_text)
-    } else if hovered {
-        (Some(t.fill_button), t.text)
-    } else {
-        (None, t.text_secondary)
-    };
-    button::Style {
-        background: background.map(Background::Color),
-        text_color,
-        border: Border {
-            radius: dim::radius_button().into(),
-            ..Border::default()
-        },
-        ..button::Style::default()
-    }
 }
 
 /// The values the "−" and "+" buttons of a stepper lead to: `None` where the

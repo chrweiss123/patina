@@ -28,6 +28,7 @@ pub mod card;
 pub mod confirm_bar;
 pub mod dialog;
 pub mod icon;
+pub mod input;
 pub mod notice;
 pub mod page;
 pub mod segmented;
@@ -44,10 +45,11 @@ pub use card::Card;
 pub use confirm_bar::{count_text, ConfirmBar};
 pub use dialog::Dialog;
 pub use icon::{icon, Name};
+pub use input::input_style;
 pub use notice::{link, toast, EmptyState, Notice, Severity, TOAST_FOR};
 pub use page::{page_header, Field, NavItem};
 pub use segmented::Segmented;
-pub use style::{label, ring, Hue};
+pub use style::{boxed, label, ring, Hue};
 pub use toggle::{toggle, toggle_labeled, toggle_locked};
 pub use tokens::{
     reduce_motion, resolve, set_accent, set_reduce_motion, tokens, Look, Motion, Tone,

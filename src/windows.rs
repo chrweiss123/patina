@@ -571,6 +571,10 @@ impl App {
     /// The acting window is to close (its close button, the window system): with protected tabs
     /// in it, ask first. The last window ends Patina (`quit`).
     pub(crate) fn request_close_window(&mut self) -> Task<Message> {
+        // Changes waiting on a settings page are asked about first (the dialog opens).
+        if self.settings_here() && self.settings_ask_before(crate::settings_save::Then::Quit) {
+            return Task::none();
+        }
         // The dropdown window only hides: its tabs stay for the next `patina --toggle`. Without
         // the socket no `patina --toggle` reaches it: it closes like any window.
         if self.w.dropdown && self.serving {

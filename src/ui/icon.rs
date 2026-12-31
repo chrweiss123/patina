@@ -73,10 +73,12 @@ pub enum Name {
     Link,
     /// A hardware security key.
     UsbKey,
+    /// The resize grip in the corner of a window.
+    Grip,
 }
 
 impl Name {
-    pub const ALL: [Name; 40] = [
+    pub const ALL: [Name; 41] = [
         Name::Sliders,
         Name::Palette,
         Name::Terminal,
@@ -117,6 +119,7 @@ impl Name {
         Name::Pencil,
         Name::Link,
         Name::UsbKey,
+        Name::Grip,
     ];
 }
 
@@ -291,6 +294,7 @@ pub fn parts(name: Name) -> &'static [Part] {
             Dot(13.4, 5.0, 0.6),
             Dot(12.0, 16.0, 1.3),
         ],
+        Name::Grip => &[P("M20 9L9 20"), P("M20 14L14 20"), P("M20 19L19 20")],
     }
 }
 
@@ -469,7 +473,7 @@ mod tests {
         let mut seen: Vec<Name> = Name::ALL.to_vec();
         seen.sort_by_key(|n| format!("{n:?}"));
         seen.dedup();
-        assert_eq!(seen.len(), 40);
+        assert_eq!(seen.len(), 41);
     }
 
     #[test]

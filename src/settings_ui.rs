@@ -17,14 +17,15 @@
 use crate::present_view::{text, text_input};
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::time::Instant;
 
 use iced::keyboard::{Key, Modifiers};
 use iced::widget::{
     button, column, container, mouse_area, responsive, row, scrollable, space, stack,
 };
 use iced::{
-    mouse, Alignment, Background, Border, Element, Length, Point, Rectangle, Size, Subscription,
-    Task,
+    mouse, Alignment, Background, Border, Element, Length, Padding, Point, Rectangle, Size,
+    Subscription, Task,
 };
 
 use crate::config::{DialogPlace, GroupLayout, SchemeSetting, Settings};
@@ -49,6 +50,7 @@ use crate::settings_policy;
 use crate::settings_profiles;
 use crate::settings_rights;
 use crate::settings_rules;
+use crate::settings_save::{self, PageMode};
 use crate::settings_selections;
 use crate::settings_snippets;
 use crate::settings_transfer;
@@ -57,6 +59,7 @@ use crate::settings_vpn;
 use crate::settings_workspaces;
 use crate::theme::{self, dim, ButtonKind};
 use crate::tip;
+use crate::ui;
 use crate::update_check::ManualCheck;
 
 /// Id of the scrollable around a page.
@@ -67,12 +70,10 @@ const SIDEBAR_SCROLL: &str = "settings-sidebar";
 pub const SEARCH_FIELD: &str = "settings-search";
 /// The focus stop of the search field: the first of the dialog.
 pub const SEARCH_STOP: usize = 0;
-/// The focus stops of the sidebar: the search field, then the categories.
-pub const SIDEBAR_STOPS: usize = 1 + Section::ALL.len();
 
 /// Preferred height of the panel (design 5); the width is `dim::settings_width`.
 /// The panel shrinks with the window.
-const PANEL_HEIGHT: f32 = 620.0;
+const PANEL_HEIGHT: f32 = 780.0;
 /// Space kept free around the panel.
 const PANEL_MARGIN: f32 = 16.0;
 /// The smallest panel (design pixels) a drag leaves; a smaller window makes it smaller still.
@@ -83,7 +84,7 @@ fn preferred_size() -> Size {
     Size::new(dim::settings_width(), dim::scaled(PANEL_HEIGHT))
 }
 
-/// The pages, in the order of the sidebar's sections (see [`Section`]).
+/// The pages, in the order of the navigation (see [`Section`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Category {
     General,
@@ -128,23 +129,23 @@ impl Category {
         Category::Meter,
         Category::Terminal,
         Category::Profiles,
+        Category::Snippets,
+        Category::Rules,
+        Category::Extras,
         Category::Keys,
         Category::Hosts,
         Category::Tunnels,
         Category::Vpn,
-        Category::Remote,
-        Category::Privacy,
+        Category::Modules,
+        Category::Ai,
         Category::Secrets,
+        Category::Privacy,
         Category::Policy,
         Category::Rights,
-        Category::Snippets,
-        Category::Rules,
-        Category::Extras,
-        Category::Library,
-        Category::Ai,
+        Category::Remote,
         Category::Plugins,
-        Category::Modules,
         Category::System,
+        Category::Library,
         Category::Transfer,
     ];
 
@@ -194,37 +195,122 @@ impl Category {
         }
     }
 
-    /// The section of the sidebar the page belongs to.
+    /// The group of the navigation the page belongs to.
     pub fn section(self) -> Section {
         Section::ALL
             .into_iter()
             .find(|section| section.pages().contains(&self))
             .unwrap_or(Section::General)
     }
+
+    /// How the page saves: at once, or after "Apply" (see `settings_save.rs`).
+    pub const fn mode(self) -> PageMode {
+        match self {
+            Category::Secrets
+            | Category::Remote
+            | Category::Policy
+            | Category::Rights
+            | Category::Ai
+            | Category::Plugins => PageMode::Confirm,
+            _ => PageMode::Immediate,
+        }
+    }
+
+    /// The icon of the page in the navigation (a sub-page shows it, a group its own).
+    pub const fn icon(self) -> ui::Name {
+        match self {
+            Category::General => ui::Name::Sliders,
+            Category::Layouts => ui::Name::Grid,
+            Category::Appearance => ui::Name::Palette,
+            Category::Meter => ui::Name::Clock,
+            Category::Terminal => ui::Name::Terminal,
+            Category::Profiles => ui::Name::Server,
+            Category::Keys => ui::Name::Keyboard,
+            Category::Hosts => ui::Name::Server,
+            Category::Tunnels | Category::Vpn => ui::Name::Links,
+            Category::Remote => ui::Name::Share,
+            Category::Privacy => ui::Name::EyeOff,
+            Category::Secrets => ui::Name::Key,
+            Category::Policy => ui::Name::Shield,
+            Category::Rights => ui::Name::Lock,
+            Category::Snippets => ui::Name::Pencil,
+            Category::Rules => ui::Name::Refresh,
+            Category::Extras => ui::Name::Sparkles,
+            Category::Library => ui::Name::Folder,
+            Category::Ai => ui::Name::Sparkles,
+            Category::Plugins => ui::Name::Plug,
+            Category::Modules => ui::Name::Grid,
+            Category::System => ui::Name::Gear,
+            Category::Transfer => ui::Name::Download,
+        }
+    }
+
+    /// One line under the title of the page, and how its changes are saved.
+    pub fn description(self) -> String {
+        let what = tr(match self {
+            Category::General => "Start, updates, notifications and everyday behaviour.",
+            Category::Layouts => "Saved arrangements of tabs and panes, and workspaces.",
+            Category::Appearance => "Colour scheme, accent, font and window look.",
+            Category::Meter => "The performance meter in the status bar.",
+            Category::Terminal => "Scrollback, cursor, bell, selection and the input editor.",
+            Category::Profiles => "Shells, environments and colours per profile.",
+            Category::Keys => "Keyboard shortcuts and their conflicts.",
+            Category::Hosts => "Host lists, broadcast to several panes and checks when connecting.",
+            Category::Tunnels => "SSH tunnels that start with a host or on demand.",
+            Category::Vpn => "VPN profiles and when they connect.",
+            Category::Remote => "Paired devices, relays and sharing of sessions.",
+            Category::Privacy => "Presentation mode and how data is classified for the AI.",
+            Category::Secrets => "The vault, password managers and access by scripts.",
+            Category::Policy => "What the system policy of your administrator holds.",
+            Category::Rights => "Answers given to plugins and the AI, and the audit log.",
+            Category::Snippets => "Text and commands you insert with a key or the palette.",
+            Category::Rules => "Actions that run when output matches a pattern.",
+            Category::Extras => "Small comforts: copying, selection, dimming and more.",
+            Category::Library => "Libraries of snippets and runbooks shared with a team.",
+            Category::Ai => "Providers, models and what the assistant may do.",
+            Category::Plugins => "Installed plugins, their rights and repositories.",
+            Category::Modules => "Switch parts of Patina on or off.",
+            Category::System => "Program-wide options for experts and the tool check.",
+            Category::Transfer => "Export and import your settings.",
+        });
+        let how = match self.mode() {
+            PageMode::Immediate => tr("Changes apply immediately."),
+            PageMode::Confirm => tr("Sensitive page: changes collect and apply after “Apply”."),
+        };
+        format!("{what} {how}")
+    }
 }
 
-/// The sections of the sidebar. A section with more than one page shows them as tabs above
-/// the page.
+/// The groups of the navigation. A group with more than one page shows them as sub-pages
+/// below it while it is the shown one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     General,
     Appearance,
     Terminal,
+    Keys,
+    Hosts,
     Connections,
+    Modules,
+    Ai,
     Security,
-    Tools,
+    Remote,
     Plugins,
     Advanced,
 }
 
 impl Section {
-    pub const ALL: [Section; 8] = [
+    pub const ALL: [Section; 12] = [
         Section::General,
         Section::Appearance,
         Section::Terminal,
+        Section::Keys,
+        Section::Hosts,
         Section::Connections,
+        Section::Modules,
+        Section::Ai,
         Section::Security,
-        Section::Tools,
+        Section::Remote,
         Section::Plugins,
         Section::Advanced,
     ];
@@ -234,56 +320,70 @@ impl Section {
             Section::General => "General",
             Section::Appearance => "Appearance",
             Section::Terminal => "Terminal",
+            Section::Keys => "Keyboard shortcuts",
+            Section::Hosts => "Hosts & Broadcast",
             Section::Connections => "Connections",
+            Section::Modules => "Modules",
+            Section::Ai => "AI assistant",
             Section::Security => "Security & privacy",
-            Section::Tools => "Tools",
+            Section::Remote => "Relay & sharing",
             Section::Plugins => "Plugins",
             Section::Advanced => "Advanced",
         })
     }
 
-    /// The pages of the section, in the order of their tabs (the first opens).
+    /// The pages of the group, in the order of the sub-pages (the first opens).
     pub const fn pages(self) -> &'static [Category] {
         match self {
             Section::General => &[Category::General, Category::Layouts],
             Section::Appearance => &[Category::Appearance, Category::Meter],
-            Section::Terminal => &[Category::Terminal, Category::Profiles, Category::Keys],
-            Section::Connections => &[
-                Category::Hosts,
-                Category::Tunnels,
-                Category::Vpn,
-                Category::Remote,
-            ],
-            Section::Security => &[
-                Category::Privacy,
-                Category::Secrets,
-                Category::Policy,
-                Category::Rights,
-            ],
-            Section::Tools => &[
+            Section::Terminal => &[
+                Category::Terminal,
+                Category::Profiles,
                 Category::Snippets,
                 Category::Rules,
                 Category::Extras,
-                Category::Library,
-                Category::Ai,
             ],
-            Section::Plugins => &[Category::Plugins, Category::Modules],
-            Section::Advanced => &[Category::System, Category::Transfer],
+            Section::Keys => &[Category::Keys],
+            Section::Hosts => &[Category::Hosts],
+            Section::Connections => &[Category::Tunnels, Category::Vpn],
+            Section::Modules => &[Category::Modules],
+            Section::Ai => &[Category::Ai],
+            Section::Security => &[
+                Category::Secrets,
+                Category::Privacy,
+                Category::Policy,
+                Category::Rights,
+            ],
+            Section::Remote => &[Category::Remote],
+            Section::Plugins => &[Category::Plugins],
+            Section::Advanced => &[Category::System, Category::Library, Category::Transfer],
         }
     }
 
-    /// The icon in the sidebar.
-    pub fn glyph(self) -> Glyph {
+    /// The icon in the navigation.
+    pub const fn icon(self) -> ui::Name {
         match self {
-            Section::General => Glyph::Clock,
-            Section::Appearance => Glyph::Palette,
-            Section::Terminal => Glyph::Prompt,
-            Section::Connections => Glyph::Server,
-            Section::Security => Glyph::Shield,
-            Section::Tools => Glyph::Sparkle,
-            Section::Plugins => Glyph::Bolt,
-            Section::Advanced => Glyph::Gear,
+            Section::General => ui::Name::Sliders,
+            Section::Appearance => ui::Name::Palette,
+            Section::Terminal => ui::Name::Terminal,
+            Section::Keys => ui::Name::Keyboard,
+            Section::Hosts => ui::Name::Server,
+            Section::Connections => ui::Name::Links,
+            Section::Modules => ui::Name::Grid,
+            Section::Ai => ui::Name::Sparkles,
+            Section::Security => ui::Name::Shield,
+            Section::Remote => ui::Name::Share,
+            Section::Plugins => ui::Name::Plug,
+            Section::Advanced => ui::Name::Gear,
         }
+    }
+
+    /// A page of the group confirms its changes first: the lock in the navigation.
+    pub fn locked(self) -> bool {
+        self.pages()
+            .iter()
+            .any(|page| page.mode() == PageMode::Confirm)
     }
 }
 
@@ -594,6 +694,17 @@ pub enum Message {
     DragEnd,
     /// A double click on the title: preferred size, centred.
     ResetPlace,
+    /// "Undo" in the toast: the changes it names go back.
+    Undo,
+    DismissToast,
+    /// "Apply" of the confirm bar: what waits is applied.
+    ApplyPending,
+    /// "Discard" of the confirm bar: what waits is dropped.
+    DiscardPending,
+    /// An answer of the dialog "Unsaved changes".
+    Leave(settings_save::Choice),
+    /// Time passes (the toast expires, "Apply" pulses): sent only while one of them shows.
+    Tick(Instant),
 }
 
 /// What the application has to do after a dialog message.
@@ -643,6 +754,10 @@ pub enum Outcome {
     Library(settings_library::Request),
     /// A module was switched (the modules are the application's).
     Modules(crate::modules::page::Request),
+    /// Several, in this order ("Apply" of a confirm page).
+    Many(Vec<Outcome>),
+    /// Patina is to end (the dialog "Unsaved changes" was answered).
+    Quit,
 }
 
 /// The id of the interface size field (keyboard focus, leaving the field).
@@ -730,6 +845,17 @@ pub struct State {
     dragging: Option<Dragging>,
     /// The panel's place during a drag (saved when it ends).
     place: Option<DialogPlace>,
+    /// What a confirm page changed and has not applied yet.
+    pub pending: settings_save::Pending,
+    /// "Saved: … · Undo" at the bottom of the dialog.
+    pub toast: Option<settings_save::Toast>,
+    /// The dialog "Unsaved changes" while it asks.
+    pub leaving: Option<settings_save::Leaving>,
+    /// The time of the last tick (the pulse and the toast read it, so a view is a function of
+    /// the state).
+    now: Instant,
+    /// A staged message is being run by "Apply".
+    replaying: bool,
 }
 
 impl State {
@@ -783,6 +909,11 @@ impl State {
             target: None,
             dragging: None,
             place: None,
+            pending: settings_save::Pending::default(),
+            toast: None,
+            leaving: None,
+            now: Instant::now(),
+            replaying: false,
         }
     }
 
@@ -866,7 +997,12 @@ impl State {
         let mut schema = settings_app::core_schema_for(modules);
         self.on = modules.clone();
         if !self.page_on(self.category) {
-            self.category = self.category.section().pages()[0];
+            // The first page of the group that is still shown, else the first of all.
+            self.category = self
+                .pages_of(self.category.section())
+                .first()
+                .copied()
+                .unwrap_or(Category::General);
         }
         let mut errors = Vec::new();
         for owned in &active.settings {
@@ -936,7 +1072,12 @@ impl State {
         &self,
         settings: &Settings,
     ) -> std::collections::BTreeMap<String, patina_settings::Value> {
-        app_page::values_of(&self.schema, settings, &self.extra_values)
+        if self.pending.is_empty() {
+            return app_page::values_of(&self.schema, settings, &self.extra_values);
+        }
+        let mut extra = self.extra_values.clone();
+        extra.extend(self.pending.extras().map(|(k, v)| (k.clone(), v.clone())));
+        app_page::values_of(&self.schema, settings, &extra)
     }
 
     /// Applies the number typed into the interface size field, if any: the settings with it, or
@@ -961,7 +1102,306 @@ impl State {
             .is_some_and(|slot| slot.text.as_ref() == Some(&field))
     }
 
+    /// A message of the dialog. The save rules (`settings_save.rs`) sit around the page's own
+    /// `update_page`: a confirm page's changes are staged, an immediate page's changes make the
+    /// toast, and leaving a page, closing or quitting with something staged asks first.
     pub fn update(&mut self, message: Message, current: &Settings, keymap: &Keymap) -> Outcome {
+        match message {
+            Message::Tick(at) => {
+                self.now = at;
+                if self.toast.as_ref().is_some_and(|t| t.expired(at)) {
+                    self.toast = None;
+                }
+                return Outcome::Nothing;
+            }
+            Message::DismissToast => {
+                self.toast = None;
+                return Outcome::Nothing;
+            }
+            Message::Undo => return self.undo(current),
+            Message::ApplyPending => return self.apply_pending(current, keymap),
+            Message::DiscardPending => {
+                self.discard_pending(current);
+                return Outcome::Nothing;
+            }
+            Message::Leave(choice) => return self.leave(choice, current, keymap),
+            _ => {}
+        }
+        // While the dialog asks, nothing else happens (the keys and clicks are its own).
+        if self.leaving.is_some() {
+            return Outcome::Nothing;
+        }
+        let then = match &message {
+            Message::Close => Some(settings_save::Then::Close),
+            Message::Select(page) if *page != self.category && self.page_on(*page) => {
+                Some(settings_save::Then::Select(*page))
+            }
+            _ => None,
+        };
+        if let Some(then) = then {
+            if self.ask_before_leaving(then, current) {
+                return Outcome::Nothing;
+            }
+        }
+        let mode = self.category.mode();
+        if mode == PageMode::Confirm && !self.replaying {
+            if let Some(row) = settings_save::stage_label(self.category, &message) {
+                self.pending.stage_message(row, message, self.now);
+                return Outcome::Nothing;
+            }
+        }
+        // The panel's place is not a setting of the page: it never waits and has no toast.
+        let own = matches!(
+            message,
+            Message::DragStart(_) | Message::DragMove(..) | Message::DragEnd | Message::ResetPlace
+        );
+        if own {
+            return self.update_page(message, current, keymap);
+        }
+        let confirm = mode == PageMode::Confirm;
+        // A confirm page works on the staged settings, so its next change adds to the last.
+        let effective = if confirm {
+            self.pending.effective(current).clone()
+        } else {
+            current.clone()
+        };
+        let old_values = self.values(current);
+        let stored = confirm.then(|| self.extra_values.clone());
+        let outcome = self.update_page(message, &effective, keymap);
+        // A confirm page's values of plugins and modules wait instead of being kept at once.
+        if let Some(stored) = stored {
+            self.extra_values = stored;
+        }
+        self.after_page(outcome, confirm, current, &old_values)
+    }
+
+    /// What the page's outcome means under the save rule of its mode.
+    fn after_page(
+        &mut self,
+        outcome: Outcome,
+        confirm: bool,
+        current: &Settings,
+        old: &std::collections::BTreeMap<String, patina_settings::Value>,
+    ) -> Outcome {
+        match outcome {
+            Outcome::Apply(new) if confirm => {
+                self.pending
+                    .stage_settings(current, new, &self.schema, &self.catalog, self.now);
+                Outcome::Nothing
+            }
+            Outcome::Extra(changes) if confirm => {
+                self.pending
+                    .stage_extra(changes, old, &self.schema, &self.catalog, self.now);
+                Outcome::Nothing
+            }
+            Outcome::Apply(new) => {
+                let rows = settings_save::diff_rows(current, &new, &self.schema, &self.catalog);
+                let undo = settings_save::Undo::Settings {
+                    before: Box::new(current.clone()),
+                    after: Box::new(new.clone()),
+                };
+                if let Some(toast) = settings_save::Toast::of(&rows, undo, self.now) {
+                    self.toast = Some(toast);
+                }
+                Outcome::Apply(new)
+            }
+            Outcome::Extra(changes) => {
+                let rows: Vec<settings_save::Row> = changes
+                    .iter()
+                    .filter_map(|(key, value)| {
+                        let before = old.get(key)?;
+                        let item = self.schema.item(key)?;
+                        (before != value).then(|| settings_save::Row {
+                            label: self.catalog.shown(&item.title),
+                            from: settings_save::value_text(
+                                &self.schema,
+                                &self.catalog,
+                                key,
+                                before,
+                            ),
+                            to: settings_save::value_text(&self.schema, &self.catalog, key, value),
+                            key: Some(key.clone()),
+                        })
+                    })
+                    .collect();
+                let undo = settings_save::Undo::Extra(
+                    changes
+                        .iter()
+                        .filter_map(|(key, _)| Some((key.clone(), old.get(key)?.clone())))
+                        .collect(),
+                );
+                if let Some(toast) = settings_save::Toast::of(&rows, undo, self.now) {
+                    self.toast = Some(toast);
+                }
+                Outcome::Extra(changes)
+            }
+            other => other,
+        }
+    }
+
+    /// Whether something waits on the shown page.
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// The dialog is about to close, the page to change or Patina to end: with changes waiting
+    /// on a confirm page the dialog "Unsaved changes" opens instead (`true`).
+    pub fn ask_before_leaving(&mut self, then: settings_save::Then, current: &Settings) -> bool {
+        if self.category.mode() != PageMode::Confirm {
+            return false;
+        }
+        // Text typed and not yet applied counts as a change.
+        let effective = self.pending.effective(current).clone();
+        if let Some(flushed) = self.flush_pending(&effective) {
+            self.pending
+                .stage_settings(current, flushed, &self.schema, &self.catalog, self.now);
+        }
+        let extra = self.take_plugin_changes();
+        if !extra.is_empty() {
+            let old = self.values(current);
+            self.pending
+                .stage_extra(extra, &old, &self.schema, &self.catalog, self.now);
+        }
+        if self.pending.is_empty() {
+            return false;
+        }
+        self.leaving = Some(settings_save::Leaving::new(then));
+        true
+    }
+
+    /// Drops what waits and shows the stored values again.
+    fn discard_pending(&mut self, current: &Settings) {
+        self.pending.discard();
+        self.settings_reloaded(current);
+    }
+
+    /// "Apply": what waits is applied (and written by the application), the page stays.
+    fn apply_pending(&mut self, current: &Settings, keymap: &Keymap) -> Outcome {
+        let count = self.pending.count();
+        let taken = self.pending.take(current);
+        let mut out = Vec::new();
+        if let Some(settings) = taken.settings {
+            out.push(Outcome::Apply(settings));
+        }
+        if !taken.extra.is_empty() {
+            for (key, value) in &taken.extra {
+                self.extra_values.insert(key.clone(), value.clone());
+            }
+            out.push(Outcome::Extra(taken.extra));
+        }
+        self.replaying = true;
+        for message in taken.messages {
+            out.push(self.update(message, current, keymap));
+        }
+        self.replaying = false;
+        if count > 0 {
+            self.toast = Some(settings_save::Toast {
+                text: settings_save::applied_text(count),
+                undo: None,
+                since: self.now,
+            });
+        }
+        match out.len() {
+            0 => Outcome::Nothing,
+            1 => out.remove(0),
+            _ => Outcome::Many(out),
+        }
+    }
+
+    /// An answer of the dialog "Unsaved changes".
+    fn leave(
+        &mut self,
+        choice: settings_save::Choice,
+        current: &Settings,
+        keymap: &Keymap,
+    ) -> Outcome {
+        let Some(leaving) = self.leaving.take() else {
+            return Outcome::Nothing;
+        };
+        let mut out = Vec::new();
+        match choice {
+            settings_save::Choice::Cancel => return Outcome::Nothing,
+            settings_save::Choice::Discard => self.discard_pending(current),
+            settings_save::Choice::Apply => out.push(self.apply_pending(current, keymap)),
+        }
+        // What was asked for goes on (the page of an applied change shows the new values).
+        let applied = out.iter().find_map(|o| match o {
+            Outcome::Apply(s) => Some(s.clone()),
+            Outcome::Many(list) => list.iter().find_map(|o| match o {
+                Outcome::Apply(s) => Some(s.clone()),
+                _ => None,
+            }),
+            _ => None,
+        });
+        let after = applied.unwrap_or_else(|| current.clone());
+        match leaving.then {
+            settings_save::Then::Close => out.push(Outcome::Close),
+            settings_save::Then::Quit => out.push(Outcome::Quit),
+            settings_save::Then::Select(page) => {
+                out.push(self.update(Message::Select(page), &after, keymap));
+            }
+        }
+        out.retain(|o| *o != Outcome::Nothing);
+        match out.len() {
+            0 => Outcome::Nothing,
+            1 => out.remove(0),
+            _ => Outcome::Many(out),
+        }
+    }
+
+    /// "Undo" of the toast: the old values go back and are written.
+    fn undo(&mut self, current: &Settings) -> Outcome {
+        let Some(toast) = self.toast.take() else {
+            return Outcome::Nothing;
+        };
+        match toast.undo {
+            Some(settings_save::Undo::Settings { before, after }) => {
+                let back = settings_save::undone(current, &before, &after);
+                self.settings_reloaded(&back);
+                Outcome::Apply(back)
+            }
+            Some(settings_save::Undo::Extra(old)) => {
+                for (key, value) in &old {
+                    self.extra_values.insert(key.clone(), value.clone());
+                }
+                self.items.refresh(&self.schema, &self.values(current));
+                Outcome::Extra(old)
+            }
+            None => Outcome::Nothing,
+        }
+    }
+
+    /// A key while the dialog "Unsaved changes" asks: Tab and the arrows move between the
+    /// buttons, Enter and Space press the focused one (none until the focus moved), Escape
+    /// cancels. `None` when it does not ask or the key is not one of these.
+    pub fn leaving_key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Message> {
+        use iced::keyboard::key::Named;
+        let leaving = self.leaving.as_mut()?;
+        match key {
+            Key::Named(Named::Escape) => Some(Message::Leave(settings_save::Choice::Cancel)),
+            Key::Named(Named::Tab) => {
+                leaving.step(!modifiers.shift());
+                None
+            }
+            Key::Named(Named::ArrowRight | Named::ArrowDown) => {
+                leaving.step(true);
+                None
+            }
+            Key::Named(Named::ArrowLeft | Named::ArrowUp) => {
+                leaving.step(false);
+                None
+            }
+            Key::Named(Named::Enter | Named::Space) => leaving.enter().map(Message::Leave),
+            _ => None,
+        }
+    }
+
+    /// Whether the dialog "Unsaved changes" asks.
+    pub fn is_leaving(&self) -> bool {
+        self.leaving.is_some()
+    }
+
+    fn update_page(&mut self, message: Message, current: &Settings, keymap: &Keymap) -> Outcome {
         // The highlight of a search hit lasts until the next change (focus moves keep it).
         if !matches!(
             message,
@@ -1014,20 +1454,10 @@ impl State {
                 let flushed = self.flush_pending(current);
                 // The page that is shown already stays as it is (an unsaved editor, the selected entry).
                 let changed = category != self.category;
-                // The controls of the new page are others; only a move within the section list
-                // or the tabs of one section keeps the ring.
-                let section = self.category.section();
-                let tabs = if category.section() == section {
-                    self.pages_of(section).len()
-                } else {
-                    0
-                };
-                if changed
-                    && self
-                        .focus
-                        .current()
-                        .is_none_or(|index| index >= SIDEBAR_STOPS + tabs)
-                {
+                // The controls of the new page are others; only a move within the navigation
+                // keeps the ring.
+                let stops = self.sidebar_stops();
+                if changed && self.focus.current().is_none_or(|index| index >= stops) {
                     self.focus.reset();
                 }
                 self.category = category;
@@ -1290,6 +1720,13 @@ impl State {
                 .map_or(Outcome::Nothing, |keys| {
                     Outcome::Apply(Change::Keys(keys).applied_to(current))
                 }),
+            // Handled by `update` before the page sees them.
+            Message::Undo
+            | Message::DismissToast
+            | Message::ApplyPending
+            | Message::DiscardPending
+            | Message::Leave(_)
+            | Message::Tick(_) => Outcome::Nothing,
         }
     }
 
@@ -1338,7 +1775,7 @@ impl State {
 
     /// The rows of the shown page that differ from the default and can be reset, by their
     /// label as shown.
-    fn changed_rows(&self, settings: &Settings) -> Vec<(String, &'static str)> {
+    fn changed_rows(&self, settings: &Settings) -> Vec<settings_pages::Changed> {
         let values = self.values(settings);
         app_page::changed_rows(&self.schema, &self.catalog, &values, self.category)
     }
@@ -1425,6 +1862,22 @@ impl State {
         self.flush_pending(current)
     }
 
+    /// The clock of the toast and of the pulse of "Apply": only while one of them shows.
+    pub fn clock(&self) -> Subscription<Message> {
+        let pulsing = self.category.mode() == PageMode::Confirm
+            && !self.pending.is_empty()
+            && !ui::reduce_motion();
+        if self.toast.is_some() || pulsing {
+            Subscription::run(|| {
+                crate::ticker::every(crate::anim::TICK_INTERVAL * 3, || {
+                    Message::Tick(Instant::now())
+                })
+            })
+        } else {
+            Subscription::none()
+        }
+    }
+
     /// Timers the dialog needs (only while a text edit waits to be applied).
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
@@ -1449,16 +1902,23 @@ impl State {
         update_check: &'a ManualCheck,
         anim: f32,
     ) -> Element<'a, Message> {
+        // A confirm page is drawn with what it staged: its controls show the pending values.
+        let settings = self.shown_settings(settings);
         responsive(move |window| {
             let place = self.place.unwrap_or(settings.general.settings_dialog);
             let rect = panel_rect(window, place);
+            let wide = two_columns(window.width);
             // A click beside the panel closes the dialog; the layer keeps everything below inert.
             let layer = overlay::modal(
-                self.panel(settings, keymap, update_check, rect.size(), anim),
+                self.panel(settings, keymap, update_check, rect.size(), anim, wide),
                 Place::At(rect.x, rect.y),
                 Some(Message::Close),
                 anim,
             );
+            let layer = match &self.leaving {
+                Some(leaving) => stack![layer, self.leaving_dialog(leaving, settings)].into(),
+                None => layer,
+            };
             // Always there (the tree keeps its shape); it only listens during a drag, so the
             // mouse does not rebuild the dialog on every move.
             let area = mouse_area(layer);
@@ -1475,98 +1935,110 @@ impl State {
         .into()
     }
 
+    /// The settings the shown page is drawn with: the staged ones on a confirm page.
+    fn shown_settings<'a>(&'a self, settings: &'a Settings) -> &'a Settings {
+        if self.category.mode() == PageMode::Confirm {
+            self.pending.effective(settings)
+        } else {
+            settings
+        }
+    }
+
+    /// The entries of the navigation: a group per page group that has a page shown; the shown
+    /// group with several pages is followed by them, indented.
+    fn nav_entries(&self) -> Vec<NavEntry> {
+        let shown = self.category.section();
+        let mut out = Vec::new();
+        for section in Section::ALL {
+            let mut pages = self.pages_of(section);
+            let Some(first) = pages.first().copied() else {
+                continue;
+            };
+            // The first page that bears the name of its group is the group's entry itself.
+            let merged = first.label() == section.label();
+            if merged {
+                pages.remove(0);
+            }
+            let subs = !pages.is_empty();
+            out.push(NavEntry {
+                icon: section.icon(),
+                label: section.label().to_owned(),
+                page: first,
+                selected: if merged {
+                    self.category == first
+                } else {
+                    !subs && section == shown
+                },
+                locked: section.locked(),
+                sub: false,
+            });
+            if section == shown {
+                out.extend(pages.into_iter().map(|page| NavEntry {
+                    icon: page.icon(),
+                    label: page.label().to_owned(),
+                    page,
+                    selected: page == self.category,
+                    locked: false,
+                    sub: true,
+                }));
+            }
+        }
+        out
+    }
+
+    /// The focus stops of the navigation: the search field and one per entry.
+    pub(crate) fn sidebar_stops(&self) -> usize {
+        1 + self.nav_entries().len()
+    }
+
     fn sidebar(&self) -> Element<'_, Message> {
-        let t = theme::tokens();
+        let look = ui::tokens();
+        let c = &look.c;
         // The search field first: it is the first focus stop of the dialog (`SEARCH_STOP`).
-        let radius = dim::radius_button_large();
         let field = text_input(tr("Search settings"), &self.search)
             .id(SEARCH_FIELD)
             .on_input(Message::SearchInput)
             .on_submit(Message::SearchSubmit)
-            .size(dim::font_ui())
-            .padding([dim::scaled(8.0), dim::space_s()])
+            .size(look.font.body)
+            .padding([look.space.s + look.space.xxs, look.space.m])
             .width(Length::Fill)
-            .style(overlay::input_style(radius));
+            .style(ui::input_style(look.radius.l));
         let search = row![
-            icons::icon(Glyph::Search, t.text_tertiary, dim::scaled(14.0)),
-            focus::control(field, Spec::text(SEARCH_FIELD.into()), radius),
+            ui::icon(ui::Name::Search, 18.0, c.muted),
+            focus::control(field, Spec::text(SEARCH_FIELD.into()), look.radius.l),
         ]
-        .spacing(dim::space_s())
-        .align_y(Alignment::Center)
-        .padding(iced::Padding {
-            bottom: dim::space_m(),
-            left: dim::scaled(10.0),
-            ..iced::Padding::ZERO
-        });
-        // Up and Down move between the sections and show their first pages; Tab stops at the
-        // shown one.
+        .spacing(look.space.s)
+        .align_y(Alignment::Center);
+        // Up and Down move along the entries and show their pages; Tab stops at the shown one.
         let group = focus::new_group();
-        let shown = self.category.section();
-        let items = Section::ALL.map(|section| {
-            let selected = section == shown;
-            let category = section.pages()[0];
-            let icon_color = if selected {
-                t.verdigris_text
-            } else {
-                t.text_secondary
-            };
-            let label = text(section.label())
-                .size(dim::font_ui())
-                .font(if selected {
-                    fonts::UI_MEDIUM
-                } else {
-                    fonts::UI_FONT
-                });
-            let content = row![
-                icons::icon(section.glyph(), icon_color, dim::scaled(16.0)),
-                label
-            ]
-            .spacing(dim::space_m() + dim::space_xxs())
-            .align_y(Alignment::Center);
-            let item = button(container(content).center_y(Length::Fill))
-                .width(Length::Fill)
-                .height(Length::Fixed(dim::scaled(36.0)))
-                .padding([0.0, dim::space_m()])
-                .on_press(Message::Select(category))
-                .style(move |_theme, status| category_style(selected, status));
+        let items = self.nav_entries().into_iter().map(|entry| {
+            let message = Message::Select(entry.page);
+            let item = ui::NavItem::new(entry.icon, entry.label, message.clone())
+                .selected(entry.selected)
+                .locked(entry.locked)
+                .sub(entry.sub);
             focus::control(
                 item,
-                Spec::radio(group, selected, Message::Select(category)),
-                dim::radius_button_large(),
+                Spec::radio(group, entry.selected, message),
+                look.radius.l,
             )
         });
-        let radius = dim::radius_card_large() - dim::border_width();
-        container(column![
-            container(grip(overlay::title(tr("Settings")))).padding(iced::Padding {
-                bottom: dim::scaled(14.0),
-                left: dim::scaled(10.0),
-                right: dim::scaled(10.0),
-                top: 0.0
-            }),
-            search,
-            // Scrolls when the window is too low for all categories.
-            scrollable(column(items).spacing(dim::space_xxs()))
-                .id(SIDEBAR_SCROLL)
-                .direction(theme::scroll_vertical())
-                .height(Length::Fill)
-                .style(theme::scrollbar_style),
-        ])
-        .padding([dim::scaled(18.0), dim::space_m()])
+        container(
+            column![
+                search,
+                // Scrolls when the window is too low for all entries.
+                scrollable(column(items).spacing(look.space.xxs))
+                    .id(SIDEBAR_SCROLL)
+                    .direction(theme::scroll_vertical())
+                    .height(Length::Fill)
+                    .style(theme::scrollbar_style),
+            ]
+            .spacing(look.space.m),
+        )
+        .padding(look.space.m)
         .width(Length::Fixed(dim::settings_sidebar_width()))
         .height(Length::Fill)
-        .style(move |_| container::Style {
-            background: Some(Background::Color(theme::tokens().inset)),
-            border: Border {
-                radius: iced::border::Radius {
-                    top_left: radius,
-                    bottom_left: radius,
-                    top_right: 0.0,
-                    bottom_right: 0.0,
-                },
-                ..Border::default()
-            },
-            ..container::Style::default()
-        })
+        .style(boxed_side(look.c.window))
         .into()
     }
 
@@ -1577,13 +2049,15 @@ impl State {
         update_check: &'a ManualCheck,
         size: Size,
         anim: f32,
+        wide: bool,
     ) -> Element<'a, Message> {
         let build = settings_pages::BuildCtx::opened(self.advanced.clone());
-        self.panel_built(settings, keymap, update_check, size, anim, build)
+        self.panel_built(settings, keymap, update_check, size, anim, wide, build)
             .0
     }
 
     /// The panel, with the page built in the build context `build` (given back afterwards).
+    #[allow(clippy::too_many_arguments, reason = "the panel's inputs, passed once")]
     fn panel_built<'a>(
         &'a self,
         settings: &'a Settings,
@@ -1591,24 +2065,25 @@ impl State {
         update_check: &'a ManualCheck,
         size: Size,
         anim: f32,
+        wide: bool,
         build: settings_pages::BuildCtx,
     ) -> (Element<'a, Message>, settings_pages::BuildCtx) {
+        let look = ui::tokens();
+        let c = &look.c;
         let mut built = settings_pages::BuildCtx::default();
         // The controls register for the keyboard focus in the order they are built:
-        // the category list, the page, then the close button.
+        // the navigation, the page, the confirm bar, then the close button.
         let searching = self.searching();
         let panel = focus::scoped(Scope::Settings, self.focus.shown(), || {
             let sidebar = self.sidebar();
-            // The pages of a section with several: tabs above the page (after the sidebar in
-            // the order of the keyboard focus, before the page).
-            let pages = self.pages_of(self.category.section());
-            let tabs = (!searching && pages.len() > 1).then(|| {
-                let options = pages
-                    .iter()
-                    .map(|&page| (page, page.label().to_owned()))
-                    .collect();
-                settings_pages::segmented_of(options, self.category, Message::Select)
-            });
+            let (title, description) = if searching {
+                (tr("Search results").to_owned(), String::new())
+            } else {
+                (
+                    self.category.label().to_owned(),
+                    self.category.description(),
+                )
+            };
             let page = if searching {
                 self.search_results()
             } else {
@@ -1624,6 +2099,8 @@ impl State {
                 let build = settings_pages::BuildCtx {
                     target,
                     changed: self.changed_rows(settings),
+                    pending: self.pending.keyed(),
+                    columns: if wide { 2 } else { 1 },
                     ..build
                 };
                 let (page, ctx) =
@@ -1631,16 +2108,19 @@ impl State {
                 built = ctx;
                 page
             };
+            let head = ui::page_header(title, description, None);
             // The shortcut page scrolls its own list and keeps its buttons in view.
             let body: Element<'a, Message> = if self.category == Category::Keys && !searching {
-                page
+                column![head, page]
+                    .spacing(look.space.xl)
+                    .padding(Padding::from([look.space.xl, look.space.xxl]))
+                    .height(Length::Fill)
+                    .into()
             } else {
                 scrollable(
-                    container(page)
-                        .padding(iced::Padding {
-                            right: dim::space_l(),
-                            ..iced::Padding::ZERO
-                        })
+                    column![head, page]
+                        .spacing(look.space.xl)
+                        .padding(Padding::from([look.space.xl, look.space.xxl]))
                         .width(Length::Fill),
                 )
                 .id(PAGE_SCROLL)
@@ -1649,63 +2129,209 @@ impl State {
                 .style(theme::scrollbar_style)
                 .into()
             };
-            let close = button(
-                container(icons::icon(
-                    Glyph::Close,
-                    theme::tokens().text_tertiary,
-                    dim::scaled(30.0),
-                ))
-                .center(Length::Fill),
-            )
-            .padding(0)
-            .width(Length::Fixed(dim::scaled(30.0)))
-            .height(Length::Fixed(dim::scaled(30.0)))
-            .on_press(Message::Close)
-            .style(theme::button_style_with_radius(
-                ButtonKind::Secondary,
-                dim::radius_button(),
-            ));
+            let bottom = self.bottom_bar();
             let close = focus::control(
-                close,
-                Spec::press(Some(Message::Close)),
-                dim::radius_button(),
-            );
-            let close = tip::tip(
-                close,
-                tip::with_key("Close", "Escape"),
-                tip::Position::Bottom,
-            );
-            let heading = if searching {
-                tr("Search results")
-            } else {
-                self.category.section().label()
-            };
-            let title = row![
-                grip(
-                    container(overlay::title_sized(heading, dim::font_title())).width(Length::Fill)
+                ui::icon_button(
+                    ui::Name::Close,
+                    tip::with_key("Close", "Escape"),
+                    ui::Kind::Secondary,
+                    Some(Message::Close),
                 ),
-                close
-            ]
-            .align_y(Alignment::Center);
-            let footer = overlay::hint(fill(
-                tr("Changes apply immediately and are saved to {path}"),
-                &[("path", &self.env.config_location())],
-            ));
-            let content = column![title]
-                .push(tabs)
-                .push(body)
-                .push(footer)
-                .spacing(dim::space_xxl())
-                .padding([dim::scaled(22.0), dim::scaled(28.0)])
-                .width(Length::Fill)
-                .height(Length::Fill);
-            let card = overlay::card(row![sidebar, content], CardKind::Dialog, anim)
-                .padding(dim::border_width())
+                Spec::press(Some(Message::Close)),
+                look.radius.l,
+            );
+            let header = container(
+                row![
+                    grip(
+                        row![
+                            ui::label(tr("Settings"), look.font.heading, c.text)
+                                .font(fonts::UI_SEMIBOLD),
+                            ui::label(
+                                format!("Patina {}", env!("CARGO_PKG_VERSION")),
+                                look.font.body,
+                                c.muted
+                            ),
+                        ]
+                        .spacing(look.space.m)
+                        .align_y(Alignment::Center)
+                    ),
+                    space::horizontal(),
+                    close,
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding(Padding::from([look.space.s, look.space.l]))
+            .width(Length::Fill);
+            let right = column![body, bottom].width(Length::Fill);
+            let inner = column![
+                header,
+                rule(c.border),
+                row![sidebar, vrule(c.border), right].height(Length::Fill)
+            ];
+            let card = container(inner)
+                .padding(1.0)
                 .width(Length::Fixed(size.width))
-                .height(Length::Fixed(size.height));
+                .height(Length::Fixed(size.height))
+                .style(move |_| {
+                    let look = ui::tokens();
+                    overlay::faded(
+                        container::Style {
+                            background: Some(Background::Color(look.c.window)),
+                            border: Border {
+                                color: look.c.border_strong,
+                                width: 1.0,
+                                radius: look.radius.xl.into(),
+                            },
+                            shadow: iced::Shadow {
+                                color: look.c.shadow,
+                                offset: iced::Vector::new(0.0, 8.0),
+                                blur_radius: 32.0,
+                            },
+                            ..container::Style::default()
+                        },
+                        anim,
+                    )
+                });
             stack![card, resize_edges()].into()
         });
         (panel, built)
+    }
+
+    /// The bottom of the page area: the confirm bar while a confirm page has changes waiting,
+    /// else the toast at the left and the config file at the right.
+    fn bottom_bar(&self) -> Element<'_, Message> {
+        let look = ui::tokens();
+        let c = &look.c;
+        if self.category.mode() == PageMode::Confirm && !self.pending.is_empty() {
+            let rows = self.pending.rows();
+            let summary = rows
+                .iter()
+                .map(|r| {
+                    if r.from.is_empty() {
+                        format!("{} {}", r.label, r.to)
+                    } else {
+                        format!("{} → {}", r.label, r.to)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let phase = look.motion.pulse(self.pending.elapsed(self.now));
+            return ui::ConfirmBar::new(
+                self.pending.count(),
+                Message::DiscardPending,
+                Message::ApplyPending,
+            )
+            .summary(summary)
+            .pulse(phase)
+            .wrap(|button, apply| {
+                let message = if apply {
+                    Message::ApplyPending
+                } else {
+                    Message::DiscardPending
+                };
+                focus::control(button, Spec::press(Some(message)), ui::tokens().radius.l)
+            })
+            .into();
+        }
+        let mut line = row![].align_y(Alignment::Center);
+        if let Some(toast) = &self.toast {
+            let undo = toast
+                .undo
+                .as_ref()
+                .map(|_| (tr("Undo").to_owned(), Message::Undo));
+            line = line.push(ui::toast(toast.text.clone(), undo, Message::DismissToast));
+        }
+        line = line.push(space::horizontal()).push(ui::label(
+            self.env.config_location(),
+            look.font.small,
+            c.muted,
+        ));
+        column![
+            rule(c.border),
+            container(line)
+                .padding(Padding::from([look.space.m, look.space.xxl]))
+                .width(Length::Fill)
+        ]
+        .into()
+    }
+
+    /// The dialog "Unsaved changes" (mockup 02): what waits, and Cancel, Discard, Apply.
+    fn leaving_dialog<'a>(
+        &'a self,
+        leaving: &settings_save::Leaving,
+        _settings: &'a Settings,
+    ) -> Element<'a, Message> {
+        use settings_save::Choice;
+        let look = ui::tokens();
+        let c = &look.c;
+        let rows = self.pending.rows();
+        let n = self.pending.count();
+        let intro =
+            tr("On the page “{page}” {changes} not applied yet. What should happen to them?")
+                .replace("{page}", self.category.label())
+                .replace(
+                    "{changes}",
+                    &if n == 1 {
+                        tr("1 change is").to_owned()
+                    } else {
+                        tr("{count} changes are").replace("{count}", &n.to_string())
+                    },
+                );
+        let list = column(rows.into_iter().map(|r| {
+            let value: Element<'a, Message> = if r.from.is_empty() {
+                ui::label(r.to.clone(), look.font.body, c.text)
+                    .font(fonts::UI_SEMIBOLD)
+                    .into()
+            } else {
+                row![
+                    struck(r.from.clone(), look.font.body, c.muted),
+                    ui::label("→", look.font.body, c.muted),
+                    ui::label(r.to.clone(), look.font.body, c.text).font(fonts::UI_SEMIBOLD),
+                ]
+                .spacing(look.space.s)
+                .align_y(Alignment::Center)
+                .into()
+            };
+            row![
+                container(ui::label(r.label.clone(), look.font.body, c.muted))
+                    .width(Length::FillPortion(1)),
+                container(value).width(Length::FillPortion(1)),
+            ]
+            .spacing(look.space.m)
+            .into()
+        }))
+        .spacing(look.space.xs);
+        let button = |choice: Choice| -> Element<'a, Message> {
+            let (label, kind) = match choice {
+                Choice::Cancel => (tr("Cancel"), ui::Kind::Secondary),
+                Choice::Discard => (tr("Discard"), ui::Kind::Danger),
+                Choice::Apply => (tr("Apply"), ui::Kind::Primary),
+            };
+            let index = Choice::ALL.iter().position(|x| *x == choice);
+            let focused = leaving.focus.is_some() && leaving.focus == index;
+            ui::ring(
+                ui::button_of(label, kind).on_press(Message::Leave(choice)),
+                focused,
+                look.radius.l,
+            )
+        };
+        ui::Dialog::new(tr("Unsaved changes"))
+            .mark(ui::Name::Warning, ui::Hue::Warning)
+            .body(
+                column![
+                    ui::label(intro, look.font.body, c.muted),
+                    container(list)
+                        .padding(look.space.m)
+                        .width(Length::Fill)
+                        .style(ui::boxed(c.inset, c.border, 1.0, look.radius.l)),
+                ]
+                .spacing(look.space.m),
+            )
+            .buttons(Choice::ALL.into_iter().map(button).collect())
+            .footnote(tr(
+                "Appears when you close the settings or switch to another page.",
+            ))
+            .modal(None)
     }
 
     /// The hits of the search, best first, in place of the page: the option, "Advanced" when
@@ -1875,7 +2501,7 @@ impl State {
     #[cfg(test)]
     pub fn rebuild(&self, settings: &Settings, keymap: &Keymap) {
         let idle = ManualCheck::Idle;
-        let _ = self.panel(settings, keymap, &idle, preferred_size(), 1.0);
+        let _ = self.panel(settings, keymap, &idle, preferred_size(), 1.0, false);
     }
 
     /// Builds the panel like `rebuild` and returns what the page builders made.
@@ -1890,7 +2516,8 @@ impl State {
             record: Some(Vec::new()),
             ..settings_pages::BuildCtx::opened(self.advanced.clone())
         };
-        let (_, built) = self.panel_built(settings, keymap, &idle, preferred_size(), 1.0, build);
+        let (_, built) =
+            self.panel_built(settings, keymap, &idle, preferred_size(), 1.0, false, build);
         built.record.unwrap_or_default()
     }
 
@@ -1905,7 +2532,7 @@ impl State {
 
     /// The scrollable that holds focus stop `index`: the categories are the first stops.
     fn scroll_id_for(&self, index: usize) -> iced::widget::Id {
-        if index < SIDEBAR_STOPS {
+        if index < self.sidebar_stops() {
             SIDEBAR_SCROLL.into()
         } else {
             self.scroll_id()
@@ -1993,6 +2620,63 @@ impl State {
     }
 }
 
+/// From this window width (design pixels, so it follows the interface size) the cards of a
+/// page stand in two columns.
+pub const TWO_COLUMNS_FROM: f32 = 1100.0;
+
+/// Whether a window of this width (logical pixels) gets two columns of cards.
+pub fn two_columns(window_width: f32) -> bool {
+    window_width / dim::scaled(1.0) >= TWO_COLUMNS_FROM
+}
+
+/// One entry of the navigation.
+struct NavEntry {
+    icon: ui::Name,
+    label: String,
+    page: Category,
+    selected: bool,
+    locked: bool,
+    sub: bool,
+}
+
+/// A line of one pixel across.
+fn rule<'a>(color: iced::Color) -> Element<'a, Message> {
+    container(space::horizontal())
+        .width(Length::Fill)
+        .height(1)
+        .style(ui::boxed(color, color, 0.0, 0.0))
+        .into()
+}
+
+/// A line of one pixel down.
+fn vrule<'a>(color: iced::Color) -> Element<'a, Message> {
+    container(space::vertical())
+        .width(1)
+        .height(Length::Fill)
+        .style(ui::boxed(color, color, 0.0, 0.0))
+        .into()
+}
+
+/// The ground of the navigation.
+fn boxed_side(color: iced::Color) -> impl Fn(&iced::Theme) -> container::Style {
+    ui::boxed(color, color, 0.0, 0.0)
+}
+
+/// Text with a line through it (the old value in a list of changes).
+fn struck<'a>(content: String, size: f32, color: iced::Color) -> Element<'a, Message> {
+    stack![
+        ui::label(content, size, color),
+        container(
+            container(space::horizontal())
+                .width(Length::Fill)
+                .height(1)
+                .style(ui::boxed(color, color, 0.0, 0.0))
+        )
+        .center_y(Length::Fill)
+    ]
+    .into()
+}
+
 /// The title of the panel: dragging it moves the panel, a double click puts it back.
 fn grip<'a>(title: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     mouse_area(title)
@@ -2029,6 +2713,13 @@ fn resize_edges<'a>() -> Element<'a, Message> {
             container(handle(true, true))
                 .width(Length::Fixed(corner))
                 .height(Length::Fixed(corner))
+        )
+        .align_right(Length::Fill)
+        .align_bottom(Length::Fill),
+        // The grip drawn in the corner (the handle above is what takes the mouse).
+        container(
+            container(ui::icon(ui::Name::Grip, 14.0, ui::tokens().c.muted))
+                .padding(dim::scaled(3.0))
         )
         .align_right(Length::Fill)
         .align_bottom(Length::Fill),
@@ -2191,17 +2882,17 @@ mod tests {
         let mut state = State::new();
         let sidebar: iced::widget::Id = SIDEBAR_SCROLL.into();
         let page: iced::widget::Id = PAGE_SCROLL.into();
-        for index in 0..SIDEBAR_STOPS {
+        for index in 0..state.sidebar_stops() {
             assert_eq!(state.scroll_id_for(index), sidebar, "{index}");
         }
-        assert_eq!(state.scroll_id_for(SIDEBAR_STOPS), page);
+        assert_eq!(state.scroll_id_for(state.sidebar_stops()), page);
         state.category = Category::Keys;
         let keys: iced::widget::Id = settings_keys::LIST_ID.into();
         assert_eq!(state.scroll_id_for(0), sidebar);
-        assert_eq!(state.scroll_id_for(SIDEBAR_STOPS + 3), keys);
+        assert_eq!(state.scroll_id_for(state.sidebar_stops() + 3), keys);
         // While a search shows its hits, they are in the page's scrollable.
         state.search = "keys".into();
-        assert_eq!(state.scroll_id_for(SIDEBAR_STOPS + 3), page);
+        assert_eq!(state.scroll_id_for(state.sidebar_stops() + 3), page);
     }
 
     #[test]
@@ -2597,7 +3288,14 @@ mod tests {
             ManualCheck::UpToDate,
             ManualCheck::Failed("offline".into()),
         ] {
-            let _ = state.panel(&settings, &Keymap::default(), &check, preferred_size(), 1.0);
+            let _ = state.panel(
+                &settings,
+                &Keymap::default(),
+                &check,
+                preferred_size(),
+                1.0,
+                false,
+            );
         }
         focus::clear(Scope::Settings);
     }
@@ -3241,7 +3939,7 @@ mod tests {
         for category in Category::ALL {
             let mut state = state();
             let slots = slots_of(&mut state, category, &settings);
-            let n = SIDEBAR_STOPS;
+            let n = state.sidebar_stops();
             // The search field first, then the categories.
             assert_eq!(slots[SEARCH_STOP].kind, focus::Kind::Text);
             assert_eq!(slots[SEARCH_STOP].text, Some(SEARCH_FIELD.into()));
@@ -3257,13 +3955,11 @@ mod tests {
                 .filter(|(_, slot)| slot.tab_stop)
                 .map(|(i, _)| i)
                 .collect();
+            let entries = state.nav_entries();
             assert_eq!(
                 chosen,
-                [Section::ALL
-                    .iter()
-                    .position(|section| *section == category.section())
-                    .unwrap()],
-                "one tab stop: the shown section"
+                [entries.iter().position(|e| e.selected).unwrap()],
+                "{category:?}: one tab stop, the shown page"
             );
             let last = slots.last().unwrap();
             assert_eq!(
@@ -3275,8 +3971,11 @@ mod tests {
                 focus::press::<Message>(Scope::Settings, slots.len() - 1),
                 Some(Message::Close)
             );
-            // The policy page only shows text.
-            if category != Category::Policy && category != Category::Rights {
+            // The policy page only shows text, the modules page its rows (none in a test).
+            if !matches!(
+                category,
+                Category::Policy | Category::Rights | Category::Modules
+            ) {
                 assert!(slots.len() > n + 1, "{category:?} has controls");
             }
         }
@@ -3413,8 +4112,12 @@ mod tests {
         let count = |slots: &[focus::Slot], kind: focus::Kind| {
             slots.iter().filter(|slot| slot.kind == kind).count()
         };
-        // The sections of the sidebar and the tabs of the section's pages.
-        let navigation = |page: Category| Section::ALL.len() + page.section().pages().len();
+        // The entries of the navigation (with the sub-pages of the shown group).
+        let navigation = |page: Category| {
+            let mut probe = State::with_hosts(settings_hosts::State::with_paths(None, None));
+            probe.category = page;
+            probe.sidebar_stops() - 1
+        };
         let general = slots_of(&mut state, Category::General, &settings);
         // The language segments; the dropdown screen is a list.
         assert_eq!(
@@ -4100,10 +4803,10 @@ mod tests {
             &Key::Named(iced::keyboard::key::Named::ArrowDown),
             Modifiers::empty(),
         );
-        assert_eq!(message, Some(Message::Select(Category::Appearance)));
+        assert_eq!(message, Some(Message::Select(Category::Layouts)));
         assert_eq!(
             state.update(
-                Message::Select(Category::Appearance),
+                Message::Select(Category::Layouts),
                 &settings,
                 &Keymap::default()
             ),
@@ -4115,7 +4818,7 @@ mod tests {
             "the ring stays on the category list"
         );
         // A page change by the mouse forgets a ring that was inside the old page.
-        state.focus.set(SIDEBAR_STOPS, &slots);
+        state.focus.set(state.sidebar_stops(), &slots);
         let _ = state.update(
             Message::Select(Category::Terminal),
             &settings,
@@ -4298,23 +5001,23 @@ mod tests {
                 "Performance meter",
                 "Terminal",
                 "Profiles",
+                "Snippets",
+                "Rules",
+                "Extras",
                 "Keyboard shortcuts",
                 "Hosts & Broadcast",
                 "Tunnels",
                 "VPN",
-                "Remote access",
-                "Privacy",
+                "Modules",
+                "AI assistant",
                 "Secrets",
+                "Privacy",
                 "Policy",
                 "Rights",
-                "Snippets",
-                "Rules",
-                "Extras",
-                "Team library",
-                "AI assistant",
+                "Remote access",
                 "Plugins",
-                "Modules",
                 "System",
+                "Team library",
                 "Export & Import",
             ]
         );
@@ -4325,9 +5028,13 @@ mod tests {
                 "General",
                 "Appearance",
                 "Terminal",
+                "Keyboard shortcuts",
+                "Hosts & Broadcast",
                 "Connections",
+                "Modules",
+                "AI assistant",
                 "Security & privacy",
-                "Tools",
+                "Relay & sharing",
                 "Plugins",
                 "Advanced",
             ]
@@ -4359,6 +5066,7 @@ mod tests {
                         &ManualCheck::Idle,
                         preferred_size(),
                         1.0,
+                        false,
                     );
                 }
             }
@@ -4375,6 +5083,7 @@ mod tests {
                 &ManualCheck::Idle,
                 preferred_size(),
                 1.0,
+                false,
             );
         }
         crate::i18n::set_language(crate::i18n::Lang::En);
@@ -4384,7 +5093,7 @@ mod tests {
     fn sections_have_their_own_icons_and_every_page_one_section() {
         for (i, a) in Section::ALL.iter().enumerate() {
             for b in &Section::ALL[i + 1..] {
-                assert_ne!(a.glyph(), b.glyph(), "{a:?} and {b:?}");
+                assert_ne!(a.icon(), b.icon(), "{a:?} and {b:?}");
             }
         }
         // Each page is in exactly one section, in the order of `Category::ALL`.
@@ -4416,6 +5125,7 @@ mod tests {
                     &ManualCheck::Idle,
                     preferred_size(),
                     1.0,
+                    false,
                 );
             }
         }

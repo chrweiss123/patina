@@ -16,15 +16,19 @@ use super::tokens::{mix, tokens};
 use crate::fonts;
 use crate::i18n::tr;
 
-pub struct ConfirmBar<M> {
+pub struct ConfirmBar<'a, M> {
     count: usize,
     summary: Option<String>,
     on_discard: M,
     on_apply: M,
     phase: f32,
+    wrap: Option<Wrap<'a, M>>,
 }
 
-impl<M: Clone> ConfirmBar<M> {
+/// Wraps a button of the bar (`true`: Apply), e.g. in the keyboard focus.
+type Wrap<'a, M> = Box<dyn Fn(Element<'a, M>, bool) -> Element<'a, M> + 'a>;
+
+impl<'a, M: Clone + 'a> ConfirmBar<'a, M> {
     pub fn new(count: usize, on_discard: M, on_apply: M) -> Self {
         Self {
             count,
@@ -32,12 +36,20 @@ impl<M: Clone> ConfirmBar<M> {
             on_discard,
             on_apply,
             phase: 0.0,
+            wrap: None,
         }
     }
 
     /// What changed, in one line ("Script level → Confirm · remove team.kdbx").
     pub fn summary(mut self, summary: impl Into<String>) -> Self {
         self.summary = Some(summary.into());
+        self
+    }
+
+    /// Passes each button (`true` for Apply) through `f` before it is placed: a page puts them
+    /// into its keyboard focus there.
+    pub fn wrap(mut self, f: impl Fn(Element<'a, M>, bool) -> Element<'a, M> + 'a) -> Self {
+        self.wrap = Some(Box::new(f));
         self
     }
 
@@ -57,8 +69,8 @@ pub fn count_text(count: usize) -> String {
     }
 }
 
-impl<'a, M: Clone + 'a> From<ConfirmBar<M>> for Element<'a, M> {
-    fn from(b: ConfirmBar<M>) -> Self {
+impl<'a, M: Clone + 'a> From<ConfirmBar<'a, M>> for Element<'a, M> {
+    fn from(b: ConfirmBar<'a, M>) -> Self {
         let look = tokens();
         let c = &look.c;
         let mut text =
@@ -76,7 +88,23 @@ impl<'a, M: Clone + 'a> From<ConfirmBar<M>> for Element<'a, M> {
             0.25 + 0.75 * b.phase
         };
         let ring = mix(c.card, c.accent.base, strength);
-        let apply = container(button_of(tr("Apply"), Kind::Primary).on_press(b.on_apply))
+        let place = |button: Element<'a, M>, apply: bool| match &b.wrap {
+            Some(wrap) => wrap(button, apply),
+            None => button,
+        };
+        let apply_button = place(
+            button_of(tr("Apply"), Kind::Primary)
+                .on_press(b.on_apply.clone())
+                .into(),
+            true,
+        );
+        let discard_button = place(
+            button_of(tr("Discard"), Kind::Secondary)
+                .on_press(b.on_discard.clone())
+                .into(),
+            false,
+        );
+        let apply = container(apply_button)
             .padding(look.space.xxs + 1.0)
             .style(move |_| iced::widget::container::Style {
                 border: Border {
@@ -86,13 +114,9 @@ impl<'a, M: Clone + 'a> From<ConfirmBar<M>> for Element<'a, M> {
                 },
                 ..Default::default()
             });
-        let bar = row![
-            text.width(Length::Fill),
-            button_of(tr("Discard"), Kind::Secondary).on_press(b.on_discard),
-            apply,
-        ]
-        .spacing(look.space.m)
-        .align_y(Alignment::Center);
+        let bar = row![text.width(Length::Fill), discard_button, apply,]
+            .spacing(look.space.m)
+            .align_y(Alignment::Center);
         column![
             container(space::horizontal())
                 .width(Length::Fill)

@@ -17,6 +17,7 @@ pub struct Segmented<'a, T, M> {
     on_select: Box<dyn Fn(T) -> M + 'a>,
     focused: bool,
     compact: bool,
+    group: Option<u32>,
 }
 
 impl<'a, T: Copy + PartialEq + 'a, M: Clone + 'a> Segmented<'a, T, M> {
@@ -28,12 +29,21 @@ impl<'a, T: Copy + PartialEq + 'a, M: Clone + 'a> Segmented<'a, T, M> {
             on_select: Box::new(on_select),
             focused: false,
             compact: false,
+            group: None,
         }
     }
 
     /// Draw the keyboard focus ring around the control.
     pub fn focused(mut self, focused: bool) -> Self {
         self.focused = focused;
+        self
+    }
+
+    /// Each segment is a stop of the keyboard focus in radio group `group` (`focus::new_group`):
+    /// the arrow keys move between them and choose, Tab stops at the chosen one. The ring is
+    /// drawn on the focused segment; `.focused(..)` is not used then.
+    pub fn focus_group(mut self, group: u32) -> Self {
+        self.group = Some(group);
         self
     }
 
@@ -73,7 +83,9 @@ fn segment_style(selected: bool) -> impl Fn(&iced::Theme, button::Status) -> but
     }
 }
 
-impl<'a, T: Copy + PartialEq + 'a, M: Clone + 'a> From<Segmented<'a, T, M>> for Element<'a, M> {
+impl<'a, T: Copy + PartialEq + 'a, M: Clone + 'static> From<Segmented<'a, T, M>>
+    for Element<'a, M>
+{
     fn from(s: Segmented<'a, T, M>) -> Self {
         let look = tokens();
         let c = &look.c;
@@ -92,12 +104,20 @@ impl<'a, T: Copy + PartialEq + 'a, M: Clone + 'a> From<Segmented<'a, T, M>> for 
                     fonts::UI_FONT
                 })
                 .center();
+            let message = (s.on_select)(value);
             let seg = button(label)
                 .width(width)
                 .padding(Padding::from([look.space.s, look.space.l]))
                 .style(segment_style(on))
-                .on_press((s.on_select)(value));
-            Element::from(seg)
+                .on_press(message.clone());
+            match s.group {
+                Some(group) => crate::focus::control(
+                    seg,
+                    crate::focus::Spec::radio(group, on, message),
+                    look.radius.m,
+                ),
+                None => Element::from(seg),
+            }
         });
         let track = container(row(segments).spacing(look.space.xxs).width(width))
             .padding(look.space.xxs + 1.0)
