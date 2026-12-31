@@ -52,7 +52,7 @@ minisign-verify = "0.3.2"
 # Ed25519 test signatures. The AWS-LC that Cargo.lock pins,
 # never a system one (.cargo/config.toml); no OpenSSL.
 aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
-serde_json = "1.0.157"
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 serde = { version = "1.0.230", features = ["derive"] }
 png = "0.18.1"
 # zlib-compressed images (kitty graphics, graphics/decode.rs); already in the tree through png.

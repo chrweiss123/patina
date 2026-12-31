@@ -334,6 +334,15 @@ mod tests {
     }
 
     #[test]
+    fn huge_numbers_survive_the_text_round_trip_exactly() {
+        // Without serde_json's `float_roundtrip` a long digit string reads up to 1 ulp off.
+        let json = format!(r#"[["n",{{"type":"number","value":{}}}]]"#, "3".repeat(86));
+        let args: Args = serde_json::from_str(&json).unwrap();
+        let back = serde_json::to_string(&args).unwrap();
+        assert_eq!(serde_json::from_str::<Args>(&back).unwrap(), args);
+    }
+
+    #[test]
     fn args_keep_their_order_and_read_by_type() {
         let args = Args::new()
             .with("zeta", t("a"))
