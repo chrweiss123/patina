@@ -20,6 +20,13 @@ pub fn typed(specs: &[ArgSpec], given: &[(String, String)]) -> Result<Args, Stri
             .iter()
             .find(|s| &s.name == name)
             .ok_or_else(|| format!("the command takes no argument {name:?}"))?;
+        // The card names the run with the value as it is: one it cannot show whole (the rest
+        // would be confirmed unseen, e.g. a second host behind a long run of spaces) is refused.
+        if text.chars().count() > SHOWN_VALUE {
+            return Err(format!(
+                "argument {name:?} is longer than {SHOWN_VALUE} characters"
+            ));
+        }
         let value = match &spec.kind {
             ArgKind::Text { .. } | ArgKind::Choice(_) => ArgValue::Text(text.clone()),
             ArgKind::Number { .. } => ArgValue::Number(
@@ -144,6 +151,19 @@ mod tests {
         ] {
             assert!(typed(&specs(), &bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_value_the_card_cannot_show_whole_is_refused() {
+        let wide = vec![ArgSpec::new(
+            "path",
+            MsgRef::new("t"),
+            ArgKind::Text { max_len: 4096 },
+        )];
+        let fits = "a".repeat(SHOWN_VALUE);
+        assert!(typed(&wide, &pairs(&[("path", &fits)])).is_ok());
+        let hidden_tail = format!("{}{}", fits, " @evil.example");
+        assert!(typed(&wide, &pairs(&[("path", &hidden_tail)])).is_err());
     }
 
     #[test]
