@@ -105,6 +105,23 @@ mod tests {
     }
 
     #[test]
+    fn the_context_menu_is_taller_than_the_default_window() {
+        let mut app = quiet_app();
+        // The size of a new window: the menu does not fit (see `menu::fit`: it scrolls).
+        let size = iced::Size::new(960.0, 600.0);
+        let id = app.focused().id;
+        let _ = app.update(Message::View(
+            id,
+            ViewEvent::ContextMenu {
+                position: iced::Point::new(10.0, 20.0),
+                block: None,
+            },
+        ));
+        let full = menu::size(app.w.menu.as_ref().expect("the menu opens"), &app.keymap);
+        assert!(full.height > size.height, "the case: {full:?} in {size:?}");
+    }
+
+    #[test]
     fn the_context_menu_leaves_out_what_is_not_set_up() {
         let mut app = quiet_app();
         let block = finished_block(&app);

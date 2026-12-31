@@ -53,6 +53,35 @@ fn matrix() {
             shot(&app, size, &dir, &format!("main-{tag}-{w}x{h}"));
             let _ = app.customize_open();
             shot(&app, size, &dir, &format!("custom-{tag}-{w}x{h}"));
+            // The overlays that the window draws itself.
+            let mut app = crate::test_env::app();
+            crate::i18n::set_language(lang);
+            crate::colors::set_scheme(scheme);
+            app.w.window_width = w;
+            app.w.window_height = h;
+            terminal_lines(&app);
+            let _ = app.open_palette(None);
+            shot(&app, size, &dir, &format!("palette-{tag}-{w}x{h}"));
+            let _ = app.update(Message::Palette(crate::palette::Msg::Query("t".to_owned())));
+            shot(&app, size, &dir, &format!("palette-t-{tag}-{w}x{h}"));
+            let mut app = crate::test_env::app();
+            crate::i18n::set_language(lang);
+            crate::colors::set_scheme(scheme);
+            app.w.window_width = w;
+            app.w.window_height = h;
+            terminal_lines(&app);
+            let id = app.focused().id;
+            let _ = app.update(Message::View(
+                id,
+                crate::view::ViewEvent::ContextMenu {
+                    position: iced::Point::new(120.0, 80.0),
+                    block: None,
+                },
+            ));
+            app.w.anims.settle(|_| true);
+            shot(&app, size, &dir, &format!("ctx-{tag}-{w}x{h}"));
+            let _ = app.update(Message::Title(crate::titlebar::Event::NewTabMenu));
+            shot(&app, size, &dir, &format!("newtab-{tag}-{w}x{h}"));
         }
         // PATINA_ONLY=main skips the settings pages.
         if std::env::var_os("PATINA_ONLY").is_some() {
