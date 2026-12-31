@@ -331,7 +331,8 @@ impl App {
                 PillKind::Neutral,
             )),
             Core::SecretsState => {
-                let open = self.secret_sources.any_open();
+                // The vault counts: "locked" must never be shown while its entries are open.
+                let open = self.secrets.is_unlocked() || self.secret_sources.any_open();
                 Some(pill_of(
                     &id,
                     tr(if open {
@@ -677,5 +678,30 @@ impl App {
         let mut layers = vec![picture, edges];
         layers.extend(self.overlay_layers(win, std::time::Instant::now()));
         iced::widget::stack(layers).into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_secrets_pill_says_open_while_the_vault_is_unlocked() {
+        let mut app = crate::test_env::app();
+        let dir = crate::test_dir::TempDir::sub("pill");
+        let path = dir.join("vault");
+        let text = |app: &crate::App| {
+            app.core_view(super::Core::SecretsState, &app.w, None)
+                .unwrap()
+                .text
+        };
+        assert_eq!(text(&app), "Secrets locked");
+        let vault = crate::modules::secrets::vault::Vault::create(
+            &path,
+            &crate::modules::secrets::vault::SecretValue::new(b"correct horse battery"),
+            crate::modules::secrets::vault::SecondFactor::None,
+        )
+        .unwrap();
+        app.secrets = crate::modules::secrets::vault::Secrets::new(Some(path));
+        app.secrets.opened(vault);
+        assert_eq!(text(&app), "Secrets open");
     }
 }

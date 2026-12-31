@@ -712,11 +712,10 @@ mod tests {
         // Wait for the shell first, so the line is not typed into nothing.
         wait("the shell", &|| session.foreground_command().is_some());
         session.write(b"sleep 30\n".as_slice());
-        // The forked child shows as the shell for a moment before it runs `sleep`.
+        // The job reads "sh" for a moment after the fork, before the exec.
         wait("sleep in the foreground", &|| {
             session.foreground_job().as_deref() == Some("sleep")
         });
-        assert_eq!(session.foreground_job().as_deref(), Some("sleep"));
     }
 
     fn pane_count(app: &App) -> usize {
