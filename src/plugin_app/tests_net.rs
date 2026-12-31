@@ -90,6 +90,13 @@ fn a_typed_address_is_a_target_only_while_it_fits_the_schema_and_only_the_user_s
     handle_requests(&mut app);
     let api = app.plugins.find("net71").unwrap().api.clone().unwrap();
 
+    // The Plugins page is a confirm page: a typed address waits in the confirm bar (old and new
+    // value) until the user applies it; `plugin_setting_changes` below is that "Apply".
+    assert_eq!(
+        crate::settings_ui::Category::Plugins.mode(),
+        crate::settings_save::PageMode::Confirm
+    );
+
     // Nothing typed yet: no target.
     assert!(api.net_targets().is_empty());
     assert!(matches!(verdict(&app), Gate::Deny(_)));

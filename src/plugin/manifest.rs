@@ -1573,7 +1573,7 @@ fn item(at: &str, it: RawItem, api_minor: u32) -> Result<SettingItem, ManifestEr
         "net_target" => net_target(at, &it)?,
         "button" => {
             // No value: the default is absent or "".
-            if !it.default.as_ref().is_none_or(|d| d.as_str() == Some("")) {
+            if it.default.as_ref().is_some_and(|d| d.as_str() != Some("")) {
                 return fail(
                     here("default"),
                     "a button holds no value; leave default out",
@@ -1603,7 +1603,7 @@ fn item(at: &str, it: RawItem, api_minor: u32) -> Result<SettingItem, ManifestEr
             )
         }
         "tree" => {
-            if !it.default.as_ref().is_none_or(|d| d.as_str() == Some("")) {
+            if it.default.as_ref().is_some_and(|d| d.as_str() != Some("")) {
                 return fail(
                     here("default"),
                     "rows are written by the plugin; leave default out",
