@@ -370,7 +370,9 @@ fn node_view<'a>(cx: &Cx<'a>, ix: usize) -> Element<'a, UiMsg> {
                     room: room / count as f32,
                     ..inner.clone()
                 };
-                grid(children.iter().map(|&c| node_view(&cell_cx, c)))
+                // A cell is laid out at the full width of its column; the wrapper takes that width so that a
+                // badge or a chip inside keeps the width of its content.
+                grid(children.iter().map(|&c| container(node_view(&cell_cx, c)).into()))
                     .columns(count)
                     .spacing(spacing(gap))
                     .height(Length::Shrink)
