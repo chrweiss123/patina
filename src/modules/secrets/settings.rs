@@ -193,6 +193,8 @@ pub struct Row {
     pub user: Option<String>,
     pub used_in: Vec<String>,
     pub approval: Approval,
+    /// The value is older than its limit (`tools::rotation`): days over the limit.
+    pub overdue_days: Option<u32>,
 }
 
 /// One second factor of the vault, as the protection bar shows it.
@@ -1238,6 +1240,7 @@ mod tests {
             user: user.map(str::to_owned),
             used_in: used.iter().map(|s| (*s).to_owned()).collect(),
             approval: Approval::Confirm,
+            overdue_days: None,
         }
     }
 

@@ -278,6 +278,7 @@ impl App {
         };
         let shown = match self.secrets.vault() {
             Some(vault) => {
+                let due = self.secrets_rotation_due();
                 let status = vault.status();
                 let kdf = status.locks.iter().find_map(|lock| lock.kdf);
                 let factors = status
@@ -303,6 +304,10 @@ impl App {
                             user: entry.user().map(str::to_owned),
                             used_in: entry.used_in().to_vec(),
                             approval: entry.approval(),
+                            overdue_days: due
+                                .iter()
+                                .find(|due| due.name == name.as_str())
+                                .map(rotation::Due::overdue_days),
                         })
                         .collect(),
                     info: settings_secrets::Info {
