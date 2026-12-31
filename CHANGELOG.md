@@ -36,6 +36,7 @@ Patina 3.1 gives the settings window and the vault a new look and rebuilds the v
 - AI bar in the new style: approval cards with a class chip and `Alt+R`, `Alt+E`, `Alt+D`, a strip for what runs, a counter of what waits, draft and "Save this session?" cards, the panic report, and provider rows with approval chips on the AI settings page.
 - Hybrid cryptography (`docs/hybrid-crypto.md`): known-answer tests and a fuzz target for the key exchange (ML-KEM-1024, FrodoKEM-1344, X25519) and the signature (Ed25519 and ML-DSA-87).
 - Plugin API 7.1, SDK 1.1, example `board-71` and the chapter "What is new in 7.1": `commands.run` for Patina commands (rights `commands.patina` and `commands.patina.risky`), `dock.open`, `pane.host`, `files.open`, `files.save` and `files.take` (right `files.dialog`), the setting kind `net_target`, the kinds `button` and `tree`, coloured choices, code marks, card buttons with arguments, several counters in one status item, struck text and the checkbox node, the host of the active pane, time zone, language and a locale change event.
+- Handbook page "Upgrading from 3.0 to 3.1".
 - Man pages for `patina-secret`, `patina-run` and `patina-plugin-tool`, and completions for bash, zsh and fish in every package.
 - Docks: a left and a right dock open at once, files start at the left, and a view placed as pane or tab is shown again instead of opened again.
 - Terminal: a selection dragged past the pane edge scrolls the history, a split beyond the depth limit shows a notice, a tab switch by shortcut takes the keyboard out of a dock, and a rewrite or rotation of a followed file is seen.
@@ -50,6 +51,7 @@ Patina 3.1 gives the settings window and the vault a new look and rebuilds the v
 - The status bar starts with the item "AI agent" (hidden while idle).
 - `patina-settings` gains `Choice.color`, `Kind::Button` and `Kind::Tree`; existing settings files are unaffected.
 - The nightly fuzz shards divide a one-hour budget among their targets.
+- The idle lock of the vault allows 1 to 240 minutes (3.0: 720), default 15 (3.0: 10). A larger value in `settings.toml` is noticed at the start and kept in `settings.toml.bak`. In general, `settings.toml` is copied to `settings.toml.bak` before a rewrite that would drop a number out of range or an unknown choice.
 - The tools `tpm2-tools` and `fido2-tools` are looked for only in administrator folders, never in your `PATH` (a copy in `~/.local/bin` is no longer used). A name-based `net_target` that must be public does not work behind a proxy.
 
 ### Fixed
