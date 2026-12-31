@@ -1078,3 +1078,24 @@ fn random_mouse_and_commands_through_the_widgets_keep_the_tabs_consistent() {
         }
     }
 }
+
+/// Escape, Tab and the arrows are the program's (vim, readline) while no dialog, dock panel or
+/// field holds the keyboard, also with a dock open and the meter or a toast showing.
+#[test]
+fn escape_and_tab_reach_the_program_with_a_dock_open_but_not_holding_the_keyboard() {
+    use crate::sidebar::Panel;
+    let mut app = app();
+    let _ = app.toggle_sidebar(Panel::Files);
+    app.w.sidebar.focused = false;
+    app.show_toast("a toast".to_owned());
+    let _ = sent(&app);
+    for (key, bytes) in [
+        (Named::Escape, b"\x1b".as_slice()),
+        (Named::Tab, b"\t"),
+        (Named::ArrowUp, b"\x1b[A"),
+        (Named::Enter, b"\r"),
+    ] {
+        let _ = app.update(key_press(Key::Named(key), Modifiers::empty(), None));
+        assert_eq!(sent(&app), bytes, "{key:?}");
+    }
+}
