@@ -306,6 +306,34 @@ fn an_open_settings_window_follows_the_switch() {
     assert!(has(&app));
 }
 
+#[test]
+fn the_hits_of_a_search_that_is_shown_follow_the_switch() {
+    let mut app = app();
+    app.open_settings();
+    let search = |app: &mut App| {
+        let settings = app.settings.clone();
+        let dialog = app.settings_dialog.as_mut().unwrap();
+        let _ = dialog.update(
+            settings_ui::Message::SearchInput("clipboard history".to_owned()),
+            &settings,
+            &Keymap::default(),
+        );
+    };
+    let hit = |app: &App| {
+        app.settings_dialog
+            .as_ref()
+            .unwrap()
+            .hit_labels()
+            .contains(&"Clipboard history")
+    };
+    search(&mut app);
+    assert!(hit(&app), "the setting of the module is found");
+    let _ = app.switch_module("clipboard", false);
+    assert!(!hit(&app), "the hit of a module that went off goes with it");
+    let _ = app.switch_module("clipboard", true);
+    assert!(hit(&app), "and comes back with it");
+}
+
 /// A plugin module that needs `needs`.
 fn plugin_module(name: &str, needs: &[&str]) -> ModuleManifest {
     ModuleManifest {
