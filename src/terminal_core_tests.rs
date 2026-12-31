@@ -1116,3 +1116,31 @@ fn a_pane_whose_program_ended_gets_no_typed_bytes() {
     let _ = app.update(Message::Paste(Some("echo x\n".into())));
     assert_eq!(sent(&app), b"");
 }
+
+#[test]
+fn a_program_with_the_kitty_protocol_gets_nothing_while_a_dock_panel_holds_the_keyboard() {
+    use crate::sidebar::Panel;
+    let mut app = app();
+    // All keys as escape codes, with press, repeat and release events.
+    crate::blocks::tests::feed_session(&app.focused().session, "\x1b[>11u");
+    let _ = app.toggle_sidebar(Panel::Files);
+    let _ = sent(&app);
+    for (key, modifiers, text) in [
+        (Key::Character("a".into()), Modifiers::empty(), Some("a")),
+        (Key::Named(Named::ArrowLeft), Modifiers::CTRL, None),
+        (Key::Named(Named::Backspace), Modifiers::CTRL, None),
+        (Key::Named(Named::Enter), Modifiers::empty(), None),
+    ] {
+        let _ = app.update(key_press(key.clone(), modifiers, text));
+        let _ = app.update(Message::Key(iced::keyboard::Event::KeyReleased {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: iced::keyboard::key::Physical::Unidentified(
+                iced::keyboard::key::NativeCode::Unidentified,
+            ),
+            location: iced::keyboard::Location::Standard,
+            modifiers: Modifiers::empty(),
+        }));
+    }
+    assert_eq!(sent(&app), b"");
+}
