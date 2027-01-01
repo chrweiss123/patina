@@ -342,10 +342,65 @@ impl Cleaner {
             out += &masked[at..];
             masked = out;
         }
-        let mut out = self.redactor.text(&masked);
+        let mut out = mask_two_label_names(&self.redactor.text(&masked));
         crate::modules::secrets::vault::mask::redact_in_place(&mut out);
         out
     }
+}
+
+/// The top-level domains of two-label names (`acme.com`) that are masked; a file extension that is
+/// also a domain (`.rs`, `.sh`, `.py`, `.md`, `.pl`) is not in the list.
+const TWO_LABEL_TLDS: [&str; 34] = [
+    "com", "net", "org", "de", "eu", "io", "co", "uk", "fr", "nl", "ch", "at", "info", "biz",
+    "edu", "gov", "app", "dev", "cloud", "tech", "online", "site", "xyz", "ru", "cn", "jp", "us",
+    "ca", "au", "it", "es", "se", "no", "dk",
+];
+/// Names that stay: the documentation names and the places Patina itself names.
+const PUBLIC_NAMES: [&str; 6] = [
+    "example.com",
+    "example.org",
+    "example.net",
+    "github.com",
+    "githubusercontent.com",
+    "patina-cli.eu",
+];
+
+/// Masks names of two labels (`acme.com`, `corp.de`): the redaction takes names of three labels
+/// and more, and a domain of the user's work is as telling as a host. Words that only look like
+/// one (`patina.log`, `main.rs`) stay, as do [`PUBLIC_NAMES`].
+fn mask_two_label_names(text: &str) -> String {
+    let in_name = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '_');
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        let start = rest.find(in_name).unwrap_or(rest.len());
+        out += &rest[..start];
+        rest = &rest[start..];
+        let len = rest.find(|c: char| !in_name(c)).unwrap_or(rest.len());
+        let run = &rest[..len];
+        let name = run.trim_end_matches(['.', '-']);
+        let masked = match name.split_once('.') {
+            Some((first, last)) => {
+                !first.is_empty()
+                    && !last.contains('.')
+                    && TWO_LABEL_TLDS
+                        .iter()
+                        .any(|tld| tld.eq_ignore_ascii_case(last))
+                    && !PUBLIC_NAMES
+                        .iter()
+                        .any(|known| known.eq_ignore_ascii_case(name))
+            }
+            None => false,
+        };
+        if masked {
+            out += "[REDACTED]";
+            out += &run[name.len()..];
+        } else {
+            out += run;
+        }
+        rest = &rest[len..];
+    }
+    out
 }
 
 /// The folders of the home that tell what the user works on are hidden: `~/projects/acme/x`
@@ -365,6 +420,22 @@ fn hide_paths(text: &str) -> String {
         "/Users/",
     ];
     const KEPT: [&str; 4] = [".config", ".local", ".cache", ".var"];
+    // Where a site, a customer or a project has a folder of its own: only that folder is
+    // hidden, the rest of the path stays (`/opt/[path]/bin`), except the places of the system
+    // and of Patina.
+    const SHALLOW: [&str; 4] = ["/opt/", "/var/www/", "/var/lib/", "/tmp/"];
+    const SHALLOW_KEPT: [&str; 10] = [
+        "patina",
+        "flatpak",
+        "snapd",
+        "dpkg",
+        "pacman",
+        "rpm",
+        "systemd",
+        "dbus",
+        "apt",
+        "NetworkManager",
+    ];
     let on_path = |c: char| c.is_alphanumeric() || matches!(c, '/' | '_' | '-' | '.' | '~');
     let ends = |c: char| {
         c.is_whitespace()
@@ -383,6 +454,7 @@ fn hide_paths(text: &str) -> String {
             .then(|| {
                 PLACES
                     .iter()
+                    .chain(&SHALLOW)
                     .find(|place| rest.starts_with(**place))
                     .copied()
                     .or_else(|| rest.starts_with("~/").then_some("~/"))
@@ -405,6 +477,15 @@ fn hide_paths(text: &str) -> String {
         if first.is_empty() {
             out += place;
             at += place.len();
+        } else if SHALLOW.contains(&place) {
+            if first.starts_with('.') || SHALLOW_KEPT.contains(&first) {
+                out += &rest[..end];
+            } else {
+                out += place;
+                out += "[path]";
+                out += &rest[place.len() + first.len()..end];
+            }
+            at += end;
         } else if place == "~/" && KEPT.contains(&first) {
             out += &rest[..end];
             at += end;
@@ -934,6 +1015,31 @@ mod tests {
             hide_paths("/usr/home/x /etc/mnt/y"),
             "/usr/home/x /etc/mnt/y"
         );
+    }
+
+    #[test]
+    fn two_label_names_and_the_folders_of_sites_and_projects_are_masked() {
+        let mut cleaner = Cleaner::new(&identity());
+        let cleaned = cleaner.clean(
+            "GET https://Acme.com/x; mail corp.de. db_main.io, see acme-shop.eu:443\n\
+             cd /opt/acme-erp/bin; /var/www/shop.acme/public /var/lib/customer-x/data \
+             /tmp/projekt-globex/out \"/tmp/my proj/a\"",
+        );
+        for leak in [
+            "cme", "corp", "db_main", "erp", "shop", "customer", "globex", "my proj",
+        ] {
+            assert!(!cleaned.to_lowercase().contains(leak), "{leak}: {cleaned}");
+        }
+        // What stays: documentation names, Patina's own, files, system and Patina folders.
+        for keep in [
+            "see https://example.com/docs and example.org, example.NET",
+            "https://github.com/chrweiss123/patina/issues github.com",
+            "main.rs patina.log settings.toml setup.py README.md v3.3.0 e.g. 1.2.3",
+            "/opt/patina/bin /var/lib/flatpak/app /tmp/.mount_patinaX/usr /var/lib /tmp/",
+        ] {
+            assert_eq!(cleaner.clean(keep), keep, "{keep}");
+        }
+        assert_eq!(hide_paths("/opt/acme/bin/x"), "/opt/[path]/bin/x");
     }
 
     #[test]
