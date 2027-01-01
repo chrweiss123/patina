@@ -3,17 +3,9 @@
 //! profile files and text from a device that must not reach the issue that may leave the
 //! machine. Everything here runs on temporary files; nothing starts a program.
 
+use super::tests::net;
 use super::*;
 use crate::test_dir::TempDir;
-
-/// The output of a network device (no exit code).
-fn net(text: &str) -> CommandOutput {
-    CommandOutput {
-        stdout: text.to_owned(),
-        exit: None,
-        timed_out: false,
-    }
-}
 
 /// Commands that pass the rule; every hostile variant below is made from them.
 const GOOD: &[&str] = &[

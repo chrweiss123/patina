@@ -27,19 +27,19 @@ const COMMANDS: &[&str] = &[
 const PROMPT: &str = "\x1b]133;A\x07$ \x1b]133;B\x07";
 
 /// An app whose pane runs `sleep` (no shell): what Patina sends is read back from the session.
-fn app() -> App {
+pub(super) fn app() -> App {
     let shell = Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
     let mut app = App::with_shell(Some(shell)).0;
     app.w.window = Some(iced::window::Id::unique());
     app
 }
 
-fn feed(app: &App, pane: PaneId, text: &str) {
+pub(super) fn feed(app: &App, pane: PaneId, text: &str) {
     crate::blocks::tests::feed_session(&app.any_pane(pane).expect("pane").session, text);
 }
 
 /// The focused pane shows `text` with all of it selected.
-fn select(app: &App, text: &str) {
+pub(super) fn select(app: &App, text: &str) {
     feed(app, app.focused().id, &format!("{text}\r\n"));
     app.focused().session.select_all();
 }
