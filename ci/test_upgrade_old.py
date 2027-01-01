@@ -39,17 +39,22 @@ class UpgradeOld(unittest.TestCase):
         )
         self.assertEqual(upgrade_old.cargo_version('[package]\nversion = "3.3.0-rc.1"\n'), "3.3.0")
 
-    def test_one_of_the_three_below_the_current_version_passes(self):
-        have = fixtures("testdata/upgrade/3.1.x")
-        for current in ("3.3.0", "3.4.0"):
-            self.assertEqual(upgrade_old.problems(["3.1.0"], TAGS, current, have), [], current)
+    def test_one_of_the_two_below_the_current_version_passes(self):
+        have = fixtures("testdata/upgrade/3.1.x", "testdata/upgrade/3.2.x")
+        self.assertEqual(upgrade_old.problems(["3.1.0"], TAGS, "3.3.0", have), [])
+        self.assertEqual(upgrade_old.problems(["3.2.0"], TAGS, "3.3.0", have), [])
+        # The current version is not in CHANGELOG.md yet: the same two.
+        self.assertEqual(upgrade_old.problems(["3.1.0"], TAGS[:-1], "3.3.0", have), [])
 
-    def test_a_release_that_left_the_repositories_fails(self):
-        have = fixtures("testdata/upgrade/3.0.x")
-        self.assertEqual(upgrade_old.problems(["3.0.0"], TAGS, "3.3.0", have), [])
-        found = upgrade_old.problems(["3.0.0"], TAGS + ["v3.4.0"], "3.4.0", have)
+    def test_a_release_that_leaves_the_repositories_with_the_current_one_fails(self):
+        # publish.sh of 3.3.0 keeps 3.3.0, 3.2.0 and 3.1.0: 3.0.0 is there for the tag's run,
+        # gone for every run after it.
+        have = fixtures("testdata/upgrade/3.0.x", "testdata/upgrade/3.1.x")
+        found = upgrade_old.problems(["3.0.0"], TAGS, "3.3.0", have)
         self.assertEqual(len(found), 1)
         self.assertIn("change `old` in ci.yml", found[0])
+        found = upgrade_old.problems(["3.1.0"], TAGS + ["v3.4.0"], "3.4.0", have)
+        self.assertEqual(len(found), 1)
 
     def test_the_current_and_unknown_releases_fail(self):
         have = fixtures("testdata/upgrade/3.3.x", "testdata/upgrade/3.7.x")

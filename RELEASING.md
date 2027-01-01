@@ -275,8 +275,8 @@ ones under "After the release" right after it.
   `ci.yml`, with the files of `testdata/upgrade/<major>.<minor>.x/`, written by that release)
   installed from the package repositories, its files in place, then the new package installed
   over it (`ci/upgrade-check.sh`: read without a notice, two starts, every file unchanged byte for
-  byte). The repositories keep the last three plain releases, so before each release `old` must
-  be one of the three below the new version: `python3 -I -B ci/upgrade_old.py` says so (its test
+  byte). The repositories keep the last three plain releases, so `old` must be one of the two
+  below the new version (those stay when it is published): `python3 -I -B ci/upgrade_old.py` says so (its test
   runs with every push). If not, change `old` (one line) and, for a new minor version, add the
   folder of its files (`testdata/upgrade/README.md`). The vault of those files is opened with its
   password by `src/upgrade_fixtures.rs`. 3.0 has no backward compatibility with 2.x

@@ -33,9 +33,10 @@ Three things use it:
 - `src/upgrade_fixtures.rs` (every test run): this build reads the settings and lists without a
   notice, opens the vault and its backup with the passphrase and changes no file. The packages
   have no command that opens a vault, so this is where the vault is checked.
-- `ci/upgrade_old.py` (`ci/test_upgrade_old.py`, every push): `old` is one of the three releases below
+- `ci/upgrade_old.py` (`ci/test_upgrade_old.py`, every push): `old` is one of the two releases below
   the version in Cargo.toml (the package repositories keep the last three plain releases,
-  `packaging/repo/publish.sh`), it is in CHANGELOG.md, and this folder exists.
+  `packaging/repo/publish.sh`: these two are there before and after that version is published),
+  it is in CHANGELOG.md, and this folder exists.
 
 ### Changing the old release
 
