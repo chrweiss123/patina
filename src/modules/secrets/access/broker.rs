@@ -444,7 +444,6 @@ impl Broker {
     }
 
     /// The requests that wait, front first, for the notice bar and the page.
-    #[allow(dead_code, reason = "called by the lock notice of the UI stage")]
     pub fn pending(&self, now: Instant) -> Vec<PendingInfo> {
         self.queue
             .iter()

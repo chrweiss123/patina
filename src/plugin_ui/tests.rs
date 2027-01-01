@@ -6,7 +6,8 @@ use patina_plugin_host::limits;
 use patina_plugin_host::wit::patina::plugin::types as wit;
 use wit::Kind as K;
 
-use super::{view, Applied, Pick, Slot, UiMsg, UiState, ViewCtx, MAX_DRAWN_ITEMS, MAX_DRAWN_NODES};
+use super::state::{Applied, Pick, Slot, MAX_DRAWN_ITEMS, MAX_DRAWN_NODES};
+use super::{view, UiMsg, UiState, ViewCtx};
 use crate::i18n::{set_language, Lang};
 use crate::present_view;
 
@@ -167,7 +168,7 @@ fn full(nodes: Vec<wit::Node>) -> wit::TreeChange {
 }
 
 fn state_of(nodes: Vec<wit::Node>) -> UiState {
-    let mut state = UiState::new();
+    let mut state = UiState::default();
     assert_eq!(state.apply(full(nodes)), Ok(Applied::Changed));
     state
 }
@@ -640,7 +641,7 @@ fn a_failing_update_leaves_the_tree_as_it_was() {
 
 #[test]
 fn an_update_before_a_tree_and_an_unchanged_answer() {
-    let mut state = UiState::new();
+    let mut state = UiState::default();
     assert!(state.is_empty());
     assert!(state.apply(wit::TreeChange::Update(vec![])).unwrap() == Applied::Unchanged);
     assert!(state
@@ -653,7 +654,6 @@ fn an_update_before_a_tree_and_an_unchanged_answer() {
         state.apply(wit::TreeChange::Unchanged),
         Ok(Applied::Unchanged)
     );
-    assert!(!Applied::Unchanged.changed());
     assert!(state.is_empty());
 }
 
@@ -731,7 +731,7 @@ fn bad_trees_are_refused_and_the_old_tree_stays() {
 
 #[test]
 fn the_limits_of_the_host_hold_here_too() {
-    let mut state = UiState::new();
+    let mut state = UiState::default();
     // Too many nodes.
     let mut nodes = vec![col(
         None,
@@ -799,34 +799,6 @@ fn replacing_cannot_grow_the_tree_past_the_limit() {
     assert_eq!(state.node_count(), limits::MAX_NODES);
     let same = wit::Patch::Replace(tree(vec![txt(Some("t"), "same size")], 0));
     assert!(state.apply(wit::TreeChange::Update(vec![same])).is_ok());
-}
-
-#[test]
-fn the_age_ticks_at_the_rate_of_the_newest_since() {
-    let since = |at: i64| {
-        node(
-            None,
-            K::Since(wit::Since {
-                at,
-                prefix: None,
-                bold: false,
-                dim: false,
-                small: false,
-                color: wit::Color::Default,
-            }),
-            &[],
-        )
-    };
-    let state = state_of(vec![col(None, &[1, 2]), since(1000), since(900)]);
-    assert_eq!(
-        state.tick_every(1030),
-        Some(std::time::Duration::from_secs(1))
-    );
-    assert_eq!(
-        state.tick_every(1100),
-        Some(std::time::Duration::from_secs(30))
-    );
-    assert_eq!(state_of(vec![txt(None, "x")]).tick_every(0), None);
 }
 
 // ---- Multi values ----
@@ -1046,10 +1018,7 @@ fn events_from_inside_a_list_item_carry_the_item() {
         }))
     );
     // The same id outside the item is not that node.
-    assert_eq!(
-        UiMsg::Click(super::Slot::new("act", None)).to_event(&state),
-        None
-    );
+    assert_eq!(UiMsg::Click(Slot::new("act", None)).to_event(&state), None);
     let Some(wit::UiEvent::Change(c)) = (UiMsg::Input {
         slot: Slot::new("edit", Some(("l", "k"))),
         text: "t".into(),
@@ -1101,7 +1070,7 @@ fn a_typed_text_is_cut_and_the_debounce_is_capped() {
 // ---- The view ----
 
 fn ctx() -> ViewCtx {
-    ViewCtx::new(420.0, 700.0, 1_800_000_000)
+    ViewCtx::new(420.0, 1_800_000_000)
 }
 
 /// A tree with every kind of the WIT file, in many styles.
@@ -1426,9 +1395,9 @@ fn the_view_builds_every_kind_in_both_languages_and_every_scheme() {
         }
     }
     // Nothing yet, and a view of odd sizes.
-    let _: iced::Element<'_, UiMsg> = view(&UiState::new(), &ctx());
+    let _: iced::Element<'_, UiMsg> = view(&UiState::default(), &ctx());
     for width in [0.0, f32::NAN, f32::INFINITY, -4.0, 1e9] {
-        let _: iced::Element<'_, UiMsg> = view(&state, &ViewCtx::new(width, width, i64::MIN));
+        let _: iced::Element<'_, UiMsg> = view(&state, &ViewCtx::new(width, i64::MIN));
     }
 }
 
@@ -1534,7 +1503,7 @@ fn the_everything_tree_lays_out_and_draws() {
         set_language(lang);
         for width in [260.0, 420.0, 900.0] {
             let size = iced::Size::new(width, 700.0);
-            let ctx = ViewCtx::new(width, 700.0, 1_800_000_000);
+            let ctx = ViewCtx::new(width, 1_800_000_000);
             let used = lay_out_and_draw(view(&state, &ctx), size);
             assert!(used.width.is_finite() && used.height.is_finite());
             assert!(used.width <= width + 0.5, "{} wide in {width}", used.width);

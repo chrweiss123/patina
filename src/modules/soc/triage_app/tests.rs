@@ -5,20 +5,9 @@
 //! marks and output are fed in; nothing reaches a network or a real host.
 
 use super::*;
+use crate::modules::soc::tests::{app, feed};
 use crate::modules::soc::triage::Loaded;
-use crate::session::Shell;
 use iced::keyboard::key::Named;
-
-fn app() -> App {
-    let shell = Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
-    let mut app = App::with_shell(Some(shell)).0;
-    app.w.window = Some(iced::window::Id::unique());
-    app
-}
-
-fn feed(app: &App, pane: PaneId, text: &str) {
-    crate::blocks::tests::feed_session(&app.any_pane(pane).expect("pane").session, text);
-}
 
 const PROMPT: &str = "\x1b]133;A\x07$ \x1b]133;B\x07";
 

@@ -501,6 +501,7 @@ fn a_host_is_told_by_name_user_and_way_not_by_address_alone() {
         host: host.to_owned(),
         user: user.map(str::to_owned),
         connect: Connect::Ssh,
+        extras: Default::default(),
     };
     assert_eq!(
         identity(&launch("Web01.", None)),
@@ -519,4 +520,38 @@ fn a_host_is_told_by_name_user_and_way_not_by_address_alone() {
         ..launch("web01", None)
     };
     assert_ne!(identity(&other_port), identity(&launch("web01", None)));
+}
+
+#[test]
+fn nothing_a_host_prints_reaches_the_card_as_control_or_reordering_text() {
+    // Escape and OSC sequences, a bidi override, zero-width and tag characters, placeholders
+    // of our own texts, and lines that try to pass as other lines: every name and mount point
+    // that is shown is one short clean line.
+    let evil = "a\u{1b}]0;owned\u{7}\u{202E}gpj\u{200B}\u{2066}{count}{list}\u{1b}[2J";
+    let text = format!(
+        "@patina 1\nos Linux\nS yes\nU {evil}.service loaded failed failed x\n\
+F /dev/sda1 100 99 1 99% /mnt/{evil}\nF /dev/sda2 100 98 2 98% /{evil}/{evil}\nR yes\n"
+    );
+    let snap = linux(&text);
+    let lines = report(&snap, &all(), 50);
+    let mut shown: Vec<&str> = lines.iter().map(|l| l.detail.as_str()).collect();
+    shown.extend(lines.iter().map(|l| l.short.as_str()));
+    let compact = compact(&lines);
+    shown.push(&compact);
+    for text in shown {
+        assert!(
+            !text
+                .chars()
+                .any(|c| c.is_control() || crate::cleantext::is_invisible_format(c)),
+            "{text:?}"
+        );
+        assert!(text.chars().count() < 400, "{text:?}");
+    }
+    // The kernel name of another system is cleaned the same way.
+    let Some(Parsed::Other(name)) = parse(&format!("@patina 1\nos {evil}\n")) else {
+        panic!()
+    };
+    assert!(!name
+        .chars()
+        .any(|c| c.is_control() || crate::cleantext::is_invisible_format(c)));
 }

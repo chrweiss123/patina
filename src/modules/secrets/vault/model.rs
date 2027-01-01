@@ -111,25 +111,11 @@ impl Entry {
     }
 
     /// When the entry was made (Unix seconds).
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "part of the vault's API; only its tests use it so far"
-        )
-    )]
     pub fn created(&self) -> i64 {
         self.created
     }
 
     /// When it was last changed (Unix seconds).
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "part of the vault's API; only its tests use it so far"
-        )
-    )]
     pub fn changed(&self) -> i64 {
         self.changed
     }

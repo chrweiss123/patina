@@ -11,7 +11,6 @@ use crate::modules::preview::tree::{summary, Value};
 /// How a value is coloured.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
-    Text,
     Str,
     Num,
     Word,

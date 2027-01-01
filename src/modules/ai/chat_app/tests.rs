@@ -8,7 +8,7 @@ use std::time::Duration;
 use iced::keyboard::{Key, Modifiers};
 
 use super::*;
-use crate::modules::ai::fake_server::Server;
+use crate::modules::ai::fake_server::{run_all, Server};
 use crate::modules::ai::log::RequestLog;
 use crate::modules::ai::provider::{Config, Kind, Provider};
 use crate::modules::ai::settings::{Field, Msg as PageMsg};
@@ -16,24 +16,6 @@ use crate::plugin::secret::{MemoryStore, SecretStore};
 use crate::settings_ui::{Category, Message as UiMessage};
 use crate::test_dir::TempDir;
 use crate::test_env::key_press;
-
-/// Runs the work the chat started, as its threads would, until none is left.
-fn run_jobs(app: &mut App) {
-    for _ in 0..20 {
-        let jobs = std::mem::take(&mut app.ai.jobs);
-        if jobs.is_empty() {
-            return;
-        }
-        for job in jobs {
-            let mut messages = Vec::new();
-            job(&mut |message| messages.push(message));
-            for message in messages {
-                let _ = app.update(message);
-            }
-        }
-    }
-    panic!("the work never ends");
-}
 
 fn ui(app: &mut App, message: Msg) {
     let _ = app.update(panel_message(message));
@@ -115,7 +97,7 @@ fn a_chat_round_trip_with_both_apis_streams_the_answer() {
         assert_eq!(last_turn(&app).state, TurnState::Waiting);
         assert!(app.w.ai.question.is_empty());
         let _ = app.view();
-        run_jobs(&mut app);
+        run_all(&mut app);
         let turn = last_turn(&app);
         assert_eq!(turn.answer, "Disk full. Free space first.");
         assert!(matches!(turn.state, TurnState::Answered { .. }), "{kind:?}");
@@ -148,7 +130,7 @@ fn a_chat_round_trip_with_both_apis_streams_the_answer() {
         assert!(entry.received > 0);
         // A second question sends the first with its answer.
         ask(&mut app, "and then?");
-        run_jobs(&mut app);
+        run_all(&mut app);
         let body: serde_json::Value = serde_json::from_str(&server.seen()[1].body).unwrap();
         assert_eq!(body["messages"].as_array().unwrap().len(), 4);
         assert_eq!(
@@ -170,7 +152,7 @@ fn nothing_is_attached_unless_the_user_attaches_it() {
     crate::blocks::tests::feed_session(&app.focused().session, "secret-output-4711\r\n");
     shortcut(&mut app);
     ask(&mut app, "hello");
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert!(!server.seen()[0].body.contains("secret-output-4711"));
     assert!(last_turn(&app).attachments.is_empty());
     // Attached by hand: shown first, removable, then sent.
@@ -180,12 +162,12 @@ fn nothing_is_attached_unless_the_user_attaches_it() {
     ui(&mut app, Msg::Detach(0));
     assert!(app.w.ai.chat.pending.is_empty());
     ask(&mut app, "still nothing?");
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert!(!server.seen()[1].body.contains("secret-output-4711"));
     ui(&mut app, Msg::AttachOutput);
     let _ = app.view();
     ask(&mut app, "what is this?");
-    run_jobs(&mut app);
+    run_all(&mut app);
     let body = &server.seen()[2].body;
     assert!(body.contains("secret-output-4711"));
     assert!(body.contains("Terminal output (last 100 lines)"));
@@ -243,7 +225,7 @@ fn a_command_goes_into_the_input_without_enter() {
     );
     shortcut(&mut app);
     ask(&mut app, "disk?");
-    run_jobs(&mut app);
+    run_all(&mut app);
     let TurnState::Answered { commands, .. } = &last_turn(&app).state else {
         panic!("answered");
     };
@@ -335,7 +317,7 @@ fn the_key_goes_to_the_keyring_and_the_header_never_to_files_or_logs() {
         let _ = app.update(Message::Settings(UiMessage::Ai(msg)));
     };
     let _ = app.update(Message::Settings(UiMessage::Select(Category::Ai)));
-    run_jobs(&mut app);
+    run_all(&mut app);
     let _ = app.view();
     page(&mut app, PageMsg::Enable(true));
     page(&mut app, PageMsg::Add);
@@ -357,7 +339,7 @@ fn the_key_goes_to_the_keyring_and_the_header_never_to_files_or_logs() {
     );
     let _ = app.view();
     page(&mut app, PageMsg::Confirm);
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert!(app.ai.config.enabled);
     assert!(app.ai.config.providers[0].is_approved());
     assert!(store.kept("ai:p1")[0].1.ends_with(&format!("#{KEY}")));
@@ -373,7 +355,7 @@ fn the_key_goes_to_the_keyring_and_the_header_never_to_files_or_logs() {
     );
     // The models of the provider (a request through the gate).
     page(&mut app, PageMsg::ListModels);
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert_eq!(
         app.ai.models.get("p1"),
         Some(&Ok(vec!["gpt-mini".to_owned(), "gpt-test".to_owned()]))
@@ -382,7 +364,7 @@ fn the_key_goes_to_the_keyring_and_the_header_never_to_files_or_logs() {
     // A chat sends the key in the header only.
     shortcut(&mut app);
     ask(&mut app, "hi");
-    run_jobs(&mut app);
+    run_all(&mut app);
     let seen = server.seen();
     assert_eq!(seen.len(), 2);
     for request in &seen {
@@ -405,7 +387,7 @@ fn the_key_goes_to_the_keyring_and_the_header_never_to_files_or_logs() {
     page(&mut app, PageMsg::Select("p1".into()));
     page(&mut app, PageMsg::Delete);
     page(&mut app, PageMsg::Confirm);
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert!(app.ai.config.providers.is_empty());
     assert!(store.kept("ai:p1").is_empty());
 }
@@ -419,7 +401,7 @@ fn app_with_page(dir: &std::path::Path) -> (App, Arc<MemoryStore>) {
     app.ai.log = Arc::new(Mutex::new(RequestLog::open(Some(&dir.join("state")))));
     app.open_settings();
     let _ = app.update(Message::Settings(UiMessage::Select(Category::Ai)));
-    run_jobs(&mut app);
+    run_all(&mut app);
     let _ = app.view();
     (app, store)
 }
@@ -450,7 +432,7 @@ fn save_provider(app: &mut App, url: &str, key: Option<&str>) {
     page(app, PageMsg::Save);
     let _ = app.view();
     page(app, PageMsg::Confirm);
-    run_jobs(app);
+    run_all(app);
 }
 
 #[test]
@@ -467,7 +449,7 @@ fn a_key_only_goes_to_the_address_it_was_saved_for() {
     assert!(store.kept("ai:p1").is_empty(), "the key is dropped");
     shortcut(&mut app);
     ask(&mut app, "hi");
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert!(second
         .seen()
         .iter()
@@ -484,7 +466,7 @@ fn a_key_only_goes_to_the_address_it_was_saved_for() {
         .unwrap();
     let before = second.connections();
     ask(&mut app, "again");
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert_eq!(second.connections(), before, "nothing is sent");
     match &last_turn(&app).state {
         TurnState::Failed(why) => assert!(why.contains("again"), "{why}"),
@@ -562,7 +544,7 @@ fn an_older_reading_of_the_keyring_never_hides_a_newer_change() {
     assert_eq!(app.ai.key_states.get("p1"), Some(&Ok(TokenState::Set)));
     // A new reading counts.
     let _ = app.ai_settings_opened();
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert_eq!(app.ai.key_states.get("p1"), Some(&Ok(TokenState::Set)));
 }
 
@@ -617,7 +599,7 @@ fn the_request_log_has_no_content_and_is_private() {
     shortcut(&mut app);
     ui(&mut app, Msg::AttachOutput);
     ask(&mut app, "unique-question-text-55");
-    run_jobs(&mut app);
+    run_all(&mut app);
     let path = state.join(log::FILE_NAME);
     let text = std::fs::read_to_string(&path).unwrap();
     assert_eq!(text.lines().count(), 1);
@@ -667,7 +649,7 @@ fn the_indicator_shows_while_a_pane_is_ai_active() {
         app.ai_indicator_text(pane).is_some(),
         "while the request is under way"
     );
-    run_jobs(&mut app);
+    run_all(&mut app);
     // The sidebar closed: the conversation and the indicator stay.
     shortcut(&mut app);
     assert!(!app.w.sidebar.shows(sidebar::Panel::Ai));
@@ -715,7 +697,7 @@ fn a_request_can_be_cancelled_while_it_streams() {
     assert_eq!(log_entries(&app)[0].outcome, "cancelled");
     // The next question goes out normally.
     ask(&mut app, "again");
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert!(matches!(last_turn(&app).state, TurnState::Answered { .. }));
 }
 
@@ -805,7 +787,7 @@ fn data_never_goes_to_a_provider_with_too_low_a_level_when_levels_are_on() {
         Some("AI mode • PUBLIC")
     );
     ask(&mut app, "and now?");
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert!(matches!(last_turn(&app).state, TurnState::Answered { .. }));
     assert_eq!(last_turn(&app).level.as_deref(), Some("public"));
     assert_eq!(server.connections(), 1);
@@ -820,7 +802,7 @@ fn data_never_goes_to_a_provider_with_too_low_a_level_when_levels_are_on() {
     app.workspace = Some("Ops".into());
     app.open_settings();
     let _ = app.update(Message::Settings(UiMessage::Select(Category::Ai)));
-    run_jobs(&mut app);
+    run_all(&mut app);
     let _ = app.view();
     page_levels(
         &mut app,
@@ -848,7 +830,7 @@ fn data_never_goes_to_a_provider_with_too_low_a_level_when_levels_are_on() {
     );
     let _ = app.view();
     ask(&mut app, "more?");
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert!(matches!(last_turn(&app).state, TurnState::Answered { .. }));
     assert_eq!(server.connections(), 2);
     let levels: Vec<(String, String)> = log_entries(&app)
@@ -880,7 +862,7 @@ fn data_never_goes_to_a_provider_with_too_low_a_level_when_levels_are_on() {
     ))));
     let _ = app.update(Message::Settings(UiMessage::Ai(PageMsg::Delete)));
     let _ = app.update(Message::Settings(UiMessage::Ai(PageMsg::Confirm)));
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert_eq!(app.ai.levels.level(Of::Provider, "p1"), None);
 }
 
@@ -971,7 +953,7 @@ fn redaction_replaces_before_sending_and_the_chat_counts_it() {
     shortcut(&mut app);
     ui(&mut app, Msg::AttachOutput);
     ask(&mut app, "why can't I reach 10.20.30.40?");
-    run_jobs(&mut app);
+    run_all(&mut app);
     let body = &server.seen()[0].body;
     assert!(
         !body.contains("10.20.30.40") && !body.contains("ops@example.org"),
@@ -1002,7 +984,7 @@ fn redaction_replaces_before_sending_and_the_chat_counts_it() {
     };
     crate::policy::set_policy_for_test(policy);
     ask(&mut app, "again 10.20.30.40 ops@example.org");
-    run_jobs(&mut app);
+    run_all(&mut app);
     crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
     let body = &server.seen()[1].body;
     assert!(
@@ -1129,7 +1111,7 @@ fn answers_show_as_markdown_and_suspicious_attachments_get_a_notice() {
         "pending"
     );
     ask(&mut app, "what is this?");
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert!(matches!(last_turn(&app).state, TurnState::Answered { .. }));
     let shown = shown_texts(&app);
     assert!(shown.iter().any(|text| text == notice), "sent: {shown:?}");
@@ -1171,7 +1153,7 @@ fn switching_the_module_off_cancels_the_request_and_forgets_the_chat() {
     assert!(!app.w.sidebar.shows(sidebar::Panel::Ai), "the panel closes");
     // What the cancelled request still sends is dropped, nothing new goes out, and the gate
     // refuses a request any feature would start anyway.
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert!(app.w.ai.chat.turns.is_empty());
     ui(&mut app, Msg::Question("again".into()));
     ui(&mut app, Msg::Send);

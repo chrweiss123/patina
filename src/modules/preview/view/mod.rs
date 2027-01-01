@@ -80,13 +80,6 @@ enum Phase {
 #[derive(Clone, Debug)]
 pub struct Reply(Arc<Result<Answer, String>>);
 
-impl Reply {
-    /// An answer that says why nothing was read.
-    pub fn failed(why: String) -> Self {
-        Reply(Arc::new(Err(why)))
-    }
-}
-
 #[derive(Debug)]
 pub enum Answer {
     Doc(Box<Document>, source::Stamp, bool),
@@ -243,12 +236,19 @@ impl State {
         *self = State::new(self.id, path, host, self.settings);
     }
 
+    #[cfg(test)]
     pub fn is_searching(&self) -> bool {
         self.search.is_some()
     }
 
+    #[cfg(test)]
     pub fn wraps(&self) -> bool {
         self.settings.wrap
+    }
+
+    #[cfg(test)]
+    pub fn document(&self) -> Option<&Document> {
+        self.doc.as_deref()
     }
 
     pub fn is_editing_path(&self) -> bool {
@@ -257,10 +257,6 @@ impl State {
 
     fn input_id(&self) -> iced::widget::Id {
         iced::widget::Id::from(format!("preview-search-{}", self.id))
-    }
-
-    pub fn document(&self) -> Option<&Document> {
-        self.doc.as_deref()
     }
 
     /// Whether the follow timer should run (a log that follows its end).
@@ -813,7 +809,6 @@ fn mono_font(bold: bool) -> iced::Font {
 
 fn tone_color(t: &Tokens, tone: rows::Tone) -> iced::Color {
     color(match tone {
-        rows::Tone::Text => t.color.text,
         rows::Tone::Str => t.color.success,
         rows::Tone::Num => t.color.orange,
         rows::Tone::Word => t.color.purple,

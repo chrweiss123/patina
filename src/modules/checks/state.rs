@@ -359,6 +359,28 @@ fn disk(rest: &str) -> Option<(String, u64, u64, Disk)> {
     Some(((*device).to_owned(), total, used, disk))
 }
 
+impl Snapshot {
+    /// The snapshot without the names the host chose (units, mount points): what presentation
+    /// mode shows of it (`nginx.service` or `/srv/client-x` may tell who a server belongs to).
+    pub fn without_names(&self) -> Snapshot {
+        Snapshot {
+            units: self
+                .units
+                .as_ref()
+                .map(|units| units.iter().map(|_| "[unit]".to_owned()).collect()),
+            disks: self
+                .disks
+                .iter()
+                .map(|disk| Disk {
+                    mount: "[path]".to_owned(),
+                    percent: disk.percent,
+                })
+                .collect(),
+            ..self.clone()
+        }
+    }
+}
+
 /// One line of the card: what a check found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {

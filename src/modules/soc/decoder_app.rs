@@ -79,19 +79,13 @@ mod tests {
     use crate::modal::Modal;
     use crate::modules::soc::decoder::Decoder;
     use crate::modules::soc::decoder_card::Msg;
+    use crate::modules::soc::tests::select;
     use crate::view::ViewEvent;
     use crate::{palette_entries, App, Message};
 
     fn quiet_app() -> App {
         let shell = crate::session::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
         App::with_shell(Some(shell)).0
-    }
-
-    /// The focused pane shows `text` with all of it selected.
-    fn select(app: &App, text: &str) {
-        let session = &app.focused().session;
-        crate::blocks::tests::feed_session(session, &format!("{text}\r\n"));
-        session.select_all();
     }
 
     fn offers(app: &mut App) -> bool {

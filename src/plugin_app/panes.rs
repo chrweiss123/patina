@@ -353,8 +353,7 @@ impl App {
         let key = open.key(id);
         match self.plugins.trees.get(&key) {
             Some(state) if !state.is_empty() => iced::widget::responsive(move |size| {
-                let view_ctx =
-                    ViewCtx::new(size.width, size.height, crate::plugin_app::view::unix_now());
+                let view_ctx = ViewCtx::new(size.width, crate::plugin_app::view::unix_now());
                 let key = key.clone();
                 let tree: Element<'_, plugin_ui::UiMsg> = plugin_ui::view(state, &view_ctx);
                 scrollable(tree.map(move |msg| {

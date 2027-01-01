@@ -260,10 +260,10 @@ impl Listener {
     }
 
     /// The shell reported its folder: kept for the GUI, which looks when it needs it (the file
-    /// browser's following, see `files_follow.rs`), so no event. Kept with whether the shell
-    /// itself was in front of the terminal ([`shell_leads`]): a folder reported while ssh, mosh
-    /// or any other program runs in the shell (or in a replay of kept output) replaces the last
-    /// one but is never taken for a folder of this computer, also after that program ended.
+    /// browser's following, see `modules/files/follow.rs`), so no event. Kept with whether the
+    /// shell itself was in front of the terminal ([`shell_leads`]): a folder reported while ssh,
+    /// mosh or any other program runs in the shell (or in a replay of kept output) replaces the
+    /// last one but is never taken for a folder of this computer, also after that program ended.
     pub fn report_cwd(&self, cwd: crate::osc7::Cwd) {
         let pid = self.signals.shell_pid.load(Ordering::Acquire);
         let from_shell = !self.replaying() && shell_leads(pid);
@@ -1352,8 +1352,8 @@ impl Session {
     }
 
     /// Writes a password from the keyring straight to the PTY's master side (see
-    /// `password_app.rs`): not through the event loop's queue, whose copy of the bytes is freed
-    /// without being overwritten, and past everything that sees typed input (line buffer,
+    /// `modules/filler/app.rs`): not through the event loop's queue, whose copy of the bytes is
+    /// freed without being overwritten, and past everything that sees typed input (line buffer,
     /// broadcast, histories, the test record of [`Session::write`]). `false` when it could not
     /// be written whole (an idle or virtual session, a full PTY).
     pub fn write_secret(&self, bytes: &[u8]) -> bool {
@@ -2021,7 +2021,16 @@ pub fn foreground_argvs(child_pid: u32) -> Vec<Vec<String>> {
 fn read_cmdline(pid: u32) -> Option<Vec<String>> {
     let file = std::fs::File::open(format!("/proc/{pid}/cmdline")).ok()?;
     let mut raw = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::Read::take(file, MAX_CMDLINE_BYTES), &mut raw).ok()?;
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(file, MAX_CMDLINE_BYTES + 1),
+        &mut raw,
+    )
+    .ok()?;
+    // A cut line would read as another command (`-J` or `-i` of a long line lost, a host cut
+    // short): no line at all is the safe answer.
+    if raw.len() as u64 > MAX_CMDLINE_BYTES {
+        return None;
+    }
     let argv = split_cmdline(&raw);
     (!argv.is_empty()).then_some(argv)
 }
@@ -3545,6 +3554,40 @@ mod foreground_tests {
         assert!(split_cmdline(b"").is_empty());
         assert!(split_cmdline(b"\0").is_empty());
         assert_eq!(split_cmdline(b"a\xff\0"), ["a\u{fffd}"]);
+    }
+
+    #[test]
+    fn a_command_line_that_does_not_fit_is_not_read_cut() {
+        let run = |size: usize| {
+            let mut child = std::process::Command::new("sh")
+                .args([
+                    "-c",
+                    "sleep 20; true",
+                    "x",
+                    &"a".repeat(size),
+                    &"b".repeat(size),
+                ])
+                .stdin(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            // Right after the exec the kernel may still show the parent's line: wait until the
+            // file is the child's own.
+            let end = Instant::now() + Duration::from_secs(10);
+            let path = format!("/proc/{}/cmdline", child.id());
+            while Instant::now() < end
+                && !std::fs::read(&path).is_ok_and(|raw| raw.starts_with(b"sh\0-c\0"))
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let argv = read_cmdline(child.id());
+            let _ = child.kill();
+            let _ = child.wait();
+            argv
+        };
+        // Below the limit the whole line is read; above it nothing is, so a long `ssh` line can
+        // never lose its later `-J` or `-i` and read as another connection.
+        assert_eq!(run(1000).map(|argv| argv.len()), Some(6));
+        assert_eq!(run(MAX_CMDLINE_BYTES as usize / 2 + 100), None);
     }
 
     fn running_shell() -> Session {

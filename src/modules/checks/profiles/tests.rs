@@ -25,7 +25,7 @@ fn ok(text: &str) -> CommandOutput {
 }
 
 /// The output of a network device (no exit code).
-fn net(text: &str) -> CommandOutput {
+pub(super) fn net(text: &str) -> CommandOutput {
     CommandOutput {
         stdout: text.to_owned(),
         exit: None,

@@ -703,7 +703,7 @@ struct Pane {
     /// Best-effort copy of the command line typed into this pane, fed with the
     /// bytes actually sent to it (see `guard::LineBuffer`).
     line: guard::LineBuffer,
-    /// The broadcast it takes part in (see `broadcast_app.rs`); `None` at the start.
+    /// The broadcast it takes part in (see `modules/broadcast/app.rs`); `None` at the start.
     ring: Option<crate::modules::broadcast::ring::Ring>,
     /// Left out of its broadcast (still a member, muted).
     broadcast_excluded: bool,
@@ -749,7 +749,7 @@ struct Pane {
     /// wheel"; not saved), and the cell size for that (`None` without a zoom of its own).
     zoom: i8,
     own_metrics: Option<CellMetrics>,
-    /// The name of the SSH tunnel whose console the pane is (see `tunnel_app.rs`).
+    /// The name of the SSH tunnel whose console the pane is (see `modules/tunnels/app.rs`).
     tunnel: Option<String>,
     /// The network or a VPN went away while the pane's connection ran: it may be broken (a bar
     /// offers Reconnect; see `netwatch.rs`).
@@ -810,8 +810,8 @@ struct Tab {
     /// nowhere (session, layouts, closed tabs).
     tmux: Option<tmux_app::TabRef>,
     /// A tab of another device: the read-only tab of a pane it shares (see
-    /// `remote/share/app.rs`) or one of its kept shells (`remote/shells_app.rs`). Kept nowhere
-    /// either.
+    /// `modules/relay/share/app.rs`) or one of its kept shells (`modules/relay/shells_app.rs`).
+    /// Kept nowhere either.
     shared_view: bool,
 }
 
@@ -963,7 +963,7 @@ struct Win {
     /// The card the plugin built for that mark, once it answered (see `plugin_app/marks.rs`).
     plugin_live: Option<plugin_app::marks::LiveCard>,
     /// The terminal pane that had the focus last (plugin answers type there while a plugin
-    /// view has the focus, see `plugin_view_app.rs`).
+    /// view has the focus, see `plugin_app/view.rs`).
     terminal_focus: Option<PaneId>,
     /// The AI chat of the window (see `ai/chat_app.rs`).
     ai: modules::ai::chat_app::State,
@@ -1219,15 +1219,15 @@ struct App {
     /// Shortcut overrides the current keymap was built from (`None`: nothing applied yet).
     applied_keys: Option<std::collections::BTreeMap<String, String>>,
     next_group_id: group::GroupId,
-    /// The id of the next broadcast (see `broadcast_app.rs`).
+    /// The id of the next broadcast (see `modules/broadcast/app.rs`).
     next_ring: u64,
-    /// Click mode of the broadcast selection, in all windows (see `broadcast_pick.rs`).
+    /// Click mode of the broadcast selection, in all windows (see `modules/broadcast/pick.rs`).
     pick_click: Option<crate::modules::broadcast::pick::Clicks>,
-    /// The saved broadcast selections and their file (see `broadcast_saved.rs`).
+    /// The saved broadcast selections and their file (see `modules/broadcast/saved.rs`).
     selections: crate::modules::broadcast::saved::Store,
     /// The patterns typed for a broadcast in its selection, to prefill "Save selection…".
     ring_patterns: HashMap<crate::modules::broadcast::ring::RingId, Vec<String>>,
-    /// The commands sent with the broadcast input line (see `broadcast_history.rs`).
+    /// The commands sent with the broadcast input line (see `modules/broadcast/history.rs`).
     broadcast_history: crate::modules::broadcast::history::History,
     /// The commands sent with the input editor, per host (see `editor/history.rs`).
     editor_history: editor::history::History,
@@ -1240,7 +1240,7 @@ struct App {
     /// The Git info's timer is wanted: something happened since its last look found nothing
     /// to do (see `git_app.rs`).
     git_look: bool,
-    /// The password filler's offer and keyring (see `password_app.rs`).
+    /// The password filler's offer and keyring (see `modules/filler/app.rs`).
     passwords: modules::filler::app::Passwords,
     /// Opens a web address; the real one starts the browser, tests put a fake in its place.
     link_opener: fn(&str) -> Result<(), String>,
@@ -1268,7 +1268,7 @@ struct App {
     launch_program: Option<Shell>,
     /// The host connections that failed (memory only, see `failures.rs`).
     failures: failures::Failures,
-    /// The case entries are added to (one for all windows, see `case_app.rs`).
+    /// The case entries are added to (one for all windows, see `modules/case/app.rs`).
     case: Option<modules::case::card::Open>,
     /// The user's host notes from `hosts.toml`, shown beside the hosts (see `notes_app.rs`).
     host_notes: Arc<hosts::lists::Notes>,
@@ -1280,17 +1280,17 @@ struct App {
     inventory: inventory_app::InventoryApp,
     /// Export and import of the settings (see `transfer_app.rs`).
     transfer: transfer_app::State,
-    /// The SSH tunnels that run, and their hidden consoles (see `tunnel_app.rs`).
+    /// The SSH tunnels that run, and their hidden consoles (see `modules/tunnels/app.rs`).
     tunnels: tunnel_app::Tunnels,
     /// The VPN profiles and the start of a pane's VPN (see `vpn_app.rs`).
     vpn: vpn_app::State,
-    /// Live sharing and remote access (see `remote/share/app.rs`).
+    /// Live sharing and remote access (see `modules/relay/share/app.rs`).
     share: remote::share::app::State,
-    /// Remote access: paired devices, pairing, confirmations (see `remote/devices/app.rs`).
+    /// Remote access: paired devices, pairing, confirmations (see `modules/relay/devices/app.rs`).
     remote_devices: remote::devices::app::State,
     /// The relays, the direct path and this window's remote end (`relays.toml`).
     remote_paths: remote::paths::app::State,
-    /// The kept shells of paired devices (see `remote/shells_app.rs`).
+    /// The kept shells of paired devices (see `modules/relay/shells_app.rs`).
     remote_shells: remote::shells_app::State,
     /// The team libraries (see `library_app.rs`).
     library: library_app::State,
@@ -1374,7 +1374,7 @@ enum Message {
     Compare(compare_app::Msg),
     /// Watch mode (ticks, its card, its bar's buttons; see `watch_app.rs`).
     Watch(watch_app::Msg),
-    /// The password filler (keyring answers, its bar's buttons; see `password_app.rs`).
+    /// The password filler (keyring answers, its bar's buttons; see `modules/filler/app.rs`).
     Password(modules::filler::app::Msg),
     /// The left mouse button was released while a tab was being dragged.
     TabDragEnd,
@@ -1427,7 +1427,7 @@ enum Message {
     Iocs(modules::soc::iocs_card::Msg),
     /// The card "Documentation from command blocks" (see `ai/docs_app.rs`).
     Docs(modules::ai::docs_card::Msg),
-    /// The card "Case file" and its work in the background (see `case_app.rs`).
+    /// The card "Case file" and its work in the background (see `modules/case/app.rs`).
     Case(modules::case::app::Event),
     Timeline(modules::soc::timeline_app::Event),
     Triage(modules::soc::triage_app::Event),
@@ -1458,7 +1458,7 @@ enum Message {
     /// The question card of the rights engine (see `rights_card.rs`).
     Rights(rights_card::Msg),
     /// Patina Secrets in the app: a background step finished, the reveal timer (see
-    /// `secrets_app.rs`).
+    /// `modules/secrets/app.rs`).
     Secrets(modules::secrets::app::Msg),
     /// New settings (from the settings dialog): stored, saved and applied (boxed: the
     /// settings are large and messages are moved around a lot; see `Message::settings_changed`).
@@ -1509,9 +1509,9 @@ enum Message {
     /// Coding agents in panes: their timer and the resume bar (see `modules/agents/app.rs`).
     Agents(modules::agents::app::Msg),
     Vpn(vpn_app::Msg),
-    /// Live sharing and remote access (see `remote/share/app.rs`).
+    /// Live sharing and remote access (see `modules/relay/share/app.rs`).
     Share(remote::share::app::Msg),
-    /// Remote access: paired devices (see `remote/devices/app.rs`).
+    /// Remote access: paired devices (see `modules/relay/devices/app.rs`).
     RemoteDevices(remote::devices::app::Msg),
     RemotePaths(remote::paths::app::Msg),
     RemoteShells(remote::shells_app::Msg),
@@ -1551,7 +1551,7 @@ enum Message {
     Transfer(transfer_app::Msg),
     /// A button of the bar of an ended or disconnected connection.
     Connection(connection::Msg),
-    /// The list of SSH tunnels, a console's bar: start, stop, show (see `tunnel_app.rs`).
+    /// The list of SSH tunnels, a console's bar: start, stop, show (see `modules/tunnels/app.rs`).
     Tunnel(tunnel_list::Msg),
     /// Shared ssh connections: disconnecting one, the answers of `ssh -O` (see `sshmux_app.rs`).
     Sharing(sshmux_app::Msg),
@@ -13194,7 +13194,7 @@ mod tests {
 
     /// An app whose pane runs a program that prints nothing, so the test alone decides what is on the screen.
     fn quiet_app() -> App {
-        let shell = Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let shell = crate::test_env::quiet_shell();
         App::with_shell(Some(shell)).0
     }
 

@@ -174,11 +174,6 @@ impl Stored {
     }
 }
 
-/// A group name: as a tag or group of the inventory.
-fn group_name_ok(name: &str) -> bool {
-    valid_label(name)
-}
-
 fn labels_ok(tags: &BTreeSet<String>, groups: &BTreeSet<String>) -> bool {
     tags.len() <= MAX_LABELS
         && groups.len() <= MAX_LABELS
@@ -217,7 +212,7 @@ pub fn parse(text: &str) -> Result<(Stored, usize), String> {
     }
     for (name, g) in raw.groups {
         let user_ok = g.user.as_deref().is_none_or(valid_user);
-        if kept.groups.len() < MAX_GROUPS && group_name_ok(&name) && user_ok {
+        if kept.groups.len() < MAX_GROUPS && valid_label(&name) && user_ok {
             kept.groups.insert(name, g);
         } else {
             dropped += 1;

@@ -3612,7 +3612,6 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width",
  "ureq",
- "wasmtime",
  "wat",
  "wayland-client",
  "wayland-protocols",
@@ -3627,7 +3626,6 @@ name = "patina-commands"
 version = "3.2.0"
 dependencies = [
  "patina-ids",
- "patina-rights",
  "patina-when",
  "serde",
  "serde_json",
@@ -3639,7 +3637,6 @@ version = "3.2.0"
 dependencies = [
  "patina-commands",
  "patina-ids",
- "patina-layout",
  "patina-settings",
  "patina-tokens",
  "patina-when",
@@ -3771,7 +3768,6 @@ name = "patina-settings"
 version = "3.2.0"
 dependencies = [
  "patina-ids",
- "patina-rights",
  "patina-when",
  "serde",
 ]

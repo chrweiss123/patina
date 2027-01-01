@@ -488,11 +488,7 @@ pub fn changed_text(at: Option<i64>, now: i64) -> String {
 }
 
 fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| {
-            i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
-        })
+    i64::try_from(crate::clock::now_secs()).unwrap_or(i64::MAX)
 }
 
 fn cut(text: &str) -> String {
@@ -554,7 +550,8 @@ fn place_cell<'a>(place: &str, cells: usize) -> Element<'a, Message> {
     if short == full {
         return cell.into();
     }
-    let help = crate::cleantext::ellipsize_after(&full, 1000);
+    // The whole address, but never a `user:password@` in it (the cell hides it too).
+    let help = crate::cleantext::ellipsize_after(&short_place(&full, 1000), 1000);
     crate::tip::tip(cell, help, crate::tip::Position::Bottom)
 }
 

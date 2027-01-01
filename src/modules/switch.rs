@@ -196,17 +196,4 @@ impl App {
             page::Request::Switch { id, on } => self.switch_module(&id, on),
         }
     }
-
-    /// Starts the background work of the modules that are on (at the start).
-    #[allow(
-        dead_code,
-        reason = "called by the start of the app once a module has work to start"
-    )]
-    pub(crate) fn start_modules(&mut self) {
-        for builtin in BUILTINS {
-            if self.modules.is_enabled(builtin.id) {
-                (builtin.on_enable)(self);
-            }
-        }
-    }
 }

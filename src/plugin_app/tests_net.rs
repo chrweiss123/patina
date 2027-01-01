@@ -4,16 +4,14 @@
 //! sets it, and a plugin without the right is not installed. Nothing here touches the network.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use patina_ids::{PluginId, Right};
 use patina_plugin_host::{Gate, RightGate};
 
 use super::tests::{app, install_targets, package, start};
-use super::tests_71::manifest_71;
+use super::tests_71::{manifest_71, setup};
 use super::tests_files::{command, handle_requests};
 use crate::policy::{set_policy_for_test, Policy};
-use crate::rights_app;
 use crate::rights_gate::{AppGate, RightsApp};
 use crate::test_dir::TempDir;
 use crate::App;
@@ -48,12 +46,6 @@ host = "*.example.org"
 ports = [443, 8443]
 default = ""
 "#;
-
-fn setup() {
-    set_policy_for_test(Policy::unrestricted());
-    rights_app::set_store_for_test(None);
-    rights_app::set_arm_delay_for_test(Duration::ZERO);
-}
 
 fn rights(with_fetch: bool) -> Vec<&'static str> {
     let mut r = vec!["dock.command", "dock.settings", "settings", "ui.toast"];

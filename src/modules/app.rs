@@ -5,8 +5,7 @@
 //! The app asks it which modules are on ([`ModulesApp::is_enabled`], [`ModulesApp::set`]), what
 //! they add ([`ModulesApp::active`]), and tells it what the user switches ([`ModulesApp::switch`]);
 //! `App::switch_module` (`modules/switch.rs`) does the rest: the hooks, the keymap, the menus and
-//! the settings window. Plugins are modules too: the plugin layer adds their manifests with
-//! [`ModulesApp::registry_mut`] and their texts with [`ModulesApp::catalog_mut`].
+//! the settings window.
 
 use std::path::PathBuf;
 
@@ -133,15 +132,14 @@ impl ModulesApp {
         &self.registry
     }
 
-    /// For the plugin layer: it adds and removes the manifests of plugins here. Call
-    /// `App::modules_changed` afterwards.
-    #[allow(dead_code, reason = "the plugin layer adds its modules here")]
+    /// For tests: add and remove manifests. Call `App::modules_changed` afterwards.
+    #[cfg(test)]
     pub fn registry_mut(&mut self) -> &mut Registry {
         &mut self.registry
     }
 
-    /// For the plugin layer: the texts of a plugin's own catalogue.
-    #[allow(dead_code, reason = "the plugin layer adds its texts here")]
+    /// For tests: the texts of a module's own catalogue.
+    #[cfg(test)]
     pub fn catalog_mut(&mut self) -> &mut Catalog {
         &mut self.catalog
     }

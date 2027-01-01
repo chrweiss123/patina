@@ -5,20 +5,8 @@
 
 use super::*;
 use crate::modules::case::file::store;
+use crate::modules::soc::tests::{app, feed};
 use crate::modules::soc::timeline::Kind;
-use crate::session::Shell;
-
-fn app() -> App {
-    let shell = Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
-    let mut app = App::with_shell(Some(shell)).0;
-    app.w.window = Some(iced::window::Id::unique());
-    app
-}
-
-fn feed(app: &App, pane: crate::session::PaneId, text: &str) {
-    let session = &app.any_pane(pane).expect("pane").session;
-    crate::blocks::tests::feed_session(session, text);
-}
 
 /// The card with what the background work would have read.
 fn opened(app: &mut App) {

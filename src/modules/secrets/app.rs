@@ -67,7 +67,6 @@ impl<T> std::fmt::Debug for Handoff<T> {
 }
 
 /// How a vault came to be open.
-#[allow(dead_code, reason = "called by the pages of the UI stage")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum How {
     Created,
@@ -488,7 +487,6 @@ impl App {
             .forget(|text| !secrets::mask::finds(text).is_empty());
     }
 
-    #[allow(dead_code, reason = "called by the pages of the UI stage")]
     /// The user wrote the recovery code down: it is wiped.
     pub(crate) fn secrets_recovery_seen(&mut self) {
         self.secrets_ui.recovery_code = None;
@@ -562,7 +560,6 @@ impl App {
         )
     }
 
-    #[allow(dead_code, reason = "called by the pages of the UI stage")]
     /// Unlocks with the recovery code.
     pub(crate) fn secrets_unlock_recovery(&mut self, code: RecoveryCode) -> Task<Message> {
         let Some(path) = self.secrets.path().map(std::path::Path::to_path_buf) else {
@@ -594,7 +591,6 @@ impl App {
         )
     }
 
-    #[allow(dead_code, reason = "called by the pages of the UI stage")]
     /// Quick unlock after the idle lock (the page offers it while
     /// `secrets.status(..).quick` says so).
     pub(crate) fn secrets_quick_unlock(&mut self) -> Task<Message> {
@@ -1446,7 +1442,6 @@ impl App {
 
     /// The health check of the vault (needs it unlocked): duplicates, old, unused, without a
     /// place of use. Names and numbers only.
-    #[allow(dead_code, reason = "called by the pages of the UI stage")]
     pub(crate) fn secrets_health(&self) -> Option<health::Report> {
         let vault = self.secrets.vault()?;
         let log = crate::modules::secrets::access::log::recent(
@@ -1467,7 +1462,6 @@ impl App {
 
     /// The secrets that are due for a change by the global limit or their own (needs the vault
     /// unlocked).
-    #[allow(dead_code, reason = "called by the pages of the UI stage")]
     pub(crate) fn secrets_rotation_due(&self) -> Vec<rotation::Due> {
         let Some(vault) = self.secrets.vault() else {
             return Vec::new();

@@ -34,9 +34,9 @@ patina-layout     the layout tree: windows, tabs, splits, docks            -> id
 patina-commands   command registry, key bindings with contexts, conflicts  -> ids, when   (rights come in through the `RightCheck` trait)
 patina-events     typed event bus                                          -> ids
 patina-rights     the one rights engine                                    -> ids
-patina-settings   the settings schema, values, validation, search          -> ids, rights, when
+patina-settings   the settings schema, values, validation, search          -> ids, when
 patina-inventory  the host inventory (tags, groups, ssh_config import)     -> ids
-patina-docks      the dock points: what a module or plugin may contribute  -> ids, layout, commands, settings, tokens, when
+patina-docks      the dock points: what a module or plugin may contribute  -> ids, commands, settings, tokens, when
 patina-modules    module manifests, the registry, switching on and off     -> ids, docks, commands, settings, rights  (+ the adapter from the rights engine)
 patina-plugin-host  WebAssembly components (WIT) and Lua in one sandbox    -> modules, docks, rights, events, commands
 patina           the GUI (iced), the terminal, the built-in modules, the wiring

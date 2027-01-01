@@ -4,8 +4,8 @@
 //!
 //! Pure functions over characters, nothing about the terminal: a row is handed in as one
 //! `char` per cell (see `loghl::row_chars`), and what comes back are character ranges,
-//! `end` exclusive. Other features can use them as they are (the presentation mode masks
-//! addresses with [`find_ips`]).
+//! `end` exclusive. Other features use them as they are (`modules::soc::iocs` takes the
+//! addresses with [`find_ipv4`] and [`find_ipv6`]).
 //!
 //! Every detector wants whole words: a match never starts or ends inside a longer run of
 //! letters and digits, so a hash is never cut out of a longer hex run and `1.2.3.4` is not
@@ -81,18 +81,6 @@ pub fn find(chars: &[char]) -> Vec<Found> {
     }
     found.sort_by_key(|f| f.range.start);
     found
-}
-
-/// The IPv4 and IPv6 addresses of a row, ordered.
-#[allow(
-    dead_code,
-    reason = "public API for other features (the presentation mode's masking)"
-)]
-pub fn find_ips(chars: &[char]) -> Vec<Range<usize>> {
-    let mut ips = find_ipv4(chars);
-    ips.extend(find_ipv6(chars));
-    ips.sort_by_key(|range| range.start);
-    ips
 }
 
 /// Exactly `count` ASCII digits at `at`, as a number.
@@ -557,10 +545,5 @@ mod tests {
         ];
         let expect: Vec<(String, Kind)> = expect.iter().map(|(t, k)| ((*t).into(), *k)).collect();
         assert_eq!(found, expect);
-        assert_eq!(
-            texts("1.2.3.4 and ::1", find_ips),
-            ["1.2.3.4", "::1"],
-            "the addresses for other features"
-        );
     }
 }

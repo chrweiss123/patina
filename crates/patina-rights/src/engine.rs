@@ -72,12 +72,8 @@ impl Default for Engine {
 
 impl Engine {
     pub fn new() -> Self {
-        Self::with_catalog(Catalog::builtin())
-    }
-
-    pub fn with_catalog(catalog: Catalog) -> Self {
         Self {
-            catalog,
+            catalog: Catalog::builtin(),
             policy: Policy::default(),
             always: BTreeMap::new(),
             session: BTreeMap::new(),

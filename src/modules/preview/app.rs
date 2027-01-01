@@ -254,7 +254,7 @@ impl App {
     }
 
     /// After every message: reads what waits (restored panes), forgets the views of panes that
-    /// are gone.
+    /// are gone, hands the width of each pane to its view.
     pub(crate) fn previews_due(&mut self) -> Task<Message> {
         if self.previews.is_empty() {
             return Task::none();
@@ -267,6 +267,20 @@ impl App {
             .collect();
         for id in gone {
             self.previews.remove(&id);
+        }
+        // Wrapping follows the width of the pane: its grid, which the layout sizes like any pane.
+        let widths: Vec<(PaneId, f32)> = self
+            .previews
+            .keys()
+            .filter_map(|id| {
+                let size = self.any_pane(*id)?.session.window_size();
+                Some((*id, f32::from(size.num_cols) * f32::from(size.cell_width)))
+            })
+            .collect();
+        for (id, width) in widths {
+            if let Some(p) = self.previews.get_mut(&id) {
+                p.state.set_width(width);
+            }
         }
         let due: Vec<PaneId> = self
             .previews
@@ -445,10 +459,6 @@ impl App {
 
     /// A command of the module (`preview.*`): the one entry the command registry calls.
     /// `arg` is the path of `preview.open`.
-    #[allow(
-        dead_code,
-        reason = "called by the command registry once the commands are wired (W1)"
-    )]
     pub(crate) fn preview_command(&mut self, name: &str, arg: Option<&str>) -> Task<Message> {
         if name == "open" {
             return self.open_preview(arg.unwrap_or("").trim(), None);
@@ -818,6 +828,26 @@ mod tests {
             None,
         ));
         assert!(!app.previews[&id].state.is_searching());
+    }
+
+    #[test]
+    fn wrapping_follows_the_width_of_the_pane() {
+        let dir = TempDir::sub("preview-wrap-width");
+        let path = write(
+            &dir,
+            "long.txt",
+            &format!("{}\nshort\n", "word ".repeat(40)),
+        );
+        let mut app = app();
+        let id = open(&mut app, &path);
+        load_now(&mut app, id);
+        let _ = app.run_user_command("preview.wrap");
+        assert!(app.previews[&id].state.wraps());
+        let _ = app.previews_due();
+        let rows = app.previews[&id].state.row_count();
+        // Two lines of the file; 200 characters in a pane about as wide as the terminal's
+        // 80 columns fit on a few rows, not on one row per few characters.
+        assert!((3..=6).contains(&rows), "{rows}");
     }
 
     #[test]

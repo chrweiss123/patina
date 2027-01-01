@@ -42,6 +42,54 @@ pub struct Notes {
 /// Newest first.
 pub const NOTES: &[Notes] = &[
     Notes {
+        version: "3.3.0",
+        date: None,
+        title: "Know the host before you type",
+        intro: "A Linux host can show its state on the host card, Open SSH pane keeps what you typed, hosts get a note editor, and the password table and the updates got a polish.",
+        highlights: &[
+            Highlight {
+                icon: Name::Server,
+                hue: Hue::Success,
+                title: "System state when connecting",
+                text: "Failed services, full file systems, load and a needed reboot on the host card, from one read-only command. Off by default; you name the hosts.",
+                button: "Open connection checks",
+                action: Action::Settings(Category::HostChecks),
+            },
+            Highlight {
+                icon: Name::Terminal,
+                hue: Hue::Info,
+                title: "Open SSH pane keeps your options",
+                text: "In a pane where you typed ssh, the new pane takes over port, user, jump hosts and identity file. Nothing goes through a shell.",
+                button: "Open hosts",
+                action: Action::Settings(Category::Hosts),
+            },
+            Highlight {
+                icon: Name::Pencil,
+                hue: Hue::Purple,
+                title: "A host note editor",
+                text: "Write a Markdown note for a host in an editor of its own: Ctrl+S saves, Esc closes. It shows on the host card when a pane of that host opens.",
+                button: "Open hosts",
+                action: Action::Settings(Category::Hosts),
+            },
+            Highlight {
+                icon: Name::Key,
+                hue: Hue::Warning,
+                title: "A password table that fits",
+                text: "Long URLs are shortened, the whole address is the tooltip, and the columns you choose are kept. Presentation mode hides the tooltip.",
+                button: "Open the password manager",
+                action: Action::Settings(Category::SecretsEntries),
+            },
+            Highlight {
+                icon: Name::Shield,
+                hue: Hue::Accent,
+                title: "Safer updates and reports",
+                text: "The update check follows redirects only to GitHub release hosts. \u{201c}Report a problem\u{201d} masks more: folders, saved host names, MAC addresses, keys in links.",
+                button: "Open updates",
+                action: Action::Settings(Category::General),
+            },
+        ],
+    },
+    Notes {
         version: "3.2.0",
         date: None,
         title: "More comfort every day",

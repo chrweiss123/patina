@@ -25,6 +25,7 @@ use crate::fonts;
 use crate::hosts::Host;
 use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
+use crate::modules::checks::app::now_hm;
 use crate::modules::checks::engine::{self as checks, Cancel};
 use crate::modules::checks::state::{self, Failure, Mode, Outcome};
 use crate::overlay;
@@ -365,6 +366,7 @@ impl App {
             host: host.name.clone(),
             user: host.user.clone(),
             connect: host.connect,
+            extras: Default::default(),
         };
         let key = state::identity(&launch);
         let runs = &self.checks.state;
@@ -400,6 +402,13 @@ impl App {
         let mut parts: Vec<Element<'a, Message>> = Vec::new();
         match &cached.outcome {
             Outcome::Linux(snap) => {
+                let hidden;
+                let snap = if crate::present_view::active() {
+                    hidden = snap.without_names();
+                    &hidden
+                } else {
+                    snap
+                };
                 let lines = state::report(
                     snap,
                     &self.settings.checks.state_checks,
@@ -489,12 +498,6 @@ fn spawn(key: String, run: u64, job: Job) -> Task<Message> {
             Message::Checks(super::app::Msg::State(Msg::Done { key, run, outcome }))
         },
     )
-}
-
-/// The local time now, "14:05".
-fn now_hm() -> String {
-    let now = crate::clock::now_secs();
-    crate::clock::fmt_hm(now, crate::clock::local_offset(now))
 }
 
 #[cfg(test)]

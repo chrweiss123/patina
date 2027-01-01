@@ -79,6 +79,7 @@ fn launch(name: &str) -> Launch {
         host: name.to_owned(),
         user: Some("ops".to_owned()),
         connect: hosts::Connect::Ssh,
+        extras: Default::default(),
     }
 }
 
@@ -503,6 +504,14 @@ fn presentation_mode_masks_host_names_in_the_state_lines() {
         texts.iter().any(|t| t.contains("Failed services")),
         "{texts:?}"
     );
+    // The names the host chose (units, mount points) are not shown at all, the counts are.
+    assert!(
+        !texts
+            .iter()
+            .any(|t| t.contains("backup-") || t.contains("b.service") || t.contains("/var")),
+        "{texts:?}"
+    );
+    assert!(texts.iter().any(|t| t.contains("[unit]")), "{texts:?}");
 }
 
 /// Writes the pictures of the host card (EN and DE, dark and light) to `PATINA_SHOT_DIR`:
@@ -592,4 +601,58 @@ fn state_shots() {
         }
     }
     set_language(Lang::En);
+}
+
+/// The picture of the release notes (dark theme, English): the host card of a host that needs a
+/// look, beside a shell of that host. Writes `release-<version>.png` to `PATINA_RELEASE_SHOT_DIR`;
+/// the host card shows paths under `HOME`, so use a throwaway one:
+/// `H=$(mktemp -d); HOME=$H XDG_CONFIG_HOME=$H/.config XDG_DATA_HOME=$H/.local/share
+/// XDG_STATE_HOME=$H/.local/state PATINA_RELEASE_SHOT_DIR=<dir> cargo test --bin patina
+/// release_shot_state -- --ignored`.
+#[test]
+#[ignore = "writes the release-notes picture to PATINA_RELEASE_SHOT_DIR"]
+fn release_shot_state() {
+    use crate::i18n::{set_language, Lang};
+    let Some(dir) = std::env::var_os("PATINA_RELEASE_SHOT_DIR") else {
+        eprintln!("PATINA_RELEASE_SHOT_DIR is not set: no picture");
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let setup = Setup::new();
+    let mut app = app_for(&setup, Mode::All);
+    // Building an app applies the settings' language and scheme: set ours after it.
+    set_language(Lang::En);
+    crate::colors::set_scheme(crate::schemes::Scheme::PatinaDark);
+    crate::shots::terminal_lines(&app);
+    cockpit(
+        &mut app,
+        &[
+            "db-01.example.com",
+            "web01.example.com",
+            "web02.example.com",
+        ],
+    );
+    let key = state::identity(&launch("db-01.example.com"));
+    let (run, _) = app.checks.state.begin(&key, false).unwrap();
+    let outcome = Outcome::Linux(Box::new(Snapshot {
+        units: Some(vec![
+            "backup.service".to_owned(),
+            "replication.service".to_owned(),
+        ]),
+        disks: vec![state::Disk {
+            mount: "/var".to_owned(),
+            percent: 94,
+        }],
+        load: Some([0.4, 0.3, 0.2]),
+        cores: Some(4),
+        uptime_secs: Some(86_400 * 12 + 3 * 3600),
+        reboot: state::Reboot::No,
+    }));
+    app.checks
+        .state
+        .finish(&key, run, outcome, Instant::now(), "14:05".into());
+    let _ = app.state_message(Msg::Toggle(key));
+    app.w.anims.settle(|_| true);
+    crate::shots::shot(&app, iced::Size::new(1400.0, 680.0), &dir, "release-3.3.0");
 }

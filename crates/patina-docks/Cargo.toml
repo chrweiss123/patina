@@ -11,7 +11,6 @@ publish = false
 
 [dependencies]
 patina-ids = { path = "../patina-ids" }
-patina-layout = { path = "../patina-layout" }
 patina-commands = { path = "../patina-commands" }
 patina-settings = { path = "../patina-settings" }
 patina-tokens = { path = "../patina-tokens" }

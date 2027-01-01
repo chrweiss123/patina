@@ -2,7 +2,6 @@
 //! The tree of a plugin and what the user did in it (see the module docs).
 
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
 
 use patina_plugin_host::limits;
 use patina_plugin_host::wit::patina::plugin::types as wit;
@@ -14,8 +13,6 @@ use crate::cleantext;
 pub const MAX_DRAWN_ITEMS: usize = 200;
 /// Most nodes built for one view; the rest is left out.
 pub const MAX_DRAWN_NODES: usize = 3_000;
-/// Seconds under which `since` ages tick once a second.
-const FAST_AGE: i64 = 60;
 
 /// The key of a list item: the list's id and the item's key.
 pub type ItemKey = (String, String);
@@ -82,12 +79,6 @@ pub enum Pick {
 pub enum Applied {
     Unchanged,
     Changed,
-}
-
-impl Applied {
-    pub fn changed(self) -> bool {
-        self == Applied::Changed
-    }
 }
 
 /// Typed text of an input and the value the plugin had when it was typed.
@@ -248,7 +239,6 @@ struct Fragment {
     nodes: Vec<Node>,
     /// Ids of nodes outside list items: (local slot, id).
     ids: Vec<(usize, String)>,
-    newest_since: Option<i64>,
 }
 
 /// Checks the forest of `nodes` that grows from `roots` and converts it. Every node must be
@@ -278,7 +268,6 @@ fn import(nodes: &[wit::Node], roots: &[u32], roots_in_item: bool) -> Result<Fra
     let mut ids = Vec::new();
     let mut seen: HashSet<&str> = HashSet::new();
     let mut items_total = 0usize;
-    let mut newest_since: Option<i64> = None;
     let mut stack: Vec<(usize, usize, bool)> = Vec::new();
     for &r in roots {
         stack.push((claim(&mut claimed, r, "root")?, 1, roots_in_item));
@@ -343,9 +332,6 @@ fn import(nodes: &[wit::Node], roots: &[u32], roots_in_item: bool) -> Result<Fra
                 ids.push((ix, id.clone()));
             }
         }
-        if let wit::Kind::Since(s) = &w.kind {
-            newest_since = Some(newest_since.map_or(s.at, |n| n.max(s.at)));
-        }
         out[ix] = Some(Node {
             id: w.id.clone(),
             size: w.size,
@@ -359,11 +345,7 @@ fn import(nodes: &[wit::Node], roots: &[u32], roots_in_item: bool) -> Result<Fra
     let Some(nodes) = nodes else {
         return Err("a node is not part of the tree".to_owned());
     };
-    Ok(Fragment {
-        nodes,
-        ids,
-        newest_since,
-    })
+    Ok(Fragment { nodes, ids })
 }
 
 // ---- The arena ----
@@ -376,7 +358,6 @@ struct Core {
     root: Option<usize>,
     /// The ids of nodes outside list items.
     ids: HashMap<String, usize>,
-    newest_since: Option<i64>,
 }
 
 /// What a patch asks the user state to forget.
@@ -465,9 +446,6 @@ impl Core {
         }
         for (local, id) in frag.ids {
             self.ids.insert(id, slots[local]);
-        }
-        if let Some(at) = frag.newest_since {
-            self.newest_since = Some(self.newest_since.map_or(at, |n| n.max(at)));
         }
         slots
     }
@@ -778,10 +756,6 @@ pub struct UiState {
 }
 
 impl UiState {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Whether there is no tree yet.
     pub fn is_empty(&self) -> bool {
         self.core.root.is_none()
@@ -801,6 +775,7 @@ impl UiState {
     }
 
     /// The node with this id outside list items.
+    #[cfg(test)]
     pub fn find(&self, id: &str) -> Option<&Node> {
         self.core.named(id)
     }
@@ -913,17 +888,6 @@ impl UiState {
             Some(o) if o.plugin == item.open => o.mine,
             _ => item.open.unwrap_or(false),
         }
-    }
-
-    /// How often the ages of `since` nodes count up: every second while the newest is under
-    /// a minute old, else every 30 seconds; `None`: no `since` in the tree.
-    pub fn tick_every(&self, now: i64) -> Option<Duration> {
-        let newest = self.core.newest_since?;
-        Some(if now.saturating_sub(newest) < FAST_AGE {
-            Duration::from_secs(1)
-        } else {
-            Duration::from_secs(30)
-        })
     }
 
     /// Whether the node of `slot` sends `toggle` events (a section or list with

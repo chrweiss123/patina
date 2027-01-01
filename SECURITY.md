@@ -1133,7 +1133,8 @@ every key.
   kinds only, numbers range-checked, at most 50 units and 64 file systems, names cut to one short
   line, the error output of the session ignored; a fuzz target (`system_state`) covers the parser.
   Nothing in it runs, opens or is sent anywhere. 10 seconds, no retry, one run per host at a
-  time, the result kept 5 minutes per host identity. Presentation mode masks what is shown.
+  time, the result kept 5 minutes per host identity. Presentation mode masks what is shown and hides
+  the names of units and mount points (see [the review](docs/security-review-3.3.md)).
 
 ## Host info (2.1)
 
@@ -1162,7 +1163,9 @@ every key.
   every jump hop checked as for any host and the identity path absolute, free of control
   characters and, when the pane opens, a regular file of the user. `-o`, `-F` and anything
   else is never passed on; a value that fails a check opens no pane. The path is not logged
-  or shown. The fuzz target `ssh_options` covers the parser.
+  or shown. A command line longer than what is read of `/proc` is not read at all, never cut.
+  The fuzz target `ssh_options` covers the parser. The [review of 3.3](docs/security-review-3.3.md)
+  lists what was attacked and what was fixed.
 
 ## Remote access, relays and live sharing (2.0)
 

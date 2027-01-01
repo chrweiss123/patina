@@ -11,15 +11,9 @@
 
 /// Where a difference comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(
-    dead_code,
-    reason = "the layers are data for the documentation; not every one has an entry at all times"
-)]
 pub(crate) enum Layer {
     /// The terminal core (alacritty_terminal and its parser vte).
     Core,
-    /// The GUI toolkit (iced).
-    Toolkit,
     /// A deliberate choice of Patina.
     Patina,
     /// The reference (tmux) is wrong or differs from the VT100.
@@ -30,7 +24,6 @@ impl Layer {
     pub fn name(self) -> &'static str {
         match self {
             Layer::Core => "core",
-            Layer::Toolkit => "toolkit",
             Layer::Patina => "patina",
             Layer::Reference => "reference",
         }

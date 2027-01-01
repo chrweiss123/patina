@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#![allow(dead_code, unused_imports, reason = "wired in by the plugin app layer")]
 //! The UI tree of plugin API 7 on the GUI thread: what a plugin returns from `view` and `pane`
 //! (`TreeChange` of the WIT file), what the user does in it, and how it is drawn.
 //!
@@ -38,5 +37,5 @@ mod view;
 #[cfg(test)]
 mod tests;
 
-pub use state::{Applied, Item, Node, Pick, Slot, UiState, MAX_DRAWN_ITEMS, MAX_DRAWN_NODES};
+pub use state::UiState;
 pub use view::{spans_line, view, UiMsg, ViewCtx};

@@ -177,7 +177,7 @@ fn detectors() -> &'static Detectors {
             // `password=x`, `DB_PASSWORD=x`, `AWS_SECRET_ACCESS_KEY: x`, `PGPASSWORD=x`, JSON's
             // `"password": "x"`; not `bypass=1` or `compass: north`.
             (
-                r#"(?i)(?:^|[^A-Za-z0-9])(?:[A-Za-z0-9]+[_-])*(?:[A-Za-z0-9]*passw(?:or)?d|pass(?:phrase)?|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth(?:_token)?)(?:[_-][A-Za-z0-9]+)*["']?\s*[=:]\s*("[^"]*"|'[^']*'|[^\s"']+)"#,
+                r#"(?i)(?:^|[^A-Za-z0-9])(?:[A-Za-z0-9]+[_-])*(?:[A-Za-z0-9]*passw(?:or)?d|pass(?:phrase)?|pwd|psk|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth(?:_token)?)(?:[_-][A-Za-z0-9]+)*["']?\s*[=:]\s*("[^"]*"|'[^']*'|[^\s"']+)"#,
                 1,
             ),
             // camelCase keys (`accessToken`, `clientSecret`): a lower-case start, then the word.
@@ -193,6 +193,13 @@ fn detectors() -> &'static Detectors {
             (r"(?i)\bpassword for \S+:\s*(\S+)", 1),
             (r"\b(?:mysql|mysqldump|mariadb|mysqladmin)\b.*?\s-p(\S+)", 1),
             (r"\bsshpass\b.*?\s-p\s?(\S+)", 1),
+            // `docker login -u me -p x` (not `docker run -p 80:80`).
+            (
+                r"\b(?:docker|podman|buildah|skopeo|helm|oras)\b[^\n]*?\blogin\b[^\n]*?\s-p\s?(\S+)",
+                1,
+            ),
+            // Session cookies and the like: the rest of the header line.
+            (r"(?i)\b(?:set-)?cookie\s*:\s*(\S[^\r\n]*)", 1),
             (r"\bcurl\b.*?\s(?:-u|--user)\s*[^\s:]+:(\S+)", 1),
             (
                 r"(?i)\b(?:proxy-)?authorization\s*:\s*(?:(?:bearer|basic|token|digest)\s+)?(\S+)",
