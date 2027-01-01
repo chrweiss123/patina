@@ -109,6 +109,22 @@ impl KeyHolder for KeyringHolder {
         Ok(Some(Zeroizing::new(key)))
     }
 
+    fn labels(&self) -> Vec<String> {
+        let Ok(service) = self.keyring.connect() else {
+            return Vec::new();
+        };
+        let mine = HashMap::from([("xdg:schema", SCHEMA), ("application", "patina")]);
+        let Ok(found) = service.search_items(mine) else {
+            return Vec::new();
+        };
+        found
+            .unlocked
+            .iter()
+            .chain(&found.locked)
+            .filter_map(|item| item.get_attributes().ok()?.remove("patina-quick"))
+            .collect()
+    }
+
     fn delete(&self, label: &str) {
         let Ok(service) = self.keyring.connect() else {
             return;
