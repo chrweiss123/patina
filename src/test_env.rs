@@ -39,6 +39,11 @@ pub fn shell() -> Shell {
     Shell::new(sh(), Vec::new())
 }
 
+/// A program of a pane that prints nothing and stays: for tests that feed the pane themselves.
+pub fn quiet_shell() -> Shell {
+    Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()])
+}
+
 /// The application of a test, its pane running [`shell`].
 pub fn app() -> crate::App {
     crate::App::with_shell(Some(shell())).0

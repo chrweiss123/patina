@@ -108,7 +108,7 @@ fn leaks(texts: &[String]) -> Vec<String> {
 /// An app with one pane whose command block printed [`SAMPLE`], the masking built with the
 /// alias and the user known (as the host lists would give them), the mode still off.
 fn app_with_sample() -> (App, BlockRef) {
-    let shell = crate::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+    let shell = crate::test_env::quiet_shell();
     let mut app = App::with_shell(Some(shell)).0;
     let text =
         blocks::tests::command_output(&format!("echo {SAMPLE}"), &format!("{SAMPLE}\r\n"), 0);

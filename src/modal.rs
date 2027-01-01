@@ -507,7 +507,7 @@ mod tests {
     #[test]
     fn escape_in_the_settings_search_with_text_keeps_the_field() {
         use iced::keyboard::{key::Named, Key, Modifiers};
-        let shell = crate::session::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let shell = crate::test_env::quiet_shell();
         let mut app = crate::App::with_shell(Some(shell)).0;
         app.open_settings();
         let settings = app.settings.clone();

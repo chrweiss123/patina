@@ -928,7 +928,7 @@ mod tests {
 
     /// An app whose panes run `sleep` (the terminal itself echoes what is typed).
     fn app() -> App {
-        let shell = crate::session::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let shell = crate::test_env::quiet_shell();
         let mut app = App::with_shell(Some(shell)).0;
         app.w.window = Some(iced::window::Id::unique());
         app

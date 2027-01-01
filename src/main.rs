@@ -13192,7 +13192,7 @@ mod tests {
 
     /// An app whose pane runs a program that prints nothing, so the test alone decides what is on the screen.
     fn quiet_app() -> App {
-        let shell = Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let shell = crate::test_env::quiet_shell();
         App::with_shell(Some(shell)).0
     }
 

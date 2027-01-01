@@ -309,7 +309,7 @@ mod tests {
     use crate::{palette_entries, snippets, App, Message};
 
     fn quiet_app() -> App {
-        let shell = Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let shell = crate::test_env::quiet_shell();
         App::with_shell(Some(shell)).0
     }
 

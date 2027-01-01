@@ -403,7 +403,7 @@ mod tests {
     /// An app with one pane that ran `echo` printing [`SECRET_LINE`] in a command block,
     /// and the block's reference.
     fn app_with_output() -> (App, BlockRef) {
-        let shell = crate::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let shell = crate::test_env::quiet_shell();
         let mut app = App::with_shell(Some(shell)).0;
         let text =
             blocks::tests::command_output("echo 10.20.30.40", &format!("{SECRET_LINE}\r\n"), 0);
