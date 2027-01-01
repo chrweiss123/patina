@@ -137,14 +137,8 @@ impl App {
             })
             .map(|entry| entry.id)
             .collect();
-        let hidden = state.hidden;
-        let hidden = crate::menu::Hidden::from_ids(
-            crate::menu::ENTRIES
-                .iter()
-                .map(|entry| entry.id)
-                .filter(|id| hidden.hides(id) || off.contains(id)),
-        );
-        state.hidden = hidden;
+        state.off = crate::menu::Hidden::from_ids(off.iter().copied());
+        state.hidden = state.hidden.union(state.off);
         let ctx = self.command_context(false);
         let mut items: Vec<_> = self.modules.active().menu;
         items.sort_by_key(|item| item.value.group);

@@ -67,6 +67,24 @@ pub fn at_click(pane: &Pane, position: Point, metrics: CellMetrics) -> Option<Ta
     })
 }
 
+/// The host name under `position` (window coordinates) in `pane`, drawn with cells of
+/// `metrics`, as `hostlinks` finds it (`host` or `user@host`; a URL is never one).
+pub fn host_at_click(pane: &Pane, position: Point, metrics: CellMetrics) -> Option<String> {
+    let origin = pane.origin.get()?;
+    let column = ((position.x - origin.x) / metrics.width).floor();
+    let row = ((position.y - origin.y) / metrics.height).floor();
+    let term = pane.session.term.lock();
+    if column < 0.0
+        || row < 0.0
+        || column as usize >= term.columns()
+        || row as usize >= term.screen_lines()
+    {
+        return None;
+    }
+    let line = row as i32 - term.grid().display_offset() as i32;
+    hostlinks::link_or_host_at(&*term, line, column as usize, true)?.1
+}
+
 impl App {
     /// The kept link of the menu, if it belongs to `pane`.
     fn take_menu_link(&mut self, pane: PaneId) -> Option<Target> {

@@ -34,6 +34,7 @@ mod de_conn;
 mod de_connection;
 mod de_core;
 mod de_crash;
+mod de_ctxmenu;
 mod de_customize;
 mod de_decoder;
 mod de_display;
@@ -206,6 +207,7 @@ const TABLES: &[&[(&str, &str)]] = &[
     de_policy::ENTRIES,
     de_rules::ENTRIES,
     de_menu_settings::ENTRIES,
+    de_ctxmenu::ENTRIES,
     de_rule_editor::ENTRIES,
     de_plugin_ui::ENTRIES,
     de_plugin_ui_tree::ENTRIES,

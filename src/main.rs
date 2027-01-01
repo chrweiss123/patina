@@ -901,6 +901,8 @@ struct Win {
     menu_plugins: Vec<plugin_app::view::MenuEntry>,
     /// The entries modules brought to the open context menu (`menu::Message::Module` indexes them).
     menu_modules: Vec<modules::MenuEntry>,
+    /// The host of the open context menu's host section (see `menu_app.rs`).
+    menu_host: Option<menu_app::MenuHost>,
     /// The menu of profiles at the "+" button while it is open.
     profile_menu: Option<profile_menu::State>,
     /// The broadcast menu at the broadcast button while it is open.
@@ -4507,6 +4509,10 @@ impl App {
 
     /// Carries out the choice made in the context menu and closes the menu.
     fn menu_message(&mut self, message: menu::Message) -> Task<Message> {
+        // A group, the list "Customize menu…" and its ticks keep the menu open.
+        if let Some(task) = self.menu_nav_message(message) {
+            return task;
+        }
         self.w.menu = None;
         self.w.profile_menu = None;
         match message {
@@ -4552,7 +4558,16 @@ impl App {
             menu::Message::SaveScrollback(_)
             | menu::Message::ViewScrollback(_)
             | menu::Message::ToggleBookmark(..) => self.scrollback_menu(message),
-            menu::Message::Close => Task::none(),
+            menu::Message::SearchSelection(pane) => self.search_selection(pane),
+            menu::Message::HostSsh(pane) => self.menu_host_ssh(pane),
+            menu::Message::HostNote(pane) => self.menu_host_note(pane),
+            // Handled by `menu_nav_message`.
+            menu::Message::OpenGroup(_)
+            | menu::Message::Customize
+            | menu::Message::CustomizeBack
+            | menu::Message::ToggleHidden(_)
+            | menu::Message::ShowAll
+            | menu::Message::Close => Task::none(),
         }
     }
 
@@ -4714,7 +4729,7 @@ impl App {
         );
         self.finish_menu(state_pane, &mut state);
         state.position = self.keyboard_menu_position(menu::size(&state, &self.keymap));
-        self.w.menu_highlight = menu::edge_highlight(&menu::choices(&state, &self.keymap), false);
+        self.w.menu_highlight = menu::edge_highlight(&menu::rows(&state, &self.keymap), false);
         self.w.menu = Some(state);
         self.w.profile_menu = None;
         self.w.broadcast_menu = None;
@@ -5352,42 +5367,45 @@ impl App {
         iced::widget::operation::focus(iced::widget::Id::from(settings_ui::SEARCH_FIELD))
     }
 
-    /// Keys of the open context menu: the arrow keys move the highlight (wrapping, skipping
-    /// disabled rows), Home and End jump, Enter and Space choose the highlighted row. `None`
-    /// if the key is not one of those (or Enter and Space with nothing highlighted), so the
-    /// caller closes the menu as for any other key.
+    /// Keys of the open context menu (see `menu::navigate`): the arrow keys move the highlight
+    /// (wrapping, skipping disabled rows), Home and End jump, Enter and Space choose the
+    /// highlighted row or open its group, Right opens a group too, Left and Escape close it (or
+    /// leave the list "Customize menu…"). `None` if the key is not the menu's (or Escape with
+    /// nothing open, Enter and Space with nothing highlighted), so the caller closes the menu as
+    /// for any other key.
     fn menu_key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
-        let state = self.w.menu?;
+        let mut state = self.w.menu?;
         if modifiers.control() || modifiers.alt() || modifiers.logo() {
             return None;
         }
-        let choices = menu::choices(&state, &self.keymap);
-        match key {
-            Key::Named(Named::ArrowDown) => {
-                self.w.menu_highlight = menu::step_highlight(&choices, self.w.menu_highlight, 1)
-            }
-            Key::Named(Named::ArrowUp) => {
-                self.w.menu_highlight = menu::step_highlight(&choices, self.w.menu_highlight, -1)
-            }
-            Key::Named(Named::Home) => {
-                self.w.menu_highlight = menu::edge_highlight(&choices, false)
-            }
-            Key::Named(Named::End) => self.w.menu_highlight = menu::edge_highlight(&choices, true),
-            Key::Named(Named::Enter | Named::Space) => {
-                let message = self
-                    .w
-                    .menu_highlight
-                    .and_then(|index| choices.get(index).copied().flatten())?;
-                return Some(self.menu_message(message));
-            }
+        let nav = match key {
+            Key::Named(Named::ArrowDown) => menu::NavKey::Down,
+            Key::Named(Named::ArrowUp) => menu::NavKey::Up,
+            Key::Named(Named::Home) => menu::NavKey::Home,
+            Key::Named(Named::End) => menu::NavKey::End,
+            Key::Named(Named::ArrowLeft) => menu::NavKey::Left,
+            Key::Named(Named::ArrowRight) => menu::NavKey::Right,
+            Key::Named(Named::Enter | Named::Space) => menu::NavKey::Enter,
+            Key::Named(Named::Escape) => menu::NavKey::Escape,
             _ => return None,
+        };
+        let mut highlight = self.w.menu_highlight;
+        let step = menu::navigate(&mut state, &mut highlight, &self.keymap, nav)?;
+        self.w.menu = Some(state);
+        self.w.menu_highlight = highlight;
+        match step {
+            menu::Step::Send(message) => Some(self.menu_message(message)),
+            // A card taller than the window scrolls with the highlight.
+            menu::Step::Moved => {
+                let window = Size::new(self.w.window_width, self.w.window_height);
+                Some(menu::scroll_to_highlight(
+                    &state,
+                    &self.keymap,
+                    window,
+                    highlight,
+                ))
+            }
         }
-        // A menu taller than the window scrolls with the highlight.
-        if let Some(index) = self.w.menu_highlight {
-            let window = Size::new(self.w.window_width, self.w.window_height);
-            return Some(menu::scroll_to_row(&state, &self.keymap, window, index));
-        }
-        Some(Task::none())
     }
 
     /// `keypad`: the application keypad final byte if the key is a keypad key (`keys::keypad_final`).
@@ -6484,6 +6502,7 @@ impl App {
                 let scrollback = modules::blocks::app::scrollback_entries(pane, viewer, click);
                 let mut state = Self::pane_menu(pane, position, block, copy_extras, scrollback);
                 let link = linkmenu::at_click(pane, position, pane.metrics(metrics));
+                let host_at = linkmenu::host_at_click(pane, position, pane.metrics(metrics));
                 // The fields, not `App::ioc_marks_on`: the pane is borrowed from the window.
                 let marks_on =
                     self.settings.terminal.mark_iocs && self.modules.is_enabled(modules::soc::ID);
@@ -6500,7 +6519,7 @@ impl App {
                 self.w.link_menu = link;
                 state.ioc_mark = mark.as_ref().map(|_| id);
                 self.w.ioc_mark_menu = mark;
-                self.finish_menu(id, &mut state);
+                self.finish_menu_at(id, &mut state, host_at);
                 self.w.menu = Some(state);
                 self.w.profile_menu = None;
                 self.w.menu_highlight = None;
@@ -7188,14 +7207,24 @@ impl App {
                     &self.keymap,
                     appear(anim::Key::Menu),
                     win.menu_highlight,
-                    win.menu_plugins
-                        .iter()
-                        .map(|entry| entry.label.clone())
-                        .collect(),
-                    win.menu_modules
-                        .iter()
-                        .map(|entry| entry.label.clone())
-                        .collect(),
+                    menu::Labels {
+                        plugins: win
+                            .menu_plugins
+                            .iter()
+                            .map(|entry| entry.label.clone())
+                            .collect(),
+                        modules: win
+                            .menu_modules
+                            .iter()
+                            .map(|entry| entry.label.clone())
+                            .collect(),
+                        // A host name is masked in presentation mode like all terminal text.
+                        host: win
+                            .menu_host
+                            .as_ref()
+                            .map(|host| self.present_text(host.name.clone()))
+                            .unwrap_or_default(),
+                    },
                 )
                 .map(Message::Menu),
             );
@@ -20084,9 +20113,12 @@ mod tests {
         };
         open(&mut app);
         assert_eq!(app.w.menu_highlight, None);
-        // The last row: after the recording entry come the scrollback's ("Toggle bookmark" last).
-        let rows = menu::choices(&app.w.menu.expect("open"), &app.keymap).len();
-        assert!(rows > 12, "{rows}");
+        // Copy, Paste, the rows of the groups, Settings and "Customize menu…" last.
+        let rows = menu::rows(&app.w.menu.expect("open"), &app.keymap);
+        assert_eq!(rows[2], Some(menu::Target::Open(menu::Group::Pane)));
+        assert_eq!(rows[3], Some(menu::Target::Open(menu::Group::Search)));
+        assert_eq!(rows.last(), Some(&Some(menu::Target::Customize)));
+        let rows = rows.len();
         // Down skips "Copy" (no selection) and lands on "Paste"; Up from there wraps to the last row.
         named_key(&mut app, Named::ArrowDown, Modifiers::empty());
         assert_eq!(app.w.menu_highlight, Some(1));
@@ -20100,16 +20132,44 @@ mod tests {
         // Escape only closes the menu.
         escape(&mut app);
         assert!(app.w.menu.is_none());
-        // Down three times: Search. Enter chooses it and closes the menu.
+        // Down twice: the pane group. Right opens it beside the menu, Left closes it again.
         open(&mut app);
         assert_eq!(
             app.w.menu_highlight, None,
             "a new menu starts without a highlight"
         );
+        for _ in 0..2 {
+            named_key(&mut app, Named::ArrowDown, Modifiers::empty());
+        }
+        named_key(&mut app, Named::ArrowRight, Modifiers::empty());
+        let state = app.w.menu.expect("still open");
+        assert_eq!(state.open, Some(menu::Group::Pane));
+        assert_eq!(state.sub_highlight, Some(0));
+        named_key(&mut app, Named::ArrowDown, Modifiers::empty());
+        assert_eq!(app.w.menu.and_then(|state| state.sub_highlight), Some(1));
+        assert_eq!(app.w.menu_highlight, Some(2));
+        named_key(&mut app, Named::ArrowLeft, Modifiers::empty());
+        let state = app.w.menu.expect("still open");
+        assert_eq!((state.open, state.sub_highlight), (None, None));
+        assert_eq!(app.w.menu_highlight, Some(2));
+        // Escape in an open group closes only the group.
+        named_key(&mut app, Named::Enter, Modifiers::empty());
+        assert_eq!(
+            app.w.menu.and_then(|state| state.open),
+            Some(menu::Group::Pane)
+        );
+        escape(&mut app);
+        assert_eq!(app.w.menu.map(|state| state.open), Some(None));
+        escape(&mut app);
+        assert!(app.w.menu.is_none());
+        // Down three times: the search group. Enter opens it, Enter chooses "Search".
+        open(&mut app);
         for _ in 0..3 {
             named_key(&mut app, Named::ArrowDown, Modifiers::empty());
         }
         assert_eq!(app.w.menu_highlight, Some(3));
+        named_key(&mut app, Named::Enter, Modifiers::empty());
+        assert!(app.w.menu.is_some());
         assert!(app.focused().search.is_none());
         named_key(&mut app, Named::Enter, Modifiers::empty());
         assert!(app.w.menu.is_none());
@@ -20229,6 +20289,8 @@ mod tests {
             named_key(&mut app, Named::ArrowDown, Modifiers::empty());
         }
         assert_eq!(app.w.menu_highlight, Some(3));
+        // The search group: Right opens it, Enter chooses its first entry.
+        named_key(&mut app, Named::ArrowRight, Modifiers::empty());
         named_key(&mut app, Named::Enter, Modifiers::empty());
         assert!(app.w.menu.is_none());
         assert!(app.focused().search.is_some(), "\"Search\" ran");

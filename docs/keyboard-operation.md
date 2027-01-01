@@ -29,9 +29,10 @@ terminal.
   paste), Tab moves to the other button, Space presses the focused one,
   Ctrl+Enter still runs a live command at once.
 - **Context menu**: Up / Down / Home / End choose an entry, Enter or Space
-  applies it, any other key closes the menu. It opens with a right click,
+  applies it; Right or Enter opens a group beside the menu, Left or Esc closes
+  it again; Esc closes the menu, any other key too. It opens with a right click,
   Shift+F10 or the Menu key; every one of its actions is also in the command
-  palette (Ctrl+Shift+P).
+  palette (Ctrl+Shift+P). See [The context menu](panes-and-tabs.md#the-context-menu).
 - **Notice, crash and update bars**: Ctrl+Shift+N puts the focus on their
   buttons (Tab moves, Enter or Space presses, Esc leaves).
 - **Panes**: Alt+Arrows focus a neighbouring pane, Ctrl+Shift+Alt+Arrows move

@@ -28,5 +28,9 @@ patina.docks.register{
 | `applies` | a [`when` expression](docks.md#applies): where the entry is offered |
 | `group` | `selection`, `pane`, `link` or `other`: the section of the menu |
 
+In the menu the entries stand in the group **Plugins**. An entry whose `applies` reads the
+pane's host (`pane.host` or `pane.is_ssh`) stands in the section of the host instead, while the
+menu has one. "Customize menu…" does not list them one by one.
+
 An entry never runs code: it runs a command, and that goes through the rights check like every
 other way to run it. At most 32 entries per plugin.

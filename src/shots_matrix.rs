@@ -83,6 +83,32 @@ fn matrix() {
             shot(&app, size, &dir, &format!("ctx-{tag}-{w}x{h}"));
             let _ = app.update(Message::Title(crate::titlebar::Event::NewTabMenu));
             shot(&app, size, &dir, &format!("newtab-{tag}-{w}x{h}"));
+            // The menu of a host pane with a selection, its pane group open beside it, and the
+            // list "Customize menu…".
+            let mut app = crate::test_env::app();
+            crate::i18n::set_language(lang);
+            crate::colors::set_scheme(scheme);
+            app.w.window_width = w;
+            app.w.window_height = h;
+            terminal_lines(&app);
+            app.focused_mut().host = Some("web-api-07".to_owned());
+            app.focused().session.select_all();
+            let id = app.focused().id;
+            let _ = app.update(Message::View(
+                id,
+                crate::view::ViewEvent::ContextMenu {
+                    position: iced::Point::new(120.0, 80.0),
+                    block: None,
+                },
+            ));
+            let _ = app.update(Message::Menu(crate::menu::Message::OpenGroup(
+                crate::menu::Group::Pane,
+            )));
+            app.w.anims.settle(|_| true);
+            shot(&app, size, &dir, &format!("ctx-host-{tag}-{w}x{h}"));
+            let _ = app.update(Message::Menu(crate::menu::Message::Customize));
+            app.w.anims.settle(|_| true);
+            shot(&app, size, &dir, &format!("ctx-custom-{tag}-{w}x{h}"));
         }
         // PATINA_ONLY=main skips the settings pages, PATINA_ONLY=settings the rest.
         if only == "main" {

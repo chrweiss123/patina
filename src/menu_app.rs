@@ -1,14 +1,56 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The context menu in the application (see `menu.rs`): what the app fills in when a menu
-//! opens — the SSH tunnels entry, what is set up, and the entries the user hid.
+//! opens — the SSH tunnels entry, what is set up, the entries the user hid and the host of the
+//! host section — and the entries that need the app: the host's, "Search for the selection",
+//! the groups and "Customize menu…".
+//!
+//! # The host section
+//! Its host is a host name under the right click, else a selection that is one host name as a
+//! whole (both found by `hostlinks.rs`, with the checks of every host passed to ssh), else the
+//! pane's own connection (the ssh/tsh program in its foreground, or the host it was opened for).
+//! "Open SSH pane" for the pane's own host starts the same connection once more in a new pane,
+//! through the argument vector of `App::open_hosts` (never a shell). A host that only stands in
+//! the text is never connected to at once: "Connect to host…" puts it into the quick connect,
+//! where Enter connects, as a Ctrl+click on it does.
 
+use iced::Task;
+
+use crate::i18n::tr;
+use crate::search::SearchMsg;
 use crate::session::PaneId;
-use crate::{menu, App};
+use crate::settings_ui::{self, Change};
+use crate::{hostlinks, hosts, menu, picker, App, Message};
+
+/// The longest query "Search for the selection" takes (the rest of the line is left out).
+const MAX_QUERY_CHARS: usize = 200;
+
+/// The host of the open menu's host section.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MenuHost {
+    pub pane: PaneId,
+    /// `host` or `user@host`, as the quick connect takes it.
+    pub name: String,
+    /// The pane's own connection, not a host name in its text.
+    pub own: bool,
+}
 
 impl App {
-    /// Fills in what the app knows for a menu of `pane` about to open: the tunnels entry, what
-    /// is set up (for the entries left out without it), and what the user hid.
+    /// Fills in what the app knows for a menu of `pane` about to open (see [`App::finish_menu_at`]),
+    /// without a host name under the pointer.
     pub(crate) fn finish_menu(&mut self, pane: PaneId, state: &mut menu::State) {
+        self.finish_menu_at(pane, state, None);
+    }
+
+    /// Fills in what the app knows for a menu of `pane` about to open: the tunnels entry, what
+    /// is set up (for the entries left out without it), what the user hid and the host of the
+    /// host section (`pointer`: the host name under the right click).
+    pub(crate) fn finish_menu_at(
+        &mut self,
+        pane: PaneId,
+        state: &mut menu::State,
+        pointer: Option<String>,
+    ) {
+        self.w.menu_host = None;
         if !state.block_only {
             state.tunnels = self.tunnel_menu_entry(pane);
             state.editor = self.editor_menu_entry(pane);
@@ -17,7 +59,9 @@ impl App {
             state.share = self.share_menu_entry(pane).map(|shared| (pane, shared));
             state.docs = self.docs_menu_entry(pane);
             state.preview = self.preview_menu_entry(pane);
+            self.w.menu_host = self.menu_host_for(pane, pointer);
         }
+        state.host = self.w.menu_host.as_ref().map(|host| (pane, host.own));
         state.setup = menu::Setup {
             no_snippets: self.settings.snippets.list.is_empty(),
             no_rules: self.settings.rules.list.is_empty(),
@@ -35,11 +79,187 @@ impl App {
         self.finish_plugin_menu(pane, state);
         self.finish_module_menu(state);
     }
+
+    /// The host of `pane`'s menu: the host name under the click (`pointer`), else a selection
+    /// that is one host name, else the pane's own connection. A host of the text that is the
+    /// pane's own host counts as its own.
+    fn menu_host_for(&self, pane: PaneId, pointer: Option<String>) -> Option<MenuHost> {
+        let shown = self.pane_by_id(pane)?;
+        if shown.is_content_only() {
+            return None;
+        }
+        let own = shown.connected_host().map(str::to_owned);
+        let text = pointer.or_else(|| {
+            shown
+                .session
+                .copy_text(false)
+                .as_deref()
+                .and_then(hostlinks::host_of_text)
+        });
+        match (text, own) {
+            (Some(name), own) => {
+                let bare = name
+                    .rsplit_once('@')
+                    .map_or(name.as_str(), |(_, host)| host);
+                match own.filter(|own| own.eq_ignore_ascii_case(bare)) {
+                    Some(own) => Some(MenuHost {
+                        pane,
+                        name: own,
+                        own: true,
+                    }),
+                    None => Some(MenuHost {
+                        pane,
+                        name,
+                        own: false,
+                    }),
+                }
+            }
+            (None, Some(name)) => Some(MenuHost {
+                pane,
+                name,
+                own: true,
+            }),
+            (None, None) => None,
+        }
+    }
+
+    /// The host an entry of `pane`'s host section is for: the one the menu showed, else the one
+    /// the pane has now (a command from the palette or a key).
+    fn host_of_menu(&self, pane: PaneId) -> Option<MenuHost> {
+        self.w
+            .menu_host
+            .clone()
+            .filter(|host| host.pane == pane)
+            .or_else(|| self.menu_host_for(pane, None))
+    }
+
+    /// "Open SSH pane": the pane's own connection once more in a new pane beside it (through
+    /// `App::open_hosts`, which checks the host again and starts ssh/tsh without a shell);
+    /// "Connect to host…": a host of the text only into the quick connect.
+    pub(crate) fn menu_host_ssh(&mut self, pane: PaneId) -> Task<Message> {
+        let Some(host) = self.host_of_menu(pane) else {
+            return Task::none();
+        };
+        if !host.own {
+            if !crate::extras_app::host_target_ok(&host.name) {
+                return Task::none();
+            }
+            return self.open_picker(Some(host.name));
+        }
+        let Some(shown) = self.pane_by_id(pane) else {
+            return Task::none();
+        };
+        let connection = shown
+            .launch
+            .as_ref()
+            .map(|launch| (launch.host.clone(), launch.user.clone(), launch.connect))
+            .or_else(|| {
+                shown
+                    .connection
+                    .as_ref()
+                    .map(|seen| (seen.host.clone(), seen.user.clone(), seen.connect))
+            });
+        match connection {
+            Some((name, user, connect)) => {
+                let again = hosts::Host {
+                    name: name.clone(),
+                    user,
+                    source: hosts::SourceId::Other {
+                        id: picker::SOURCE_TYPED.to_owned(),
+                        label: tr("typed").to_owned(),
+                    },
+                    connect,
+                };
+                self.open_hosts(name, vec![again], None)
+            }
+            None => self.connect_named_host(&host.name),
+        }
+    }
+
+    /// "Host note…": the host notes are edited in the settings of the hosts.
+    pub(crate) fn menu_host_note(&mut self, pane: PaneId) -> Task<Message> {
+        if self.host_of_menu(pane).is_none() {
+            return Task::none();
+        }
+        self.open_settings();
+        self.settings_message(settings_ui::Message::Select(settings_ui::Category::Hosts))
+    }
+
+    /// "Search for the selection": the search bar of the focused `pane` opens with the first
+    /// line of its selection as the query.
+    pub(crate) fn search_selection(&mut self, pane: PaneId) -> Task<Message> {
+        if self.focused().id != pane {
+            return Task::none();
+        }
+        let Some(query) = self
+            .focused()
+            .session
+            .copy_text(false)
+            .as_deref()
+            .and_then(selection_query)
+        else {
+            return Task::none();
+        };
+        let focus = self.open_search();
+        let _ = self.update_search(pane, SearchMsg::Input(query));
+        focus
+    }
+
+    /// The menu's messages that keep it open (a group, the list "Customize menu…" and its
+    /// ticks); `None` for the others. A tick is saved at once, like the same tick in the
+    /// settings (`[menu] hidden`).
+    pub(crate) fn menu_nav_message(&mut self, message: menu::Message) -> Option<Task<Message>> {
+        let change = match message {
+            menu::Message::ToggleHidden(id) => {
+                let hidden = self.w.menu.is_some_and(|state| !state.hidden.hides(id));
+                Some(Change::MenuHidden { id, hidden })
+            }
+            menu::Message::ShowAll => Some(Change::MenuShowAll),
+            menu::Message::OpenGroup(_)
+            | menu::Message::Customize
+            | menu::Message::CustomizeBack => None,
+            _ => return None,
+        };
+        let Some(mut state) = self.w.menu else {
+            return Some(Task::none());
+        };
+        let mut task = Task::none();
+        match message {
+            menu::Message::OpenGroup(group) => {
+                menu::open_by_pointer(&mut state, &mut self.w.menu_highlight, &self.keymap, group);
+            }
+            menu::Message::Customize => menu::enter_customize(&mut state),
+            menu::Message::CustomizeBack => {
+                menu::leave_customize(&mut state, &mut self.w.menu_highlight, &self.keymap);
+            }
+            _ => {}
+        }
+        if let Some(change) = change {
+            let settings = change.applied_to(&self.settings);
+            task = self.update(Message::SettingsChanged(Box::new(settings)));
+            state.hidden =
+                menu::Hidden::from_ids(self.settings.menu.hidden.iter().map(String::as_str))
+                    .union(state.off);
+            // The list can end with "Show all again" or lose it.
+            let rows = menu::custom_rows(&state).len();
+            state.custom_highlight = state.custom_highlight.filter(|&index| index < rows);
+        }
+        self.w.menu = Some(state);
+        Some(task)
+    }
+}
+
+/// The query "Search for the selection" takes from a selected `text`: its first line that is
+/// not blank, without the spaces around it and cut to [`MAX_QUERY_CHARS`].
+fn selection_query(text: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+    Some(line.chars().take(MAX_QUERY_CHARS).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use crate::session::Shell;
+    use iced::keyboard::key::Named;
     use iced::keyboard::{Key, Modifiers};
 
     use crate::blocks::{self, BlockId};
@@ -105,20 +325,271 @@ mod tests {
     }
 
     #[test]
-    fn the_context_menu_is_taller_than_the_default_window() {
+    fn the_menu_fits_a_new_window_and_its_customize_list_scrolls() {
         let mut app = quiet_app();
-        // The size of a new window: the menu does not fit (see `menu::fit`: it scrolls).
+        // The size of a new window: the menu of a fresh pane with its groups fits, the list of
+        // all entries does not (see `menu::fit`: it scrolls).
         let size = iced::Size::new(960.0, 600.0);
-        let id = app.focused().id;
-        let _ = app.update(Message::View(
-            id,
-            ViewEvent::ContextMenu {
-                position: iced::Point::new(10.0, 20.0),
-                block: None,
-            },
+        let mut state = right_click(&mut app, None);
+        let menu = menu::size(&state, &app.keymap);
+        assert!(menu.height < size.height / 2.0, "{menu:?} in {size:?}");
+        menu::enter_customize(&mut state);
+        let list = menu::size(&state, &app.keymap);
+        assert!(list.height > size.height, "the case: {list:?} in {size:?}");
+        // The groups fold the fullest menu: fewer rows than entries.
+        let full = full_menu(&mut app, None);
+        let rows = menu::rows(&full, &app.keymap).len();
+        assert!(
+            rows + 10 < menu::choices(&full, &app.keymap).len(),
+            "{rows}"
+        );
+    }
+
+    #[test]
+    fn the_pane_host_has_its_section_and_opens_the_same_connection_again() {
+        let dir = crate::test_dir::TempDir::sub("menu-host-own");
+        let mut app = crate::test_env::app_with_config(dir.path());
+        app.launch_program = Some(Shell::new(
+            "sh".to_owned(),
+            vec!["-c".into(), "sleep 60".into()],
         ));
-        let full = menu::size(app.w.menu.as_ref().expect("the menu opens"), &app.keymap);
-        assert!(full.height > size.height, "the case: {full:?} in {size:?}");
+        let id = app.focused().id;
+        // A plain shell: no host, no section.
+        let state = right_click(&mut app, None);
+        assert_eq!(state.host, None);
+        assert!(!rows(&app, &state).contains(&menu::Message::HostSsh(id)));
+        // A pane opened for a host.
+        {
+            let pane = app.focused_mut();
+            pane.host = Some("web-api-07".to_owned());
+            pane.launch = Some(crate::connection::Launch {
+                host: "web-api-07".to_owned(),
+                user: Some("chris".to_owned()),
+                connect: crate::hosts::Connect::Ssh,
+            });
+        }
+        let state = right_click(&mut app, None);
+        assert_eq!(state.host, Some((id, true)));
+        assert_eq!(
+            app.w.menu_host.as_ref().map(|host| host.name.as_str()),
+            Some("web-api-07")
+        );
+        let lines = menu::lines(&state, &app.keymap);
+        let heading = lines
+            .iter()
+            .position(|line| *line == menu::Line::Heading)
+            .expect("the host's heading");
+        assert!(matches!(
+            &lines[heading + 1],
+            menu::Line::Choice(choice) if choice.message == Some(menu::Message::HostSsh(id))
+        ));
+        assert!(rows(&app, &state).contains(&menu::Message::HostNote(id)));
+        // "Open SSH pane": the same connection in a new pane beside it, as an argument vector.
+        let panes = app.tab().panes.len();
+        let _ = app.update(Message::Menu(menu::Message::HostSsh(id)));
+        assert_eq!(app.tab().panes.len(), panes + 1);
+        assert_eq!(app.focused().host.as_deref(), Some("web-api-07"));
+        assert_eq!(
+            app.focused()
+                .launch
+                .as_ref()
+                .and_then(|l| l.user.as_deref()),
+            Some("chris")
+        );
+        let started = app.mux.started.borrow().last().cloned().unwrap_or_default();
+        assert!(started.iter().any(|arg| arg == "web-api-07"), "{started:?}");
+        // "Host note…": the settings of the hosts, where the notes are edited.
+        let _ = app.update(Message::Menu(menu::Message::HostNote(id)));
+        assert!(app.settings_dialog.is_some());
+    }
+
+    #[test]
+    fn a_host_in_the_text_only_goes_into_the_quick_connect() {
+        let mut app = quiet_app();
+        let id = app.focused().id;
+        // A host name under the right click.
+        let mut state = menu::State::at(iced::Point::ORIGIN);
+        app.finish_menu_at(id, &mut state, Some("admin@db7.example.org".to_owned()));
+        assert_eq!(state.host, Some((id, false)));
+        app.w.menu = Some(state);
+        assert!(menu::extras(&state)
+            .iter()
+            .any(|extra| extra.label == "Connect to host…"));
+        let panes = app.tab().panes.len();
+        let _ = app.update(Message::Menu(menu::Message::HostSsh(id)));
+        assert_eq!(app.tab().panes.len(), panes, "nothing connects by itself");
+        assert!(app.w.picker.is_some(), "the quick connect opens with it");
+        // A selection that is one host name as a whole counts too; other text does not.
+        app.w.picker = None;
+        let session = &app.focused().session;
+        blocks::tests::feed_session(session, "db8.example.org");
+        session.select_all();
+        let state = right_click(&mut app, None);
+        assert_eq!(state.host, Some((id, false)));
+        assert_eq!(
+            app.w.menu_host.as_ref().map(|host| host.name.as_str()),
+            Some("db8.example.org")
+        );
+        blocks::tests::feed_session(&app.focused().session, " and more words\r\n");
+        app.focused().session.select_all();
+        assert_eq!(right_click(&mut app, None).host, None);
+        // Never in the menu of a block's exit marker.
+        let mut marker = menu::State {
+            block_only: true,
+            ..menu::State::at(iced::Point::ORIGIN)
+        };
+        app.finish_menu_at(id, &mut marker, Some("db7.example.org".to_owned()));
+        assert_eq!(marker.host, None);
+    }
+
+    #[test]
+    fn search_for_the_selection_fills_the_search_bar() {
+        let mut app = quiet_app();
+        let id = app.focused().id;
+        blocks::tests::feed_session(&app.focused().session, "  needle 42  \r\nsecond line");
+        // Without a selection it is not offered.
+        let state = right_click(&mut app, None);
+        assert!(!rows(&app, &state).contains(&menu::Message::SearchSelection(id)));
+        app.focused().session.select_all();
+        let state = right_click(&mut app, None);
+        assert!(rows(&app, &state).contains(&menu::Message::SearchSelection(id)));
+        let top = menu::lines(&state, &app.keymap);
+        assert!(top
+            .iter()
+            .take_while(|line| **line != menu::Line::Separator)
+            .any(|line| matches!(
+                line,
+                menu::Line::Choice(choice)
+                    if choice.message == Some(menu::Message::SearchSelection(id))
+            )));
+        let _ = app.update(Message::Menu(menu::Message::SearchSelection(id)));
+        let search = app.focused().search.as_ref().expect("the search bar opens");
+        assert_eq!(search.query, "needle 42");
+        assert_eq!(
+            super::selection_query(" \n\n  x  \n y"),
+            Some("x".to_owned())
+        );
+        assert_eq!(super::selection_query(" \n \n"), None);
+        assert_eq!(
+            super::selection_query(&"a".repeat(500)).map(|query| query.len()),
+            Some(super::MAX_QUERY_CHARS)
+        );
+    }
+
+    #[test]
+    fn customize_menu_hides_and_shows_entries_and_saves_them() {
+        let dir = crate::test_dir::TempDir::sub("menu-customize");
+        let mut app = crate::test_env::app_with_config(dir.path());
+        let id = app.focused().id;
+        let config = dir.path().join("patina").join("config.toml");
+        let open = |app: &mut App| {
+            let _ = app.update(Message::View(
+                id,
+                ViewEvent::ContextMenu {
+                    position: iced::Point::new(10.0, 20.0),
+                    block: None,
+                },
+            ));
+        };
+        open(&mut app);
+        let _ = app.update(Message::Menu(menu::Message::Customize));
+        let state = app.w.menu.expect("the menu stays open");
+        assert!(state.customize);
+        assert!(menu::custom_rows(&state)
+            .contains(&Some(menu::Message::ToggleHidden("pane.split.down"))));
+        // A tick hides the entry at once: in the open menu, in the settings and in the file.
+        let _ = app.update(Message::Menu(menu::Message::ToggleHidden(
+            "pane.split.down",
+        )));
+        let state = app.w.menu.expect("still open");
+        assert!(state.customize && state.hidden.hides("pane.split.down"));
+        assert_eq!(app.settings.menu.hidden, ["pane.split.down"]);
+        assert_eq!(
+            crate::config::load_from(&config).settings.menu.hidden,
+            ["pane.split.down"]
+        );
+        assert_eq!(
+            menu::custom_rows(&state).last(),
+            Some(&Some(menu::Message::ShowAll))
+        );
+        // Back in the menu the pane group no longer has it; a new menu neither.
+        let _ = app.update(Message::Menu(menu::Message::CustomizeBack));
+        let state = app.w.menu.expect("still open");
+        assert!(!state.customize);
+        assert!(!rows(&app, &state).contains(&menu::Message::Choose(Action::SplitBelow)));
+        let state = right_click(&mut app, None);
+        assert!(!rows(&app, &state).contains(&menu::Message::Choose(Action::SplitBelow)));
+        // Ticked again: shown again and saved.
+        open(&mut app);
+        let _ = app.update(Message::Menu(menu::Message::Customize));
+        let _ = app.update(Message::Menu(menu::Message::ToggleHidden(
+            "pane.split.down",
+        )));
+        assert!(app.settings.menu.hidden.is_empty());
+        assert!(crate::config::load_from(&config)
+            .settings
+            .menu
+            .hidden
+            .is_empty());
+        // "Show all again" shows everything (ids of other versions stay).
+        app.settings.menu.hidden = vec!["edit.paste".into(), "future.thing".into()];
+        open(&mut app);
+        let _ = app.update(Message::Menu(menu::Message::Customize));
+        let _ = app.update(Message::Menu(menu::Message::ShowAll));
+        assert_eq!(app.settings.menu.hidden, ["future.thing"]);
+        let state = app.w.menu.expect("still open");
+        assert!(!state.hidden.hides("edit.paste"));
+        let _ = app.update(Message::Menu(menu::Message::CustomizeBack));
+        // From the keyboard: End, Enter opens the list; Down, Space ticks; Escape goes back,
+        // Escape again closes the menu.
+        let key = |app: &mut App, named| {
+            let _ = app.update(crate::test_env::key_press(
+                Key::Named(named),
+                Modifiers::empty(),
+                None,
+            ));
+        };
+        key(&mut app, Named::End);
+        key(&mut app, Named::Enter);
+        assert!(app.w.menu.is_some_and(|state| state.customize));
+        key(&mut app, Named::ArrowDown);
+        key(&mut app, Named::Space);
+        assert_eq!(app.settings.menu.hidden, ["future.thing", "edit.copy"]);
+        key(&mut app, Named::Escape);
+        assert!(app.w.menu.is_some_and(|state| !state.customize));
+        key(&mut app, Named::Escape);
+        assert!(app.w.menu.is_none());
+    }
+
+    #[test]
+    fn a_plugin_entry_that_reads_the_host_stands_in_its_section() {
+        let mut app = quiet_app();
+        let id = app.focused().id;
+        app.focused_mut().host = Some("web-api-07".to_owned());
+        let mut state = right_click(&mut app, None);
+        // As `finish_plugin_menu` leaves it for two entries, the second reading `pane.host`.
+        state.plugin_entries = 2;
+        state.plugin_host = 0b10;
+        let lines = menu::lines(&state, &app.keymap);
+        let heading = lines
+            .iter()
+            .position(|line| *line == menu::Line::Heading)
+            .expect("heading");
+        let host: Vec<_> = lines[heading..]
+            .iter()
+            .take_while(|line| **line != menu::Line::Separator)
+            .filter_map(|line| match line {
+                menu::Line::Choice(choice) => choice.message,
+                _ => None,
+            })
+            .collect();
+        assert!(host.contains(&menu::Message::Plugin(1)), "{host:?}");
+        assert!(!host.contains(&menu::Message::Plugin(0)));
+        assert_eq!(
+            menu::group_rows(&state, &app.keymap, menu::Group::Plugins),
+            [Some(menu::Target::Send(menu::Message::Plugin(0)))]
+        );
+        assert_eq!(state.host, Some((id, true)));
     }
 
     #[test]
@@ -188,6 +659,7 @@ mod tests {
         state.docs = Some(pane);
         state.link = Some(pane);
         state.ioc_mark = Some(pane);
+        state.host = Some((pane, true));
         state.block_output = true;
         state.block_table = true;
         state.block_compare = true;

@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Context menu (right click) in the terminal pane: entries, state, positioning
 //! at the window edge and rendering as an overlay above the main view.
+//!
+//! The pane menu is built in sections (see [`section`]): at the top Copy, Paste and what fits
+//! the selection or the click; the detected host's entries under its name; a row per group
+//! (Command block, Pane, Copy as, Search, AI, Tools, Plugins) that opens the group's entries
+//! beside the menu; Settings and "Customize menu…" at the end. What is not set up is left out,
+//! and so is a group without entries. "Customize menu…" shows the list of all entries with a
+//! tick each in the menu's place (`[menu] hidden`). The menu of a block's exit marker is one
+//! flat list. [`navigate`] is the whole keyboard operation.
 
 use crate::blocks::BlockId;
 use crate::i18n::tr;
@@ -95,6 +103,23 @@ pub enum Message {
     /// A menu entry a module brought (`dock.menu`): an index into the entries the app keeps for
     /// the open menu (`App::finish_module_menu`); it runs the entry's command.
     Module(u8),
+    /// "Search for the selection": the pane's search bar with its selection as the query.
+    SearchSelection(PaneId),
+    /// The host section's "Open SSH pane" (the pane's own host: the same connection once more)
+    /// or "Connect to host…" (a host in the text: the quick connect with it filled in).
+    HostSsh(PaneId),
+    /// "Host note…": the host notes in the settings.
+    HostNote(PaneId),
+    /// Opens a group beside the menu (a click or the pointer on its row); the menu stays open.
+    OpenGroup(Group),
+    /// "Customize menu…": the list of the entries to hide and show takes the menu's place.
+    Customize,
+    /// Back from that list to the menu.
+    CustomizeBack,
+    /// Hides the entry with this [`ENTRIES`] id, or shows it again (in that list).
+    ToggleHidden(&'static str),
+    /// "Show all again" in that list.
+    ShowAll,
 }
 
 /// The entries for a pane's scrollback (saving, opening, bookmarks); only while no full-screen
@@ -259,6 +284,23 @@ pub struct State {
     pub plugin_entries: u8,
     /// How many entries modules brought (their labels come from the app).
     pub module_entries: u8,
+    /// The pane and whether the host of its host section is the pane's own connection (`true`)
+    /// or a host name in its text (`false`); the name itself waits in the app (`menu_app.rs`).
+    pub host: Option<(PaneId, bool)>,
+    /// The plugins' entries (bits by their index) whose `applies` reads the pane's host: they
+    /// stand in the host section while there is one.
+    pub plugin_host: u16,
+    /// The entries left out because their module is off (they are in `hidden` too; the list
+    /// "Customize menu…" does not offer them).
+    pub off: Hidden,
+    /// The group that is open beside the menu.
+    pub open: Option<Group>,
+    /// The row of the open group the keyboard is on; `Some`: the arrow keys move in the group.
+    pub sub_highlight: Option<usize>,
+    /// "Customize menu…" is open: the list of the entries is shown instead of the menu.
+    pub customize: bool,
+    /// The row of that list the keyboard is on.
+    pub custom_highlight: Option<usize>,
 }
 
 impl State {
@@ -293,7 +335,142 @@ impl State {
             hidden: Hidden::NONE,
             plugin_entries: 0,
             module_entries: 0,
+            host: None,
+            plugin_host: 0,
+            off: Hidden::NONE,
+            open: None,
+            sub_highlight: None,
+            customize: false,
+            custom_highlight: None,
         }
+    }
+}
+
+/// A group of the menu: one row that opens its entries beside the menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Group {
+    /// The entries of the command block under the pointer (the copies are in "Copy as", the AI's
+    /// in "AI").
+    Block,
+    Pane,
+    CopyAs,
+    Search,
+    Ai,
+    /// The host list, snippets and what the built-in modules bring.
+    Tools,
+    /// What the plugins bring ("Plugin commands…" and their entries).
+    Plugins,
+}
+
+impl Group {
+    /// The groups in menu order.
+    pub const ALL: [Group; 7] = [
+        Group::Block,
+        Group::Pane,
+        Group::CopyAs,
+        Group::Search,
+        Group::Ai,
+        Group::Tools,
+        Group::Plugins,
+    ];
+
+    /// The English label (a `tr()` key).
+    pub fn label(self) -> &'static str {
+        match self {
+            Group::Block => "Command block",
+            Group::Pane => "Pane",
+            Group::CopyAs => "Copy as",
+            Group::Search => "Search",
+            Group::Ai => "AI",
+            Group::Tools => "Tools",
+            Group::Plugins => "Plugins",
+        }
+    }
+
+    fn glyph(self) -> Glyph {
+        match self {
+            Group::Block => Glyph::Prompt,
+            Group::Pane => Glyph::SplitBeside,
+            Group::CopyAs => Glyph::Copy,
+            Group::Search => Glyph::Search,
+            Group::Ai => Glyph::Sparkle,
+            Group::Tools => Glyph::List,
+            Group::Plugins => Glyph::Bolt,
+        }
+    }
+}
+
+/// Where an entry stands in the pane menu (the menu of a block's exit marker is one flat list).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Section {
+    /// At the top, always shown: copy, paste and what fits the selection or the click.
+    Top,
+    /// Under the name of the detected host; without one its entries go to the pane group.
+    Host,
+    Group(Group),
+    /// At the end, before "Customize menu…".
+    Bottom,
+}
+
+impl Section {
+    /// The sections in menu order (and in the order of the list "Customize menu…").
+    pub const ORDER: [Section; 10] = [
+        Section::Top,
+        Section::Host,
+        Section::Group(Group::Block),
+        Section::Group(Group::Pane),
+        Section::Group(Group::CopyAs),
+        Section::Group(Group::Search),
+        Section::Group(Group::Ai),
+        Section::Group(Group::Tools),
+        Section::Group(Group::Plugins),
+        Section::Bottom,
+    ];
+
+    /// The heading in the list "Customize menu…" (a `tr()` key).
+    pub fn title(self) -> &'static str {
+        match self {
+            Section::Top => "At the top",
+            Section::Host => "Host",
+            Section::Group(group) => group.label(),
+            Section::Bottom => "Settings",
+        }
+    }
+}
+
+/// The section of the entry `id` of [`ENTRIES`].
+pub fn section(id: &str) -> Section {
+    match id {
+        "edit.copy"
+        | "edit.paste"
+        | "links.open"
+        | "links.copy"
+        | "soc.iocs.copy"
+        | "soc.iocs.copy-defanged"
+        | "search.selection"
+        | "preview.selection"
+        | "soc.decode"
+        | "ai.ask" => Section::Top,
+        "hosts.connect"
+        | "hosts.note"
+        | "hosts.docs.open"
+        | "tunnels.list"
+        | "ssh.shared.disconnect" => Section::Host,
+        "edit.copy.markdown"
+        | "blocks.copy-command"
+        | "blocks.copy-output"
+        | "blocks.copy-block"
+        | "blocks.copy-markdown"
+        | "blocks.copy-evidence" => Section::Group(Group::CopyAs),
+        "search.pane" | "search.all" | "soc.iocs.find" | "soc.iocs.block" => {
+            Section::Group(Group::Search)
+        }
+        "ai.agent" | "ai.level" | "blocks.ask-ai" | "ai.docs" => Section::Group(Group::Ai),
+        "hosts.open" | "snippets.open" => Section::Group(Group::Tools),
+        "plugins.commands" => Section::Group(Group::Plugins),
+        "settings.open" => Section::Bottom,
+        id if id.starts_with("blocks.") => Section::Group(Group::Block),
+        _ => Section::Group(Group::Pane),
     }
 }
 
@@ -374,7 +551,8 @@ const fn def(
 /// 2. one arm in [`extra_id`] (or in [`BlockOp::id`] for a new `BlockOp`);
 /// 3. its own [`Message`] variant and its condition in [`extras`], and if needed one `State`
 ///    field (default off) filled in by one line in `App::finish_menu` (menu_app.rs);
-/// 4. the German label in its catalog.
+/// 4. its place in [`section`] (without one it goes to the pane group);
+/// 5. the German label in its catalog.
 ///
 /// Hiding, the settings list, the keyboard highlight, the separators and the test that every
 /// hidden entry stays reachable then cover it with no further change.
@@ -405,6 +583,13 @@ pub const ENTRIES: &[EntryDef] = &[
         "Search",
         Place::Pane,
         Elsewhere::Shortcut(Action::Search),
+        None,
+    ),
+    def(
+        "search.all",
+        "Search in all panes",
+        Place::Pane,
+        Elsewhere::Shortcut(Action::SearchAllPanes),
         None,
     ),
     def(
@@ -556,6 +741,13 @@ pub const ENTRIES: &[EntryDef] = &[
         Some("Only with a selection"),
     ),
     def(
+        "search.selection",
+        "Search for the selection",
+        Place::Pane,
+        Elsewhere::Shortcut(Action::Search),
+        Some("Only with a selection"),
+    ),
+    def(
         "preview.selection",
         "Preview file",
         Place::Pane,
@@ -603,6 +795,20 @@ pub const ENTRIES: &[EntryDef] = &[
         Place::Pane,
         Elsewhere::Palette("cmd:hosts.docs.open"),
         Some("Only when the host info of the pane has links"),
+    ),
+    def(
+        "hosts.connect",
+        "Open SSH pane",
+        Place::Pane,
+        Elsewhere::Shortcut(Action::ConnectToHost),
+        Some("Only for a detected host"),
+    ),
+    def(
+        "hosts.note",
+        "Host note…",
+        Place::Pane,
+        Elsewhere::Shortcut(Action::OpenSettings),
+        Some("Only for a detected host"),
     ),
     def(
         "links.open",
@@ -777,6 +983,11 @@ impl Hidden {
         Hidden(bits)
     }
 
+    /// The entries hidden in `self` or in `other`.
+    pub fn union(self, other: Hidden) -> Hidden {
+        Hidden(self.0 | other.0)
+    }
+
     /// Whether the entry `id` is hidden.
     pub fn hides(self, id: &str) -> bool {
         ENTRIES
@@ -818,20 +1029,29 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::CopyLink(_) => Some("links.copy"),
         Message::CopyIoc(_) => Some("soc.iocs.copy"),
         Message::CopyIocDefanged(_) => Some("soc.iocs.copy-defanged"),
-        Message::Plugin(_) | Message::Module(_) => None,
+        Message::SearchSelection(_) => Some("search.selection"),
+        Message::HostSsh(_) => Some("hosts.connect"),
+        Message::HostNote(_) => Some("hosts.note"),
+        Message::Plugin(_)
+        | Message::Module(_)
+        | Message::OpenGroup(_)
+        | Message::Customize
+        | Message::CustomizeBack
+        | Message::ToggleHidden(_)
+        | Message::ShowAll => None,
     }
 }
 
-/// Removes leading, trailing and doubled separators.
-fn tidy(items: Vec<Item>) -> Vec<Item> {
-    let mut out: Vec<Item> = Vec::with_capacity(items.len());
+/// Removes leading, trailing and doubled `separator`s.
+fn tidy<T: PartialEq>(items: Vec<T>, separator: &T) -> Vec<T> {
+    let mut out: Vec<T> = Vec::with_capacity(items.len());
     for item in items {
-        if item == Item::Separator && matches!(out.last(), None | Some(Item::Separator)) {
+        if item == *separator && out.last().is_none_or(|last| last == separator) {
             continue;
         }
         out.push(item);
     }
-    if out.last() == Some(&Item::Separator) {
+    if out.last() == Some(separator) {
         out.pop();
     }
     out
@@ -874,6 +1094,14 @@ pub fn extras(state: &State) -> Vec<Extra> {
             label: "Copy IOC defanged",
             glyph: Glyph::Copy,
             message: Message::CopyIocDefanged(pane),
+        });
+    }
+    // The selection as the query of the pane's search bar (over a block too).
+    if let (Some(pane), true, false) = (state.reset, state.can_copy, state.block_only) {
+        extras.push(Extra {
+            label: "Search for the selection",
+            glyph: Glyph::Search,
+            message: Message::SearchSelection(pane),
         });
     }
     if let Some(block) = state.block {
@@ -1081,6 +1309,23 @@ pub fn extras(state: &State) -> Vec<Extra> {
             message: Message::ToggleBookmark(pane, scrollback.line),
         });
     }
+    // The detected host: its own pane again, or the quick connect with a host of the text.
+    if let (Some((pane, own)), false) = (state.host, state.block_only) {
+        extras.push(Extra {
+            label: if own {
+                "Open SSH pane"
+            } else {
+                "Connect to host…"
+            },
+            glyph: Glyph::Server,
+            message: Message::HostSsh(pane),
+        });
+        extras.push(Extra {
+            label: "Host note…",
+            glyph: Glyph::Pencil,
+            message: Message::HostNote(pane),
+        });
+    }
     if let (Some(pane), false) = (state.tunnels, state.block_only) {
         extras.push(Extra {
             label: "SSH tunnels…",
@@ -1184,19 +1429,11 @@ fn state_items(state: &State, keymap: &Keymap) -> Vec<Item> {
             Item::Separator => true,
         })
         .collect();
-    tidy(shown)
+    tidy(shown, &Item::Separator)
 }
 
-/// Height of the extra entries including the separator before them (if entries come before).
-fn extras_height(extras: &[Extra], after_items: bool) -> f32 {
-    if extras.is_empty() {
-        return 0.0;
-    }
-    let separator = if after_items { separator_height() } else { 0.0 };
-    separator + extras.len() as f32 * item_height()
-}
-
-/// The menu entries in display order; the shortcut texts come from the keymap.
+/// The regular entries (app actions with their shortcuts) in their order; the shortcut texts
+/// come from the keymap. Each one goes to its [`section`].
 pub fn items(can_copy: bool, keymap: &Keymap) -> Vec<Item> {
     let entry = |action: Action, label, enabled| {
         Item::Entry(Entry {
@@ -1209,14 +1446,15 @@ pub fn items(can_copy: bool, keymap: &Keymap) -> Vec<Item> {
     vec![
         entry(Action::Copy, "Copy", can_copy),
         entry(Action::Paste, "Paste", true),
-        entry(Action::SelectAll, "Select all", true),
         entry(Action::Search, "Search", true),
+        entry(Action::SearchAllPanes, "Search in all panes", true),
         Item::Separator,
         entry(Action::SplitBelow, "Split below", true),
         entry(Action::SplitBeside, "Split beside", true),
         Item::Separator,
         entry(Action::RenamePane, "Rename pane", true),
         entry(Action::ClosePane, "Close pane", true),
+        entry(Action::SelectAll, "Select all", true),
         Item::Separator,
         entry(Action::OpenHostList, "Open host list…", true),
         entry(Action::OpenSnippets, "Snippets…", true),
@@ -1224,28 +1462,449 @@ pub fn items(can_copy: bool, keymap: &Keymap) -> Vec<Item> {
     ]
 }
 
-/// Size of the menu in pixels (fixed width, height from the entries).
-pub fn menu_size(items: &[Item]) -> Size {
-    let content: f32 = items
-        .iter()
-        .map(|item| match item {
-            Item::Entry(_) => item_height(),
-            Item::Separator => separator_height(),
+/// One entry as the menu shows it: a regular entry with its shortcut, or an extra.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    /// The English label (a `tr()` key); empty for the entries of plugins and modules (their
+    /// labels come from the app, see [`Labels`]).
+    pub label: &'static str,
+    pub glyph: Glyph,
+    pub shortcut: String,
+    /// What it sends; `None` for a disabled entry (Copy without a selection).
+    pub message: Option<Message>,
+    /// Drawn in the warning colour (Close pane).
+    pub danger: bool,
+    /// A regular entry (an app action): in a group they stand apart from the extras.
+    pub regular: bool,
+}
+
+/// Everything the menu offers for `state`, each entry with the section it stands in: the
+/// regular entries first, then the extras, both in their own order.
+fn offered(state: &State, keymap: &Keymap) -> Vec<(Section, Choice)> {
+    let regular = state_items(state, keymap)
+        .into_iter()
+        .filter_map(|item| match item {
+            Item::Entry(entry) => Some((
+                section(entry.action.id()),
+                Choice {
+                    label: entry.label,
+                    glyph: glyph(entry.action),
+                    message: entry.enabled.then_some(Message::Choose(entry.action)),
+                    danger: entry.action == Action::ClosePane,
+                    shortcut: entry.shortcut,
+                    regular: true,
+                },
+            )),
+            Item::Separator => None,
+        });
+    let extras = extras(state).into_iter().map(|extra| {
+        (
+            extra_section(state, &extra.message),
+            Choice {
+                label: extra.label,
+                glyph: extra.glyph,
+                shortcut: String::new(),
+                message: Some(extra.message),
+                danger: false,
+                regular: false,
+            },
+        )
+    });
+    regular
+        .chain(extras)
+        .map(|(section, choice)| {
+            // Without a host its entries (tunnels, shared connection, documentation) belong to
+            // the pane.
+            let section = match section {
+                Section::Host if state.host.is_none() => Section::Group(Group::Pane),
+                section => section,
+            };
+            (section, choice)
         })
-        .sum();
-    Size::new(menu_width(), content + 2.0 * menu_padding())
+        .collect()
 }
 
-/// Size of the menu for `state`: its entries and the extra entries after them.
+/// The section of an extra: by its id; a plugin's entry that reads the host in the host
+/// section, the others among the plugins; a module's entry among the tools.
+fn extra_section(state: &State, message: &Message) -> Section {
+    match message {
+        Message::Plugin(index) => {
+            let host = state.plugin_host & 1u16.checked_shl(u32::from(*index)).unwrap_or(0) != 0;
+            if host && state.host.is_some() {
+                Section::Host
+            } else {
+                Section::Group(Group::Plugins)
+            }
+        }
+        Message::Module(_) => Section::Group(Group::Tools),
+        message => extra_id(message).map_or(Section::Group(Group::Pane), section),
+    }
+}
+
+/// A line of a menu card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Line {
+    Choice(Choice),
+    /// The name of the detected host above its section (the text comes from the app).
+    Heading,
+    /// The row of a group: it opens the group beside the menu.
+    Group(Group),
+    /// "Customize menu…".
+    Customize,
+    Separator,
+}
+
+/// The lines of the menu card: the top entries; the host's section under its name; a row per
+/// group that has entries; the bottom entries and "Customize menu…". The menu of a block's exit
+/// marker is its entries in one flat list.
+pub fn lines(state: &State, keymap: &Keymap) -> Vec<Line> {
+    let offered = offered(state, keymap);
+    if state.block_only {
+        return offered
+            .into_iter()
+            .map(|(_, choice)| Line::Choice(choice))
+            .collect();
+    }
+    let of = |wanted: Section| -> Vec<Line> {
+        offered
+            .iter()
+            .filter(|(section, _)| *section == wanted)
+            .map(|(_, choice)| Line::Choice(choice.clone()))
+            .collect()
+    };
+    let mut lines = of(Section::Top);
+    lines.push(Line::Separator);
+    let host = of(Section::Host);
+    if !host.is_empty() {
+        lines.push(Line::Heading);
+        lines.extend(host);
+        lines.push(Line::Separator);
+    }
+    lines.extend(
+        Group::ALL
+            .into_iter()
+            .filter(|group| {
+                offered
+                    .iter()
+                    .any(|(section, _)| *section == Section::Group(*group))
+            })
+            .map(Line::Group),
+    );
+    lines.push(Line::Separator);
+    lines.extend(of(Section::Bottom));
+    lines.push(Line::Customize);
+    tidy(lines, &Line::Separator)
+}
+
+/// The lines of `group` beside the menu: its regular entries, then its extras.
+pub fn group_lines(state: &State, keymap: &Keymap, group: Group) -> Vec<Line> {
+    if state.block_only {
+        return Vec::new();
+    }
+    let (regular, extra): (Vec<Choice>, Vec<Choice>) = offered(state, keymap)
+        .into_iter()
+        .filter(|(section, _)| *section == Section::Group(group))
+        .map(|(_, choice)| choice)
+        .partition(|choice| choice.regular);
+    let mut lines: Vec<Line> = regular.into_iter().map(Line::Choice).collect();
+    lines.push(Line::Separator);
+    lines.extend(extra.into_iter().map(Line::Choice));
+    tidy(lines, &Line::Separator)
+}
+
+/// What a row does when it is chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Send(Message),
+    Open(Group),
+    Customize,
+}
+
+/// The rows of `lines` that can be highlighted, in order (headings and separators do not
+/// count); `None` for a disabled entry.
+fn targets(lines: &[Line]) -> Vec<Option<Target>> {
+    lines
+        .iter()
+        .filter_map(|line| match line {
+            Line::Choice(choice) => Some(choice.message.map(Target::Send)),
+            Line::Group(group) => Some(Some(Target::Open(*group))),
+            Line::Customize => Some(Some(Target::Customize)),
+            Line::Heading | Line::Separator => None,
+        })
+        .collect()
+}
+
+/// The rows of the menu card; the keyboard highlight is an index into this list.
+pub fn rows(state: &State, keymap: &Keymap) -> Vec<Option<Target>> {
+    targets(&lines(state, keymap))
+}
+
+/// The rows of `group`; the group's keyboard highlight is an index into this list.
+pub fn group_rows(state: &State, keymap: &Keymap, group: Group) -> Vec<Option<Target>> {
+    targets(&group_lines(state, keymap, group))
+}
+
+/// What every entry the menu offers sends, in groups too, in order: regular entries first,
+/// then the extras; `None` for a disabled entry.
+pub fn choices(state: &State, keymap: &Keymap) -> Vec<Option<Message>> {
+    offered(state, keymap)
+        .into_iter()
+        .map(|(_, choice)| choice.message)
+        .collect()
+}
+
+/// A line of the list "Customize menu…".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CustomLine {
+    /// Back to the menu.
+    Back,
+    Heading(Section),
+    /// The entry with this [`ENTRIES`] id: ticked while it is shown.
+    Toggle(&'static EntryDef),
+    /// "Show all again", while something is hidden.
+    ShowAll,
+}
+
+/// The lines of the list "Customize menu…": every entry that can be hidden, by section, without
+/// those of modules that are off.
+pub fn custom_lines(state: &State) -> Vec<CustomLine> {
+    let mut lines = vec![CustomLine::Back];
+    let offered = |entry: &&EntryDef| entry.hideable && !state.off.hides(entry.id);
+    for place in Section::ORDER {
+        let mut entries = ENTRIES
+            .iter()
+            .filter(offered)
+            .filter(|entry| section(entry.id) == place)
+            .peekable();
+        if entries.peek().is_some() {
+            lines.push(CustomLine::Heading(place));
+            lines.extend(entries.map(CustomLine::Toggle));
+        }
+    }
+    if ENTRIES
+        .iter()
+        .filter(offered)
+        .any(|entry| state.hidden.hides(entry.id))
+    {
+        lines.push(CustomLine::ShowAll);
+    }
+    lines
+}
+
+/// What the rows of the list "Customize menu…" send (headings do not count); its keyboard
+/// highlight is an index into this list.
+pub fn custom_rows(state: &State) -> Vec<Option<Message>> {
+    custom_lines(state)
+        .into_iter()
+        .filter_map(|line| match line {
+            CustomLine::Back => Some(Some(Message::CustomizeBack)),
+            CustomLine::Heading(_) => None,
+            CustomLine::Toggle(entry) => Some(Some(Message::ToggleHidden(entry.id))),
+            CustomLine::ShowAll => Some(Some(Message::ShowAll)),
+        })
+        .collect()
+}
+
+/// A key of the open menu, as the menu sees it (Space works as Enter).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NavKey {
+    Up,
+    Down,
+    Home,
+    End,
+    Left,
+    Right,
+    Enter,
+    Escape,
+}
+
+/// What a key did in the open menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// The highlight moved, a group or the list opened or closed: the menu stays.
+    Moved,
+    /// An entry was chosen.
+    Send(Message),
+}
+
+/// A key in the open menu: Up, Down, Home and End move the highlight of the menu, of the open
+/// group or of the list "Customize menu…"; Enter (and Right on a group's row) opens the group
+/// with its first row highlighted; Left and Escape close it again (the highlight goes back to
+/// its row), in the list they go back to the menu. `main` is the highlight of the menu card.
+/// `None`: the key is not the menu's (Escape with nothing open, Enter with nothing
+/// highlighted): the caller closes the menu.
+pub fn navigate(
+    state: &mut State,
+    main: &mut Option<usize>,
+    keymap: &Keymap,
+    key: NavKey,
+) -> Option<Step> {
+    if state.customize {
+        let rows = custom_rows(state);
+        match key {
+            NavKey::Up | NavKey::Down | NavKey::Home | NavKey::End => {
+                state.custom_highlight = moved(&rows, state.custom_highlight, key);
+            }
+            NavKey::Enter => {
+                if let Some(message) = state
+                    .custom_highlight
+                    .and_then(|index| rows.get(index).copied().flatten())
+                {
+                    return Some(Step::Send(message));
+                }
+            }
+            NavKey::Left | NavKey::Escape => leave_customize(state, main, keymap),
+            NavKey::Right => {}
+        }
+        return Some(Step::Moved);
+    }
+    if let (Some(group), Some(current)) = (state.open, state.sub_highlight) {
+        let rows = group_rows(state, keymap, group);
+        match key {
+            NavKey::Up | NavKey::Down | NavKey::Home | NavKey::End => {
+                state.sub_highlight = moved(&rows, Some(current), key);
+            }
+            NavKey::Enter => {
+                if let Some(Some(Target::Send(message))) = rows.get(current) {
+                    return Some(Step::Send(*message));
+                }
+            }
+            NavKey::Left | NavKey::Escape => {
+                state.open = None;
+                state.sub_highlight = None;
+                *main = row_of(state, keymap, Target::Open(group));
+            }
+            NavKey::Right => {}
+        }
+        return Some(Step::Moved);
+    }
+    let rows = rows(state, keymap);
+    let current = main.and_then(|index| rows.get(index).copied().flatten());
+    match key {
+        NavKey::Up | NavKey::Down | NavKey::Home | NavKey::End => {
+            *main = moved(&rows, *main, key);
+            state.open = None;
+        }
+        NavKey::Right => match (current, state.open) {
+            (Some(Target::Open(group)), _) | (_, Some(group)) => open_group(state, keymap, group),
+            _ => {}
+        },
+        NavKey::Enter => match current {
+            Some(Target::Send(message)) => return Some(Step::Send(message)),
+            Some(Target::Open(group)) => open_group(state, keymap, group),
+            Some(Target::Customize) => enter_customize(state),
+            None => return None,
+        },
+        NavKey::Left => state.open = None,
+        NavKey::Escape if state.open.is_some() => state.open = None,
+        NavKey::Escape => return None,
+    }
+    Some(Step::Moved)
+}
+
+/// The highlight after a move key (see [`step_highlight`] and [`edge_highlight`]).
+fn moved<T>(rows: &[Option<T>], current: Option<usize>, key: NavKey) -> Option<usize> {
+    match key {
+        NavKey::Down => step_highlight(rows, current, 1),
+        NavKey::Up => step_highlight(rows, current, -1),
+        NavKey::Home => edge_highlight(rows, false),
+        NavKey::End => edge_highlight(rows, true),
+        _ => current,
+    }
+}
+
+/// The index of the menu card's row that does `target`.
+fn row_of(state: &State, keymap: &Keymap, target: Target) -> Option<usize> {
+    rows(state, keymap)
+        .iter()
+        .position(|row| *row == Some(target))
+}
+
+/// Opens `group` from the keyboard: its first row that can be chosen is highlighted.
+fn open_group(state: &mut State, keymap: &Keymap, group: Group) {
+    state.open = Some(group);
+    state.sub_highlight = edge_highlight(&group_rows(state, keymap, group), false);
+}
+
+/// Opens `group` for the pointer (a click on its row or the pointer over it): nothing in it is
+/// highlighted, the menu's highlight goes to the group's row.
+pub fn open_by_pointer(state: &mut State, main: &mut Option<usize>, keymap: &Keymap, group: Group) {
+    if state.open != Some(group) {
+        state.open = Some(group);
+        state.sub_highlight = None;
+    }
+    *main = row_of(state, keymap, Target::Open(group));
+}
+
+/// Shows the list "Customize menu…" instead of the menu, its first row highlighted.
+pub fn enter_customize(state: &mut State) {
+    state.open = None;
+    state.sub_highlight = None;
+    state.customize = true;
+    state.custom_highlight = edge_highlight(&custom_rows(state), false);
+}
+
+/// Back from the list to the menu, with "Customize menu…" highlighted.
+pub fn leave_customize(state: &mut State, main: &mut Option<usize>, keymap: &Keymap) {
+    state.customize = false;
+    state.custom_highlight = None;
+    *main = row_of(state, keymap, Target::Customize);
+}
+
+/// Height of a host heading.
+fn heading_height() -> f32 {
+    item_height() * 0.8
+}
+
+/// The height of a line and whether it is a row that can be highlighted.
+fn line_height(line: &Line) -> (f32, bool) {
+    match line {
+        Line::Choice(_) | Line::Group(_) | Line::Customize => (item_height(), true),
+        Line::Heading => (heading_height(), false),
+        Line::Separator => (separator_height(), false),
+    }
+}
+
+/// The same for a line of the list "Customize menu…".
+fn custom_line_height(line: &CustomLine) -> (f32, bool) {
+    match line {
+        CustomLine::Heading(_) => (heading_height(), false),
+        CustomLine::Back | CustomLine::Toggle(_) | CustomLine::ShowAll => (item_height(), true),
+    }
+}
+
+/// The size of a card of `width` with lines of `heights`.
+fn card_size(width: f32, heights: &[(f32, bool)]) -> Size {
+    let content: f32 = heights.iter().map(|(height, _)| height).sum();
+    Size::new(width, content + 2.0 * menu_padding())
+}
+
+fn lines_size(lines: &[Line]) -> Size {
+    card_size(
+        menu_width(),
+        &lines.iter().map(line_height).collect::<Vec<_>>(),
+    )
+}
+
+/// The list "Customize menu…" is a little wider than the menu: no shortcuts, longer labels.
+fn custom_width() -> f32 {
+    menu_width() + dim::scaled(48.0)
+}
+
+fn custom_size(lines: &[CustomLine]) -> Size {
+    card_size(
+        custom_width(),
+        &lines.iter().map(custom_line_height).collect::<Vec<_>>(),
+    )
+}
+
+/// Size of the menu card for `state` (the list "Customize menu…" while it is open).
 pub fn size(state: &State, keymap: &Keymap) -> Size {
-    size_of(&state_items(state, keymap), &extras(state))
-}
-
-/// The size of a card with `items` and `extras`.
-fn size_of(items: &[Item], extras: &[Extra]) -> Size {
-    let mut size = menu_size(items);
-    size.height += extras_height(extras, !items.is_empty());
-    size
+    if state.customize {
+        custom_size(&custom_lines(state))
+    } else {
+        lines_size(&lines(state, keymap))
+    }
 }
 
 /// Top-left corner of the menu: at the mouse position, but shifted so it lies fully inside
@@ -1257,11 +1916,53 @@ fn place(position: Point, menu: Size, window: Size, gap: f32) -> Point {
     Point::new(x, y)
 }
 
+/// Top-left corner of an open group of `size`: right beside the menu card (at `menu` with
+/// `menu_size`), its first row level with the group's row at `row_top`; on the left side where
+/// the window has no room on the right, and shifted up to lie inside the window.
+fn beside(menu: Point, menu_size: Size, size: Size, row_top: f32, window: Size) -> Point {
+    let gap = dim::space_xxs();
+    let right = menu.x + menu_size.width + gap;
+    let x = if right + size.width <= window.width - edge_gap() {
+        right
+    } else {
+        (menu.x - size.width - gap).max(0.0)
+    };
+    let y = (row_top - menu_padding())
+        .min(window.height - size.height - edge_gap())
+        .max(0.0);
+    Point::new(x, y)
+}
+
 /// `size`, or less where the window is too small for a card with `gap` to its edges: the
 /// height shrinks (the card scrolls), the width stays.
 fn fit(size: Size, window: Size, gap: f32) -> Size {
     let room = (window.height - 2.0 * gap.max(edge_gap())).max(0.0);
     Size::new(size.width, size.height.min(room))
+}
+
+/// `card` as a layer over the whole window with its top-left corner at `origin`.
+fn positioned<'a, M: 'a>(origin: Point, card: Element<'a, M>) -> Element<'a, M> {
+    container(opaque(card))
+        .padding(Padding {
+            top: origin.y,
+            left: origin.x,
+            right: 0.0,
+            bottom: 0.0,
+        })
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+/// The layer under the cards: a click outside them sends `close`.
+fn closing<'a, M: Clone + 'a>(layers: Element<'a, M>, close: M) -> Element<'a, M> {
+    // Not `None` outside the card: the window below sees no pointer, so no tooltip of
+    // its buttons opens over the menu.
+    mouse_area(layers)
+        .on_press(close.clone())
+        .on_right_press(close)
+        .interaction(iced::mouse::Interaction::Idle)
+        .into()
 }
 
 /// A menu `card` of `size` as a layer over the whole window, at `position` but shifted to lie
@@ -1278,22 +1979,7 @@ pub(crate) fn anchored<'a, M: Clone + 'a>(
     responsive(move |window| {
         let size = fit(size, window, gap);
         let origin = place(position, size, window, gap);
-        let positioned = container(opaque(card(size)))
-            .padding(Padding {
-                top: origin.y,
-                left: origin.x,
-                right: 0.0,
-                bottom: 0.0,
-            })
-            .width(Length::Fill)
-            .height(Length::Fill);
-        // Not `None` outside the card: the window below sees no pointer, so no tooltip of
-        // its buttons opens over the menu.
-        mouse_area(positioned)
-            .on_press(close.clone())
-            .on_right_press(close.clone())
-            .interaction(iced::mouse::Interaction::Idle)
-            .into()
+        closing(positioned(origin, card(size)), close.clone())
     })
     .into()
 }
@@ -1311,62 +1997,52 @@ fn edge_gap() -> f32 {
     dim::space_s()
 }
 
-/// The id of the scrollable of a menu that is taller than the window.
+/// The ids of the scrollables of cards that are taller than the window.
 const SCROLL_ID: &str = "context-menu-scroll";
+const GROUP_SCROLL_ID: &str = "context-menu-group-scroll";
+const CUSTOM_SCROLL_ID: &str = "context-menu-custom-scroll";
 
-/// The scroll offset that puts row `index` (a position in [`choices`]) in the middle of the
-/// shown part of the menu, as far as the content allows. Zero when the whole menu is shown.
-fn scroll_offset_of(items: &[Item], extras: &[Extra], index: usize, shown: f32) -> f32 {
+/// The scroll offset that puts row `index` (counting only the rows that can be highlighted
+/// among `heights`) in the middle of the `shown` part of a card, as far as the content allows.
+/// Zero when the whole card is shown.
+fn scroll_offset(heights: &[(f32, bool)], index: usize, shown: f32) -> f32 {
+    let content: f32 = heights.iter().map(|(height, _)| height).sum();
     let mut top = 0.0;
     let mut seen = 0;
     let mut row = None;
-    for item in items {
-        match item {
-            Item::Entry(_) if seen == index => {
-                row = Some(top);
+    for (height, choosable) in heights {
+        if *choosable {
+            if seen == index {
+                row = Some((top, *height));
                 break;
             }
-            Item::Entry(_) => {
-                seen += 1;
-                top += item_height();
-            }
-            Item::Separator => top += separator_height(),
+            seen += 1;
         }
+        top += height;
     }
-    if row.is_none() && !extras.is_empty() {
-        top += if items.is_empty() {
-            0.0
-        } else {
-            separator_height()
-        };
-        row = Some(top + (index - seen).min(extras.len() - 1) as f32 * item_height());
-    }
-    let content = items_height(items) + extras_height(extras, !items.is_empty());
-    let middle = row.unwrap_or(0.0) + item_height() / 2.0 - shown / 2.0;
+    let Some((top, height)) = row else {
+        return 0.0;
+    };
+    let middle = top + height / 2.0 - shown / 2.0;
     middle.clamp(0.0, (content - shown).max(0.0))
 }
 
-fn items_height(items: &[Item]) -> f32 {
-    menu_size(items).height - 2.0 * menu_padding()
-}
-
-/// Scrolls the open menu so that the highlighted row `index` is in view: nothing to do when the
-/// whole menu fits the window.
-pub fn scroll_to_row<M: 'static>(
-    state: &State,
-    keymap: &Keymap,
+/// The task that scrolls the card `id` of lines of `heights`, drawn in `window`, to row `index`;
+/// none when the whole card fits.
+fn scroll_card<M: 'static>(
+    id: &'static str,
+    heights: &[(f32, bool)],
     window: Size,
     index: usize,
 ) -> iced::Task<M> {
-    let (items, extras) = (state_items(state, keymap), extras(state));
-    let full = size_of(&items, &extras);
+    let full = card_size(0.0, heights);
     let shown = fit(full, window, edge_gap());
     if shown.height >= full.height {
         return iced::Task::none();
     }
-    let offset = scroll_offset_of(&items, &extras, index, shown.height - 2.0 * menu_padding());
+    let offset = scroll_offset(heights, index, shown.height - 2.0 * menu_padding());
     iced::widget::operation::scroll_to(
-        iced::widget::Id::new(SCROLL_ID),
+        iced::widget::Id::new(id),
         iced::widget::operation::AbsoluteOffset {
             x: None,
             y: Some(offset),
@@ -1374,18 +2050,33 @@ pub fn scroll_to_row<M: 'static>(
     )
 }
 
-/// What each selectable row sends, in display order (separators do not count); `None` for a
-/// disabled entry. The keyboard highlight is an index into this list.
-pub fn choices(state: &State, keymap: &Keymap) -> Vec<Option<Message>> {
-    let entries = state_items(state, keymap)
-        .into_iter()
-        .filter_map(|item| match item {
-            Item::Entry(entry) => Some(entry.enabled.then_some(Message::Choose(entry.action))),
-            Item::Separator => None,
-        });
-    entries
-        .chain(extras(state).into_iter().map(|extra| Some(extra.message)))
-        .collect()
+/// Scrolls the card the keyboard is in (the list "Customize menu…", the open group or the menu
+/// with its highlight `main`) so that its highlighted row is in view.
+pub fn scroll_to_highlight<M: 'static>(
+    state: &State,
+    keymap: &Keymap,
+    window: Size,
+    main: Option<usize>,
+) -> iced::Task<M> {
+    if state.customize {
+        let heights: Vec<_> = custom_lines(state).iter().map(custom_line_height).collect();
+        return state
+            .custom_highlight
+            .map_or_else(iced::Task::none, |index| {
+                scroll_card(CUSTOM_SCROLL_ID, &heights, window, index)
+            });
+    }
+    if let (Some(group), Some(index)) = (state.open, state.sub_highlight) {
+        let heights: Vec<_> = group_lines(state, keymap, group)
+            .iter()
+            .map(line_height)
+            .collect();
+        return scroll_card(GROUP_SCROLL_ID, &heights, window, index);
+    }
+    let heights: Vec<_> = lines(state, keymap).iter().map(line_height).collect();
+    main.map_or_else(iced::Task::none, |index| {
+        scroll_card(SCROLL_ID, &heights, window, index)
+    })
 }
 
 /// Where the highlight goes after a key: `delta` rows down (negative: up), wrapping and
@@ -1420,98 +2111,324 @@ pub fn edge_highlight<T>(choices: &[Option<T>], last: bool) -> Option<usize> {
     }
 }
 
-/// The menu as an overlay over the whole window; a click outside closes it.
-/// `anim` is the appearance progress of the card (0..1); `highlight` the row the keyboard is on;
-/// `plugins` the labels of the plugins' entries (`Message::Plugin`), `modules` those of the
-/// entries modules brought (`Message::Module`).
+/// The texts of the open menu that come from the app.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Labels {
+    /// The labels of the plugins' entries (`Message::Plugin` indexes them).
+    pub plugins: Vec<String>,
+    /// Those of the entries modules brought (`Message::Module`).
+    pub modules: Vec<String>,
+    /// The name of the detected host, the heading of its section.
+    pub host: String,
+}
+
+/// The menu as an overlay over the whole window, with the open group beside it (or the list
+/// "Customize menu…" in its place); a click outside closes it. `anim` is the appearance
+/// progress of the card (0..1); `highlight` the row of the menu card the keyboard is on.
 pub fn overlay<'a>(
     state: State,
     keymap: &Keymap,
     anim: f32,
     highlight: Option<usize>,
-    plugins: Vec<String>,
-    modules: Vec<String>,
+    labels: Labels,
 ) -> Element<'a, Message> {
-    let items = state_items(&state, keymap);
-    let extras = extras(&state);
-    let size = size_of(&items, &extras);
-    anchored(
-        state.position,
-        size,
-        edge_gap(),
-        Message::Close,
-        move |shown| {
-            menu_widget(
-                &items,
-                &extras,
-                &plugins,
-                &modules,
-                shown,
-                shown.height < size.height,
+    if state.customize {
+        let lines = custom_lines(&state);
+        let size = custom_size(&lines);
+        return anchored(
+            state.position,
+            size,
+            edge_gap(),
+            Message::Close,
+            move |shown| custom_widget(&lines, &state, shown, shown.height < size.height, anim),
+        );
+    }
+    let lines = lines(&state, keymap);
+    let size = lines_size(&lines);
+    let group = state.open.map(|group| {
+        let lines = group_lines(&state, keymap, group);
+        let size = lines_size(&lines);
+        (group, lines, size)
+    });
+    responsive(move |window| {
+        let shown = fit(size, window, edge_gap());
+        let origin = place(state.position, shown, window, edge_gap());
+        let card = lines_widget(
+            &lines,
+            &labels,
+            Card {
+                size: shown,
+                scrolls: shown.height < size.height,
                 anim,
-                highlight,
-            )
-        },
-    )
+                scroll_id: SCROLL_ID,
+            },
+            highlight,
+            state.open,
+        );
+        let mut layers = vec![positioned(origin, card)];
+        if let Some((group, group_lines, group_size)) =
+            group.as_ref().filter(|(_, lines, _)| !lines.is_empty())
+        {
+            let group_shown = fit(*group_size, window, edge_gap());
+            let row_top = origin.y + menu_padding() + top_of(&lines, Line::Group(*group));
+            let corner = beside(origin, shown, group_shown, row_top, window);
+            let card = lines_widget(
+                group_lines,
+                &labels,
+                Card {
+                    size: group_shown,
+                    scrolls: group_shown.height < group_size.height,
+                    anim,
+                    scroll_id: GROUP_SCROLL_ID,
+                },
+                state.sub_highlight,
+                None,
+            );
+            layers.push(positioned(corner, card));
+        }
+        closing(
+            iced::widget::Stack::with_children(layers)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into(),
+            Message::Close,
+        )
+    })
+    .into()
 }
 
-/// The card of `items` and `extras`, drawn in `size` (`size_of` them, or less: then the rows
-/// scroll, `scrolls`).
-#[allow(
-    clippy::too_many_arguments,
-    reason = "one card: its rows, their sources, size, scrolling, fade and highlight"
-)]
-fn menu_widget<'a>(
-    items: &[Item],
-    extras: &[Extra],
-    plugins: &[String],
-    modules: &[String],
+/// The distance from the top of the rows to the line `wanted` (0 if it is not there).
+fn top_of(lines: &[Line], wanted: Line) -> f32 {
+    lines
+        .iter()
+        .take_while(|line| **line != wanted)
+        .map(|line| line_height(line).0)
+        .sum()
+}
+
+/// How a card is drawn: its size (less than its content when it `scrolls`), its fade and the id
+/// of its scrollable.
+#[derive(Clone, Copy)]
+struct Card {
     size: Size,
     scrolls: bool,
     anim: f32,
-    highlight: Option<usize>,
-) -> Element<'a, Message> {
-    let mut row_index = 0;
-    let mut rows: Vec<Element<'a, Message>> = items
-        .iter()
-        .map(|item| match item {
-            Item::Entry(entry) => {
-                row_index += 1;
-                entry_widget(entry.clone(), highlight == Some(row_index - 1))
-            }
-            Item::Separator => separator(),
-        })
-        .collect();
-    if !extras.is_empty() {
-        if !items.is_empty() {
-            rows.push(separator());
-        }
-        for extra in extras {
-            row_index += 1;
-            rows.push(extra_widget(
-                extra,
-                plugins,
-                modules,
-                highlight == Some(row_index - 1),
-            ));
-        }
-    }
-    let rows: Element<'a, Message> = if scrolls {
+    scroll_id: &'static str,
+}
+
+/// The card of `rows`.
+fn card_widget<'a>(rows: Vec<Element<'a, Message>>, card: Card) -> Element<'a, Message> {
+    let rows: Element<'a, Message> = if card.scrolls {
         // Room for the scroll bar beside the shortcuts.
         iced::widget::scrollable(container(column(rows).spacing(0)).padding(Padding {
             right: 10.0,
             ..Padding::ZERO
         }))
-        .id(iced::widget::Id::new(SCROLL_ID))
+        .id(iced::widget::Id::new(card.scroll_id))
         .into()
     } else {
         column(rows).spacing(0).into()
     };
-    overlay::card(rows, CardKind::Menu, anim)
+    overlay::card(rows, CardKind::Menu, card.anim)
         .padding(menu_padding())
-        .width(Length::Fixed(size.width))
-        .height(Length::Fixed(size.height))
+        .width(Length::Fixed(card.size.width))
+        .height(Length::Fixed(card.size.height))
         .into()
+}
+
+/// The card of the menu's or a group's `lines`; `highlight` is the row the keyboard is on,
+/// `open` the group that is open beside it (its row stays highlighted).
+fn lines_widget<'a>(
+    lines: &[Line],
+    labels: &Labels,
+    card: Card,
+    highlight: Option<usize>,
+    open: Option<Group>,
+) -> Element<'a, Message> {
+    let mut index = 0;
+    let mut next = || {
+        index += 1;
+        highlight == Some(index - 1)
+    };
+    let rows = lines
+        .iter()
+        .map(|line| match line {
+            Line::Separator => separator(),
+            Line::Heading => heading_widget(labels.host.clone()),
+            Line::Choice(choice) => choice_widget(choice, labels, next()),
+            Line::Group(group) => {
+                let highlighted = next() || open == Some(*group);
+                group_widget(*group, highlighted)
+            }
+            Line::Customize => row_widget(
+                Glyph::Eye,
+                "Customize menu…",
+                "",
+                true,
+                false,
+                next(),
+                Some(Message::Customize),
+            ),
+        })
+        .collect();
+    card_widget(rows, card)
+}
+
+/// The card of the list "Customize menu…".
+fn custom_widget<'a>(
+    lines: &[CustomLine],
+    state: &State,
+    size: Size,
+    scrolls: bool,
+    anim: f32,
+) -> Element<'a, Message> {
+    let mut index = 0;
+    let mut next = || {
+        index += 1;
+        state.custom_highlight == Some(index - 1)
+    };
+    let t = theme::tokens();
+    let rows = lines
+        .iter()
+        .map(|line| match line {
+            CustomLine::Back => plain_row(
+                crate::ui::icon(crate::ui::Name::ChevronLeft, 14.0, t.text_tertiary),
+                tr("Back").to_owned(),
+                t.text,
+                None,
+                Message::CustomizeBack,
+                next(),
+            ),
+            CustomLine::Heading(section) => heading_widget(tr(section.title()).to_owned()),
+            CustomLine::Toggle(entry) => {
+                let shown = !state.hidden.hides(entry.id);
+                plain_row(
+                    overlay::checkbox_mark(shown),
+                    tr(entry.label).to_owned(),
+                    if shown { t.text } else { t.text_tertiary },
+                    None,
+                    Message::ToggleHidden(entry.id),
+                    next(),
+                )
+            }
+            CustomLine::ShowAll => row_widget(
+                Glyph::Eye,
+                "Show all again",
+                "",
+                true,
+                false,
+                next(),
+                Some(Message::ShowAll),
+            ),
+        })
+        .collect();
+    card_widget(
+        rows,
+        Card {
+            size,
+            scrolls,
+            anim,
+            scroll_id: CUSTOM_SCROLL_ID,
+        },
+    )
+}
+
+/// The name above a section (the host's, or a section's in the list "Customize menu…").
+fn heading_widget<'a>(title: String) -> Element<'a, Message> {
+    container(
+        text(title)
+            .size(dim::font_caption())
+            .color(theme::tokens().text_tertiary)
+            .wrapping(text::Wrapping::None),
+    )
+    .padding([0.0, dim::space_m()])
+    .width(Length::Fill)
+    .center_y(Length::Fixed(heading_height()))
+    .clip(true)
+    .into()
+}
+
+/// A row with `leading` (an icon or a tick box), `label` in `color`, `trailing` at the right.
+fn plain_row<'a>(
+    leading: Element<'a, Message>,
+    label: String,
+    color: iced::Color,
+    trailing: Option<Element<'a, Message>>,
+    on_press: Message,
+    highlighted: bool,
+) -> Element<'a, Message> {
+    let mut content = row![
+        leading,
+        text(label)
+            .size(dim::font_ui())
+            .color(color)
+            .width(Length::Fill)
+            .wrapping(text::Wrapping::None),
+    ]
+    .spacing(dim::scaled(10.0))
+    .align_y(iced::Alignment::Center);
+    if let Some(trailing) = trailing {
+        content = content.push(trailing);
+    }
+    button(container(content).center_y(Length::Fill))
+        .on_press(on_press)
+        .width(Length::Fill)
+        .height(Length::Fixed(item_height()))
+        .padding([0.0, dim::space_m()])
+        .style(overlay::row_style(highlighted, dim::radius_button()))
+        .into()
+}
+
+/// The row of a group: its icon, its name and an arrow; a click or the pointer opens it.
+fn group_widget<'a>(group: Group, highlighted: bool) -> Element<'a, Message> {
+    let t = theme::tokens();
+    let open = Message::OpenGroup(group);
+    let row = plain_row(
+        icons::icon(group.glyph(), t.text_tertiary, dim::scaled(15.0)),
+        tr(group.label()).to_owned(),
+        t.text,
+        Some(crate::ui::icon(
+            crate::ui::Name::ChevronRight,
+            12.0,
+            t.text_weak,
+        )),
+        open,
+        highlighted,
+    );
+    mouse_area(row).on_enter(open).into()
+}
+
+/// The row of an entry.
+fn choice_widget<'a>(choice: &Choice, labels: &Labels, highlighted: bool) -> Element<'a, Message> {
+    let enabled = choice.message.is_some();
+    match choice.message {
+        Some(Message::Plugin(index)) | Some(Message::Module(index)) => {
+            let list = if matches!(choice.message, Some(Message::Plugin(_))) {
+                &labels.plugins
+            } else {
+                &labels.modules
+            };
+            let label = list.get(usize::from(index)).cloned().unwrap_or_default();
+            row_widget_text(
+                choice.glyph,
+                label,
+                "",
+                true,
+                false,
+                highlighted,
+                choice.message,
+            )
+        }
+        _ => row_widget(
+            choice.glyph,
+            choice.label,
+            &choice.shortcut,
+            enabled,
+            choice.danger,
+            highlighted,
+            choice.message,
+        ),
+    }
 }
 
 /// The icon of an entry.
@@ -1520,7 +2437,7 @@ fn glyph(action: Action) -> Glyph {
         Action::Copy => Glyph::Copy,
         Action::Paste => Glyph::Paste,
         Action::SelectAll => Glyph::SelectAll,
-        Action::Search => Glyph::Search,
+        Action::Search | Action::SearchAllPanes => Glyph::Search,
         Action::SplitBeside => Glyph::SplitBeside,
         Action::SplitBelow => Glyph::SplitBelow,
         Action::RenamePane => Glyph::Pencil,
@@ -1598,54 +2515,6 @@ pub(crate) fn row_widget_text<'a, M: Clone + 'a>(
         .into()
 }
 
-fn entry_widget<'a>(entry: Entry, highlighted: bool) -> Element<'a, Message> {
-    let danger = entry.action == Action::ClosePane;
-    let on_press = entry.enabled.then_some(Message::Choose(entry.action));
-    row_widget(
-        glyph(entry.action),
-        entry.label,
-        &entry.shortcut,
-        entry.enabled,
-        danger,
-        highlighted,
-        on_press,
-    )
-}
-
-fn extra_widget<'a>(
-    extra: &Extra,
-    plugins: &[String],
-    modules: &[String],
-    highlighted: bool,
-) -> Element<'a, Message> {
-    if let Message::Plugin(index) | Message::Module(index) = extra.message {
-        let labels = if matches!(extra.message, Message::Plugin(_)) {
-            plugins
-        } else {
-            modules
-        };
-        let label = labels.get(usize::from(index)).cloned().unwrap_or_default();
-        return row_widget_text(
-            extra.glyph,
-            label,
-            "",
-            true,
-            false,
-            highlighted,
-            Some(extra.message),
-        );
-    }
-    row_widget(
-        extra.glyph,
-        extra.label,
-        "",
-        true,
-        false,
-        highlighted,
-        Some(extra.message),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1667,30 +2536,267 @@ mod tests {
         }
     }
 
+    /// What a row of the menu card is: the label of an entry, `[group]`, `#` for the host's
+    /// heading, `-` for a separator.
+    fn shape_of(lines: &[Line]) -> Vec<String> {
+        lines
+            .iter()
+            .map(|line| match line {
+                Line::Choice(choice) => choice.label.to_owned(),
+                Line::Group(group) => format!("[{}]", group.label()),
+                Line::Heading => "#".to_owned(),
+                Line::Customize => "Customize menu…".to_owned(),
+                Line::Separator => "-".to_owned(),
+            })
+            .collect()
+    }
+
+    fn shape(state: &State) -> Vec<String> {
+        shape_of(&lines(state, &Keymap::default()))
+    }
+
+    fn group_shape(state: &State, group: Group) -> Vec<String> {
+        shape_of(&group_lines(state, &Keymap::default(), group))
+    }
+
     #[test]
-    fn the_highlight_walks_the_enabled_rows_and_wraps() {
-        let keymap = Keymap::default();
-        let choices = choices(&state(false), &keymap);
-        assert_eq!(choices.len(), 11, "all entries, separators do not count");
-        assert!(choices[0].is_none(), "Copy is disabled without a selection");
-        // Down from nothing: the first row that can be chosen; up from nothing: the last.
-        assert_eq!(step_highlight(&choices, None, 1), Some(1));
-        assert_eq!(step_highlight(&choices, None, -1), Some(10));
+    fn the_menu_has_the_top_entries_groups_and_the_bottom() {
         assert_eq!(
-            step_highlight(&choices, Some(10), 1),
-            Some(1),
-            "wraps past the disabled first row"
+            shape(&state(false)),
+            [
+                "Copy",
+                "Paste",
+                "-",
+                "[Pane]",
+                "[Search]",
+                "[Tools]",
+                "-",
+                "Settings",
+                "Customize menu…"
+            ]
         );
-        assert_eq!(step_highlight(&choices, Some(1), -1), Some(10));
-        assert_eq!(step_highlight(&choices, Some(3), 1), Some(4));
-        assert_eq!(edge_highlight(&choices, false), Some(1));
-        assert_eq!(edge_highlight(&choices, true), Some(10));
-        // With a selection Copy is the first row.
-        let with_copy = super::choices(&state(true), &keymap);
-        assert_eq!(step_highlight(&with_copy, None, 1), Some(0));
-        assert_eq!(with_copy[0], Some(Message::Choose(Action::Copy)));
-        assert_eq!(step_highlight::<Message>(&[], None, 1), None);
-        assert_eq!(step_highlight::<Message>(&[None, None], Some(0), 1), None);
+        assert_eq!(
+            group_shape(&state(false), Group::Pane),
+            [
+                "Split below",
+                "Split beside",
+                "Rename pane",
+                "Close pane",
+                "Select all"
+            ]
+        );
+        assert_eq!(
+            group_shape(&state(false), Group::Search),
+            ["Search", "Search in all panes"]
+        );
+        assert_eq!(
+            group_shape(&state(false), Group::Tools),
+            ["Open host list…", "Snippets…"]
+        );
+        // A group without entries has no row (nor lines of its own).
+        assert!(group_shape(&state(false), Group::Ai).is_empty());
+        // The keyboard rows: separators and headings do not count, Copy is disabled.
+        let rows = rows(&state(false), &Keymap::default());
+        assert_eq!(rows.len(), 7);
+        assert_eq!(rows[0], None);
+        assert_eq!(rows[1], Some(Target::Send(Message::Choose(Action::Paste))));
+        assert_eq!(rows[2], Some(Target::Open(Group::Pane)));
+        assert_eq!(rows[6], Some(Target::Customize));
+    }
+
+    #[test]
+    fn the_top_offers_what_fits_the_selection_and_the_click() {
+        let mut state = state(true);
+        state.reset = Some(4);
+        state.link = Some(4);
+        state.preview = Some(4);
+        state.setup.ai = true;
+        let seen = shape(&state);
+        let top: Vec<&str> = seen
+            .iter()
+            .map(String::as_str)
+            .take_while(|label| *label != "-")
+            .collect();
+        assert_eq!(
+            top,
+            [
+                "Copy",
+                "Paste",
+                "Open link",
+                "Copy link",
+                "Search for the selection",
+                "Ask AI about the selection",
+                "Decode selection",
+                "Preview file"
+            ]
+        );
+        // With the AI set up its group is there; without a selection the selection's entries go.
+        assert!(seen.contains(&"[AI]".to_owned()), "{seen:?}");
+        let plain = State {
+            can_copy: false,
+            link: None,
+            preview: None,
+            ..state
+        };
+        let labels = shape(&plain);
+        for gone in [
+            "Search for the selection",
+            "Ask AI about the selection",
+            "Decode selection",
+        ] {
+            assert!(!labels.contains(&gone.to_owned()), "{labels:?}");
+        }
+        assert_eq!(
+            group_shape(&plain, Group::Ai),
+            ["AI assistance for this pane"]
+        );
+        // The AI is not set up: no AI group at all.
+        let no_ai = State {
+            setup: Setup::default(),
+            ..plain
+        };
+        assert!(!shape(&no_ai).contains(&"[AI]".to_owned()));
+        for label in ["Search for the selection", "Customize menu…", "Copy as"] {
+            assert_ne!(crate::i18n::tr_in(crate::i18n::Lang::De, label), label);
+        }
+    }
+
+    #[test]
+    fn a_detected_host_has_its_own_section() {
+        let mut state = state(false);
+        state.reset = Some(2);
+        state.tunnels = Some(2);
+        state.shared = Some(2);
+        state.docs = Some(2);
+        state.plugin_entries = 2;
+        state.plugin_host = 0b10;
+        // No host: the host's entries stand in the pane group, the plugins' all among them.
+        let pane = group_shape(&state, Group::Pane);
+        for label in [
+            "SSH tunnels…",
+            "Disconnect shared connection",
+            "Open documentation",
+        ] {
+            assert!(pane.contains(&label.to_owned()), "{pane:?}");
+        }
+        assert!(!shape(&state).contains(&"#".to_owned()));
+        assert_eq!(
+            group_rows(&state, &Keymap::default(), Group::Plugins),
+            [
+                Some(Target::Send(Message::Plugin(0))),
+                Some(Target::Send(Message::Plugin(1)))
+            ]
+        );
+        // The pane's own host: its name, then its entries and the plugin's entry that reads it.
+        state.host = Some((2, true));
+        let seen = shape(&state);
+        let at = seen.iter().position(|line| line == "#").expect("a heading");
+        assert_eq!(
+            seen[at..at + 7],
+            [
+                "#",
+                "Open SSH pane",
+                "Host note…",
+                "SSH tunnels…",
+                "Disconnect shared connection",
+                "Open documentation",
+                ""
+            ]
+        );
+        assert_eq!(seen[at - 1], "-");
+        assert_eq!(seen[at + 7], "-");
+        let rows = rows(&state, &Keymap::default());
+        assert!(rows.contains(&Some(Target::Send(Message::HostSsh(2)))));
+        assert!(rows.contains(&Some(Target::Send(Message::Plugin(1)))));
+        assert!(!group_shape(&state, Group::Pane).contains(&"SSH tunnels…".to_owned()));
+        assert_eq!(
+            group_rows(&state, &Keymap::default(), Group::Plugins),
+            [Some(Target::Send(Message::Plugin(0)))]
+        );
+        // A host in the text: the quick connect instead of a pane at once.
+        state.host = Some((2, false));
+        assert!(shape(&state).contains(&"Connect to host…".to_owned()));
+        // Hidden host entries and no others: no heading either.
+        let hidden = State {
+            hidden: Hidden::from_ids([
+                "hosts.connect",
+                "hosts.note",
+                "tunnels.list",
+                "ssh.shared.disconnect",
+                "hosts.docs.open",
+            ]),
+            plugin_entries: 0,
+            ..state
+        };
+        assert!(!shape(&hidden).contains(&"#".to_owned()));
+        // Never in the menu of a block's exit marker.
+        let marker = State {
+            block: Some(BlockRef { pane: 2, block: 1 }),
+            block_only: true,
+            ..state
+        };
+        assert!(extras(&marker)
+            .iter()
+            .all(|extra| !matches!(extra.message, Message::HostSsh(_) | Message::HostNote(_))));
+    }
+
+    #[test]
+    fn over_a_block_its_entries_are_spread_over_the_groups() {
+        let target = BlockRef { pane: 3, block: 11 };
+        let state = State {
+            block: Some(target),
+            block_output: true,
+            setup: Setup {
+                ai: true,
+                ..Setup::default()
+            },
+            ..state(false)
+        };
+        let seen = shape(&state);
+        assert_eq!(
+            seen[3..],
+            [
+                "[Command block]",
+                "[Pane]",
+                "[Copy as]",
+                "[Search]",
+                "[AI]",
+                "[Tools]",
+                "-",
+                "Settings",
+                "Customize menu…"
+            ]
+        );
+        assert_eq!(
+            group_shape(&state, Group::CopyAs),
+            [
+                "Copy command",
+                "Copy output",
+                "Copy as Markdown",
+                "Copy block as evidence"
+            ]
+        );
+        assert_eq!(
+            group_shape(&state, Group::Block),
+            [
+                "Add to case",
+                "Select output",
+                "Save output to a file",
+                "Mark for comparison",
+                "Create rule from this block"
+            ]
+        );
+        assert_eq!(
+            group_shape(&state, Group::Search),
+            ["Search", "Search in all panes", "-", "Find IOCs in output"]
+        );
+        assert_eq!(
+            group_shape(&state, Group::Ai),
+            [
+                "Ask AI about this block",
+                "Create documentation from blocks…"
+            ]
+        );
     }
 
     #[test]
@@ -1699,78 +2805,268 @@ mod tests {
         let mut state = state(true);
         state.broadcast = Some((7, false));
         let choices = choices(&state, &keymap);
-        assert_eq!(choices.len(), 12);
-        assert_eq!(choices[11], Some(Message::ToggleBroadcastPane(7)));
+        assert_eq!(choices.len(), 13);
+        assert_eq!(choices[12], Some(Message::ToggleBroadcastPane(7)));
+        assert!(group_rows(&state, &keymap, Group::Pane)
+            .contains(&Some(Target::Send(Message::ToggleBroadcastPane(7)))));
         state.block_only = true;
         assert_eq!(
             super::choices(&state, &keymap).len(),
             0,
             "the marker menu has only its block entries"
         );
+        assert!(lines(&state, &keymap).is_empty());
     }
 
     #[test]
-    fn the_highlighted_row_of_a_scrolled_menu_is_scrolled_into_view() {
-        let items = items(true, &Keymap::default());
-        let full = menu_size(&items).height - 2.0 * menu_padding();
-        // A window that shows about half of the menu.
-        let shown = full / 2.0;
-        let rows = items
-            .iter()
-            .filter(|item| matches!(item, Item::Entry(_)))
-            .count();
-        let top = scroll_offset_of(&items, &[], 0, shown);
-        let bottom = scroll_offset_of(&items, &[], rows - 1, shown);
-        assert_eq!(top, 0.0, "the first row needs no scrolling");
-        assert!(
-            (bottom - (full - shown)).abs() < 0.01,
-            "the last row shows at the end"
+    fn the_highlight_walks_the_enabled_rows_and_wraps() {
+        let choices = rows(&state(false), &Keymap::default());
+        let last = choices.len() - 1;
+        // Down from nothing: the first row that can be chosen; up from nothing: the last.
+        assert_eq!(step_highlight(&choices, None, 1), Some(1));
+        assert_eq!(step_highlight(&choices, None, -1), Some(last));
+        assert_eq!(
+            step_highlight(&choices, Some(last), 1),
+            Some(1),
+            "wraps past the disabled first row"
         );
-        // Every row is inside the shown part after the scroll (top of the row ... its bottom).
-        let mut at = 0.0;
-        let mut index = 0;
-        for item in &items {
-            match item {
-                Item::Separator => at += separator_height(),
-                Item::Entry(_) => {
-                    let offset = scroll_offset_of(&items, &[], index, shown);
-                    assert!(
-                        at >= offset - 0.01 && at + item_height() <= offset + shown + 0.01,
-                        "row {index} at {at} is out of view at offset {offset}"
-                    );
-                    at += item_height();
-                    index += 1;
-                }
+        assert_eq!(step_highlight(&choices, Some(1), -1), Some(last));
+        assert_eq!(step_highlight(&choices, Some(3), 1), Some(4));
+        assert_eq!(edge_highlight(&choices, false), Some(1));
+        assert_eq!(edge_highlight(&choices, true), Some(last));
+        let with_copy = rows(&state(true), &Keymap::default());
+        assert_eq!(step_highlight(&with_copy, None, 1), Some(0));
+        assert_eq!(step_highlight::<Message>(&[], None, 1), None);
+        assert_eq!(step_highlight::<Message>(&[None, None], Some(0), 1), None);
+    }
+
+    #[test]
+    fn groups_open_and_close_from_the_keyboard() {
+        let keymap = Keymap::default();
+        let mut state = state(true);
+        let mut main = edge_highlight(&rows(&state, &keymap), false);
+        assert_eq!(main, Some(0), "Copy");
+        let key =
+            |state: &mut State, main: &mut Option<usize>, key| navigate(state, main, &keymap, key);
+        // Down twice: from Copy over Paste to the row of the pane group.
+        key(&mut state, &mut main, NavKey::Down);
+        assert_eq!(key(&mut state, &mut main, NavKey::Down), Some(Step::Moved));
+        assert_eq!(main, Some(2));
+        assert_eq!(state.open, None);
+        // Right opens it with its first row highlighted; the arrows move in it.
+        key(&mut state, &mut main, NavKey::Right);
+        assert_eq!(state.open, Some(Group::Pane));
+        assert_eq!(state.sub_highlight, Some(0));
+        key(&mut state, &mut main, NavKey::Down);
+        key(&mut state, &mut main, NavKey::Down);
+        assert_eq!(state.sub_highlight, Some(2));
+        assert_eq!(main, Some(2), "the menu's highlight stays");
+        key(&mut state, &mut main, NavKey::End);
+        assert_eq!(state.sub_highlight, Some(4));
+        key(&mut state, &mut main, NavKey::Home);
+        // Enter chooses the group's row.
+        assert_eq!(
+            key(&mut state, &mut main, NavKey::Enter),
+            Some(Step::Send(Message::Choose(Action::SplitBelow)))
+        );
+        // Left closes the group, the highlight is on its row again; Escape too.
+        key(&mut state, &mut main, NavKey::Left);
+        assert_eq!(
+            (state.open, state.sub_highlight, main),
+            (None, None, Some(2))
+        );
+        key(&mut state, &mut main, NavKey::Enter);
+        assert_eq!(state.open, Some(Group::Pane), "Enter opens a group");
+        assert_eq!(
+            key(&mut state, &mut main, NavKey::Escape),
+            Some(Step::Moved)
+        );
+        assert_eq!((state.open, main), (None, Some(2)));
+        // Escape with nothing open is not the menu's: the menu closes.
+        assert_eq!(key(&mut state, &mut main, NavKey::Escape), None);
+        // Right on an entry does nothing; Enter on it chooses it.
+        main = Some(1);
+        assert_eq!(key(&mut state, &mut main, NavKey::Right), Some(Step::Moved));
+        assert_eq!(state.open, None);
+        assert_eq!(
+            key(&mut state, &mut main, NavKey::Enter),
+            Some(Step::Send(Message::Choose(Action::Paste)))
+        );
+        // A group the pointer opened: Right puts the keys into it, a move in the menu closes it.
+        open_by_pointer(&mut state, &mut main, &keymap, Group::Search);
+        assert_eq!(
+            (state.open, state.sub_highlight, main),
+            (Some(Group::Search), None, Some(3))
+        );
+        key(&mut state, &mut main, NavKey::Right);
+        assert_eq!(state.sub_highlight, Some(0));
+        key(&mut state, &mut main, NavKey::Left);
+        open_by_pointer(&mut state, &mut main, &keymap, Group::Search);
+        key(&mut state, &mut main, NavKey::Up);
+        assert_eq!((state.open, main), (None, Some(2)));
+        // Enter with nothing highlighted is not the menu's either.
+        let mut none = None;
+        assert_eq!(key(&mut state, &mut none, NavKey::Enter), None);
+    }
+
+    #[test]
+    fn customize_menu_lists_the_entries_and_works_from_the_keyboard() {
+        let keymap = Keymap::default();
+        let mut state = state(false);
+        let mut main = rows(&state, &keymap)
+            .iter()
+            .position(|row| *row == Some(Target::Customize));
+        assert_eq!(
+            navigate(&mut state, &mut main, &keymap, NavKey::Enter),
+            Some(Step::Moved)
+        );
+        assert!(state.customize);
+        assert_eq!(state.custom_highlight, Some(0), "Back");
+        let lines = custom_lines(&state);
+        assert_eq!(lines[0], CustomLine::Back);
+        assert_eq!(lines[1], CustomLine::Heading(Section::Top));
+        // Every entry that can be hidden once, "Settings" never, no "Show all again" yet.
+        let toggles: Vec<&str> = lines
+            .iter()
+            .filter_map(|line| match line {
+                CustomLine::Toggle(entry) => Some(entry.id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(toggles.len(), ENTRIES.len() - 1);
+        assert!(!toggles.contains(&"settings.open"));
+        assert!(!lines.contains(&CustomLine::ShowAll));
+        // The headings follow the sections: each entry stands under its own.
+        let mut current = None;
+        for line in &lines {
+            match line {
+                CustomLine::Heading(section) => current = Some(*section),
+                CustomLine::Toggle(entry) => assert_eq!(Some(section(entry.id)), current),
+                _ => {}
             }
         }
-        // A menu that fits needs none.
-        assert_eq!(scroll_offset_of(&items, &[], rows - 1, full + 10.0), 0.0);
+        // Down to the first entry (Copy), Enter hides it: the app gets the message.
+        navigate(&mut state, &mut main, &keymap, NavKey::Down);
+        assert_eq!(
+            navigate(&mut state, &mut main, &keymap, NavKey::Enter),
+            Some(Step::Send(Message::ToggleHidden("edit.copy")))
+        );
+        // With something hidden "Show all again" is the last row; entries of a module that is
+        // off are not offered.
+        state.hidden = Hidden::from_ids(["edit.copy", "soc.decode"]);
+        state.off = Hidden::from_ids(["soc.decode"]);
+        let lines = custom_lines(&state);
+        assert_eq!(lines.last(), Some(&CustomLine::ShowAll));
+        assert!(!lines
+            .iter()
+            .any(|line| matches!(line, CustomLine::Toggle(entry) if entry.id == "soc.decode")));
+        assert_eq!(custom_rows(&state).last(), Some(&Some(Message::ShowAll)));
+        // Left goes back to the menu, with "Customize menu…" highlighted.
+        navigate(&mut state, &mut main, &keymap, NavKey::Left);
+        assert!(!state.customize);
+        assert_eq!(
+            main.and_then(|index| rows(&state, &keymap)[index]),
+            Some(Target::Customize)
+        );
+        enter_customize(&mut state);
+        navigate(&mut state, &mut main, &keymap, NavKey::Escape);
+        assert!(!state.customize, "Escape goes back too");
+        let _ = overlay(
+            State {
+                customize: true,
+                ..state
+            },
+            &keymap,
+            1.0,
+            None,
+            Labels::default(),
+        );
     }
 
     #[test]
-    fn the_menu_builds_with_a_highlight() {
-        let keymap = Keymap::default();
-        for highlight in [None, Some(0), Some(3), Some(9)] {
-            let _ = overlay(
-                state(false),
-                &keymap,
-                1.0,
-                highlight,
-                Vec::new(),
-                Vec::new(),
-            );
-            let items = items(true, &keymap);
-            let _ = menu_widget(
-                &items,
-                &[],
-                &[],
-                &[],
-                size_of(&items, &[]),
-                false,
-                1.0,
-                highlight,
-            );
+    fn the_highlighted_row_of_a_scrolled_card_is_scrolled_into_view() {
+        let mut state = state(true);
+        state.reset = Some(1);
+        state.broadcast = Some((1, false));
+        state.recording = Some((1, false));
+        state.editor = Some((1, false));
+        state.watch = Some((1, false));
+        state.scrollback = Some(Scrollback {
+            pane: 1,
+            viewer: true,
+            line: None,
+        });
+        let lines = group_lines(&state, &Keymap::default(), Group::Pane);
+        let heights: Vec<_> = lines.iter().map(line_height).collect();
+        let full: f32 = heights.iter().map(|(height, _)| height).sum();
+        // A window that shows about half of the card.
+        let shown = full / 2.0;
+        let rows = heights.iter().filter(|(_, row)| *row).count();
+        assert_eq!(
+            scroll_offset(&heights, 0, shown),
+            0.0,
+            "the first row needs none"
+        );
+        assert!(
+            (scroll_offset(&heights, rows - 1, shown) - (full - shown)).abs() < 0.01,
+            "the last row shows at the end"
+        );
+        // Every row is inside the shown part after the scroll.
+        let mut at = 0.0;
+        let mut index = 0;
+        for (height, row) in &heights {
+            if *row {
+                let offset = scroll_offset(&heights, index, shown);
+                assert!(
+                    at >= offset - 0.01 && at + height <= offset + shown + 0.01,
+                    "row {index} at {at} is out of view at offset {offset}"
+                );
+                index += 1;
+            }
+            at += height;
         }
+        // A card that fits needs none.
+        assert_eq!(scroll_offset(&heights, rows - 1, full + 10.0), 0.0);
+    }
+
+    #[test]
+    fn the_menu_builds_with_a_highlight_and_an_open_group() {
+        let keymap = Keymap::default();
+        let labels = Labels {
+            plugins: vec!["CAMS: alarms".to_owned()],
+            modules: Vec::new(),
+            host: "web-api-07".to_owned(),
+        };
+        for highlight in [None, Some(0), Some(3), Some(9)] {
+            for open in [None, Some(Group::Pane), Some(Group::Plugins)] {
+                let state = State {
+                    open,
+                    sub_highlight: highlight,
+                    host: Some((1, true)),
+                    plugin_entries: 1,
+                    plugin_host: 1,
+                    ..state(false)
+                };
+                let _ = overlay(state, &keymap, 1.0, highlight, labels.clone());
+            }
+        }
+    }
+
+    #[test]
+    fn an_open_group_stands_beside_the_menu() {
+        let menu = Size::new(280.0, 300.0);
+        let group = Size::new(280.0, 200.0);
+        let window = Size::new(1100.0, 700.0);
+        // Room on the right: beside it, level with the group's row.
+        let corner = beside(Point::new(100.0, 50.0), menu, group, 150.0, window);
+        assert!(corner.x >= 380.0 && corner.x < 390.0, "{corner:?}");
+        assert_eq!(corner.y, 150.0 - menu_padding());
+        // No room on the right: on the left side.
+        let corner = beside(Point::new(700.0, 50.0), menu, group, 150.0, window);
+        assert!(corner.x + group.width <= 700.0, "{corner:?}");
+        // Near the bottom: shifted up into the window.
+        let corner = beside(Point::new(100.0, 400.0), menu, group, 650.0, window);
+        assert!(corner.y + group.height <= window.height, "{corner:?}");
     }
 
     #[test]
@@ -1782,6 +3078,7 @@ mod tests {
             Action::Paste,
             Action::SelectAll,
             Action::Search,
+            Action::SearchAllPanes,
             Action::SplitBelow,
             Action::SplitBeside,
             Action::RenamePane,
@@ -1808,14 +3105,15 @@ mod tests {
             [
                 "Copy [Ctrl+Shift+C]",
                 "Paste [Ctrl+Shift+V]",
-                "Select all [Ctrl+Shift+A]",
                 "Search [Ctrl+Shift+F]",
+                "Search in all panes [Ctrl+Shift+G]",
                 "-",
                 "Split below [Ctrl+Shift+O]",
                 "Split beside [Ctrl+Shift+E]",
                 "-",
                 "Rename pane [Ctrl+Shift+R]",
                 "Close pane [Ctrl+Shift+W]",
+                "Select all [Ctrl+Shift+A]",
                 "-",
                 "Open host list… [Ctrl+Shift+L]",
                 "Snippets… [Ctrl+Shift+S]",
@@ -1844,13 +3142,21 @@ mod tests {
     }
 
     #[test]
-    fn menu_size_adds_items_separators_and_padding() {
-        let size = menu_size(&items(true, &Keymap::default()));
+    fn the_card_size_adds_rows_separators_headings_and_padding() {
+        let lines = lines(&state(false), &Keymap::default());
+        let size = lines_size(&lines);
         assert_eq!(size.width, menu_width());
         assert_eq!(
             size.height,
-            11.0 * item_height() + 3.0 * separator_height() + 2.0 * menu_padding()
+            7.0 * item_height() + 2.0 * separator_height() + 2.0 * menu_padding()
         );
+        let with_host = State {
+            host: Some((1, true)),
+            ..state(false)
+        };
+        let added = super::size(&with_host, &Keymap::default()).height - size.height;
+        let expected = heading_height() + 2.0 * item_height() + separator_height();
+        assert!((added - expected).abs() < 0.01, "{added} != {expected}");
     }
 
     #[test]
@@ -1871,11 +3177,6 @@ mod tests {
         );
         let include = extras(&state(Some((7, true))));
         assert_eq!(include[0].label, "Include in broadcast");
-        assert_eq!(
-            extras_height(&include, true),
-            separator_height() + item_height()
-        );
-        assert_eq!(extras_height(&[], true), 0.0);
     }
 
     #[test]
@@ -2045,8 +3346,10 @@ mod tests {
                 "Create rule from this block"
             ]
         );
-        // No separator without entries before it.
-        assert_eq!(extras_height(&extras(&state), false), 10.0 * item_height());
+        // One flat list: no groups, no separator, no "Customize menu…".
+        let lines = lines(&state, &Keymap::default());
+        assert_eq!(lines.len(), 10);
+        assert!(lines.iter().all(|line| matches!(line, Line::Choice(_))));
         // "Run again" while the block's pane can take the command.
         let rerun = extras(&State {
             rerun: true,
@@ -2216,20 +3519,6 @@ mod tests {
         );
     }
 
-    /// The labels of the regular entries and the extras, `-` for a separator.
-    fn shape(state: &State) -> Vec<String> {
-        let keymap = Keymap::default();
-        let mut shape: Vec<String> = state_items(state, &keymap)
-            .iter()
-            .map(|item| match item {
-                Item::Entry(entry) => entry.label.to_owned(),
-                Item::Separator => "-".to_owned(),
-            })
-            .collect();
-        shape.extend(extras(state).iter().map(|extra| extra.label.to_owned()));
-        shape
-    }
-
     #[test]
     fn a_card_taller_than_the_window_shrinks_to_it() {
         let card = Size::new(300.0, 728.0);
@@ -2322,12 +3611,20 @@ mod tests {
             Message::CopyLink(1),
             Message::CopyIoc(1),
             Message::CopyIocDefanged(1),
+            Message::SearchSelection(1),
+            Message::HostSsh(1),
+            Message::HostNote(1),
         ]);
         for message in messages {
             let id = extra_id(&message).expect("an id");
             assert!(ENTRIES.iter().any(|def| def.id == id), "{id}");
         }
         assert_eq!(extra_id(&Message::Close), None);
+        assert_eq!(extra_id(&Message::OpenGroup(Group::Pane)), None);
+        // Every section and group has a German heading.
+        for place in Section::ORDER {
+            assert!(has_german(place.title()), "{place:?}");
+        }
         assert_eq!(extra_id(&Message::Choose(Action::Copy)), None);
     }
 
@@ -2374,7 +3671,7 @@ mod tests {
     }
 
     #[test]
-    fn hidden_regular_entries_leave_no_doubled_separator() {
+    fn hidden_entries_leave_their_groups_and_empty_groups_go() {
         let keymap = Keymap::default();
         let full = state(true);
         let hidden = State {
@@ -2382,46 +3679,32 @@ mod tests {
             ..full
         };
         assert_eq!(
-            shape(&hidden),
-            [
-                "Copy",
-                "Paste",
-                "Select all",
-                "Search",
-                "-",
-                "Rename pane",
-                "Close pane",
-                "-",
-                "Open host list…",
-                "Snippets…",
-                "Settings",
-            ]
-        );
-        assert_eq!(
-            size(&full, &keymap).height - size(&hidden, &keymap).height,
-            2.0 * item_height() + separator_height()
+            group_shape(&hidden, Group::Pane),
+            ["Rename pane", "Close pane", "Select all"]
         );
         assert_eq!(
             choices(&full, &keymap).len() - choices(&hidden, &keymap).len(),
             2
         );
-        // The keyboard highlight walks the shown rows: "Rename pane" follows "Search".
-        let rows = choices(&hidden, &keymap);
-        assert_eq!(rows[4], Some(Message::Choose(Action::RenamePane)));
-        assert_eq!(step_highlight(&rows, Some(3), 1), Some(4));
-        // Everything hidden that can be: only "Settings", no separator.
+        // A group whose entries are all hidden has no row.
+        let no_search = State {
+            hidden: Hidden::from_ids(["search.pane", "search.all"]),
+            ..full
+        };
+        assert!(!shape(&no_search).contains(&"[Search]".to_owned()));
+        // Everything hidden that can be: "Settings" and "Customize menu…", no separator.
         let all = State {
             hidden: Hidden::from_ids(ENTRIES.iter().map(|entry| entry.id)),
             broadcast: Some((1, false)),
             recording: Some((1, false)),
             ..full
         };
-        assert_eq!(shape(&all), ["Settings"]);
+        assert_eq!(shape(&all), ["Settings", "Customize menu…"]);
         assert_eq!(
             choices(&all, &keymap),
             [Some(Message::Choose(Action::OpenSettings))]
         );
-        let _ = overlay(all, &keymap, 1.0, Some(0), Vec::new(), Vec::new());
+        let _ = overlay(all, &keymap, 1.0, Some(0), Labels::default());
     }
 
     #[test]
@@ -2431,7 +3714,7 @@ mod tests {
             block: Some(target),
             ..state(false)
         };
-        // No snippets: "Snippets…" goes, its separator stays where it belongs.
+        // No snippets: "Snippets…" goes from the tools.
         let no_snippets = State {
             setup: Setup {
                 no_snippets: true,
@@ -2439,9 +3722,7 @@ mod tests {
             },
             ..state(false)
         };
-        let labels = shape(&no_snippets);
-        assert!(!labels.contains(&"Snippets…".to_owned()), "{labels:?}");
-        assert_eq!(labels.last().map(String::as_str), Some("Settings"));
+        assert_eq!(group_shape(&no_snippets, Group::Tools), ["Open host list…"]);
         // No rules: "Create rule from this block" goes, in the full and the marker menu.
         for block_only in [false, true] {
             let state = State {
@@ -2463,7 +3744,9 @@ mod tests {
                 .iter()
                 .any(|extra| extra.message == Message::Block(BlockOp::CreateRule, target)));
         }
-        // A plugin with commands: "Plugin commands…" after "SSH tunnels…", never at a marker.
+        // No plugin commands and no plugin entries: no plugins group.
+        assert!(!shape(&state(false)).contains(&"[Plugins]".to_owned()));
+        // A plugin with commands: "Plugin commands…" in the plugins group, never at a marker.
         let plugins = State {
             tunnels: Some(3),
             setup: Setup {
@@ -2475,6 +3758,7 @@ mod tests {
         let labels: Vec<_> = extras(&plugins).iter().map(|extra| extra.label).collect();
         assert_eq!(labels, ["SSH tunnels…", "Plugin commands…"]);
         assert_eq!(extras(&plugins)[1].glyph, Glyph::Bolt);
+        assert_eq!(group_shape(&plugins, Group::Plugins), ["Plugin commands…"]);
         let marker = State {
             block: Some(target),
             block_only: true,
@@ -2525,7 +3809,7 @@ mod tests {
                 vec![a.clone(), sep.clone(), b.clone()],
             ),
         ] {
-            assert_eq!(tidy(input.clone()), expected, "{input:?}");
+            assert_eq!(tidy(input.clone(), &Item::Separator), expected, "{input:?}");
         }
     }
 

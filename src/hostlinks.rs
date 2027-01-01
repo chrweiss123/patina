@@ -272,6 +272,21 @@ fn with_user(chars: &[char], range: Range<usize>, host: Host, bracketed: bool) -
     })
 }
 
+/// The host that a selected `text` is as a whole (`host` or `user@host`, as the quick connect
+/// takes it), with the same strict rules as a host in the terminal text; `None` for anything
+/// else (more than one word, a host inside other text, a file name, a URL).
+pub fn host_of_text(text: &str) -> Option<String> {
+    let chars: Vec<char> = text.trim().chars().collect();
+    if chars.is_empty() || chars.len() > MAX_RUN_CHARS + MAX_HOST_CHARS {
+        return None;
+    }
+    let mut hits = find_hosts_with(&chars, &links::find_url_ranges(&chars)).into_iter();
+    match (hits.next(), hits.next()) {
+        (Some(hit), None) if hit.range == (0..chars.len()) => Some(hit.target),
+        _ => None,
+    }
+}
+
 /// The host that covers column `col` in row `line` (grid coordinate) with its target (see
 /// [`link_or_host_at`]).
 #[cfg(test)]
@@ -331,6 +346,32 @@ mod tests {
             .into_iter()
             .map(|hit| hit.target)
             .collect()
+    }
+
+    #[test]
+    fn a_selection_is_a_host_only_as_a_whole() {
+        assert_eq!(
+            host_of_text("  db7.example.org\n").as_deref(),
+            Some("db7.example.org")
+        );
+        assert_eq!(
+            host_of_text("admin@db7.example.org").as_deref(),
+            Some("admin@db7.example.org")
+        );
+        assert_eq!(host_of_text("10.1.2.3").as_deref(), Some("10.1.2.3"));
+        for text in [
+            "",
+            "   ",
+            "see db7.example.org",
+            "db7.example.org db8.example.org",
+            "config.toml",
+            "https://db7.example.org/x",
+            "db7.example.org;rm -rf",
+            "$(reboot).example.org",
+        ] {
+            assert_eq!(host_of_text(text), None, "{text:?}");
+        }
+        assert_eq!(host_of_text(&"a".repeat(2000)), None);
     }
 
     #[test]
