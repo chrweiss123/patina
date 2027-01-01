@@ -60,7 +60,7 @@ pub const NOTES: &[Notes] = &[
                 hue: Hue::Warning,
                 title: "Vault protection levels",
                 text: "Choose how strongly the vault is protected and when it locks again: on screen lock, when idle, or after a fixed time.",
-                button: "Open Secrets",
+                button: "Open the vault",
                 action: Action::Settings(Category::Secrets),
             },
             Highlight {
@@ -69,7 +69,7 @@ pub const NOTES: &[Notes] = &[
                 title: "AI assistant 2",
                 text: "The assistant reads your panes when it needs to. Reading is free, writing asks first. An autonomous mode and a panic button are there for the rest.",
                 button: "Open AI settings",
-                action: Action::Settings(Category::Ai),
+                action: Action::Settings(Category::AiRights),
             },
             Highlight {
                 icon: Name::Plug,

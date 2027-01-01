@@ -43,7 +43,7 @@ fn off_it_is_gone_from_palette_shortcut_menu_settings_and_other_features() {
         assert!(palette.contains(&format!("cmd:{command}")), "{command}");
     }
     assert!(palette.contains(&"cmd:search.semantic.open".to_owned()));
-    assert!(palette.contains(&"settings:AI assistant".to_owned()));
+    assert!(palette.contains(&"settings:Providers & models".to_owned()));
     assert_eq!(key_command(&app, "a", CSA), Some(id("ai.toggle")));
     assert!(settings_has_section(&mut app, "ai"));
     assert!(app.w.sidebar.open.is_none());
@@ -61,12 +61,14 @@ fn off_it_is_gone_from_palette_shortcut_menu_settings_and_other_features() {
         "cmd:search.semantic.open",
         "cmd:search.semantic.delete",
         "cmd:blocks.ask-ai",
-        "settings:AI assistant",
+        "settings:Providers & models",
+        "settings:Rights & autonomous mode",
+        "settings:Classification",
     ] {
         assert!(!palette.contains(&gone.to_owned()), "{gone}");
     }
     assert!(
-        palette.contains(&"settings:Privacy".to_owned()),
+        palette.contains(&"settings:Presentation mode".to_owned()),
         "the core's pages stay"
     );
     assert_eq!(
@@ -110,7 +112,7 @@ fn off_it_is_gone_from_palette_shortcut_menu_settings_and_other_features() {
     for command in COMMANDS {
         assert!(palette.contains(&format!("cmd:{command}")), "{command}");
     }
-    assert!(palette.contains(&"settings:AI assistant".to_owned()));
+    assert!(palette.contains(&"settings:Providers & models".to_owned()));
     assert!(settings_has_section(&mut app, "ai"));
     assert_eq!(key_command(&app, "a", CSA), Some(id("ai.toggle")));
 }

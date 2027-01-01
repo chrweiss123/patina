@@ -157,7 +157,7 @@ fn group_view<'a>(group: Group) -> Element<'a, Message> {
 pub fn summary<'a>(shown: &ExtrasShown) -> Element<'a, Message> {
     let look = ui::tokens();
     let text = if shown.rotation_days == 0 {
-        tr("Old-secret reminders are off. Set a maximum age under Settings → Secrets, or per secret in its editor.")
+        tr("Old-secret reminders are off. Set a maximum age under Settings → Password manager → Locking & notices, or per secret in its editor.")
             .to_owned()
     } else {
         fill(

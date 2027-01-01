@@ -165,8 +165,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Secret", "Geheimnis"),
     ("Where used", "Wo verwendet"),
     (
-        "Unlock the vault first (Settings → Secrets).",
-        "Entsperre zuerst den Tresor (Einstellungen → Geheimnisse).",
+        "Unlock the vault first (Settings → Password manager → Vault).",
+        "Entsperre zuerst den Tresor (Einstellungen → Passwortmanager → Tresor).",
     ),
     (
         "The vault holds no secrets yet.",

@@ -42,8 +42,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Unused", "Ungenutzte"),
     ("Without “Used at”", "Ohne „Genutzt bei“"),
         (
-        "Old-secret reminders are off. Set a maximum age under Settings → Secrets, or per secret in its editor.",
-        "Die Erinnerung an alte Secrets ist aus. Ein Höchstalter lässt sich unter Einstellungen → Secrets setzen oder je Secret im Editor.",
+        "Old-secret reminders are off. Set a maximum age under Settings → Password manager → Locking & notices, or per secret in its editor.",
+        "Die Erinnerung an alte Secrets ist aus. Ein Höchstalter lässt sich unter Einstellungen → Passwortmanager → Sperren & Hinweise setzen oder je Secret im Editor.",
     ),
     (
         "Reminder after {days}. A secret can have its own limit in its editor.",

@@ -615,21 +615,18 @@ fn groups<'a>(
         .collect()
 }
 
-/// A group of rows in a card with its title; "Reset" at the right of the title while any row
-/// differs from its default.
+/// A group of rows in a card with its title; its "⋯" menu resets the rows that differ from
+/// their defaults.
 fn group_section<'a>(
     group: Option<&'static str>,
     rows: Vec<Element<'a, Message>>,
     reset: Vec<&'static str>,
 ) -> Element<'a, Message> {
-    let reset = (!reset.is_empty()).then(|| {
-        button_of(
-            tr("Reset"),
-            ButtonKind::Secondary,
-            Some(Message::Item(Msg::ResetGroup(reset))),
-        )
-    });
-    pages::card(group.map(tr), reset, rows)
+    let reset = (!reset.is_empty()).then(|| Message::Item(Msg::ResetGroup(reset)));
+    match group {
+        Some(group) => pages::settings_card(tr(group), reset, rows),
+        None => pages::section(None, rows),
+    }
 }
 
 /// A core page: its head, the groups of its items, the "Advanced" block, its tail.
@@ -677,15 +674,23 @@ pub fn core_page<'a>(v: &View<'a>, category: Category) -> Element<'a, Message> {
     pages::column_of(all)
 }
 
-/// The rows of some items of a custom page that the page does not draw itself.
-pub fn rows_of<'a>(v: &View<'a>, keys: &[&str]) -> Element<'a, Message> {
+/// The rows of some items of a custom page that the page does not draw itself, in a card with
+/// `title` (its "⋯" menu resets them).
+pub fn rows_of<'a>(v: &View<'a>, title: &str, keys: &[&str]) -> Element<'a, Message> {
     let rows: Vec<Element<'a, Message>> = keys
         .iter()
         .filter_map(|key| v.schema.item(key))
         .filter(|item| item.visible(&v.when))
         .filter_map(|item| item_row(v, item, None))
         .collect();
-    pages::section(None, rows)
+    let reset: Vec<&'static str> = keys
+        .iter()
+        .filter_map(|key| v.schema.item(key))
+        .filter(|item| v.changed(item))
+        .filter_map(|item| intern(&item.key))
+        .collect();
+    let reset = (!reset.is_empty()).then(|| Message::Item(Msg::ResetGroup(reset)));
+    pages::settings_card(title, reset, rows)
 }
 
 /// The sections plugins and modules added, below the plugin list: each with its items.
@@ -708,14 +713,8 @@ pub fn extra_sections<'a>(v: &View<'a>) -> Vec<Element<'a, Message>> {
                 .filter_map(|item| intern(&item.key))
                 .collect();
             let title = v.catalog.shown(&section.title);
-            let reset = (!reset.is_empty()).then(|| {
-                button_of(
-                    tr("Reset"),
-                    ButtonKind::Secondary,
-                    Some(Message::Item(Msg::ResetGroup(reset))),
-                )
-            });
-            pages::card(Some(&title), reset, rows)
+            let reset = (!reset.is_empty()).then(|| Message::Item(Msg::ResetGroup(reset)));
+            pages::settings_card(&title, reset, rows)
         })
         .collect()
 }

@@ -451,7 +451,10 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
         {
             sections.push(editor_section(state, tunnel, policy));
             sections.push(advanced(Category::Tunnels, changed(tunnel), || {
-                vec![section(None, advanced_rows(state, tunnel))]
+                vec![section(
+                    Some(tr("More options")),
+                    advanced_rows(state, tunnel),
+                )]
             }));
         }
     }
@@ -507,7 +510,7 @@ fn intro_section<'a>(locked: bool) -> Element<'a, Message> {
         rows.push(error_hint(PolicyRefusal::Disabled.message()));
         rows.push(muted(policy_hint()));
     }
-    section(None, rows)
+    section(Some(tr("How it works")), rows)
 }
 
 fn list_section<'a>(state: &'a State, set: &'a TunnelSet, locked: bool) -> Element<'a, Message> {

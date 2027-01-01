@@ -269,7 +269,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
         )));
     }
     let usable = state.blocked.is_none();
-    let mut sections = vec![section(None, intro)];
+    let mut sections = vec![section(Some(tr("How it works")), intro)];
     if let Some(review) = &state.review {
         sections.push(section(
             Some(tr("Changes from the library")),
@@ -290,7 +290,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
     sections.push(section(Some(tr("Add a library")), add_rows(state, usable)));
     sections.extend(crate::remote::team::share_page::sections(&state.relay));
     sections.push(section(
-        None,
+        Some(tr("Notes")),
         vec![note_hint(
             tr("Rules from a library always arrive switched off and never run without asking until you switch them on here.")
                 .to_owned(),

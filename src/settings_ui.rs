@@ -94,14 +94,20 @@ pub enum Category {
     Profiles,
     Keys,
     Hosts,
+    /// The connection checks (`modules/checks/settings.rs`), their own page beside the hosts.
+    HostChecks,
     Tunnels,
     Vpn,
     /// Remote access: paired devices, relays, sharing (see `remote/`).
     Remote,
-    /// Presentation mode and the AI classification levels.
+    /// Presentation mode.
     Privacy,
+    /// The entries of the password manager and its sources (KeePass and the others).
+    SecretsEntries,
     /// Patina Secrets: the vault (see `settings_secrets.rs`).
     Secrets,
+    /// Access to secrets by scripts.
+    SecretsScripts,
     /// When the vault locks by itself, the notice after it, pending accesses (mockup 06).
     SecretsLock,
     Policy,
@@ -112,8 +118,12 @@ pub enum Category {
     Extras,
     /// Team libraries (see `settings_library.rs`).
     Library,
-    /// The AI assistant (see `modules/ai/settings.rs`).
+    /// The AI assistant: providers and models (see `modules/ai/settings.rs`).
     Ai,
+    /// What the AI agent may do, and its autonomous mode (see `settings_agent.rs`).
+    AiRights,
+    /// How data is classified before it reaches the AI (the levels).
+    AiLevels,
     Plugins,
     /// Which modules are on (see `modules/page.rs`).
     Modules,
@@ -123,33 +133,39 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 26] = [
+    /// Every page, in the order of the navigation.
+    pub const ALL: [Category; 31] = [
         Category::General,
-        Category::Layouts,
         Category::Appearance,
+        Category::Keys,
+        Category::Layouts,
         Category::Theme,
         Category::Meter,
+        Category::Transfer,
         Category::Terminal,
         Category::Profiles,
+        Category::Extras,
         Category::Snippets,
         Category::Rules,
-        Category::Extras,
-        Category::Keys,
+        Category::Library,
         Category::Hosts,
+        Category::HostChecks,
         Category::Tunnels,
         Category::Vpn,
-        Category::Modules,
-        Category::Ai,
+        Category::Remote,
+        Category::SecretsEntries,
         Category::Secrets,
         Category::SecretsLock,
-        Category::Privacy,
-        Category::Policy,
-        Category::Rights,
-        Category::Remote,
+        Category::SecretsScripts,
+        Category::Ai,
+        Category::AiRights,
+        Category::AiLevels,
         Category::Plugins,
+        Category::Modules,
+        Category::Privacy,
+        Category::Rights,
+        Category::Policy,
         Category::System,
-        Category::Library,
-        Category::Transfer,
     ];
 
     /// English name of the page (the translation key).
@@ -158,29 +174,34 @@ impl Category {
             Category::General => "General",
             Category::Appearance => "Appearance",
             Category::Terminal => "Terminal",
-            Category::Theme => "Theme",
+            Category::Theme => "Theme editor",
             Category::Meter => "Performance meter",
             Category::Profiles => "Profiles",
             Category::Snippets => "Snippets",
-            Category::Layouts => "Layouts",
+            Category::Layouts => "Layouts & workspaces",
             Category::Hosts => "Hosts & Broadcast",
+            Category::HostChecks => "Connection checks",
             Category::Tunnels => "Tunnels",
             Category::Vpn => "VPN",
-            Category::Remote => "Remote access",
-            Category::Privacy => "Privacy",
-            Category::Secrets => "Secrets",
+            Category::Remote => "Relay & sharing",
+            Category::Privacy => "Presentation mode",
+            Category::SecretsEntries => "Entries & sources",
+            Category::Secrets => "Vault",
             Category::SecretsLock => "Locking & notices",
+            Category::SecretsScripts => "Scripts & access",
             Category::Extras => "Extras",
             Category::Keys => "Keyboard shortcuts",
             Category::Rules => "Rules",
             Category::Library => "Team library",
             Category::Plugins => "Plugins",
             Category::Modules => "Modules",
-            Category::Ai => "AI assistant",
+            Category::Ai => "Providers & models",
+            Category::AiRights => "Rights & autonomous mode",
+            Category::AiLevels => "Classification",
             Category::System => "System",
             Category::Transfer => "Export & Import",
             Category::Policy => "Policy",
-            Category::Rights => "Rights",
+            Category::Rights => "Rights & log",
         }
     }
 
@@ -192,10 +213,13 @@ impl Category {
     /// The module that owns the page: switched off, the page is gone (`core`: always there).
     pub const fn owner(self) -> &'static str {
         match self {
-            Category::Ai => "ai",
+            Category::Ai | Category::AiRights | Category::AiLevels => "ai",
             Category::Tunnels | Category::Vpn => "tunnels",
             Category::Remote => "relay",
-            Category::Secrets | Category::SecretsLock => "secrets",
+            Category::SecretsEntries
+            | Category::Secrets
+            | Category::SecretsLock
+            | Category::SecretsScripts => "secrets",
             _ => "core",
         }
     }
@@ -211,12 +235,15 @@ impl Category {
     /// How the page saves: at once, or after "Apply" (see `settings_save.rs`).
     pub const fn mode(self) -> PageMode {
         match self {
-            Category::Secrets
+            Category::SecretsEntries
+            | Category::Secrets
             | Category::SecretsLock
+            | Category::SecretsScripts
             | Category::Remote
             | Category::Policy
             | Category::Rights
             | Category::Ai
+            | Category::AiRights
             | Category::Plugins => PageMode::Confirm,
             _ => PageMode::Immediate,
         }
@@ -231,6 +258,7 @@ impl Category {
                 | Category::Snippets
                 | Category::Layouts
                 | Category::Rules
+                | Category::SecretsEntries
                 | Category::Tunnels
                 | Category::Vpn
                 | Category::Keys
@@ -251,11 +279,14 @@ impl Category {
             Category::Profiles => ui::Name::Server,
             Category::Keys => ui::Name::Keyboard,
             Category::Hosts => ui::Name::Server,
+            Category::HostChecks => ui::Name::Check,
             Category::Tunnels | Category::Vpn => ui::Name::Links,
             Category::Remote => ui::Name::Share,
             Category::Privacy => ui::Name::EyeOff,
-            Category::Secrets => ui::Name::Key,
-            Category::SecretsLock => ui::Name::Lock,
+            Category::SecretsEntries => ui::Name::Key,
+            Category::Secrets => ui::Name::Lock,
+            Category::SecretsLock => ui::Name::Clock,
+            Category::SecretsScripts => ui::Name::Terminal,
             Category::Policy => ui::Name::Shield,
             Category::Rights => ui::Name::Lock,
             Category::Snippets => ui::Name::Pencil,
@@ -263,6 +294,8 @@ impl Category {
             Category::Extras => ui::Name::Sparkles,
             Category::Library => ui::Name::Folder,
             Category::Ai => ui::Name::Sparkles,
+            Category::AiRights => ui::Name::Shield,
+            Category::AiLevels => ui::Name::Eye,
             Category::Plugins => ui::Name::Plug,
             Category::Modules => ui::Name::Grid,
             Category::System => ui::Name::Gear,
@@ -284,11 +317,16 @@ impl Category {
             Category::Profiles => "Shells, environments and colours per profile.",
             Category::Keys => "Keyboard shortcuts and their conflicts.",
             Category::Hosts => "Host lists, broadcast to several panes and checks when connecting.",
+            Category::HostChecks => "Which hosts are checked, how often, and which checks run.",
             Category::Tunnels => "SSH tunnels that start with a host or on demand.",
             Category::Vpn => "VPN profiles and when they connect.",
             Category::Remote => "Paired devices, relays and sharing of sessions.",
-            Category::Privacy => "Presentation mode and how data is classified for the AI.",
-            Category::Secrets => "The vault, password managers and access by scripts.",
+            Category::Privacy => "What presentation mode masks on the screen.",
+            Category::SecretsEntries => {
+                "The entries of all unlocked sources: search, copy, details; the sources themselves."
+            }
+            Category::Secrets => "The vault: unlock, protection and backups.",
+            Category::SecretsScripts => "Which scripts may read secrets, and how they ask.",
             Category::SecretsLock => {
                 "When the vault locks, the notice after it and waiting accesses."
             }
@@ -298,7 +336,9 @@ impl Category {
             Category::Rules => "Actions that run when output matches a pattern.",
             Category::Extras => "Small comforts: copying, selection, dimming and more.",
             Category::Library => "Libraries of snippets and runbooks shared with a team.",
-            Category::Ai => "Providers, models and what the assistant may do.",
+            Category::Ai => "Providers, models and the semantic search.",
+            Category::AiRights => "What the AI agent may do, where it runs and its autonomous mode.",
+            Category::AiLevels => "How data is classified before it reaches the AI.",
             Category::Plugins => "Installed plugins, their rights and repositories.",
             Category::Modules => "Switch parts of Patina on or off.",
             Category::System => "Program-wide options for experts and the tool check.",
@@ -314,53 +354,44 @@ impl Category {
     }
 }
 
-/// The groups of the navigation. A group with more than one page shows them as sub-pages
-/// below it while it is the shown one.
+/// The groups of the navigation: eight main entries and "Advanced". A group with more than one
+/// page shows them as sub-pages below it while it is the shown one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     General,
-    Appearance,
     Terminal,
-    Keys,
-    Hosts,
+    Automation,
     Connections,
-    Modules,
+    Passwords,
     Ai,
+    Extensions,
     Security,
-    Remote,
-    Plugins,
     Advanced,
 }
 
 impl Section {
-    pub const ALL: [Section; 12] = [
+    pub const ALL: [Section; 9] = [
         Section::General,
-        Section::Appearance,
         Section::Terminal,
-        Section::Keys,
-        Section::Hosts,
+        Section::Automation,
         Section::Connections,
-        Section::Modules,
+        Section::Passwords,
         Section::Ai,
+        Section::Extensions,
         Section::Security,
-        Section::Remote,
-        Section::Plugins,
         Section::Advanced,
     ];
 
     pub fn label(self) -> &'static str {
         tr(match self {
             Section::General => "General",
-            Section::Appearance => "Appearance",
             Section::Terminal => "Terminal",
-            Section::Keys => "Keyboard shortcuts",
-            Section::Hosts => "Hosts & Broadcast",
+            Section::Automation => "Snippets & automation",
             Section::Connections => "Connections",
-            Section::Modules => "Modules",
+            Section::Passwords => "Password manager",
             Section::Ai => "AI assistant",
+            Section::Extensions => "Plugins & modules",
             Section::Security => "Security & privacy",
-            Section::Remote => "Relay & sharing",
-            Section::Plugins => "Plugins",
             Section::Advanced => "Advanced",
         })
     }
@@ -368,30 +399,34 @@ impl Section {
     /// The pages of the group, in the order of the sub-pages (the first opens).
     pub const fn pages(self) -> &'static [Category] {
         match self {
-            Section::General => &[Category::General, Category::Layouts],
-            Section::Appearance => &[Category::Appearance, Category::Theme, Category::Meter],
-            Section::Terminal => &[
-                Category::Terminal,
-                Category::Profiles,
-                Category::Snippets,
-                Category::Rules,
-                Category::Extras,
+            Section::General => &[
+                Category::General,
+                Category::Appearance,
+                Category::Keys,
+                Category::Layouts,
+                Category::Theme,
+                Category::Meter,
+                Category::Transfer,
             ],
-            Section::Keys => &[Category::Keys],
-            Section::Hosts => &[Category::Hosts],
-            Section::Connections => &[Category::Tunnels, Category::Vpn],
-            Section::Modules => &[Category::Modules],
-            Section::Ai => &[Category::Ai],
-            Section::Security => &[
+            Section::Terminal => &[Category::Terminal, Category::Profiles, Category::Extras],
+            Section::Automation => &[Category::Snippets, Category::Rules, Category::Library],
+            Section::Connections => &[
+                Category::Hosts,
+                Category::HostChecks,
+                Category::Tunnels,
+                Category::Vpn,
+                Category::Remote,
+            ],
+            Section::Passwords => &[
+                Category::SecretsEntries,
                 Category::Secrets,
                 Category::SecretsLock,
-                Category::Privacy,
-                Category::Policy,
-                Category::Rights,
+                Category::SecretsScripts,
             ],
-            Section::Remote => &[Category::Remote],
-            Section::Plugins => &[Category::Plugins],
-            Section::Advanced => &[Category::System, Category::Library, Category::Transfer],
+            Section::Ai => &[Category::Ai, Category::AiRights, Category::AiLevels],
+            Section::Extensions => &[Category::Plugins, Category::Modules],
+            Section::Security => &[Category::Privacy, Category::Rights, Category::Policy],
+            Section::Advanced => &[Category::System],
         }
     }
 
@@ -399,16 +434,13 @@ impl Section {
     pub const fn icon(self) -> ui::Name {
         match self {
             Section::General => ui::Name::Sliders,
-            Section::Appearance => ui::Name::Palette,
             Section::Terminal => ui::Name::Terminal,
-            Section::Keys => ui::Name::Keyboard,
-            Section::Hosts => ui::Name::Server,
-            Section::Connections => ui::Name::Links,
-            Section::Modules => ui::Name::Grid,
+            Section::Automation => ui::Name::Pencil,
+            Section::Connections => ui::Name::Server,
+            Section::Passwords => ui::Name::Key,
             Section::Ai => ui::Name::Sparkles,
+            Section::Extensions => ui::Name::Plug,
             Section::Security => ui::Name::Shield,
-            Section::Remote => ui::Name::Share,
-            Section::Plugins => ui::Name::Plug,
             Section::Advanced => ui::Name::Gear,
         }
     }
@@ -746,6 +778,8 @@ pub enum Message {
     SearchOpen(usize),
     /// "Reset" of a changed option: its config key goes back to the default.
     Reset(&'static str),
+    /// Open the "⋯" menu of the card with this title, or close it (`None`).
+    CardMenu(Option<String>),
     /// The mouse went down on the title (move) or an edge (resize).
     DragStart(Drag),
     /// The mouse moved during a drag: where, in a window of this size.
@@ -897,6 +931,8 @@ pub struct State {
     reveal: Option<(&'static str, f32)>,
     /// The pages whose "Advanced" block is open (all closed at every opening of the dialog).
     pub advanced: BTreeSet<Category>,
+    /// The card whose "⋯" menu is open (by its title), if any.
+    pub card_menu: Option<String>,
     /// Parts of the page to scroll into view, in this order, after the last message.
     scroll_to: Vec<&'static str>,
     /// The text in the search field; from `terms::MIN_QUERY_CHARS` characters on
@@ -970,6 +1006,7 @@ impl State {
             tools: None,
             reveal: None,
             advanced: BTreeSet::new(),
+            card_menu: None,
             scroll_to: Vec::new(),
             search: String::new(),
             hits: Vec::new(),
@@ -1177,7 +1214,18 @@ impl State {
     /// `update_page`: a confirm page's changes are staged, an immediate page's changes make the
     /// toast, and leaving a page, closing or quitting with something staged asks first.
     pub fn update(&mut self, message: Message, current: &Settings, keymap: &Keymap) -> Outcome {
+        // A card's "⋯" menu closes with whatever the user does next.
+        if !matches!(
+            message,
+            Message::Tick(_) | Message::DragMove(..) | Message::CardMenu(_)
+        ) {
+            self.card_menu = None;
+        }
         match message {
+            Message::CardMenu(card) => {
+                self.card_menu = card;
+                return Outcome::Nothing;
+            }
             Message::Tick(at) => {
                 self.now = at;
                 if self.toast.as_ref().is_some_and(|t| t.expired(at)) {
@@ -1503,7 +1551,7 @@ impl State {
         }
         match message {
             Message::Close => Outcome::Close,
-            Message::FieldSubmitted => Outcome::Nothing,
+            Message::FieldSubmitted | Message::CardMenu(_) => Outcome::Nothing,
             Message::CheckUpdatesNow => Outcome::CheckUpdates,
             Message::ShowEvidenceLogs => Outcome::EvidenceLogs,
             Message::CheckTools => {
@@ -1568,6 +1616,8 @@ impl State {
                             self.hosts.open(base);
                             self.selections.reopen();
                         }
+                        // The checks are a part of the hosts page's state.
+                        Category::HostChecks => self.hosts.open(base),
                         // Its evidence log rows are fields of the hosts page's state.
                         Category::Terminal => self.hosts.open(base),
                         Category::Profiles => self.profiles.open(base),
@@ -2241,6 +2291,7 @@ impl State {
                     target,
                     changed: self.changed_rows(settings),
                     pending: self.pending.keyed(),
+                    card_menu: self.card_menu.clone(),
                     columns: if wide && self.category.two_columns() {
                         2
                     } else {
@@ -2274,6 +2325,14 @@ impl State {
                 .style(theme::scrollbar_style)
                 .into()
             };
+            // A click beside an open card menu closes it.
+            let body: Element<'a, Message> = if self.card_menu.is_some() {
+                iced::widget::mouse_area(body)
+                    .on_press(Message::CardMenu(None))
+                    .into()
+            } else {
+                body
+            };
             let bottom = self.bottom_bar();
             let close = focus::control(
                 ui::icon_button(
@@ -2287,6 +2346,7 @@ impl State {
             );
             let header = container(
                 row![
+                    // The whole header up to the close button moves the panel, not only its text.
                     grip(
                         row![
                             ui::label(tr("Settings"), look.font.heading, c.text)
@@ -2296,11 +2356,12 @@ impl State {
                                 look.font.body,
                                 c.muted
                             ),
+                            space::horizontal(),
                         ]
                         .spacing(look.space.m)
                         .align_y(Alignment::Center)
+                        .width(Length::Fill)
                     ),
-                    space::horizontal(),
                     close,
                 ]
                 .align_y(Alignment::Center),
@@ -2526,16 +2587,17 @@ impl State {
             Category::General | Category::System | Category::Appearance | Category::Terminal => {
                 app_page::core_page(&self.view_of(settings, keymap, update_check), self.category)
             }
-            Category::Privacy => {
-                let mut sections = vec![settings_pages::section(
-                    Some(tr("Presentation mode")),
-                    crate::modules::presentation::settings::settings_rows(settings, keymap),
-                )];
-                // Without an AI provider (or the module) the levels have nothing to apply to.
-                if self.on.is_enabled("ai") && self.ready(terms::Feature::AiProvider) {
-                    sections.extend(crate::modules::ai::settings::levels_sections(&self.ai));
+            Category::Privacy => settings_pages::page(vec![settings_pages::section(
+                Some(tr("Presentation mode")),
+                crate::modules::presentation::settings::settings_rows(settings, keymap),
+            )]),
+            Category::AiLevels => {
+                // Without an AI provider the levels have nothing to apply to.
+                if self.ready(terms::Feature::AiProvider) {
+                    settings_pages::page(crate::modules::ai::settings::levels_sections(&self.ai))
+                } else {
+                    needs_provider()
                 }
-                settings_pages::page(sections)
             }
             Category::Meter => settings_meter::view(&self.meter, settings, &self.plugins.rows),
             Category::Theme => self.theme.view(settings),
@@ -2547,13 +2609,20 @@ impl State {
                 settings_workspaces::view(&self.workspaces, settings),
             ),
             // One "Advanced" block for the hosts and the broadcast sections, at the end.
+            Category::HostChecks => column![
+                settings_hosts::view_checks(&self.hosts, settings),
+                app_page::rows_of(
+                    &self.view_of(settings, keymap, update_check),
+                    tr("Checks in the background"),
+                    &["hosts.auto_check"]
+                ),
+            ]
+            .spacing(dim::space_xxl())
+            .width(Length::Fill)
+            .into(),
             Category::Hosts => column![
                 settings_hosts::view_main(&self.hosts, settings),
                 settings_selections::view_main(&self.selections),
-                app_page::rows_of(
-                    &self.view_of(settings, keymap, update_check),
-                    &["hosts.auto_check"]
-                ),
                 settings_pages::advanced(
                     Category::Hosts,
                     settings_hosts::changed(settings),
@@ -2572,7 +2641,7 @@ impl State {
             .into(),
             Category::Tunnels => settings_tunnels::view(&self.tunnels, settings),
             Category::Vpn => settings_vpn::view(&self.vpn),
-            Category::Secrets => {
+            Category::SecretsEntries | Category::Secrets | Category::SecretsScripts => {
                 let view = self.view_of(settings, keymap, update_check);
                 let removing: Vec<String> = self
                     .pending
@@ -2584,21 +2653,29 @@ impl State {
                         _ => None,
                     })
                     .collect();
-                column![
-                    crate::modules::secrets::vaultui::page::view(&self.secrets, &view, &removing),
-                    app_page::rows_of(
-                        &view,
-                        &[
-                            "secrets.clipboard_clear_seconds",
-                            "secrets.rotation_days",
-                            "secrets.backup_dir",
-                            "secrets.backup_weekly",
-                        ]
+                use crate::modules::secrets::vaultui::page as vault;
+                let (part, title, rows): (Element<'a, Message>, &str, &[&str]) = match self.category
+                {
+                    Category::SecretsEntries => (
+                        vault::entries_view(&self.secrets, &view, &removing),
+                        tr("Clipboard"),
+                        &["secrets.clipboard_clear_seconds"],
                     ),
-                ]
-                .spacing(ui::tokens().space.l)
-                .width(Length::Fill)
-                .into()
+                    Category::Secrets => (
+                        vault::vault_view(&self.secrets, &view, &removing),
+                        tr("Backups"),
+                        &["secrets.backup_dir", "secrets.backup_weekly"],
+                    ),
+                    _ => (
+                        vault::scripts_view(&self.secrets, &view, &removing),
+                        tr("Script access"),
+                        &["secrets.script_access"],
+                    ),
+                };
+                column![part, app_page::rows_of(&view, title, rows)]
+                    .spacing(ui::tokens().space.l)
+                    .width(Length::Fill)
+                    .into()
             }
             Category::Remote => {
                 let mut sections = crate::remote::devices::page::sections(&self.remote_devices);
@@ -2633,10 +2710,12 @@ impl State {
                         4.0,
                         crate::settings_search::view(&self.semsearch, &self.ai.data, settings),
                     ));
-                    sections.extend(crate::settings_agent::sections(&self.plugins, settings));
                 }
                 crate::settings_pages::page_weighted(sections)
             }
+            Category::AiRights => crate::settings_pages::page_weighted(
+                crate::settings_agent::sections(&self.plugins, settings),
+            ),
             Category::Transfer => settings_transfer::view(&self.transfer),
             Category::Policy => settings_policy::view(),
             Category::SecretsLock => app_page::core_page(
@@ -2786,6 +2865,10 @@ impl State {
         if settings_keys::capturing(&self.keys) {
             return false;
         }
+        // A card's "⋯" menu closes first.
+        if self.card_menu.take().is_some() {
+            return true;
+        }
         // The password generator's popover closes first; the editor below it stays.
         if self.secrets.extras.generator_open() {
             let _ = self.secrets.update(settings_secrets::Msg::Extras(
@@ -2881,13 +2964,27 @@ fn grip<'a>(title: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
         .into()
 }
 
+/// A page of the AI assistant that needs a provider first: what to do about it.
+fn needs_provider<'a>() -> Element<'a, Message> {
+    settings_pages::page(vec![settings_pages::section(
+        Some(tr("AI provider")),
+        vec![ui::Notice::new(
+            ui::Severity::Info,
+            tr("Set up an AI provider first (AI assistant › Providers & models)."),
+        )
+        .into()],
+    )])
+}
+
 /// The right and bottom edge and the corner between them, which resize the panel.
 fn resize_edges<'a>() -> Element<'a, Message> {
     let edge = dim::scaled(6.0);
     let corner = dim::scaled(14.0);
+    // The handle fills its zone. (`space::horizontal()` is as high as nothing: a handle built
+    // on it had no area, so the panel could not be resized.)
     let handle = |right: bool, bottom: bool| {
         let kind = Drag::Resize { right, bottom };
-        mouse_area(space::horizontal())
+        mouse_area(space().width(Length::Fill).height(Length::Fill))
             .on_press(Message::DragStart(kind))
             .interaction(kind.interaction())
     };
@@ -3756,6 +3853,25 @@ mod tests {
     }
 
     #[test]
+    fn a_card_menu_closes_with_the_next_action_and_with_escape() {
+        let keymap = Keymap::default();
+        let settings = Settings::default();
+        let mut state = state();
+        let open = Message::CardMenu(Some("Language and start".into()));
+        let _ = state.update(open.clone(), &settings, &keymap);
+        assert_eq!(state.card_menu.as_deref(), Some("Language and start"));
+        // The clock ticking leaves it open; a page change closes it.
+        let _ = state.update(Message::Tick(Instant::now()), &settings, &keymap);
+        assert!(state.card_menu.is_some());
+        let _ = state.update(Message::Select(Category::Terminal), &settings, &keymap);
+        assert_eq!(state.card_menu, None);
+        // Escape closes only the menu; the dialog stays.
+        let _ = state.update(open, &settings, &keymap);
+        assert!(state.escape_consumed());
+        assert_eq!(state.card_menu, None);
+    }
+
+    #[test]
     fn a_changed_option_is_marked_and_reset_puts_back_only_its_default() {
         use settings_pages::RecordKind;
         crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
@@ -3899,10 +4015,10 @@ mod tests {
             state
                 .hits
                 .iter()
-                .any(|found| found.page == Category::Privacy)
+                .any(|found| found.page == Category::AiLevels)
         };
         assert!(!found(&mut state));
-        let _ = state.update(Message::Select(Category::Privacy), &settings, &keymap);
+        let _ = state.update(Message::Select(Category::AiLevels), &settings, &keymap);
         let headings = |state: &State| {
             state
                 .rebuild_recorded(&settings, &keymap)
@@ -3911,10 +4027,11 @@ mod tests {
                 .map(|seen| seen.label)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(headings(&state), ["Presentation mode"]);
+        // Without a provider the page says what to set up first.
+        assert_eq!(headings(&state), ["AI provider"]);
         state.ai.data.config.providers = vec![a_provider()];
         assert!(found(&mut state));
-        let _ = state.update(Message::Select(Category::Privacy), &settings, &keymap);
+        let _ = state.update(Message::Select(Category::AiLevels), &settings, &keymap);
         assert!(headings(&state).contains(&"Classification levels".to_owned()));
         focus::clear(Scope::Settings);
     }
@@ -4145,10 +4262,11 @@ mod tests {
                 focus::press::<Message>(Scope::Settings, slots.len() - 1),
                 Some(Message::Close)
             );
-            // The policy page only shows text, the modules page its rows (none in a test).
+            // The policy page only shows text, the modules page its rows (none in a test), the
+            // classification asks for an AI provider first (none in a test).
             if !matches!(
                 category,
-                Category::Policy | Category::Rights | Category::Modules
+                Category::Policy | Category::Rights | Category::Modules | Category::AiLevels
             ) {
                 assert!(slots.len() > n + 1, "{category:?} has controls");
             }
@@ -4300,8 +4418,9 @@ mod tests {
         );
         assert_eq!(
             count(&general, focus::Kind::Press),
-            7 + 1 + 1,
-            "seven switches, \"Check for updates now\" and the close button"
+            7 + 1 + 2 + 1,
+            "seven switches, \"Check for updates now\", the \"⋯\" of the two cards and the \
+             close button"
         );
         let system = slots_of(&mut state, Category::System, &settings);
         assert_eq!(
@@ -4311,8 +4430,9 @@ mod tests {
         );
         assert_eq!(
             count(&system, focus::Kind::Press),
-            2 + 1 + 1,
-            "one instance, software rendering, the tool check and the close button"
+            2 + 1 + 1 + 1,
+            "one instance, software rendering, the \"⋯\" of their card, the tool check and the \
+             close button"
         );
         let appearance = slots_of(&mut state, Category::Appearance, &settings);
         assert_eq!(
@@ -5054,10 +5174,10 @@ mod tests {
             &Key::Named(iced::keyboard::key::Named::ArrowDown),
             Modifiers::empty(),
         );
-        assert_eq!(message, Some(Message::Select(Category::Layouts)));
+        assert_eq!(message, Some(Message::Select(Category::Appearance)));
         assert_eq!(
             state.update(
-                Message::Select(Category::Layouts),
+                Message::Select(Category::Appearance),
                 &settings,
                 &Keymap::default()
             ),
@@ -5248,31 +5368,36 @@ mod tests {
             labels,
             [
                 "General",
-                "Layouts",
                 "Appearance",
-                "Theme",
+                "Keyboard shortcuts",
+                "Layouts & workspaces",
+                "Theme editor",
                 "Performance meter",
+                "Export & Import",
                 "Terminal",
                 "Profiles",
+                "Extras",
                 "Snippets",
                 "Rules",
-                "Extras",
-                "Keyboard shortcuts",
+                "Team library",
                 "Hosts & Broadcast",
+                "Connection checks",
                 "Tunnels",
                 "VPN",
-                "Modules",
-                "AI assistant",
-                "Secrets",
+                "Relay & sharing",
+                "Entries & sources",
+                "Vault",
                 "Locking & notices",
-                "Privacy",
-                "Policy",
-                "Rights",
-                "Remote access",
+                "Scripts & access",
+                "Providers & models",
+                "Rights & autonomous mode",
+                "Classification",
                 "Plugins",
+                "Modules",
+                "Presentation mode",
+                "Rights & log",
+                "Policy",
                 "System",
-                "Team library",
-                "Export & Import",
             ]
         );
         let sections: Vec<_> = Section::ALL.iter().map(|s| s.label()).collect();
@@ -5280,19 +5405,22 @@ mod tests {
             sections,
             [
                 "General",
-                "Appearance",
                 "Terminal",
-                "Keyboard shortcuts",
-                "Hosts & Broadcast",
+                "Snippets & automation",
                 "Connections",
-                "Modules",
+                "Password manager",
                 "AI assistant",
+                "Plugins & modules",
                 "Security & privacy",
-                "Relay & sharing",
-                "Plugins",
                 "Advanced",
             ]
         );
+        // Every page belongs to exactly one section, in the order of the pages.
+        let listed: Vec<Category> = Section::ALL
+            .iter()
+            .flat_map(|section| section.pages().iter().copied())
+            .collect();
+        assert_eq!(listed, Category::ALL);
     }
 
     #[test]

@@ -149,7 +149,10 @@ pub fn head<'a>(category: Category, v: &View<'a>) -> Vec<Element<'a, Message>> {
 /// What a page shows after its items.
 pub fn tail<'a>(category: Category, v: &View<'a>) -> Vec<Element<'a, Message>> {
     match category {
-        Category::System => vec![crate::settings_tools::tool_check(v.tools)],
+        Category::System => vec![
+            crate::settings_tools::tool_check(v.tools),
+            crate::settings_about::card(),
+        ],
         _ => Vec::new(),
     }
 }

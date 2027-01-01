@@ -49,14 +49,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Gekoppelte Geräte, Relays und das Teilen von Sitzungen.",
     ),
     (
-        "Presentation mode and how data is classified for the AI.",
-        "Präsentationsmodus und die Einstufung von Daten für die KI.",
-    ),
-    (
-        "The vault, password managers and access by scripts.",
-        "Der Tresor, Passwortmanager und der Zugriff durch Skripte.",
-    ),
-    (
         "What the system policy of your administrator holds.",
         "Was die Systemrichtlinie Ihrer Administration festlegt.",
     ),
@@ -79,10 +71,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "Libraries of snippets and runbooks shared with a team.",
         "Bibliotheken mit Snippets und Runbooks, die ein Team teilt.",
-    ),
-    (
-        "Providers, models and what the assistant may do.",
-        "Anbieter, Modelle und was der Assistent darf.",
     ),
     (
         "Installed plugins, their rights and repositories.",
@@ -126,4 +114,73 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("on", "an"),
     ("off", "aus"),
     ("Take answer back", "Antwort zurücknehmen"),
+    // The navigation of 3.2: eight main entries and "Advanced".
+    ("Snippets & automation", "Snippets & Automatisierung"),
+    ("Password manager", "Passwortmanager"),
+    ("Plugins & modules", "Plugins & Module"),
+    ("Theme editor", "Theme-Editor"),
+    ("Layouts & workspaces", "Layouts & Arbeitsbereiche"),
+    ("Entries & sources", "Einträge & Quellen"),
+    ("Scripts & access", "Skripte & Zugriffe"),
+    ("Providers & models", "Anbieter & Modelle"),
+    ("Rights & autonomous mode", "Rechte & Autonom-Modus"),
+    ("Classification", "Einstufung"),
+    ("Rights & log", "Rechte & Protokoll"),
+    (
+        "Set up an AI provider first (AI assistant › Providers & models).",
+        "Richte zuerst einen KI-Anbieter ein (KI-Assistent › Anbieter & Modelle).",
+    ),
+    (
+        "Which hosts are checked, how often, and which checks run.",
+        "Welche Hosts geprüft werden, wie oft und mit welchen Checks.",
+    ),
+    ("What presentation mode masks on the screen.", "Was der Präsentationsmodus auf dem Bildschirm verdeckt."),
+    (
+        "The entries of all unlocked sources: search, copy, details; the sources themselves.",
+        "Die Einträge aller entsperrten Quellen: suchen, kopieren, Details; und die Quellen selbst.",
+    ),
+    ("The vault: unlock, protection and backups.", "Der Tresor: entsperren, Schutz und Sicherungen."),
+    (
+        "Which scripts may read secrets, and how they ask.",
+        "Welche Skripte Secrets lesen dürfen und wie sie fragen.",
+    ),
+    ("Providers, models and the semantic search.", "Anbieter, Modelle und die semantische Suche."),
+    (
+        "What the AI agent may do, where it runs and its autonomous mode.",
+        "Was der KI-Agent darf, wo er läuft, und sein Autonom-Modus.",
+    ),
+    (
+        "How data is classified before it reaches the AI.",
+        "Wie Daten eingestuft werden, bevor sie die KI erreichen.",
+    ),
+    // About Patina (System page)
+    ("About Patina", "Über Patina"),
+    ("Version", "Version"),
+    ("Licence", "Lizenz"),
+    (
+        "The licences of the crates used are in THIRDPARTY.md.",
+        "Die Lizenzen der verwendeten Crates stehen in THIRDPARTY.md.",
+    ),
+    ("Fonts", "Schriften"),
+    (
+        "Each under its own licence (SIL Open Font License, Bitstream Vera).",
+        "Jede unter ihrer eigenen Lizenz (SIL Open Font License, Bitstream Vera).",
+    ),
+    ("Icons", "Symbole"),
+    ("Hugeicons Free, MIT License.", "Hugeicons Free, MIT-Lizenz."),
+    ("Reset this card", "Diese Karte zurücksetzen"),
+    ("Card menu", "Kartenmenü"),
+    ("How it works", "So funktioniert es"),
+    ("Notes", "Hinweise"),
+    ("More options", "Weitere Optionen"),
+    ("Header bar", "Kopfleiste"),
+    ("Plugin system", "Plugin-System"),
+    ("AI provider", "KI-Anbieter"),
+    ("Provider", "Anbieter"),
+    ("Language and start", "Sprache & Start"),
+    ("Interface", "Oberfläche"),
+    ("Backups", "Sicherungen"),
+    ("Clipboard", "Zwischenablage"),
+    ("Script access", "Skriptzugriff"),
+    ("Checks in the background", "Prüfungen im Hintergrund"),
 ];

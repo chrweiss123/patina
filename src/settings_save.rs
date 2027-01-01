@@ -457,7 +457,7 @@ pub fn stage_label(page: Category, message: &Message) -> Option<Row> {
             key: None,
         }),
         (
-            Category::Secrets,
+            Category::SecretsEntries,
             Message::Secrets(crate::modules::secrets::settings::Msg::Sources(
                 crate::modules::secrets::sources::page::Msg::Remove(_, title),
             )),

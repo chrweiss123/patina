@@ -85,7 +85,7 @@ pub fn view<'a>() -> Element<'a, Message> {
     } else {
         muted(content.status)
     };
-    let mut sections = vec![section(None, vec![status])];
+    let mut sections = vec![section(Some(tr("Status")), vec![status])];
     if !content.rows.is_empty() {
         let rows = content
             .rows

@@ -183,7 +183,7 @@ pub(crate) fn look_now(app: &mut App, provider: &dyn Provider, unlock: Option<Un
 fn open_page(app: &mut App) {
     app.open_settings();
     let _ = app.update(Message::Settings(SettingsMessage::Select(
-        Category::Secrets,
+        Category::SecretsEntries,
     )));
 }
 

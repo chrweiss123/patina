@@ -32,7 +32,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Your own color schemes: edit with a live preview, import and export.",
         "Deine eigenen Farbschemata: mit Live-Vorschau bearbeiten, importieren und exportieren.",
     ),
-    ("Theme", "Theme"),
     ("Your themes", "Deine Themes"),
     (
         "Color schemes you made. Built-in schemes are chosen under Appearance.",

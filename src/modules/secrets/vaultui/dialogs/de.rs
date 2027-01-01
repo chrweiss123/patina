@@ -141,7 +141,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Closing now wipes the code; the vault stays as it is.", "Schließen löscht den Code jetzt; der Tresor bleibt, wie er ist."),
     ("Done.", "Fertig."),
     ("Take over …", "Übernehmen …"),
-    ("Vault found, but it cannot be read. Settings → Secrets says more.", "Tresor gefunden, aber nicht lesbar. Einstellungen → Secrets sagt mehr."),
+    ("Vault found, but it cannot be read. Settings → Password manager → Vault says more.", "Tresor gefunden, aber nicht lesbar. Einstellungen → Passwortmanager → Tresor sagt mehr."),
     ("Create a new vault instead", "Stattdessen einen neuen Tresor anlegen"),
     ("The vault of the earlier version is not taken over yet. It stays untouched until you do.", "Der Tresor der früheren Version ist noch nicht übernommen. Er bleibt unberührt, bis du es tust."),
     ("your own values", "eigene Werte"),
@@ -159,7 +159,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("There is no vault of the earlier version to take over.", "Es gibt keinen Tresor der früheren Version zu übernehmen."),
     ("Wait until the running change of the vault is done.", "Warte, bis die laufende Änderung des Tresors fertig ist."),
     ("There is no place for a vault.", "Es gibt keinen Platz für einen Tresor."),
-    ("A vault of the earlier version was found. Settings → Secrets takes it over.", "Ein Tresor der früheren Version wurde gefunden. Einstellungen → Secrets übernimmt ihn."),
+    ("A vault of the earlier version was found. Settings → Password manager → Vault takes it over.", "Ein Tresor der früheren Version wurde gefunden. Einstellungen → Passwortmanager → Tresor übernimmt ihn."),
     ("The backup is restored and the vault is unlocked.", "Das Backup ist wiederhergestellt und der Tresor entsperrt."),
     ("The copy of the old vault: {path}", "Die Kopie des alten Tresors: {path}"),
 ];

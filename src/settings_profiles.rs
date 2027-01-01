@@ -386,7 +386,7 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
         .and_then(|index| settings.profiles.list.get(index))
     {
         sections.push(advanced(Category::Profiles, changed(profile), || {
-            vec![section(None, advanced_rows(state))]
+            vec![section(Some(tr("More options")), advanced_rows(state))]
         }));
     }
     page(sections)

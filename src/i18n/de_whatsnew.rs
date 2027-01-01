@@ -43,7 +43,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Choose how strongly the vault is protected and when it locks again: on screen lock, when idle, or after a fixed time.",
         "Wähle, wie stark der Tresor geschützt ist und wann er sich wieder sperrt: bei Bildschirmsperre, im Leerlauf oder nach fester Zeit.",
     ),
-    ("Open Secrets", "Geheimnisse öffnen"),
+    ("Open the vault", "Tresor öffnen"),
     ("AI assistant 2", "KI-Assistent 2"),
     (
         "The assistant reads your panes when it needs to. Reading is free, writing asks first. An autonomous mode and a panic button are there for the rest.",

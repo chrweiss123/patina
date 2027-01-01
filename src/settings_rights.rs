@@ -161,7 +161,7 @@ fn grant_view<'a>(row_data: GrantRow) -> Element<'a, Message> {
 
 pub fn view<'a>() -> Element<'a, Message> {
     let mut sections = vec![section(
-        None,
+        Some(tr("How it works")),
         vec![muted(
             tr("Answers you gave to questions of plugins, the AI assistant and other programs. Take one back and it asks again.")
                 .to_owned(),

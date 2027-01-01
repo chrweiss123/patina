@@ -1002,7 +1002,6 @@ pub fn view_main<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Me
         crate::settings_inventory::view(&state.inventory),
         groups(state, settings),
         sharing(state, settings),
-        crate::modules::checks::settings::view(&state.checks, settings),
         live_hosts(state),
         history_section(state),
         lists_section(state),
@@ -1013,6 +1012,14 @@ pub fn view_main<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Me
         state.lists_path.is_some(),
     ));
     page(sections)
+}
+
+/// The page of the connection checks (its state is a part of the hosts page's).
+pub fn view_checks<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+    page(vec![crate::modules::checks::settings::view(
+        &state.checks,
+        settings,
+    )])
 }
 
 /// The sections of the page's "Advanced" block: the host sources, keeping ended connections

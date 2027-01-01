@@ -625,7 +625,10 @@ impl App {
         key_file: Option<std::path::PathBuf>,
     ) -> Task<Message> {
         let Some(vault) = self.secrets.start_job() else {
-            self.secrets_finished(tr("Unlock the vault first (Settings → Secrets)."), true);
+            self.secrets_finished(
+                tr("Unlock the vault first (Settings → Password manager → Vault)."),
+                true,
+            );
             return Task::none();
         };
         self.secrets_ui.working = Some(Working::Job);
@@ -1242,7 +1245,9 @@ impl App {
         }
         let Some(vault) = self.secrets.vault() else {
             // Locked or none yet: the page that unlocks or makes it.
-            self.show_toast(tr("Unlock the vault first (Settings → Secrets).").to_owned());
+            self.show_toast(
+                tr("Unlock the vault first (Settings → Password manager → Vault).").to_owned(),
+            );
             self.open_settings();
             return self.settings_message(crate::settings_ui::Message::Select(
                 crate::settings_ui::Category::Secrets,

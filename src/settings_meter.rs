@@ -541,7 +541,7 @@ pub fn view<'a>(
                 .to_owned(),
         ),
         advanced(Category::Meter, changed(meter), || {
-            let mut sections = vec![section(None, vec![interval_row(meter)])];
+            let mut sections = vec![section(Some(tr("Interval")), vec![interval_row(meter)])];
             if meter::items(meter)
                 .iter()
                 .any(|item| item.default_thresholds().is_some())
@@ -644,7 +644,7 @@ fn general_section<'a>(state: &'a State, meter: &'a MeterSettings) -> Element<'a
     ];
     let clock = segmented_msg(zones, meter.clock);
     section(
-        None,
+        Some(tr("Header bar")),
         vec![
             setting(
                 tr("Show the performance meter").to_owned(),

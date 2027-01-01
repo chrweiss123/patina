@@ -1089,7 +1089,7 @@ pub fn sections(state: &State) -> Vec<Element<'_, Message>> {
         None => {}
     }
     vec![
-        section(None, intro),
+        section(Some(tr("How it works")), intro),
         this_device(state),
         pairing(state),
         devices(state),

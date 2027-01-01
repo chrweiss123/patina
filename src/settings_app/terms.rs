@@ -147,9 +147,10 @@ impl Entry {
 }
 
 use Category::{
-    Ai, Appearance, Extras, General, Hosts, Keys, Layouts, Library, Meter, Modules, Plugins,
-    Policy, Privacy, Profiles, Remote, Rights, Rules, Secrets, SecretsLock, Snippets, System,
-    Terminal, Theme, Transfer, Tunnels, Vpn,
+    Ai, AiLevels, AiRights, Appearance, Extras, General, HostChecks, Hosts, Keys, Layouts, Library,
+    Meter, Modules, Plugins, Policy, Privacy, Profiles, Remote, Rights, Rules, Secrets,
+    SecretsEntries, SecretsLock, SecretsScripts, Snippets, System, Terminal, Theme, Transfer,
+    Tunnels, Vpn,
 };
 
 const IMAGES: &str = "Show images in the terminal (kitty graphics, Sixel)";
@@ -279,7 +280,7 @@ pub const ENTRIES: &[Entry] = &[
         "gruppen",
         "ssh config",
     ]),
-    part(Hosts, "Connection checks").keywords(&["health", "monitoring", "updates", "load", "disk"]),
+    whole(HostChecks).keywords(&["health", "monitoring", "updates", "load", "disk", "checks"]),
     part(Hosts, "Live hosts").keywords(&["production", "prod"]),
     row(Hosts, Some("Live hosts"), "Try a host name"),
     part(Hosts, "History"),
@@ -407,21 +408,6 @@ pub const ENTRIES: &[Entry] = &[
         .keywords(&["embedding", "index", "suche", "semantisch"])
         .needs(Feature::AiProvider),
     row(Ai, Some("Semantic search"), "Search index").needs(Feature::AiProvider),
-    part(Ai, "What the AI agent may do").keywords(&[
-        "rights",
-        "rechte",
-        "autonomous",
-        "autonom",
-        "panic",
-        "agent",
-    ]),
-    row(Ai, Some("What the AI agent may do"), "Reading"),
-    row(Ai, Some("What the AI agent may do"), "Writing and changing"),
-    row(Ai, Some("What the AI agent may do"), "Credentials"),
-    part(Ai, "Where commands run"),
-    part(Ai, "When a session ends"),
-    part(Ai, "Reach and hints"),
-    part(Ai, "Plugin data"),
     // Export & Import
     whole(Transfer).keywords(&["backup", "sicherung"]),
     part(Transfer, "Export"),
@@ -437,24 +423,55 @@ pub const ENTRIES: &[Entry] = &[
         "maskieren",
         "demo",
     ]),
-    part(Privacy, "Classification levels")
+    // AI classification
+    whole(AiLevels).needs(Feature::AiProvider),
+    part(AiLevels, "Classification levels")
         .keywords(&["einstufung", "vertraulich", "geheim"])
         .needs(Feature::AiProvider),
     row(
-        Privacy,
+        AiLevels,
         Some("Classification levels"),
         "Use classification levels",
     )
     .needs(Feature::AiProvider),
-    part(Privacy, "Redaction").needs(Feature::AiProvider),
-    row(Privacy, Some("Redaction"), "Redact before sending").needs(Feature::AiProvider),
-    // Secrets
-    whole(Secrets).keywords(&[
-        "vault",
-        "tresor",
+    part(AiLevels, "Redaction").needs(Feature::AiProvider),
+    row(AiLevels, Some("Redaction"), "Redact before sending").needs(Feature::AiProvider),
+    whole(AiRights).keywords(&["agent", "autonomous", "autonom", "rights", "rechte"]),
+    part(AiRights, "What the AI agent may do").keywords(&[
+        "rights",
+        "rechte",
+        "autonomous",
+        "autonom",
+        "panic",
+        "agent",
+    ]),
+    row(AiRights, Some("What the AI agent may do"), "Reading"),
+    row(
+        AiRights,
+        Some("What the AI agent may do"),
+        "Writing and changing",
+    ),
+    row(AiRights, Some("What the AI agent may do"), "Credentials"),
+    part(AiRights, "Where commands run"),
+    part(AiRights, "When a session ends"),
+    part(AiRights, "Reach and hints"),
+    part(AiRights, "Plugin data"),
+    // Password manager
+    whole(SecretsEntries).keywords(&[
         "password",
         "passwort",
         "token",
+        "keepass",
+        "bitwarden",
+        "copy",
+        "kopieren",
+        "otp",
+        "sources",
+        "quellen",
+    ]),
+    whole(Secrets).keywords(&[
+        "vault",
+        "tresor",
         "yubikey",
         "fido2",
         "geheimnis",
@@ -462,9 +479,8 @@ pub const ENTRIES: &[Entry] = &[
         "sicherung",
         "recovery code",
         "wiederherstellungscode",
-        "keepass",
-        "bitwarden",
     ]),
+    whole(SecretsScripts).keywords(&["scripts", "skripte", "access", "zugriff", "cli"]),
     whole(SecretsLock).keywords(&[
         "lock",
         "sperre",
@@ -502,6 +518,11 @@ pub const ENTRIES: &[Entry] = &[
     // System
     whole(System),
     part(System, "Tool check").keywords(&["programs", "missing", "programme", "fehlt", "mosh"]),
+    part(System, "About Patina").keywords(&["about", "über", "version", "licence", "license"]),
+    row(System, Some("About Patina"), "Version"),
+    row(System, Some("About Patina"), "Licence").keywords(&["lizenz", "gpl", "thirdparty"]),
+    row(System, Some("About Patina"), "Fonts"),
+    row(System, Some("About Patina"), "Icons").keywords(&["hugeicons"]),
 ];
 
 /// The texts a query is matched against besides the shown label: the English label, the

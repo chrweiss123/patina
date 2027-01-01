@@ -598,7 +598,7 @@ fn editor_section<'a>(state: &'a State, form: &'a Form) -> Element<'a, Message> 
         }
     };
     rows.push(buttons);
-    section(None, rows)
+    section(Some(tr("Provider")), rows)
 }
 
 #[cfg(test)]

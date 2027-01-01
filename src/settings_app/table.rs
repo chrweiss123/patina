@@ -345,17 +345,22 @@ pub(super) const ROWS: &[Row] = &[
     // General
     row("general.language", "general", C::General, "Language").words("english deutsch sprache")
         .kind(K::Choice(LANGUAGES))
-        ,
+        .group("Language and start"),
     row("general.check_updates", "general", C::General, "Check for updates automatically").words("update version")
-        .lock("settings.pin.check-updates"),
+        .lock("settings.pin.check-updates")
+        .group("Language and start"),
     row("general.restore_session", "general", C::General, "Restore session at startup").words("session sitzung")
-        .help("Reopens tabs, splits, folders and pane names."),
+        .help("Reopens tabs, splits, folders and pane names.")
+        .group("Language and start"),
     row("general.persistent_sessions", "general", C::General, "Keep shells running in the background").words("persistent session background detach tmux hintergrund sitzung")
         .lock("settings.pin.persistent-sessions")
-        .help("When you close Patina, it asks whether your shells and ssh connections keep running. The next start brings them back with their tabs and output. Applies to shells opened from now on."),
-    row("general.animations", "general", C::General, "Animations").words("motion bewegung"),
+        .help("When you close Patina, it asks whether your shells and ssh connections keep running. The next start brings them back with their tabs and output. Applies to shells opened from now on.")
+        .group("Language and start"),
+    row("general.animations", "general", C::General, "Animations").words("motion bewegung")
+        .group("Language and start"),
     row("general.whats_new", "general", C::General, "Show \"What's new\" after updates")
-        .words("changelog release notes neuigkeiten"),
+        .words("changelog release notes neuigkeiten")
+        .group("Language and start"),
     row("dropdown.height", "general", C::General, "Height")
         .kind(K::Int(10, 100, 10))
         .group("Dropdown window"),
@@ -389,7 +394,8 @@ pub(super) const ROWS: &[Row] = &[
         .help("Draws combinations such as => and == as one symbol when the font has them (JetBrains Mono does). The cursor and selections still work per character."),
     row("appearance.ui_scale", "appearance", C::Appearance, "Interface size")
         .kind(K::Int(70, 200, 5))
-        .help("Scales bars, buttons and dialogs. The terminal text keeps its own size."),
+        .help("Scales bars, buttons and dialogs. The terminal text keeps its own size.")
+        .group("Interface"),
     row("appearance.background_opacity", "appearance", C::Appearance, "Background opacity").words("transparent")
         .kind(K::Int(30, 100, 5))
         .group("Transparency")
@@ -594,19 +600,19 @@ pub(super) const ROWS: &[Row] = &[
         .group("Sources")
         .adv()
         .help("Used only when tsh is installed and you are logged in."),
-    row("hosts.auto_check", "hosts", C::Hosts, "Check hosts in the cockpit by itself")
+    row("hosts.auto_check", "hosts", C::HostChecks, "Check hosts in the cockpit by itself")
         .help("The host cockpit checks the first hosts it shows by itself when it reads them; off: only when you ask."),
-    // Connection checks (their own section on the Hosts page)
-    row("checks.hosts", "checks", C::Hosts, "Check these hosts")
+    // Connection checks (their own page beside the hosts)
+    row("checks.hosts", "checks", C::HostChecks, "Check these hosts")
         .kind(K::Text)
         .group("Connection checks"),
-    row("checks.lists", "checks", C::Hosts, "Check these host lists and groups")
+    row("checks.lists", "checks", C::HostChecks, "Check these host lists and groups")
         .kind(K::Text)
         .group("Connection checks"),
-    row("checks.interval_minutes", "checks", C::Hosts, "Check every")
+    row("checks.interval_minutes", "checks", C::HostChecks, "Check every")
         .kind(K::Int(1, 60, 1))
         .group("Connection checks"),
-    row("checks.off", "checks", C::Hosts, "Connection checks")
+    row("checks.off", "checks", C::HostChecks, "Connection checks")
         .kind(K::Texts)
         .group("Connection checks"),
     // Broadcast
@@ -663,10 +669,10 @@ pub(super) const ROWS: &[Row] = &[
     row("secrets.quick_unlock_minutes", "secrets", C::SecretsLock, "Quick unlock stays possible for")
         .kind(K::Int(5, 1440, 5))
         .group("Locking and notices"),
-    row("secrets.clipboard_clear_seconds", "secrets", C::Secrets, "Clear a copied secret after")
+    row("secrets.clipboard_clear_seconds", "secrets", C::SecretsEntries, "Clear a copied secret after")
         .kind(K::Int(0, 300, 5))
         .group("Protection"),
-    row("secrets.rotation_days", "secrets", C::Secrets, "Remind to change secrets older than")
+    row("secrets.rotation_days", "secrets", C::SecretsLock, "Remind to change secrets older than")
         .kind(K::Int(0, 3650, 30))
         .group("Protection"),
     row("secrets.backup_dir", "secrets", C::Secrets, "Backup folder")
@@ -676,9 +682,9 @@ pub(super) const ROWS: &[Row] = &[
     row("secrets.backup_weekly", "secrets", C::Secrets, "Weekly backup")
         .group("Protection")
         .help("Writes an encrypted backup into the backup folder every week while the vault is unlocked."),
-    row("secrets.script_access", "secrets", C::Secrets, "Access for scripts")
+    row("secrets.script_access", "secrets", C::SecretsScripts, "Access for scripts")
         .kind(K::Choice(ACCESS)),
-    row("secrets.kdbx_files", "secrets", C::Secrets, "KeePass files").kind(K::Texts),
+    row("secrets.kdbx_files", "secrets", C::SecretsEntries, "KeePass files").kind(K::Texts),
     // Extras
     row("extras.copy_markdown", "extras", C::Extras, "Copy as Markdown")
         .group("Copy and paste")
@@ -750,35 +756,35 @@ pub(super) const ROWS: &[Row] = &[
         .when("ai.provider")
         .group("Semantic search")
         .help("Embedding models the provider listed (List models above). Another model builds the index again."),
-    row("agent.place", "ai", C::Ai, "Where the agent runs read commands")
+    row("agent.place", "ai", C::AiRights, "Where the agent runs read commands")
         .kind(K::Choice(AGENT_PLACE))
         .when("ai.provider")
         .group("AI agent")
         .words("agent execution place channel pane ausführungsort")
         .help("Beside the pane: commands that only read run as a separate process on this computer or over the pane's shared ssh connection, and the pane is not touched. In the pane: every command is typed there, where you see it. Commands that change something are always typed into the pane, after your approval."),
-    row("agent.autonomous", "ai", C::Ai, "Offer autonomous mode")
+    row("agent.autonomous", "ai", C::AiRights, "Offer autonomous mode")
         .when("ai.provider")
         .group("AI agent")
         .words("agent autonomous autonom ki rights rechte")
         .help("Autonomous mode runs every command without asking. Every window still asks with a warning first, it is never saved and live hosts keep asking. Off by default."),
-    row("agent.reach", "ai", C::Ai, "Panes the AI may read at the start")
+    row("agent.reach", "ai", C::AiRights, "Panes the AI may read at the start")
         .kind(K::Choice(AGENT_REACH))
         .when("ai.provider")
         .group("AI agent")
         .words("agent reach panes reichweite")
         .help("Which panes a new run reads. You can change it before each run in the panel; \"Chosen panes\" is picked there. At most 8 panes."),
-    row("agent.hints", "ai", C::Ai, "Event hints")
+    row("agent.hints", "ai", C::AiRights, "Event hints")
         .when("ai.provider")
         .group("AI agent")
         .words("agent hints events hinweise ereignis")
         .help("Short hints that a command finished, failed or printed something in a pane the AI reads. A hint holds no output, no command and no host name."),
-    row("agent.keep_history", "ai", C::Ai, "Keep the conversation of an ended session")
+    row("agent.keep_history", "ai", C::AiRights, "Keep the conversation of an ended session")
         .kind(K::Choice(KEEP_HISTORY))
         .when("ai.provider")
         .group("AI agent")
         .words("agent session history verlauf fallakte case file")
         .help("A session ends when the last pane it reaches closes or Patina quits. Never: the conversation is dropped. Ask: you decide whether it goes into the open case file. Always: it goes there at once (as a redacted transcript, only while a case file is open). Only the log stays in every case."),
-    row("agent.plugins", "ai", C::Ai, "Plugins whose data the agent may read")
+    row("agent.plugins", "ai", C::AiRights, "Plugins whose data the agent may read")
         .kind(K::Texts)
         .when("ai.provider")
         .group("AI agent")
@@ -790,9 +796,12 @@ pub(super) const ROWS: &[Row] = &[
     // System
     row("general.single_instance", "system", C::System, "One Patina for all windows").words("single instance instanz")
         .restart()
-        .help("Starting Patina again opens a window in the running one (patina --toggle always reaches the Patina with the dropdown window)."),
-    row("general.log_level", "system", C::System, "Log level").kind(K::Choice(LEVELS)).words("debug log trace"),
+        .help("Starting Patina again opens a window in the running one (patina --toggle always reaches the Patina with the dropdown window).")
+        .group("Program"),
+    row("general.log_level", "system", C::System, "Log level").kind(K::Choice(LEVELS)).words("debug log trace")
+        .group("Program"),
     row("appearance.software_rendering", "system", C::System, "Software rendering").words("gpu graphics driver wgpu grafik treiber")
         .restart()
-        .help("Draws without the graphics card: slower, but works without a suitable graphics driver."),
+        .help("Draws without the graphics card: slower, but works without a suitable graphics driver.")
+        .group("Program"),
 ];

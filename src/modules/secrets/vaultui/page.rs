@@ -1231,9 +1231,48 @@ fn locked_sources_hint<'a>() -> Element<'a, Message> {
 // ----- the page -----------------------------------------------------------------------------------
 
 /// The page. `removing`: the ids of the KeePass files whose removal waits in the confirm bar.
-pub fn view<'a>(state: &'a State, v: &View<'a>, removing: &[String]) -> Element<'a, Message> {
+/// Which part of the password manager a settings page shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    Entries,
+    Vault,
+    Scripts,
+}
+
+/// "Entries & sources": the entries of the unlocked sources, their editor and the sources
+/// (locked: the unlock card, so the page works on its own).
+pub fn entries_view<'a>(
+    state: &'a State,
+    v: &View<'a>,
+    removing: &[String],
+) -> Element<'a, Message> {
+    parts(state, v, removing, &[Part::Entries])
+}
+
+/// "Vault": create, unlock and protect the vault.
+pub fn vault_view<'a>(state: &'a State, v: &View<'a>, removing: &[String]) -> Element<'a, Message> {
+    parts(state, v, removing, &[Part::Vault])
+}
+
+/// "Scripts & access": which scripts may read secrets.
+pub fn scripts_view<'a>(
+    state: &'a State,
+    v: &View<'a>,
+    removing: &[String],
+) -> Element<'a, Message> {
+    parts(state, v, removing, &[Part::Scripts])
+}
+
+fn parts<'a>(
+    state: &'a State,
+    v: &View<'a>,
+    removing: &[String],
+    shown: &[Part],
+) -> Element<'a, Message> {
     let look = ui::tokens();
+    let on = |part: Part| shown.contains(&part);
     let mut top: Vec<Element<'a, Message>> = Vec::new();
+    // The vault's banner (a question about the vault) and the result line show on every part.
     if let Some(banner) = state.dialogs.banner(&state.shown) {
         top.push(banner);
     }
@@ -1250,32 +1289,39 @@ pub fn view<'a>(state: &'a State, v: &View<'a>, removing: &[String]) -> Element<
         Phase::NoVault => {
             // A vault of 3.0 waits: the banner asks, and "Create a new vault instead" there is
             // the only way to a new one.
-            if state.shown.legacy.is_none() {
+            if state.shown.legacy.is_none() && (on(Part::Vault) || on(Part::Entries)) {
                 main.push(no_vault_card());
             }
-            side.push(scripts_card(state, v));
         }
         Phase::Unreadable => {
             if let Some(file) = &state.shown.unreadable {
                 top.push(unreadable_notice(file));
             }
-            side.push(scripts_card(state, v));
         }
         Phase::Locked => {
-            main.push(unlock_card(state));
-            side.push(locked_sources_hint());
-            side.push(scripts_card(state, v));
+            if on(Part::Vault) || on(Part::Entries) {
+                main.push(unlock_card(state));
+            }
+            if on(Part::Entries) {
+                side.push(locked_sources_hint());
+            }
         }
         Phase::Unlocked => {
-            top.push(protection_card(state));
-            if let Some(editor) = &state.editor {
-                main.push(editor_card(state, editor));
+            if on(Part::Vault) {
+                top.push(protection_card(state));
             }
-            main.push(table_card(state));
-            main.extend(state.extras.cards(&state.shown));
-            side.push(sources_card(state, removing));
-            side.push(scripts_card(state, v));
+            if on(Part::Entries) {
+                if let Some(editor) = &state.editor {
+                    main.push(editor_card(state, editor));
+                }
+                main.push(table_card(state));
+                main.extend(state.extras.cards(&state.shown));
+                side.push(sources_card(state, removing));
+            }
         }
+    }
+    if on(Part::Scripts) && state.shown.phase != Phase::Unavailable {
+        side.push(scripts_card(state, v));
     }
     let mut page = column(top).spacing(look.space.l).width(Length::Fill);
     if pages::two_columns() && !main.is_empty() && !side.is_empty() {

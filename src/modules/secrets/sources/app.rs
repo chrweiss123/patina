@@ -201,11 +201,11 @@ fn configured(settings: &crate::config::Settings) -> Vec<KdbxFile> {
 }
 
 impl App {
-    /// Whether the Secrets page is on screen.
+    /// Whether the page with the sources is on screen.
     fn secrets_page_shown(&self) -> bool {
         self.settings_dialog
             .as_ref()
-            .is_some_and(|dialog| dialog.category == crate::settings_ui::Category::Secrets)
+            .is_some_and(|dialog| dialog.category == crate::settings_ui::Category::SecretsEntries)
     }
 
     fn sources_page(&mut self) -> Option<&mut super::page::State> {

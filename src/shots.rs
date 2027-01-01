@@ -94,6 +94,59 @@ pub(crate) fn raster_of<M>(
     )
 }
 
+/// The messages `element`, laid out in a `size` window, publishes for `events`, each with the
+/// cursor at its point: the way a window routes the mouse through the widgets (a test that
+/// sends messages directly cannot see a handle without area or a layer that takes the press).
+pub(crate) fn messages_of<M>(
+    mut element: iced::Element<'_, M>,
+    size: Size,
+    events: &[(iced::Event, iced::Point)],
+) -> Vec<M> {
+    use iced::advanced::renderer::Headless;
+    use iced::advanced::{clipboard, Layout, Shell};
+    let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        crate::fonts::UI_FONT,
+        iced::Pixels(14.0),
+        Some("tiny-skia"),
+    ))
+    .expect("a renderer without a GPU");
+    let mut tree = Tree::new(&element);
+    let limits = Limits::new(Size::ZERO, size);
+    let node = element
+        .as_widget_mut()
+        .layout(&mut tree, &renderer, &limits);
+    let bounds = Rectangle::with_size(size);
+    let mut messages = Vec::new();
+    for (event, at) in events {
+        let mut shell = Shell::new(&mut messages);
+        element.as_widget_mut().update(
+            &mut tree,
+            event,
+            Layout::new(&node),
+            iced::mouse::Cursor::Available(*at),
+            &renderer,
+            &mut clipboard::Null,
+            &mut shell,
+            &bounds,
+        );
+    }
+    messages
+}
+
+/// A press of the left mouse button at `at`, for [`messages_of`].
+pub(crate) fn press(at: iced::Point) -> (iced::Event, iced::Point) {
+    let button = iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left);
+    (iced::Event::Mouse(button), at)
+}
+
+/// The cursor moving to `at`, for [`messages_of`].
+pub(crate) fn moved(at: iced::Point) -> (iced::Event, iced::Point) {
+    (
+        iced::Event::Mouse(iced::mouse::Event::CursorMoved { position: at }),
+        at,
+    )
+}
+
 /// Writes what `app` shows in a `size` window to `<dir>/<name>.png`.
 pub(crate) fn shot(app: &App, size: Size, dir: &std::path::Path, name: &str) {
     write_png(raster(app, size), size, dir, name);

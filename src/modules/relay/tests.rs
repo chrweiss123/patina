@@ -49,7 +49,9 @@ fn menu_messages(app: &mut App) -> Vec<crate::menu::Message> {
 fn page_shown(app: &mut App) -> bool {
     app.open_settings();
     let dialog = app.settings_dialog.as_ref().expect("the settings open");
-    let shown = dialog.pages_of(Section::Remote).contains(&Category::Remote);
+    let shown = dialog
+        .pages_of(Section::Connections)
+        .contains(&Category::Remote);
     assert_eq!(shown, dialog.page_on(Category::Remote));
     // The values of the page's section and the section itself come and go with the page.
     assert_eq!(
@@ -89,7 +91,7 @@ fn switching_relay_off_removes_it_everywhere_and_on_brings_it_back() {
         );
     }
     assert!(menu_messages(&mut app).contains(&crate::menu::Message::Share(pane)));
-    assert!(palette_ids(&app).contains(&"settings:Remote access".to_owned()));
+    assert!(palette_ids(&app).contains(&"settings:Relay & sharing".to_owned()));
     assert!(page_shown(&mut app));
     let _ = app.settings_message(crate::settings_ui::Message::SearchInput("relay".into()));
     assert!(app
@@ -136,7 +138,7 @@ fn switching_relay_off_removes_it_everywhere_and_on_brings_it_back() {
         .iter()
         .any(|m| matches!(m, crate::menu::Message::Share(_))));
     // The page is gone: from the palette, the tabs, a stale click and the search.
-    assert!(!palette_ids(&app).contains(&"settings:Remote access".to_owned()));
+    assert!(!palette_ids(&app).contains(&"settings:Relay & sharing".to_owned()));
     assert!(!page_shown(&mut app));
     let _ = app.settings_message(crate::settings_ui::Message::Select(Category::Remote));
     assert_ne!(
@@ -181,13 +183,15 @@ fn an_open_settings_window_loses_the_remote_page_and_the_tab_of_it() {
         Category::Remote,
         "the page shown went with it"
     );
-    assert!(!dialog.pages_of(Section::Remote).contains(&Category::Remote));
+    assert!(!dialog
+        .pages_of(Section::Connections)
+        .contains(&Category::Remote));
     let _ = app.switch_module("relay", true);
     assert!(app
         .settings_dialog
         .as_ref()
         .unwrap()
-        .pages_of(Section::Remote)
+        .pages_of(Section::Connections)
         .contains(&Category::Remote));
 }
 

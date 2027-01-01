@@ -136,7 +136,7 @@ fn switching_tunnels_off_removes_it_everywhere_and_on_brings_it_back() {
     assert!(!ids.contains(&"settings:Tunnels".to_owned()));
     assert!(!ids.contains(&"settings:VPN".to_owned()));
     assert!(
-        ids.contains(&"settings:Remote access".to_owned()),
+        ids.contains(&"settings:Relay & sharing".to_owned()),
         "the others stay"
     );
     let menu = menu_messages(&mut app);

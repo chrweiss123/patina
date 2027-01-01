@@ -230,10 +230,10 @@ pub fn view(state: &State) -> Element<'_, Message> {
             .to_owned(),
     )];
     page(vec![
-        section(None, intro),
+        section(Some(tr("How it works")), intro),
         section(Some(tr("Import")), import),
         section(Some(tr("Profiles")), list),
-        section(None, notes),
+        section(Some(tr("Notes")), notes),
     ])
 }
 

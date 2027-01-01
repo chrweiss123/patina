@@ -700,7 +700,7 @@ fn short(key: &str) -> String {
 
 pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
     let mut sections: Vec<Element<'a, Message>> = vec![section(
-        None,
+        Some(tr("Plugin system")),
         vec![
             setting(
                 tr("Plugins").to_owned(),

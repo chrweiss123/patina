@@ -63,6 +63,13 @@ impl Rig {
         &self.app.settings_dialog.as_ref().unwrap().secrets
     }
 
+    /// Shows another page of the password manager.
+    fn show(&mut self, page: Category) {
+        let _ = self
+            .app
+            .update(Message::Settings(SettingsMessage::Select(page)));
+    }
+
     fn msg(&mut self, msg: Msg) {
         let _ = self
             .app
@@ -570,6 +577,7 @@ fn lock_wipes_what_the_page_holds() {
 fn reveal_asks_by_the_level_hides_by_itself_and_never_shows_in_presentation_mode() {
     let mut rig = Rig::new();
     rig.make_vault(true);
+    rig.show(Category::SecretsEntries);
     rig.put("free", "Quince-47", None, Approval::Free, &[]);
     rig.put("ask", "Pomelo-12", None, Approval::Confirm, &[]);
     rig.put("touch", "Medlar-88", None, Approval::ConfirmTouch, &[]);
@@ -716,6 +724,7 @@ fn rename_keeps_the_entry_and_refuses_a_taken_or_bad_name() {
 fn rotate_opens_the_editor_with_a_new_value_and_saving_stores_it() {
     let mut rig = Rig::new();
     rig.make_vault(false);
+    rig.show(Category::SecretsEntries);
     rig.put("api", "Tamarind-99", Some("svc"), Approval::Free, &[]);
     rig.msg(Msg::Rotate("api".into()));
     let editor = rig.page().editor.as_ref().expect("the editor");
@@ -753,14 +762,15 @@ fn the_removal_of_a_keepass_file_waits_in_the_confirm_bar_with_its_own_line() {
         "kdbx:work".to_owned(),
         "work.kdbx".to_owned(),
     )));
-    let row = crate::settings_save::stage_label(Category::Secrets, &message).expect("a line");
+    let row =
+        crate::settings_save::stage_label(Category::SecretsEntries, &message).expect("a line");
     assert!(row.label.contains("work.kdbx"), "{}", row.label);
     // Only on this page.
     assert!(crate::settings_save::stage_label(Category::Hosts, &message).is_none());
     // Other steps of the sources do not wait.
     for other in [Sources::Refresh, Sources::Lock("kdbx:work".to_owned())] {
         let message = SettingsMessage::Secrets(Msg::Sources(other));
-        assert!(crate::settings_save::stage_label(Category::Secrets, &message).is_none());
+        assert!(crate::settings_save::stage_label(Category::SecretsEntries, &message).is_none());
     }
 }
 
@@ -768,6 +778,7 @@ fn the_removal_of_a_keepass_file_waits_in_the_confirm_bar_with_its_own_line() {
 fn the_level_for_scripts_waits_in_the_confirm_bar_until_apply_and_discard_drops_it() {
     let mut rig = Rig::new();
     rig.make_vault(false);
+    rig.show(Category::SecretsScripts);
     let before = rig.app.settings.secrets.script_access;
     let set = |rig: &mut Rig, level: &str| {
         let _ = rig.app.update(Message::Settings(SettingsMessage::Item(
@@ -855,6 +866,7 @@ fn a_page_with_a_dialog_open_does_not_take_the_keys_of_the_page_below() {
 fn presentation_mode_masks_names_users_places_and_what_is_typed() {
     let mut rig = Rig::new();
     rig.make_vault(false);
+    rig.show(Category::SecretsEntries);
     rig.put(
         "db",
         "Quince-47",

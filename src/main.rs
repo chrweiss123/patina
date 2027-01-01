@@ -176,6 +176,7 @@ mod serial_app;
 mod serial_port;
 mod session;
 mod session_state;
+mod settings_about;
 mod settings_agent;
 mod settings_app;
 mod settings_conn;
@@ -6785,9 +6786,12 @@ impl App {
         )
         .map(Message::Title);
         let edges = titlebar::resize_edges(!win.maximized).map(Message::Title);
-        let mut layers: Vec<Element<'_, Message>> =
-            vec![column![on_window(bar), body].into(), edges];
+        let mut layers: Vec<Element<'_, Message>> = vec![column![on_window(bar), body].into()];
         layers.extend(self.overlay_layers(win, now));
+        // The resize zones of the window are on top: below a dialog its backdrop took the press
+        // at the edge (and closed the dialog), so the window could not be resized while one
+        // was open.
+        layers.push(edges);
         stack(layers).into()
     }
 
@@ -13830,6 +13834,81 @@ mod tests {
         let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
     }
 
+    /// The panel of the settings is resized at its edges and corner and moved at its header,
+    /// and the window's own edges resize the window while it is open: with the mouse routed
+    /// through the widgets as in a window (the handles once had no area, and the dialog's
+    /// backdrop took the press at the window edge).
+    #[test]
+    fn the_settings_panel_and_the_window_take_the_mouse_at_their_edges() {
+        use crate::shots::{messages_of, moved, press};
+        use iced::Point;
+        let mut app = app();
+        let size = iced::Size::new(1400.0, 900.0);
+        app.w.window_width = size.width;
+        app.w.window_height = size.height;
+        app.open_settings();
+        app.w.anims.settle(|_| true);
+        let rect = settings_ui::panel_rect(size, app.settings.general.settings_dialog);
+        let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
+        let started = |app: &App, at: Point| {
+            messages_of(app.view(), size, &[press(at)])
+                .into_iter()
+                .find_map(|m| match m {
+                    Message::Settings(settings_ui::Message::DragStart(kind)) => Some(kind),
+                    _ => None,
+                })
+        };
+        let resize = |right, bottom| Some(settings_ui::Drag::Resize { right, bottom });
+        assert_eq!(
+            started(&app, Point::new(right - 3.0, bottom - 3.0)),
+            resize(true, true)
+        );
+        assert_eq!(
+            started(&app, Point::new(right - 2.0, rect.center_y())),
+            resize(true, false)
+        );
+        assert_eq!(
+            started(&app, Point::new(rect.center_x(), bottom - 2.0)),
+            resize(false, true)
+        );
+        // The header moves it, also beside its text.
+        let header = Point::new(rect.center_x(), rect.y + 20.0);
+        assert_eq!(started(&app, header), Some(settings_ui::Drag::Move));
+        // A drag at the corner makes the panel smaller by what the mouse moved.
+        let corner = Point::new(right - 3.0, bottom - 3.0);
+        for message in messages_of(app.view(), size, &[press(corner)]) {
+            let _ = app.update(message);
+        }
+        let to = Point::new(corner.x - 120.0, corner.y - 90.0);
+        for message in messages_of(app.view(), size, &[moved(corner), moved(to)]) {
+            let _ = app.update(message);
+        }
+        let _ = app.settings_message(settings_ui::Message::DragEnd);
+        let after = settings_ui::panel_rect(size, app.settings.general.settings_dialog);
+        assert!(
+            (rect.width - after.width - 120.0).abs() < 2.0,
+            "{rect:?} -> {after:?}"
+        );
+        assert!(
+            (rect.height - after.height - 90.0).abs() < 2.0,
+            "{rect:?} -> {after:?}"
+        );
+        // The window's right edge resizes the window and leaves the dialog open.
+        let edge = messages_of(
+            app.view(),
+            size,
+            &[press(Point::new(size.width - 2.0, 450.0))],
+        );
+        assert!(
+            edge.iter()
+                .any(|m| matches!(m, Message::Title(titlebar::Event::Resize(_)))),
+            "the window edge did not resize"
+        );
+        assert!(!edge
+            .iter()
+            .any(|m| matches!(m, Message::Settings(settings_ui::Message::Close))));
+    }
+
     #[test]
     fn a_drag_of_the_settings_dialog_ends_when_it_moves_to_another_window() {
         let mut app = app();
@@ -18860,7 +18939,12 @@ mod tests {
     fn enter_and_space_flip_exactly_the_switch_with_the_focus() {
         use settings_ui::{Category, Change};
         let mut flipped = 0;
-        for category in [Category::General, Category::Terminal, Category::Hosts] {
+        for category in [
+            Category::General,
+            Category::Terminal,
+            Category::Hosts,
+            Category::HostChecks,
+        ] {
             let mut app = settings_app();
             // With the "Advanced" blocks open: their switches too.
             app.settings_dialog.as_mut().unwrap().advanced = Category::ALL.into_iter().collect();
@@ -18915,7 +18999,7 @@ mod tests {
         }
         assert_eq!(
             flipped, 32,
-            "every switch of the General, Terminal and Hosts pages"
+            "every switch of the General, Terminal, Hosts and Connection checks pages"
         );
     }
 
@@ -19345,7 +19429,7 @@ mod tests {
         dialog_key(&mut app, Named::ArrowDown, Modifiers::empty());
         assert_eq!(
             app.settings_dialog.as_ref().map(|d| d.category),
-            Some(Category::Layouts)
+            Some(Category::Appearance)
         );
         assert_eq!(ring_index(&app), Some(2));
         dialog_key(&mut app, Named::ArrowUp, Modifiers::empty());

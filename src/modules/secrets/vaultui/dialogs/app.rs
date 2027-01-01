@@ -302,7 +302,7 @@ impl App {
             self.secrets_ui.migration_toasted = true;
             self.secrets_ui.migration_opened = true;
             self.show_toast(
-                tr("Vault found, but it cannot be read. Settings → Secrets says more.").to_owned(),
+                tr("Vault found, but it cannot be read. Settings → Password manager → Vault says more.").to_owned(),
             );
             return Task::none();
         }
@@ -315,14 +315,13 @@ impl App {
         if !self.secrets_ui.migration_toasted {
             self.secrets_ui.migration_toasted = true;
             self.show_toast(
-                tr("A vault of the earlier version was found. Settings → Secrets takes it over.")
+                tr("A vault of the earlier version was found. Settings → Password manager → Vault takes it over.")
                     .to_owned(),
             );
         }
-        let on_page = self
-            .settings_dialog
-            .as_ref()
-            .is_some_and(|dialog| dialog.category == crate::settings_ui::Category::Secrets);
+        let on_page = self.settings_dialog.as_ref().is_some_and(|dialog| {
+            dialog.category.section() == crate::settings_ui::Section::Passwords
+        });
         if !on_page || self.secrets_ui.migration_opened {
             return Task::none();
         }

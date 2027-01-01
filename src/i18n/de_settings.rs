@@ -129,7 +129,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // and "Advanced" have their entries elsewhere)
     ("Security & privacy", "Sicherheit & Datenschutz"),
     // Pages
-    ("Privacy", "Datenschutz"),
     ("System", "System"),
     // A changed option
     ("Reset", "Zurücksetzen"),

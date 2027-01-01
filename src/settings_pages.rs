@@ -143,6 +143,8 @@ pub(crate) struct BuildCtx {
     pub pending: Vec<(String, String)>,
     /// How many columns of cards the page area has (2 from a wide window).
     pub columns: usize,
+    /// The card whose "⋯" menu is open (by its title).
+    pub card_menu: Option<String>,
     /// The target was built (only the first match is highlighted).
     pub found: bool,
     /// Tests: what the builders saw (labels of rows and headings, locked controls).
@@ -495,13 +497,12 @@ pub(crate) fn section<'a>(
     card(title, None, rows)
 }
 
-/// [`section`] with a control at the right end of the title row ("Reset", "Groups …").
+/// [`section`] with a control at the right end of the title row ("Groups …").
 pub(crate) fn card<'a>(
     title: Option<&str>,
     action: Option<Element<'a, Message>>,
     rows: Vec<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    let look = ui::tokens();
     let mut body = column![].width(Length::Fill);
     for (i, element) in rows.into_iter().enumerate() {
         if i > 0 {
@@ -521,13 +522,79 @@ pub(crate) fn card<'a>(
         card = card.action(action);
     }
     let card: Element<'a, Message> = card.into();
-    let _ = look;
     if hit {
         highlighted(card)
     } else {
         card
     }
 }
+
+/// A card of settings rows: "⋯" at the right end of its title row opens a small menu with
+/// "Reset this card" (`reset`: what it sends; off while no row differs from its default).
+pub(crate) fn settings_card<'a>(
+    title: &str,
+    reset: Option<Message>,
+    rows: Vec<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let open = BUILD.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .is_some_and(|ctx| ctx.card_menu.as_deref() == Some(title))
+    });
+    let toggle = Message::CardMenu((!open).then(|| title.to_owned()));
+    let look = ui::tokens();
+    let more = focus::control(
+        iced::widget::button(ui::icon(ui::Name::More, 16.0, look.c.muted))
+            .padding(look.space.s)
+            .style(ui::button::style(if open {
+                ui::Kind::Secondary
+            } else {
+                ui::Kind::Ghost
+            }))
+            .on_press(toggle.clone()),
+        Spec::press(Some(toggle)),
+        look.radius.l,
+    );
+    let more = tip::tip(more, tr("Card menu"), tip::Position::Bottom);
+    let card = card(Some(title), Some(more), rows);
+    if !open {
+        return card;
+    }
+    // The menu stands over the card's first rows, right below the "⋯".
+    let entry = focus::control(
+        iced::widget::button(text(tr("Reset this card").to_owned()).size(dim::font_ui()))
+            .width(Length::Fill)
+            .padding([look.space.s, look.space.m])
+            .style(ui::button::style(ui::Kind::Ghost))
+            .on_press_maybe(reset.clone()),
+        Spec::press(reset),
+        look.radius.m,
+    );
+    let menu = container(column![entry].width(Length::Fixed(MENU_WIDTH)))
+        .padding(look.space.xs)
+        .style(theme::container_style(
+            theme::Surface::Menu,
+            dim::radius_small(),
+        ));
+    iced::widget::stack![
+        card,
+        container(menu)
+            .width(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Right)
+            .padding(iced::Padding {
+                top: look.space.xl + MENU_TOP,
+                right: look.space.xl,
+                bottom: 0.0,
+                left: 0.0,
+            }),
+    ]
+    .into()
+}
+
+/// Width of a card's "⋯" menu.
+const MENU_WIDTH: f32 = 220.0;
+/// How far below the card's top padding the menu starts (below the "⋯" button).
+const MENU_TOP: f32 = 34.0;
 
 /// The hairline between the rows of a card.
 fn rule_line<'a>() -> Element<'a, Message> {
@@ -1813,6 +1880,58 @@ pub(crate) fn range_hint(min: u32, max: u32, whole: bool) -> String {
 mod tests {
     use super::*;
     use crate::config::{MAX_FONT_SIZE, MIN_FONT_SIZE};
+
+    /// Everything a left click anywhere on `card` (a grid of points) sends.
+    fn clicks_on(build: impl Fn() -> Element<'static, Message>) -> Vec<Message> {
+        let size = iced::Size::new(600.0, 300.0);
+        let mut sent = Vec::new();
+        for y in (0..300).step_by(4) {
+            for x in (0..600).step_by(4) {
+                let at = iced::Point::new(x as f32, y as f32);
+                let release = iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left);
+                let events = [
+                    crate::shots::moved(at),
+                    crate::shots::press(at),
+                    (iced::Event::Mouse(release), at),
+                ];
+                for message in crate::shots::messages_of(build(), size, &events) {
+                    if !sent.contains(&message) {
+                        sent.push(message);
+                    }
+                }
+            }
+        }
+        sent
+    }
+
+    #[test]
+    fn a_settings_card_resets_from_its_menu_and_has_no_reset_button() {
+        let reset = Message::Reset("general.animations");
+        let rows = || vec![muted("a".into()), muted("b".into()), muted("c".into())];
+        let card = |open: Option<&str>, reset: Option<Message>| {
+            let ctx = BuildCtx {
+                card_menu: open.map(str::to_owned),
+                ..BuildCtx::default()
+            };
+            with_build(ctx, || settings_card("Language and start", reset, rows())).0
+        };
+        // Closed: "⋯" opens the menu; nothing else on the card is a button.
+        let sent = clicks_on(|| card(None, Some(reset.clone())));
+        assert_eq!(
+            sent,
+            vec![Message::CardMenu(Some("Language and start".into()))]
+        );
+        // Open: "⋯" closes it, "Reset this card" resets.
+        let sent = clicks_on(|| card(Some("Language and start"), Some(reset.clone())));
+        assert!(sent.contains(&Message::CardMenu(None)), "{sent:?}");
+        assert!(sent.contains(&reset), "{sent:?}");
+        // With nothing changed the entry is off.
+        let sent = clicks_on(|| card(Some("Language and start"), None));
+        assert_eq!(sent, vec![Message::CardMenu(None)]);
+        // The menu of another card stays shut here.
+        let sent = clicks_on(|| card(Some("Font"), Some(reset.clone())));
+        assert!(!sent.contains(&reset), "{sent:?}");
+    }
 
     #[test]
     fn a_pick_list_shows_its_entries_masked_in_presentation_mode() {

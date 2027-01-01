@@ -99,7 +99,7 @@ impl State {
 
     pub fn view<'a>(&'a self) -> Element<'a, Message> {
         let mut sections = vec![section(
-            None,
+            Some(tr("How it works")),
             vec![muted(
                 tr("A module that is off adds nothing: no menu entries, palette entries, shortcuts, settings or bars, and its background work stops. What it stored stays, so switching it on again brings everything back.")
                     .to_owned(),
