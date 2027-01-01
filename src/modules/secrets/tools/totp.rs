@@ -558,7 +558,7 @@ mod tests {
         if bits > 0 {
             out.push(char::from(ALPHABET[((buffer << (5 - bits)) & 31) as usize]));
         }
-        while out.len() % 8 != 0 {
+        while !out.len().is_multiple_of(8) {
             out.push('=');
         }
         out
