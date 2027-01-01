@@ -87,7 +87,10 @@ fn the_vault_and_the_backup_of_3_1_open_with_the_password_and_stay_as_they_are()
         fs::write(dir.0.join(name), bytes).unwrap();
     }
     let before = files(&dir.0);
-    let backups: Vec<_> = before.keys().filter(|name| name.ends_with(".pvault")).collect();
+    let backups: Vec<_> = before
+        .keys()
+        .filter(|name| name.ends_with(".pvault"))
+        .collect();
     assert_eq!(backups.len(), 1, "{:?}", before.keys());
     let password = Password::new(PASSWORD.as_bytes());
     let vault = Vault::open(
@@ -110,15 +113,40 @@ fn the_vault_and_the_backup_of_3_1_open_with_the_password_and_stay_as_they_are()
         .collect();
     found.sort();
     let entry = |name: &str, user: Option<&str>, approval, value: &str| {
-        (name.to_owned(), user.map(str::to_owned), approval, Some(value.to_owned()))
+        (
+            name.to_owned(),
+            user.map(str::to_owned),
+            approval,
+            Some(value.to_owned()),
+        )
     };
     assert_eq!(
         found,
         [
-            entry("backup-ssh", Some("backup"), Approval::ConfirmTouch, "passphrase for the backup key"),
-            entry("deploy-token", None, Approval::Blocked, "ghp_invented_token_value"),
-            entry("mail", Some("me@example.org"), Approval::Free, "mail-app-password"),
-            entry("prod-db", Some("admin"), Approval::Confirm, "s3cret-db-2027"),
+            entry(
+                "backup-ssh",
+                Some("backup"),
+                Approval::ConfirmTouch,
+                "passphrase for the backup key"
+            ),
+            entry(
+                "deploy-token",
+                None,
+                Approval::Blocked,
+                "ghp_invented_token_value"
+            ),
+            entry(
+                "mail",
+                Some("me@example.org"),
+                Approval::Free,
+                "mail-app-password"
+            ),
+            entry(
+                "prod-db",
+                Some("admin"),
+                Approval::Confirm,
+                "s3cret-db-2027"
+            ),
         ]
     );
     let count = Vault::check_backup(&env(), &dir.0.join(backups[0]), credential(&password))
@@ -127,5 +155,11 @@ fn the_vault_and_the_backup_of_3_1_open_with_the_password_and_stay_as_they_are()
     drop(vault);
     assert_eq!(files(&dir.0), before, "opening changes no file");
     let wrong = Password::new(b"not the passphrase");
-    assert!(Vault::open(env(), &dir.0.join("vault2"), credential(&wrong), OpenOptions::default()).is_err());
+    assert!(Vault::open(
+        env(),
+        &dir.0.join("vault2"),
+        credential(&wrong),
+        OpenOptions::default()
+    )
+    .is_err());
 }

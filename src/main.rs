@@ -239,8 +239,6 @@ mod test_dir;
 mod test_env;
 #[cfg(test)]
 mod test_https;
-#[cfg(test)]
-mod upgrade_fixtures;
 mod theme;
 mod theme_editor;
 mod themefile;
@@ -264,6 +262,8 @@ mod ui;
 mod update_card;
 mod update_log;
 mod updater;
+#[cfg(test)]
+mod upgrade_fixtures;
 mod urlhost;
 mod userhost;
 mod ustar;
