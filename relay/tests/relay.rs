@@ -880,7 +880,9 @@ fn an_access_proof_cut_off_by_the_handshake_time_gives_the_key_slot_back() {
         0x2,
         &key.auth(&nonce, &challenge, b"", None).unwrap().encode(),
     ));
-    ws.get_mut().write_all(&bulk).unwrap();
+    // The relay may end the connection at the handshake time while this still writes (a
+    // loaded machine does it often): a reset is the expected end here, not a failure.
+    let _ = ws.get_mut().write_all(&bulk);
     std::thread::sleep(Duration::from_secs(5));
     drop(ws);
     // The key's only connection slot is free again.
