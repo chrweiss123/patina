@@ -398,11 +398,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "May contact a server you type for {setting}: {schema}",
-        "Darf einen Server erreichen, den Sie für {setting} eingeben: {schema}",
+        "Darf einen Server erreichen, den du für {setting} eingibst: {schema}",
     ),
     (
         "May ask you to run: {commands}",
-        "Darf Sie bitten, auszuführen: {commands}",
+        "Darf dich bitten, auszuführen: {commands}",
     ),
     (
         "New in this version: {commands}",

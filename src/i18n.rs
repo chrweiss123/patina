@@ -750,6 +750,17 @@ pub(crate) mod tests {
             "Tragen Sie",
             "Ihnen",
             "Ihrer IOC",
+            "Ihre Antwort",
+            "Ihr Kürzel",
+            "Ihrer Freigabe",
+            "Ihrer Administration",
+            "bis Sie ",
+            "wählen Sie ",
+            "wo Sie ",
+            "die Sie ",
+            "den Sie ",
+            "Darf Sie ",
+            ": Sie entscheiden",
         ];
         let mut texts: Vec<(String, String)> = Vec::new();
         let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/i18n");

@@ -15,7 +15,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("In the pane (visible)", "Im Pane (sichtbar)"),
     (
         "Beside the pane: commands that only read run as a separate process on this computer or over the pane's shared ssh connection, and the pane is not touched. In the pane: every command is typed there, where you see it. Commands that change something are always typed into the pane, after your approval.",
-        "Neben dem Pane: Befehle, die nur lesen, laufen als eigener Prozess auf diesem Computer oder über die geteilte ssh-Verbindung des Panes, das Pane bleibt unberührt. Im Pane: Jeder Befehl wird dort eingetippt, wo Sie ihn sehen. Befehle, die etwas ändern, werden nach Ihrer Freigabe immer ins Pane getippt.",
+        "Neben dem Pane: Befehle, die nur lesen, laufen als eigener Prozess auf diesem Computer oder über die geteilte ssh-Verbindung des Panes, das Pane bleibt unberührt. Im Pane: Jeder Befehl wird dort eingetippt, wo du ihn siehst. Befehle, die etwas ändern, werden nach deiner Freigabe immer ins Pane getippt.",
     ),
     ("Plugins whose data the agent may read", "Plugins, deren Daten der Agent lesen darf"),
     (

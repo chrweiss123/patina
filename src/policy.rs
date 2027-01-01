@@ -2234,6 +2234,111 @@ mod tests {
         assert!(!policy.allows("net.fetch", Some("a.example:443")));
     }
 
+    /// The rule lines of a file from a pool of entries, `only` patterns each used once.
+    fn random_rules(r: &mut u64, pool: &[&str], only: &[&str]) -> (Vec<String>, Vec<String>) {
+        let mut next = || {
+            *r ^= *r << 13;
+            *r ^= *r >> 7;
+            *r ^= *r << 17;
+            *r
+        };
+        let (mut base, mut extra) = (Vec::new(), Vec::new());
+        for entry in pool {
+            match next() % 3 {
+                0 => base.push((*entry).to_owned()),
+                1 => extra.push((*entry).to_owned()),
+                _ => {}
+            }
+        }
+        for entry in only {
+            match next() % 3 {
+                0 => base.push((*entry).to_owned()),
+                1 => extra.push((*entry).to_owned()),
+                _ => {}
+            }
+        }
+        (base, extra)
+    }
+
+    fn rules_text(lines: &[String]) -> String {
+        let mut text = String::from("version = 3\n[rights]\n");
+        for key in ["deny", "ceiling", "only", "never"] {
+            let mine: Vec<String> = lines
+                .iter()
+                .filter(|l| l.starts_with(key) && l[key.len()..].starts_with(':'))
+                .map(|l| format!("\"{}\"", &l[key.len() + 1..]))
+                .collect();
+            if !mine.is_empty() {
+                text += &format!("{key} = [{}]\n", mine.join(", "));
+            }
+        }
+        text
+    }
+
+    /// Strictest wins: a file with more `deny`, `ceiling`, `never` entries and `only` lists for
+    /// other rights allows nothing the smaller file refuses, and a policy never allows what
+    /// no policy at all refuses (it only takes away).
+    #[test]
+    fn more_rules_never_allow_more_and_a_policy_never_allows_more_than_none() {
+        let pool = [
+            "deny:tunnel.*",
+            "deny:ssh.state",
+            "deny:plugin.install",
+            "deny:net.fetch",
+            "ceiling:pane.send=ask_each",
+            "ceiling:net.*=ask",
+            "ceiling:ssh.*=deny",
+            "ceiling:clipboard.history=ask",
+            "never:net.fetch=b.example:443",
+            "never:tunnel.start=socks",
+            "never:library.use=*",
+        ];
+        let only = [
+            "only:net.fetch=a.example:443",
+            "only:tunnel.start=local",
+            "only:library.use=https://x.example/l.git",
+            "only:vpn.start=office",
+            "only:ai.chat=localhost:11434",
+        ];
+        let resources = [
+            None,
+            Some("a.example:443"),
+            Some("b.example:443"),
+            Some("local"),
+            Some("socks"),
+            Some("https://x.example/l.git"),
+            Some("office"),
+            Some("localhost:11434"),
+        ];
+        let open = Policy::unrestricted();
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        for _ in 0..200 {
+            let (base, extra) = random_rules(&mut seed, &pool, &only);
+            let small = policy_of(&rules_text(&base));
+            let mut all = base.clone();
+            all.extend(extra);
+            let big = policy_of(&rules_text(&all));
+            for entry in patina_rights::Catalog::builtin().entries() {
+                let right = entry.right.as_str();
+                for resource in resources {
+                    let (s, b, o) = (
+                        small.allows(right, resource),
+                        big.allows(right, resource),
+                        open.allows(right, resource),
+                    );
+                    assert!(
+                        !b || s,
+                        "{right} {resource:?}: {all:?} opens what {base:?} refuses"
+                    );
+                    assert!(
+                        !s || o,
+                        "{right} {resource:?}: {base:?} opens what no policy refuses"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_newer_version_is_read_as_far_as_it_is_understood() {
         let parsed = parse("version = 4\n[rights]\ndeny = [\"tunnel.*\"]\n[future]\nx = 1\n");
