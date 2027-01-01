@@ -1866,7 +1866,7 @@ opens the vault (that is why it is off by default, single use, short and removed
 
 ### The Secrets page (3.1)
 
-The page ([description](docs/secrets.md#the-secrets-page)) shows only what the application gives it:
+The page ([description](docs/secrets.md#the-password-manager-pages)) shows only what the application gives it:
 names, users, places and levels, never a value. A value comes to the page only for the eye and the
 editor, and leaves it again.
 
