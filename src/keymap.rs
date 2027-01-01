@@ -118,7 +118,7 @@ pub enum Action {
     /// Show or hide the host cockpit in the sidebar (see `cockpit_app.rs`).
     ToggleHostCockpit,
     /// Show or hide a plugin's sidebar: the one shown last, the only one, or a choice in the
-    /// command palette (see `plugin_panel_app.rs`).
+    /// command palette (see `plugin_app/view.rs`).
     TogglePluginPanel,
 }
 

@@ -62,7 +62,7 @@ pub const MAX_FINISHED_AFTER_SECS: u32 = 3600;
 pub const MAX_RECORDING_KEEP_DAYS: u32 = 3650;
 pub const DEFAULT_FINISHED_AFTER_SECS: u32 = 10;
 /// Seconds of silence after which a coding agent counts as waiting even without a question on
-/// its screen (`notifications.agent_quiet_secs`; 0: silence never counts, see `agents.rs`).
+/// its screen (`notifications.agent_quiet_secs`; 0: silence never counts, see `modules/agents`).
 pub const MIN_AGENT_QUIET_SECS: u32 = 10;
 pub const MAX_AGENT_QUIET_SECS: u32 = 3600;
 pub const DEFAULT_AGENT_QUIET_SECS: u32 = 60;
@@ -136,7 +136,7 @@ pub struct Settings {
     pub sharing: crate::remote::share::settings::ShareSettings,
     /// Patina Secrets: when the vault locks itself (see `secrets/`).
     pub secrets: crate::modules::secrets::session::SecretSettings,
-    /// Connection checks of host panes (see `checks.rs`).
+    /// Connection checks of host panes (see `modules/checks`).
     pub checks: crate::modules::checks::engine::Settings,
     /// The file preview pane (see `preview/`).
     pub preview: PreviewSettings,
@@ -632,7 +632,7 @@ pub struct Notifications {
     /// (`MIN_FINISHED_AFTER_SECS..=MAX_FINISHED_AFTER_SECS`).
     pub finished_after_secs: u32,
     /// Watch coding-agent CLIs in panes (`claude`, `codex`, ...): a mark and a notice when one
-    /// waits for input, and the offer to resume it after a restart (see `agents.rs`). On by
+    /// waits for input, and the offer to resume it after a restart (see `modules/agents`). On by
     /// default; independent of `enabled`.
     pub agents: bool,
     /// Silence alone makes an agent count as waiting after this many seconds (a question on its
@@ -778,7 +778,7 @@ pub struct Terminal {
     /// commands, see `git_info.rs`).
     pub git_info: bool,
     /// The file browser shows the folder of the focused pane when it changes (OSC 7 or the
-    /// kernel's view of a local shell, see `files_follow.rs`).
+    /// kernel's view of a local shell, see `modules/files/follow.rs`).
     pub files_follow: bool,
     /// The CSV copy of the table view puts a `'` before cells a spreadsheet would run as a
     /// formula (`table::formula_guard`).
