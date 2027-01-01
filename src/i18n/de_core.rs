@@ -94,6 +94,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Background task aborted", "Hintergrundaufgabe abgebrochen"),
     ("Response is not text", "Die Antwort ist kein Text"),
     ("Signature is not text", "Die Signatur ist kein Text"),
+    (
+        "The server redirected to a place that is not a GitHub release host",
+        "Der Server leitete an einen Ort um, der kein GitHub-Release-Host ist",
+    ),
+    (
+        "The server redirected too often or without a target",
+        "Der Server leitete zu oft oder ohne Ziel um",
+    ),
     // Context menu
     ("Copy", "Kopieren"),
     ("Paste", "Einfügen"),

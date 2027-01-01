@@ -2156,7 +2156,12 @@ See also the [Security](docs/security.md) page of the documentation.
   checks signature, release (no downgrade), file name and format again on its
   own copy in a fresh root-owned folder and installs that copy; its errors
   name nothing it found. The Arch package is checked with minisign, not with a
-  pacman key.
+  pacman key. Redirects of the update check and the download are followed
+  hop by hop, only to https on `github.com`, `api.github.com`,
+  `objects.githubusercontent.com` and `release-assets.githubusercontent.com`
+  (default port, no user info, no IP address, at most five hops); any other
+  target ends the request before it is made, with a message that does not
+  repeat it.
   Installed from the package repository, Patina only shows a notice; finding
   that out reads only file names and configuration files of apt, dnf and
   pacman and starts nothing. "Check for updates now" makes the same single
