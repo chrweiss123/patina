@@ -14,6 +14,113 @@ pub const RING_BYTES: usize = 4 << 20;
 /// How far after the cut a line end is looked for.
 const LINE_LOOKAHEAD: usize = 4096;
 
+/// The terminal modes a replay sets again once the output that set them is gone: the alternate
+/// screen (47, 1047 and 1049 count as one), application cursor keys (1), autowrap (7), the
+/// cursor (25), the mouse (1000, 1002, 1003, 1005, 1006, 1015), focus reports (1004) and
+/// bracketed paste (2004); each with the value it has in a fresh terminal.
+const MODES: [(u16, bool); 12] = [
+    (1049, false),
+    (1, false),
+    (7, true),
+    (25, true),
+    (1000, false),
+    (1002, false),
+    (1003, false),
+    (1004, false),
+    (1005, false),
+    (1006, false),
+    (1015, false),
+    (2004, false),
+];
+
+/// Where the scanner of [`Modes`] is in an escape sequence.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Scan {
+    #[default]
+    Ground,
+    Escape,
+    /// After `ESC [`.
+    Csi,
+    /// After `ESC [ ?`: the parameters of a private mode sequence.
+    Private,
+}
+
+/// The modes the output set, as the last `CSI ? n h` or `CSI ? n l` for each said (also in the
+/// part of the output that is gone). It follows the core's parser where that matters: ESC starts
+/// a sequence from any state, CAN and SUB end one, other C0 controls do not.
+#[derive(Clone, Copy, Default)]
+struct Modes {
+    /// The value set last, per entry of [`MODES`].
+    value: [Option<bool>; MODES.len()],
+    state: Scan,
+    /// The parameter being read, and those of the sequence so far.
+    number: u32,
+    params: [u16; 8],
+    count: usize,
+}
+
+impl Modes {
+    fn scan(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.state = match (self.state, byte) {
+                (_, 0x1b) => Scan::Escape,
+                (_, 0x18 | 0x1a) => Scan::Ground,
+                (Scan::Escape, b'[') => Scan::Csi,
+                // RIS: a fresh terminal.
+                (Scan::Escape, b'c') => {
+                    self.value = [None; MODES.len()];
+                    Scan::Ground
+                }
+                (Scan::Csi, b'?') => {
+                    self.number = 0;
+                    self.count = 0;
+                    Scan::Private
+                }
+                (Scan::Private, b'0'..=b'9') => {
+                    self.number = (self.number * 10 + u32::from(byte - b'0')).min(u32::from(u16::MAX));
+                    Scan::Private
+                }
+                (Scan::Private, b';') => {
+                    self.push_number();
+                    Scan::Private
+                }
+                (Scan::Private, b'h' | b'l') => {
+                    self.push_number();
+                    for &number in &self.params[..self.count] {
+                        let number = if matches!(number, 47 | 1047) { 1049 } else { number };
+                        if let Some(slot) = MODES.iter().position(|&(mode, _)| mode == number) {
+                            self.value[slot] = Some(byte == b'h');
+                        }
+                    }
+                    Scan::Ground
+                }
+                (state @ (Scan::Escape | Scan::Csi | Scan::Private), 0..=0x1f) => state,
+                _ => Scan::Ground,
+            };
+        }
+    }
+
+    fn push_number(&mut self) {
+        if self.count < self.params.len() {
+            self.params[self.count] = self.number as u16;
+            self.count += 1;
+        }
+        self.number = 0;
+    }
+
+    /// The sequences that put a fresh terminal into the modes the output left.
+    fn restore(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (&(mode, fresh), value) in MODES.iter().zip(self.value) {
+            if let Some(value) = value.filter(|&value| value != fresh) {
+                let last = if value { 'h' } else { 'l' };
+                out.extend_from_slice(format!("\x1b[?{mode}{last}").as_bytes());
+            }
+        }
+        out
+    }
+}
+
 /// The newest output, at most `cap` bytes; grows only as output comes.
 pub struct Ring {
     buf: VecDeque<u8>,
@@ -21,6 +128,8 @@ pub struct Ring {
     /// Bytes were dropped: while nothing is kept, the next output must not start with the
     /// continuation bytes of a character whose start went.
     cut: bool,
+    /// What the output set, also the part that was dropped.
+    modes: Modes,
 }
 
 impl Ring {
@@ -29,10 +138,24 @@ impl Ring {
             buf: VecDeque::new(),
             cap,
             cut: false,
+            modes: Modes::default(),
+        }
+    }
+
+    /// The sequences a replay starts with: the modes a program set in output that was dropped
+    /// (nothing while everything is still kept). A program that entered the alternate screen
+    /// and wrote on for a while would otherwise come back on the main screen, without its
+    /// mouse and paste modes.
+    pub fn restore_modes(&self) -> Vec<u8> {
+        if self.cut {
+            self.modes.restore()
+        } else {
+            Vec::new()
         }
     }
 
     pub fn push(&mut self, bytes: &[u8]) {
+        self.modes.scan(bytes);
         // A cut that left nothing (its line ended right at the end) starts the next output.
         let fresh = self.cut && self.buf.is_empty();
         let huge = bytes.len() > self.cap;
@@ -187,5 +310,43 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_modes_of_dropped_output_are_set_again_by_the_replay() {
+        let mut ring = Ring::new(32);
+        // Nothing is dropped yet: the replay has the sequences itself.
+        ring.push(b"\x1b[?1049h\x1b[?1000;1006h\x1b[?25l");
+        assert!(ring.restore_modes().is_empty());
+        // A sequence split over two pushes counts; then enough output drops all of it.
+        ring.push(b"\x1b[?20");
+        ring.push(b"04h\x1b[?47l\x1b[?1049h");
+        for _ in 0..10 {
+            ring.push(b"0123456789\n");
+        }
+        assert!(!ring.to_vec().windows(2).any(|pair| pair == b"\x1b["));
+        assert_eq!(
+            ring.restore_modes(),
+            b"\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[?2004h"
+        );
+        // What was reset is not set again: a mode back at its start value, the alternate
+        // screen left by another form, and everything after RIS.
+        ring.push(b"\x1b[?25h\x1b[?1000l\x1b[?1047l\n");
+        assert_eq!(ring.restore_modes(), b"\x1b[?1006h\x1b[?2004h");
+        ring.push(b"x\x1bc\x1b[?7l\n");
+        assert_eq!(ring.restore_modes(), b"\x1b[?7l");
+    }
+
+    #[test]
+    fn odd_sequences_change_no_mode() {
+        let mut ring = Ring::new(8);
+        // Not private, too few or too many digits, interrupted by CAN or by text, an unknown mode.
+        ring.push(b"\x1b[1049h\x1b[?1049x\x1b[?10\x18\x1b[?1049z\x1b[?1049 h\x1b[?9999h\x1b[?1049");
+        ring.push(b"0123456789abcdef\n");
+        assert!(ring.restore_modes().is_empty());
+        // C0 controls inside a sequence are carried out without ending it; a huge number is
+        // no mode; more parameters than kept are ignored.
+        ring.push(b"\x1b[?10\n00h\x1b[?99999999999999h\x1b[?1;2;3;4;5;6;7;8;9;2004h0123456789abcdef\n");
+        assert_eq!(ring.restore_modes(), b"\x1b[?1h\x1b[?1000h");
     }
 }
