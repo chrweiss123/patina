@@ -114,7 +114,9 @@ pub fn short_place(text: &str, cells: usize) -> String {
         };
     };
     let (scheme, rest) = line.split_at(scheme_end);
-    let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    // A browser takes `\` for `/` in web addresses: `https://evil.example\@bank.example/` goes to
+    // evil.example, so the host shown must end there too.
+    let (authority, tail) = rest.split_at(rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len()));
     let (marker, host) = match authority.rfind('@') {
         Some(at) => ("…@", &authority[at + 1..]),
         None => ("", authority),

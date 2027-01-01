@@ -483,6 +483,14 @@ fn a_look_alike_user_info_is_never_shown_in_the_cell() {
 }
 
 #[test]
+fn a_backslash_does_not_hide_the_real_host() {
+    // A browser reads `\` as `/`: this address goes to evil.example, not to bank.example.
+    let short = short_place("https://evil.example\\@bank.example/login", 60);
+    assert!(short.starts_with("https://evil.example"), "{short}");
+    assert!(!short.starts_with("https://…@"), "{short}");
+}
+
+#[test]
 fn places_in_other_scripts_are_cut_between_characters_and_runs() {
     use unicode_width::UnicodeWidthStr;
     // Wide characters, emoji and combining marks in the path.
