@@ -11,7 +11,10 @@ use std::time::Instant;
 use iced::widget::{column, container, mouse_area, row, space};
 use iced::{Alignment, Element, Length};
 
-use super::{Chip, Column, Filter, Key, Msg, Origin, TableRow, MAX_DRAWN, SEARCH_FIELD};
+use super::{
+    short_place, Chip, Column, Filter, Key, Msg, Origin, TableRow, MAX_DRAWN, MIN_PLACE_CELLS,
+    SEARCH_FIELD,
+};
 use crate::focus::{self, Spec};
 use crate::i18n::{count_text, fill, tr};
 use crate::modules::secrets::settings::{approval_label, Msg as PageMsg, State};
@@ -495,6 +498,70 @@ fn cut(text: &str) -> String {
     crate::cleantext::one_line_max(text, 80)
 }
 
+/// How many columns of text the URL / used-by cell holds: the width of the settings panel less
+/// the navigation, the paddings, the list's share of a wide page, the other columns and the tools,
+/// then the share of this column (Name, User and URL share what is left, 3 : 2 : 3). An estimate
+/// (a letter of the UI font is about 0.56 of its size wide); the cell clips what it got wrong.
+fn place_cells(state: &State) -> usize {
+    let look = ui::tokens();
+    let body = look.font.body;
+    let known = pages::panel_width();
+    let panel = if known > 0.0 {
+        known
+    } else {
+        crate::theme::dim::settings_width()
+    };
+    let page = panel
+        - crate::theme::dim::settings_sidebar_width()
+        - 2.0 * look.space.xxl
+        - 2.0 * look.space.l;
+    let list = if pages::two_columns() {
+        (page - look.space.l) * 0.7
+    } else {
+        page
+    };
+    let shows = |column| state.table.shows(column);
+    let mut fixed = tools_width() + 2.0 * look.space.m;
+    let mut gaps = 1.0;
+    let mut portions = 6.0;
+    for column in Column::ALL.into_iter().filter(|column| shows(*column)) {
+        gaps += 1.0;
+        match width_of(column) {
+            Length::Fixed(width) => fixed += width,
+            _ if column == Column::User => portions += 2.0,
+            _ => {}
+        }
+    }
+    let width = (list - fixed - gaps * look.space.m) * 3.0 / portions;
+    ((width / (body * 0.56)) as usize).clamp(MIN_PLACE_CELLS, 120)
+}
+
+/// The URL / used-by cell: shortened to `cells` columns after the masking (so a part of
+/// a masked name cannot be left over), with the whole text as the tooltip when it was shortened.
+fn place_cell<'a>(place: &str, cells: usize) -> Element<'a, Message> {
+    let look = ui::tokens();
+    if place.is_empty() {
+        return ui::label("—".to_owned(), look.font.body, look.c.muted)
+            .wrapping(iced::widget::text::Wrapping::None)
+            .into();
+    }
+    let masked = crate::present_view::shown(place);
+    let full = crate::cleantext::one_line(&masked);
+    let short = short_place(&full, cells);
+    let cell = ui::label(short.clone(), look.font.body, look.c.muted)
+        .wrapping(iced::widget::text::Wrapping::None);
+    if short == full {
+        return cell.into();
+    }
+    let help = crate::cleantext::ellipsize_after(&full, 1000);
+    crate::tip::tip(cell, help, crate::tip::Position::Bottom)
+}
+
+#[cfg(test)]
+pub(super) fn place_cell_for_test<'a>(place: &str, cells: usize) -> Element<'a, Message> {
+    place_cell(place, cells)
+}
+
 fn table_row<'a>(state: &'a State, item: &'a TableRow, now: i64) -> Element<'a, Message> {
     let look = ui::tokens();
     let c = &look.c;
@@ -523,17 +590,7 @@ fn table_row<'a>(state: &'a State, item: &'a TableRow, now: i64) -> Element<'a, 
             )
             .wrapping(iced::widget::text::Wrapping::None)
             .into(),
-            Column::Place => ui::label(
-                if item.place.is_empty() {
-                    "—".to_owned()
-                } else {
-                    cut(&item.place)
-                },
-                look.font.body,
-                c.muted,
-            )
-            .wrapping(iced::widget::text::Wrapping::None)
-            .into(),
+            Column::Place => place_cell(&item.place, place_cells(state)),
             // The vault's name in the language shown now (the row was made earlier).
             Column::Source => ui::badge(
                 match item.origin {

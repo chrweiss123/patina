@@ -20,6 +20,7 @@
 //! script_access = "confirm"   # the level for scripts: free, confirm, confirm-touch, blocked
 //! backup_dir = ""             # folder for encrypted backups ("" = none)
 //! backup_weekly = false       # write an encrypted backup into it every week while unlocked
+//! table_columns = ["user", "place", "source", "changed", "level"] # columns of the entries table (Name is always shown)
 //! kdbx_files = []             # KeePass files of the Secrets page: "path" or "path<TAB>key file"
 //! ```
 
@@ -38,6 +39,9 @@ pub const PENDING_MINUTES: (u32, u32, u32) = (1, 10, 30);
 pub const QUICK_MINUTES: (u32, u32, u32) = (5, 60, 1440);
 /// Clipboard clearing: smallest, default and largest (seconds); 0 is "never".
 pub const CLIPBOARD_SECONDS: (u32, u32, u32) = (5, 30, 300);
+
+/// The optional columns of the entries table, in the order shown (`vaultui::table::Column::id`).
+pub const TABLE_COLUMNS: [&str; 5] = ["user", "place", "source", "changed", "level"];
 
 /// How the vault may be opened again after the idle lock without the password.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -87,6 +91,8 @@ pub struct SecretSettings {
     pub backup_weekly: bool,
     /// The KeePass files of the Secrets page (see `secret_sources::KdbxFile`); never a password.
     pub kdbx_files: Vec<String>,
+    /// The columns of the entries table besides Name, by [`TABLE_COLUMNS`] name.
+    pub table_columns: Vec<String>,
 }
 
 impl Default for SecretSettings {
@@ -105,6 +111,7 @@ impl Default for SecretSettings {
             backup_dir: String::new(),
             backup_weekly: false,
             kdbx_files: Vec::new(),
+            table_columns: TABLE_COLUMNS.iter().map(|id| (*id).to_owned()).collect(),
         }
     }
 }
@@ -338,6 +345,12 @@ impl SecretSettings {
         self.rotation_days = self.rotation_days.min(3650);
         self.kdbx_files
             .truncate(crate::modules::secrets::sources::MAX_FILES);
+        // Known names only, in the order of the table, each once.
+        self.table_columns = TABLE_COLUMNS
+            .iter()
+            .filter(|id| self.table_columns.iter().any(|own| own == *id))
+            .map(|id| (*id).to_owned())
+            .collect();
         self
     }
 

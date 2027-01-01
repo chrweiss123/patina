@@ -29,6 +29,8 @@ use crate::modules::secrets::vault::Approval;
 
 /// Most rows drawn (the search narrows a larger list).
 pub const MAX_DRAWN: usize = 200;
+/// The fewest columns of text the URL / used-by cell is cut to (see [`short_place`]).
+pub const MIN_PLACE_CELLS: usize = 10;
 /// The id of the search field.
 pub const SEARCH_FIELD: &str = "entries-search";
 
@@ -61,6 +63,18 @@ impl Column {
         Column::Level,
     ];
 
+    /// The name in `[secrets] table_columns`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Column::Name => "name",
+            Column::User => "user",
+            Column::Place => "place",
+            Column::Source => "source",
+            Column::Changed => "changed",
+            Column::Level => "level",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Column::Name => tr("Name"),
@@ -71,6 +85,61 @@ impl Column {
             Column::Level => tr("Level"),
         }
     }
+}
+
+/// `text` for the URL / used-by cell in at most `cells` columns. The scheme and the host stay:
+/// the path and the query are shortened first ("…" at the end), and only a host wider than the
+/// cell loses its start. A `user:password@` before the host is never shown (a look-alike trick and
+/// a password), `…@` says it was there. Cuts fall between grapheme clusters and, for
+/// right-to-left text, at punctuation (`cleantext::take_cells`). The text is made one line first.
+pub fn short_place(text: &str, cells: usize) -> String {
+    use crate::cleantext::{one_line, take_cells, take_cells_end};
+    use unicode_width::UnicodeWidthStr;
+    let line = one_line(text);
+    let scheme_end = line
+        .find("://")
+        .filter(|end| {
+            let scheme = &line[..*end];
+            scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+        })
+        .map(|end| end + 3);
+    let Some(scheme_end) = scheme_end else {
+        return if line.width() <= cells {
+            line
+        } else {
+            format!("{}…", take_cells(&line, cells.saturating_sub(1)))
+        };
+    };
+    let (scheme, rest) = line.split_at(scheme_end);
+    let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let (marker, host) = match authority.rfind('@') {
+        Some(at) => ("…@", &authority[at + 1..]),
+        None => ("", authority),
+    };
+    if marker.is_empty() && line.width() <= cells {
+        return line;
+    }
+    let fixed = scheme.width() + marker.width();
+    let left = cells.saturating_sub(fixed);
+    if host.width() > left {
+        // Nothing of the path fits; the end of the host is what says where it is.
+        return format!(
+            "{scheme}{marker}…{}",
+            take_cells_end(host, left.saturating_sub(1))
+        );
+    }
+    let room = left - host.width();
+    let tail = if tail.width() <= room {
+        tail.to_owned()
+    } else if room == 0 {
+        String::new()
+    } else {
+        format!("{}…", take_cells(tail, room - 1))
+    };
+    format!("{scheme}{marker}{host}{tail}")
 }
 
 /// What the table shows.
@@ -414,6 +483,23 @@ impl State {
         column == Column::Name || !self.hidden.contains(&column)
     }
 
+    /// The columns shown except Name (always shown), as `[secrets] table_columns` lists them.
+    pub fn shown_ids(&self) -> Vec<String> {
+        Column::ALL
+            .into_iter()
+            .filter(|column| *column != Column::Name && self.shows(*column))
+            .map(|column| column.id().to_owned())
+            .collect()
+    }
+
+    /// Shows the columns named in `ids` and no others (unknown names are ignored).
+    pub fn show_only(&mut self, ids: &[String]) {
+        self.hidden = Column::ALL
+            .into_iter()
+            .filter(|column| *column != Column::Name && !ids.iter().any(|id| id == column.id()))
+            .collect();
+    }
+
     /// Selects `key` (a vault secret chosen elsewhere on the page, as by its menu).
     pub fn select(&mut self, key: Key) {
         if self.selected.as_ref() != Some(&key) {
@@ -503,6 +589,7 @@ impl State {
                     } else {
                         self.hidden.push(column);
                     }
+                    return Some(PageMsg::Columns);
                 }
             }
             Msg::Columns(open) => self.columns_open = open,

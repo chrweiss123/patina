@@ -136,6 +136,7 @@ rotation_days = 0          # remind to change secrets older than this many days,
 script_access = "confirm"  # level for scripts: "free", "confirm", "confirm-touch", "blocked"; a secret's stricter level wins
 backup_dir = ""            # folder for encrypted vault backups (a full path; "" = none)
 backup_weekly = false      # write a backup into backup_dir every week while the vault is unlocked
+table_columns = ["user", "place", "source", "changed", "level"] # columns of the entries table besides the name
 kdbx_files = []            # KeePass files of the Entries & sources page: "/path/file.kdbx" or "/path/file.kdbx\t/path/key.keyx" (never a password)
 
 [meter]                    # performance meter in the title bar

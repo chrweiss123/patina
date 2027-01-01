@@ -143,6 +143,8 @@ pub(crate) struct BuildCtx {
     pub pending: Vec<(String, String)>,
     /// How many columns of cards the page area has (2 from a wide window).
     pub columns: usize,
+    /// The width of the settings panel (0: not known, as in tests that build a page alone).
+    pub width: f32,
     /// The card whose "⋯" menu is open (by its title).
     pub card_menu: Option<String>,
     /// The target was built (only the first match is highlighted).
@@ -263,6 +265,11 @@ fn is_pending(label: &str) -> bool {
 /// The page area has two columns of cards (a wide window).
 pub(crate) fn two_columns() -> bool {
     columns() >= 2
+}
+
+/// The width of the settings panel in pixels, 0 when it is not known.
+pub(crate) fn panel_width() -> f32 {
+    BUILD.with(|cell| cell.borrow().as_ref().map_or(0.0, |ctx| ctx.width))
 }
 
 /// How many columns of cards the page area has.

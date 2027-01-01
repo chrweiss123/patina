@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::{Column, Filter, Key, Msg, Origin, State, MAX_DRAWN};
+use super::{short_place, Column, Filter, Key, Msg, Origin, State, MAX_DRAWN};
 use crate::modules::secrets::access::tests::app_with;
 use crate::modules::secrets::providers::{EntryRef, ProviderState};
 use crate::modules::secrets::settings::{Msg as PageMsg, Row, Typed, REVEAL};
@@ -433,6 +433,214 @@ fn a_shown_value_goes_after_its_time_and_a_code_no_later_than_it_runs_out() {
     );
     state.update(Msg::Select(Key::Vault("db-backup".into())));
     assert!(state.revealed.is_none());
+}
+
+#[test]
+fn long_places_keep_scheme_and_host_and_shorten_the_path_first() {
+    use unicode_width::UnicodeWidthStr;
+    let url = "https://mail.example.org/owa/auth/logon.aspx?replaceCurrent=1&url=https%3a%2f%2fmail.example.org%2fowa%2f";
+    assert!(short_place(url, 20).width() <= 20);
+    for cells in [30, 44, 60] {
+        let short = short_place(url, cells);
+        assert!(short.width() <= cells, "{cells}: {short}");
+        assert!(
+            short.starts_with("https://mail.example.org"),
+            "{cells}: {short}"
+        );
+        assert!(short.ends_with('…'), "{cells}: {short}");
+    }
+    assert_eq!(short_place(url, 30), "https://mail.example.org/owa/…");
+    // What fits stays as it is; plain text (a vault secret's places) is cut at the end.
+    assert_eq!(
+        short_place("https://git.example.org", 44),
+        "https://git.example.org"
+    );
+    assert_eq!(
+        short_place("backup@db.example.com", 44),
+        "backup@db.example.com"
+    );
+    assert_eq!(short_place("abcdefghij", 6), "abcde…");
+    // A host wider than the cell loses its start, not its end.
+    assert_eq!(
+        short_place("https://login.bank.example.com/x", 22),
+        "https://…k.example.com"
+    );
+    // Text around the scheme is not a scheme; line breaks and hidden characters are gone.
+    assert_eq!(short_place("a b://x\n\u{202E}y", 44), "a b://x y");
+    assert_eq!(short_place("", 10), "");
+}
+
+#[test]
+fn a_look_alike_user_info_is_never_shown_in_the_cell() {
+    let short = short_place("https://paypal.com:s3cret@evil.example/login", 44);
+    assert_eq!(short, "https://…@evil.example/login");
+    assert!(!short.contains("paypal") && !short.contains("s3cret"));
+    // Only the last @ counts: an @ in the password does not bring the rest into view.
+    assert_eq!(
+        short_place("https://u:p@ss@h.example/", 44),
+        "https://…@h.example/"
+    );
+}
+
+#[test]
+fn places_in_other_scripts_are_cut_between_characters_and_runs() {
+    use unicode_width::UnicodeWidthStr;
+    // Wide characters, emoji and combining marks in the path.
+    for path in [
+        "日本語日本語日本語日本語",
+        "👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽",
+        "e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}",
+    ] {
+        let url = format!("https://host.example/{path}");
+        for cells in 26..40 {
+            let short = short_place(&url, cells);
+            assert!(short.width() <= cells, "{cells}: {short}");
+            assert!(short.starts_with("https://host.example/"), "{short}");
+            // Never a lone combining mark, half a skin tone or a broken wide character.
+            assert!(!short.contains("\u{FFFD}"));
+            assert!(
+                short
+                    .replace('…', "")
+                    .chars()
+                    .all(|c| !matches!(c, '\u{301}' | '\u{1F3FD}')
+                        || short.contains(&format!("e{c}"))
+                        || short.contains(&format!("👍{c}"))),
+                "{short}"
+            );
+        }
+    }
+    // A right-to-left path is cut at its slashes, never inside a word.
+    let url = "https://host.example/שלום/עולם/טוב/מאוד";
+    for cells in 22..48 {
+        let short = short_place(url, cells);
+        assert!(short.width() <= cells, "{cells}: {short}");
+        let kept = short
+            .trim_end_matches('…')
+            .trim_start_matches("https://host.example");
+        for word in kept.split('/').filter(|w| !w.is_empty()) {
+            assert!(
+                ["שלום", "עולם", "טוב", "מאוד"].contains(&word),
+                "{cells}: {short}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_columns_shown_are_listed_for_the_settings_and_taken_from_them() {
+    let mut state = State::default();
+    assert_eq!(
+        state.shown_ids(),
+        ["user", "place", "source", "changed", "level"]
+    );
+    assert_eq!(
+        state.update(Msg::ToggleColumn(Column::Place)),
+        Some(PageMsg::Columns)
+    );
+    assert_eq!(state.update(Msg::ToggleColumn(Column::Name)), None);
+    assert_eq!(state.shown_ids(), ["user", "source", "changed", "level"]);
+    // Unknown and repeated names are ignored; Name cannot be listed.
+    state.show_only(&[
+        "level".into(),
+        "nonsense".into(),
+        "name".into(),
+        "level".into(),
+    ]);
+    assert_eq!(state.shown_ids(), ["level"]);
+    assert!(state.shows(Column::Name) && !state.shows(Column::User));
+    state.show_only(&[]);
+    assert!(state.shown_ids().is_empty());
+    // Every optional column has the name the settings use.
+    let known = crate::modules::secrets::session::settings::TABLE_COLUMNS;
+    let ids: Vec<&str> = Column::ALL.iter().skip(1).map(|c| c.id()).collect();
+    assert_eq!(ids, known);
+}
+
+#[test]
+fn the_choice_of_columns_is_saved_and_comes_back_and_reset_restores_all() {
+    let (mut app, _vault_dir, _) = app_with(&[("db", Approval::Confirm)], true);
+    open_page(&mut app);
+    assert_eq!(table(&app).shown_ids().len(), 5);
+    table_msg(&mut app, Msg::ToggleColumn(Column::Changed));
+    table_msg(&mut app, Msg::ToggleColumn(Column::Source));
+    assert_eq!(
+        app.settings.secrets.table_columns,
+        ["user", "place", "level"]
+    );
+    // The file has it; a new page (another start) shows the same columns.
+    let written = crate::config::serialize(&app.settings);
+    assert!(written.contains("table_columns = ["), "{written}");
+    let reread = crate::config::parse(&written).settings;
+    assert_eq!(
+        reread.secrets.table_columns,
+        app.settings.secrets.table_columns
+    );
+    app.settings_dialog = None;
+    open_page(&mut app);
+    assert!(!table(&app).shows(Column::Changed) && table(&app).shows(Column::Place));
+    // Reset puts every column back.
+    let mut settings = app.settings.clone();
+    settings.secrets.table_columns = crate::config::Settings::default().secrets.table_columns;
+    let _ = app.update(Message::settings_changed(settings));
+    assert_eq!(table(&app).shown_ids().len(), 5);
+}
+
+#[test]
+fn hostile_or_old_column_values_are_clamped() {
+    let default = crate::config::Settings::default().secrets.table_columns;
+    assert_eq!(default.len(), 5);
+    let report = crate::config::parse(
+        "[secrets]\ntable_columns = [\"level\", \"user\", \"bogus\", \"name\", \"user\", \"\"]\n",
+    );
+    assert_eq!(report.settings.secrets.table_columns, ["user", "level"]);
+    assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+    // Not a list: the default and a notice.
+    for bad in ["\"user\"", "3", "true"] {
+        let report = crate::config::parse(&format!("[secrets]\ntable_columns = {bad}\n"));
+        assert_eq!(report.settings.secrets.table_columns, default, "{bad}");
+        assert_eq!(report.notices.len(), 1, "{bad}");
+    }
+    // An empty list is a choice (only the name), and a huge one is bounded.
+    let report = crate::config::parse("[secrets]\ntable_columns = []\n");
+    assert!(report.settings.secrets.table_columns.is_empty());
+    let many = vec!["\"user\""; 5000].join(", ");
+    let report = crate::config::parse(&format!("[secrets]\ntable_columns = [{many}]\n"));
+    assert_eq!(report.settings.secrets.table_columns, ["user"]);
+    // Settings built in memory are clamped too.
+    let mut settings = crate::modules::secrets::session::settings::SecretSettings::default();
+    settings.table_columns = vec!["x".into(), "level".into(), "level".into()];
+    assert_eq!(settings.clamped().table_columns, ["level"]);
+}
+
+#[test]
+fn the_tooltip_of_a_shortened_url_is_masked_in_presentation_mode() {
+    let url =
+        "https://secret-host.example.org/a/very/long/path/that/does/not/fit/in/the/cell/at/all";
+    let shown = |masker: Option<std::rc::Rc<crate::present::Masker>>| {
+        crate::present_view::set(masker);
+        crate::present_view::start_recording();
+        let element = super::view::place_cell_for_test(url, 44);
+        drop(element);
+        crate::present_view::set(None);
+        crate::present_view::take_shown().join("\n")
+    };
+    let plain = shown(None);
+    assert!(
+        plain.contains("secret-host.example.org") && plain.contains("…"),
+        "{plain}"
+    );
+    assert!(
+        plain.contains("at/all"),
+        "the tooltip holds the whole URL: {plain}"
+    );
+    let masker = std::rc::Rc::new(crate::present::Masker::new(
+        &crate::modules::case::evidence::redact::Category::ALL,
+        &[],
+        vec!["secret-host.example.org".to_owned()],
+        vec![],
+    ));
+    let masked = shown(Some(masker));
+    assert!(!masked.contains("secret-host"), "{masked}");
 }
 
 // ----- through the application ----------------------------------------------------------------
@@ -916,7 +1124,7 @@ fn table_shots() {
                 "w2",
                 "Mail",
                 "ops@example.org",
-                "https://mail.example.org",
+                "https://mail.example.org/owa/auth/logon.aspx?replaceCurrent=1&url=https%3a%2f%2fmail.example.org%2fowa%2f",
                 "",
                 40,
                 false,
@@ -1026,6 +1234,48 @@ fn table_shots() {
             crate::shots::shot_of(element.into(), size, &app.theme(), &dir, &name);
         }
     }
+    // The whole settings window (the column widths come from its size), all columns and then
+    // the choice of columns.
+    let window = iced::Size::new(1400.0, 1500.0);
+    app.settings.general.settings_dialog = crate::config::DialogPlace {
+        width: 1340,
+        height: 1440,
+        x: 30,
+        y: 30,
+    };
+    app.w.window_width = window.width;
+    app.w.window_height = window.height;
+    app.w.anims.settle(|_| true);
+    for (lang, l) in [(Lang::En, "en"), (Lang::De, "de")] {
+        set_language(lang);
+        open_page(&mut app);
+        crate::shots::shot(&app, window, &dir, &format!("pm-window-{l}"));
+    }
+    // The choice of columns: the table without "Stored in" and "Level".
+    set_language(Lang::En);
+    crate::colors::set_scheme(Scheme::PatinaDark);
+    open_page(&mut app);
+    table_msg(&mut app, Msg::ToggleColumn(Column::Source));
+    table_msg(&mut app, Msg::ToggleColumn(Column::Level));
+    let page = &app.settings_dialog.as_ref().unwrap().secrets;
+    let (element, _) = crate::settings_pages::with_build(
+        crate::settings_pages::BuildCtx {
+            columns: 2,
+            ..Default::default()
+        },
+        || {
+            iced::widget::container(super::view::view(page, &[]))
+                .padding(24)
+                .width(iced::Length::Fill)
+                .height(iced::Length::Fill)
+                .style(|_| iced::widget::container::Style {
+                    background: Some(crate::ui::tokens().c.window.into()),
+                    ..Default::default()
+                })
+        },
+    );
+    crate::shots::shot_of(element.into(), size, &app.theme(), &dir, "pm-table-columns");
+    crate::shots::shot(&app, window, &dir, "pm-window-columns");
     set_language(Lang::En);
     crate::colors::set_scheme(Scheme::PatinaDark);
 }

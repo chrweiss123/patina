@@ -2474,6 +2474,11 @@ impl Reader<'_> {
                     self.kdbx_files(&name, value, &base.secrets.kdbx_files);
                 true
             }
+            ("secrets", "table_columns") => {
+                self.out.secrets.table_columns =
+                    self.table_columns(&name, value, &base.secrets.table_columns);
+                true
+            }
             ("secrets", "script_access") => {
                 self.out.secrets.script_access = self.choice(
                     &name,
@@ -2958,6 +2963,27 @@ impl Reader<'_> {
         self.left_out(name, unusable);
         self.cut_list(name, &mut names, MAX_VPN_NAMES);
         names
+    }
+
+    /// The optional columns of the entries table: the known names, in table order; an unknown
+    /// name is left out with a notice (and kept in the backup); `fallback` for a non-list.
+    fn table_columns(&mut self, name: &str, value: Value, fallback: &[String]) -> Vec<String> {
+        use crate::modules::secrets::session::settings::TABLE_COLUMNS;
+        let Value::Array(items) = value else {
+            self.invalid(name);
+            return fallback.to_vec();
+        };
+        let ids: Vec<&str> = items.iter().map(|item| item.trim()).collect();
+        let unknown = ids.iter().filter(|id| !TABLE_COLUMNS.contains(id)).count();
+        if unknown > 0 {
+            self.dropped += 1;
+        }
+        self.left_out(name, unknown);
+        TABLE_COLUMNS
+            .iter()
+            .filter(|id| ids.contains(id))
+            .map(|id| (*id).to_owned())
+            .collect()
     }
 
     /// The KeePass files of the Secrets page: unusable items (not absolute paths) are left out
@@ -3734,6 +3760,10 @@ pub fn serialize(settings: &Settings) -> String {
     ));
     out.push_str(&format!("backup_dir = {}\n", quote(&secrets.backup_dir)));
     out.push_str(&format!("backup_weekly = {}\n", secrets.backup_weekly));
+    out.push_str(&format!(
+        "table_columns = {}\n",
+        array(&secrets.table_columns)
+    ));
     out.push_str(&format!("kdbx_files = {}\n\n", array(&secrets.kdbx_files)));
     let checks = &settings.checks;
     out.push_str("[checks]\n");

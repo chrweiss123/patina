@@ -2305,6 +2305,7 @@ impl State {
                     } else {
                         1
                     },
+                    width: size.width,
                     ..build
                 };
                 let (page, ctx) =
@@ -2680,10 +2681,17 @@ impl State {
                         &["secrets.script_access"],
                     ),
                 };
-                column![part, app_page::rows_of(&view, title, rows)]
+                let mut cards = column![part, app_page::rows_of(&view, title, rows)]
                     .spacing(ui::tokens().space.l)
-                    .width(Length::Fill)
-                    .into()
+                    .width(Length::Fill);
+                if self.category == Category::SecretsEntries {
+                    cards = cards.push(app_page::rows_of(
+                        &view,
+                        tr("Entries table"),
+                        &["secrets.table_columns"],
+                    ));
+                }
+                cards.into()
             }
             Category::Remote => {
                 let mut sections = crate::remote::devices::page::sections(&self.remote_devices);
