@@ -540,7 +540,9 @@ F /dev/sda1 100 99 1 99% /mnt/{evil}\nF /dev/sda2 100 98 2 98% /{evil}/{evil}\nR
     shown.push(&compact);
     for text in shown {
         assert!(
-            !text.chars().any(|c| c.is_control() || crate::cleantext::is_invisible_format(c)),
+            !text
+                .chars()
+                .any(|c| c.is_control() || crate::cleantext::is_invisible_format(c)),
             "{text:?}"
         );
         assert!(text.chars().count() < 400, "{text:?}");
@@ -549,5 +551,7 @@ F /dev/sda1 100 99 1 99% /mnt/{evil}\nF /dev/sda2 100 98 2 98% /{evil}/{evil}\nR
     let Some(Parsed::Other(name)) = parse(&format!("@patina 1\nos {evil}\n")) else {
         panic!()
     };
-    assert!(!name.chars().any(|c| c.is_control() || crate::cleantext::is_invisible_format(c)));
+    assert!(!name
+        .chars()
+        .any(|c| c.is_control() || crate::cleantext::is_invisible_format(c)));
 }

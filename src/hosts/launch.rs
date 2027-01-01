@@ -558,7 +558,8 @@ mod tests {
         let dir = crate::test_dir::TempDir::sub("launch-identity");
         let key = dir.path().join("id");
         std::fs::write(&key, "x").unwrap();
-        let usable = |path: &std::path::Path| SshExtras::identity_usable(&path.display().to_string());
+        let usable =
+            |path: &std::path::Path| SshExtras::identity_usable(&path.display().to_string());
         assert!(usable(&key));
         // A link to it is followed (as ssh does); a loop, a dangling link, a folder, a FIFO,
         // a device and a file of root's are no identity file.

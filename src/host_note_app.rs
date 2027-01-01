@@ -308,7 +308,14 @@ mod tests {
     fn hostile_names_and_texts_are_refused_or_cleaned_and_a_link_is_not_written_through() {
         let dir = crate::test_dir::TempDir::sub("host-note-hostile");
         let (mut app, path) = app_with_file(dir.path());
-        for name in ["web,db", "web\u{202E}01", "web\n01", "web\u{200B}01", "@", "a@"] {
+        for name in [
+            "web,db",
+            "web\u{202E}01",
+            "web\n01",
+            "web\u{200B}01",
+            "@",
+            "a@",
+        ] {
             let _ = app.open_host_note(name);
             assert!(app.w.host_note.is_none(), "{name:?}");
         }
@@ -317,7 +324,10 @@ mod tests {
         type_into(&mut app, "x\u{1b}]52;c;aGk=\u{7}\u{202E}y\u{0}z");
         let _ = app.update(Message::HostNote(Msg::Save));
         let text = note_of(&app, "../../escape").expect("saved");
-        assert!(!text.chars().any(|c| c.is_control() && c != '\n'), "{text:?}");
+        assert!(
+            !text.chars().any(|c| c.is_control() && c != '\n'),
+            "{text:?}"
+        );
         assert!(!text.contains('\u{202E}'), "{text:?}");
         assert!(!dir.path().join("../escape").exists());
         // The file is a link to another file: the link is replaced, its target is not touched.

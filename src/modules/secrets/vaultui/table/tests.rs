@@ -491,10 +491,16 @@ fn a_backslash_does_not_hide_the_real_host_and_a_scheme_less_password_is_not_sho
     for text in ["admin:hunter2@10.0.0.5", "admin:hunter2@10.0.0.5/panel"] {
         let short = short_place(text, 60);
         assert!(short.starts_with("…@10.0.0.5"), "{short}");
-        assert!(!short.contains("hunter2") && !short.contains("admin"), "{short}");
+        assert!(
+            !short.contains("hunter2") && !short.contains("admin"),
+            "{short}"
+        );
     }
     // A user without a password, a mail address and plain text stay as they are.
-    assert_eq!(short_place("backup@db.example.com", 60), "backup@db.example.com");
+    assert_eq!(
+        short_place("backup@db.example.com", 60),
+        "backup@db.example.com"
+    );
     assert_eq!(short_place("used by: me@x.org", 60), "used by: me@x.org");
 }
 
@@ -504,9 +510,15 @@ fn the_tooltip_never_holds_a_password_of_the_address() {
     crate::present_view::start_recording();
     drop(super::view::place_cell_for_test(url, 44));
     let shown = crate::present_view::take_shown().join("\n");
-    assert!(shown.contains("evil.example.org/a/very/long/path"), "{shown}");
+    assert!(
+        shown.contains("evil.example.org/a/very/long/path"),
+        "{shown}"
+    );
     assert!(shown.contains("in/the/cell"), "the whole address: {shown}");
-    assert!(!shown.contains("hunter2") && !shown.contains("paypal"), "{shown}");
+    assert!(
+        !shown.contains("hunter2") && !shown.contains("paypal"),
+        "{shown}"
+    );
 }
 
 #[test]

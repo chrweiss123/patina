@@ -2731,7 +2731,10 @@ mod tests {
             assert!(redirect_allowed(bad).is_err(), "{bad:?}");
         }
         // Mixed case and the explicit default port are fine.
-        assert_eq!(redirect_allowed("https://OBJECTS.githubusercontent.COM:443/x"), Ok(()));
+        assert_eq!(
+            redirect_allowed("https://OBJECTS.githubusercontent.COM:443/x"),
+            Ok(())
+        );
     }
 
     #[test]
@@ -2759,7 +2762,10 @@ mod tests {
                 redirect_allowed(&next).map(|()| next)
             });
             if let Ok(next) = allowed {
-                assert!(next.starts_with("https://github.com/"), "{location:?} -> {next:?}");
+                assert!(
+                    next.starts_with("https://github.com/"),
+                    "{location:?} -> {next:?}"
+                );
             }
         }
     }

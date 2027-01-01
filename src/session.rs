@@ -3560,7 +3560,13 @@ mod foreground_tests {
     fn a_command_line_that_does_not_fit_is_not_read_cut() {
         let run = |size: usize| {
             let mut child = std::process::Command::new("sh")
-                .args(["-c", "sleep 20; true", "x", &"a".repeat(size), &"b".repeat(size)])
+                .args([
+                    "-c",
+                    "sleep 20; true",
+                    "x",
+                    &"a".repeat(size),
+                    &"b".repeat(size),
+                ])
                 .stdin(std::process::Stdio::null())
                 .spawn()
                 .unwrap();
