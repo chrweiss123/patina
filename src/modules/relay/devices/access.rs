@@ -225,6 +225,13 @@ impl Live {
 struct Inner {
     book: Book,
     path: Option<PathBuf>,
+    /// devices.toml as this process last read or wrote it (see [`Inner::pick_up`]): its
+    /// content, and its stamp once that is old enough to tell every later write apart.
+    text: String,
+    stamp: Option<Stamp>,
+    /// The devices the file held then, and whether each was blocked: one missing from the file
+    /// now was removed elsewhere, one blocked now was blocked elsewhere.
+    synced: Vec<(Fingerprint, bool)>,
     vault: Arc<dyn Vault>,
     identity: Option<Arc<DeviceIdentity>>,
     secrets: HashMap<[u8; 32], PairSecret>,
@@ -257,6 +264,33 @@ struct Inner {
 /// holds it; see [`Registry::renew_kem_key`]).
 pub const KEM_RENEW_AFTER: Duration = Duration::from_secs(7 * 24 * 3600);
 
+/// Size, change time and inode of devices.toml: another process wrote it when they differ.
+type Stamp = (u64, Option<SystemTime>, u64);
+
+/// The stamp of `path`, if it can be trusted: change times are coarse (a few milliseconds),
+/// so two writes close together may share one; a file changed in the last two seconds is read
+/// again instead (as git does with its index).
+fn settled_stamp(path: &std::path::Path) -> Option<Stamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?;
+    if modified.elapsed().ok()? < Duration::from_secs(2) {
+        return None;
+    }
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(&meta);
+    #[cfg(not(unix))]
+    let inode = 0;
+    Some((meta.len(), Some(modified), inode))
+}
+
+/// The devices of `book` and whether each is blocked (see `Inner::synced`).
+fn in_step(book: &Book) -> Vec<(Fingerprint, bool)> {
+    book.devices
+        .iter()
+        .map(|device| (device.fingerprint(), device.blocked))
+        .collect()
+}
+
 /// This device's identity and the pair secrets, as read from the keyring.
 type Keys = (Option<DeviceIdentity>, HashMap<[u8; 32], PairSecret>);
 
@@ -285,11 +319,110 @@ impl Inner {
         let Some(path) = self.path.clone() else {
             return;
         };
+        // What another process wrote meanwhile stays (a block, a removal).
+        self.pick_up();
         match book::save(&path, &self.book) {
-            Ok(Some(notice)) => self.notices.push(notice),
-            Ok(None) => {}
+            Ok(notice) => {
+                self.notices.extend(notice);
+                self.text = book::serialize(&self.book);
+                self.stamp = None;
+                self.synced = in_step(&self.book);
+            }
             Err(error) => self.notices.push(error),
         }
+    }
+
+    /// Takes in what another process of this user wrote into devices.toml since this one last
+    /// read or wrote it (another window, the session service, an older copy of the file): a
+    /// block stays a block, a device removed there goes, a device paired there comes, and the
+    /// newer handshake, contact and key epoch count. Nothing a block or removal did is undone.
+    /// The caller reconciles the running connections afterwards.
+    fn pick_up(&mut self) {
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        let now = settled_stamp(&path);
+        if now.is_some() && now == self.stamp {
+            return;
+        }
+        // Unreadable now: this copy stays, and `book::save` never overwrites such a file.
+        let text = match crate::hosts::files::read_bounded(&path, book::MAX_FILE_BYTES) {
+            Ok(text) => text.unwrap_or_default(),
+            Err(_) => return,
+        };
+        self.stamp = now;
+        if text == self.text {
+            return;
+        }
+        let disk = book::parse(&text).book;
+        self.text = text;
+        let synced = std::mem::take(&mut self.synced);
+        // Whether the device was blocked when the file was last in step (`None`: not in it).
+        let was = |fingerprint: &Fingerprint| {
+            synced
+                .iter()
+                .find(|(known, _)| known.ct_eq(fingerprint))
+                .map(|(_, blocked)| *blocked)
+        };
+        let was_synced = |fingerprint: &Fingerprint| was(fingerprint).is_some();
+        // Removed elsewhere: it was in the file, and is no longer.
+        let mut gone = Vec::new();
+        self.book.devices.retain(|ours| {
+            let fingerprint = ours.fingerprint();
+            let keep = disk.find(&fingerprint).is_some() || !was_synced(&fingerprint);
+            if !keep {
+                gone.push(fingerprint);
+            }
+            keep
+        });
+        for fingerprint in gone {
+            self.secrets.remove(&fingerprint.0);
+        }
+        for theirs in &disk.devices {
+            let fingerprint = theirs.fingerprint();
+            let room = self.book.devices.len() < book::MAX_DEVICES;
+            match self.book.find_mut(&fingerprint) {
+                // Paired again there: its record (and pair secret) is the other one's now.
+                Some(ours) if theirs.paired > ours.paired => {
+                    let blocked = ours.blocked || theirs.blocked;
+                    *ours = Device {
+                        blocked,
+                        ..theirs.clone()
+                    };
+                    self.secrets.remove(&fingerprint.0);
+                }
+                Some(ours) => {
+                    // Changed only there: theirs; changed here (an unblock here too): ours.
+                    // Both changed means both the same; unknown then: blocked if either is.
+                    ours.blocked = match was(&fingerprint) {
+                        Some(before) if ours.blocked == before => theirs.blocked,
+                        Some(_) => ours.blocked,
+                        None => ours.blocked || theirs.blocked,
+                    };
+                    ours.last_handshake = ours.last_handshake.max(theirs.last_handshake);
+                    ours.last_contact = ours.last_contact.max(theirs.last_contact);
+                    ours.kem_known = ours.kem_known.max(theirs.kem_known);
+                    if theirs.granted > ours.granted {
+                        ours.grant = theirs.grant;
+                        ours.granted = theirs.granted;
+                    }
+                    if ours.security_key.is_none() {
+                        ours.security_key = theirs.security_key.clone();
+                    }
+                    if ours.identity.check_update(&theirs.identity) == Ok(true) {
+                        ours.identity = theirs.identity.clone();
+                    }
+                }
+                // Paired there: it counts here too (its pair secret comes with the next
+                // reading of the keyring; until then it is not let in). One removed here and
+                // not yet written stays removed.
+                None if room && !was_synced(&fingerprint) => {
+                    self.book.devices.push(theirs.clone());
+                }
+                None => {}
+            }
+        }
+        self.synced = in_step(&disk);
     }
 
     fn next_id(&mut self) -> ConnectionId {
@@ -423,10 +556,15 @@ impl Registry {
                 Err(error) => notices.push(error),
             }
         }
+        let synced = in_step(&book);
         Registry {
             inner: Arc::new(Mutex::new(Inner {
                 book,
                 path,
+                // The first look at the file compares it with this copy.
+                text: String::new(),
+                stamp: None,
+                synced,
                 vault,
                 identity: None,
                 secrets: HashMap::new(),
@@ -1092,7 +1230,12 @@ impl Registry {
     /// Ends what ran out of time and refuses questions nobody answered (the application's
     /// timer, about once a second).
     pub fn sweep(&self) {
-        let actions = self.lock().reconcile(now_secs());
+        let actions = {
+            let mut inner = self.lock();
+            // A block or removal in another process ends the connections here too.
+            inner.pick_up();
+            inner.reconcile(now_secs())
+        };
         self.run(actions);
     }
 
@@ -1347,7 +1490,8 @@ impl Registry {
     /// What `Initiator::start` needs to reach a paired device: its pinned identity and the
     /// pair secret. `None` for unknown or blocked devices, or while the keyring is locked.
     pub fn peer(&self, fingerprint: &Fingerprint) -> Option<KnownPeer> {
-        let inner = self.lock();
+        let mut inner = self.lock();
+        inner.pick_up();
         let device = inner
             .book
             .find(fingerprint)
@@ -1474,7 +1618,9 @@ impl AccessGate for Registry {
     }
 
     fn lookup(&self, fingerprint: &Fingerprint) -> Option<KnownPeer> {
-        let inner = self.lock();
+        let mut inner = self.lock();
+        // Blocked or removed in another process since the last sweep: not let in either.
+        inner.pick_up();
         let device = inner.book.find(fingerprint)?;
         inner.effective(device, now_secs())?;
         Some(KnownPeer {
@@ -1779,6 +1925,96 @@ pub(crate) mod tests {
         registry.set_blocked(&fp, false);
         assert_eq!(registry.store_pairing(&record, "Again", grant), Ok(()));
         assert!(!registry.list()[0].blocked);
+    }
+
+    /// Two processes of this device on one devices.toml (the window that runs remote access,
+    /// and another window or the session service with an older copy): a block or removal made
+    /// in the other one reaches the running connections at the next sweep and is never undone
+    /// there; an unblock where remote access runs is not undone by the other's older copy, and
+    /// neither drops a device the other one paired.
+    #[test]
+    fn a_block_or_removal_in_another_process_reaches_the_running_remote_end() {
+        let dir = crate::test_dir::TempDir::new();
+        let open = || {
+            Registry::open(
+                Some(dir.join("devices.toml")),
+                Arc::new(MemoryVault::default()),
+                DeviceRules::unrestricted(),
+                None,
+                &mut Vec::new(),
+            )
+        };
+        let running = open();
+        let spy = Arc::new(Spy::default());
+        running.add_control(spy.clone());
+        let own = pair(&running, 1, TrustLevel::Own);
+        let other = open();
+        let identity = running.peer(&own).unwrap().identity;
+        let id = running
+            .outgoing_as(None, &identity, "direct", Rights::VIEW, None)
+            .unwrap();
+        // Blocked in the other process: the running connection ends at the next sweep.
+        other.set_blocked(&own, true);
+        running.sweep();
+        assert!(
+            running.connections().is_empty(),
+            "blocked elsewhere: it ends"
+        );
+        assert_eq!(
+            spy.0.lock().unwrap().last().unwrap(),
+            &format!("end {} Blocked", id.0)
+        );
+        assert!(running.list()[0].blocked);
+        assert!(running.peer(&own).is_none(), "not reached either");
+        // A write of the running process (a handshake, a name) keeps the block.
+        running.set_name("Desk");
+        assert!(
+            crate::remote::devices::book::load(&dir.join("devices.toml"))
+                .unwrap()
+                .book
+                .devices[0]
+                .blocked
+        );
+        // Unblocked where remote access runs: the other's older copy does not block it again.
+        running.set_blocked(&own, false);
+        let laptop = pair(&running, 2, TrustLevel::Trusted);
+        other.set_name("Desk 2");
+        running.sweep();
+        let listed = running.list();
+        assert_eq!(
+            listed.len(),
+            2,
+            "the other copy keeps the device paired meanwhile"
+        );
+        assert!(listed.iter().all(|device| !device.blocked), "{listed:?}");
+        assert!(running.peer(&own).is_some());
+        // Removed in the other process: gone here too, with its connections, for good.
+        let id = running
+            .outgoing_as(None, &identity, "direct", Rights::VIEW, None)
+            .unwrap();
+        other.remove(&own).unwrap();
+        running.sweep();
+        assert!(
+            running.connections().is_empty(),
+            "removed elsewhere: it ends"
+        );
+        assert_eq!(
+            spy.0.lock().unwrap().last().unwrap(),
+            &format!("end {} Removed", id.0)
+        );
+        running.set_blocked(&laptop, true);
+        let listed = running.list();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].fingerprint, laptop);
+        assert_eq!(
+            crate::remote::devices::book::load(&dir.join("devices.toml"))
+                .unwrap()
+                .book
+                .devices
+                .len(),
+            1,
+            "a write here never brings it back"
+        );
     }
 
     #[test]

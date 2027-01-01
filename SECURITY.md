@@ -1372,7 +1372,12 @@ the network.
   /64 and 8 per IPv6 /48, for 20 seconds each. Only one process holds the device key: the window
   that holds the window lock, or the session service while no window is open. The
   session service admits only your own devices (nobody is there to confirm
-  others) and writes the evidence log too.
+  others) and writes the evidence log too. Only that process changes the paired
+  devices: the Devices page of another window only shows them and says where to
+  change them. What another process still writes into `devices.toml` (the session
+  service, an older window) is taken in within a second: a block or removal made
+  there ends the running connections at once and is never undone by a later write,
+  and an unblock made here is not undone by the other's older copy.
   The module `relay` (Settings → Modules) switches all of it off: shares,
   offers and device sessions end, the window's remote end stops with every
   listener and relay connection, the device key leaves the memory, and the

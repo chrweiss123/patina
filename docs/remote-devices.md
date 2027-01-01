@@ -111,6 +111,11 @@ connections run.
   end, from 15 min), and the security key.
 - **Remove**: forgets the device and its key; it can only connect after a new pairing.
 
+Only the window that runs remote access changes the devices. In another Patina window the page
+only shows them and says "Another Patina window runs remote access: change the devices there."
+A block or removal still written by another process of yours (the session service, an older
+window) reaches the running remote end within a second and ends the device's connections.
+
 ## Shells of a paired device
 
 **Shells** beside a device (or "Kept shells on “…”" in the command palette or the host

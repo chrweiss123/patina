@@ -209,6 +209,7 @@ impl App {
     /// The page shows what the registry holds now.
     pub(crate) fn remote_devices_refresh(&mut self) {
         let direct = self.remote_direct().ok();
+        let elsewhere = self.remote_paths.elsewhere();
         let state = &self.remote_devices;
         let Some(dialog) = &mut self.settings_dialog else {
             return;
@@ -221,6 +222,7 @@ impl App {
         page.reachable = state.rendezvous.is_some();
         page.direct_listen = direct.as_ref().is_some_and(|l| !l.is_empty());
         page.direct = direct.is_some();
+        page.elsewhere = elsewhere;
         if page.name.is_empty() {
             page.name = state.registry.name();
         }

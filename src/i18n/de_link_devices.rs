@@ -160,6 +160,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Too many paired devices.", "Zu viele gekoppelte Geräte."),
     (
+        "Another Patina window runs remote access: change the devices there.",
+        "Ein anderes Patina-Fenster betreibt den Fernzugriff: Ändere die Geräte dort.",
+    ),
+    (
         "This device is blocked – unblock it first.",
         "Dieses Gerät ist gesperrt – entsperre es zuerst.",
     ),

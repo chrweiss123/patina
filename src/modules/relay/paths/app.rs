@@ -64,6 +64,9 @@ pub(crate) struct State {
     /// What the running remote end was started with (a change restarts it).
     started: Option<(Paths, RemoteRules)>,
     lock: Option<WindowLock>,
+    /// The last try to take the window lock failed: another window runs remote access, so
+    /// the devices are changed there (this window's page only shows them).
+    other_window: bool,
     connector: Arc<dyn Connector>,
     pub(crate) store: Arc<dyn AccessStore>,
     /// Relay management of the registered relays.
@@ -147,6 +150,7 @@ impl State {
             stopping: None,
             started: None,
             lock: None,
+            other_window: false,
             connector: Arc::new(RelayConnector),
             store: super::access::session_store(),
             team: crate::remote::team::app::Manager::default(),
@@ -159,6 +163,11 @@ impl State {
             kem_checked: None,
             table: Arc::default(),
         }
+    }
+
+    /// Another window holds the window lock: the devices are changed there.
+    pub(crate) fn elsewhere(&self) -> bool {
+        self.lock.is_none() && self.other_window
     }
 
     /// Live sharing's transport on these paths.
@@ -726,7 +735,8 @@ fn take_lock(state: &mut State) -> Result<(), NotStarted> {
             .map_err(|_| NotStarted::NoPath)?;
         // The session service only looks at the lock for a moment.
         state.lock = WindowLock::take(&dir, Duration::from_millis(200));
-        if state.lock.is_none() {
+        state.other_window = state.lock.is_none();
+        if state.other_window {
             return Err(NotStarted::OtherWindow);
         }
     }
