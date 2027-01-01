@@ -488,6 +488,10 @@ pub(crate) fn round(h: &mut Harness, index: usize) -> Result<(), String> {
     let _ = h.app.open_plugin_pane("term", "t", false);
     let term_pane = h.focused();
     let before = counted(h, &mut drive, &calm_ids)?;
+    let runs_before: BTreeMap<String, u64> = calm_ids
+        .iter()
+        .map(|id| (id.clone(), h.app.plugins.instance_of(&PluginId(id.clone()))))
+        .collect();
 
     let steps = h.n(STEPS);
     let mut published = 0u64;
@@ -513,7 +517,30 @@ pub(crate) fn round(h: &mut Harness, index: usize) -> Result<(), String> {
     let after = counted(h, &mut drive, &calm_ids)?;
     let mut fewest = u64::MAX;
     for id in &calm_ids {
-        let got = after.get(id).copied().unwrap_or(0) - before.get(id).copied().unwrap_or(0);
+        // A calm plugin must run as the same instance from the first count to the last, and
+        // both counts must have come (its store keeps the number, so a smaller one means that
+        // the count was read from somewhere else).
+        let plugin = h.app.plugins.find(id);
+        let run = plugin.map_or(0, |p| p.instance);
+        let state = plugin.map(|p| format!("{:?}", p.state));
+        if runs_before.get(id) != Some(&run) {
+            return Err(format!(
+                "{id} was started again under load (run {:?} before, {run} after, {state:?})",
+                runs_before.get(id)
+            ));
+        }
+        let (Some(&was), Some(&now)) = (before.get(id), after.get(id)) else {
+            return Err(format!(
+                "{id} did not report its count (before {:?}, after {:?}, {state:?})",
+                before.get(id),
+                after.get(id)
+            ));
+        };
+        let Some(got) = now.checked_sub(was) else {
+            return Err(format!(
+                "{id} reported {now} events after {was} before ({state:?})"
+            ));
+        };
         fewest = fewest.min(got);
         if got * 2 < published {
             return Err(format!(

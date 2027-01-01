@@ -432,6 +432,51 @@ end"#;
 }
 
 #[test]
+fn requests_a_stopped_run_left_behind_do_not_hold_up_those_of_the_running_one() {
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let bytes = package(&manifest("demo", DEMO_RIGHTS, DEMO_DOCKS), DEMO);
+    install(&mut app, &data, &bytes, DEMO_RIGHTS).expect("installed");
+    start(&mut app, "demo").expect("runs");
+    let _ = app.plugins.take_requests();
+    // More requests of an earlier run than the UI takes on one tick, then one of this run.
+    let now = app.plugins.instance_of(&PluginId("demo".into()));
+    for n in 0..super::TAKEN_PER_TICK + 44 {
+        app.plugins
+            .requests_tx
+            .send(super::api::Queued {
+                instance: now - 1,
+                request: super::Request::Toast {
+                    plugin: PluginId("demo".into()),
+                    level: wit::Level::Info,
+                    text: format!("old {n}"),
+                },
+            })
+            .expect("queued");
+    }
+    call(
+        &app,
+        "demo",
+        Call::Command {
+            id: "go".into(),
+            args: vec![],
+        },
+    )
+    .expect("ran");
+    let toasts: Vec<String> = app
+        .plugins
+        .take_requests()
+        .into_iter()
+        .filter_map(|r| match r {
+            super::Request::Toast { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(toasts, ["ran go"]);
+    assert!(app.plugins.take_requests().is_empty());
+}
+
+#[test]
 fn a_plugin_that_is_switched_off_or_removed_leaves_nothing_behind() {
     let data = TempDir::sub("patina");
     let mut app = app(&data);

@@ -81,6 +81,8 @@ pub const CALL_TICKS: u64 = 50;
 pub const MAX_HELD: usize = 256;
 /// Notices of plugins that wait for the toast slot; more are dropped.
 pub const MAX_HELD_TOASTS: usize = 8;
+/// Requests of running plugins the UI takes on one tick (the rest wait for the next one).
+pub const TAKEN_PER_TICK: usize = 256;
 /// After this many failed calls in a row a plugin is stopped until it is switched on again.
 pub const MAX_FAILURES: u32 = 5;
 
@@ -953,19 +955,26 @@ impl Plugins {
         self.marker.as_ref()
     }
 
-    /// Takes the requests of plugins waiting for the UI thread.
+    /// Takes the requests of plugins waiting for the UI thread, at most [`TAKEN_PER_TICK`].
     ///
     /// A request of a run that is over (its plugin was stopped, or stopped and started again
-    /// after the request was made) is taken from the queue and dropped: it never runs.
+    /// after the request was made) is taken from the queue and dropped: it never runs, and it
+    /// does not count against the limit. Otherwise the requests a stopped plugin left behind
+    /// would hold up those of the running ones, and an empty answer would not mean that
+    /// nothing waits.
     pub fn take_requests(&self) -> Vec<Request> {
-        std::iter::from_fn(|| self.requests.try_recv().ok())
-            .take(256)
-            .inspect(|queued| self.waiting.left(&queued.request.plugin().0))
-            .filter(|queued| {
-                queued.instance != 0 && queued.instance == self.instance_of(queued.request.plugin())
-            })
-            .map(|queued| queued.request)
-            .collect()
+        let mut taken = Vec::new();
+        while taken.len() < TAKEN_PER_TICK {
+            let Ok(queued) = self.requests.try_recv() else {
+                break;
+            };
+            self.waiting.left(&queued.request.plugin().0);
+            if queued.instance != 0 && queued.instance == self.instance_of(queued.request.plugin())
+            {
+                taken.push(queued.request);
+            }
+        }
+        taken
     }
 
     /// The number of the current run of a plugin (0: it is not loaded).
