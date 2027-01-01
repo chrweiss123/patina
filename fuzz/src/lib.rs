@@ -443,6 +443,7 @@ mod tunnel_files;
 mod vault2_files;
 mod vault_factors;
 mod vault_files;
+mod vault_keys_files;
 mod wireguard;
 mod workspace_file;
 
@@ -502,5 +503,6 @@ pub use tunnel_files::tunnels_toml;
 pub use vault2_files::vault2;
 pub use vault_factors::vault_factors;
 pub use vault_files::vault;
+pub use vault_keys_files::vault_keys;
 pub use wireguard::wireguard_conf;
 pub use workspace_file::workspace_file;
