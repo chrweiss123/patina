@@ -174,6 +174,26 @@ the password locks (the "confirm and touch" level needs the credentials of every
 **Errors** are `Error`; its `Display` is translated, the variants are for the UI (`Rollback`,
 `Downgrade`, `Memory`, `FactorsUnavailable`, `PasswordNeeded`...). No message contains a secret.
 
+## Key file of the KeePass files
+
+"Unlock with the vault" (see [Secrets](secrets.md#unlock-with-the-vault)) keeps the composite keys of KeePass
+files in `<vault>.kdbx-keys`, **not in the vault**: a record of an unknown kind would make a Patina 3.1
+report the vault and every backup as damaged. Code: `vault2/keyfile.rs`.
+
+```text
+header   "PTNKKEYS" | u16 1 | [16] vault id
+sealed   one sealed blob, XChaCha20-Poly1305 (see above), of
+plain    u16 count | per key: u8 id length | id ("kdbx:" + 1 to 32 lowercase hex) | [32] key
+         ascending by id, zero padding to a multiple of 256 bytes
+key      HKDF-SHA-512(salt = vault id, ikm = VK, info = "patina vault v2 kdbx key file\0") is the master key
+         of the blob; blob id "kdbx key file"; aad = header || "kdbx keys"
+```
+
+At most 16 keys and 4096 bytes; the parser takes one encoding only. The file opens for the vault id in its header and
+the vault key that made it, and for nothing else. It is written atomically (600, in the 700 folder, under the writer
+lock of the vault), read only while the vault is unlocked, and sealed anew under the new key by `rekey`. A file that does
+not open leaves the vault as it is; the next write keeps it as `<file>.old` and replaces it.
+
 ## Import of the 3.0 vault
 
 `inspect_legacy` says whether a file is a 3.0 vault (size, old parameters, whether it needs a security

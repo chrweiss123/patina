@@ -346,20 +346,32 @@ Opening a database takes as long as in KeePassXC or longer: Patina's Argon2 uses
 #### Unlock with the vault
 
 Off by default, per file, in the gear of its chip, once the file is unlocked. Switched on,
-Patina's vault keeps the file's composite key (the SHA-256 hash KeePass makes of the password
-and key file, 32 bytes; never the password or the key file itself) as one of the vault's own
-entries, encrypted like every secret of the vault. This entry is in no list, no count, no search
-and no name a script can ask for.
+Patina keeps the file's composite key (the SHA-256 hash KeePass makes of the password and key
+file, 32 bytes; never the password or the key file itself) in a file **next to the vault**,
+`vault2.kdbx-keys` in the same folder (mode 600). It is not an entry of the vault: the vault file
+and every backup stay exactly as before, so a Patina 3.1 opens them without a word.
 
+- The file is encrypted with XChaCha20-Poly1305 under a key derived from the vault key
+  (HKDF-SHA-512, an info string of its own) and is bound to the vault's id: it opens for this
+  vault only, and only while the vault is unlocked. See the
+  [security review of 3.2](security-review-3.2.md).
 - The vault unlocks: the file is unlocked with the kept key in the background, once per unlock.
-- The vault locks: the file is locked like every source and its key is wiped from memory.
+- The vault locks: the file is locked like every source and its key is wiped from memory (the
+  key file is read again at the next unlock; nothing of it stays in memory).
 - Locking the file by hand keeps it locked until the vault's next unlock.
-- Switched off, or the file removed from the list: the vault forgets the key.
+- Switched off, or the file removed from the list: the key leaves the file.
 - If the file's password changed, the kept key no longer opens it; unlock it by hand and switch
   the option off and on again.
 - The file stays read only: Patina never writes a KeePass file.
 - The kept key stands for the password and the key file together: while the option is on, the
   vault alone opens the file, the key file is not needed.
+- **Backups do not contain it.** A backup holds the vault only. After a restore the key file
+  beside the vault opens again only if it belongs to the restored vault (same vault id and
+  vault key); otherwise the KeePass files stay locked, a message says why, and you unlock them
+  by hand and switch the option on again (the unusable file is kept beside as
+  `vault2.kdbx-keys.old`). The vault itself always works, whatever state this file is in.
+- Development builds of 3.2 kept the key inside the vault. Such keys move to the file when the
+  vault opens and leave the vault with its next normal write.
 
 ### Bitwarden and Vaultwarden
 

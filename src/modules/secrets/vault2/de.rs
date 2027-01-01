@@ -59,4 +59,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "This is not a vault of the version before 3.1.",
         "Das ist kein Tresor der Version vor 3.1.",
     ),
+    (
+        "The file with the KeePass keys next to the vault does not belong to this vault or is damaged. KeePass files stay locked until you unlock them and switch on \"Unlock with the vault\" again.",
+        "Die Datei mit den KeePass-Schlüsseln neben dem Tresor gehört nicht zu diesem Tresor oder ist beschädigt. KeePass-Dateien bleiben gesperrt, bis du sie entsperrst und „Mit dem Tresor entsperren“ erneut einschaltest.",
+    ),
+    (
+        "The file with the KeePass keys could not be read or written",
+        "Die Datei mit den KeePass-Schlüsseln konnte nicht gelesen oder geschrieben werden",
+    ),
 ];

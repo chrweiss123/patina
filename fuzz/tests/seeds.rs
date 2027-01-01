@@ -267,6 +267,11 @@ fn ai_doc() {
 }
 
 #[test]
+fn vault_keys() {
+    run("vault_keys", patina_fuzz::vault_keys);
+}
+
+#[test]
 fn vault_factors() {
     run("vault_factors", patina_fuzz::vault_factors);
 }

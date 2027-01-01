@@ -74,6 +74,7 @@ rename or delete one (see [Drag and drop](drag-and-drop.md) and the
 | `plugin-data/<plugin>/store.json` | data | what a plugin stores between runs | `"version": 1` | internal | no | 2.0.0 |
 | `secrets/vault` | data | the [secrets vault](#secrets-vault), encrypted as a whole (names too) | first line `PATINA-SECRETS-VAULT 1` | yes | no | 2.4.0 |
 | `secrets/vault2` (+ `vault2.lock`) | data | the secrets vault of 3.1, [format 2](vault-format.md); the file of 3.0 is imported once and kept (`vault.vor-3.1`) | magic and version in the preamble | yes | no | 3.1.0 |
+| `secrets/vault2.kdbx-keys` | data | the keys of the KeePass files that [unlock with the vault](secrets.md#unlock-with-the-vault), encrypted and bound to the vault ([format](vault-format.md#key-file-of-the-keepass-files)); not part of backups | `PTNKKEYS` and a version in the header | yes | no | 3.2.0 |
 | `library/<id>/library.json` (+ `repo.git/`) | data | a [team library](team-library.md): name, URL, branch, what was last synced, the bare clone | `"version": 1` | internal | no | 2.0.0 |
 | `patina.log`, `plugins.log`, `rules.log`, `crash-<time>.txt` | state | logs and crash reports (text for people) | none | – | no | 0.6.0 to 0.11.0 |
 | `ai-requests.log` | state | the [AI request log](ai-assistant.md#request-log): one tab-separated line per request, no content | none | – | no | 2.0.0 |

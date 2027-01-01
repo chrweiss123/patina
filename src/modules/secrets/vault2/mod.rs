@@ -27,6 +27,7 @@ mod kat;
 #[cfg(test)]
 mod kat_data;
 pub mod kdf;
+pub mod keyfile;
 mod legacy;
 pub mod locks;
 pub mod recovery;
@@ -50,6 +51,7 @@ pub use format::{FactorKind, FactorRef, Id};
 pub use harden::{apply as harden_process, Hardening};
 #[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
 pub use kdf::{calibrate, lanes_here, KdfParams, Policy, Preset};
+pub use keyfile::Keys;
 #[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
 pub use legacy::{inspect_legacy, migrate_legacy, LegacyInfo, Migrated};
 #[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
