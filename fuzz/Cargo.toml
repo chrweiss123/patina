@@ -256,6 +256,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ssh_options"
+path = "fuzz_targets/ssh_options.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "link_guard"
 path = "fuzz_targets/link_guard.rs"
 test = false

@@ -1,0 +1,1 @@
+ssh -p 2222 -J bastion,ops@jump2:2200 -l admin -i /home/u/.ssh/id_ed25519 web01 uptime

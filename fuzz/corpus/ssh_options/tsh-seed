@@ -1,0 +1,1 @@
+tsh ssh -l root -J x node-1

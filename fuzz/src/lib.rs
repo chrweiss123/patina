@@ -314,6 +314,7 @@ mod patina {
     pub mod recorder;
     pub mod recovery;
     pub mod render_mode;
+    pub mod report;
     pub mod rights_app;
     pub mod rights_store;
     pub mod rights_titles;
@@ -329,6 +330,7 @@ mod patina {
     pub mod serial_port;
     pub mod session;
     pub mod session_state;
+    pub mod settings_about;
     pub mod settings_agent;
     pub mod settings_app;
     pub mod settings_conn;
@@ -381,7 +383,8 @@ mod patina {
     pub mod transfer;
     pub mod tzif;
     pub mod ui;
-    pub mod update_check;
+    pub mod update_card;
+    pub mod update_log;
     pub mod updater;
     pub mod urlhost;
     pub mod userhost;
@@ -464,7 +467,7 @@ pub use files::{
     rights_toml, run_marker, session_json, snippets_toml, theme_file,
 };
 pub use images::{kitty_graphics, sixel};
-pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
+pub use input::{chord, host_list, instance_request, link_guard, prompt, ssh_options, text_tools};
 pub use ioc_lists::ioc_list;
 pub use kdbx_files::kdbx;
 pub use keyboard::kitty_keys;

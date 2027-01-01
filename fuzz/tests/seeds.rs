@@ -207,6 +207,11 @@ fn host_list() {
 }
 
 #[test]
+fn ssh_options() {
+    run("ssh_options", patina_fuzz::ssh_options);
+}
+
+#[test]
 fn link_guard() {
     run("link_guard", patina_fuzz::link_guard);
 }

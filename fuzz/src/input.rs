@@ -115,6 +115,66 @@ pub fn host_list(data: &[u8]) {
     }
 }
 
+/// The command line of a typed ssh connection (`hosts::ssh_connection`), the way "Open SSH pane"
+/// takes it over: a host and user that pass the checks of every host, jump hops and an
+/// identity path that pass theirs, and an argument vector made of nothing but `-p`, `-l`, `-J`,
+/// `-i` and their values in front of `-- host` (the identity file itself needs a real file, so
+/// the vector is built without it here).
+pub fn ssh_options(data: &[u8]) {
+    let Some(text) = utf8(data) else {
+        return;
+    };
+    let argv: Vec<String> = if text.contains('\0') {
+        text.split('\0').map(str::to_owned).collect()
+    } else {
+        text.split_whitespace().map(str::to_owned).collect()
+    };
+    let Some(typed) = hosts::ssh_connection(&argv) else {
+        return;
+    };
+    check_host(&typed.host, typed.user.as_deref());
+    assert!(typed.extras.jump.len() <= hosts::launch::MAX_JUMPS);
+    for hop in &typed.extras.jump {
+        assert!(hosts::SshExtras::valid_hop(hop), "{hop:?}");
+        assert!(
+            !hop.starts_with('-') && !hop.contains([',', ' ']),
+            "{hop:?}"
+        );
+    }
+    if let Some(path) = &typed.extras.identity {
+        assert!(path.starts_with('/'), "{path:?}");
+        assert!(!path.chars().any(char::is_control), "{path:?}");
+    }
+    assert!(typed.port != Some(0), "{argv:?}");
+    let entry = Host {
+        name: typed.host.clone(),
+        user: typed.user.clone(),
+        source: SourceId::History,
+        connect: Connect::Ssh,
+    };
+    let extras = hosts::SshExtras {
+        jump: typed.extras.jump.clone(),
+        identity: None,
+    };
+    let (program, args) = hosts::command_with(&entry, None, &extras).expect("valid input builds");
+    assert_eq!(program, "ssh");
+    let end = args.len();
+    // IPv6 addresses are passed without their brackets.
+    let bare = typed
+        .host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(&typed.host);
+    assert!(end >= 2 && args[end - 2] == "--" && args[end - 1] == bare);
+    for pair in args[..end - 2].chunks(2) {
+        assert!(
+            matches!(pair, [flag, _] if ["-p", "-l", "-J", "-i"].contains(&flag.as_str())),
+            "{args:?}"
+        );
+    }
+    assert!(args.iter().filter(|arg| *arg == "-J").count() <= 1);
+}
+
 /// Find and replace promises: valid results only where marked so, bounded results, and an
 /// applied replacement keeps the invalid entries and adds no host.
 fn check_replace(list: &hosts::ParsedList, replace: &hostedit::Replace) {

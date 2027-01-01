@@ -6,7 +6,7 @@ stable (`tests/seeds.rs`, job "Fuzz targets over their seeds" in
 `.github/workflows/checks.yml`). The full CI (`.github/workflows/ci.yml`, four shard jobs)
 fuzzes each about two minutes, the nightly run (`nightly.yml`) fifteen minutes.
 
-Targets (89):
+Targets (90):
 
 - `terminal`: Program output through the PTY tap, the keyboard-mode stack guard and the OSC 133 scanner into the terminal (OSC 52 off, kitty keyboard modes on; the only bytes added are the pops right after a push past the limit), with images (kitty graphics, Sixel) placed on the grid, then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
 - `blocks`: Command blocks from OSC 133 marks and from guesses without marks, on a small terminal that scrolls, is resized and cleared (steps as bytes `0xF0..=0xFB`, see `src/blocks_marks.rs`): the blocks stay ordered and consistent, what is drawn, the header and the jumps stay in the viewport and on the right blocks, the texts keep their caps, and the scanner finds the same marks however the stream is cut
@@ -19,6 +19,7 @@ Targets (89):
 - `rule_placeholders`: The values put into a rule's command (first line: the command, then `name=value` lines): cleaned values are one shell word that reads back the same, a command never gets control characters or more than a pane takes at once, and what the check accepts renders
 - `layouts`: `layouts.toml` (saved layouts); write and read back, every layout opens as a valid session
 - `theme`: Custom colour scheme files (first line: file name stem, then the content)
+- `ssh_options`: The command line of a typed ssh connection as "Open SSH pane" takes it over (`-p`, `-l`, `-J`, `-i`, `user@host`): host, user, jump hops and identity path pass their checks, and the argument vector built from them holds nothing but those four options in front of `-- host`
 - `host_list`: The host list of "Open hosts" and the ssh/tsh command line of a pane
 - `link_guard`: The OSC 8 link guard (first line: target, then the visible text) and the URL helpers
 - `chord`: Shortcut texts and the keymap built from them
