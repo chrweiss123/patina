@@ -2771,11 +2771,17 @@ impl Reader<'_> {
                 use crate::modules::checks::state::Check;
                 let fallback = base.state_checks.clone();
                 self.out.checks.state_checks = match value {
-                    Value::Array(items)
-                        if items
+                    Value::Array(items) => {
+                        // An unknown check (of a later version) is left out with a notice and
+                        // kept in the backup, as the meter's items are; the known ones stay.
+                        let unknown = items
                             .iter()
-                            .all(|item| Check::ALL.iter().any(|c| c.key() == item.trim())) =>
-                    {
+                            .filter(|item| !Check::ALL.iter().any(|c| c.key() == item.trim()))
+                            .count();
+                        if unknown > 0 {
+                            self.dropped += 1;
+                        }
+                        self.left_out(name, unknown);
                         // In the order of the checks, none twice.
                         Check::ALL
                             .iter()
@@ -5716,6 +5722,34 @@ mod tests {
         assert_eq!(saved, Saved::BackedUp(backup.clone()));
         assert!(fs::read_to_string(&backup).unwrap().contains("hollow"));
         assert!(!fs::read_to_string(&path).unwrap().contains("hollow"));
+    }
+
+    #[test]
+    fn an_unknown_state_check_is_left_out_and_backed_up_and_the_known_ones_stay() {
+        let base = Settings::default();
+        let parsed = parse_onto(
+            "[checks]\nstate_checks = [\"disks\", \"memory\", \"services\"]\n",
+            &base,
+        );
+        assert_eq!(
+            parsed.report.settings.checks.state_checks,
+            ["services", "disks"]
+        );
+        assert_eq!(
+            parsed.dropped, 1,
+            "a later version's check is kept in the backup"
+        );
+        assert_eq!(parsed.report.notices.len(), 1);
+        let parsed = parse_onto("[checks]\nstate_checks = [\"load\", \"load\"]\n", &base);
+        assert_eq!(parsed.report.settings.checks.state_checks, ["load"]);
+        assert_eq!(parsed.dropped, 0);
+        // Not a list: the value before it, nothing to keep.
+        let parsed = parse_onto("[checks]\nstate_checks = \"disks\"\n", &base);
+        assert_eq!(
+            parsed.report.settings.checks.state_checks,
+            base.checks.state_checks
+        );
+        assert_eq!(parsed.dropped, 0);
     }
 
     #[test]
