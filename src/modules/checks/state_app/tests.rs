@@ -504,6 +504,14 @@ fn presentation_mode_masks_host_names_in_the_state_lines() {
         texts.iter().any(|t| t.contains("Failed services")),
         "{texts:?}"
     );
+    // The names the host chose (units, mount points) are not shown at all, the counts are.
+    assert!(
+        !texts
+            .iter()
+            .any(|t| t.contains("backup-") || t.contains("b.service") || t.contains("/var")),
+        "{texts:?}"
+    );
+    assert!(texts.iter().any(|t| t.contains("[unit]")), "{texts:?}");
 }
 
 /// Writes the pictures of the host card (EN and DE, dark and light) to `PATINA_SHOT_DIR`:

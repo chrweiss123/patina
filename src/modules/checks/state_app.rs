@@ -401,6 +401,13 @@ impl App {
         let mut parts: Vec<Element<'a, Message>> = Vec::new();
         match &cached.outcome {
             Outcome::Linux(snap) => {
+                let hidden;
+                let snap = if crate::present_view::active() {
+                    hidden = snap.without_names();
+                    &hidden
+                } else {
+                    snap
+                };
                 let lines = state::report(
                     snap,
                     &self.settings.checks.state_checks,
