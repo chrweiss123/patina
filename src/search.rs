@@ -138,11 +138,17 @@ pub(crate) fn not_shown(cell: &Cell) -> bool {
 fn fixed_colour(color: Color) -> Color {
     match color {
         Color::Named(named) if (named as usize) < 16 => Color::Indexed(named as u8),
-        Color::Indexed(index) if index >= 16 => Color::Spec(colors::rgb_for_index_in(
-            colors::palette(),
-            usize::from(index),
-            &alacritty_terminal::term::color::Colors::default(),
-        )),
+        Color::Indexed(index) if index >= 16 => {
+            // Looked at for every cell of a search: no lock, no table per call. The cube and the
+            // grey ramp do not depend on the palette.
+            static NONE: std::sync::LazyLock<alacritty_terminal::term::color::Colors> =
+                std::sync::LazyLock::new(Default::default);
+            Color::Spec(colors::rgb_for_index_in(
+                colors::palette_of(colors::Scheme::PatinaDark),
+                usize::from(index),
+                &NONE,
+            ))
+        }
         other => other,
     }
 }
