@@ -5,6 +5,7 @@
 
 use crate::cleantext;
 use crate::compare::{self, End, Input, Options, Outcome, Own};
+use crate::markdown::fences_balanced;
 use crate::modules::broadcast::filter::{
     self as broadcast_filter, Facts, LiveFilter, MAX_PATTERNS,
 };
@@ -51,22 +52,6 @@ fn check_plain(what: &str, text: &str, tab: bool) {
     }) {
         panic!("{what} holds {c:?}: {text:?}");
     }
-}
-
-/// Every code fence of `markdown` is closed again (as CommonMark reads them: a fence of
-/// three or more backticks, closed by a line of at least as many backticks and nothing else).
-fn fences_balanced(markdown: &str) -> bool {
-    let mut open: Option<usize> = None;
-    for line in markdown.lines() {
-        let line = line.trim_start_matches(' ');
-        let run = line.chars().take_while(|c| *c == '`').count();
-        match open {
-            None if run >= 3 => open = Some(run),
-            Some(length) if run >= length && line[run..].trim().is_empty() => open = None,
-            _ => {}
-        }
-    }
-    open.is_none()
 }
 
 /// The checks of an outcome of four panes where panes 1, 2 and 4 had the same bytes (pane 4

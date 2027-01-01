@@ -420,6 +420,7 @@ mod keyboard;
 mod layout_json;
 mod library_files;
 mod link;
+mod markdown;
 mod plugin7_files;
 mod plugin_calls;
 mod plugin_counter;
