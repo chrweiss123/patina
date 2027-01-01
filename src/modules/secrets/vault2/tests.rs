@@ -2302,6 +2302,35 @@ fn a_rekey_that_works_removes_what_unfinished_ones_left_of_this_vault_only() {
 }
 
 #[test]
+fn rekeys_that_crashed_in_a_row_do_not_pile_up_copies_or_block_the_next() {
+    let fx = Fixture::new();
+    let (mut vault, _) = fx.create(Cipher::XChaCha20Poly1305);
+    let prev = |n: usize| {
+        let suffix = if n == 0 {
+            ".prev".to_owned()
+        } else {
+            format!(".prev.{n}")
+        };
+        super::vault::suffixed(&fx.path(), &suffix)
+    };
+    // 99 rekeys that crashed after their write (each left a copy of an older state) and one
+    // that crashed before it (a copy with the bytes of the vault): every name is taken.
+    for n in 0..99 {
+        vault.put(name("a"), new_entry(&n.to_string())).unwrap();
+        std::fs::copy(fx.path(), prev(n)).unwrap();
+    }
+    vault.put(name("a"), new_entry("last")).unwrap();
+    std::fs::copy(fx.path(), prev(99)).unwrap();
+    std::fs::write(prev(42), b"notes of the user").unwrap();
+    let report = rekey_plain(&mut vault).unwrap();
+    assert!(!report.old_copy_left);
+    assert_eq!(prev_names(&fx), ["vault2.prev.42"]);
+    assert_eq!(std::fs::read(prev(42)).unwrap(), b"notes of the user");
+    let again = fx.open().unwrap();
+    assert_eq!(again.get(&name("a")).unwrap().value.as_bytes(), b"last");
+}
+
+#[test]
 fn a_rekey_says_when_the_keepass_keys_stay_sealed_under_the_old_key() {
     let fx = Fixture::new();
     let (mut vault, _) = fx.create(Cipher::XChaCha20Poly1305);

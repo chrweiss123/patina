@@ -24,7 +24,7 @@ use super::format::{
 use super::harden::{self, Hardening};
 use super::image::{self, Entries};
 use super::kdf::{self, KdfParams, Policy, SALT_LEN};
-use super::keyfile::{Keys, KeysError};
+use super::keyfile::{self, Keys, KeysError};
 use super::locks::{self, FactorSource, NewFactor};
 use super::recovery::RecoveryCode;
 use super::store;
@@ -1219,13 +1219,29 @@ impl Vault {
         let entries = clone_entries(&self.entries);
         let total = entries.len();
         let previous = store::read_file(&self.path)?;
+        // Copies older rekeys of this vault left that are older than this vault (a crash after
+        // their write): this vault replaced them. Crashed rekeys in a row do not pile up.
+        self.drop_old_copies(self.state.counter, None);
         // An older `.prev` (a rekey that did not finish) is somebody's last copy: never replaced.
-        let prev_path = store::keep_copy(&suffixed(&self.path, ".prev"), &previous, false)?;
+        // One with the bytes of the vault (a crash before the write) is this copy already.
+        let prev_path = store::keep_copy(&suffixed(&self.path, ".prev"), &previous, true)?;
+        // The keys of KeePass files sealed for the new key before the vault has it: a crash
+        // between the vault write and the seal of the key file below leaves them readable
+        // (`kdbx_keys` reads this copy when the file does not open).
+        let next_keys = self.kdbx_keys_next_path();
+        if let Ok(keys) = self.kdbx_keys() {
+            if !keys.is_empty() {
+                if let Ok(file) = keyfile::seal(&keys, &preamble.vault_id, &vk) {
+                    let _ = store::write_file(&next_keys, &file);
+                }
+            }
+        }
         // This rekey's own copy goes again when it changes nothing: the file on the disk is
         // still the old one (never what an older, unfinished rekey left, see above).
         let drop_own_copy = |path: &Path| {
             if store::read_file(path).is_ok_and(|now| now == previous) {
                 let _ = std::fs::remove_file(&prev_path);
+                let _ = std::fs::remove_file(&next_keys);
             }
         };
         let written =
@@ -1276,28 +1292,13 @@ impl Vault {
             // A file sealed under the void key is of no use and readable to whoever has that key.
             let _ = std::fs::remove_file(suffixed(&self.path, ".kdbx-keys"));
         }
+        // In the file now, or not to be had: the copy goes either way.
+        let _ = std::fs::remove_file(&next_keys);
         let mut old_copy_left = std::fs::remove_file(&prev_path)
             .is_err_and(|err| err.kind() != std::io::ErrorKind::NotFound);
         // Copies of this vault that unfinished rekeys left (they open with an older key): the
-        // vault just verified replaces them. Other files under these names stay.
-        let names = std::iter::once(String::new()).chain((1..100).map(|n| format!(".{n}")));
-        for number in names {
-            let old = suffixed(&self.path, &format!(".prev{number}"));
-            if old == prev_path {
-                continue;
-            }
-            let ours = store::read_file(&old)
-                .ok()
-                .and_then(|bytes| {
-                    format::parse(&bytes, &self.env.policy)
-                        .ok()
-                        .map(|other| other.preamble.vault_id)
-                })
-                .is_some_and(|id| id == preamble.vault_id);
-            if ours && std::fs::remove_file(&old).is_err() {
-                old_copy_left = true;
-            }
-        }
+        // vault just verified replaces them.
+        old_copy_left |= self.drop_old_copies(written.state.counter, Some(&prev_path));
         self.vk = vk;
         self.install(written, Some(preamble), Some(slots), entries);
         self.session = Some(session);
@@ -1307,6 +1308,32 @@ impl Vault {
             old_copy_left,
             keys_not_moved,
         })
+    }
+
+    /// Removes the copies `<vault>.prev`, `.prev.1` … `.prev.99` of this vault (its id) that are
+    /// older than `counter`, except `skip`: what rekeys left that did not finish. Other files
+    /// under these names stay. Whether one could not be removed.
+    fn drop_old_copies(&self, counter: u64, skip: Option<&Path>) -> bool {
+        let mut left = false;
+        let names = std::iter::once(String::new()).chain((1..100).map(|n| format!(".{n}")));
+        for number in names {
+            let old = suffixed(&self.path, &format!(".prev{number}"));
+            if Some(old.as_path()) == skip {
+                continue;
+            }
+            let older = store::read_file(&old)
+                .ok()
+                .and_then(|bytes| {
+                    format::parse(&bytes, &self.env.policy)
+                        .ok()
+                        .map(|other| (other.preamble.vault_id, other.state.counter))
+                })
+                .is_some_and(|(id, at)| id == self.preamble.vault_id && at < counter);
+            if older && std::fs::remove_file(&old).is_err() {
+                left = true;
+            }
+        }
+        left
     }
 }
 
