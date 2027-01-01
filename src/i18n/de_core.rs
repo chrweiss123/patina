@@ -11,26 +11,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Patina {version} is available. {hint}",
         "Patina {version} ist verfügbar. {hint}",
     ),
-    (
-        "Downloading and verifying Patina {version}…",
-        "Patina {version} wird heruntergeladen und geprüft …",
-    ),
-    (
-        "Patina {version} is installed. Restart Patina to use it.",
-        "Patina {version} ist installiert. Starte Patina neu, um es zu verwenden.",
-    ),
-    (
-        "Update failed: {error}",
-        "Aktualisierung fehlgeschlagen: {error}",
-    ),
     ("Update now", "Jetzt aktualisieren"),
     ("Later", "Später"),
     ("Close", "Schließen"),
     // Update errors and hints
-    (
-        "Update through your AUR helper, e.g.: yay -Syu patina-bin",
-        "Aktualisiere über deinen AUR-Helfer, z. B.: yay -Syu patina-bin",
-    ),
     (
         "Download the new package from {url}",
         "Lade das neue Paket von {url} herunter",

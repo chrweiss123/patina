@@ -1,10 +1,17 @@
 # Updates
 
 On startup and every 24 hours after that (unless turned off in the settings),
-Patina asks GitHub whether a newer version exists and shows a notice. Nothing is downloaded until you click
-"Update now". Only packages carrying a valid signature from the key built into
-Patina are installed. Running shells stay open; the new version takes effect
-after a restart.
+Patina asks GitHub whether a newer version exists and shows a bar at the top of
+the main window: "Update now", "What's new" (the release notes on GitHub) and
+"Later" (the bar comes back with the next version or after a new search).
+Nothing is downloaded until you click "Update now". Only packages carrying a
+valid signature from the key built into Patina are installed. Running shells
+stay open; the new version takes effect after a restart of Patina.
+
+The Updates card (Settings, General) shows the same offer and every step: the
+download with its progress ("Cancel" stops it), the signature check and the
+install. A failed step says what went wrong and what to try; "Try again" starts
+over.
 
 | Installation | Update                                                        |
 |--------------|---------------------------------------------------------------|
@@ -12,8 +19,8 @@ after a restart.
 | .rpm         | `dnf install` as root (system password prompt)                |
 | AppImage     | The file is replaced                                          |
 | .pkg.tar.zst (Arch, CachyOS) | `pacman -U` as root (system password prompt)  |
-| Arch (AUR)   | Notice only, update with your AUR helper                      |
-| From the [Patina repository](install.md#package-repositories) (apt, dnf, pacman) | Notice only, update with your package manager |
+| Arch (AUR)   | Notice with the command and a copy button: `yay -Syu patina-bin` |
+| From the [Patina repository](install.md#package-repositories) (apt, dnf, pacman) | Notice with the command and a copy button, e.g. `sudo apt update && sudo apt install patina` |
 
 For the .deb, .rpm and Arch package the password prompt asks to run
 `/usr/bin/patina`: as root it reads the downloaded package once, checks its
@@ -32,6 +39,15 @@ or with `PATINA_NO_UPDATE=1`.
 the setting off (not with `PATINA_NO_UPDATE=1`), and shows the result right
 there. Patina's other network connections are listed under
 [Security](security.md#network); there is no telemetry.
+
+## Update log
+
+Every search, download, signature check and install writes one line with its
+result to `patina.log` (category `update:`, whatever the log level), for
+example `update: signature check: valid (Patina v3.2.0)` or
+`update: download failed: …`.
+Addresses lose user names, passwords and query strings, and known secrets are
+masked. "Show update log" in the Updates card lists the newest of these lines.
 
 ## Upgrading from 2.x
 

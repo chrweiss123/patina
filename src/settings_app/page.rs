@@ -38,7 +38,8 @@ pub struct View<'a> {
     pub when: Context,
     pub items: &'a items::State,
     pub env: &'a pages::Environment,
-    pub check: &'a crate::update_check::ManualCheck,
+    /// The Updates and "Report a problem" cards of the General page.
+    pub help: crate::update_card::Help<'a>,
     pub fonts: &'a pages::FontList,
     pub hosts: &'a crate::settings_hosts::State,
     pub editor: &'a crate::settings_editor::State,

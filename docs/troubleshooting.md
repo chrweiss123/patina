@@ -117,3 +117,20 @@ anywhere and nothing is uploaded; Patina has no crash-reporting service.
   (`[general] log_level`, applied at once) and by the environment variable
   `PATINA_LOG` (`error`, `warn`, `info`, `debug` or `trace`), which wins over the
   setting. The default is `info`.
+
+## Report a problem
+
+Settings, General, "Report a problem": "Create diagnostic report …" collects
+the Patina version and package type, the system (distribution and kernel), the
+desktop with Wayland or X11, the output of `patina --check-config` and the last
+200 lines of `patina.log`. Before you see it, the report is cleaned: your home
+folder becomes `~`, your user and host name, IP addresses, e-mail addresses,
+host names, known secrets and the values of your vault are masked.
+
+The preview shows the whole text; untick what should not go along (system,
+config check, log). Then "Copy", "Save as file" (`~/patina-report-<time>.txt`,
+mode 600, never overwrites) or "Open issue on GitHub": the browser opens a new
+issue on `chrweiss123/patina` with the report filled in. A report too long for
+a link fills in a short text instead and asks you to attach the saved file.
+Nothing is sent by Patina itself. "Open log folder" opens the state folder in
+the file manager.

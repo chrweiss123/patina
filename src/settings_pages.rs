@@ -1232,32 +1232,6 @@ pub(crate) fn log_level_hint(overriding: Option<LogLevelSetting>) -> String {
     }
 }
 
-/// The row "Check for updates now": the installed version, the result of the last check (or
-/// why the button cannot be used) and the button. Usable also with the automatic check off.
-pub(crate) fn update_check_row<'a>(
-    check: &crate::update_check::ManualCheck,
-    env_off: bool,
-) -> Element<'a, Message> {
-    use crate::update_check::{blocked_hint, ManualCheck};
-    let checking = *check == ManualCheck::Checking;
-    let label = if checking {
-        tr("Checking…")
-    } else {
-        tr("Check for updates now")
-    };
-    let on_press = (crate::updater::enabled() && !checking).then_some(Message::CheckUpdatesNow);
-    setting(
-        fill(
-            tr("Installed version: {version}"),
-            &[("version", env!("CARGO_PKG_VERSION"))],
-        ),
-        check
-            .status()
-            .or_else(|| blocked_hint(cfg!(debug_assertions), env_off)),
-        button_of(label, ButtonKind::Secondary, on_press),
-    )
-}
-
 // ---------------------------------------------------------------------------
 // Appearance
 // ---------------------------------------------------------------------------

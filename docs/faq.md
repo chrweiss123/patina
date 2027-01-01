@@ -145,7 +145,13 @@ never in a file. Without a keyring the plugin runs without its token. See
 
 Patina tells you when a new version is out. Packages from the release page are
 updated with "Update now"; when you installed from the package repositories or
-the AUR, update with your package manager. See [Updates](updates.md).
+the AUR, Patina shows the command for your package manager with a copy button.
+See [Updates](updates.md).
+
+## How do I report a problem?
+
+Settings, General, "Report a problem", then "Create diagnostic report …". See
+[Troubleshooting](troubleshooting.md#report-a-problem).
 
 ## Where can I read this handbook offline?
 
