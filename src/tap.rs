@@ -2648,6 +2648,42 @@ mod tests {
     }
 
     #[test]
+    fn erasing_the_history_on_the_alternate_screen_does_not_renew_the_link_budget() {
+        use alacritty_terminal::grid::Dimensions;
+        use alacritty_terminal::index::{Column, Line, Point};
+        let budget = 1 << 18;
+        let links = |from: usize| -> Vec<u8> {
+            let mut stream = Vec::new();
+            for n in from..from + 600 {
+                stream.extend_from_slice(
+                    format!("\x1b]8;id={n};https://example.org/{n}/").as_bytes(),
+                );
+                stream.resize(stream.len() + 1000, b'p');
+                stream.extend_from_slice(b"\x1b\\x\x1b]8;;\x1b\\\r\n");
+            }
+            stream
+        };
+        // Links into the history, `CSI 3 J` on the alternate screen, and more links.
+        let mut stream = links(0);
+        stream.extend_from_slice(b"\x1b[?1049h\x1b[3J\x1b[?1049l");
+        stream.extend(links(600));
+        let scanner = Scanner::new().with_link_budget(budget);
+        let term = through_the_core(&stream, 4096, scanner, 10, 20);
+        // Every link the core holds, on the screen and in the history.
+        let (mut bytes, mut first_kept) = (0, false);
+        for line in term.topmost_line().0..=term.bottommost_line().0 {
+            let cell = &term.grid()[Point::new(Line(line), Column(0))];
+            if let Some(link) = cell.hyperlink() {
+                bytes += link.uri().len() + link.id().len();
+                first_kept |= link.id() == "0";
+            }
+        }
+        // The first links are still in the history (the core cleared none of it).
+        assert!(first_kept);
+        assert!(bytes <= budget, "{bytes} bytes of links");
+    }
+
+    #[test]
     fn normal_links_and_long_ones_behave_in_the_core() {
         use alacritty_terminal::index::{Column, Line, Point};
         let mut stream = b"\x1b]8;id=a1;https://example.org/p?q=1;2\x1b\\click\x1b]8;;\x1b\\ no \
