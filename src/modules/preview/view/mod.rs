@@ -408,10 +408,6 @@ impl State {
     }
 
     /// The window width of the body (from the shell's layout); wrapping follows it.
-    #[allow(
-        dead_code,
-        reason = "no caller feeds the pane width yet, see the wrap toggle"
-    )]
     pub fn set_width(&mut self, width: f32) {
         if (width - self.width).abs() >= 1.0 {
             self.width = width;
