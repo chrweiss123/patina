@@ -222,16 +222,10 @@ fn msg(msg: Msg) -> Message {
 /// Both sections, "Saved broadcast selections" and "Broadcast input line" (tests).
 #[cfg(test)]
 pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
-    column![selections_view(state), history_view(state, settings)]
+    column![view_main(state), history_view(state, settings)]
         .spacing(dim::space_xxl())
         .width(Length::Fill)
         .into()
-}
-
-/// The section "Saved broadcast selections" (the hosts page shows it before its "Advanced"
-/// block).
-pub fn view_main(state: &State) -> Element<'_, Message> {
-    selections_view(state)
 }
 
 /// The section "Broadcast input line", in the "Advanced" block of the hosts page: comparing
@@ -284,8 +278,9 @@ fn history_view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Mes
     )
 }
 
-/// The section "Saved broadcast selections".
-fn selections_view(state: &State) -> Element<'_, Message> {
+/// The section "Saved broadcast selections" (the hosts page shows it before its "Advanced"
+/// block).
+pub fn view_main(state: &State) -> Element<'_, Message> {
     let mut rows: Vec<Element<'_, Message>> = Vec::new();
     if let Some(err) = &state.error {
         rows.push(error_hint(err.clone()));

@@ -2229,7 +2229,7 @@ impl State {
         .padding(look.space.m)
         .width(Length::Fixed(dim::settings_sidebar_width()))
         .height(Length::Fill)
-        .style(boxed_side(look.c.window))
+        .style(ui::boxed(look.c.window, look.c.window, 0.0, 0.0))
         .into()
     }
 
@@ -2959,11 +2959,6 @@ fn vrule<'a>(color: iced::Color) -> Element<'a, Message> {
         .height(Length::Fill)
         .style(ui::boxed(color, color, 0.0, 0.0))
         .into()
-}
-
-/// The ground of the navigation.
-fn boxed_side(color: iced::Color) -> impl Fn(&iced::Theme) -> container::Style {
-    ui::boxed(color, color, 0.0, 0.0)
 }
 
 /// Text with a line through it (the old value in a list of changes).
