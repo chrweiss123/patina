@@ -127,20 +127,38 @@ impl Vault {
             other => other,
         })?;
         let (keyring, remembered) = keyring_read(&env, &opened.preamble.vault_id);
-        if let Some(mark) = remembered {
+        let old = match store::read_file(target) {
+            Ok(old) => Some(old),
+            Err(Error::NoVault) => None,
+            Err(err) => return Err(err),
+        };
+        let old_state = old
+            .as_deref()
+            .and_then(|old| format::parse(old, &env.policy).ok())
+            .map(|parsed| (parsed.preamble.vault_id, parsed.state));
+        // The strongest protection the vault has had: what the keyring remembers, and (also
+        // without a keyring) what the vault it replaces says of itself.
+        let marks = remembered
+            .map(|mark| (mark.mem_kib, mark.passes))
+            .into_iter()
+            .chain(
+                old_state
+                    .filter(|(id, _)| *id == opened.preamble.vault_id)
+                    .map(|(_, state)| (state.mark_mem_kib, state.mark_passes)),
+            );
+        for (mem_kib, passes) in marks {
             if !options.allow_weaker
-                && (opened.state.mark_mem_kib < mark.mem_kib
-                    || opened.state.mark_passes < mark.passes)
+                && (opened.state.mark_mem_kib < mem_kib || opened.state.mark_passes < passes)
             {
                 return Err(Error::Downgrade);
             }
         }
         let mut state = opened.state;
-        let digest = match store::read_file(target) {
-            Ok(old) => {
+        let digest = match old {
+            Some(old) => {
                 // Whatever is there is kept, and its counter counts too.
-                if let Ok(parsed) = format::parse(&old, &env.policy) {
-                    state.counter = state.counter.max(parsed.state.counter);
+                if let Some((_, parsed)) = old_state {
+                    state.counter = state.counter.max(parsed.counter);
                 }
                 store::keep_copy(
                     &suffixed(
@@ -152,8 +170,7 @@ impl Vault {
                 )?;
                 Some(store::sha256(&old))
             }
-            Err(Error::NoVault) => None,
-            Err(err) => return Err(err),
+            None => None,
         };
         let mut vault = Vault {
             env,

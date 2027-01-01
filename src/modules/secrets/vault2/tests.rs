@@ -1394,6 +1394,79 @@ fn a_restore_refuses_a_weaker_backup_unless_allowed() {
     assert_eq!(allowed.status().mark_mem_kib, 64);
 }
 
+#[test]
+fn without_a_keyring_a_restore_refuses_a_backup_weaker_than_the_vault_it_replaces() {
+    let env = Env::new(TEST_POLICY, Arc::new(MemoryCounters::without_keyring()));
+    let dir = TempDir::new();
+    let path = dir.0.join("secrets").join("vault2");
+    let (mut vault, code) = Vault::create(
+        env.clone(),
+        &path,
+        &pw(PASSWORD),
+        Cipher::XChaCha20Poly1305,
+        SMALL,
+        None,
+        "",
+    )
+    .unwrap();
+    let weak_backup = vault
+        .backup(&dir.0.join("backups"), &BackupLocks::All)
+        .unwrap();
+    vault
+        .change_password(
+            Some(&pw(PASSWORD)),
+            &pw(PASSWORD),
+            STRONGER,
+            &NoFactors,
+            ChangeOptions::default(),
+        )
+        .unwrap();
+    drop(vault);
+    let restore = |options| {
+        Vault::restore(
+            env.clone(),
+            &weak_backup,
+            &path,
+            Credential::Recovery(&code),
+            options,
+        )
+    };
+    assert_eq!(
+        restore(RestoreOptions::default()).err(),
+        Some(Error::Downgrade)
+    );
+    assert_eq!(
+        restore(RestoreOptions { allow_weaker: true })
+            .unwrap()
+            .status()
+            .mark_mem_kib,
+        64
+    );
+    // A vault of another id in the place says nothing about this one.
+    let other = TempDir::new();
+    let other_path = other.0.join("vault2");
+    drop(
+        Vault::create(
+            env.clone(),
+            &other_path,
+            &pw(PASSWORD),
+            Cipher::XChaCha20Poly1305,
+            STRONGER,
+            None,
+            "",
+        )
+        .unwrap(),
+    );
+    assert!(Vault::restore(
+        env.clone(),
+        &weak_backup,
+        &other_path,
+        Credential::Recovery(&code),
+        RestoreOptions::default()
+    )
+    .is_ok());
+}
+
 // ----- import of the 3.0 vault ---------------------------------------------------------------
 
 #[test]
