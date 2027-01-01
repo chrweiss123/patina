@@ -143,7 +143,9 @@ How it runs:
   port, not the address alone) for 5 minutes and is not asked for again meanwhile; two runs for
   one host never overlap.
 - It runs only on Linux: the command reads the kernel name first and stops on anything else (the
-  card says "not a Linux host").
+  card says "not a Linux host"). A switch or router has no `sh`; its command line answers the
+  unknown command with an error and nothing else happens. Name only the hosts you mean in
+  **For host patterns**.
 - The system policy can switch it off: `deny = ["ssh.state"]` (see [System policy](policy.md)).
   The module switch stops it too.
 
