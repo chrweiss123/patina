@@ -1,0 +1,8 @@
+@patina 1
+os Linux
+cores 16
+load 17.20 16.90 16.50 3/900 99
+up 90061.5 1.0
+S yes
+F /dev/mapper/rhel-var 20000000 19000000 1000000 95% /var
+R rc1

@@ -372,6 +372,11 @@ fn plugin_store() {
 }
 
 #[test]
+fn system_state() {
+    run("system_state", patina_fuzz::system_state);
+}
+
+#[test]
 fn host_info() {
     run("host_info", patina_fuzz::host_info);
 }

@@ -106,6 +106,65 @@ removed and every text in the card is one line of limited length. In
 [presentation mode](presentation-mode.md) the card is masked like every
 other text.
 
+## System state when connecting
+
+Besides the badge, Patina can read the state of a Linux host once when a pane connects
+and show it on the host card of the [cockpit](host-cockpit.md): a compact line such as
+`2 services failed · /var 94 %`, a small check mark when everything is fine, details behind the
+arrow and **Check again**. Settings → Connections → Connection checks → **System state when
+connecting**:
+
+- **Read the system state of Linux hosts**: **Off** (the default), **For host patterns**
+  (host name patterns or `tag:`/`group:` labels, as **Check these hosts**) or **For all
+  systems**.
+- **What to look at**: failed services, full file systems, system load, uptime, reboot needed;
+  each one on or off.
+- **Flag file systems above**: 50 to 99 percent used (default 90).
+
+What is flagged: services that `systemctl --failed` lists; file systems above the threshold
+(tmpfs, devtmpfs, overlay, squashfs, efivarfs, loop devices and the mounts under `/run`, `/dev`,
+`/sys`, `/proc`, `/snap` and the container stores are left out); a 15-minute load above 1 per
+core; a needed reboot (`/var/run/reboot-required`, or `needs-restarting -r` on RPM systems).
+Uptime is only shown. A check whose tool is missing (no systemd, no `needs-restarting`) says so
+quietly and never counts as a problem. Other errors (no answer, a login that needs a password,
+a timeout) show as a muted note, never as an alarm.
+
+How it runs:
+
+- **By itself** only for a pane that uses Patina's [shared ssh connection](ssh-sharing.md), once per
+  connection, about 15 seconds after the pane started at the latest, as a second session of that
+  connection: nothing shows in the pane.
+- **Without a shared connection** nothing runs by itself. The host card offers **Check state**;
+  the click runs it over the shared connection if one is open, else over one connection of its own
+  that never asks anything (key or agent login only, the host key must be known, no forwarding).
+- One command per run, 10 seconds at most, no retry. The result is kept per host (name, user and
+  port, not the address alone) for 5 minutes and is not asked for again meanwhile; two runs for
+  one host never overlap.
+- It runs only on Linux: the command reads the kernel name first and stops on anything else (the
+  card says "not a Linux host").
+- The system policy can switch it off: `deny = ["ssh.state"]` (see [System policy](policy.md)).
+  The module switch stops it too.
+
+What runs on the host is this one constant command, the same bytes for every host (no host name,
+user or setting is ever part of it). It changes nothing; it writes only to `/dev/null`:
+
+```sh
+sh -c 'u=$(uname -s); echo "@patina 1"; echo "os $u"; [ "$u" = Linux ] || exit 0;
+echo "cores $(nproc || grep -c ^processor /proc/cpuinfo)"; echo "load $(cat /proc/loadavg)";
+echo "up $(cat /proc/uptime)";
+if [ -d /run/systemd/system ] && command -v systemctl; then echo "S yes";
+  systemctl --failed --no-legend --plain --no-pager | head -n 50 | sed "s/^/U /"; else echo "S na"; fi;
+(df -P -k -l || df -P -k) | head -n 200 | sed "s/^/F /";
+if [ -e /var/run/reboot-required ]; then echo "R yes";
+elif command -v needs-restarting; then needs-restarting -r; echo "R rc$?";
+elif command -v rpm; then echo "R na"; else echo "R no"; fi'
+```
+
+(Shown with line breaks and without the error redirections; the real command is one line.) The
+answer is read strictly: at most 64 KiB and 400 lines, only the known line kinds, names cut, and
+nothing of it runs or is sent anywhere. In [presentation mode](presentation-mode.md) the host
+card masks host names like every other text.
+
 ## Devices without a profile
 
 When no profile knows the device, or not its software version, the card

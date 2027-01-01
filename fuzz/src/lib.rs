@@ -208,6 +208,7 @@ mod patina {
             pub mod engine;
             pub mod profiles;
             pub mod settings;
+            pub mod state;
         }
         pub mod clipboard {
             #[path = "history.rs"]
@@ -435,6 +436,7 @@ mod share;
 mod shell_messages;
 mod soc_tools;
 mod stream;
+mod system_state;
 mod table_view;
 mod team;
 mod times;
@@ -494,6 +496,7 @@ pub use share::share_messages;
 pub use shell_messages::shell_messages;
 pub use soc_tools::{decoder, ioc_search};
 pub use stream::terminal;
+pub use system_state::system_state;
 pub use table_view::table_parser;
 pub use team::{team_entry, team_wire};
 pub use times::{timestamp, tzif};

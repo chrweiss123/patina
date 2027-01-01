@@ -275,6 +275,7 @@ impl Policy {
             "evidence.record",
             "session.persist",
             "ssh.share",
+            "ssh.state",
             "tmux.connect",
             "clipboard.history",
             "ai.*",

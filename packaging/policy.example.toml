@@ -30,7 +30,7 @@ version = 3
 # "*" is all rights. Each key below may be given once.
 [rights]
 # Rights nobody gets, whatever the user allows.
-# Example: deny = ["tunnel.*", "ai.agent.autonomous", "plugin.install"]
+# Example: deny = ["tunnel.*", "ai.agent.autonomous", "plugin.install", "ssh.state"]
 deny = []
 
 # Rights the user cannot change in Settings → Rights: their grants and refusals stay as the

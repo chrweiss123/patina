@@ -2732,6 +2732,51 @@ impl Reader<'_> {
                     }
                 };
             }
+            "state_mode" => {
+                use crate::modules::checks::state::Mode;
+                self.out.checks.state_mode =
+                    self.choice(name, &value, Mode::from_id, base.state_mode);
+            }
+            "state_hosts" => {
+                self.out.checks.state_hosts = match &value {
+                    Value::Str(text)
+                        if text.chars().count() <= MAX_SCOPE_CHARS
+                            && !text.chars().any(crate::cleantext::is_hidden) =>
+                    {
+                        text.trim().to_owned()
+                    }
+                    _ => {
+                        self.invalid(name);
+                        base.state_hosts.clone()
+                    }
+                };
+            }
+            "state_fs" => {
+                let (fallback, min, max) = crate::modules::checks::state::FS_THRESHOLD;
+                self.out.checks.state_fs = self.int_in(name, &value, (min, max), fallback);
+            }
+            "state_checks" => {
+                use crate::modules::checks::state::Check;
+                let fallback = base.state_checks.clone();
+                self.out.checks.state_checks = match value {
+                    Value::Array(items)
+                        if items
+                            .iter()
+                            .all(|item| Check::ALL.iter().any(|c| c.key() == item.trim())) =>
+                    {
+                        // In the order of the checks, none twice.
+                        Check::ALL
+                            .iter()
+                            .filter(|c| items.iter().any(|item| item.trim() == c.key()))
+                            .map(|c| c.key().to_owned())
+                            .collect()
+                    }
+                    _ => {
+                        self.invalid(name);
+                        fallback
+                    }
+                };
+            }
             _ => return false,
         }
         true
@@ -3740,7 +3785,11 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!("hosts = {}\n", quote(&checks.hosts)));
     out.push_str(&format!("lists = {}\n", quote(&checks.lists)));
     out.push_str(&format!("interval_minutes = {}\n", checks.interval_minutes));
-    out.push_str(&format!("off = {}\n\n", array(&checks.off)));
+    out.push_str(&format!("off = {}\n", array(&checks.off)));
+    out.push_str(&format!("state_mode = \"{}\"\n", checks.state_mode.id()));
+    out.push_str(&format!("state_hosts = {}\n", quote(&checks.state_hosts)));
+    out.push_str(&format!("state_checks = {}\n", array(&checks.state_checks)));
+    out.push_str(&format!("state_fs = {}\n\n", checks.state_fs));
     let preview = &settings.preview;
     out.push_str("[preview]\n");
     out.push_str(&format!("max_size_mib = {}\n", preview.max_size_mib));

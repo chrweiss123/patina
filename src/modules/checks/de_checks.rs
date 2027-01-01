@@ -112,4 +112,209 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Own check profiles could not be read; only the built-in ones are used.",
         "Eigene Prüfprofile konnten nicht gelesen werden; nur die eingebauten werden benutzt.",
     ),
+    // System state when connecting
+    (
+        "System state when connecting",
+        "Systemzustand beim Verbinden",
+    ),
+    (
+        "Read the system state of Linux hosts",
+        "Systemzustand von Linux-Hosts lesen",
+    ),
+    (
+        "One read-only command over the open ssh connection when a pane connects; the result shows on the host card. Without a shared connection the host card offers a button instead.",
+        "Ein Lesebefehl über die offene ssh-Verbindung, wenn ein Pane verbindet; das Ergebnis steht auf der Host-Karte. Ohne geteilte Verbindung bietet die Host-Karte stattdessen eine Schaltfläche an.",
+    ),
+    (
+        "For host patterns",
+        "Für Host-Muster",
+    ),
+    (
+        "For all systems",
+        "Für alle Systeme",
+    ),
+    (
+        "For these hosts",
+        "Für diese Hosts",
+    ),
+    (
+        "What to look at",
+        "Was angesehen wird",
+    ),
+    (
+        "Failed services",
+        "Fehlgeschlagene Dienste",
+    ),
+    (
+        "Full file systems",
+        "Volle Dateisysteme",
+    ),
+    (
+        "System load",
+        "Systemlast",
+    ),
+    (
+        "Reboot needed",
+        "Neustart nötig",
+    ),
+    (
+        "Flag file systems above",
+        "Dateisysteme markieren ab",
+    ),
+    (
+        "Percent used.",
+        "Prozent belegt.",
+    ),
+    (
+        "Host name patterns or tag:name, group:name, separated by commas, e.g. web-*.",
+        "Host-Namensmuster oder tag:name, group:name, durch Kommas getrennt, z. B. web-*.",
+    ),
+    (
+        "Read the system state of a host over ssh",
+        "Systemzustand eines Hosts über ssh lesen",
+    ),
+    (
+        "Services: not available (systemd is not running)",
+        "Dienste: nicht verfügbar (systemd läuft nicht)",
+    ),
+    (
+        "Services: none failed",
+        "Dienste: keiner fehlgeschlagen",
+    ),
+    (
+        "{list} and {count} more",
+        "{list} und {count} weitere",
+    ),
+    (
+        "1 service failed",
+        "1 Dienst fehlgeschlagen",
+    ),
+    (
+        "{count} services failed",
+        "{count} Dienste fehlgeschlagen",
+    ),
+    (
+        "Failed services: {list}",
+        "Fehlgeschlagene Dienste: {list}",
+    ),
+    (
+        "File systems: all below {threshold} % (fullest: {fullest})",
+        "Dateisysteme: alle unter {threshold} % (am vollsten: {fullest})",
+    ),
+    (
+        "File systems: not available",
+        "Dateisysteme: nicht verfügbar",
+    ),
+    (
+        "+{count} more",
+        "+{count} weitere",
+    ),
+    (
+        "File systems above {threshold} %: {list}",
+        "Dateisysteme über {threshold} %: {list}",
+    ),
+    (
+        "Load: not available",
+        "Last: nicht verfügbar",
+    ),
+    (
+        "Load: {values} (number of cores unknown)",
+        "Last: {values} (Kernzahl unbekannt)",
+    ),
+    (
+        "1 core",
+        "1 Kern",
+    ),
+    (
+        "{count} cores",
+        "{count} Kerne",
+    ),
+    (
+        "load {load} on {cores}",
+        "Last {load} auf {cores}",
+    ),
+    (
+        "Load: {values} on {cores}, above 1 per core",
+        "Last: {values} auf {cores}, über 1 je Kern",
+    ),
+    (
+        "Load: {values} on {cores}",
+        "Last: {values} auf {cores}",
+    ),
+    (
+        "Uptime: not available",
+        "Laufzeit: nicht verfügbar",
+    ),
+    (
+        "Up for {time}",
+        "Läuft seit {time}",
+    ),
+    (
+        "{days} d {hours} h",
+        "{days} d {hours} h",
+    ),
+    (
+        "{hours} h {minutes} min",
+        "{hours} h {minutes} Min.",
+    ),
+    (
+        "reboot needed",
+        "Neustart nötig",
+    ),
+    (
+        "A reboot is needed (updates are waiting for it)",
+        "Ein Neustart ist nötig (Aktualisierungen warten darauf)",
+    ),
+    (
+        "No reboot needed",
+        "Kein Neustart nötig",
+    ),
+    (
+        "Reboot needed: not available",
+        "Neustart nötig: nicht verfügbar",
+    ),
+    (
+        "No answer from the host.",
+        "Keine Antwort vom Host.",
+    ),
+    (
+        "The host needs more than a key login; connect in a pane first.",
+        "Der Host braucht mehr als eine Anmeldung per Schlüssel; verbinde zuerst in einem Pane.",
+    ),
+    (
+        "The host key is not known yet; connect in a pane first.",
+        "Der Host-Schlüssel ist noch nicht bekannt; verbinde zuerst in einem Pane.",
+    ),
+    (
+        "No answer within 10 seconds.",
+        "Keine Antwort innerhalb von 10 Sekunden.",
+    ),
+    (
+        "The answer was too large to read.",
+        "Die Antwort war zu groß zum Lesen.",
+    ),
+    (
+        "The host did not answer the way a Linux system does.",
+        "Der Host antwortete nicht so, wie ein Linux-System es tut.",
+    ),
+    (
+        "System state",
+        "Systemzustand",
+    ),
+    (
+        "Check state",
+        "Zustand prüfen",
+    ),
+    (
+        "System state: all fine",
+        "Systemzustand: alles in Ordnung",
+    ),
+    (
+        "Read once over the ssh connection; nothing on the host was changed.",
+        "Einmal über die ssh-Verbindung gelesen; auf dem Host wurde nichts geändert.",
+    ),
+    (
+        "System state: not a Linux host ({system})",
+        "Systemzustand: kein Linux-Host ({system})",
+    ),
 ];

@@ -152,6 +152,7 @@ fn row_input_history_recording_sessions_ssh_tmux_clipboard() {
         ("evidence.record", "recording"),
         ("session.persist", "sessions"),
         ("ssh.share", "ssh sharing"),
+        ("ssh.state", "system state"),
         ("tmux.connect", "tmux"),
         ("clipboard.history", "clipboard history"),
     ] {

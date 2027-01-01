@@ -452,7 +452,12 @@ impl App {
             rows.push(overlay::hint(tr("No host matches the search.")));
         }
         for (index, &at) in state.shown.iter().enumerate().take(MAX_SHOWN) {
-            rows.push(host_row(state, index, &state.rows[at]));
+            let item = &state.rows[at];
+            // The system state line of the host card (see `modules/checks/state_app.rs`).
+            let sys = (index == state.selected)
+                .then(|| self.state_card(&item.host))
+                .flatten();
+            rows.push(host_row(state, index, item, sys));
         }
         if state.shown.len() > MAX_SHOWN {
             rows.push(overlay::hint(fill(
@@ -485,7 +490,12 @@ impl App {
 
 /// One host: its name, sources, tags and the result of its check; the highlighted one with
 /// Connect, Check and Tags (and the tags field while they are edited).
-fn host_row<'a>(state: &'a State, index: usize, item: &'a Row) -> Element<'a, Message> {
+fn host_row<'a>(
+    state: &'a State,
+    index: usize,
+    item: &'a Row,
+    sys: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
     let t = theme::tokens();
     let host = &item.host;
     let tags = cockpit::tags_of(&state.tags, &host.name);
@@ -563,6 +573,7 @@ fn host_row<'a>(state: &'a State, index: usize, item: &'a Row) -> Element<'a, Me
     if !item.info.is_empty() {
         parts.push(crate::host_info_app::entries_view(&item.info));
     }
+    parts.extend(sys);
     parts.push(
         row![
             overlay::compact_action(

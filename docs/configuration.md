@@ -179,6 +179,10 @@ hosts = ""                 # host name patterns, comma-separated
 lists = ""                 # host lists and groups, comma-separated
 interval_minutes = 5       # 1 to 60
 off = []                   # keys of checks that are switched off, e.g. ["updates"]
+state_mode = "off"         # system state when connecting: "off", "hosts", "all"
+state_hosts = ""           # host name patterns of the mode "hosts"
+state_checks = ["services", "disks", "load", "uptime", "reboot"]   # what to look at
+state_fs = 90              # 50 to 99: file systems above this many percent are flagged
 
 [preview]                  # the file preview pane (see File preview)
 max_size_mib = 8           # 1 to 8: how much of a file it reads
@@ -235,6 +239,10 @@ hidden = []                # ids of context menu entries to leave out; see below
 | `checks.lists`               | `""`            | Host lists and groups whose hosts and tabs get connection checks; `""` = none |
 | `checks.interval_minutes`    | `5`             | Minutes between two runs of a pane (1 to 60)         |
 | `checks.off`                 | `[]`            | Keys of the checks that are switched off (for every profile that has them) |
+| `checks.state_mode`          | `"off"`         | [System state when connecting](connection-checks.md#system-state-when-connecting): `"off"`, `"hosts"` (the patterns of `state_hosts`) or `"all"`; a policy can force it off |
+| `checks.state_hosts`         | `""`            | Host name patterns (or `tag:`, `group:` labels) of the mode `"hosts"` |
+| `checks.state_checks`        | all five        | `services`, `disks`, `load`, `uptime`, `reboot`: the ones that are on |
+| `checks.state_fs`            | `90`            | File systems above this many percent are flagged (50 to 99) |
 | `preview.max_size_mib`       | `8`             | MiB of a file the [file preview](file-preview.md) reads (1 to 8; a log: the last part) |
 | `preview.follow`             | `false`         | A previewed log follows its end                      |
 | `preview.wrap`               | `false`         | The preview wraps long lines                         |

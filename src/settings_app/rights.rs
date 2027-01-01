@@ -13,6 +13,7 @@ pub fn locked(right: &str) -> bool {
         "settings.pin.clipboard-history" => Locked::ClipboardHistory,
         "settings.pin.recording" => Locked::Recording,
         "settings.pin.connection-sharing" => Locked::ConnectionSharing,
+        "settings.pin.connection-state" => Locked::ConnectionState,
         "settings.pin.plugins" => Locked::Plugins,
         _ => return false,
     };

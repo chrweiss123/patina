@@ -6,7 +6,7 @@ stable (`tests/seeds.rs`, job "Fuzz targets over their seeds" in
 `.github/workflows/checks.yml`). The full CI (`.github/workflows/ci.yml`, four shard jobs)
 fuzzes each about two minutes, the nightly run (`nightly.yml`) fifteen minutes.
 
-Targets (89):
+Targets (90):
 
 - `terminal`: Program output through the PTY tap, the keyboard-mode stack guard and the OSC 133 scanner into the terminal (OSC 52 off, kitty keyboard modes on; the only bytes added are the pops right after a push past the limit), with images (kitty graphics, Sixel) placed on the grid, then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
 - `blocks`: Command blocks from OSC 133 marks and from guesses without marks, on a small terminal that scrolls, is resized and cleared (steps as bytes `0xF0..=0xFB`, see `src/blocks_marks.rs`): the blocks stay ordered and consistent, what is drawn, the header and the jumps stay in the viewport and on the right blocks, the texts keep their caps, and the scanner finds the same marks however the stream is cut
@@ -50,6 +50,7 @@ Targets (89):
 - `plugin_card_args`: the arguments on the button of a card a plugin builds (API 7.1): accepted only within every bound, never named `match`
 - `plugin_repos`: `plugin-repos.toml` (the user's repositories, the lists accepted from them, the repositories looked at daily and the trusted sources; the user may edit it by hand): every kept entry has a valid address and key within the limits, no choice is stored twice, and what is written reads back as the same file
 - `plugin_store`: The store file of a plugin's key-value store (plugin API 3; the plugin decides what is in it): an accepted file has only valid keys, its size is counted right and it is written back to a file that reads the same; anything else is corrupt or of a newer format, never a panic
+- `system_state`: The output of the read-only command that reads the state of a Linux host (first byte: the file system threshold and which checks are on, then the output): kept units, file systems and numbers stay within the limits, names are one short line, file systems come fullest first, and the lines of the card never panic
 - `host_info`: `host-info.toml` (host notes and documentation links): what reads writes back to the same entries, every kept entry has a host pattern or list, a clean text and only http(s) links, and the Markdown of a text links only to http(s)
 - `library_manifest`: Team libraries (first byte: the kind of an item file, then text): `patina-library.toml` reads into a manifest that writes back to the same, an item file's canonical text is canonical again, paths of the layout keep their kind and a shared plugin key reads back from its file name
 - `library_conflict`: The three-way merge of a team library (base, mine and theirs for four items, then a choice per conflict): one-sided changes merge, both-sided ones wait for a choice, and no version that differs from the base is ever lost unless the user chose the other one; the next publish sends exactly what differs

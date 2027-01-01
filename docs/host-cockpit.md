@@ -73,6 +73,13 @@ block that may set it (or includes more), `CanonicalizeHostname`, `%` tokens oth
 in `HostName`, a port that is not a number, an `Include` it cannot resolve (`%` tokens, `$`
 variables, `~user`), or a file it cannot read.
 
+## System state
+
+When [system state when connecting](connection-checks.md#system-state-when-connecting) is on for
+a host, its card shows one line: a check mark when a Linux host is fine, else what needs a look
+(`2 services failed · /var 94 %`), with the details behind the arrow and **Check again**. Without
+a shared connection the card offers **Check state** instead.
+
 ## Limits
 
 - At most 300 hosts are shown at once; search to find the others.

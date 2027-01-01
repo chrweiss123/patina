@@ -2621,6 +2621,16 @@ impl State {
                 settings_hosts::view_checks(&self.hosts, settings),
                 app_page::rows_of(
                     &self.view_of(settings, keymap, help),
+                    tr("System state when connecting"),
+                    &[
+                        "checks.state_mode",
+                        "checks.state_hosts",
+                        "checks.state_checks",
+                        "checks.state_fs"
+                    ]
+                ),
+                app_page::rows_of(
+                    &self.view_of(settings, keymap, help),
                     tr("Checks in the background"),
                     &["hosts.auto_check"]
                 ),

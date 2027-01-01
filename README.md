@@ -223,7 +223,10 @@ A short tour: [First steps](docs/getting-started.md). More in
 - **Connection checks** (2.5): opt-in health badges in the pane header for Linux servers and
   Junos, Cisco, Aruba, Comware, VyOS and UniFi devices, read-only over the shared ssh connection,
   with your own profiles – [Connection checks](docs/connection-checks.md),
-  [Check profiles](docs/check-profiles.md)
+  [Check profiles](docs/check-profiles.md); 3.3: the
+  [system state when connecting](docs/connection-checks.md#system-state-when-connecting) of a Linux
+  host (failed services, full file systems, load, uptime, reboot needed) on its host card, one
+  read-only command, off by default
 - **SOC tools** (2.6): decode a selection step by step, find IOCs in a pane (also as dotted marks),
   a timeline of all panes and read-only triage sets that run on approval –
   [SOC tools](docs/soc-tools.md), [Timeline and triage sets](docs/soc-timeline-triage.md)

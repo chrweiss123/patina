@@ -30,6 +30,7 @@ fi
 if [ "$1" = "-O" ]; then exit "$(cat "$d/master" 2>/dev/null || echo 0)"; fi
 for last in "$@"; do :; done
 case "$last" in
+  "sh -c '"*) [ -f "$d/sleep" ] && sleep 30; cat "$d/state" 2>/dev/null || printf '@patina 1\nos Linux\ncores 4\nload 0.10 0.10 0.10 1/1 1\nup 3600.0 1.0\nS yes\nU ssh.service loaded failed failed ssh\nF /dev/sda1 100 95 5 95%% /var\nR no\n' ;;
   'cat /etc/os-release') cat "$d/os-release" 2>/dev/null || printf 'NAME="Debian GNU/Linux"\nID=debian\nVERSION_ID="12"\n' ;;
   'systemctl --failed --no-legend --plain --no-pager') echo 'nginx.service loaded failed failed nginx' ;;
   'cat /proc/loadavg /proc/cpuinfo') printf '0.10 0.10 0.10 1/100 100\nprocessor\t: 0\n' ;;
@@ -40,11 +41,11 @@ case "$last" in
 esac
 "#;
 
-struct Setup {
-    home: TempDir,
-    runtime: TempDir,
+pub(in crate::modules::checks) struct Setup {
+    pub(in crate::modules::checks) home: TempDir,
+    pub(in crate::modules::checks) runtime: TempDir,
     bin: TempDir,
-    checks: TempDir,
+    pub(in crate::modules::checks) checks: TempDir,
 }
 
 fn program(dir: &TempDir, name: &str, text: &str) -> PathBuf {
@@ -55,7 +56,7 @@ fn program(dir: &TempDir, name: &str, text: &str) -> PathBuf {
 }
 
 impl Setup {
-    fn new() -> Setup {
+    pub(in crate::modules::checks) fn new() -> Setup {
         let home = TempDir::new();
         fs::DirBuilder::new()
             .mode(0o700)
@@ -75,7 +76,7 @@ impl Setup {
 
     /// An app with this home (no ssh configuration of its own), runtime folder and fake ssh
     /// programs; the host `web01.example.com` is opted in.
-    fn app(&self) -> App {
+    pub(in crate::modules::checks) fn app(&self) -> App {
         let mut app = test_env::app();
         let ssh = self.home.0.join(".ssh");
         app.mux.env = Some(Env {
@@ -97,7 +98,7 @@ impl Setup {
     }
 
     /// Every call the checks' ssh got.
-    fn calls(&self) -> Vec<Vec<String>> {
+    pub(in crate::modules::checks) fn calls(&self) -> Vec<Vec<String>> {
         let mut calls = Vec::new();
         for n in 0.. {
             let Ok(text) = fs::read_to_string(self.checks.0.join(format!("call{n}"))) else {
@@ -124,7 +125,7 @@ fn opened() -> Vec<String> {
 }
 
 /// Opens `name` (ssh) beside the focused pane; returns the new pane.
-fn open(app: &mut App, name: &str) -> PaneId {
+pub(in crate::modules::checks) fn open(app: &mut App, name: &str) -> PaneId {
     let host = hosts::Host {
         name: name.to_owned(),
         user: None,
