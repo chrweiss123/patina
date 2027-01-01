@@ -47,6 +47,9 @@ Patina 3.3 helps you know a host before you type: the state of a system when you
 - A case-only rename of a secret is one write, so it cannot lose the secret; a backup no longer deletes the temporary file of another writer; a hostile KeePass time no longer overflows in the "changed" cell.
 - German texts address the reader consistently with "du".
 - The test of the port check no longer fails by chance on a busy machine.
+- A reattached kept shell whose full-screen program had written more than the replay ring holds gets the alternate screen, mouse, bracketed-paste, cursor-key, cursor and autowrap modes set again.
+- A character with countless combining marks no longer freezes drawing or screen share (at most 32 marks are drawn).
+- The session service no longer keeps a growing list of ended control connections.
 
 ### Security
 
@@ -58,6 +61,7 @@ Patina 3.3 helps you know a host before you type: the state of a system when you
 - Rekey of the vault no longer leaves the KeePass key file sealed under the old vault key: if the keys cannot be moved to the new key the file is removed and you are told; a failed rekey removes its own copy of the vault with the old key, a working one the copies that unfinished rekeys of the same vault left.
 - Locking a KeePass or Bitwarden source wipes its key at once, even while a read or a `bw` run is in progress.
 - Relay library: a device keeps the newer version of a shared object it has already seen when the relay (restored from a backup, or hostile) shows an older one.
+- Copy, screen text and screen share leave out text drawn in the colour of its own background (it was copied along; only the "hidden" attribute was blanked before), as search and links already did.
 - The problem report also masks cookie headers, `psk`, `docker login -p`, key fingerprints and public keys, host names of two labels and the first folder below `/opt`, `/var/www`, `/var/lib` and `/tmp`.
 - A review of the new parts, see `docs/security-review-3.3.md`.
 
