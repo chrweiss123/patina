@@ -999,6 +999,11 @@ fn download_verified(
         Step::Download,
         &format!("{} ({} bytes)", asset.name, data.len()),
     );
+    // A cancel that came after the last chunk still counts: nothing is verified or installed.
+    if cancel.load(Ordering::Relaxed) {
+        update_log::cancelled();
+        return Err(Failure::Cancelled);
+    }
     progress(Progress::Verify);
     verify(&data, &signature, tag).map_err(|e| Failure::of(Step::Signature, &e))?;
     Ok((data, signature))
@@ -1043,6 +1048,10 @@ pub fn install_with(
         Step::Signature,
         &format!("valid (Patina {})", available.tag),
     );
+    if cancel.load(Ordering::Relaxed) {
+        update_log::cancelled();
+        return Err(Failure::Cancelled);
+    }
     progress(Progress::Install);
     let installed = if let InstallKind::AppImage(target) = &available.kind {
         replace_file(target, &data)

@@ -192,6 +192,13 @@ pub struct Known {
     pub home: Option<String>,
     pub user: Option<String>,
     pub host: Option<String>,
+    /// The host and user names Patina knows besides this computer's (inventory, tunnels, the
+    /// open case: the names presentation mode masks), so short names such as `nas.lan` or
+    /// `prod-db` are masked too.
+    pub hosts: Vec<String>,
+    pub users: Vec<String>,
+    /// The user's own redaction patterns (`recording.redact_patterns`).
+    pub patterns: Vec<String>,
 }
 
 impl Known {
@@ -211,6 +218,7 @@ impl Known {
             home: std::env::var("HOME").ok(),
             user,
             host,
+            ..Known::default()
         }
     }
 }
@@ -233,9 +241,9 @@ impl Cleaner {
             ]
             .into_iter()
             .collect(),
-            custom: Vec::new(),
-            known_hosts: known.host.iter().cloned().collect(),
-            known_users: known.user.iter().cloned().collect(),
+            custom: crate::modules::case::evidence::redact::compile_custom(&known.patterns).0,
+            known_hosts: known.host.iter().chain(&known.hosts).cloned().collect(),
+            known_users: known.user.iter().chain(&known.users).cloned().collect(),
         });
         Cleaner {
             home: known.home.clone(),
@@ -364,9 +372,14 @@ fn check_config_output() -> String {
     test,
     allow(dead_code, reason = "tests never collect from the real system")
 )]
-pub fn collect() -> Parts {
+pub fn collect(names: Known) -> Parts {
     let platform = crate::crashlog::Platform::current();
-    let mut cleaner = Cleaner::new(&Known::current());
+    let mut cleaner = Cleaner::new(&Known {
+        hosts: names.hosts,
+        users: names.users,
+        patterns: names.patterns,
+        ..Known::current()
+    });
     let desktop = desktop_of(
         std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
         crate::startup::on_wayland(),
@@ -592,6 +605,22 @@ mod tests {
             home: Some("/home/alice".into()),
             user: Some("alice".into()),
             host: Some("workbox".into()),
+            ..Known::default()
+        }
+    }
+
+    #[test]
+    fn short_names_patinas_lists_know_and_own_patterns_are_masked_too() {
+        let mut cleaner = Cleaner::new(&Known {
+            hosts: vec!["nas.lan".into(), "prod-db".into()],
+            users: vec!["deploy".into()],
+            patterns: vec!["TICKET-[0-9]+".into()],
+            ..known()
+        });
+        let cleaned = cleaner
+            .clean("ssh deploy@prod-db failed; backup on nas.lan; see TICKET-4711; local workbox");
+        for leak in ["deploy", "prod-db", "nas.lan", "TICKET-4711", "workbox"] {
+            assert!(!cleaned.contains(leak), "{leak} leaks: {cleaned}");
         }
     }
 

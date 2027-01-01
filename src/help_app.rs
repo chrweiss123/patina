@@ -77,6 +77,16 @@ impl App {
     /// A message of the "Report a problem" card or of its background work.
     pub(crate) fn report_message(&mut self, message: report::Msg) -> Task<Message> {
         use report::Msg as R;
+        // What Save and "Open issue" send is what the preview shows (masked in presentation
+        // mode), like Copy.
+        let shown = match message {
+            R::Save | R::OpenIssue => self
+                .report
+                .draft
+                .as_ref()
+                .map(|draft| self.present_text(draft.text.clone())),
+            _ => None,
+        };
         let state = &mut self.report;
         match message {
             R::Create => {
@@ -85,7 +95,15 @@ impl App {
                 }
                 state.busy = true;
                 state.status = None;
-                return collect_report();
+                // The names presentation mode masks and the own patterns are masked in the
+                // report as well.
+                let (hosts, users) = self.present_names();
+                return collect_report(report::Known {
+                    hosts,
+                    users,
+                    patterns: self.settings.recording.redact_patterns.clone(),
+                    ..report::Known::default()
+                });
             }
             R::Collected(parts) => {
                 state.busy = false;
@@ -123,7 +141,7 @@ impl App {
                 ) {
                     Err(error) => state.status = Some(Status::Failed(error)),
                     Ok(path) => {
-                        let text = draft.text.clone();
+                        let text = shown.unwrap_or_default();
                         return Task::perform(
                             updater::blocking(move || {
                                 crate::export_file::save(&path, text.as_bytes())
@@ -149,7 +167,8 @@ impl App {
                 let Some(draft) = &state.draft else {
                     return Task::none();
                 };
-                let (url, attach) = report::issue_url(&draft.parts, &draft.text);
+                let text = shown.unwrap_or_default();
+                let (url, attach) = report::issue_url(&draft.parts, &text);
                 let opened = (self.link_opener)(&url);
                 self.report.status = Some(match opened {
                     Ok(()) if attach => Status::Done(
@@ -337,15 +356,15 @@ fn run_update(
 
 /// Collects the report on a thread (it reads files and runs `--check-config`).
 #[cfg(not(test))]
-fn collect_report() -> Task<Message> {
-    Task::perform(updater::blocking(report::collect), |parts| {
+fn collect_report(names: report::Known) -> Task<Message> {
+    Task::perform(updater::blocking(move || report::collect(names)), |parts| {
         Message::Report(report::Msg::Collected(parts.unwrap_or_default()))
     })
 }
 
 /// Tests collect nothing from the real system: the test sends the parts itself.
 #[cfg(test)]
-fn collect_report() -> Task<Message> {
+fn collect_report(_names: report::Known) -> Task<Message> {
     Task::none()
 }
 
