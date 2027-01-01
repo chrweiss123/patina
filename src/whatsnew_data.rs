@@ -42,6 +42,46 @@ pub struct Notes {
 /// Newest first.
 pub const NOTES: &[Notes] = &[
     Notes {
+        version: "3.2.0",
+        date: None,
+        title: "More comfort every day",
+        intro: "The settings are sorted into nine groups, the context menu knows the host you clicked, the password manager is one table, and updates and help are easy to reach.",
+        highlights: &[
+            Highlight {
+                icon: Name::Sliders,
+                hue: Hue::Info,
+                title: "Settings in nine groups",
+                text: "Every page has its place, every card a title. \u{201c}\u{22ef}\u{201d} resets a whole card; the reset of each option stays.",
+                button: "Open settings",
+                action: Action::Settings(Category::General),
+            },
+            Highlight {
+                icon: Name::Key,
+                hue: Hue::Warning,
+                title: "The password manager as a table",
+                text: "The vault, KeePass, Bitwarden and the keyring in one list: filter, search, sort, copy with one click, one-time codes. A KeePass file can open with the vault.",
+                button: "Open the password manager",
+                action: Action::Settings(Category::SecretsEntries),
+            },
+            Highlight {
+                icon: Name::More,
+                hue: Hue::Purple,
+                title: "A context menu that knows the host",
+                text: "What fits the click comes first, the host you clicked has its own section, the rest opens in groups. \u{201c}Customize menu\u{2026}\u{201d} hides what you do not need.",
+                button: "Context menu settings",
+                action: Action::Settings(Category::Extras),
+            },
+            Highlight {
+                icon: Name::Download,
+                hue: Hue::Success,
+                title: "Updates and help",
+                text: "Updates show their progress and the signature check; \u{201c}Report a problem\u{201d} builds a cleaned report that you check before it goes anywhere.",
+                button: "Open updates",
+                action: Action::Settings(Category::General),
+            },
+        ],
+    },
+    Notes {
         version: "3.1.0",
         date: None,
         title: "A calmer look, safer secrets, a better assistant",

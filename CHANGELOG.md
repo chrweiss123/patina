@@ -8,6 +8,43 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [3.2.0] - 2027-01-01
+
+Patina 3.2 is a comfort release: a clearer settings window, a new context menu, a table for the password manager and help that is easier to reach. Settings files, vaults and plugins of 3.1 keep working unchanged.
+
+### Highlights
+
+- Settings in nine groups (General, Terminal, Snippets & automation, Connections, Password manager, AI assistant, Plugins & modules, Security & privacy, Advanced). Every card has a title row; "⋯" resets a whole card.
+- A new context menu: what fits the click first, a section for the detected host, groups that open beside the menu, and "Customize menu…" to hide entries.
+- Icons from Hugeicons Free throughout the window.
+- The password manager as one table over the vault and every connected password manager (KeePass, Bitwarden, system keyring): chips as filters, search, sortable columns, a detail area with copy buttons and one-time codes; a KeePass file can be unlocked with the vault.
+- Updates in the settings and a notice bar: progress, cancel, the signature check as a step of its own, the command for package-manager installs, and an update log; "Report a problem" builds a cleaned diagnostic report that you check before it goes anywhere.
+
+### Added
+
+- Settings: own pages for connection checks, the four parts of the password manager (Entries & sources, Vault, Locking & notices, Scripts & access) and the AI assistant (Providers & models, Rights & autonomous mode, Classification); an "About Patina" card on the System page (version, licence, fonts, icons).
+- Card menu "⋯" in the title row of every settings card with "Reset this card"; the per-option reset stays.
+- Context menu: a host section (open an SSH pane to the pane's host, host note, tunnels, disconnect, docs, plugin entries), groups (Command block, Pane, Copy as, Search, AI, Tools, Plugins), "Search for the selection", and "Customize menu…" with ticks that are saved in `[menu] hidden`. A host found in the text only fills the quick connect; nothing is started from text.
+- Password manager table: chips per source (with a gear for unlock, lock, refresh and "Unlock with the vault"), search over name, user, URL and group, sortable and hideable columns, selection with a detail area, copy of user, password, URL and one-time code (cleared after the set time, never in the clipboard history), reveal with a time limit; up to 20,000 rows, only the visible ones drawn.
+- One-time codes (TOTP, RFC 6238: SHA-1, SHA-256, SHA-512, 6 to 10 digits, Steam) from KeePassXC (`otp`), KeePass 2.x (`TimeOtp-*`, `TOTP Seed`) and Bitwarden (`bw get totp`); seeds are read only when a code is asked for and never kept.
+- "Unlock with the vault" per KeePass file (off by default): the vault keeps the file's composite key as an entry of its own that no list, search, script or plugin sees; the file opens with the vault and locks with it.
+- Updates card on the General page: search, the offer with its size, download with progress and Cancel, "Checking the signature …", "Installing …", failures with the step and a hint, "Try again"; for apt, dnf, pacman and AUR installs the command to copy. A notice bar in the window offers the update ("Update now", "What's new", "Later").
+- Update log: every search, download, signature check and install in `patina.log` (`update:`), without credentials or query strings; "Show update log" in the card.
+- "Report a problem": version, package type, system, desktop, the configuration check and the last 200 log lines, cleaned (home folder, IP addresses, host and user names Patina knows, secrets, e-mail addresses, your own redaction patterns, control characters), in a preview with a tick per part; copy, save as a file (never overwrites, mode 600) or open a prefilled issue on GitHub. Nothing is sent automatically.
+
+### Changed
+
+- Icons: the line icons and the text marks used as icons (tabs, menus, pane frames, preview, meter) are drawn from bundled Hugeicons Free SVG files (MIT, see `assets/icons/hugeicons/LICENSE.md`).
+- Settings navigation and page names: "Theme" is now "Theme editor", "Layouts" "Layouts & workspaces", "Remote access" "Relay & sharing", "Privacy" "Presentation mode", "Rights" "Rights & log"; the classification moved from Privacy to the AI assistant. The keys in the settings files are unchanged.
+- The updater downloads in chunks with progress and cancel; the signature check, the trusted comment, the rights gate and the install through pkexec are unchanged.
+
+### Fixed
+
+- Settings window: its right edge, bottom edge and corner could not be dragged (the handles had no height), and only the title text moved it; now the whole header moves it.
+- Windows with an open dialog could not be resized: the dialog's backdrop took the press at the window edge and closed the dialog. The window's resize edges now come first.
+- Plugins: the leftover requests of a stopped plugin run no longer hold up the requests of running plugins (at most 256 were taken per tick, leftovers included).
+- Copying a KeePass, Bitwarden or keyring entry did nothing: the copy treated every name as a vault name and vault names do not allow the `:` of `kdbx:work/Mail`, so the value was never read and no message said so. Source entries are now read from their source and copied like vault values.
+
 ## [3.1.0] - 2027-01-01
 
 Patina 3.1 gives the settings window and the vault a new look and rebuilds the vault and the AI assistant on a stronger base. Settings, vaults and plugins of 3.0 keep working.

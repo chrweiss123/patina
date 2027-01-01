@@ -15,10 +15,11 @@ Patina is a private project. This roadmap shows direction, not dates.
 - 2.6 (never released alone, part of 3.0): SOC tools: a decoder card (Base64, hex, URL, gzip, JWT and more, chainable), IOC search with defang and export, IOC marks in the output, a timeline of all panes, read-only triage sets that run on approval and file their output into the case.
 - 3.0 (2026-12-31): the rebuild ("Neubau"), without backward compatibility (the first start renames the folders of 2.x, never deletes them): a modular core with a layout tree, docks and stacked tabs, one command registry, one rights engine, a settings schema, design tokens, Fluent texts and a host inventory; every built-in feature is a module you can switch off; plugin API 7 with WebAssembly components and Lua, a dock point and a right for each place a plugin may add to, signed packages (Ed25519 and ML-DSA-87) and plugin repositories; customise mode; a file preview pane. It includes 2.5 and 2.6. See [Upgrading to 3.0](docs/upgrading-to-3.md) and the [changelog](CHANGELOG.md).
 - 3.1 (2027-01-01): a calmer settings window with a confirm bar, vault format 2 (header authentication, a random vault key, XChaCha20-Poly1305 or AES-256-GCM-SIV or both, Argon2id presets, recovery code, FIDO2 keys, rollback counter, TPM or keyring quick unlock) with a new Secrets page and locking rules, AI assistant 2 (reads panes, read-only commands over a hidden channel, autonomous mode, panic button, drafts), plugin API 7.1 and a theme editor with an accent colour. See the [changelog](CHANGELOG.md).
+- 3.2 (2027-01-01): the comfort release: settings in nine groups with a card menu, a new context menu with a host section and "Customize menu…", a table for the password manager, updates and help easier to reach, icons from Hugeicons Free. See the [changelog](CHANGELOG.md).
 
-## 3.2
+## 3.3
 
-Connection checks and operations, and what 3.1 left open:
+Connection checks and operations, and what 3.1 and 3.2 left open:
 
 - Connection checks: more devices and checks, and the day-to-day work of an operator: change mode, BMC access (IPMI SOL), optional session handover.
 - CI: one container per CI job (`--ephemeral`) for the self-hosted runners, so a hostile job script cannot falsify the checks of its own run.

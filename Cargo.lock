@@ -3566,7 +3566,7 @@ checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 
 [[package]]
 name = "patina"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "aes-gcm-siv",
  "alacritty_terminal",
@@ -3622,7 +3622,7 @@ dependencies = [
 
 [[package]]
 name = "patina-commands"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "patina-ids",
  "patina-rights",
@@ -3633,7 +3633,7 @@ dependencies = [
 
 [[package]]
 name = "patina-docks"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "patina-commands",
  "patina-ids",
@@ -3647,14 +3647,14 @@ dependencies = [
 
 [[package]]
 name = "patina-events"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "patina-ids",
 ]
 
 [[package]]
 name = "patina-fluent"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "fluent-bundle",
  "patina-ids",
@@ -3663,7 +3663,7 @@ dependencies = [
 
 [[package]]
 name = "patina-ids"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3671,7 +3671,7 @@ dependencies = [
 
 [[package]]
 name = "patina-inventory"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "patina-ids",
  "serde",
@@ -3679,7 +3679,7 @@ dependencies = [
 
 [[package]]
 name = "patina-layout"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "patina-ids",
  "serde",
@@ -3688,7 +3688,7 @@ dependencies = [
 
 [[package]]
 name = "patina-link"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "aes",
  "curve25519-dalek 5.1.1",
@@ -3710,7 +3710,7 @@ dependencies = [
 
 [[package]]
 name = "patina-modules"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "patina-commands",
  "patina-docks",
@@ -3723,7 +3723,7 @@ dependencies = [
 
 [[package]]
 name = "patina-plugin-host"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "memchr",
  "mlua",
@@ -3737,7 +3737,7 @@ dependencies = [
 
 [[package]]
 name = "patina-relay"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "aws-lc-rs",
  "futures-util",
@@ -3758,7 +3758,7 @@ dependencies = [
 
 [[package]]
 name = "patina-rights"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "patina-ids",
  "serde",
@@ -3766,7 +3766,7 @@ dependencies = [
 
 [[package]]
 name = "patina-settings"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "patina-ids",
  "patina-rights",
@@ -3776,7 +3776,7 @@ dependencies = [
 
 [[package]]
 name = "patina-tokens"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3784,7 +3784,7 @@ dependencies = [
 
 [[package]]
 name = "patina-when"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "serde",
  "serde_json",

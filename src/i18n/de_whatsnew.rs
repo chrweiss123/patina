@@ -103,4 +103,33 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Fixed", "Behoben"),
     ("Security", "Sicherheit"),
     ("Known limitations", "Bekannte Einschränkungen"),
+    ("More comfort every day", "Mehr Komfort im Alltag"),
+    (
+        "The settings are sorted into nine groups, the context menu knows the host you clicked, the password manager is one table, and updates and help are easy to reach.",
+        "Die Einstellungen sind in neun Gruppen sortiert, das Kontextmenü kennt den angeklickten Host, der Passwortmanager ist eine Tabelle, und Updates und Hilfe sind schnell erreichbar.",
+    ),
+    ("Settings in nine groups", "Einstellungen in neun Gruppen"),
+    (
+        "Every page has its place, every card a title. \u{201c}\u{22ef}\u{201d} resets a whole card; the reset of each option stays.",
+        "Jede Seite hat ihren Platz, jede Karte einen Titel. \u{201e}\u{22ef}\u{201c} setzt eine ganze Karte zurück; das Zurücksetzen pro Option bleibt.",
+    ),
+    ("The password manager as a table", "Der Passwortmanager als Tabelle"),
+    (
+        "The vault, KeePass, Bitwarden and the keyring in one list: filter, search, sort, copy with one click, one-time codes. A KeePass file can open with the vault.",
+        "Tresor, KeePass, Bitwarden und Schlüsselbund in einer Liste: filtern, suchen, sortieren, mit einem Klick kopieren, Einmalcodes. Eine KeePass-Datei kann sich mit dem Tresor öffnen.",
+    ),
+    ("Open the password manager", "Passwortmanager öffnen"),
+    ("A context menu that knows the host", "Ein Kontextmenü, das den Host kennt"),
+    (
+        "What fits the click comes first, the host you clicked has its own section, the rest opens in groups. \u{201c}Customize menu\u{2026}\u{201d} hides what you do not need.",
+        "Was zum Klick passt, steht oben, der angeklickte Host hat einen eigenen Abschnitt, der Rest öffnet sich in Gruppen. \u{201e}Menü anpassen \u{2026}\u{201c} blendet aus, was du nicht brauchst.",
+    ),
+    ("Context menu settings", "Kontextmenü-Einstellungen"),
+    ("Updates and help", "Updates und Hilfe"),
+    (
+        "Updates show their progress and the signature check; \u{201c}Report a problem\u{201d} builds a cleaned report that you check before it goes anywhere.",
+        "Updates zeigen ihren Fortschritt und die Signaturprüfung; \u{201e}Problem melden\u{201c} erstellt einen bereinigten Bericht, den du prüfst, bevor er irgendwohin geht.",
+    ),
+    ("Open updates", "Updates öffnen"),
+
 ];
