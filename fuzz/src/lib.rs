@@ -313,8 +313,8 @@ mod patina {
     pub mod ratelimit;
     pub mod recorder;
     pub mod recovery;
-    pub mod report;
     pub mod render_mode;
+    pub mod report;
     pub mod rights_app;
     pub mod rights_store;
     pub mod rights_titles;
