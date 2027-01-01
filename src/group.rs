@@ -51,10 +51,6 @@ pub enum Layout {
     /// At most `per_tab` panes per tab, the tabs filled evenly.
     Distributed,
     /// All panes in one tab.
-    #[allow(
-        dead_code,
-        reason = "chosen in the settings, which are wired up separately"
-    )]
     SingleTab,
 }
 
