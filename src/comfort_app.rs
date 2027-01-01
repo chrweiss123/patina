@@ -769,6 +769,7 @@ mod tests {
     fn a_closed_host_pane_comes_back_disconnected() {
         let mut app = app();
         let launch = crate::connection::Launch {
+            extras: Default::default(),
             host: "web01".into(),
             user: Some("deploy".into()),
             connect: crate::hosts::Connect::Ssh,

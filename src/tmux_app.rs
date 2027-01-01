@@ -1496,6 +1496,7 @@ touch "$D/stop"
 
     fn launch(connect: Connect) -> Launch {
         Launch {
+            extras: Default::default(),
             host: "web01".to_owned(),
             user: Some("tester".to_owned()),
             connect,

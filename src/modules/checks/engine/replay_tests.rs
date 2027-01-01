@@ -281,6 +281,7 @@ fn sent(dir: &TempDir) -> Vec<String> {
 
 fn job(program: &str, profiles: &Arc<Profiles>, rules: &[&str], off: &[&str]) -> Job {
     let launch = Launch {
+        extras: Default::default(),
         host: HOST.to_owned(),
         user: Some(USER.to_owned()),
         connect: crate::hosts::Connect::Ssh,

@@ -1325,6 +1325,7 @@ mod tests {
 
     fn launch(host: &str, user: Option<&str>) -> Launch {
         Launch {
+            extras: Default::default(),
             host: host.to_owned(),
             user: user.map(str::to_owned),
             connect: Connect::Ssh,
@@ -1503,10 +1504,12 @@ mod tests {
             launch("web01", Some("-oUser=x")),
             launch("web 01", None),
             Launch {
+                extras: Default::default(),
                 connect: Connect::Tsh,
                 ..launch("web01", None)
             },
             Launch {
+                extras: Default::default(),
                 connect: Connect::Mosh,
                 ..launch("web01", None)
             },

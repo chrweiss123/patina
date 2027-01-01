@@ -185,7 +185,9 @@ A short tour: [First steps](docs/getting-started.md). More in
 - **Hosts:** one inventory (`~/.ssh/config` with its includes, typed-in hosts, plugins) with
   tags and groups, quick picker, host lists pasted from anywhere, host notes –
   [Hosts](docs/hosts.md); host info (2.1) with Markdown notes, levels and
-  documentation links per host, pattern or group – [Host info](docs/host-info.md)
+  documentation links per host, pattern or group – [Host info](docs/host-info.md); an editor
+  for a host's Markdown note and "Open SSH pane" that takes over `-p`, `-J`, `-l`, `-i` of a
+  typed ssh command (3.3) – [Hosts](docs/hosts.md#open-ssh-pane)
 - **Broadcast:** to chosen panes across tabs and windows, saved selections,
   output comparison, group actions – [Groups and broadcast](docs/broadcast.md),
   [Live hosts](docs/live-hosts.md)

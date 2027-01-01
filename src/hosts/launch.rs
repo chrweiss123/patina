@@ -207,6 +207,77 @@ fn passwd_field(field: fn(&libc::passwd) -> *mut libc::c_char) -> Option<std::ff
     None
 }
 
+/// Most hops of a `-J` list taken over from a typed command (ssh itself has no such limit).
+pub const MAX_JUMPS: usize = 8;
+/// Longest identity file path taken over.
+const MAX_IDENTITY: usize = 4096;
+
+/// What "Open SSH pane" takes over from a typed `ssh` command besides host, user and port: the
+/// jump hosts (`-J`) and the identity file (`-i`). Both are checked again whenever the
+/// argument vector is built (see [`SshExtras::args`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SshExtras {
+    /// The hops of `-J`, each `[user@]host[:port]` with a host and user that pass the checks
+    /// of every host.
+    pub jump: Vec<String>,
+    /// The file of `-i`: an absolute path.
+    pub identity: Option<String>,
+}
+
+impl SshExtras {
+    pub fn is_empty(&self) -> bool {
+        self.jump.is_empty() && self.identity.is_none()
+    }
+
+    /// Whether `hop` is `[user@]host[:port]` (IPv6 in brackets when it has a port), nothing else:
+    /// no option can hide in it and no comma or blank splits it.
+    pub fn valid_hop(hop: &str) -> bool {
+        let Some((rest, _port)) = split_port(hop) else {
+            return false;
+        };
+        let (user, host) = rest
+            .rsplit_once('@')
+            .map_or((None, rest), |(u, h)| (Some(u), h));
+        validate_host(host) && user.is_none_or(validate_user)
+    }
+
+    /// Whether `path` can stand after `-i`: absolute, without control characters, bounded.
+    /// (A relative path means the directory of a shell we cannot see; the file itself is
+    /// looked at by [`Self::identity_usable`].)
+    pub fn valid_identity(path: &str) -> bool {
+        path.starts_with('/') && path.len() <= MAX_IDENTITY && !path.chars().any(|c| c.is_control())
+    }
+
+    /// Whether `path` is a regular file of this user (as ssh will look at it: symlinks followed).
+    pub fn identity_usable(path: &str) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path).is_ok_and(|meta| {
+            // SAFETY: `geteuid` has no preconditions, touches no memory of ours and cannot fail.
+            meta.is_file() && meta.uid() == unsafe { libc::geteuid() }
+        })
+    }
+
+    /// `[-J a,b] [-i file]`, or an error without the path in it (it is never shown).
+    fn args(&self) -> Result<Vec<String>, String> {
+        let mut args = Vec::new();
+        if !self.jump.is_empty() {
+            if self.jump.len() > MAX_JUMPS || !self.jump.iter().all(|hop| Self::valid_hop(hop)) {
+                return Err(tr("Invalid jump host").to_owned());
+            }
+            args.push("-J".to_owned());
+            args.push(self.jump.join(","));
+        }
+        if let Some(path) = &self.identity {
+            if !Self::valid_identity(path) || !Self::identity_usable(path) {
+                return Err(tr("The identity file is missing or not yours").to_owned());
+            }
+            args.push("-i".to_owned());
+            args.push(path.clone());
+        }
+        Ok(args)
+    }
+}
+
 /// Program and arguments that connect to `host`:
 /// - `Connect::Ssh`: `ssh [-l user] -- host`; `Connect::SshPort(port)`: `ssh -p port [-l user] -- host`
 /// - `Connect::Tsh`: `tsh ssh [-l user] -- host` (`-l` is `tsh ssh`'s short form
@@ -230,7 +301,18 @@ fn passwd_field(field: fn(&libc::passwd) -> *mut libc::c_char) -> Option<std::ff
 /// IPv6 addresses are passed without brackets. The program is a bare name that
 /// is looked up in `PATH` when it is executed. Host and user are validated first;
 /// an invalid one is an error for the user.
+#[allow(dead_code, reason = "the plain form: tests and the fuzz targets")]
 pub fn command(host: &Host, user_override: Option<&str>) -> Result<(String, Vec<String>), String> {
+    command_with(host, user_override, &SshExtras::default())
+}
+
+/// [`command`] with the jump hosts and identity file of a typed ssh command (`-J`, `-i` before
+/// the `--`; only for ssh, the other programs have no such options here).
+pub fn command_with(
+    host: &Host,
+    user_override: Option<&str>,
+    extras: &SshExtras,
+) -> Result<(String, Vec<String>), String> {
     if !validate_host(&host.name) {
         return Err(fill(
             tr("Invalid host name: {host}"),
@@ -277,6 +359,9 @@ pub fn command(host: &Host, user_override: Option<&str>) -> Result<(String, Vec<
     if let Some(port) = port_of(host) {
         args.push("-p".to_owned());
         args.push(port.to_string());
+    }
+    if host.connect.is_ssh() {
+        args.extend(extras.args()?);
     }
     args.push("--".to_owned());
     args.push(name.to_owned());
@@ -390,6 +475,80 @@ mod tests {
             "x".repeat(65).as_str(),
         ] {
             assert!(!validate_user(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn jump_hosts_and_identity_go_in_front_of_the_double_dash() {
+        let h = host(
+            "web01",
+            Some("root"),
+            SourceId::History,
+            Connect::SshPort(2200),
+        );
+        let dir = crate::test_dir::TempDir::sub("launch-extras");
+        let key = dir.path().join("id");
+        std::fs::write(&key, "x").unwrap();
+        let extras = SshExtras {
+            jump: vec!["bastion".to_owned(), "ops@[::1]:22".to_owned()],
+            identity: Some(key.display().to_string()),
+        };
+        let (program, args) = command_with(&h, None, &extras).unwrap();
+        assert_eq!(program, "ssh");
+        assert_eq!(
+            args,
+            [
+                "-p".to_owned(),
+                "2200".into(),
+                "-l".into(),
+                "root".into(),
+                "-J".into(),
+                "bastion,ops@[::1]:22".into(),
+                "-i".into(),
+                key.display().to_string(),
+                "--".into(),
+                "web01".into()
+            ]
+        );
+        // Nothing of it for the other programs.
+        let t = host("web01", None, SourceId::History, Connect::Tsh);
+        assert_eq!(
+            command_with(&t, None, &extras).unwrap().1,
+            ["ssh", "--", "web01"]
+        );
+        // A hop or path that fails the checks is an error that names no path.
+        for bad in [
+            SshExtras {
+                jump: vec!["-oProxyCommand=id".to_owned()],
+                identity: None,
+            },
+            SshExtras {
+                jump: vec!["a b".to_owned()],
+                identity: None,
+            },
+            SshExtras {
+                jump: vec!["a".to_owned(); MAX_JUMPS + 1],
+                identity: None,
+            },
+            SshExtras {
+                jump: vec![],
+                identity: Some("relative".to_owned()),
+            },
+            SshExtras {
+                jump: vec![],
+                identity: Some("/does/not/exist/l1".to_owned()),
+            },
+            // A directory is no identity file.
+            SshExtras {
+                jump: vec![],
+                identity: Some(dir.path().display().to_string()),
+            },
+        ] {
+            let error = command_with(&h, None, &bad).unwrap_err();
+            assert!(
+                !error.contains("exist") && !error.contains("relative"),
+                "{error}"
+            );
         }
     }
 

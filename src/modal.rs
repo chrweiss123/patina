@@ -63,6 +63,8 @@ pub(crate) enum Modal {
     Docs,
     /// The "Open hosts" dialog.
     HostDialog,
+    /// The editor of a host's note.
+    HostNote,
     /// The snippet card (placeholders).
     SnippetCard,
     /// The card of watch mode (its form or its runs).
@@ -91,7 +93,7 @@ pub(crate) enum Modal {
 
 impl Modal {
     /// The order in which a pressed key looks for an open one (the first open one gets it).
-    pub(crate) const KEY_ORDER: [Modal; 36] = [
+    pub(crate) const KEY_ORDER: [Modal; 37] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -116,6 +118,7 @@ impl Modal {
         Modal::Triage,
         Modal::Docs,
         Modal::HostDialog,
+        Modal::HostNote,
         Modal::SnippetCard,
         Modal::Watch,
         Modal::RunbookCard,
@@ -132,7 +135,7 @@ impl Modal {
 
     /// The same for a key a text field captured: the fields of the picker and the pane choice
     /// come before click mode.
-    pub(crate) const FIELD_ORDER: [Modal; 36] = [
+    pub(crate) const FIELD_ORDER: [Modal; 37] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -157,6 +160,7 @@ impl Modal {
         Modal::Triage,
         Modal::Docs,
         Modal::HostDialog,
+        Modal::HostNote,
         Modal::SnippetCard,
         Modal::Watch,
         Modal::RunbookCard,
@@ -219,6 +223,7 @@ impl Modal {
             Modal::Triage => anim::Key::Triage,
             Modal::Docs => anim::Key::Docs,
             Modal::HostDialog => anim::Key::HostDialog,
+            Modal::HostNote => return None,
             Modal::SnippetCard => anim::Key::SnippetCard,
             Modal::Watch => anim::Key::Watch,
             Modal::RunbookCard => anim::Key::RunbookCard,
@@ -264,6 +269,7 @@ impl App {
             Modal::Triage => w.triage.is_some(),
             Modal::Docs => w.docs.is_some(),
             Modal::HostDialog => w.host_dialog.is_some(),
+            Modal::HostNote => w.host_note.is_some(),
             Modal::SnippetCard => w.snippet_card.is_some(),
             Modal::Watch => w.watch_card.is_some(),
             Modal::RunbookCard => w.runbooks.card.is_some(),
@@ -414,6 +420,9 @@ impl App {
                 Task::none()
             }
             Modal::HostDialog => self.host_dialog_key(key, modifiers),
+            // Its editor takes the keys it uses; Escape, Ctrl+S and Tab are the card's.
+            Modal::HostNote if captured => Task::none(),
+            Modal::HostNote => self.host_note_key(key, modifiers),
             // Enter or Ctrl+Enter inserts (a field's Enter did already), Escape cancels.
             Modal::SnippetCard if captured => {
                 if escape {
@@ -491,7 +500,8 @@ mod tests {
             .into_iter()
             .filter(|m| m.anim_key().is_none())
             .collect();
-        assert_eq!(unanimated, [Modal::ClickMode]);
+        // The note editor is a dialog frame of the UI foundation: it has no fade of its own.
+        assert_eq!(unanimated, [Modal::HostNote, Modal::ClickMode]);
     }
 
     #[test]

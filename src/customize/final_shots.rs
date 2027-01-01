@@ -254,6 +254,7 @@ fn mockup_one(out: &Out, size: Size, suffix: &str) {
     )));
     feed(app, SWITCH);
     app.focused_mut().launch = Some(crate::connection::Launch {
+        extras: Default::default(),
         host: "sw-core-02".into(),
         user: Some("netops".into()),
         connect: crate::hosts::Connect::Ssh,

@@ -18,8 +18,8 @@ use iced::Task;
 use crate::i18n::tr;
 use crate::search::SearchMsg;
 use crate::session::PaneId;
-use crate::settings_ui::{self, Change};
-use crate::{hostlinks, hosts, menu, picker, App, Message};
+use crate::settings_ui::Change;
+use crate::{hostlinks, hosts, menu, picker, App, Axis, Message};
 
 /// The longest query "Search for the selection" takes (the rest of the line is left out).
 const MAX_QUERY_CHARS: usize = 200;
@@ -159,8 +159,37 @@ impl App {
                     .as_ref()
                     .map(|seen| (seen.host.clone(), seen.user.clone(), seen.connect))
             });
+        // A pane Patina opened keeps its own options; of one the user typed into, the running
+        // command line tells `-J` and `-i` (other options are left out, and said so).
+        let typed = if shown.launch.is_none() {
+            shown
+                .session
+                .foreground_command()
+                .and_then(|argv| hosts::ssh_connection(&argv))
+        } else {
+            None
+        };
+        let kept = shown.launch.as_ref().map(|launch| launch.extras.clone());
         match connection {
             Some((name, user, connect)) => {
+                let typed = typed.filter(|typed| connect.is_ssh() && typed.host == name);
+                let (extras, skipped) = match typed {
+                    Some(typed) if typed.invalid => (None, false),
+                    Some(typed) => (Some(typed.extras), typed.skipped),
+                    None => (Some(kept.unwrap_or_default()), false),
+                };
+                let Some(extras) = extras.filter(|extras| {
+                    extras
+                        .identity
+                        .as_deref()
+                        .is_none_or(hosts::SshExtras::identity_usable)
+                }) else {
+                    self.add_notice(
+                        tr("No pane was opened: a jump host or the identity file of the typed ssh command is not usable.")
+                            .to_owned(),
+                    );
+                    return Task::none();
+                };
                 let again = hosts::Host {
                     name: name.clone(),
                     user,
@@ -170,19 +199,30 @@ impl App {
                     },
                     connect,
                 };
-                self.open_hosts(name, vec![again], None)
+                if skipped {
+                    self.add_notice(
+                        tr("Some options of the typed ssh command were not taken over.").to_owned(),
+                    );
+                }
+                self.open_hosts_to(
+                    name,
+                    vec![again],
+                    None,
+                    Some(Axis::Vertical),
+                    false,
+                    &extras,
+                )
             }
             None => self.connect_named_host(&host.name),
         }
     }
 
-    /// "Host note…": the host notes are edited in the settings of the hosts.
+    /// "Host note…": the note of the host opens in its editor (`host_note_app.rs`).
     pub(crate) fn menu_host_note(&mut self, pane: PaneId) -> Task<Message> {
-        if self.host_of_menu(pane).is_none() {
-            return Task::none();
+        match self.host_of_menu(pane) {
+            Some(host) => self.open_host_note(&host.name),
+            None => Task::none(),
         }
-        self.open_settings();
-        self.settings_message(settings_ui::Message::Select(settings_ui::Category::Hosts))
     }
 
     /// "Search for the selection": the search bar of the focused `pane` opens with the first
@@ -363,6 +403,7 @@ mod tests {
             let pane = app.focused_mut();
             pane.host = Some("web-api-07".to_owned());
             pane.launch = Some(crate::connection::Launch {
+                extras: Default::default(),
                 host: "web-api-07".to_owned(),
                 user: Some("chris".to_owned()),
                 connect: crate::hosts::Connect::Ssh,
@@ -398,9 +439,63 @@ mod tests {
         );
         let started = app.mux.started.borrow().last().cloned().unwrap_or_default();
         assert!(started.iter().any(|arg| arg == "web-api-07"), "{started:?}");
-        // "Host note…": the settings of the hosts, where the notes are edited.
+        // "Host note…": the editor of the host's note.
+        let id = app.focused().id;
         let _ = app.update(Message::Menu(menu::Message::HostNote(id)));
-        assert!(app.settings_dialog.is_some());
+        assert_eq!(
+            app.w.host_note.as_ref().map(|card| card.host.as_str()),
+            Some("web-api-07")
+        );
+    }
+
+    #[test]
+    fn open_ssh_pane_keeps_the_jump_hosts_and_identity_of_its_pane() {
+        let dir = crate::test_dir::TempDir::sub("menu-host-extras");
+        let key = dir.path().join("id");
+        std::fs::write(&key, "x").unwrap();
+        let mut app = crate::test_env::app_with_config(dir.path());
+        app.launch_program = Some(Shell::new(
+            "sh".to_owned(),
+            vec!["-c".into(), "sleep 60".into()],
+        ));
+        let id = app.focused().id;
+        let set = |app: &mut App, identity: String| {
+            let pane = app.focused_mut();
+            pane.host = Some("web-api-07".to_owned());
+            pane.launch = Some(crate::connection::Launch {
+                host: "web-api-07".to_owned(),
+                user: None,
+                connect: crate::hosts::Connect::Ssh,
+                extras: crate::hosts::SshExtras {
+                    jump: vec!["bastion".to_owned()],
+                    identity: Some(identity),
+                },
+            });
+        };
+        set(&mut app, key.display().to_string());
+        let panes = app.tab().panes.len();
+        let _ = app.update(Message::Menu(menu::Message::HostSsh(id)));
+        assert_eq!(app.tab().panes.len(), panes + 1);
+        let started = app.mux.started.borrow().last().cloned().unwrap_or_default();
+        let at = started.iter().position(|arg| arg == "-J").expect("-J");
+        assert_eq!(started[at + 1], "bastion");
+        assert!(started.contains(&key.display().to_string()), "{started:?}");
+        // The new pane keeps them for its own reconnects and for the next "Open SSH pane".
+        assert_eq!(
+            app.focused().launch.as_ref().map(|l| l.extras.jump.clone()),
+            Some(vec!["bastion".to_owned()])
+        );
+        // An identity file that is gone: no pane, and the notice names no path.
+        let id = app.focused().id;
+        set(&mut app, dir.path().join("gone").display().to_string());
+        let panes = app.tab().panes.len();
+        let _ = app.update(Message::Menu(menu::Message::HostSsh(id)));
+        assert_eq!(app.tab().panes.len(), panes);
+        let notice = app.notices.last().expect("a notice");
+        assert!(
+            notice.contains("not usable") && !notice.contains("gone"),
+            "{notice}"
+        );
     }
 
     #[test]
@@ -846,5 +941,37 @@ mod tests {
         app.settings.menu.hidden = vec!["editor.toggle".to_owned()];
         let state = right_click(&mut app, None);
         assert!(!rows(&app, &state).contains(&on));
+    }
+
+    /// Pictures of the context menu with an open group in small windows and at 200 %, to look at:
+    /// `PATINA_SCREENS_DIR=<dir> cargo test menu_shots -- --ignored`.
+    #[test]
+    #[ignore = "writes pictures to PATINA_SCREENS_DIR, to look at"]
+    fn menu_shots() {
+        let Some(dir) = std::env::var_os("PATINA_SCREENS_DIR") else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        crate::colors::set_scheme(crate::colors::Scheme::PatinaDark);
+        for (size, percent, name) in [
+            (iced::Size::new(640.0, 360.0), 100, "menu-640x360"),
+            (iced::Size::new(640.0, 360.0), 200, "menu-640x360-200"),
+            (iced::Size::new(320.0, 240.0), 100, "menu-320x240"),
+            (iced::Size::new(960.0, 600.0), 100, "menu-960x600"),
+        ] {
+            crate::theme::dim::with_ui_scale(percent, || {
+                let mut app = quiet_app();
+                crate::theme::dim::set_ui_scale(percent);
+                app.w.window_width = size.width;
+                app.w.window_height = size.height;
+                let mut state = full_menu(&mut app, None);
+                state.position = iced::Point::new(size.width * 0.3, size.height * 0.1);
+                menu::open_by_pointer(&mut state, &mut None, &app.keymap, menu::Group::Pane);
+                app.w.menu = Some(state);
+                crate::shots::shot(&app, size, &dir, name);
+            });
+        }
     }
 }

@@ -47,6 +47,9 @@ Right click a pane (or Shift+F10, the Menu key) for its menu:
   section under its name: open another SSH pane to it, its host note, documentation, SSH
   tunnels and the entries of plugins for the host. A host that only stands in the text is
   never connected to at once: "Connect to host…" fills in the quick connect, Enter connects.
+  In a pane where you typed `ssh` yourself, "Open SSH pane" takes over `-p`, `-l`, `-J`
+  (jump hosts), `-i` (identity file) and `user@host`; see [Hosts](hosts.md#open-ssh-pane).
+  "Host note…" opens the [editor of the host's note](hosts.md#the-note-editor).
 - **Groups**: Command block (over a finished command), Pane, Copy as, Search, AI, Tools and
   Plugins open beside the menu (click, point at them, or Right / Enter).
 - At the end **Settings** and **Customize menu…**.
@@ -58,6 +61,10 @@ menu). A hidden entry keeps its shortcut and its palette entry.
 
 Keys: Up / Down / Home / End move, Enter or Space chooses, Right or Enter opens a group,
 Left or Esc closes it (and leaves the list "Customize menu…"), Esc closes the menu.
+
+The cards never overlap and never leave the window. In a small window the open group moves
+the menu aside; where the window is too narrow for both (about 600 px at 100 %), the group
+stands in the menu's place (Left or Esc goes back).
 
 ## Tabs
 

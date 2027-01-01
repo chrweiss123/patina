@@ -1,0 +1,1 @@
+ssh -J -oProxyCommand=id,a;b -i ~/k -o ProxyCommand=id -F /tmp/c -- -oProxyCommand=id

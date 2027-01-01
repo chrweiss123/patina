@@ -156,6 +156,7 @@ mod tests {
 
         // A pane opened for the host (here waiting to connect) has the note from the start.
         let launch = connection::Launch {
+            extras: Default::default(),
             host: "db1".to_owned(),
             user: None,
             connect: hosts::Connect::Ssh,

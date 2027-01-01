@@ -147,6 +147,7 @@ impl App {
         let saved: Saved = serde_json::from_value(state.clone()).unwrap_or_default();
         let had_host = saved.launch.is_some();
         let launch = saved.launch.filter(LaunchSnap::is_valid).map(|l| Launch {
+            extras: Default::default(),
             host: l.host().to_owned(),
             user: l.user().map(str::to_owned),
             connect: l.connect(),
@@ -752,6 +753,7 @@ mod tests {
         let host = TempDir::sub("preview-host");
         write(&host, "a.csv", "x,y\n1,2\n");
         let launch = Launch {
+            extras: Default::default(),
             host: "web01".into(),
             user: Some("admin".into()),
             connect: Connect::Ssh,

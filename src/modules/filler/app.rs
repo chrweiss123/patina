@@ -1406,6 +1406,7 @@ mod tests {
         look(&mut app, &store);
         // A pane Patina opened as a telnet connection: the prompt is the server's.
         app.focused_mut().launch = Some(crate::connection::Launch {
+            extras: Default::default(),
             host: "sw01".to_owned(),
             user: None,
             connect: crate::hosts::Connect::Telnet(23),

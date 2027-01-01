@@ -231,6 +231,7 @@ mod tests {
 
     fn launch(host: &str, connect: Connect) -> Launch {
         Launch {
+            extras: Default::default(),
             host: host.to_owned(),
             user: None,
             connect,

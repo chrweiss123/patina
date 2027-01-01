@@ -2,7 +2,8 @@
 
 Host info keeps longer notes and documentation links for hosts, host name
 patterns and host lists or groups. (The short one-line [host notes](hosts.md#host-notes)
-beside a host stay as they are.)
+beside a host stay as they are.) "Host note…" of the context menu edits the entry `Note: <host>`
+in its own [editor](hosts.md#the-note-editor).
 
 ## Where it shows
 

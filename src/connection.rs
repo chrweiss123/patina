@@ -26,6 +26,9 @@ pub struct Launch {
     /// `~/.ssh/config`).
     pub user: Option<String>,
     pub connect: Connect,
+    /// `-J` and `-i` taken over from a typed ssh command (see `App::menu_host_ssh`). Not kept
+    /// in session files: a restored pane connects as the plain host.
+    pub extras: hosts::SshExtras,
 }
 
 impl Launch {
@@ -41,7 +44,7 @@ impl Launch {
 
     /// Program and arguments, validated again by `hosts::command`.
     pub fn command(&self) -> Result<(String, Vec<String>), String> {
-        hosts::command(&self.host(), self.user.as_deref())
+        hosts::command_with(&self.host(), self.user.as_deref(), &self.extras)
     }
 
     /// `user@host`, or `host` without a user.
@@ -304,6 +307,7 @@ mod tests {
 
     fn launch(host: &str, user: Option<&str>, connect: Connect) -> Launch {
         Launch {
+            extras: Default::default(),
             host: host.to_owned(),
             user: user.map(str::to_owned),
             connect,

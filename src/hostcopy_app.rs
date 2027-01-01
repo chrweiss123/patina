@@ -188,6 +188,7 @@ mod tests {
             lines: 10,
         };
         let launch = connection::Launch {
+            extras: Default::default(),
             host: "n3".to_owned(),
             user: None,
             connect: hosts::Connect::Ssh,

@@ -42,6 +42,8 @@ pub enum Reason {
     Off,
     /// The host matches `hosts.share_except`.
     Excepted,
+    /// The pane has jump hosts or an identity file of its own (from a typed ssh command).
+    Options,
     /// The runtime folder is missing or not private, or the socket folder cannot be made ours.
     NoRuntimeDir,
     /// The socket folder path is too long or has characters ssh would expand.
@@ -92,6 +94,8 @@ pub fn decide(
         Some(Reason::Off)
     } else if crate::guard::is_live(&launch.host, inputs.except) {
         Some(Reason::Excepted)
+    } else if !launch.extras.is_empty() {
+        Some(Reason::Options)
     } else {
         None
     };
@@ -294,6 +298,7 @@ mod tests {
 
     fn launch(host: &str, user: Option<&str>, connect: Connect) -> Launch {
         Launch {
+            extras: Default::default(),
             host: host.to_owned(),
             user: user.map(str::to_owned),
             connect,

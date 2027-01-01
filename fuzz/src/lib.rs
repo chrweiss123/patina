@@ -470,7 +470,7 @@ pub use files::{
     rights_toml, run_marker, session_json, snippets_toml, theme_file,
 };
 pub use images::{kitty_graphics, sixel};
-pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
+pub use input::{chord, host_list, instance_request, link_guard, prompt, ssh_options, text_tools};
 pub use ioc_lists::ioc_list;
 pub use kdbx_files::kdbx;
 pub use keyboard::kitty_keys;

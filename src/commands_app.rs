@@ -486,6 +486,7 @@ mod tests {
     fn a_pane_of_an_ssh_host_with_a_port_is_an_ssh_pane() {
         let mut app = app();
         app.focused_mut().launch = Some(crate::connection::Launch {
+            extras: Default::default(),
             host: "web01".to_owned(),
             user: None,
             connect: crate::hosts::Connect::SshPort(2222),

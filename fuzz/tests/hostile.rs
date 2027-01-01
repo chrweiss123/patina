@@ -143,6 +143,7 @@ entries!(
     plugin7_manifest,
     plugin7_archive,
     host_list,
+    ssh_options,
     theme_file,
     serial_profile,
     wireguard_conf,

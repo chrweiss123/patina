@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use super::launch::{validate_host, validate_user};
+use super::launch::{validate_host, validate_user, SshExtras, MAX_JUMPS};
 
 /// Short options of OpenSSH's `ssh` that take a value (from its getopt string).
 const SSH_VALUE_OPTIONS: &str = "BDEFIJLOPQRSWbceilmopw";
@@ -62,17 +62,47 @@ const TSH_VALUE_LONG: &[&str] = &[
 /// `ssh://host:port`; the first one wins). A port that is not 1 to 65535 gives `None`: such a
 /// command never connects. `tsh` has no port here.
 pub fn ssh_endpoint(argv: &[String]) -> Option<(String, Option<String>, Option<u16>)> {
+    ssh_connection(argv).map(|typed| (typed.host, typed.user, typed.port))
+}
+
+/// What a typed `ssh` or `tsh` command line stands for: [`ssh_endpoint`] plus the options
+/// "Open SSH pane" takes over (`-J`, `-i`, see [`SshExtras`]) and whether it leaves out others.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Typed {
+    pub host: String,
+    pub user: Option<String>,
+    pub port: Option<u16>,
+    pub extras: SshExtras,
+    /// The line has options that are not taken over (`-L`, `-o` other than `User`/`Port`, a
+    /// second `-J`/`-i`, ...): a pane opened from it does not do everything the typed one did.
+    pub skipped: bool,
+    /// A `-J` or `-i` value that is not usable (a hop or a path that fails the checks): opening
+    /// a pane from it would connect another way than typed, so it is refused.
+    pub invalid: bool,
+}
+
+/// [`ssh_endpoint`] with the options of the command line; the rules are those of there.
+pub fn ssh_connection(argv: &[String]) -> Option<Typed> {
     let program = Path::new(argv.first()?).file_name()?.to_str()?;
-    let (destination, user, port) = match program {
+    let mut typed = match program {
         "ssh" => parse_ssh(&argv[1..])?,
         "tsh" => {
-            let (destination, user) = parse_tsh(&argv[1..])?;
-            (destination, user, None)
+            let (host, user) = parse_tsh(&argv[1..])?;
+            Typed {
+                host,
+                user,
+                port: None,
+                extras: SshExtras::default(),
+                skipped: false,
+                invalid: false,
+            }
         }
         _ => return None,
     };
-    validate_host(&destination)
-        .then(|| (destination, user.filter(|user| validate_user(user)), port))
+    validate_host(&typed.host).then(|| {
+        typed.user = typed.user.take().filter(|user| validate_user(user));
+        typed
+    })
 }
 
 /// Programs that show another computer, a container or a device, or a terminal session Patina
@@ -255,10 +285,12 @@ fn option_value(option: &str, key: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
-fn parse_ssh(args: &[String]) -> Option<(String, Option<String>, Option<u16>)> {
+fn parse_ssh(args: &[String]) -> Option<Typed> {
     let mut user: Option<String> = None;
     let mut port: Option<u16> = None;
     let mut host = None;
+    let mut extras = SshExtras::default();
+    let (mut skipped, mut invalid) = (false, false);
     let mut terminated = false;
     let mut i = 0;
     while i < args.len() {
@@ -287,21 +319,43 @@ fn parse_ssh(args: &[String]) -> Option<(String, Option<String>, Option<u16>)> {
                             user.get_or_insert(value);
                         }
                         'o' => {
-                            if let Some(value) = option_value(&value, "user") {
+                            let (named_user, named_port) =
+                                (option_value(&value, "user"), option_value(&value, "port"));
+                            skipped |= named_user.is_none() && named_port.is_none();
+                            if let Some(value) = named_user {
                                 user.get_or_insert(value);
                             }
-                            if let Some(value) = option_value(&value, "port") {
+                            if let Some(value) = named_port {
                                 port.get_or_insert(super::parse_port(&value)?);
                             }
                         }
                         'p' => {
                             port.get_or_insert(super::parse_port(&value)?);
                         }
+                        'J' if extras.jump.is_empty() => {
+                            let hops: Vec<&str> = value.split(',').collect();
+                            if hops.len() <= MAX_JUMPS
+                                && hops.iter().all(|hop| SshExtras::valid_hop(hop))
+                            {
+                                extras.jump = hops.into_iter().map(str::to_owned).collect();
+                            } else {
+                                invalid = true;
+                            }
+                        }
+                        'i' if extras.identity.is_none() => {
+                            if SshExtras::valid_identity(&value) {
+                                extras.identity = Some(value);
+                            } else {
+                                invalid = true;
+                            }
+                        }
                         'O' | 'Q' => return None,
-                        _ => {}
+                        // A second `-J` or `-i`, or any other option with a value.
+                        _ => skipped = true,
                     }
                     break;
                 }
+                skipped |= !matches!(option, 'v' | 'q');
             }
             continue;
         }
@@ -321,7 +375,14 @@ fn parse_ssh(args: &[String]) -> Option<(String, Option<String>, Option<u16>)> {
             break;
         }
     }
-    Some((host?, user, port))
+    Some(Typed {
+        host: host?,
+        user,
+        port,
+        extras,
+        skipped,
+        invalid,
+    })
 }
 
 fn parse_tsh(args: &[String]) -> Option<(String, Option<String>)> {
@@ -693,6 +754,152 @@ mod tests {
         assert!(!is_remote_command(&argv));
         let near = ["sudo", "x", "ssh", "web01"].map(str::to_owned);
         assert!(is_remote_command(&near));
+    }
+
+    fn typed(line: &str) -> Option<Typed> {
+        let argv: Vec<String> = line.split(' ').map(str::to_owned).collect();
+        ssh_connection(&argv)
+    }
+
+    fn hops(list: &[&str]) -> Vec<String> {
+        list.iter().map(|hop| (*hop).to_owned()).collect()
+    }
+
+    #[test]
+    fn jump_hosts_and_the_identity_file_of_a_typed_command_are_taken_over() {
+        let t =
+            typed("ssh -p 2222 -J bastion,ops@jump2:2200 -l admin -i /home/u/.ssh/id web01 uptime")
+                .expect("a connection");
+        assert_eq!(
+            (t.host.as_str(), t.user.as_deref(), t.port),
+            ("web01", Some("admin"), Some(2222))
+        );
+        assert_eq!(t.extras.jump, hops(&["bastion", "ops@jump2:2200"]));
+        assert_eq!(t.extras.identity.as_deref(), Some("/home/u/.ssh/id"));
+        assert!(!t.skipped && !t.invalid);
+        // Combined and attached forms, options after the host, `user@` with `-l`.
+        let t = typed("ssh -p22 -Jj1 -i/k/id me@web01 -q").expect("a connection");
+        assert_eq!(t.extras.jump, hops(&["j1"]));
+        assert_eq!(t.extras.identity.as_deref(), Some("/k/id"));
+        assert_eq!(t.user.as_deref(), Some("me"));
+        assert!(!t.skipped, "-q only changes the noise");
+        // IPv6 hops and hosts.
+        let t = typed("ssh -J [::1]:22,u@[fe80::1] [::1]").expect("a connection");
+        assert_eq!(t.extras.jump, hops(&["[::1]:22", "u@[fe80::1]"]));
+        // `--` ends the options: what follows is the host.
+        let t = typed("ssh -J j1 -- web01").expect("a connection");
+        assert_eq!((t.host.as_str(), t.extras.jump.len()), ("web01", 1));
+        // No options: nothing extra.
+        let t = typed("ssh web01").expect("a connection");
+        assert!(t.extras.is_empty() && !t.skipped && !t.invalid);
+        // tsh has none of them.
+        let t = typed("tsh ssh -i /k web01").expect("a connection");
+        assert!(t.extras.is_empty());
+    }
+
+    #[test]
+    fn options_that_are_not_taken_over_are_said_so() {
+        for line in [
+            "ssh -L 8080:x:80 web01",
+            "ssh -A web01",
+            "ssh -4 web01",
+            "ssh -F /tmp/c web01",
+            "ssh -o ProxyCommand=id web01",
+            "ssh -oProxyJump=j web01",
+            "ssh -o StrictHostKeyChecking=no web01",
+            "ssh -J a -J b web01",
+            "ssh -i /a -i /b web01",
+            "ssh -vA web01",
+            "ssh -D 1080 web01",
+        ] {
+            let t = typed(line).unwrap_or_else(|| panic!("{line}"));
+            assert!(t.skipped, "{line}");
+            assert_eq!(t.host, "web01", "{line}");
+        }
+        // The first of a repeated option is the one taken.
+        let t = typed("ssh -J a -J b -i /a -i /b web01").expect("a connection");
+        assert_eq!(t.extras.jump, hops(&["a"]));
+        assert_eq!(t.extras.identity.as_deref(), Some("/a"));
+        // `-o User=` and `-o Port=` are taken, as before.
+        let t = typed("ssh -o User=me -o Port=2200 web01").expect("a connection");
+        assert!(!t.skipped && t.port == Some(2200) && t.user.as_deref() == Some("me"));
+    }
+
+    #[test]
+    fn a_jump_host_or_identity_that_fails_the_checks_refuses() {
+        for line in [
+            "ssh -J -oProxyCommand=id web01",
+            "ssh -J a,-b web01",
+            "ssh -J a,,b web01",
+            "ssh -J ,a web01",
+            "ssh -J a;id web01",
+            "ssh -J $(id) web01",
+            "ssh -J a:0 web01",
+            "ssh -J a:99999 web01",
+            "ssh -J @a web01",
+            "ssh -J -l@a web01",
+            "ssh -J ssh://a web01",
+            "ssh -J a@b@c web01",
+            "ssh -J a,b,c,d,e,f,g,h,i web01",
+            "ssh -J 'a web01",
+            "ssh -i relative/key web01",
+            "ssh -i ~/key web01",
+            "ssh -i -oProxyCommand=id web01",
+            "ssh -i web01",
+        ] {
+            // `-i web01` takes the host as its value: no destination at all.
+            match typed(line) {
+                Some(t) => assert!(t.invalid, "{line}: {t:?}"),
+                None => assert!(line.ends_with("-i web01"), "{line}"),
+            }
+        }
+        // A control character in the path.
+        let argv = ["ssh", "-i", "/a\nb", "web01"].map(str::to_owned);
+        assert!(ssh_connection(&argv).is_some_and(|t| t.invalid));
+        let argv = ["ssh", "-i", "/a\u{1b}[0m", "web01"].map(str::to_owned);
+        assert!(ssh_connection(&argv).is_some_and(|t| t.invalid));
+    }
+
+    #[test]
+    fn an_option_cannot_come_in_through_the_host_or_the_user() {
+        // A destination that reads as an option is no host, with or without `--`.
+        for line in [
+            "ssh -oProxyCommand=id",
+            "ssh -- -oProxyCommand=id",
+            "ssh -J j -- -oProxyCommand=id",
+            "ssh -l -oProxyCommand=id web01 ",
+        ] {
+            let t = typed(line);
+            assert!(
+                t.as_ref()
+                    .is_none_or(|t| t.user.is_none() && !t.host.starts_with('-')),
+                "{line}: {t:?}"
+            );
+        }
+        // A user that reads as an option is dropped (the host stays).
+        let t = typed("ssh -l -oProxyCommand=id web01").expect("a connection");
+        assert_eq!(t.user, None);
+        // `-G`, `-V` and `-O` are no sessions, whatever else stands there.
+        for line in [
+            "ssh -G -J j web01",
+            "ssh -V",
+            "ssh -O exit -J j web01",
+            "ssh -Q cipher",
+        ] {
+            assert!(typed(line).is_none(), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_long_line_of_options_stays_cheap() {
+        let mut line = String::from("ssh");
+        for n in 0..2000 {
+            line.push_str(&format!(" -J h{n}"));
+        }
+        line.push_str(" web01");
+        let t = typed(&line).expect("a connection");
+        assert_eq!(t.extras.jump, hops(&["h0"]));
+        assert!(t.skipped);
     }
 
     #[test]

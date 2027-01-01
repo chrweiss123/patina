@@ -117,6 +117,33 @@ Notes, the mark, a list's user and the hosts with their own user live in
 `inventory.json` (see above). A host list is a group of the inventory: its name has no
 spaces or commas and at most 64 characters.
 
+## Open SSH pane
+
+"Open SSH pane" in the context menu of a host pane starts the same connection once more in a
+new pane beside it. In a pane where you typed `ssh …` yourself it takes over, from the running
+command line: `-p port`, `-l user` or `user@host`, `-J` (one or more jump hosts, `a,b`) and `-i`
+(an absolute path to an identity file of yours). Nothing is evaluated and no shell is involved:
+the new command is built as an argument list, and host, user and jump hosts pass the checks of
+every host (no leading `-`, no blanks or control characters). `-o`, `-F` and the like are never
+passed on. Options that are not taken over (`-L`, `-o ProxyCommand=…`, a second `-J`, …) are
+named in a notice and the pane opens with the rest. A `-J` or `-i` value that is not usable, or an
+identity file that is missing or not yours, opens no pane at all (it would connect another way than
+typed). The options stay with the new pane for its reconnects, but not in the saved session: a
+restored pane connects as the plain host. A pane with jump hosts or an identity file does not join
+a shared connection.
+
+## The note editor
+
+"Host note…" (context menu, command palette) opens a card with a multi-line text for the host:
+Markdown in the subset of [host info](host-info.md) (`**bold**`, lists, `` `code` ``, links), at
+most 8000 characters. Ctrl+S saves, Esc closes; with unsaved changes Patina asks first (keep
+editing, discard, save). The note is the host info entry `Note: <host>` for exactly that host in
+`inventory.json`, shown on the card of the host's panes when one opens. Other entries are never
+touched; an empty text removes the note. Nothing is written while `inventory.json` has
+entries Patina cannot use, and a failed save leaves the card and the text as they are. The
+short one-line notes above stay as they are. In presentation mode the host name and the text are
+hidden.
+
 ## tmux on a host
 
 "Connect with tmux" in the command palette shows the tmux session `patina` of

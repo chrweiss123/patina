@@ -1943,10 +1943,60 @@ fn beside(menu: Point, menu_size: Size, size: Size, row_top: f32, window: Size) 
 }
 
 /// `size`, or less where the window is too small for a card with `gap` to its edges: the
-/// height shrinks (the card scrolls), the width stays.
+/// height shrinks (the card scrolls), and so does the width of a card wider than the window.
 fn fit(size: Size, window: Size, gap: f32) -> Size {
-    let room = (window.height - 2.0 * gap.max(edge_gap())).max(0.0);
-    Size::new(size.width, size.height.min(room))
+    let gap = gap.max(edge_gap());
+    Size::new(
+        size.width.min((window.width - 2.0 * gap).max(0.0)),
+        size.height.min((window.height - 2.0 * gap).max(0.0)),
+    )
+}
+
+/// Where the cards stand: the menu (`None` while a group stands in its place) and the open
+/// group.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Arranged {
+    menu: Option<(Point, Size)>,
+    group: Option<(Point, Size)>,
+}
+
+/// The cards of a menu of `size` at `position` with an open group (its size and the distance of
+/// its row from the top of the menu's rows) in `window`, never overlapping and never outside it:
+/// side by side, the menu moved aside when neither side has room; the group alone, where the
+/// menu was, when the window is too narrow for both.
+fn arrange(position: Point, size: Size, group: Option<(Size, f32)>, window: Size) -> Arranged {
+    let shown = fit(size, window, edge_gap());
+    let origin = place(position, shown, window, edge_gap());
+    let Some((group_size, row_offset)) = group else {
+        return Arranged {
+            menu: Some((origin, shown)),
+            group: None,
+        };
+    };
+    let group_shown = fit(group_size, window, edge_gap());
+    let gap = dim::space_xxs();
+    if shown.width + gap + group_shown.width + edge_gap() > window.width {
+        return Arranged {
+            menu: None,
+            group: Some((
+                place(position, group_shown, window, edge_gap()),
+                group_shown,
+            )),
+        };
+    }
+    let mut menu = origin;
+    let right_fits = menu.x + shown.width + gap + group_shown.width <= window.width - edge_gap();
+    if !right_fits && menu.x - gap - group_shown.width < 0.0 {
+        menu.x = window.width - edge_gap() - shown.width;
+    }
+    let row_top = menu.y + menu_padding() + row_offset;
+    Arranged {
+        menu: Some((menu, shown)),
+        group: Some((
+            beside(menu, shown, group_shown, row_top, window),
+            group_shown,
+        )),
+    }
 }
 
 /// `card` as a layer over the whole window with its top-left corner at `origin`.
@@ -2160,27 +2210,35 @@ pub fn overlay<'a>(
         (group, lines, size)
     });
     responsive(move |window| {
-        let shown = fit(size, window, edge_gap());
-        let origin = place(state.position, shown, window, edge_gap());
-        let card = lines_widget(
-            &lines,
-            &labels,
-            Card {
-                size: shown,
-                scrolls: shown.height < size.height,
-                anim,
-                scroll_id: SCROLL_ID,
-            },
-            highlight,
-            state.open,
+        let row = |group: Group| top_of(&lines, Line::Group(group));
+        let arranged = arrange(
+            state.position,
+            size,
+            group
+                .as_ref()
+                .filter(|(_, lines, _)| !lines.is_empty())
+                .map(|(group, _, size)| (*size, row(*group))),
+            window,
         );
-        let mut layers = vec![positioned(origin, card)];
-        if let Some((group, group_lines, group_size)) =
-            group.as_ref().filter(|(_, lines, _)| !lines.is_empty())
+        let mut layers = Vec::new();
+        if let Some((origin, shown)) = arranged.menu {
+            let card = lines_widget(
+                &lines,
+                &labels,
+                Card {
+                    size: shown,
+                    scrolls: shown.height < size.height,
+                    anim,
+                    scroll_id: SCROLL_ID,
+                },
+                highlight,
+                state.open,
+            );
+            layers.push(positioned(origin, card));
+        }
+        if let (Some((_, group_lines, group_size)), Some((corner, group_shown))) =
+            (group.as_ref(), arranged.group)
         {
-            let group_shown = fit(*group_size, window, edge_gap());
-            let row_top = origin.y + menu_padding() + top_of(&lines, Line::Group(*group));
-            let corner = beside(origin, shown, group_shown, row_top, window);
             let card = lines_widget(
                 group_lines,
                 &labels,
@@ -3099,6 +3157,119 @@ mod tests {
         // Near the bottom: shifted up into the window.
         let corner = beside(Point::new(100.0, 400.0), menu, group, 650.0, window);
         assert!(corner.y + group.height <= window.height, "{corner:?}");
+    }
+
+    fn rect(origin: Point, size: Size) -> iced::Rectangle {
+        iced::Rectangle::new(origin, size)
+    }
+
+    /// Whether the cards of `arranged` lie inside `window` and do not overlap.
+    fn check_arranged(arranged: Arranged, window: Size, what: &str) {
+        let screen = iced::Rectangle::new(Point::ORIGIN, window);
+        let cards: Vec<_> = [arranged.menu, arranged.group]
+            .into_iter()
+            .flatten()
+            .map(|(origin, size)| rect(origin, size))
+            .collect();
+        assert!(!cards.is_empty(), "{what}: nothing is shown");
+        for card in &cards {
+            // A small margin for the float arithmetic.
+            assert!(
+                card.x >= -0.01
+                    && card.y >= -0.01
+                    && card.x + card.width <= screen.width + 0.01
+                    && card.y + card.height <= screen.height + 0.01,
+                "{what}: {card:?} leaves {window:?}"
+            );
+        }
+        if let [menu, group] = cards[..] {
+            assert!(
+                menu.intersection(&group)
+                    .is_none_or(|common| common.width < 0.01 || common.height < 0.01),
+                "{what}: {menu:?} and {group:?} overlap"
+            );
+        }
+    }
+
+    #[test]
+    fn no_card_overlaps_or_leaves_the_window() {
+        let keymap = Keymap::default();
+        // A menu with a host heading and every group: the tallest.
+        let mut full = state(true);
+        full.host = Some((1, true));
+        full.broadcast = Some((7, false));
+        let windows = [
+            Size::new(1100.0, 700.0),
+            Size::new(640.0, 360.0),
+            Size::new(320.0, 240.0),
+        ];
+        for percent in [100, 150, 200] {
+            dim::with_ui_scale(percent, || {
+                for window in windows {
+                    for group in Group::ALL {
+                        let mut open = full;
+                        open.open = Some(group);
+                        let lines = lines(&open, &keymap);
+                        let group_lines = group_lines(&open, &keymap, group);
+                        let size = lines_size(&lines);
+                        let group_size = (!group_lines.is_empty()).then(|| {
+                            (lines_size(&group_lines), top_of(&lines, Line::Group(group)))
+                        });
+                        // Right clicks all over the window, its corners and edges included.
+                        for fx in [0.0, 0.2, 0.4, 0.5, 0.6, 0.8, 1.0] {
+                            for fy in [0.0, 0.3, 0.5, 0.8, 1.0] {
+                                let position = Point::new(window.width * fx, window.height * fy);
+                                let arranged = arrange(position, size, group_size, window);
+                                let what =
+                                    format!("{group:?} at {position:?} in {window:?}, {percent} %");
+                                check_arranged(arranged, window, &what);
+                                assert_eq!(
+                                    arranged.group.is_some(),
+                                    group_size.is_some(),
+                                    "{what}: the group is shown"
+                                );
+                                // The menu goes only where a group stands in its place.
+                                assert!(arranged.menu.is_some() || arranged.group.is_some());
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn a_window_with_room_for_both_keeps_them_side_by_side_and_a_narrow_one_shows_the_group_alone()
+    {
+        dim::with_ui_scale(100, || {
+            let size = Size::new(280.0, 300.0);
+            let group = Some((Size::new(280.0, 200.0), 40.0));
+            // Room: both, the menu where the pointer is.
+            let wide = arrange(
+                Point::new(100.0, 50.0),
+                size,
+                group,
+                Size::new(1100.0, 700.0),
+            );
+            assert!(wide.menu.is_some_and(|(origin, _)| origin.x == 100.0) && wide.group.is_some());
+            // In the middle of a 640 px window neither side has room: the menu moves aside.
+            let middle = arrange(
+                Point::new(200.0, 50.0),
+                size,
+                group,
+                Size::new(640.0, 360.0),
+            );
+            assert!(
+                middle.menu.is_some() && middle.group.is_some(),
+                "{middle:?}"
+            );
+            // Too narrow for two cards: the group takes the menu's place.
+            let narrow = arrange(Point::new(20.0, 20.0), size, group, Size::new(400.0, 360.0));
+            assert!(
+                narrow.menu.is_none() && narrow.group.is_some(),
+                "{narrow:?}"
+            );
+        });
     }
 
     #[test]

@@ -848,6 +848,7 @@ mod tests {
         app.settings.notifications.desktop = true;
         let remote = app.focused().id;
         app.pane_mut(remote).expect("pane").launch = Some(crate::connection::Launch {
+            extras: Default::default(),
             host: "web01".into(),
             user: Some("admin".into()),
             connect: crate::hosts::Connect::Ssh,

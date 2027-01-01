@@ -637,6 +637,7 @@ mod tests {
         // A host pane: never.
         let pane = app.any_pane_mut(id).unwrap();
         pane.launch = Some(crate::connection::Launch {
+            extras: Default::default(),
             host: "web01".into(),
             user: None,
             connect: crate::hosts::Connect::Ssh,

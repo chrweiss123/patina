@@ -415,6 +415,7 @@ mod tests {
             lines: 10,
         };
         let launch = |host: &str| connection::Launch {
+            extras: Default::default(),
             host: host.to_owned(),
             user: None,
             connect: hosts::Connect::Ssh,

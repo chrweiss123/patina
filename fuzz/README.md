@@ -19,6 +19,7 @@ Targets (90):
 - `rule_placeholders`: The values put into a rule's command (first line: the command, then `name=value` lines): cleaned values are one shell word that reads back the same, a command never gets control characters or more than a pane takes at once, and what the check accepts renders
 - `layouts`: `layouts.toml` (saved layouts); write and read back, every layout opens as a valid session
 - `theme`: Custom colour scheme files (first line: file name stem, then the content)
+- `ssh_options`: The command line of a typed ssh connection as "Open SSH pane" takes it over (`-p`, `-l`, `-J`, `-i`, `user@host`): host, user, jump hops and identity path pass their checks, and the argument vector built from them holds nothing but those four options in front of `-- host`
 - `host_list`: The host list of "Open hosts" and the ssh/tsh command line of a pane
 - `link_guard`: The OSC 8 link guard (first line: target, then the visible text) and the URL helpers
 - `chord`: Shortcut texts and the keymap built from them
