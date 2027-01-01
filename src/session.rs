@@ -260,10 +260,10 @@ impl Listener {
     }
 
     /// The shell reported its folder: kept for the GUI, which looks when it needs it (the file
-    /// browser's following, see `files_follow.rs`), so no event. Kept with whether the shell
-    /// itself was in front of the terminal ([`shell_leads`]): a folder reported while ssh, mosh
-    /// or any other program runs in the shell (or in a replay of kept output) replaces the last
-    /// one but is never taken for a folder of this computer, also after that program ended.
+    /// browser's following, see `modules/files/follow.rs`), so no event. Kept with whether the
+    /// shell itself was in front of the terminal ([`shell_leads`]): a folder reported while ssh,
+    /// mosh or any other program runs in the shell (or in a replay of kept output) replaces the
+    /// last one but is never taken for a folder of this computer, also after that program ended.
     pub fn report_cwd(&self, cwd: crate::osc7::Cwd) {
         let pid = self.signals.shell_pid.load(Ordering::Acquire);
         let from_shell = !self.replaying() && shell_leads(pid);
@@ -1352,8 +1352,8 @@ impl Session {
     }
 
     /// Writes a password from the keyring straight to the PTY's master side (see
-    /// `password_app.rs`): not through the event loop's queue, whose copy of the bytes is freed
-    /// without being overwritten, and past everything that sees typed input (line buffer,
+    /// `modules/filler/app.rs`): not through the event loop's queue, whose copy of the bytes is
+    /// freed without being overwritten, and past everything that sees typed input (line buffer,
     /// broadcast, histories, the test record of [`Session::write`]). `false` when it could not
     /// be written whole (an idle or virtual session, a full PTY).
     pub fn write_secret(&self, bytes: &[u8]) -> bool {

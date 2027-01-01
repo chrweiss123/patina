@@ -76,7 +76,8 @@ pub enum Kind {
     Clipboard,
     /// A coding agent running in a pane (see `modules/agents/app.rs`).
     Agent,
-    /// A secret of the unlocked vault; only listed by "Secret details…" (see `secrets_app.rs`).
+    /// A secret of the unlocked vault; only listed by "Secret details…" (see
+    /// `modules/secrets/app.rs`).
     Secret,
 }
 
@@ -153,7 +154,7 @@ pub enum Command {
     PickClip(u64),
     /// Forget every entry of the clipboard history.
     ClearClips,
-    /// "Secret details…" and the secret card (see `secrets_app.rs`).
+    /// "Secret details…" and the secret card (see `modules/secrets/app.rs`).
     Secrets(crate::modules::secrets::app::Cmd),
     /// The settings dialog on one page.
     SettingsPage(Category),

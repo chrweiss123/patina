@@ -104,7 +104,7 @@ pub enum Category {
     Privacy,
     /// The entries of the password manager and its sources (KeePass and the others).
     SecretsEntries,
-    /// Patina Secrets: the vault (see `settings_secrets.rs`).
+    /// Patina Secrets: the vault (see `modules/secrets/settings.rs`).
     Secrets,
     /// Access to secrets by scripts.
     SecretsScripts,

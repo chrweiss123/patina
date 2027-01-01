@@ -87,7 +87,7 @@ pub struct Strip<'a, M> {
     pub git: Option<Element<'a, M>>,
     /// The pane's VPN pill ("VPN: office", see `vpn_app.rs`), shown first.
     pub vpn: Option<Element<'a, M>>,
-    /// The badges plugins name for the pane's host (API 4, `plugin_extend_app.rs`), shown
+    /// The badges plugins name for the pane's host (API 4), shown
     /// after the Git info.
     pub badges: Option<Element<'a, M>>,
     /// Which of the movable items follow the name, and in which order (customise mode).

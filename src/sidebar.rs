@@ -29,7 +29,7 @@ use crate::theme::{self, dim, ButtonKind};
 use crate::{App, Message, Win};
 
 /// Width of the sidebar (unscaled pixels). Plugin sidebars can be wider or narrower (see
-/// `plugin_sidebar_width.rs`).
+/// `App::sidebar_width`).
 pub(crate) const WIDTH: f32 = 340.0;
 
 /// What the sidebar can show.
@@ -39,7 +39,7 @@ pub enum Panel {
     Runbooks,
     /// The host cockpit (see `cockpit_app.rs`).
     Hosts,
-    /// The file browser (see `files_app.rs`).
+    /// The file browser (see `modules/files/app.rs`).
     Files,
     /// The AI assistant (see `ai/chat_app.rs`).
     Ai,
@@ -47,10 +47,10 @@ pub enum Panel {
     Agent,
     /// The semantic search (see `semsearch_app.rs`).
     Search,
-    /// A plugin's sidebar (see `plugin_panel_app.rs`; which one is in `Win::plugin_panel`).
+    /// A plugin's sidebar (see `plugin_app/view.rs`; which one is in `Win::plugin_panel`).
     Plugin,
     /// Remote access: shares, watched panes, connections and the emergency stop (see
-    /// `remote/share/app.rs`).
+    /// `modules/relay/share/app.rs`).
     Remote,
 }
 
