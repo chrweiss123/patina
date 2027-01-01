@@ -1552,7 +1552,7 @@ people's. The steps are in
   check it with, so it cannot tell which device a member is, nor link the
   members of one device at two relays.
 - **The operator can deny service:** withhold log entries or objects, serve
-  an older version of a single object, drop traffic or stop the relay.
+  an older version of a single object to a device that has not seen the newer one (a device that has, keeps it), drop traffic or stop the relay.
 - **The operator can smuggle devices in.** It can issue an admin code
   (`patina-relay admin-code`) and make a device of its own Admin (the log
   shows such an admin as `admin-by-code`), and it can add access keys to the
@@ -1700,7 +1700,7 @@ people's. The steps are in
   sharing what you shared with them. Pair with the level Own device or
   Trusted only where you mean it, and confirm only devices you expect.
 - **Withholding delays a removal.** The relay can withhold entries or
-  objects and serve an older version of a single object; clients see the
+  objects and serve an older version of a single object (not to a device that already saw the newer version: it keeps it); clients see the
   versions, not what is missing. A relay that withholds a Remove, a Block or
   a rights change from a writer can make it go on writing under the old key
   until it sees the entry, and the relay can show two groups of clients
