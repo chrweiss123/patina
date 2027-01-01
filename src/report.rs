@@ -258,8 +258,8 @@ const EXTRA_PATTERNS: [&str; 11] = [
     r"(?:[A-Za-z0-9_-]+\.)*[\p{L}\p{N}_-]*[^\x00-\x7F][\p{L}\p{N}_-]*(?:\.[\p{L}\p{N}_-]+)+",
     // A long value in the query of a link (keys, signatures, sessions under any name).
     r"[?&][A-Za-z0-9_.-]+=[A-Za-z0-9_%.+/~=-]{20,}",
-    // A WireGuard key.
-    r"[A-Za-z0-9+/]{43}=",
+    // A WireGuard key, the fingerprint of an ssh key and the base64 of an ssh public key.
+    r"[A-Za-z0-9+/]{43}=|\b(?:SHA256|MD5):[A-Za-z0-9+/=:]{16,}|\bAAAA[BCE][A-Za-z0-9+/]{30,}={0,2}",
 ];
 
 /// Cleans the parts of one report: the same value gets the same placeholder in all of them.
@@ -342,10 +342,65 @@ impl Cleaner {
             out += &masked[at..];
             masked = out;
         }
-        let mut out = self.redactor.text(&masked);
+        let mut out = mask_two_label_names(&self.redactor.text(&masked));
         crate::modules::secrets::vault::mask::redact_in_place(&mut out);
         out
     }
+}
+
+/// The top-level domains of two-label names (`acme.com`) that are masked; a file extension that is
+/// also a domain (`.rs`, `.sh`, `.py`, `.md`, `.pl`) is not in the list.
+const TWO_LABEL_TLDS: [&str; 34] = [
+    "com", "net", "org", "de", "eu", "io", "co", "uk", "fr", "nl", "ch", "at", "info", "biz",
+    "edu", "gov", "app", "dev", "cloud", "tech", "online", "site", "xyz", "ru", "cn", "jp", "us",
+    "ca", "au", "it", "es", "se", "no", "dk",
+];
+/// Names that stay: the documentation names and the places Patina itself names.
+const PUBLIC_NAMES: [&str; 6] = [
+    "example.com",
+    "example.org",
+    "example.net",
+    "github.com",
+    "githubusercontent.com",
+    "patina-cli.eu",
+];
+
+/// Masks names of two labels (`acme.com`, `corp.de`): the redaction takes names of three labels
+/// and more, and a domain of the user's work is as telling as a host. Words that only look like
+/// one (`patina.log`, `main.rs`) stay, as do [`PUBLIC_NAMES`].
+fn mask_two_label_names(text: &str) -> String {
+    let in_name = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '_');
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        let start = rest.find(in_name).unwrap_or(rest.len());
+        out += &rest[..start];
+        rest = &rest[start..];
+        let len = rest.find(|c: char| !in_name(c)).unwrap_or(rest.len());
+        let run = &rest[..len];
+        let name = run.trim_end_matches(['.', '-']);
+        let masked = match name.split_once('.') {
+            Some((first, last)) => {
+                !first.is_empty()
+                    && !last.contains('.')
+                    && TWO_LABEL_TLDS
+                        .iter()
+                        .any(|tld| tld.eq_ignore_ascii_case(last))
+                    && !PUBLIC_NAMES
+                        .iter()
+                        .any(|known| known.eq_ignore_ascii_case(name))
+            }
+            None => false,
+        };
+        if masked {
+            out += "[REDACTED]";
+            out += &run[name.len()..];
+        } else {
+            out += run;
+        }
+        rest = &rest[len..];
+    }
+    out
 }
 
 /// The folders of the home that tell what the user works on are hidden: `~/projects/acme/x`
@@ -365,6 +420,22 @@ fn hide_paths(text: &str) -> String {
         "/Users/",
     ];
     const KEPT: [&str; 4] = [".config", ".local", ".cache", ".var"];
+    // Where a site, a customer or a project has a folder of its own: only that folder is
+    // hidden, the rest of the path stays (`/opt/[path]/bin`), except the places of the system
+    // and of Patina.
+    const SHALLOW: [&str; 4] = ["/opt/", "/var/www/", "/var/lib/", "/tmp/"];
+    const SHALLOW_KEPT: [&str; 10] = [
+        "patina",
+        "flatpak",
+        "snapd",
+        "dpkg",
+        "pacman",
+        "rpm",
+        "systemd",
+        "dbus",
+        "apt",
+        "NetworkManager",
+    ];
     let on_path = |c: char| c.is_alphanumeric() || matches!(c, '/' | '_' | '-' | '.' | '~');
     let ends = |c: char| {
         c.is_whitespace()
@@ -383,6 +454,7 @@ fn hide_paths(text: &str) -> String {
             .then(|| {
                 PLACES
                     .iter()
+                    .chain(&SHALLOW)
                     .find(|place| rest.starts_with(**place))
                     .copied()
                     .or_else(|| rest.starts_with("~/").then_some("~/"))
@@ -405,6 +477,15 @@ fn hide_paths(text: &str) -> String {
         if first.is_empty() {
             out += place;
             at += place.len();
+        } else if SHALLOW.contains(&place) {
+            if first.starts_with('.') || SHALLOW_KEPT.contains(&first) {
+                out += &rest[..end];
+            } else {
+                out += place;
+                out += "[path]";
+                out += &rest[place.len() + first.len()..end];
+            }
+            at += end;
         } else if place == "~/" && KEPT.contains(&first) {
             out += &rest[..end];
             at += end;
@@ -465,11 +546,8 @@ pub fn log_tail(dir: &Path, max: usize) -> Vec<String> {
 )]
 fn check_config_output() -> String {
     let failed = |why: String| format!("(patina --check-config could not be run: {why})");
-    let exe = match std::env::current_exe() {
-        Ok(exe) => exe,
-        Err(err) => return failed(err.to_string()),
-    };
-    let mut child = match Command::new(exe)
+    // Not `current_exe()`: after a package upgrade that names a file that is gone (`… (deleted)`).
+    let mut child = match Command::new("/proc/self/exe")
         .arg("--check-config")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -891,6 +969,48 @@ mod tests {
     }
 
     #[test]
+    fn nothing_personal_survives_the_second_round_of_probes() {
+        let mut cleaner = Cleaner::new(&identity());
+        let mut leaks = Vec::new();
+        for (line, secret) in [
+            // Other spellings of an address.
+            ("peer 192.168.010.077:2222 closed", "168"),
+            ("peer 192.168.10.77/24 up", "10.77"),
+            ("gateway=10.20.30.1,dns=10.20.30.2", "10.20.30"),
+            // Secrets in headers, flags, URLs and dumps.
+            ("Cookie: sid=9f8e7d6c5b4a; theme=dark", "9f8e7d6c5b4a"),
+            ("Set-Cookie: session=abcDEF123456; Path=/", "abcDEF123456"),
+            ("wifi 802-11-wireless-security.psk: s3cr3tpassphrase", "s3cr3tpassphrase"),
+            ("psk=s3cr3tpassphrase", "s3cr3tpassphrase"),
+            ("docker login -u mira -p s3cr3tpw registry.example.org", "s3cr3tpw"),
+            ("sshpass -p s3cr3tpw ssh x", "s3cr3tpw"),
+            ("mysql -u root -ps3cr3tpw db", "s3cr3tpw"),
+            ("export GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789", "abcdefghijklmnop"),
+            ("AWS_ACCESS_KEY_ID=AKIAABCDEFGHIJKLMNOP", "AKIAABCDEF"),
+            ("\"client_secret\": \"abc123def456\"", "abc123def456"),
+            ("password = 'x y z'", "x y z"),
+            ("pass: hunter2", "hunter2"),
+            ("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&issuer=y", "JBSWY3DP"),
+            ("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDyour0wnPublicKeyMaterial0123456789abcd mira@box", "AAAAC3Nza"),
+            ("SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s", "uNiVztks"),
+            // A private key, line by line.
+            ("-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\n-----END OPENSSH PRIVATE KEY-----", "b3BlbnNzaC1r"),
+            // Names in other shapes.
+            ("Accepted publickey for mira.kovac from 10.0.0.2", "kovac"),
+            ("uid=1000(mira.kovac) gid=1000(mira.kovac)", "kovac"),
+            ("/home/mira.kovac%2Fprojects", "kovac"),
+            ("file:///home/mira%2Ekovac/x", "kovac"),
+            ("user=Mira.Kovac@LAB-STATION", "kovac"),
+        ] {
+            let cleaned = cleaner.clean(line);
+            if cleaned.to_lowercase().contains(&secret.to_lowercase()) {
+                leaks.push(format!("{line:?} -> {cleaned:?}"));
+            }
+        }
+        assert!(leaks.is_empty(), "leaks:\n{}", leaks.join("\n"));
+    }
+
+    #[test]
     fn the_extra_patterns_all_compile_and_stay_off_ordinary_text() {
         let sources: Vec<String> = EXTRA_PATTERNS.iter().map(|p| (*p).to_owned()).collect();
         let (compiled, errors) = compile_custom(&sources);
@@ -934,6 +1054,31 @@ mod tests {
             hide_paths("/usr/home/x /etc/mnt/y"),
             "/usr/home/x /etc/mnt/y"
         );
+    }
+
+    #[test]
+    fn two_label_names_and_the_folders_of_sites_and_projects_are_masked() {
+        let mut cleaner = Cleaner::new(&identity());
+        let cleaned = cleaner.clean(
+            "GET https://Acme.com/x; mail corp.de. db_main.io, see acme-shop.eu:443\n\
+             cd /opt/acme-erp/bin; /var/www/shop.acme/public /var/lib/customer-x/data \
+             /tmp/projekt-globex/out \"/tmp/my proj/a\"",
+        );
+        for leak in [
+            "cme", "corp", "db_main", "erp", "shop", "customer", "globex", "my proj",
+        ] {
+            assert!(!cleaned.to_lowercase().contains(leak), "{leak}: {cleaned}");
+        }
+        // What stays: documentation names, Patina's own, files, system and Patina folders.
+        for keep in [
+            "see https://example.com/docs and example.org, example.NET",
+            "https://github.com/chrweiss123/patina/issues github.com",
+            "main.rs patina.log settings.toml setup.py README.md v3.3.0 e.g. 1.2.3",
+            "/opt/patina/bin /var/lib/flatpak/app /tmp/.mount_patinaX/usr /var/lib /tmp/",
+        ] {
+            assert_eq!(cleaner.clean(keep), keep, "{keep}");
+        }
+        assert_eq!(hide_paths("/opt/acme/bin/x"), "/opt/[path]/bin/x");
     }
 
     #[test]

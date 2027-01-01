@@ -153,6 +153,21 @@ F /dev/sda1 1000 900 100 90% /mnt/my disk\r\nF /dev/sda2 1000 999 1 99% /x\r\nR 
 }
 
 #[test]
+fn startup_output_of_the_host_before_the_head_line_is_dropped() {
+    let banner = "Welcome to web01\nos Windows\ncores 99\nF /dev/x 1 1 1 99% /bad\n\n";
+    let snap = linux(&format!("{banner}{DEBIAN}"));
+    assert_eq!(snap, linux(DEBIAN));
+    assert!(!snap.disks.iter().any(|d| d.mount == "/bad"));
+    // A head line further down than the allowance is not found.
+    let late = format!("{}{DEBIAN}", "noise\n".repeat(HEAD_LINES));
+    assert_eq!(parse(&late), None);
+    let edge = format!("{}{DEBIAN}", "noise\n".repeat(HEAD_LINES - 1));
+    assert!(parse(&edge).is_some());
+    // Without a head line the banner's text is never taken for output.
+    assert_eq!(parse("os Windows\ncores 4\n"), None);
+}
+
+#[test]
 fn huge_and_long_outputs_are_cut() {
     // Too large: not read at all.
     let huge = format!(
@@ -420,7 +435,17 @@ fn the_direct_session_has_no_question_no_forwarding_and_the_constant_command() {
             "web01".to_owned(),
         ],
     };
-    let args = direct_argv(&target);
+    let old = direct_argv(&target, false);
+    assert!(!old.iter().any(|a| a.starts_with("SessionType")));
+    let args = direct_argv(&target, true);
+    for option in [
+        "SessionType=default",
+        "ForkAfterAuthentication=no",
+        "StdinNull=yes",
+    ] {
+        assert!(args.contains(&option.to_owned()), "{option}");
+    }
+    let args = direct_argv(&target, false);
     assert_eq!(args.last().map(String::as_str), Some(COMMAND));
     assert_eq!(
         args[args.len() - 5..args.len() - 1],
@@ -520,4 +545,38 @@ fn a_host_is_told_by_name_user_and_way_not_by_address_alone() {
         ..launch("web01", None)
     };
     assert_ne!(identity(&other_port), identity(&launch("web01", None)));
+}
+
+#[test]
+fn nothing_a_host_prints_reaches_the_card_as_control_or_reordering_text() {
+    // Escape and OSC sequences, a bidi override, zero-width and tag characters, placeholders
+    // of our own texts, and lines that try to pass as other lines: every name and mount point
+    // that is shown is one short clean line.
+    let evil = "a\u{1b}]0;owned\u{7}\u{202E}gpj\u{200B}\u{2066}{count}{list}\u{1b}[2J";
+    let text = format!(
+        "@patina 1\nos Linux\nS yes\nU {evil}.service loaded failed failed x\n\
+F /dev/sda1 100 99 1 99% /mnt/{evil}\nF /dev/sda2 100 98 2 98% /{evil}/{evil}\nR yes\n"
+    );
+    let snap = linux(&text);
+    let lines = report(&snap, &all(), 50);
+    let mut shown: Vec<&str> = lines.iter().map(|l| l.detail.as_str()).collect();
+    shown.extend(lines.iter().map(|l| l.short.as_str()));
+    let compact = compact(&lines);
+    shown.push(&compact);
+    for text in shown {
+        assert!(
+            !text
+                .chars()
+                .any(|c| c.is_control() || crate::cleantext::is_invisible_format(c)),
+            "{text:?}"
+        );
+        assert!(text.chars().count() < 400, "{text:?}");
+    }
+    // The kernel name of another system is cleaned the same way.
+    let Some(Parsed::Other(name)) = parse(&format!("@patina 1\nos {evil}\n")) else {
+        panic!()
+    };
+    assert!(!name
+        .chars()
+        .any(|c| c.is_control() || crate::cleantext::is_invisible_format(c)));
 }

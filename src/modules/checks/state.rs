@@ -32,6 +32,8 @@ pub const MAX_OUTPUT: usize = 64 * 1024;
 /// Most lines and longest line (bytes) the parser reads.
 pub const MAX_LINES: usize = 400;
 pub const MAX_LINE: usize = 1024;
+/// The head line must be among the first lines (what the host's startup output may take).
+const HEAD_LINES: usize = 20;
 /// Most failed units and file systems kept.
 pub const MAX_UNITS: usize = 50;
 pub const MAX_DISKS: usize = 64;
@@ -179,8 +181,8 @@ pub enum Parsed {
     Other(String),
 }
 
-/// Reads the output of [`COMMAND`]. `None`: it is not its output (no head line, too large, no
-/// kernel name).
+/// Reads the output of [`COMMAND`]. `None`: it is not its output (no head line among the first
+/// [`HEAD_LINES`], too large, no kernel name).
 pub fn parse(output: &str) -> Option<Parsed> {
     if output.len() > MAX_OUTPUT {
         return None;
@@ -190,9 +192,12 @@ pub fn parse(output: &str) -> Option<Parsed> {
         .take(MAX_LINES)
         .map(|line| line.trim_end_matches('\r'))
         .filter(|line| line.len() <= MAX_LINE);
-    if lines.find(|line| !line.trim().is_empty())?.trim() != "@patina 1" {
-        return None;
-    }
+    // A startup file or banner of the host may print before the command does: what precedes the
+    // head line (within its first `HEAD_LINES` lines) is dropped, never read and never shown.
+    lines
+        .by_ref()
+        .take(HEAD_LINES)
+        .find(|line| line.trim() == "@patina 1")?;
     let mut snap = Snapshot::default();
     let mut os = None;
     let mut units: Vec<String> = Vec::new();
@@ -357,6 +362,28 @@ fn disk(rest: &str) -> Option<(String, u64, u64, Disk)> {
         percent,
     };
     Some(((*device).to_owned(), total, used, disk))
+}
+
+impl Snapshot {
+    /// The snapshot without the names the host chose (units, mount points): what presentation
+    /// mode shows of it (`nginx.service` or `/srv/client-x` may tell who a server belongs to).
+    pub fn without_names(&self) -> Snapshot {
+        Snapshot {
+            units: self
+                .units
+                .as_ref()
+                .map(|units| units.iter().map(|_| "[unit]".to_owned()).collect()),
+            disks: self
+                .disks
+                .iter()
+                .map(|disk| Disk {
+                    mount: "[path]".to_owned(),
+                    percent: disk.percent,
+                })
+                .collect(),
+            ..self.clone()
+        }
+    }
 }
 
 /// One line of the card: what a check found.
@@ -686,8 +713,13 @@ const DIRECT_OPTIONS: [&str; 30] = [
 
 /// `ssh <DIRECT_OPTIONS> [-l user] -- host COMMAND` (the target is the validated one of the
 /// host, `[-l user] -- host`).
-pub fn direct_argv(target: &Target) -> Vec<String> {
+pub fn direct_argv(target: &Target, new_options: bool) -> Vec<String> {
     let mut args: Vec<String> = DIRECT_OPTIONS.iter().map(|o| (*o).to_owned()).collect();
+    // The same options as the shared path (a configuration with `SessionType none` or
+    // `ForkAfterAuthentication yes` would otherwise give no output or leave ssh behind).
+    if new_options {
+        args.extend(engine::NEW_CHANNEL_OPTIONS.iter().map(|o| (*o).to_owned()));
+    }
     args.extend(target.args.iter().cloned());
     args.push(COMMAND.to_owned());
     args
@@ -695,7 +727,7 @@ pub fn direct_argv(target: &Target) -> Vec<String> {
 
 /// The run of a click without a shared connection: a session of its own.
 pub fn run_direct(target: &Target, timeout: Duration, cancel: &Cancel) -> Outcome {
-    let args = direct_argv(target);
+    let args = direct_argv(target, engine::ssh_knows_new_options(target, cancel));
     match engine::run_program_with(&target.program, &args, timeout, MAX_OUTPUT, cancel, true) {
         // ssh's own failure (no login, no host key, no route): its error output says which.
         Ended::Exit(Some(255) | None, text) => Outcome::Failed(failure_of(&text)),

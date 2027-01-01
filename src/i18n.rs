@@ -366,12 +366,31 @@ fn german() -> &'static HashMap<&'static str, &'static str> {
     })
 }
 
-/// Replaces `{name}` placeholders in a (translated) template.
+/// Replaces `{name}` placeholders in a (translated) template, in one pass: a value that holds
+/// `{other}` (a unit name or a message from a remote host) is not expanded again.
 pub fn fill(template: &str, args: &[(&str, &str)]) -> String {
-    args.iter()
-        .fold(template.to_owned(), |text, (name, value)| {
-            text.replace(&format!("{{{name}}}"), value)
-        })
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let tail = &rest[open + 1..];
+        let arg = args.iter().find(|(name, _)| {
+            tail.strip_prefix(name)
+                .is_some_and(|after| after.starts_with('}'))
+        });
+        match arg {
+            Some((name, value)) => {
+                out.push_str(value);
+                rest = &tail[name.len() + 1..];
+            }
+            None => {
+                out.push('{');
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// A count as text: `one` for exactly one, otherwise `many` with `{count}` filled in, both
@@ -521,6 +540,19 @@ pub(crate) mod tests {
             fill("a {x} b {y} {x}", &[("x", "1"), ("y", "2")]),
             "a 1 b 2 1"
         );
+    }
+
+    #[test]
+    fn a_filled_value_is_never_expanded_again() {
+        // A unit name or an error text of a remote host may hold a placeholder of the template.
+        assert_eq!(
+            fill("{url}: {error}", &[("url", "x{error}y"), ("error", "bad")]),
+            "x{error}y: bad"
+        );
+        assert_eq!(fill("{a}{b}", &[("a", "{b}"), ("b", "{a}")]), "{b}{a}");
+        // Unknown and unclosed braces stay; multi-byte text is intact.
+        assert_eq!(fill("{ {z} {x", &[("x", "ü")]), "{ {z} {x");
+        assert_eq!(fill("ö{x}ä{", &[("x", "ü")]), "öüä{");
     }
 
     #[test]
@@ -750,6 +782,17 @@ pub(crate) mod tests {
             "Tragen Sie",
             "Ihnen",
             "Ihrer IOC",
+            "Ihre Antwort",
+            "Ihr Kürzel",
+            "Ihrer Freigabe",
+            "Ihrer Administration",
+            "bis Sie ",
+            "wählen Sie ",
+            "wo Sie ",
+            "die Sie ",
+            "den Sie ",
+            "Darf Sie ",
+            ": Sie entscheiden",
         ];
         let mut texts: Vec<(String, String)> = Vec::new();
         let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/i18n");

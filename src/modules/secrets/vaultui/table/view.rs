@@ -550,7 +550,8 @@ fn place_cell<'a>(place: &str, cells: usize) -> Element<'a, Message> {
     if short == full {
         return cell.into();
     }
-    let help = crate::cleantext::ellipsize_after(&full, 1000);
+    // The whole address, but never a `user:password@` in it (the cell hides it too).
+    let help = crate::cleantext::ellipsize_after(&short_place(&full, 1000), 1000);
     crate::tip::tip(cell, help, crate::tip::Position::Bottom)
 }
 

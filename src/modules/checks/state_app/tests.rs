@@ -205,6 +205,31 @@ fn without_a_shared_connection_nothing_runs_by_itself_and_the_card_offers_the_bu
     assert_eq!(calls.len(), 1);
     assert!(calls[0].contains(&"BatchMode=yes".to_owned()));
     assert!(!calls[0].iter().any(|a| a.starts_with("ControlPath=")));
+    // An ssh of 8.7 or newer (its `-G` names `sessiontype`) gets the options that keep the
+    // session a plain command whatever the user's configuration says; an older one does not.
+    assert!(!calls[0].iter().any(|a| a.starts_with("SessionType")));
+    fs::write(setup.checks.0.join("newssh"), "").unwrap();
+    // A banner of the host's startup files in front of the output does not spoil it.
+    fs::write(
+        setup.checks.0.join("state"),
+        "Last login: yesterday\nos Windows\n@patina 1\nos Linux\ncores 2\n",
+    )
+    .unwrap();
+    let target = app.state_target(&launch("web01.example.com")).unwrap();
+    let outcome = state::run_direct(&target, Duration::from_secs(20), &Cancel::default());
+    let Outcome::Linux(snap) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(snap.cores, Some(2));
+    let calls = state_calls(&setup);
+    assert_eq!(calls.len(), 2);
+    for option in [
+        "SessionType=default",
+        "ForkAfterAuthentication=no",
+        "StdinNull=yes",
+    ] {
+        assert!(calls[1].contains(&option.to_owned()), "{option}");
+    }
 }
 
 #[test]
@@ -504,6 +529,14 @@ fn presentation_mode_masks_host_names_in_the_state_lines() {
         texts.iter().any(|t| t.contains("Failed services")),
         "{texts:?}"
     );
+    // The names the host chose (units, mount points) are not shown at all, the counts are.
+    assert!(
+        !texts
+            .iter()
+            .any(|t| t.contains("backup-") || t.contains("b.service") || t.contains("/var")),
+        "{texts:?}"
+    );
+    assert!(texts.iter().any(|t| t.contains("[unit]")), "{texts:?}");
 }
 
 /// Writes the pictures of the host card (EN and DE, dark and light) to `PATINA_SHOT_DIR`:

@@ -38,7 +38,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "Also used by {others}; your shortcut wins.",
-        "Auch belegt durch {others}; Ihr Kürzel hat Vorrang.",
+        "Auch belegt durch {others}; dein Kürzel hat Vorrang.",
     ),
     (
         "Same shortcut as {others}.",

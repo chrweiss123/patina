@@ -20,7 +20,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "Also runs commands from your allow list without asking.",
-        "Führt auch Befehle von Ihrer Freigabeliste ohne Rückfrage aus.",
+        "Führt auch Befehle von deiner Freigabeliste ohne Rückfrage aus.",
     ),
     (
         "Runs every command without asking. Live hosts still ask.",
@@ -126,7 +126,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "There is no time limit: it lasts until you stop it.",
-        "Es gibt kein Zeitlimit: Der Modus gilt, bis Sie ihn beenden.",
+        "Es gibt kein Zeitlimit: Der Modus gilt, bis du ihn beendest.",
     ),
     (
         "Live hosts still ask every time. Credentials stay closed.",
@@ -184,7 +184,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Panes the AI may read at the start", "Panes, die die KI zu Beginn lesen darf"),
     (
         "Which panes a new run reads. You can change it before each run in the panel; \"Chosen panes\" is picked there. At most 8 panes.",
-        "Welche Panes ein neuer Durchlauf liest. Vor jedem Durchlauf im Panel änderbar; „Gewählte Panes“ wählen Sie dort. Höchstens 8 Panes.",
+        "Welche Panes ein neuer Durchlauf liest. Vor jedem Durchlauf im Panel änderbar; „Gewählte Panes“ wählst du dort. Höchstens 8 Panes.",
     ),
     ("Event hints", "Ereignis-Hinweise"),
     (

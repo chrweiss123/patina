@@ -1133,7 +1133,8 @@ every key.
   kinds only, numbers range-checked, at most 50 units and 64 file systems, names cut to one short
   line, the error output of the session ignored; a fuzz target (`system_state`) covers the parser.
   Nothing in it runs, opens or is sent anywhere. 10 seconds, no retry, one run per host at a
-  time, the result kept 5 minutes per host identity. Presentation mode masks what is shown.
+  time, the result kept 5 minutes per host identity. Presentation mode masks what is shown and hides
+  the names of units and mount points (see [the review](docs/security-review-3.3.md)).
 
 ## Host info (2.1)
 
@@ -1162,7 +1163,9 @@ every key.
   every jump hop checked as for any host and the identity path absolute, free of control
   characters and, when the pane opens, a regular file of the user. `-o`, `-F` and anything
   else is never passed on; a value that fails a check opens no pane. The path is not logged
-  or shown. The fuzz target `ssh_options` covers the parser.
+  or shown. A command line longer than what is read of `/proc` is not read at all, never cut.
+  The fuzz target `ssh_options` covers the parser. The [review of 3.3](docs/security-review-3.3.md)
+  lists what was attacked and what was fixed.
 
 ## Remote access, relays and live sharing (2.0)
 
@@ -1549,7 +1552,7 @@ people's. The steps are in
   check it with, so it cannot tell which device a member is, nor link the
   members of one device at two relays.
 - **The operator can deny service:** withhold log entries or objects, serve
-  an older version of a single object, drop traffic or stop the relay.
+  an older version of a single object to a device that has not seen the newer one (a device that has, keeps it), drop traffic or stop the relay.
 - **The operator can smuggle devices in.** It can issue an admin code
   (`patina-relay admin-code`) and make a device of its own Admin (the log
   shows such an admin as `admin-by-code`), and it can add access keys to the
@@ -1697,7 +1700,7 @@ people's. The steps are in
   sharing what you shared with them. Pair with the level Own device or
   Trusted only where you mean it, and confirm only devices you expect.
 - **Withholding delays a removal.** The relay can withhold entries or
-  objects and serve an older version of a single object; clients see the
+  objects and serve an older version of a single object (not to a device that already saw the newer version: it keeps it); clients see the
   versions, not what is missing. A relay that withholds a Remove, a Block or
   a rights change from a writer can make it go on writing under the old key
   until it sees the entry, and the relay can show two groups of clients
@@ -2350,10 +2353,9 @@ for a change to the documentation alone only the documentation checks):
   `ci/test_release_caches.py`.
 - The package repositories are built in a dry run with a throwaway key and
   installed from on six systems, which must refuse a tampered copy because of
-  its signature. On five systems the last 2.x release from the
-  package repositories is upgraded to the new package; the first start of the new
-  Patina (`patina --first-start`) must rename the old folders to `<name>.vor-3.0`
-  without changing one of their files, and must read none of them.
+  its signature. On five systems an earlier 3.x release from the
+  package repositories is upgraded to the new package; the new Patina must read the files
+  of that release without a notice and change none of them, byte for byte.
 - A release is only published when the tests, stress tests, conformance
   tests, lint, dependency checks, fuzzing, packages, smoke and upgrade tests,
   plugin examples, the documentation and the repository build and smoke tests pass,

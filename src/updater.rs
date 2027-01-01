@@ -512,6 +512,7 @@ fn detect_package_kind() -> InstallKind {
     let Ok(exe) = std::env::current_exe() else {
         return InstallKind::Manual;
     };
+    let exe = without_deleted_mark(exe);
     let env = launch_env();
     if let Some(path) = appimage_path(env.appimage.as_deref(), env.appdir.as_deref(), &exe) {
         return InstallKind::AppImage(path);
@@ -543,6 +544,23 @@ fn detect_package_kind() -> InstallKind {
         InstallKind::Arch
     } else {
         InstallKind::Manual
+    }
+}
+
+/// Linux names the file of a running program `<path> (deleted)` once a package upgrade has
+/// replaced it (apt, dnf and pacman do, while the window stays open): the path without the mark
+/// is the new file of the package, which the package manager knows. Without this, every check
+/// after such an upgrade found an unknown installation and gave the hint of a tarball.
+fn without_deleted_mark(exe: PathBuf) -> PathBuf {
+    if exe.exists() {
+        return exe;
+    }
+    match exe
+        .to_str()
+        .and_then(|text| text.strip_suffix(" (deleted)"))
+    {
+        Some(path) => PathBuf::from(path),
+        None => exe,
     }
 }
 
@@ -1949,6 +1967,23 @@ mod tests {
     }
 
     #[test]
+    fn a_program_file_replaced_by_an_upgrade_is_still_found_by_its_path() {
+        let temp = crate::test_dir::TempDir::new();
+        let file = temp.path().join("patina");
+        fs::write(&file, b"new").unwrap();
+        let mark = temp.path().join("patina (deleted)");
+        assert_eq!(without_deleted_mark(mark.clone()), file);
+        assert_eq!(without_deleted_mark(file.clone()), file);
+        // A file that really has this name (and nothing else is there) stays as it is.
+        fs::remove_file(&file).unwrap();
+        fs::write(&mark, b"x").unwrap();
+        assert_eq!(without_deleted_mark(mark.clone()), mark);
+        // Nothing to strip: unchanged.
+        let other = temp.path().join("gone");
+        assert_eq!(without_deleted_mark(other.clone()), other);
+    }
+
+    #[test]
     fn the_pacman_database_tells_the_arch_package_apart() {
         let temp = crate::test_dir::TempDir::new();
         let db = temp.path().join("local");
@@ -2692,6 +2727,82 @@ mod tests {
         assert!(!redirect_allowed("https://evil.example/secret")
             .unwrap_err()
             .contains("evil"));
+    }
+
+    #[test]
+    fn odd_spellings_cannot_smuggle_another_host_past_the_redirect_list() {
+        // What the checker reads is what the client connects to (one parser for both), and
+        // whatever the parser does not take as plain is refused.
+        for bad in [
+            "https://evil.example\\@github.com/x",
+            "https://github.com\\@evil.example/x",
+            "https://evil.example#@github.com/x",
+            "https://evil.example?@github.com/x",
+            "https://github.com:443@evil.example/x",
+            "https://github.com:443:8080/x",
+            "https://github.com:0/x",
+            "https://github.com%2eevil.example/x",
+            "https://github%2ecom/x",
+            "https://github.com%00.evil.example/x",
+            "https://github.com\t.evil.example/x",
+            "https://github.com /x",
+            "https://\u{ff47}ithub.com/x",
+            "https://github.com\u{2024}evil.example/x",
+            "https://github.com。evil.example/x",
+            "https://xn--github-3ya.com/x",
+            "https:github.com/x",
+            "https:///github.com/x",
+            "https:/github.com/x",
+            "HTTPS://evil.example/x",
+            "https://api.github.com.evil.example/x",
+            "https://.github.com/x",
+            "https://objects.githubusercontent.com.evil.example/x",
+            "https://[::ffff:140.82.112.3]/x",
+            "https://0x8c.0x52.0x70.0x03/x",
+            "https://github.com.:443/x",
+            "https://user@github.com/x",
+            ":@github.com",
+        ] {
+            assert!(redirect_allowed(bad).is_err(), "{bad:?}");
+        }
+        // Mixed case and the explicit default port are fine.
+        assert_eq!(
+            redirect_allowed("https://OBJECTS.githubusercontent.COM:443/x"),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_location_is_never_resolved_against_another_host_than_the_current_one() {
+        // A relative target stays on the server that sent it; anything that is not a plain
+        // path is refused before the list even looks at it.
+        let at = "https://github.com/a";
+        for location in [
+            "//evil.example/x",
+            "\\\\evil.example\\x",
+            "/\\evil.example/x",
+            "x",
+            "?a=b",
+            "#x",
+            "HTTPS://evil.example/x",
+            "ftp://github.com/x",
+            "data:text/plain,x",
+            " https://github.com/x",
+        ] {
+            let allowed = redirect_url(at, location).and_then(|next| {
+                assert!(
+                    next.starts_with("https://github.com/") || next.contains("://"),
+                    "{location:?} -> {next:?}"
+                );
+                redirect_allowed(&next).map(|()| next)
+            });
+            if let Ok(next) = allowed {
+                assert!(
+                    next.starts_with("https://github.com/"),
+                    "{location:?} -> {next:?}"
+                );
+            }
+        }
     }
 
     #[test]

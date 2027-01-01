@@ -1,0 +1,53 @@
+# Patina layouts. Open them from the command palette (Ctrl+Shift+P) or the menu at "+".
+# Host panes keep only host and user name; they open disconnected and never connect by themselves.
+# page: the panes of a tab as the JSON of a layout page (tree with weights, the focused pane;
+# the state of a terminal is cwd, name, profile, excluded and, for a host pane, launch).
+# window: the window of a tab (1, 2, ...) in a layout of several windows; absent: 1.
+# shown = true: the tab a window shows when it opens (absent: "active" or the first tab).
+version = 1
+
+[[layout]]
+name = "Ops"
+active = 1
+
+[[layout.tab]]
+name = "Logs"
+color = "copper"
+pinned = true
+protected = true
+page = "{\"focus\":1,\"format\":1,\"id\":1,\"root\":{\"id\":1,\"kind\":\"terminal\",\"state\":{\"cwd\":null,\"name\":null},\"type\":\"leaf\"},\"title\":null}"
+
+[[layout.tab]]
+name = "Teleport"
+page = "{\"focus\":1,\"format\":1,\"id\":1,\"root\":{\"id\":1,\"kind\":\"terminal\",\"state\":{\"cwd\":null,\"name\":null},\"type\":\"leaf\"},\"title\":null}"
+
+[[layout]]
+name = "Plain"
+active = 0
+
+[[layout.tab]]
+page = "{\"focus\":1,\"format\":1,\"id\":1,\"root\":{\"id\":1,\"kind\":\"terminal\",\"state\":{\"cwd\":null,\"name\":null},\"type\":\"leaf\"},\"title\":null}"
+
+[[layout]]
+name = "Two windows"
+active = 0
+
+[[layout.tab]]
+window = 1
+name = "Edit"
+page = "{\"focus\":1,\"format\":1,\"id\":1,\"root\":{\"id\":1,\"kind\":\"terminal\",\"state\":{\"cwd\":null,\"name\":null},\"type\":\"leaf\"},\"title\":null}"
+
+[[layout.tab]]
+window = 1
+page = "{\"focus\":1,\"format\":1,\"id\":1,\"root\":{\"id\":1,\"kind\":\"terminal\",\"state\":{\"cwd\":null,\"name\":null},\"type\":\"leaf\"},\"title\":null}"
+
+[[layout.tab]]
+window = 2
+page = "{\"focus\":1,\"format\":1,\"id\":1,\"root\":{\"id\":1,\"kind\":\"terminal\",\"state\":{\"cwd\":null,\"name\":null},\"type\":\"leaf\"},\"title\":null}"
+
+[[layout.tab]]
+window = 2
+shown = true
+name = "Monitor"
+color = "blue"
+page = "{\"focus\":1,\"format\":1,\"id\":1,\"root\":{\"id\":1,\"kind\":\"terminal\",\"state\":{\"cwd\":null,\"name\":null},\"type\":\"leaf\"},\"title\":null}"

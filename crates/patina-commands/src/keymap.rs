@@ -309,6 +309,16 @@ impl Keymap {
     /// and arguments of the first binding the command has, else it applies everywhere. Reserved chords are refused. The chord may be
     /// one another command uses: [`Keymap::conflicts`] then shows it, and the user's wins.
     pub fn rebind(&mut self, command: &CommandId, chord: Option<Chord>) -> Result<(), BindError> {
+        self.rebind_taking(command, chord, true)
+    }
+
+    /// [`Keymap::rebind`]; `evict` false leaves the user's other commands on the chord alone.
+    fn rebind_taking(
+        &mut self,
+        command: &CommandId,
+        chord: Option<Chord>,
+        evict: bool,
+    ) -> Result<(), BindError> {
         if let Some(c) = &chord {
             c.check_assignable()?;
         }
@@ -337,7 +347,8 @@ impl Keymap {
                 // run. The loser is a removed shortcut, so a restart reads the same keymap.
                 let mut losers = BTreeSet::new();
                 self.bindings.retain(|b| {
-                    let loses = b.source == Source::User
+                    let loses = evict
+                        && b.source == Source::User
                         && b.chord == chord
                         && &b.command != command
                         && b.when.may_overlap(&when);
@@ -452,7 +463,18 @@ impl Keymap {
             key: key.chars().take(128).collect(),
             problem,
         };
-        for (key, text) in map {
+        // A command without a binding (its module is off, its plugin not loaded) does not know its
+        // `when`, which counts as everywhere: it is taken last and takes no chord from the others,
+        // or a shortcut of a command that is here would be lost to one that is not.
+        let known = |this: &Keymap, key: &str| {
+            CommandId::parse(key).map_or(true, |c| this.bindings.iter().any(|b| b.command == c))
+        };
+        let (now, late): (Vec<_>, Vec<_>) = map.iter().partition(|(key, _)| known(self, key));
+        let ordered = now
+            .into_iter()
+            .map(|(key, text)| (key, text, true))
+            .chain(late.into_iter().map(|(key, text)| (key, text, false)));
+        for (key, text, evict) in ordered {
             let Ok(command) = CommandId::parse(key) else {
                 issues.push(issue(key, OverrideProblem::NotACommandId));
                 continue;
@@ -468,7 +490,7 @@ impl Keymap {
                     }
                 }
             };
-            match self.rebind(&command, chord) {
+            match self.rebind_taking(&command, chord, evict) {
                 Ok(()) => {}
                 Err(BindError::Reserved(r)) => {
                     issues.push(issue(key, OverrideProblem::Reserved(r)))
