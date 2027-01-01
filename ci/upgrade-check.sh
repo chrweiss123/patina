@@ -62,7 +62,9 @@ case "$step" in
             patina --first-start
             check_config
             snapshot > upgrade-snapshot-after
-            if ! diff -u upgrade-snapshot upgrade-snapshot-after; then
+            # No diff: the minimal images of fedora, almalinux and arch do not have it.
+            if [ "$(cat upgrade-snapshot)" != "$(cat upgrade-snapshot-after)" ]; then
+                cat upgrade-snapshot upgrade-snapshot-after
                 echo "::error::Patina $version changed the files of $old (round $round)"
                 exit 1
             fi
