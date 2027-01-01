@@ -206,10 +206,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Dateisysteme: nicht verfügbar",
     ),
     (
-        "+{count} more",
-        "+{count} weitere",
-    ),
-    (
         "File systems above {threshold} %: {list}",
         "Dateisysteme über {threshold} %: {list}",
     ),

@@ -117,7 +117,7 @@ keep their own confirmation.
 | Connections › Hosts & Broadcast | History, host lists, host notes, saved broadcast selections | see [Hosts](hosts.md) and [Broadcast](broadcast.md) |
 | Connections › Hosts & Broadcast | Sources | SSH config, host lists, history, Teleport: each on / off (Teleport only with `tsh` installed and logged in) |
 | Connections › Hosts & Broadcast | Broadcast, broadcast input line | broadcast on for opened groups on / off; compare outputs on / off; keep the broadcast history after a restart off / on |
-| Connections › Connection checks | Connection checks, check hosts in the background | see [Connection checks](connection-checks.md) |
+| Connections › Connection checks | Connection checks, check hosts in the background, system state when connecting | see [Connection checks](connection-checks.md); the state: off / for host patterns / for all systems, what to look at, file system threshold |
 | Connections › Tunnels | list, editor | see [SSH tunnels](tunnels.md) |
 | Connections › VPN | Import, Profiles | import a WireGuard `.conf` file, remove a profile (see [VPN for a pane](vpn.md)) |
 | Connections › Relay & sharing | this device, pairing, devices, relays, reachability, paths, sharing | see [Paired devices](remote-devices.md), [Relays and the direct path](remote-paths.md), [Live sharing](sharing.md) |

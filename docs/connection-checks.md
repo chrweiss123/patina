@@ -134,6 +134,8 @@ How it runs:
 - **By itself** only for a pane that uses Patina's [shared ssh connection](ssh-sharing.md), once per
   connection, about 15 seconds after the pane started at the latest, as a second session of that
   connection: nothing shows in the pane.
+- **Off** shows nothing on the host card. For a host the setting names, the card offers
+  **Check state** until it has a result.
 - **Without a shared connection** nothing runs by itself. The host card offers **Check state**;
   the click runs it over the shared connection if one is open, else over one connection of its own
   that never asks anything (key or agent login only, the host key must be known, no forwarding).

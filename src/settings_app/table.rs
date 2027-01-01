@@ -635,7 +635,6 @@ pub(super) const ROWS: &[Row] = &[
         .help("One read-only command over the open ssh connection when a pane connects; the result shows on the host card. Without a shared connection the host card offers a button instead."),
     row("checks.state_hosts", "checks", C::HostChecks, "For these hosts")
         .kind(K::Text)
-        .when("setting.checks.state_mode == \"hosts\"")
         .group("System state when connecting")
         .help("Host name patterns or tag:name, group:name, separated by commas, e.g. web-*."),
     row("checks.state_checks", "checks", C::HostChecks, "What to look at")

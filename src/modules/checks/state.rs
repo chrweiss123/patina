@@ -649,12 +649,17 @@ pub fn run_shared(
 
 /// Options of the session of a click without a shared connection, in front of `[-l user] --
 /// host command`: no question of any kind (a login needs a key or the agent), no terminal, no
-/// forwarding, no local command, and the host key must be known already.
-const DIRECT_OPTIONS: [&str; 26] = [
+/// forwarding, no local command, the host key must be known already (whatever the ssh
+/// configuration says about trusting new ones) and nothing is written to `known_hosts`.
+const DIRECT_OPTIONS: [&str; 30] = [
     "-T",
     "-n",
     "-o",
     "BatchMode=yes",
+    "-o",
+    "StrictHostKeyChecking=yes",
+    "-o",
+    "UpdateHostKeys=no",
     "-o",
     "ControlMaster=no",
     "-o",

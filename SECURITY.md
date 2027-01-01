@@ -1125,7 +1125,7 @@ every key.
   shared ssh connection of a pane (`engine::exec_agent`: every way to log in is off, so it cannot
   open a connection of its own), once per connection, and only for hosts the setting names
   (off by default). On a click without a shared connection it runs over one connection of its own
-  with `BatchMode=yes` (no question of any kind, no password), a known host key required, no
+  with `BatchMode=yes` (no question of any kind, no password), `StrictHostKeyChecking=yes` (an unknown or changed host key ends it) and nothing written to `known_hosts`, no
   forwarding, agent or X11, no local or remote command of the ssh configuration, 5 seconds to
   connect; host and user are the validated arguments of any host pane, no shell runs on this
   computer. The system policy can forbid it (`deny = ["ssh.state"]`).
