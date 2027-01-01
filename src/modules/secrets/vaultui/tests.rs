@@ -1098,7 +1098,7 @@ fn release_shot_passwords() {
     use crate::modules::secrets::providers::{EntryRef, ProviderEntry};
     use crate::modules::secrets::sources::page::Want;
     use crate::modules::secrets::sources::tests::{add_source, FakeProvider};
-    use crate::modules::secrets::sources::{vault_key_name, KdbxFile, SourceKind};
+    use crate::modules::secrets::sources::{KdbxFile, SourceKind};
     let Some(dir) = std::env::var_os("PATINA_RELEASE_SHOT_DIR") else {
         eprintln!("PATINA_RELEASE_SHOT_DIR is not set: no picture");
         return;
@@ -1204,22 +1204,9 @@ fn release_shot_passwords() {
         ]),
     );
     add_source(&mut rig.app, SourceKind::Bitwarden, None, bitwarden);
-    // The KeePass file unlocks with the vault: its key is an own entry of the vault.
-    rig.app
-        .secrets
-        .vault_mut()
-        .unwrap()
-        .put_own(
-            vault_key_name("kdbx:demo").unwrap(),
-            NewEntry {
-                value: SecretValue::new(b"demo-key"),
-                user: None,
-                note: String::new(),
-                approval: Approval::Blocked,
-                used_in: Vec::new(),
-            },
-        )
-        .unwrap();
+    // The KeePass file unlocks with the vault: the page shows it as linked.
+    rig.app.secret_sources.linked.insert("kdbx:demo".into());
+    rig.app.secret_sources.keys_loaded = true;
     rig.app.secrets_page_refresh();
     rig.show(Category::SecretsEntries);
     let gitlab = Key::Entry("kdbx:demo".into(), "w1".into());
