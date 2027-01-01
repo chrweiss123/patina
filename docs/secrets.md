@@ -44,7 +44,10 @@ recovery code. See [The vault format 2](vault-format.md) for how they work.
   the old one). Write it down; it opens the vault without the password and the factors.
 
 Adding the first key or key file takes away the locks that need the password only, so the
-factor is really required.
+factor is really required. The vault key stays the same: a copy made before (a backup, a copy
+of the file) still opens with the password alone, and the key in it opens the vault of today
+as well. If the password may be known to someone, use **New key …** afterwards (the same holds
+after a new password, a removed lock or a new recovery code).
 
 ## Locking
 
