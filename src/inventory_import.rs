@@ -46,9 +46,7 @@ impl Roots {
         if cfg!(test) {
             return None;
         }
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .filter(|home| home.is_absolute())?;
+        let home = crate::envpath::home()?;
         Some(Self {
             home,
             system: PathBuf::from("/etc/ssh"),
