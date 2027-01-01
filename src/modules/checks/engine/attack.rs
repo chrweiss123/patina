@@ -9,21 +9,12 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
+use super::tests::launch;
 use super::*;
-use crate::hosts::Connect;
 use crate::test_dir::TempDir;
 
 const HEX: &str = "0123456789abcdef0123456789abcdef01234567";
 const DIR: &str = "/run/user/1000/patina/ssh";
-
-fn launch(host: &str, user: Option<&str>) -> Launch {
-    Launch {
-        extras: Default::default(),
-        host: host.to_owned(),
-        user: user.map(str::to_owned),
-        connect: Connect::Ssh,
-    }
-}
 
 /// Commands both gates let through.
 const GOOD: &[&str] = &[
