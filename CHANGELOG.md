@@ -37,6 +37,16 @@ Patina 3.3 helps you know a host before you type: the state of a system when you
 ### Fixed
 
 - The wrap toggle of the preview pane wraps at the width of the pane instead of after about ten columns.
+- A shortcut of a command whose module is off (or whose plugin is not loaded yet) no longer takes the chord away from another of your shortcuts when the settings are read.
+- `sharing.hint_hosts` in the config file is read the way the settings page applies it (one line, no invisible characters).
+- A named pipe in place of `settings.toml` no longer hangs the start.
+- Texts with a value that contains a placeholder (unit names, error texts of a host) are no longer expanded twice.
+- System state no longer fails with "did not answer the way a Linux system does" when the host prints a banner or startup output before the result; "Check state" without a shared connection keeps the ssh session a plain command (`SessionType=default`, `ForkAfterAuthentication=no`, `StdinNull=yes`) whatever your ssh configuration says.
+- One-time codes: a bare Base32 secret with `=` padding, and an `otpauth://` link with a malformed `%` escape in an unused parameter (such as `issuer`), now work.
+- Updater: after the package manager replaced Patina while it was running, the next update check still recognises the installation kind; the config check of the problem report runs in that case as well.
+- A case-only rename of a secret is one write, so it cannot lose the secret; a backup no longer deletes the temporary file of another writer; a hostile KeePass time no longer overflows in the "changed" cell.
+- German texts address the reader consistently with "du".
+- The test of the port check no longer fails by chance on a busy machine.
 
 ### Security
 
@@ -45,6 +55,10 @@ Patina 3.3 helps you know a host before you type: the state of a system when you
 - The tooltip of the password table no longer shows `user:password@`; addresses without a scheme and with `\` are read the way browsers read them.
 - A command line longer than 64 KiB is not read cut, so "Open SSH pane" no longer loses a typed `-J` or `-i`.
 - The host note editor writes only its own entry, atomically, with mode 600.
+- Rekey of the vault no longer leaves the KeePass key file sealed under the old vault key: if the keys cannot be moved to the new key the file is removed and you are told; a failed rekey removes its own copy of the vault with the old key, a working one the copies that unfinished rekeys of the same vault left.
+- Locking a KeePass or Bitwarden source wipes its key at once, even while a read or a `bw` run is in progress.
+- Relay library: a device keeps the newer version of a shared object it has already seen when the relay (restored from a backup, or hostile) shows an older one.
+- The problem report also masks cookie headers, `psk`, `docker login -p`, key fingerprints and public keys, host names of two labels and the first folder below `/opt`, `/var/www`, `/var/lib` and `/tmp`.
 - A review of the new parts, see `docs/security-review-3.3.md`.
 
 ## [3.2.0] - 2027-01-01

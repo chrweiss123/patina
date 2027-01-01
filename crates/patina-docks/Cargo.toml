@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "patina-docks"
-version = "3.2.0"
+version = "3.3.0"
 edition = "2021"
 rust-version = "1.90"
 description = "The dock points: what a module or plugin may contribute to the interface"

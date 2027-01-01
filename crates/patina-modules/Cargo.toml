@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "patina-modules"
-version = "3.2.0"
+version = "3.3.0"
 edition = "2021"
 rust-version = "1.90"
 description = "Module manifests, the registry and switching modules on and off"

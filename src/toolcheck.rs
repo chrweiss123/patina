@@ -388,10 +388,10 @@ mod tests {
 
     #[test]
     fn every_program_the_code_starts_is_listed() {
-        // Not tools to install: the shell, and programs only tests outside a `mod tests` start.
+        // Not tools to install: the shell, Patina itself (/proc/self/exe), and programs only tests outside a `mod tests` start.
         // (The updater starts pkexec and the package manager by absolute path, through
         // constants, only for package installs; its own notice says what is missing.)
-        const NOT_LISTED: &[&str] = &["/bin/sh", "bash", "tail", "unshare"];
+        const NOT_LISTED: &[&str] = &["/bin/sh", "/proc/self/exe", "bash", "tail", "unshare"];
         let started = started_programs();
         for program in &started {
             assert!(
