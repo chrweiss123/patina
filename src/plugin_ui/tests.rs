@@ -1018,10 +1018,7 @@ fn events_from_inside_a_list_item_carry_the_item() {
         }))
     );
     // The same id outside the item is not that node.
-    assert_eq!(
-        UiMsg::Click(Slot::new("act", None)).to_event(&state),
-        None
-    );
+    assert_eq!(UiMsg::Click(Slot::new("act", None)).to_event(&state), None);
     let Some(wit::UiEvent::Change(c)) = (UiMsg::Input {
         slot: Slot::new("edit", Some(("l", "k"))),
         text: "t".into(),

@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 pub struct Entry {
     pub right: Right,
     /// Fluent ids (`right-net-fetch-title`, `right-net-fetch-help`); the text is written by the
-    /// owner of the wiring (see [`Catalog::msg_ids`]).
+    /// owner of the wiring.
     pub title: MsgRef,
     pub help: MsgRef,
     /// Marked with a warning in the prompt and the install review.
@@ -66,17 +66,6 @@ impl Entry {
         }
     }
 
-    /// The default level of a kind. For `Relay` it is `Deny`: it depends on the role.
-    pub fn default_for_kind(&self, kind: SubjectKind) -> Level {
-        match kind {
-            SubjectKind::User => self.user,
-            SubjectKind::Plugin | SubjectKind::Lua => self.plugin,
-            SubjectKind::Ai => self.ai,
-            SubjectKind::Script => self.script,
-            SubjectKind::Relay => Level::Deny,
-        }
-    }
-
     pub fn grantable_to(&self, kind: SubjectKind) -> bool {
         !self.ungrantable.contains(&kind)
     }
@@ -115,13 +104,6 @@ impl Catalog {
     /// In id order.
     pub fn entries(&self) -> impl Iterator<Item = &Entry> {
         self.entries.values()
-    }
-
-    /// Every title and help id, for the files of the `.ftl` writers.
-    pub fn msg_ids(&self) -> Vec<MsgRef> {
-        self.entries()
-            .flat_map(|e| [e.title.clone(), e.help.clone()])
-            .collect()
     }
 
     /// Whether a plugin with these rights is "powerful" (marked everywhere): it can read a
@@ -341,7 +323,10 @@ mod tests {
     #[test]
     fn message_ids_are_fluent_ids_and_unique() {
         let c = Catalog::builtin();
-        let ids = c.msg_ids();
+        let ids: Vec<MsgRef> = c
+            .entries()
+            .flat_map(|e| [e.title.clone(), e.help.clone()])
+            .collect();
         let mut seen = std::collections::BTreeSet::new();
         for m in &ids {
             let s = m.as_str();
