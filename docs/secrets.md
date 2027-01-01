@@ -389,8 +389,9 @@ Through the official Bitwarden command line program `bw`, if it is installed. Pa
 installs it. Log in once in a terminal with `bw login` (for Vaultwarden first
 `bw config server https://vault.example.com`).
 
-- Unlocking asks for your master password and hands it to `bw unlock` in an environment
-  variable of that one program, never on its command line.
+- Unlocking asks for your master password and hands it to `bw unlock` through a pipe on its
+  standard input (`--passwordfile /dev/stdin`), written once and closed: never on its command
+  line or in its environment, which other programs of your user could read while `bw` runs.
 - The session key `bw` returns stays in Patina's memory only. It is never written to a file or
   a log, and only `bw` itself gets it, again as an environment variable.
 - Only logins are listed (name, user, first URL); notes, cards and identities are not.

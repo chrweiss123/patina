@@ -790,7 +790,8 @@ case "$1" in
 status)
   if [ -n "$BW_SESSION" ]; then echo '{{"status":"unlocked"}}'; else echo '{{"status":"locked"}}'; fi ;;
 unlock)
-  if [ "$PATINA_BW_PASSWORD" = 'master' ]; then printf 'c2Vzc2lvbi1rZXktb3BzLWRheQ=='; else echo 'Invalid master password.' >&2; exit 1; fi ;;
+  IFS= read -r line < /dev/stdin
+  if [ "$line" = 'master' ]; then printf 'c2Vzc2lvbi1rZXktb3BzLWRheQ=='; else echo 'Invalid master password.' >&2; exit 1; fi ;;
 list)
   echo '[{{"id":"bbbbbbbb-0000-0000-0000-000000000001","type":1,"name":"api","login":{{"username":"deploy","uris":[{{"uri":"ssh://api.example.net"}}],"password":"in-list"}}}}]' ;;
 get)

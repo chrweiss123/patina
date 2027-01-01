@@ -2,9 +2,10 @@
 //! Bitwarden and Vaultwarden through the official `bw` program, when it is installed (Patina
 //! never installs it; without it the provider is missing and says so). Read only.
 //!
-//! * Unlocking runs `bw unlock --passwordenv PATINA_BW_PASSWORD --raw`: the master password
-//!   goes into that variable of that one child only, never into an argument (visible to every
-//!   user in `ps`) or a file.
+//! * Unlocking runs `bw unlock --passwordfile /dev/stdin --raw`: the master password goes
+//!   through a pipe to that one child, written once and closed, never into an argument
+//!   (visible to every user in `ps`), the child's environment (readable in
+//!   `/proc/<pid>/environ` by every process of the user while `bw` runs) or a file.
 //! * The session key it prints is kept in memory only (a wiped buffer) and handed to later
 //!   children as `BW_SESSION` in their environment only. It never goes into an argument, a
 //!   file, a log or an error text.
@@ -16,8 +17,9 @@
 //! * Locking forgets the session key and runs `bw lock`.
 //!
 //! Limits: `std::process::Command` keeps its own copy of the environment it is given (not
-//! wiped), the child's environment is readable by processes of the same user (as with every
-//! use of `BW_SESSION`), and `bw` itself may contact the user's server.
+//! wiped), the child's environment with `BW_SESSION` is readable by processes of the same user
+//! (as with every use of `BW_SESSION`; `bw` takes it nowhere else but an argument), and `bw`
+//! itself may contact the user's server.
 
 use std::ffi::OsStr;
 use std::io::Read;
@@ -36,7 +38,9 @@ use super::{
 };
 
 /// The variable that carries the master password to `bw unlock`.
-const PASSWORD_VAR: &str = "PATINA_BW_PASSWORD";
+/// Where `bw unlock` reads the master password: the first line of its standard input, a pipe
+/// Patina writes once and closes.
+const PASSWORD_FILE: &str = "/dev/stdin";
 /// The variable `bw` reads the session key from.
 const SESSION_VAR: &str = "BW_SESSION";
 
@@ -299,14 +303,35 @@ impl BitwardenProvider {
         timeout: Duration,
         max: usize,
     ) -> Result<Output, ProviderError> {
+        self.run_with_input(args, env, None, timeout, max)
+    }
+
+    /// [`Self::run`] with `input` on the child's standard input (a pipe, closed right after
+    /// it is written); without it the input is `/dev/null`.
+    fn run_with_input(
+        &self,
+        args: &[&str],
+        env: &[(&str, &[u8])],
+        input: Option<&[u8]>,
+        timeout: Duration,
+        max: usize,
+    ) -> Result<Output, ProviderError> {
         let program = self
             .program
             .as_ref()
             .ok_or(ProviderError::Unavailable(NOT_INSTALLED))?;
         let mut command = command(program, args, env);
+        if input.is_some() {
+            command.stdin(Stdio::piped());
+        }
         let mut child = crate::subprocess::retry_busy(|| command.spawn())
             .map_err(|_| ProviderError::Unavailable(NOT_INSTALLED))?;
         drop(command);
+        if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+            use std::io::Write;
+            // A `bw` that ends before it reads (a failure) closes the pipe: its exit says why.
+            let _ = stdin.write_all(input);
+        }
         let deadline = Instant::now() + timeout;
         let (Some(mut stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
             let _ = child.kill();
@@ -405,13 +430,22 @@ impl BitwardenProvider {
     /// Unlocks the vault with the master password (`bw unlock`); the session key is kept in
     /// memory. A wrong password is [`ProviderError::WrongKey`].
     pub fn unlock(&self, master_password: &[u8]) -> Result<(), ProviderError> {
-        // Empty, or with a NUL byte (which no environment variable can carry).
-        if master_password.is_empty() || master_password.contains(&0) {
+        // Empty, or with a byte that ends the first line `bw` reads (or a NUL): no master
+        // password of a Bitwarden account can be typed with them.
+        if master_password.is_empty()
+            || master_password
+                .iter()
+                .any(|b| matches!(b, 0 | b'\n' | b'\r'))
+        {
             return Err(ProviderError::WrongKey);
         }
-        let output = self.run(
-            &["unlock", "--passwordenv", PASSWORD_VAR, "--raw"],
-            &[(PASSWORD_VAR, master_password)],
+        let mut line = Zeroizing::new(Vec::with_capacity(master_password.len() + 1));
+        line.extend_from_slice(master_password);
+        line.push(b'\n');
+        let output = self.run_with_input(
+            &["unlock", "--passwordfile", PASSWORD_FILE, "--raw"],
+            &[],
+            Some(&line),
             LONG,
             MAX_SESSION,
         )?;
@@ -575,15 +609,17 @@ mod tests {
     const ID_WEB: &str = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
     const ID_NOTE: &str = "11111111-2222-3333-4444-555555555555";
 
-    /// A fake `bw` in a folder of the test: logs its arguments and whether it saw the
-    /// password variable or a session; answers like `bw` does.
+    /// A fake `bw` in a folder of the test: logs its arguments, where it saw the master
+    /// password (its standard input, its environment) and whether it saw a session; answers
+    /// like `bw` does.
     fn fake(dir: &Path) -> PathBuf {
         let log = dir.join("calls.log");
         let script = format!(
             r#"#!/bin/sh
 log='{log}'
 printf 'ARGS' >> "$log"; for a in "$@"; do printf ' [%s]' "$a" >> "$log"; done; echo >> "$log"
-[ -n "${{{pw}+x}}" ] && echo 'PASSWORD-VAR-SET' >> "$log"
+env | grep -qF '{master}' && echo 'PASSWORD-IN-ENV' >> "$log"
+case "$2" in unlock) ;; *) if IFS= read -r x; then echo 'STDIN-NOT-EMPTY' >> "$log"; fi ;; esac
 [ "$BW_SESSION" = '{session}' ] && echo 'SESSION-OK' >> "$log"
 [ "$1" = "--nointeraction" ] || exit 9
 shift
@@ -591,8 +627,11 @@ case "$1" in
 status)
   if [ "$BW_SESSION" = '{session}' ]; then echo '{{"serverUrl":null,"status":"unlocked"}}'; else echo '{{"serverUrl":null,"status":"locked"}}'; fi ;;
 unlock)
-  [ "$2" = "--passwordenv" ] && [ "$3" = "{pw}" ] && [ "$4" = "--raw" ] || exit 8
-  if [ "${pw}" = '{master}' ]; then printf '%s' '{session}'; else echo 'Invalid master password.' >&2; exit 1; fi ;;
+  [ "$2" = "--passwordfile" ] && [ "$3" = "/dev/stdin" ] && [ "$4" = "--raw" ] || exit 8
+  IFS= read -r line < "$3"
+  echo 'PASSWORD-ON-STDIN' >> "$log"
+  if IFS= read -r more; then echo 'MORE-INPUT' >> "$log"; fi
+  if [ "$line" = '{master}' ]; then printf '%s' '{session}'; else echo 'Invalid master password.' >&2; exit 1; fi ;;
 list)
   [ "$BW_SESSION" = '{session}' ] || {{ echo 'Vault is locked.' >&2; exit 1; }}
   cat <<'EOF'
@@ -618,7 +657,6 @@ hang)
 esac
 "#,
             log = log.display(),
-            pw = PASSWORD_VAR,
             session = SESSION,
             master = MASTER,
             web = ID_WEB,
@@ -708,6 +746,15 @@ esac
         assert_eq!(provider.unlock(b"wrong"), Err(ProviderError::WrongKey));
         assert_eq!(provider.unlock(b""), Err(ProviderError::WrongKey));
         assert_eq!(provider.unlock(b"ops\0day"), Err(ProviderError::WrongKey));
+        // A second line would not reach `bw` (it reads the first line only).
+        assert_eq!(
+            provider.unlock(format!("x\n{MASTER}").as_bytes()),
+            Err(ProviderError::WrongKey)
+        );
+        assert_eq!(
+            provider.unlock(format!("{MASTER}\r").as_bytes()),
+            Err(ProviderError::WrongKey)
+        );
         provider.unlock(MASTER.as_bytes()).unwrap();
         assert_eq!(provider.status(), Ok(Status::Unlocked));
         assert_eq!(provider.state(), ProviderState::Unlocked);
@@ -743,14 +790,18 @@ esac
         assert_eq!(provider.state(), ProviderState::Locked);
         assert_eq!(provider.list().err(), Some(ProviderError::Locked));
         let log = calls(&dir.0);
-        // The password variable reached only the two unlock runs; the session only the runs
-        // after the unlock that needed it (never `lock`); neither ever in an argument.
-        assert_eq!(log.matches("PASSWORD-VAR-SET").count(), 2, "{log}");
+        // The master password reached the two unlock runs on their standard input only (one
+        // line, then the end), never an environment, another run, or an argument; the session
+        // only the runs after the unlock that needed it (never `lock`).
+        assert_eq!(log.matches("PASSWORD-ON-STDIN").count(), 2, "{log}");
+        assert!(!log.contains("PASSWORD-IN-ENV"), "{log}");
+        assert!(!log.contains("STDIN-NOT-EMPTY"), "{log}");
+        assert!(!log.contains("MORE-INPUT"), "{log}");
         assert!(!log.contains(SESSION));
         assert!(!log.contains(MASTER));
-        assert!(log.contains(
-            "ARGS [--nointeraction] [unlock] [--passwordenv] [PATINA_BW_PASSWORD] [--raw]"
-        ));
+        assert!(
+            log.contains("ARGS [--nointeraction] [unlock] [--passwordfile] [/dev/stdin] [--raw]")
+        );
         let lines: Vec<&str> = log.lines().collect();
         let lock_line = lines.iter().rposition(|l| l.contains("[lock]")).unwrap();
         assert!(!lines
