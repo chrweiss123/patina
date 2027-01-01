@@ -754,10 +754,16 @@ pub fn card<'a>(v: &View<'a>) -> Element<'a, Message> {
     if let Some(lines) = &updates.log {
         bottom = bottom.push(log_view(lines));
     }
-    bottom = bottom.push(muted(
-        tr("Installed from a package repository? Then Patina shows the matching command here, e.g. sudo pacman -Syu patina.")
-            .to_owned(),
-    ));
+    // Not while the command itself is shown.
+    let command_shown = updates
+        .offer()
+        .is_some_and(|offer| offer.kind.update_command().is_some());
+    if !command_shown {
+        bottom = bottom.push(muted(
+            tr("Installed from a package repository? Then Patina shows the matching command here, e.g. sudo pacman -Syu patina.")
+                .to_owned(),
+        ));
+    }
     rows.push(container(bottom).padding([look.space.s, 0.0]).into());
     crate::settings_pages::card(Some(tr("Updates")), None, rows)
 }
