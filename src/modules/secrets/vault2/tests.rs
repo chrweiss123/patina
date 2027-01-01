@@ -2239,3 +2239,103 @@ fn a_rekey_says_when_the_copy_of_the_old_vault_could_not_be_removed() {
         .unwrap();
     assert!(!report.old_copy_left);
 }
+
+fn rekey_plain(vault: &mut Vault) -> Result<super::RekeyReport, Error> {
+    vault.rekey(
+        Some(&pw(PASSWORD)),
+        &pw(PASSWORD),
+        None,
+        &NoFactors,
+        ChangeOptions::default(),
+        &mut |_| {},
+    )
+}
+
+fn prev_names(fx: &Fixture) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(fx.path().parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.contains(".prev"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_rekey_that_fails_leaves_no_copy_of_the_vault_with_the_old_key() {
+    let fx = Fixture::new();
+    let (mut first, _) = fx.create(Cipher::XChaCha20Poly1305);
+    first.put(name("a"), new_entry("1")).unwrap();
+    let mut second = fx.open().unwrap();
+    second.put(name("b"), new_entry("2")).unwrap();
+    // `first` is behind the file now: its rekey is refused, and must not keep a copy.
+    assert_eq!(rekey_plain(&mut first).err(), Some(Error::ChangedElsewhere));
+    assert_eq!(prev_names(&fx), Vec::<String>::new());
+    assert!(fx.open().unwrap().get(&name("b")).is_some());
+}
+
+#[test]
+fn a_rekey_that_works_removes_what_unfinished_ones_left_of_this_vault_only() {
+    let fx = Fixture::new();
+    let (mut vault, _) = fx.create(Cipher::XChaCha20Poly1305);
+    vault.put(name("a"), new_entry("1")).unwrap();
+    let old = std::fs::read(fx.path()).unwrap();
+    let other = Fixture::new();
+    let (foreign, _) = other.create(Cipher::XChaCha20Poly1305);
+    drop(foreign);
+    let foreign = std::fs::read(other.path()).unwrap();
+    let prev = |suffix: &str| super::vault::suffixed(&fx.path(), suffix);
+    // Three copies of this vault from rekeys that did not finish, a vault of another id, a
+    // file that is no vault at all.
+    std::fs::write(prev(".prev"), &old).unwrap();
+    std::fs::write(prev(".prev.1"), &old).unwrap();
+    std::fs::write(prev(".prev.2"), &foreign).unwrap();
+    std::fs::write(prev(".prev.3"), b"notes of the user").unwrap();
+    let report = rekey_plain(&mut vault).unwrap();
+    assert!(!report.old_copy_left);
+    assert_eq!(prev_names(&fx), ["vault2.prev.2", "vault2.prev.3"]);
+    assert_eq!(std::fs::read(prev(".prev.2")).unwrap(), foreign);
+    assert_eq!(
+        std::fs::read(prev(".prev.3")).unwrap(),
+        b"notes of the user"
+    );
+}
+
+#[test]
+fn a_rekey_says_when_the_keepass_keys_stay_sealed_under_the_old_key() {
+    let fx = Fixture::new();
+    let (mut vault, _) = fx.create(Cipher::XChaCha20Poly1305);
+    vault.put(name("a"), new_entry("1")).unwrap();
+    vault
+        .update_kdbx_keys(|keys| {
+            keys.insert(
+                "kdbx:0123456789abcdef".to_owned(),
+                zeroize::Zeroizing::new([7u8; 32]),
+            );
+        })
+        .unwrap();
+    let path = fx.path();
+    let held = std::cell::RefCell::new(None);
+    let report = vault.rekey(
+        Some(&pw(PASSWORD)),
+        &pw(PASSWORD),
+        None,
+        &NoFactors,
+        ChangeOptions::default(),
+        // The read-back is done: another Patina holds the writer lock of the vault now, so the
+        // keys cannot be sealed again.
+        &mut |p| {
+            if p.phase == Phase::Verify && p.done == p.total {
+                *held.borrow_mut() = Some(super::store::writer_lock(&path).unwrap());
+            }
+        },
+    );
+    drop(held);
+    let report = report.unwrap();
+    assert!(report.keys_not_moved);
+    // Nothing else is said: the copy of the old vault went.
+    assert!(!report.old_copy_left);
+    // Free again: the next rekey moves the keys, as the vault key is new again.
+    assert!(vault.kdbx_keys().is_err());
+    assert!(!rekey_plain(&mut vault).unwrap().keys_not_moved);
+}

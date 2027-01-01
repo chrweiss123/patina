@@ -250,10 +250,10 @@ impl Vault {
         }
     }
 
-    /// The same keys sealed under `new_vk` (a new vault key: `rekey`): best effort, as above.
-    pub(super) fn reseal_kdbx_keys(&self, keys: Keys, new_vk: &LockedBytes) {
+    /// The same keys sealed under `new_vk` (a new vault key: `rekey`); whether it worked.
+    pub(super) fn reseal_kdbx_keys(&self, keys: Keys, new_vk: &LockedBytes) -> bool {
         if keys.is_empty() {
-            return;
+            return true;
         }
         let path = self.kdbx_keys_path();
         let result = store::writer_lock(&self.path)
@@ -267,6 +267,7 @@ impl Vault {
                 "secrets: the keys of KeePass files could not be sealed for the new vault key"
             );
         }
+        result.is_ok()
     }
 }
 

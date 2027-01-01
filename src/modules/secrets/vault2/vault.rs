@@ -24,7 +24,7 @@ use super::format::{
 use super::harden::{self, Hardening};
 use super::image::{self, Entries};
 use super::kdf::{self, KdfParams, Policy, SALT_LEN};
-use super::keyfile::Keys;
+use super::keyfile::{Keys, KeysError};
 use super::locks::{self, FactorSource, NewFactor};
 use super::recovery::RecoveryCode;
 use super::store;
@@ -183,6 +183,10 @@ pub struct RekeyReport {
     /// The copy of the old file (`<vault>.prev`, which opens with the old key and password)
     /// could not be removed: the user has to.
     pub old_copy_left: bool,
+    /// The keys of KeePass files (`<vault>.kdbx-keys`) could not be sealed under the new
+    /// vault key: they stay sealed under the old one (which is void now) and the files are
+    /// unlocked by hand once more.
+    pub keys_not_moved: bool,
 }
 
 /// The Argon2id output of the password this vault was opened with (so adding a key needs no
@@ -1185,8 +1189,21 @@ impl Vault {
         let previous = store::read_file(&self.path)?;
         // An older `.prev` (a rekey that did not finish) is somebody's last copy: never replaced.
         let prev_path = store::keep_copy(&suffixed(&self.path, ".prev"), &previous, false)?;
+        // This rekey's own copy goes again when it changes nothing: the file on the disk is
+        // still the old one (never what an older, unfinished rekey left, see above).
+        let drop_own_copy = |path: &Path| {
+            if store::read_file(path).is_ok_and(|now| now == previous) {
+                let _ = std::fs::remove_file(&prev_path);
+            }
+        };
         let written =
-            self.write_out(&preamble, &vk, &slots, &entries, MarkRule::Raise, progress)?;
+            match self.write_out(&preamble, &vk, &slots, &entries, MarkRule::Raise, progress) {
+                Ok(written) => written,
+                Err(err) => {
+                    drop_own_copy(&self.path);
+                    return Err(err);
+                }
+            };
         // Read back what is on the disk and compare it with what was meant.
         progress(Progress {
             phase: Phase::Verify,
@@ -1204,7 +1221,9 @@ impl Vault {
         })();
         if let Err(err) = verified {
             // Back to the old file (the vault object is as it was) and the keyring with it.
-            let _ = store::write_file(&self.path, &previous);
+            if store::write_file(&self.path, &previous).is_ok() {
+                drop_own_copy(&self.path);
+            }
             self.remember(self.state);
             return Err(err);
         }
@@ -1213,11 +1232,35 @@ impl Vault {
             done: total,
             total,
         });
-        let old_copy_left = std::fs::remove_file(&prev_path)
+        // The keys of KeePass files are sealed under the vault key: under the new one before
+        // any copy of the old vault goes (a key file that stays sealed under the old key is
+        // said, never silent). A file that does not open for this vault has nothing to move.
+        let keys_not_moved = match self.kdbx_keys() {
+            Ok(keys) => !self.reseal_kdbx_keys(keys, &vk),
+            Err(KeysError::Unusable) => false,
+            Err(KeysError::Io(_)) => true,
+        };
+        let mut old_copy_left = std::fs::remove_file(&prev_path)
             .is_err_and(|err| err.kind() != std::io::ErrorKind::NotFound);
-        // The keys of KeePass files are sealed under the vault key: under the new one now.
-        if let Ok(keys) = self.kdbx_keys() {
-            self.reseal_kdbx_keys(keys, &vk);
+        // Copies of this vault that unfinished rekeys left (they open with an older key): the
+        // vault just verified replaces them. Other files under these names stay.
+        let names = std::iter::once(String::new()).chain((1..100).map(|n| format!(".{n}")));
+        for number in names {
+            let old = suffixed(&self.path, &format!(".prev{number}"));
+            if old == prev_path {
+                continue;
+            }
+            let ours = store::read_file(&old)
+                .ok()
+                .and_then(|bytes| {
+                    format::parse(&bytes, &self.env.policy)
+                        .ok()
+                        .map(|other| other.preamble.vault_id)
+                })
+                .is_some_and(|id| id == preamble.vault_id);
+            if ours && std::fs::remove_file(&old).is_err() {
+                old_copy_left = true;
+            }
         }
         self.vk = vk;
         self.install(written, Some(preamble), Some(slots), entries);
@@ -1226,6 +1269,7 @@ impl Vault {
             recovery_code,
             dropped,
             old_copy_left,
+            keys_not_moved,
         })
     }
 }

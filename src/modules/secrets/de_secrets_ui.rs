@@ -216,6 +216,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The vault has a new key, but the copy of the old vault next to it (the file ending in .prev) could not be removed. It still opens with the old password: delete it yourself.",
         "Der Tresor hat einen neuen Schlüssel, aber die Kopie des alten Tresors daneben (die Datei mit der Endung .prev) konnte nicht entfernt werden. Sie öffnet sich noch mit dem alten Passwort: Lösche sie selbst.",
     ),
+    (
+        "The vault has a new key, but the keys of the KeePass files could not be moved to it. Unlock those files by hand and switch on \"Unlock with the vault\" again.",
+        "Der Tresor hat einen neuen Schlüssel, aber die Schlüssel der KeePass-Dateien konnten nicht darauf umgestellt werden. Entsperre diese Dateien von Hand und schalte „Mit dem Tresor entsperren“ erneut ein.",
+    ),
     ("The backup is written: {name}", "Die Sicherung ist geschrieben: {name}"),
     (
         "The password is changed. {count} lock(s) without their key were removed.",
