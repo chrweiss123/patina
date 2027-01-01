@@ -17,8 +17,8 @@ Patina 3.2 is a comfort release: a clearer settings window, a new context menu, 
 - Settings in nine groups (General, Terminal, Snippets & automation, Connections, Password manager, AI assistant, Plugins & modules, Security & privacy, Advanced). Every card has a title row; "⋯" resets a whole card.
 - A new context menu: what fits the click first, a section for the detected host, groups that open beside the menu, and "Customize menu…" to hide entries.
 - Icons from Hugeicons Free throughout the window.
-- The password manager as one table over the vault and every connected password manager (KeePass, Bitwarden, system keyring): chips as filters, search, sortable columns, a detail area with copy buttons and one-time codes; a KeePass file can be unlocked with the vault.
-- Updates in the settings and a notice bar: progress, cancel, the signature check as a step of its own, the command for package-manager installs, and an update log; "Report a problem" builds a cleaned diagnostic report that you check before it goes anywhere.
+- The password manager as one table over the vault and every connected manager (KeePass, Bitwarden, system keyring): filters, search, sortable columns, copy buttons and one-time codes; a KeePass file can be unlocked with the vault.
+- Updates in the settings and a notice bar: progress, cancel, the signature check as its own step and an update log; "Report a problem" builds a cleaned diagnostic report that you check before it goes anywhere.
 
 ### Added
 
