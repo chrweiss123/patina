@@ -50,7 +50,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "What the system policy of your administrator holds.",
-        "Was die Systemrichtlinie Ihrer Administration festlegt.",
+        "Was die Systemrichtlinie deiner Administration festlegt.",
     ),
     (
         "Answers given to plugins and the AI, and the audit log.",
@@ -58,7 +58,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "Text and commands you insert with a key or the palette.",
-        "Text und Befehle, die Sie per Taste oder Palette einfügen.",
+        "Text und Befehle, die du per Taste oder Palette einfügst.",
     ),
     (
         "Actions that run when output matches a pattern.",

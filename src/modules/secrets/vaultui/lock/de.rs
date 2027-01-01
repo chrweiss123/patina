@@ -63,7 +63,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("just now", "gerade eben"),
     ("{count} min ago", "vor {count} Min."),
     ("waits for the unlock", "wartet auf die Entsperrung"),
-    ("asks for your answer", "wartet auf Ihre Antwort"),
+    ("asks for your answer", "wartet auf deine Antwort"),
     ("waits for the key", "wartet auf den Schlüssel"),
     ("Script", "Skript"),
     ("expires in {time}", "läuft in {time} ab"),
@@ -73,7 +73,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     (
         "Accesses wait for your answer.",
-        "Zugriffe warten auf Ihre Antwort.",
+        "Zugriffe warten auf deine Antwort.",
     ),
     ("Release", "Freigeben"),
     ("1 access waits", "1 Zugriff wartet"),
