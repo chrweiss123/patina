@@ -67,6 +67,8 @@ mod hostcopy;
 mod hostcopy_app;
 mod hostdialog;
 mod hostedit;
+#[cfg(test)]
+mod hostile_values;
 mod hostlinks;
 mod hosts;
 mod hyperlinks;
