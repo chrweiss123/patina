@@ -28,7 +28,7 @@ use crate::modules::preview::view::{self, Event};
 use crate::pane_kinds::Foreign;
 use crate::session::PaneId;
 use crate::session_state::LaunchSnap;
-use crate::shell::style::outline_button;
+use crate::shell::style::outline_icon_button;
 use crate::{grid_size_of, App, Message, Pane, PaneCtx};
 
 #[derive(Clone, Debug)]
@@ -580,7 +580,12 @@ impl App {
     ) -> Option<Element<'a, Message>> {
         let p = self.previews.get(&id)?;
         let t = crate::tokens_iced::tokens();
-        let close = outline_button(t, "✕", Message::Preview(id, Msg::Close));
+        let close = outline_icon_button(
+            t,
+            crate::ui::Name::Close,
+            tr("Close"),
+            Message::Preview(id, Msg::Close),
+        );
         let framed = p.state.framed(
             t,
             patina_ids::PaneId(id),

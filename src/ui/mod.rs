@@ -47,7 +47,7 @@ pub use confirm_bar::{count_text, ConfirmBar};
 pub use dialog::Dialog;
 pub use icon::{icon, Name};
 pub use input::input_style;
-pub use notice::{link, toast, EmptyState, Notice, Severity, TOAST_FOR};
+pub use notice::{link, link_out, toast, EmptyState, Notice, Severity, TOAST_FOR};
 pub use page::{page_header, Field, NavItem};
 pub use segmented::Segmented;
 pub use style::{boxed, label, ring, Hue};

@@ -544,7 +544,16 @@ fn folder_row<'a>(
         count_text(count, "1 item", "{count} items"),
     );
     let texts = column![
-        text(format!("▸ {}", folder_name(folder, index))).size(dim::font_ui()),
+        row![
+            crate::ui::icon(
+                crate::ui::Name::Folder,
+                16.0,
+                crate::theme::tokens().text_secondary
+            ),
+            text(folder_name(folder, index)).size(dim::font_ui())
+        ]
+        .spacing(dim::space_xs())
+        .align_y(Alignment::Center),
         muted(detail)
     ]
     .spacing(dim::space_xxs())

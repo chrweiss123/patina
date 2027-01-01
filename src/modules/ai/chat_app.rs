@@ -1003,7 +1003,7 @@ impl App {
         body.into()
     }
 
-    /// A waiting attachment: what it is, its first line, and × to remove it.
+    /// A waiting attachment: what it is, its first line, and a cross to remove it.
     fn ai_pending<'a>(&'a self, index: usize, attachment: &'a Attachment) -> Element<'a, Message> {
         let first = attachment.text.lines().next().unwrap_or_default();
         let label = format!(
@@ -1014,10 +1014,14 @@ impl App {
         );
         let chip = row![
             container(overlay::chip(label, PillKind::Info)).width(Length::Fill),
-            overlay::compact_action(
-                "×",
-                ButtonKind::Ghost,
-                Some(panel_message(Msg::Detach(index)))
+            crate::tip::tip(
+                overlay::icon_action(
+                    crate::icons::Glyph::TabClose,
+                    theme::tokens().text_secondary,
+                    panel_message(Msg::Detach(index))
+                ),
+                tr("Remove"),
+                crate::tip::Position::Bottom
             ),
         ]
         .spacing(dim::space_xs())

@@ -53,4 +53,5 @@ install -Dm644 "$root/packaging/terminfo/patina.terminfo" "$dest/usr/share/doc/p
 install -Dm644 "$root/assets/fonts/LICENSE-DejaVu.txt" "$dest/usr/share/doc/patina/LICENSE-DejaVu.txt"
 install -Dm644 "$root/assets/fonts/LICENSE-Inter.txt" "$dest/usr/share/doc/patina/LICENSE-Inter.txt"
 install -Dm644 "$root/assets/fonts/LICENSE-JetBrainsMono.txt" "$dest/usr/share/doc/patina/LICENSE-JetBrainsMono.txt"
+install -Dm644 "$root/assets/icons/hugeicons/LICENSE.md" "$dest/usr/share/doc/patina/LICENSE-Hugeicons.md"
 install -Dm644 "$root/LICENSE" "$dest/usr/share/licenses/patina/LICENSE"

@@ -407,3 +407,6 @@ The plugin SDK and the example plugins in `examples/plugins` are licensed under
 `MIT OR Apache-2.0` (see `examples/plugins/LICENSE-MIT` and
 `examples/plugins/LICENSE-APACHE`), so plugins written with the SDK can use any
 licence. The bundled fonts have licences of their own, see [Font](docs/fonts.md).
+
+The icons are from [Hugeicons Free](https://hugeicons.com) (MIT), see
+`assets/icons/hugeicons/LICENSE.md`.

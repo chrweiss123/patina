@@ -15,6 +15,10 @@ Three font families are bundled in `assets/fonts` (static TrueType files):
 - DejaVu Sans Mono (selectable terminal font), Bitstream Vera license, see
   `assets/fonts/LICENSE-DejaVu.txt`.
 
+The line icons in `assets/icons/hugeicons` are from Hugeicons Free (`@hugeicons/core-free-icons`
+4.5.2), Copyright (c) 2025 Hugeicons, MIT License, see `assets/icons/hugeicons/LICENSE.md`.
+Only the icons Patina draws are bundled, as SVG files (written by `ci/hugeicons_svg.py`).
+
 The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBold
 (SIL Open Font License 1.1) as outlines; the font itself is not bundled.
 

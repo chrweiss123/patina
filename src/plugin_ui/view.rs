@@ -612,11 +612,14 @@ fn section_view<'a>(
     let mut parts: Vec<Element<'a, UiMsg>> = Vec::new();
     match (slot, s.title.as_deref()) {
         (Some(slot), label) => {
-            let mut head = row![text(if open { "▾" } else { "▸" })
-                .size(dim::font_small())
-                .color(muted)]
-            .spacing(dim::space_xs())
-            .align_y(Alignment::Center);
+            let arrow = if open {
+                crate::ui::Name::ChevronDown
+            } else {
+                crate::ui::Name::ChevronRight
+            };
+            let mut head = row![crate::ui::icon(arrow, 12.0, muted)]
+                .spacing(dim::space_xs())
+                .align_y(Alignment::Center);
             if let Some(label) = label {
                 // Masked before the capitals: the masking may not know them.
                 head = head.push(title(&present_view::shown(label)));
@@ -930,12 +933,14 @@ fn chip_view<'a>(
     .spacing(dim::space_xs())
     .align_y(Alignment::Center);
     if c.removable {
-        content = content.push(
-            button(text("✕").size(dim::font_caption()).color(fg))
+        content = content.push(crate::tip::tip(
+            button(crate::ui::icon(crate::ui::Name::Close, 12.0, fg))
                 .padding([0.0, dim::space_xxs()])
                 .on_press_maybe(id.map(|id| UiMsg::Remove(cx.slot(id))))
                 .style(ghost_style(t, dim::radius_small())),
-        );
+            tr("Remove"),
+            crate::tip::Position::Bottom,
+        ));
     }
     let (active, dashed) = (c.active, c.dashed);
     button(content)
@@ -1551,22 +1556,23 @@ fn multi_view<'a>(
     };
     let chips = m.options.iter().map(|choice| {
         let state = multi_state(&value, &choice.value);
-        let mark = match state {
-            Some(true) => "✓ ",
-            Some(false) => "✕ ",
-            None => "",
-        };
         let mut content = row![].spacing(dim::space_xs()).align_y(Alignment::Center);
+        // Included or left out: the mark in the chip's own text colour (chip_button_style).
+        let mark = match state {
+            Some(true) => Some((crate::ui::Name::Check, t.color.accent_text)),
+            Some(false) => Some((crate::ui::Name::Close, t.color.red_text)),
+            None => None,
+        };
+        if let Some((name, fg)) = mark {
+            content = content.push(crate::ui::icon(name, 12.0, color(fg)));
+        }
         if let Some(dot) = choice_dot(t, choice.color) {
             content = content.push(dot);
         }
         content = content.push(
-            text(format!(
-                "{mark}{}",
-                present_view::shown(choice.label.as_str())
-            ))
-            .size(dim::font_small())
-            .wrapping(present_view::text::Wrapping::None),
+            text(present_view::shown(choice.label.as_str()))
+                .size(dim::font_small())
+                .wrapping(present_view::text::Wrapping::None),
         );
         let press = slot.as_ref().map(|slot| UiMsg::Multi {
             slot: slot.clone(),

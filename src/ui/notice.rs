@@ -192,7 +192,32 @@ pub fn toast<'a, M: Clone + 'a>(
 /// A text-only action in the accent colour ("Undo", "reset").
 pub fn link<'a, M: Clone + 'a>(text: impl Into<String>, on_press: M) -> Element<'a, M> {
     let look = tokens();
-    button(label(text, look.font.body, look.c.accent.text).font(fonts::UI_MEDIUM))
+    linked(
+        label(text, look.font.body, look.c.accent.text)
+            .font(fonts::UI_MEDIUM)
+            .into(),
+        on_press,
+    )
+}
+
+/// A link that leaves Patina (it opens the browser): the text with the link icon after it.
+pub fn link_out<'a, M: Clone + 'a>(text: impl Into<String>, on_press: M) -> Element<'a, M> {
+    let look = tokens();
+    linked(
+        iced::widget::row![
+            label(text, look.font.body, look.c.accent.text).font(fonts::UI_MEDIUM),
+            super::icon(super::Name::Link, 14.0, look.c.accent.text)
+        ]
+        .spacing(look.space.xs)
+        .align_y(iced::Alignment::Center)
+        .into(),
+        on_press,
+    )
+}
+
+fn linked<'a, M: Clone + 'a>(content: Element<'a, M>, on_press: M) -> Element<'a, M> {
+    let look = tokens();
+    button(content)
         .padding(Padding::from([look.space.xxs, look.space.xs]))
         .style(move |_, status| {
             let look = tokens();

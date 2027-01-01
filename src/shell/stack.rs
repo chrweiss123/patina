@@ -611,18 +611,16 @@ impl<M> TabStrip<'_, M> {
                     Background::Color(color(c.border_strong)),
                 );
             }
-            draw_label(
-                renderer,
-                "×",
-                r,
-                Ink {
-                    size: t.font.ui_size + 2.0,
-                    font: UI_FONT,
-                    color: color(c.text_muted),
-                    centred: true,
-                },
-                clip,
-            );
+            // Clipped like the labels: a tab that is cut off does not show a whole cross.
+            renderer::Renderer::with_layer(renderer, clip, |renderer| {
+                crate::ui::icon::draw(
+                    renderer,
+                    crate::ui::Name::Close,
+                    r,
+                    t.font.ui_size,
+                    color(c.text_muted),
+                );
+            });
         }
         if !pill && active {
             renderer.fill_quad(

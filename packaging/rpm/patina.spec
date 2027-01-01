@@ -67,6 +67,7 @@ fi
 %doc /usr/share/doc/patina/apparmor/patina
 %doc /usr/share/doc/patina/LICENSE-DejaVu.txt
 %doc /usr/share/doc/patina/LICENSE-Inter.txt
+%doc /usr/share/doc/patina/LICENSE-Hugeicons.md
 %doc /usr/share/doc/patina/LICENSE-JetBrainsMono.txt
 /usr/bin/patina
 /usr/share/applications/io.github.chrweiss123.Patina.desktop

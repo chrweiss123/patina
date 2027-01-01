@@ -12,7 +12,7 @@ use patina_tokens::Tokens;
 use super::bar::bar;
 use super::drag::drag_source;
 use super::split::Sink;
-use super::style::{color, outline_button};
+use super::style::{color, outline_icon_button};
 use super::{Payload, ShellMsg};
 
 /// The widget id of the frame of `pane` (what the offscreen tests look for).
@@ -43,9 +43,14 @@ pub fn pane_frame<'a, M: Clone + 'a>(
     let c = t.color;
     let (r_outer, s) = (t.radius.l, t.space);
     let inner = (r_outer - 1.0).max(0.0);
-    let more = f
-        .more
-        .then(|| outline_button(t, "···", sink(ShellMsg::HeaderMore { pane: f.pane })));
+    let more = f.more.then(|| {
+        outline_icon_button(
+            t,
+            crate::ui::Name::More,
+            crate::i18n::tr("More"),
+            sink(ShellMsg::HeaderMore { pane: f.pane }),
+        )
+    });
     let header = bar(f.left, f.right, more, s.s, Padding::from([s.s, s.m]), 34.0);
     let header = container(drag_source(header, Payload::Pane(f.pane), sink.clone()))
         .width(Length::Fill)

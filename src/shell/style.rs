@@ -51,32 +51,57 @@ pub fn outline_button<'a, M: Clone + 'a>(
     label: impl text::IntoFragment<'a>,
     msg: M,
 ) -> Element<'a, M> {
+    outlined(
+        t,
+        text(label)
+            .size(t.font.small)
+            .font(UI_MEDIUM)
+            .wrapping(text::Wrapping::None)
+            .into(),
+        msg,
+    )
+}
+
+/// An outlined button that holds only an icon; `help` names it in a tooltip.
+pub fn outline_icon_button<'a, M: Clone + 'a>(
+    t: &Tokens,
+    icon: crate::ui::Name,
+    help: impl Into<String>,
+    msg: M,
+) -> Element<'a, M> {
+    // As tall as the text of an outlined text button, so both kinds line up in a row.
+    let side = t.font.small * 1.3;
+    let glyph = container(crate::ui::icon::sized(icon, side, color(t.color.text)))
+        .center_y(Length::Fixed(side));
+    crate::tip::tip(
+        outlined(t, glyph.into(), msg),
+        help,
+        crate::tip::Position::Bottom,
+    )
+}
+
+fn outlined<'a, M: Clone + 'a>(t: &Tokens, content: Element<'a, M>, msg: M) -> Element<'a, M> {
     let (border_c, hover, fg, radius) = (
         color(t.color.border_strong),
         color(t.color.selected),
         color(t.color.text),
         t.radius.m,
     );
-    button(
-        text(label)
-            .size(t.font.small)
-            .font(UI_MEDIUM)
-            .wrapping(text::Wrapping::None),
-    )
-    .padding(Padding::from([4.5, t.space.m]))
-    .on_press(msg)
-    .style(move |_, status| button::Style {
-        background: matches!(status, button::Status::Hovered | button::Status::Pressed)
-            .then_some(Background::Color(hover)),
-        text_color: fg,
-        border: Border {
-            color: border_c,
-            width: 1.0,
-            radius: radius.into(),
-        },
-        ..button::Style::default()
-    })
-    .into()
+    button(content)
+        .padding(Padding::from([4.5, t.space.m]))
+        .on_press(msg)
+        .style(move |_, status| button::Style {
+            background: matches!(status, button::Status::Hovered | button::Status::Pressed)
+                .then_some(Background::Color(hover)),
+            text_color: fg,
+            border: Border {
+                color: border_c,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..button::Style::default()
+        })
+        .into()
 }
 
 /// The status dot in front of a host name.

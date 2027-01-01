@@ -30,7 +30,10 @@ use crate::fonts::TERMINAL_FONT;
 use crate::i18n::{fill, tr};
 use crate::modules::files::browser::Fs;
 use crate::present_view::text;
-use crate::shell::style::{chip, color, muted, outline_button, with_alpha, Tone};
+use crate::shell::style::{
+    chip, color, muted, outline_button, outline_icon_button, with_alpha, Tone,
+};
+use crate::ui::Name;
 use rows::Flat;
 
 /// How often a following log is looked at (the owner runs one timer for all panes).
@@ -1138,9 +1141,9 @@ impl State {
                 row![
                     input,
                     muted(t, count),
-                    outline_button(t, "↑", Msg::Step(false)),
-                    outline_button(t, "↓", Msg::Step(true)),
-                    outline_button(t, "✕", Msg::SearchClose),
+                    outline_icon_button(t, Name::ChevronUp, tr("Previous match"), Msg::Step(false)),
+                    outline_icon_button(t, Name::ChevronDown, tr("Next match"), Msg::Step(true)),
+                    outline_icon_button(t, Name::Close, tr("Close search"), Msg::SearchClose),
                 ]
                 .spacing(t.space.s)
                 .align_y(iced::Alignment::Center),
@@ -1328,19 +1331,28 @@ impl State {
                 };
                 let node = &f.nodes[n];
                 let indent = Length::Fixed(node.depth as f32 * 2.0 * cell(t));
+                // The fold arrow and the leaf dot take the same width, so the keys line up.
+                let side = t.font.mono_size;
                 let arrow: Element<'a, Msg> = if node.container && node.end > n + 1 {
                     let open = !self.closed.contains(&n);
-                    button(mono(
-                        (if open { "▾" } else { "▸" }).to_owned(),
+                    let name = if open {
+                        Name::ChevronDown
+                    } else {
+                        Name::ChevronRight
+                    };
+                    button(crate::ui::icon::sized(
+                        name,
+                        side,
                         color(t.color.text_muted),
-                        false,
                     ))
                     .padding(0)
                     .style(|_, _| button::Style::default())
                     .on_press(Msg::Fold(n))
                     .into()
                 } else {
-                    mono("·".to_owned(), color(t.color.border_strong), false)
+                    container(mono("·".to_owned(), color(t.color.border_strong), false))
+                        .center_x(Length::Fixed(side))
+                        .into()
                 };
                 let mut r = row![space::horizontal().width(indent), arrow].spacing(t.space.s);
                 if let Some(k) = &node.key {

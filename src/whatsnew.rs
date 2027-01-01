@@ -760,7 +760,7 @@ impl State {
                 Msg::Auto,
             );
             let releases = focus::control(
-                ui::link(format!("{} ↗", tr("All changes on GitHub")), Msg::Releases),
+                ui::link_out(tr("All changes on GitHub"), Msg::Releases),
                 Spec::press(Some(Msg::Releases)),
                 look.radius.s,
             );

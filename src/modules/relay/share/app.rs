@@ -1069,7 +1069,21 @@ impl App {
 /// The rows of one connection's status; red with its questions on a deviation.
 fn status_rows<'a>(status: &status::Status, rows: &mut Vec<Element<'a, Message>>) {
     let t = theme::tokens();
-    let check = |ok: bool| if ok { "✓" } else { "✗" };
+    // A mark before a property: a tick in verdigris when it holds, a cross in red when not.
+    let marked = |ok: bool, label: String| -> Element<'a, Message> {
+        let (name, tint) = if ok {
+            (crate::ui::Name::Check, t.verdigris_text)
+        } else {
+            (crate::ui::Name::Close, t.live_text)
+        };
+        row![
+            crate::ui::icon(name, 14.0, tint),
+            text(label).size(dim::font_small())
+        ]
+        .spacing(dim::space_xs())
+        .align_y(iced::Alignment::Center)
+        .into()
+    };
     let mut lines: Vec<Element<'a, Message>> = vec![row![
         text(status.name.clone())
             .size(dim::font_ui())
@@ -1092,22 +1106,17 @@ fn status_rows<'a>(status: &status::Status, rows: &mut Vec<Element<'a, Message>>
     .into()];
     let line =
         |label: String| -> Element<'a, Message> { text(label).size(dim::font_small()).into() };
-    lines.push(line(format!(
-        "{} {}",
-        check(true),
-        tr("End-to-end encrypted")
-    )));
-    lines.push(line(match status.post_quantum {
-        Some(algorithms) => format!(
-            "{} {}",
-            check(true),
+    lines.push(marked(true, tr("End-to-end encrypted").to_owned()));
+    lines.push(match status.post_quantum {
+        Some(algorithms) => marked(
+            true,
             fill(
                 tr("Post-quantum: {algorithms}"),
-                &[("algorithms", algorithms)]
-            )
+                &[("algorithms", algorithms)],
+            ),
         ),
-        None => format!("{} {}", check(false), tr("Not post-quantum")),
-    }));
+        None => marked(false, tr("Not post-quantum").to_owned()),
+    });
     lines.push(line(fill(
         tr("Peer verified: {fingerprint}"),
         &[("fingerprint", &status.fingerprint)],
