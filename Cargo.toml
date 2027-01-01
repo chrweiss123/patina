@@ -70,12 +70,6 @@ x11rb = { version = "=0.13.2", default-features = false, features = ["randr"] }
 # Already in the tree through wgpu; loads NVIDIA's NVML on demand for the GPU values of the
 # performance meter (meter/nvml.rs).
 libloading = "0.8.9"
-# The sandbox for plugins (plugin_rt.rs only; not in the fuzz crate). Wasmtime directly rather
-# than Extism: no WASI, no host functions, fuel and memory limits from wasmtime itself, fewer
-# crates. Version 36 is a long-term support release (security fixes until 2027) whose minimum
-# Rust version (1.86) suits the pinned toolchain. Only the Cranelift compiler and the runtime: no
-# WAT text format, cache, async, GC, threads, component model or profiling.
-wasmtime = { version = "36.0.25", default-features = false, features = ["cranelift", "runtime", "std"] }
 # The system keyring for the API tokens of plugins (keyring.rs only; not in the fuzz crate): the
 # Secret Service over D-Bus with an encrypted session (Diffie-Hellman; `crypto-rust` is pure Rust
 # AES, HKDF and SHA-2, no OpenSSL), its D-Bus crate on its own runtime (a thread, no Tokio).

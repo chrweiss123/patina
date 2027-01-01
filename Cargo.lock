@@ -3612,7 +3612,6 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width",
  "ureq",
- "wasmtime",
  "wat",
  "wayland-client",
  "wayland-protocols",
