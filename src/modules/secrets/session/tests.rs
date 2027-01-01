@@ -14,7 +14,8 @@ use super::testing::{self, fake_key::FakeKey, PASSWORD};
 use super::*;
 use crate::modules::secrets::vault::{Fido2, NoFido, Password};
 use crate::modules::secrets::vault2::{
-    test_env, Credential as Cred, Error, FactorKind, FactorRef, LockType, NoFactors, OpenOptions,
+    test_env, Credential as Cred, Error, FactorKind, FactorRef, LockInfo, LockType, NoFactors,
+    OpenOptions,
 };
 
 struct Rig {
@@ -644,8 +645,15 @@ fn a_vault_with_a_security_key_needs_the_password_and_the_key_and_a_touch() {
     assert!(alone.is_err());
 }
 
+fn key_locks(locks: &[LockInfo]) -> usize {
+    locks
+        .iter()
+        .filter(|lock| lock.kind == LockType::PasswordWithFactor(FactorKind::Fido2HmacSecret))
+        .count()
+}
+
 #[test]
-fn a_spare_key_has_its_own_lock_and_the_page_asks_for_it_until_there_is_one() {
+fn a_spare_key_has_its_own_lock() {
     let dir = crate::test_dir::TempDir::new();
     let path = dir.path().join("vault");
     let first = FakeKey::new(1);
@@ -657,7 +665,7 @@ fn a_spare_key_has_its_own_lock_and_the_page_asks_for_it_until_there_is_one() {
         &first,
     )
     .unwrap();
-    assert!(factors::needs_spare_key(&vault.status().locks));
+    assert_eq!(key_locks(&vault.status().locks), 1);
     let done = ops::run_with(
         &mut vault,
         Op::AddSecurityKey {
@@ -671,18 +679,17 @@ fn a_spare_key_has_its_own_lock_and_the_page_asks_for_it_until_there_is_one() {
     )
     .unwrap();
     assert!(matches!(done, Done::LockAdded));
-    assert!(!factors::needs_spare_key(&vault.status().locks));
+    assert_eq!(key_locks(&vault.status().locks), 2);
     drop(vault);
     assert!(open_with(&path, &first, None).is_ok());
     assert!(open_with(&path, &second, None).is_ok());
 }
 
 #[test]
-fn nothing_asks_for_a_spare_key_without_a_key_or_with_the_recovery_lock_only() {
+fn a_new_vault_has_no_key_lock_only_the_recovery_lock() {
     let dir = crate::test_dir::TempDir::new();
     let vault = testing::create(&dir.path().join("vault"), PASSWORD);
-    assert!(!factors::needs_spare_key(&vault.status().locks));
-    assert!(!factors::needs_spare_key(&[]));
+    assert_eq!(key_locks(&vault.status().locks), 0);
     assert!(vault
         .status()
         .locks

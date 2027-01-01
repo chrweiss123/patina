@@ -90,13 +90,6 @@ pub enum FidoError {
     /// The answer did not verify (a wrong signature, no presence flag, a malformed answer).
     Invalid,
     /// The vault has no security key set up.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "part of the vault's API; only its tests use it so far"
-        )
-    )]
     NotSetUp,
 }
 
@@ -173,10 +166,6 @@ pub struct Fido2Cli {
 impl Fido2Cli {
     /// The tools in the system folders (not the user's `PATH`: a program planted there would
     /// get the salts and could hand back a secret it chose when a key is enrolled).
-    #[cfg_attr(
-        test,
-        allow(dead_code, reason = "tests never look in the real folders")
-    )]
     pub fn find() -> Result<Fido2Cli, FidoError> {
         Self::find_in(Some(std::ffi::OsStr::new(crate::envpath::SYSTEM_BIN)))
     }

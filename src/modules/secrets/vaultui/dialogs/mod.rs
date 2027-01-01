@@ -862,7 +862,6 @@ impl State {
     }
 
     /// The banner of the Secrets page while a vault of 3.0 waits to be taken over.
-    #[allow(dead_code, reason = "the page of the UI stage renders it")]
     pub fn banner<'a>(&self, shown: &'a Shown) -> Option<Element<'a, Message>> {
         view::banner(shown)
     }

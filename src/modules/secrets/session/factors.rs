@@ -9,7 +9,7 @@
 //! ES256 credential with `hmac-secret` and a random 32-byte salt per lock; the lock's descriptor
 //! holds the credential id, its public key and the salt (nothing secret: the key's answer to
 //! the salt is the secret, and it needs a touch). Each key has a lock of its own, so a second
-//! key is a spare: [`needs_spare_key`] says when the page should recommend one.
+//! key is a spare (the page recommends one while there is only a single key).
 //!
 //! **Key file.** Any file. The secret is HKDF-SHA-512 over the SHA-512 of its contents with a
 //! random per-lock salt. The descriptor holds that salt only: no hash or id of the file is
@@ -147,19 +147,6 @@ pub fn enroll_security_key(
         reference: descriptor.reference(),
         secret: FactorSecret::new(&secret),
     })
-}
-
-/// Whether the page should recommend a spare key: the vault has a security key lock but fewer
-/// than two. (A lost only key with the password lost is the end of the vault; the recovery code
-/// is the other way in.)
-#[cfg(test)]
-pub fn needs_spare_key(locks: &[super::super::vault2::LockInfo]) -> bool {
-    use super::super::vault2::LockType;
-    let keys = locks
-        .iter()
-        .filter(|lock| lock.kind == LockType::PasswordWithFactor(FactorKind::Fido2HmacSecret))
-        .count();
-    keys == 1
 }
 
 fn key_file_secret(path: &Path, salt: &[u8; SALT_LEN]) -> Result<FactorSecret, EnrollError> {

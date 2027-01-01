@@ -171,7 +171,6 @@ impl LockedBytes {
     }
 
     /// Whether the pages are locked into RAM (tests and diagnostics).
-    #[cfg_attr(not(test), allow(dead_code, reason = "tests and diagnostics"))]
     pub fn is_locked(&self) -> bool {
         matches!(self.storage, Storage::Mapped { locked: true, .. })
     }
@@ -282,13 +281,6 @@ impl SecretValue {
     }
 
     /// Constant-time comparison with another value.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "part of the vault's API; only its tests use it so far"
-        )
-    )]
     pub fn ct_eq(&self, other: &SecretValue) -> bool {
         self.0.ct_eq(other.as_bytes())
     }
