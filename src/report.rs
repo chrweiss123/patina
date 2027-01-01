@@ -546,11 +546,8 @@ pub fn log_tail(dir: &Path, max: usize) -> Vec<String> {
 )]
 fn check_config_output() -> String {
     let failed = |why: String| format!("(patina --check-config could not be run: {why})");
-    let exe = match std::env::current_exe() {
-        Ok(exe) => exe,
-        Err(err) => return failed(err.to_string()),
-    };
-    let mut child = match Command::new(exe)
+    // Not `current_exe()`: after a package upgrade that names a file that is gone (`… (deleted)`).
+    let mut child = match Command::new("/proc/self/exe")
         .arg("--check-config")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
