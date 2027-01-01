@@ -546,7 +546,7 @@ fn make_job(
 }
 
 /// The local time now, "14:05".
-fn now_hm() -> String {
+pub(super) fn now_hm() -> String {
     let now = crate::clock::now_secs();
     crate::clock::fmt_hm(now, crate::clock::local_offset(now))
 }

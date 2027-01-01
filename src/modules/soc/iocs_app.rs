@@ -207,15 +207,9 @@ mod tests {
     use crate::modal::Modal;
     use crate::modules::soc::iocs;
     use crate::modules::soc::iocs_card::Msg;
+    use crate::modules::soc::tests::select;
     use crate::view::ViewEvent;
     use crate::{menu, palette_entries, App, Message};
-
-    /// The focused pane shows `text` with all of it selected.
-    fn select(app: &App, text: &str) {
-        let session = &app.focused().session;
-        crate::blocks::tests::feed_session(session, &format!("{text}\r\n"));
-        session.select_all();
-    }
 
     /// Opens the card on the focused pane's selection and finishes its scan with `text`.
     fn open_with(app: &mut App, text: &str) {

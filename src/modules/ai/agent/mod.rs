@@ -30,7 +30,6 @@
 //! The application's side (messages, the panel, the approval) is `app.rs`.
 
 pub mod app;
-#[allow(dead_code, reason = "the AI bar renders this state")]
 pub mod bar;
 pub mod draft_app;
 mod end_app;

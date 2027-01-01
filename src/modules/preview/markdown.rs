@@ -309,10 +309,9 @@ fn is_rule(l: &str) -> bool {
     t.len() >= 3 && t.starts_with(['-', '*', '_']) && t.chars().all(|c| t.starts_with(c))
 }
 
-/// `(indent, ordered number, delimiter, marker width incl. following spaces, rest)` of a list
+/// `(ordered number, delimiter, marker width incl. following spaces, rest)` of a list
 /// item line.
 struct Marker<'a> {
-    indent: usize,
     number: Option<u64>,
     kind: char,
     /// Columns before the content.
@@ -338,7 +337,6 @@ fn marker(l: &str) -> Option<Marker<'_>> {
     };
     match b.get(w) {
         None => Some(Marker {
-            indent,
             number,
             kind,
             content: indent + w + 1,
@@ -354,7 +352,6 @@ fn marker(l: &str) -> Option<Marker<'_>> {
                 (spaces, &rest[spaces..])
             };
             Some(Marker {
-                indent,
                 number,
                 kind,
                 content: indent + w + take,

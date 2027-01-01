@@ -17,6 +17,30 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+/// Runs `jobs` the chat or the agent started, as their threads would, and feeds the messages
+/// they produced to the app.
+pub fn run_jobs(app: &mut crate::App, jobs: Vec<crate::modules::ai::chat_app::Job>) {
+    for job in jobs {
+        let mut messages = Vec::new();
+        job(&mut |message| messages.push(message));
+        for message in messages {
+            let _ = app.update(message);
+        }
+    }
+}
+
+/// Runs the work the chat started until none is left.
+pub fn run_all(app: &mut crate::App) {
+    for _ in 0..20 {
+        let jobs = std::mem::take(&mut app.ai.jobs);
+        if jobs.is_empty() {
+            return;
+        }
+        run_jobs(app, jobs);
+    }
+    panic!("the work never ends");
+}
+
 /// A request as the server got it (header names in lower case).
 #[derive(Clone, Debug)]
 pub struct Seen {

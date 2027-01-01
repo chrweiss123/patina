@@ -12,31 +12,13 @@ use iced::keyboard::{Key, Modifiers};
 use super::*;
 use crate::modal::Modal;
 use crate::modules::ai::docs::Kind;
-use crate::modules::ai::fake_server::Server;
+use crate::modules::ai::fake_server::{run_all, Server};
 use crate::modules::ai::log::RequestLog;
 use crate::modules::ai::provider::{Config, Kind as ApiKind, Provider};
 use crate::plugin::secret::{MemoryStore, SecretText};
 use crate::test_dir::TempDir;
 
 const SECRET: &str = "s3cret-token-4711";
-
-/// Runs the work the card started, as its threads would, until none is left.
-fn run_jobs(app: &mut App) {
-    for _ in 0..20 {
-        let jobs = std::mem::take(&mut app.ai.jobs);
-        if jobs.is_empty() {
-            return;
-        }
-        for job in jobs {
-            let mut messages = Vec::new();
-            job(&mut |message| messages.push(message));
-            for message in messages {
-                let _ = app.update(message);
-            }
-        }
-    }
-    panic!("the work never ends");
-}
 
 fn ui(app: &mut App, message: Msg) {
     let _ = app.update(Message::Docs(message));
@@ -158,7 +140,7 @@ fn only_the_ticked_blocks_are_sent_through_the_gate() {
     ui(&mut app, Msg::Generate);
     assert!(matches!(card(&app).stage, Stage::Waiting(_)));
     let _ = app.view();
-    run_jobs(&mut app);
+    run_all(&mut app);
     let seen = server.seen();
     assert_eq!(seen.len(), 1);
     let body: serde_json::Value = serde_json::from_str(&seen[0].body).unwrap();
@@ -223,7 +205,7 @@ fn nothing_is_sent_while_the_assistant_is_off() {
     assert!(card(&app).entries[0].chosen, "the newest block is ticked");
     let _ = app.view();
     ui(&mut app, Msg::Generate);
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert_eq!(server.connections(), 0);
     assert_eq!(card(&app).stage, Stage::Choose);
     assert!(card(&app).note.as_ref().is_some_and(|note| note.error));
@@ -239,7 +221,7 @@ fn a_runbook_is_saved_only_when_it_parses_and_never_over_a_file_without_asking()
     finished_block(&app, "df -h", "ok\r\n", 0);
     ui(&mut app, Msg::Open(None));
     ui(&mut app, Msg::Generate);
-    run_jobs(&mut app);
+    run_all(&mut app);
     let state = card(&app);
     assert_eq!(state.stage, Stage::Result);
     assert!(state.text().starts_with("# Restart nginx"));
@@ -293,7 +275,7 @@ fn a_markdown_file_is_new_or_written_over_only_after_asking() {
     ui(&mut app, Msg::Open(None));
     ui(&mut app, Msg::Kind(Kind::Wiki));
     ui(&mut app, Msg::Generate);
-    run_jobs(&mut app);
+    run_all(&mut app);
     let body = &server.seen()[0].body;
     assert!(body.contains("wiki article"));
     let path = dir.join("article.md");
@@ -389,7 +371,7 @@ fn set_up_wiki(app: &mut App, url: &str, token: bool) {
     }
     ui(app, Msg::SetupSave);
     ui(app, Msg::Confirm);
-    run_jobs(app);
+    run_all(app);
 }
 
 #[test]
@@ -403,7 +385,7 @@ fn the_wiki_token_only_goes_to_the_address_it_was_saved_for() {
     finished_block(&app, "uptime", "up\r\n", 0);
     ui(&mut app, Msg::Open(None));
     ui(&mut app, Msg::Generate);
-    run_jobs(&mut app);
+    run_all(&mut app);
     set_up_wiki(&mut app, "https://wiki.example.org", true);
     assert_eq!(store.kept(upload::SLOT).len(), 1);
     // Another address: the token is dropped.
@@ -417,7 +399,7 @@ fn the_wiki_token_only_goes_to_the_address_it_was_saved_for() {
         .unwrap();
     ui(&mut app, Msg::Upload);
     ui(&mut app, Msg::Confirm);
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert_eq!(wiki.connections(), 0, "nothing is sent");
     let note = card(&app).note.clone().expect("a note");
     assert!(note.error && note.text.contains("again"), "{}", note.text);
@@ -432,7 +414,7 @@ fn an_upload_needs_an_approved_wiki_and_a_yes_and_the_token_stays_in_the_keyring
     finished_block(&app, "uptime", "up\r\n", 0);
     ui(&mut app, Msg::Open(None));
     ui(&mut app, Msg::Generate);
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert_eq!(server.seen().len(), 1);
     // No wiki: no upload button, the setup instead.
     assert!(card(&app).target.is_none());
@@ -454,7 +436,7 @@ fn an_upload_needs_an_approved_wiki_and_a_yes_and_the_token_stays_in_the_keyring
     assert!(!wiki.exists(), "nothing saved before the approval");
     let _ = app.view();
     ui(&mut app, Msg::Confirm);
-    run_jobs(&mut app);
+    run_all(&mut app);
     let text = std::fs::read_to_string(&wiki).expect("saved");
     assert!(text.contains(&format!("approved = \"{}\"", server.url())));
     assert_eq!(
@@ -480,11 +462,11 @@ fn an_upload_needs_an_approved_wiki_and_a_yes_and_the_token_stays_in_the_keyring
     );
     let _ = app.view();
     ui(&mut app, Msg::Dismiss);
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert_eq!(server.seen().len(), 1, "no upload without the yes");
     ui(&mut app, Msg::Upload);
     ui(&mut app, Msg::Confirm);
-    run_jobs(&mut app);
+    run_all(&mut app);
     let seen = server.seen();
     assert_eq!(seen.len(), 2);
     let page = &seen[1];
@@ -507,7 +489,7 @@ fn an_upload_needs_an_approved_wiki_and_a_yes_and_the_token_stays_in_the_keyring
     assert!(files_with(dir.path(), SECRET).is_empty());
     // Removing the wiki removes the file and the token.
     ui(&mut app, Msg::SetupRemove);
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert!(!wiki.exists());
     assert!(store.kept(upload::SLOT).is_empty());
     ui(&mut app, Msg::Close);
@@ -526,11 +508,11 @@ fn a_request_can_be_cancelled_and_closing_the_card_drops_its_answer() {
     ui(&mut app, Msg::Cancel);
     assert_eq!(card(&app).stage, Stage::Choose);
     // The answer of the cancelled request is dropped.
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert_eq!(card(&app).stage, Stage::Choose);
     ui(&mut app, Msg::Generate);
     ui(&mut app, Msg::Close);
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert!(app.w.docs.is_none());
 }
 
@@ -544,7 +526,7 @@ fn an_xhtml_file_gets_the_storage_format_of_confluence() {
     ui(&mut app, Msg::Open(None));
     ui(&mut app, Msg::Kind(Kind::Wiki));
     ui(&mut app, Msg::Generate);
-    run_jobs(&mut app);
+    run_all(&mut app);
     let path = dir.join("article.xhtml");
     ui(&mut app, Msg::Path(path.display().to_string()));
     ui(&mut app, Msg::SaveFile);
@@ -583,7 +565,7 @@ fn set_up_confluence(app: &mut App, url: &str, email: &str, token: &str) {
     );
     let _ = app.view();
     ui(app, Msg::Confirm);
-    run_jobs(app);
+    run_all(app);
 }
 
 use crate::modules::ai::confluence_upload as cu;
@@ -598,7 +580,7 @@ fn a_confluence_upload_needs_an_approved_site_and_a_yes_and_sends_storage_format
     finished_block(&app, "uptime", "up\r\n", 0);
     ui(&mut app, Msg::Open(None));
     ui(&mut app, Msg::Generate);
-    run_jobs(&mut app);
+    run_all(&mut app);
     // Not set up: no question.
     cf(&mut app, Cf::Upload);
     assert!(card(&app).ask.is_none());
@@ -654,11 +636,11 @@ fn a_confluence_upload_needs_an_approved_site_and_a_yes_and_sends_storage_format
     );
     let _ = app.view();
     ui(&mut app, Msg::Dismiss);
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert_eq!(server.seen().len(), 1, "no upload without the yes");
     cf(&mut app, Cf::Upload);
     ui(&mut app, Msg::Confirm);
-    run_jobs(&mut app);
+    run_all(&mut app);
     let seen = server.seen();
     assert_eq!(seen.len(), 2);
     let page = &seen[1];
@@ -694,7 +676,7 @@ fn a_confluence_upload_needs_an_approved_site_and_a_yes_and_sends_storage_format
     set_up_confluence(&mut app, &server.url(), "", "pat-4711");
     cf(&mut app, Cf::Upload);
     ui(&mut app, Msg::Confirm);
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert_eq!(
         server.seen()[2].header("authorization"),
         Some("Bearer pat-4711")
@@ -704,7 +686,7 @@ fn a_confluence_upload_needs_an_approved_site_and_a_yes_and_sends_storage_format
     assert!(files_with(dir.path(), "pat-4711").is_empty());
     // Removing the upload removes the file and the credential.
     cf(&mut app, Cf::Remove);
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert!(!file.exists());
     assert!(store.kept(cu::SLOT).is_empty());
     assert!(card(&app).confluence.is_none());
@@ -721,7 +703,7 @@ fn the_confluence_token_only_goes_to_the_address_it_was_saved_for() {
     finished_block(&app, "uptime", "up\r\n", 0);
     ui(&mut app, Msg::Open(None));
     ui(&mut app, Msg::Generate);
-    run_jobs(&mut app);
+    run_all(&mut app);
     set_up_confluence(&mut app, "https://confluence.example.org", "", "pat-1");
     assert_eq!(store.kept(cu::SLOT).len(), 1);
     // Another address without a token: the old one is dropped.
@@ -732,7 +714,7 @@ fn the_confluence_token_only_goes_to_the_address_it_was_saved_for() {
     store.set(cu::SLOT, cu::KEY_ATTR, "old", &old).unwrap();
     cf(&mut app, Cf::Upload);
     ui(&mut app, Msg::Confirm);
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert_eq!(site.connections(), 0, "nothing is sent");
     let note = card(&app).note.clone().expect("a note");
     assert!(note.error && note.text.contains("again"), "{}", note.text);
@@ -805,7 +787,7 @@ fn switching_the_module_off_cancels_the_request_and_closes_the_card() {
     let _ = app.switch_module("ai", false);
     assert!(flag.load(Ordering::Relaxed), "the request is cancelled");
     assert!(app.w.docs.is_none(), "the card is gone");
-    run_jobs(&mut app);
+    run_all(&mut app);
     assert!(app.w.docs.is_none(), "its answer is dropped");
     ui(&mut app, Msg::Open(None));
     assert!(

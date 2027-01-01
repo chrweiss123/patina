@@ -1323,7 +1323,7 @@ mod tests {
     use crate::hosts::lists::ListHost;
     use crate::test_dir::TempDir;
 
-    fn launch(host: &str, user: Option<&str>) -> Launch {
+    pub(super) fn launch(host: &str, user: Option<&str>) -> Launch {
         Launch {
             extras: Default::default(),
             host: host.to_owned(),
@@ -1853,7 +1853,7 @@ mod tests {
         path.display().to_string()
     }
 
-    fn calls(dir: &TempDir) -> Vec<Vec<String>> {
+    pub(super) fn calls(dir: &TempDir) -> Vec<Vec<String>> {
         let mut calls = Vec::new();
         for n in 0.. {
             let Ok(text) = fs::read_to_string(dir.0.join(format!("call{n}"))) else {
@@ -1931,7 +1931,7 @@ mod tests {
     }
 
     /// The commands the sessions of a run sent, in order.
-    fn sent(dir: &TempDir) -> Vec<String> {
+    pub(super) fn sent(dir: &TempDir) -> Vec<String> {
         calls(dir)
             .iter()
             .filter(|call| call.first().is_some_and(|first| first == "-T"))

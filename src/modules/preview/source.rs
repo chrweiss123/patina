@@ -59,8 +59,6 @@ impl Stamp {
 #[derive(Debug)]
 pub struct Loaded {
     pub bytes: Vec<u8>,
-    /// The size of the file when it was opened.
-    pub size: Option<u64>,
     /// Size, time and inode of the file when it was opened.
     pub stamp: Stamp,
     /// The file is longer than what was read.
@@ -170,7 +168,7 @@ pub fn load(
             read_all(&mut file, limit + 1, &mut bytes)?;
             let more = bytes.len() as u64 > limit;
             bytes.truncate(max);
-            Ok(done(bytes, Some(size), stamp, start, more))
+            Ok(done(bytes, stamp, start, more))
         }
         Fs::Remote(session) => {
             let path = on_host(path);
@@ -186,7 +184,7 @@ pub fn load(
             let mut bytes = Vec::new();
             let (_, more) = session
                 .run(|client| client.read_from(path, start, &mut bytes, limit, &mut |_| {}))?;
-            Ok(done(bytes, size, stamp, start, more))
+            Ok(done(bytes, stamp, start, more))
         }
     }
 }
@@ -209,7 +207,7 @@ fn read_all(file: &mut std::fs::File, max: u64, out: &mut Vec<u8>) -> Result<(),
 }
 
 /// A tail starts mid-line unless it starts at the first byte: drop that partial line.
-fn done(mut bytes: Vec<u8>, size: Option<u64>, stamp: Stamp, start: u64, more: bool) -> Loaded {
+fn done(mut bytes: Vec<u8>, stamp: Stamp, start: u64, more: bool) -> Loaded {
     let tail = start > 0;
     if tail {
         let cut = bytes
@@ -220,7 +218,6 @@ fn done(mut bytes: Vec<u8>, size: Option<u64>, stamp: Stamp, start: u64, more: b
     }
     Loaded {
         bytes,
-        size,
         stamp,
         truncated: tail || more,
         tail,
@@ -248,7 +245,7 @@ mod tests {
         let path = file.to_str().unwrap();
         let loaded = load(&Fs::Local, path, false, true, MAX_BYTES).unwrap();
         assert_eq!(loaded.bytes, b"hello\n");
-        assert_eq!(loaded.size, Some(6));
+        assert_eq!(loaded.stamp.size, Some(6));
         assert!(!loaded.truncated);
         assert_eq!(stamp_of(&Fs::Local, path, true).unwrap().size, Some(6));
         assert_eq!(stamp_of(&Fs::Local, path, true).unwrap(), loaded.stamp);
@@ -336,7 +333,7 @@ mod tests {
         let fs = remote(dir.path());
         let loaded = load(&fs, "/a.txt", false, true, MAX_BYTES).unwrap();
         assert_eq!(loaded.bytes, b"remote text\n");
-        assert_eq!(loaded.size, Some(12));
+        assert_eq!(loaded.stamp.size, Some(12));
         assert!(load(&fs, "/sub", false, true, MAX_BYTES).is_err());
         assert!(load(&fs, "/missing", false, true, MAX_BYTES).is_err());
         // `~/x` is the home folder of the host, where the session starts

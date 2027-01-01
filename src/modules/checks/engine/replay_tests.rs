@@ -8,6 +8,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
+use super::tests::{calls, sent};
 use super::*;
 use crate::connection::Launch;
 use crate::modules::checks::app::{badge, View};
@@ -257,26 +258,6 @@ fn fake_ssh(dir: &TempDir, device: &Device, extra: &[(String, String)]) -> Strin
     fs::write(&program, script).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     program.display().to_string()
-}
-
-fn calls(dir: &TempDir) -> Vec<Vec<String>> {
-    let mut calls = Vec::new();
-    for n in 0.. {
-        let Ok(text) = fs::read_to_string(dir.0.join(format!("call{n}"))) else {
-            break;
-        };
-        calls.push(text.lines().map(str::to_owned).collect());
-    }
-    calls
-}
-
-/// The commands the check sessions sent, in order.
-fn sent(dir: &TempDir) -> Vec<String> {
-    calls(dir)
-        .iter()
-        .filter(|call| call.first().is_some_and(|first| first == "-T"))
-        .map(|call| call.last().unwrap().clone())
-        .collect()
 }
 
 fn job(program: &str, profiles: &Arc<Profiles>, rules: &[&str], off: &[&str]) -> Job {

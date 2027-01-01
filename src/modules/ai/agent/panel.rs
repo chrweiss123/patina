@@ -15,7 +15,7 @@ use crate::present_view::text_input;
 use iced::widget::{button, column, container, row, scrollable, space, Row};
 use iced::{Alignment, Element, Length, Padding};
 
-use super::app::{panel_message, Msg, FOLDER_FIELD, INPUT_FIELD, SCROLL};
+use super::app::{panel_message, shown_short, Msg, FOLDER_FIELD, INPUT_FIELD, SCROLL};
 use super::{
     bar, panic, tokens, Output, Phase, Proposal, ProposalState, Reach, ReplyState, Run, State,
     Step, MAX_PANES, MAX_ROUNDS,
@@ -28,18 +28,11 @@ use crate::sidebar::{self, Content};
 use crate::ui::{self, Hue, Kind, Name};
 use crate::{fonts, App, Message, Win};
 
-/// The longest path or command shown in one line of the log, in characters.
-const SHOWN_CHARS: usize = 60;
 /// The most lines and characters of a command's output the card shows (the model gets more).
 const OUTPUT_LINES: usize = 40;
 const OUTPUT_CHARS: usize = 3000;
 
 // ---- small pieces ----
-
-/// `value` cut to one line of at most [`SHOWN_CHARS`], masked in presentation mode first.
-fn short(value: &str) -> String {
-    crate::cleantext::one_line_max(&crate::present_view::shown(value), SHOWN_CHARS)
-}
 
 fn muted<'a>(content: impl Into<String>) -> Element<'a, Message> {
     let look = ui::tokens();
@@ -643,8 +636,12 @@ impl App {
                                 14.0,
                                 if on { look.c.accent.text } else { look.c.muted }
                             ),
-                            ui::label(short(&App::pane_label(pane)), look.font.small, look.c.text)
-                                .wrapping(iced::widget::text::Wrapping::None),
+                            ui::label(
+                                shown_short(&App::pane_label(pane)),
+                                look.font.small,
+                                look.c.text
+                            )
+                            .wrapping(iced::widget::text::Wrapping::None),
                         ]
                         .spacing(look.space.xs)
                         .align_y(Alignment::Center),
@@ -694,7 +691,7 @@ impl App {
                 line(Name::Folder, text)
             }
             Step::Read { path, result } => {
-                let path = short(path);
+                let path = shown_short(path);
                 line(
                     Name::Download,
                     match result {
@@ -724,7 +721,10 @@ impl App {
             // background.
             Step::Hint(text) => line(
                 Name::Info,
-                fill(tr("Hint to the AI: {text}"), &[("text", &short(text))]),
+                fill(
+                    tr("Hint to the AI: {text}"),
+                    &[("text", &shown_short(text))],
+                ),
             ),
             Step::Note(note) => ui::Notice::new(ui::Severity::Warning, short_long(note)).into(),
             Step::Message(message) => boxed(
@@ -768,7 +768,7 @@ impl App {
         if let Some(target) = target {
             if run.targets.len() > 1 || target.remote {
                 chips = chips.push(ui::badge(
-                    short(&target.label),
+                    shown_short(&target.label),
                     if target.remote {
                         Hue::Warning
                     } else {
@@ -932,7 +932,7 @@ impl App {
     ) -> Element<'a, Message> {
         let look = ui::tokens();
         let c = &look.c;
-        let pane = short(run.target_of(proposal).map_or("", |t| t.label.as_str()));
+        let pane = shown_short(run.target_of(proposal).map_or("", |t| t.label.as_str()));
         let Some(output) = output else {
             return muted(crate::modules::ai::ta("ran-in-pane", &[("pane", &pane)]));
         };
@@ -1244,7 +1244,7 @@ fn running_strip<'a>(snap: &bar::Snapshot) -> Vec<Element<'a, Message>> {
             };
             let mut meta = fill(
                 tr("on {pane} · {place}"),
-                &[("pane", &short(&line.pane)), ("place", place)],
+                &[("pane", &shown_short(&line.pane)), ("place", place)],
             );
             if let Some(elapsed) = line.elapsed {
                 meta.push_str(" · ");
@@ -1253,7 +1253,7 @@ fn running_strip<'a>(snap: &bar::Snapshot) -> Vec<Element<'a, Message>> {
             let card = row![
                 ui::icon(Name::Terminal, 16.0, c.accent.text),
                 column![
-                    mono(short(&line.command), look.font.small, c.text),
+                    mono(shown_short(&line.command), look.font.small, c.text),
                     muted(meta),
                 ]
                 .spacing(look.space.xxs)
@@ -1281,7 +1281,7 @@ fn reach_chips<'a>(run: &'a Run) -> Element<'a, Message> {
         .push(muted(crate::modules::ai::t("reach").to_owned()));
     for target in &run.targets {
         chips = chips.push(ui::badge(
-            short(&target.label),
+            shown_short(&target.label),
             if target.remote {
                 Hue::Warning
             } else {
@@ -1298,7 +1298,7 @@ fn reach_chips<'a>(run: &'a Run) -> Element<'a, Message> {
     if let Some(folder) = &run.folder {
         let path = crate::present_view::shown(folder.path().to_string_lossy());
         chips = chips.push(crate::tip::tip(
-            ui::badge(short(&tail(&path)), Hue::Neutral),
+            ui::badge(shown_short(&tail(&path)), Hue::Neutral),
             tr("Folder: {path}").replace("{path}", &path),
             crate::tip::Position::Top,
         ));

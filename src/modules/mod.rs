@@ -42,11 +42,7 @@ mod text;
 pub(crate) mod tunnels;
 
 pub use app::ModulesApp;
-#[allow(
-    unused_imports,
-    reason = "each module that has moved reads its own texts through these"
-)]
-pub(crate) use text::{mt, mt_in, mta, mtf, mtn, mtt};
+pub(crate) use text::{mt, mt_in, mta, mtn, mtt};
 
 /// An entry modules brought to the open context menu.
 #[derive(Clone, Debug)]
