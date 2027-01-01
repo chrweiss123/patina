@@ -1083,3 +1083,169 @@ fn release_shot() {
     let name = format!("release-{}", env!("CARGO_PKG_VERSION"));
     crate::shots::shot(&rig.app, size, &dir, &name);
 }
+
+/// The picture of the release notes for the password manager table: the vault, a KeePass file
+/// and Bitwarden in one table, one entry chosen; all entries are made up. It writes
+/// `release-<version>-passwords.png`; `assets/screenshots/release-<version>.png` is a copy. The
+/// footer shows the config file under `HOME`, so use a throwaway `HOME` (`mktemp -d`):
+/// `H=$(mktemp -d); HOME=$H XDG_CONFIG_HOME=$H/.config XDG_DATA_HOME=$H/.local/share
+/// XDG_STATE_HOME=$H/.local/state PATINA_RELEASE_SHOT_DIR=<dir> cargo test --bin patina
+/// release_shot_passwords -- --ignored`. The PNG is about 175 KB; it must stay below 400 KB.
+#[test]
+#[ignore = "writes the release-notes picture to PATINA_RELEASE_SHOT_DIR"]
+fn release_shot_passwords() {
+    use super::table::{Key, Msg as TableMsg};
+    use crate::modules::secrets::providers::{EntryRef, ProviderEntry};
+    use crate::modules::secrets::sources::page::Want;
+    use crate::modules::secrets::sources::tests::{add_source, FakeProvider};
+    use crate::modules::secrets::sources::{vault_key_name, KdbxFile, SourceKind};
+    let Some(dir) = std::env::var_os("PATINA_RELEASE_SHOT_DIR") else {
+        eprintln!("PATINA_RELEASE_SHOT_DIR is not set: no picture");
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let size = iced::Size::new(1400.0, 1266.0);
+    set_language(Lang::En);
+    crate::colors::set_scheme(crate::schemes::Scheme::PatinaDark);
+    let mut rig = Rig::new();
+    rig.make_vault(true);
+    for (name, user, approval, used) in [
+        (
+            "db-backup",
+            "backup",
+            Approval::Confirm,
+            &["backup@db.example.com"][..],
+        ),
+        (
+            "deploy-token",
+            "ci",
+            Approval::ConfirmTouch,
+            &["deploy.sh"][..],
+        ),
+        (
+            "grafana",
+            "ops",
+            Approval::Free,
+            &["grafana.example.net"][..],
+        ),
+    ] {
+        rig.put(name, "demo-value", Some(user), approval, used);
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let entries = |list: &[(&str, &str, &str, &str, &str, i64, bool)]| -> Vec<ProviderEntry> {
+        list.iter()
+            .map(|(reference, name, user, url, group, days, otp)| {
+                ProviderEntry::shown(EntryRef::new(*reference), name, user, url, group)
+                    .with_otp(*otp)
+                    .with_modified(Some(now - days * 86_400))
+            })
+            .collect()
+    };
+    let work = FakeProvider::with_entries(
+        "kdbx:demo",
+        "work.kdbx",
+        entries(&[
+            (
+                "w1",
+                "GitLab",
+                "ops",
+                "https://git.example.org",
+                "Dev",
+                3,
+                true,
+            ),
+            (
+                "w2",
+                "Mail",
+                "ops@example.org",
+                "https://mail.example.org",
+                "",
+                40,
+                false,
+            ),
+        ]),
+    );
+    rig.app.settings.secrets.kdbx_files = vec!["/home/demo/vaults/work.kdbx".into()];
+    add_source(
+        &mut rig.app,
+        SourceKind::Kdbx,
+        Some(KdbxFile {
+            path: "/home/demo/vaults/work.kdbx".into(),
+            key_file: None,
+        }),
+        work,
+    );
+    let bitwarden = FakeProvider::with_entries(
+        "bitwarden",
+        "Bitwarden",
+        entries(&[
+            (
+                "b1",
+                "GitHub",
+                "octo-demo",
+                "https://github.com",
+                "",
+                14,
+                true,
+            ),
+            (
+                "b2",
+                "Registry",
+                "builder",
+                "https://registry.example.net",
+                "",
+                60,
+                false,
+            ),
+        ]),
+    );
+    add_source(&mut rig.app, SourceKind::Bitwarden, None, bitwarden);
+    // The KeePass file unlocks with the vault: its key is an own entry of the vault.
+    rig.app
+        .secrets
+        .vault_mut()
+        .unwrap()
+        .put_own(
+            vault_key_name("kdbx:demo").unwrap(),
+            NewEntry {
+                value: SecretValue::new(b"demo-key"),
+                user: None,
+                note: String::new(),
+                approval: Approval::Blocked,
+                used_in: Vec::new(),
+            },
+        )
+        .unwrap();
+    rig.app.secrets_page_refresh();
+    rig.show(Category::SecretsEntries);
+    let gitlab = Key::Entry("kdbx:demo".into(), "w1".into());
+    rig.msg(Msg::Table(TableMsg::Select(gitlab.clone())));
+    rig.app
+        .settings_dialog
+        .as_mut()
+        .unwrap()
+        .secrets
+        .table
+        .reveal(
+            gitlab,
+            Want::Otp,
+            &SecretValue::new(b"492817"),
+            Some(20),
+            Instant::now(),
+        );
+    rig.app.settings.general.settings_dialog = crate::config::DialogPlace {
+        width: 1340,
+        height: 1211,
+        x: 30,
+        y: 30,
+    };
+    rig.app.w.window_width = size.width;
+    rig.app.w.window_height = size.height;
+    rig.app.w.anims.settle(|_| true);
+    let name = format!("release-{}-passwords", env!("CARGO_PKG_VERSION"));
+    crate::shots::shot(&rig.app, size, &dir, &name);
+}

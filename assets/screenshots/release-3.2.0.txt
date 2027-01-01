@@ -1,0 +1,1 @@
+The password manager as one table: source chips, search, sortable columns and a detail area with copy buttons and a one-time code
