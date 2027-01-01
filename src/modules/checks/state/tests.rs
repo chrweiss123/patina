@@ -498,7 +498,6 @@ fn a_host_is_told_by_name_user_and_way_not_by_address_alone() {
     use crate::connection::Launch;
     use crate::hosts::Connect;
     let launch = |host: &str, user: Option<&str>| Launch {
-        extras: Default::default(),
         host: host.to_owned(),
         user: user.map(str::to_owned),
         connect: Connect::Ssh,
