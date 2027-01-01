@@ -7,16 +7,35 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use patina_ids::PluginId;
+use patina_docks::ItemRef;
+use patina_ids::{ModuleId, PluginId};
 use patina_plugin_host::wit::patina::plugin::types as wit;
 use patina_plugin_host::{Call, Gate, Reply};
 
+use crate::bars_store::Place;
+use crate::customize::Msg;
 use crate::plugin::archive;
 use crate::plugin::install;
 use crate::plugin_app::{Deps, Plugins};
 use crate::rights_gate::Engine;
 use crate::test_dir::TempDir;
 use crate::App;
+
+/// An item of a bar: the module that owns it and its name.
+pub(crate) fn r(owner: &str, item: &str) -> ItemRef {
+    ItemRef {
+        owner: ModuleId(owner.to_owned()),
+        item: item.to_owned(),
+    }
+}
+
+/// Puts the view on `place` as a drop in customise mode does.
+pub(crate) fn place(app: &mut App, view: &str, place: Place) {
+    let _ = app.update(crate::Message::Customize(Msg::Place(
+        view.to_owned(),
+        place,
+    )));
+}
 
 pub(crate) struct AllowAll;
 

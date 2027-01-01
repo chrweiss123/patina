@@ -3,7 +3,7 @@
 //! width handle, a plugin view as a pane or a tab, and what is stored. Temporary data folders
 //! only; no network, no keyring.
 
-use super::rig;
+use super::rig::{self, place};
 use super::*;
 use crate::bars_store::{self, Place, Side};
 use crate::sidebar::{self, Panel};
@@ -19,13 +19,6 @@ fn with_plugin() -> (crate::App, TempDir) {
     let mut app = app();
     rig::install_and_start(&mut app, &data, &rig::ALARMS);
     (app, data)
-}
-
-fn place(app: &mut crate::App, view: &str, place: Place) {
-    let _ = app.update(crate::Message::Customize(Msg::Place(
-        view.to_owned(),
-        place,
-    )));
 }
 
 #[test]

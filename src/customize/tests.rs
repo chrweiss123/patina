@@ -5,20 +5,13 @@
 use iced::keyboard::{key::Named, Key, Modifiers};
 use iced::Point;
 use patina_docks::{ActiveContributions, Bar, BarLayout, ItemRef};
-use patina_ids::ModuleId;
 
 use super::items;
+use super::rig::r;
 use super::*;
 use crate::bars_store::{self, Place, Stored};
 use crate::i18n::{self, Lang};
 use crate::test_dir::TempDir;
-
-fn r(owner: &str, item: &str) -> ItemRef {
-    ItemRef {
-        owner: ModuleId(owner.to_owned()),
-        item: item.to_owned(),
-    }
-}
 
 fn active(off: &[&str]) -> ActiveContributions {
     let mut a = ActiveContributions::default();

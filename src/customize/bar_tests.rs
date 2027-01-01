@@ -3,20 +3,12 @@
 //! is in it, and the plugins' header items in the same row. Temporary data folders only.
 
 use patina_docks::{Bar, ItemRef};
-use patina_ids::ModuleId;
 
-use super::rig;
+use super::rig::{self, r};
 use crate::test_dir::TempDir;
 
 fn app() -> crate::App {
     crate::test_env::app()
-}
-
-fn r(owner: &str, item: &str) -> ItemRef {
-    ItemRef {
-        owner: ModuleId(owner.to_owned()),
-        item: item.to_owned(),
-    }
 }
 
 /// Puts the item at the front of `bar`, as a drop in customise mode does.
