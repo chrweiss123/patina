@@ -200,7 +200,9 @@ fn a_named_pipe_in_place_of_the_settings_file_does_not_stop_the_read() {
     let dir = crate::test_dir::TempDir::new();
     let path = dir.0.join("settings.toml");
     let c_path = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
-    assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+    // SAFETY: `c_path` is a valid NUL-terminated path that outlives the call.
+    let made = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
+    assert_eq!(made, 0);
     let (send, receive) = std::sync::mpsc::channel();
     // A blocked open would never answer: the thread is left behind and the test fails.
     std::thread::spawn(move || {
