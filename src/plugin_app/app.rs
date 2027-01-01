@@ -12,7 +12,6 @@ use patina_plugin_host::{Call, CallError, Reply};
 use super::api::{error, PaneAnswer, PaneOp, Request};
 use super::{Answer, Deps, Msg, Plugins, State, TreeKey, Why, CALL_WAIT, ITEM_SIZE, TICK};
 use crate::i18n::{fill, tr};
-use crate::plugin::install::Installed;
 use crate::{App, Message};
 
 /// The size a sidebar view is asked to draw for (the width is the user's, the height is the
@@ -945,13 +944,6 @@ impl App {
             Call::Ui { view, event },
             Why::Ui,
         )])
-    }
-}
-
-impl Installed {
-    #[allow(dead_code, reason = "used by the page")]
-    pub(crate) fn title(&self) -> &str {
-        &self.package.manifest.name
     }
 }
 
