@@ -488,11 +488,7 @@ pub fn changed_text(at: Option<i64>, now: i64) -> String {
 }
 
 fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| {
-            i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
-        })
+    i64::try_from(crate::clock::now_secs()).unwrap_or(i64::MAX)
 }
 
 fn cut(text: &str) -> String {
