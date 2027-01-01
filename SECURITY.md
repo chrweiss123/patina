@@ -1883,7 +1883,8 @@ Patina 3.1 stores the vault in a new format ([description](docs/vault-format.md)
 - **Clipboard.** After a copy Patina clears the clipboard after the configured time, but only if it still
   holds the copied text. It keeps an HMAC-SHA-256 digest under a random key instead of the value, and compares
   it in constant time. When Patina quits with a copy still waiting, it reads the clipboard once more and
-  empties it if it still holds that copy.
+  empties it if it still holds that copy. A clipboard manager of the desktop (Klipper, a GNOME history
+  extension) may keep its own copy, which clearing does not reach: switch it off or exclude Patina there.
 - **Changes of the locks.** A new recovery code, adding or removing a security key or key file and "remove
   all" ask for the vault password, also in a vault that a quick unlock opened (it has no password session;
   "change password" and "new key" refuse until the password opened one). The `tpm2-tools` and `fido2-tools`

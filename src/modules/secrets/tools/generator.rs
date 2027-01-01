@@ -217,7 +217,12 @@ pub fn passphrase(spec: &PassphraseSpec) -> Result<SecretValue, GenError> {
         return Err(GenError::Length);
     }
     let list = words();
-    let mut out: Zeroizing<String> = Zeroizing::new(String::new());
+    // Room for the longest result at once: a growing String leaves its old buffers (parts of
+    // the passphrase) unwiped on the heap. A capital takes at most 3 bytes more (`to_uppercase`).
+    let longest = list.iter().map(|word| word.len()).max().unwrap_or(0) + 3;
+    let capacity = spec.words * longest + (spec.words - 1) * spec.separator.len() + 1;
+    let mut out: Zeroizing<String> = Zeroizing::new(String::with_capacity(capacity));
+    let reserved = out.capacity();
     for index in 0..spec.words {
         if index > 0 {
             out.push_str(&spec.separator);
@@ -236,6 +241,7 @@ pub fn passphrase(spec: &PassphraseSpec) -> Result<SecretValue, GenError> {
     if spec.number {
         out.push(char::from(b'0' + below(10)? as u8));
     }
+    debug_assert!(out.capacity() == reserved, "the passphrase buffer grew");
     Ok(SecretValue::new(out.as_bytes()))
 }
 
@@ -360,6 +366,24 @@ mod tests {
             ..PassphraseSpec::default()
         };
         assert_eq!(passphrase(&spec).err(), Some(GenError::Length));
+    }
+
+    #[test]
+    fn the_buffer_of_a_passphrase_never_grows_and_leaves_no_unwiped_copy() {
+        // `passphrase` asserts (in test builds) that its buffer kept the capacity it reserved.
+        for (words, separator) in [(MAX_WORDS, "€€€"), (MIN_WORDS, ""), (6, "-")] {
+            for (capitalize, number) in [(true, true), (false, false)] {
+                let spec = PassphraseSpec {
+                    words,
+                    separator: separator.into(),
+                    capitalize,
+                    number,
+                };
+                for _ in 0..20 {
+                    assert!(passphrase(&spec).is_ok());
+                }
+            }
+        }
     }
 
     #[test]

@@ -1394,6 +1394,79 @@ fn a_restore_refuses_a_weaker_backup_unless_allowed() {
     assert_eq!(allowed.status().mark_mem_kib, 64);
 }
 
+#[test]
+fn without_a_keyring_a_restore_refuses_a_backup_weaker_than_the_vault_it_replaces() {
+    let env = Env::new(TEST_POLICY, Arc::new(MemoryCounters::without_keyring()));
+    let dir = TempDir::new();
+    let path = dir.0.join("secrets").join("vault2");
+    let (mut vault, code) = Vault::create(
+        env.clone(),
+        &path,
+        &pw(PASSWORD),
+        Cipher::XChaCha20Poly1305,
+        SMALL,
+        None,
+        "",
+    )
+    .unwrap();
+    let weak_backup = vault
+        .backup(&dir.0.join("backups"), &BackupLocks::All)
+        .unwrap();
+    vault
+        .change_password(
+            Some(&pw(PASSWORD)),
+            &pw(PASSWORD),
+            STRONGER,
+            &NoFactors,
+            ChangeOptions::default(),
+        )
+        .unwrap();
+    drop(vault);
+    let restore = |options| {
+        Vault::restore(
+            env.clone(),
+            &weak_backup,
+            &path,
+            Credential::Recovery(&code),
+            options,
+        )
+    };
+    assert_eq!(
+        restore(RestoreOptions::default()).err(),
+        Some(Error::Downgrade)
+    );
+    assert_eq!(
+        restore(RestoreOptions { allow_weaker: true })
+            .unwrap()
+            .status()
+            .mark_mem_kib,
+        64
+    );
+    // A vault of another id in the place says nothing about this one.
+    let other = TempDir::new();
+    let other_path = other.0.join("vault2");
+    drop(
+        Vault::create(
+            env.clone(),
+            &other_path,
+            &pw(PASSWORD),
+            Cipher::XChaCha20Poly1305,
+            STRONGER,
+            None,
+            "",
+        )
+        .unwrap(),
+    );
+    assert!(Vault::restore(
+        env.clone(),
+        &weak_backup,
+        &other_path,
+        Credential::Recovery(&code),
+        RestoreOptions::default()
+    )
+    .is_ok());
+}
+
 // ----- import of the 3.0 vault ---------------------------------------------------------------
 
 #[test]
@@ -2299,6 +2372,35 @@ fn a_rekey_that_works_removes_what_unfinished_ones_left_of_this_vault_only() {
         std::fs::read(prev(".prev.3")).unwrap(),
         b"notes of the user"
     );
+}
+
+#[test]
+fn rekeys_that_crashed_in_a_row_do_not_pile_up_copies_or_block_the_next() {
+    let fx = Fixture::new();
+    let (mut vault, _) = fx.create(Cipher::XChaCha20Poly1305);
+    let prev = |n: usize| {
+        let suffix = if n == 0 {
+            ".prev".to_owned()
+        } else {
+            format!(".prev.{n}")
+        };
+        super::vault::suffixed(&fx.path(), &suffix)
+    };
+    // 99 rekeys that crashed after their write (each left a copy of an older state) and one
+    // that crashed before it (a copy with the bytes of the vault): every name is taken.
+    for n in 0..99 {
+        vault.put(name("a"), new_entry(&n.to_string())).unwrap();
+        std::fs::copy(fx.path(), prev(n)).unwrap();
+    }
+    vault.put(name("a"), new_entry("last")).unwrap();
+    std::fs::copy(fx.path(), prev(99)).unwrap();
+    std::fs::write(prev(42), b"notes of the user").unwrap();
+    let report = rekey_plain(&mut vault).unwrap();
+    assert!(!report.old_copy_left);
+    assert_eq!(prev_names(&fx), ["vault2.prev.42"]);
+    assert_eq!(std::fs::read(prev(42)).unwrap(), b"notes of the user");
+    let again = fx.open().unwrap();
+    assert_eq!(again.get(&name("a")).unwrap().value.as_bytes(), b"last");
 }
 
 #[test]

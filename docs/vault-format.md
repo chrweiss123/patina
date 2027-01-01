@@ -98,7 +98,9 @@ password, recovery code or security key, or the file was changed").
   factor is not at hand cannot be re-sealed: the call fails and names it, or (explicitly) drops it.
 * **New key (`rekey`)** = new VK, every entry sealed again, every lock sealed again (the recovery code
   is new): for a cipher change or a suspected leak. The file is replaced atomically, read back and compared
-  entry by entry; the old file stays as `<vault>.prev` until then.
+  entry by entry; the old file stays as `<vault>.prev` until then. Copies of this vault that older, unfinished
+  rekeys left are removed when they are older than the vault (lower counter); a copy with the bytes of the vault is
+  used as this rekey's copy, so crashed rekeys in a row do not pile up.
 
 ## Protections
 
@@ -191,8 +193,12 @@ key      HKDF-SHA-512(salt = vault id, ikm = VK, info = "patina vault v2 kdbx ke
 
 At most 16 keys and 4096 bytes; the parser takes one encoding only. The file opens for the vault id in its header and
 the vault key that made it, and for nothing else. It is written atomically (600, in the 700 folder, under the writer
-lock of the vault), read only while the vault is unlocked, and sealed anew under the new key by `rekey`. A file that does
-not open leaves the vault as it is; the next write keeps it as `<file>.old` and replaces it.
+lock of the vault), read only while the vault is unlocked, and sealed anew under the new key by `rekey`. Before it writes
+the vault, `rekey` seals the keys for the new key into `<file>.next` as well; when the file does not open (a crash between
+the vault write and the new seal of the file), the keys are read from that copy, and the next change of the keys puts them
+into the file. A file that does not open leaves the vault as it is; the next write keeps it as `<file>.old` and replaces
+it, unless the vault on the disk is no longer the one this Patina opened (another Patina gave it a new key): then nothing
+is written.
 
 ## Import of the 3.0 vault
 

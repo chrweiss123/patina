@@ -239,8 +239,10 @@ pub fn inner(plain: &[u8], gzip: bool) -> Result<Inner, ProviderError> {
 
 fn inner_limited(plain: &[u8], gzip: bool, limit: u64) -> Result<Inner, ProviderError> {
     if gzip {
+        // `bufread`: the slice is the buffer. The `read` decoder copies the plaintext through a
+        // buffer of its own that is freed unwiped.
         let mut reader = Limited {
-            inner: flate2::read::GzDecoder::new(plain),
+            inner: flate2::bufread::GzDecoder::new(plain),
             left: limit,
         };
         inner_from(&mut reader)

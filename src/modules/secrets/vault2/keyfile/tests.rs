@@ -329,6 +329,97 @@ fn a_new_vault_key_seals_the_keys_again() {
     assert!(same(&vault.kdbx_keys().unwrap(), &keys_of(&[(ID_A, 5)])));
 }
 
+#[test]
+fn a_crash_between_the_vault_write_and_the_new_seal_of_the_keys_loses_no_key() {
+    use super::super::Phase;
+    let dir = TempDir::new();
+    let path = dir.0.join("vault2");
+    let mut vault = create(&path);
+    link(&vault, ID_A, 5);
+    let keys_path = dir.0.join("vault2.kdbx-keys");
+    let next_path = dir.0.join("vault2.kdbx-keys.next");
+    // The disk as a power cut leaves it after the vault write and its check, before the key
+    // file is sealed again: the vault has the new key, the key file the old one.
+    let at_crash = std::cell::RefCell::new(None);
+    vault
+        .rekey(
+            Some(&pw()),
+            &pw(),
+            None,
+            &NoFactors,
+            ChangeOptions::default(),
+            &mut |p| {
+                if p.phase == Phase::Verify && p.done == p.total {
+                    *at_crash.borrow_mut() = Some((
+                        std::fs::read(&keys_path).unwrap(),
+                        std::fs::read(&next_path).unwrap(),
+                    ));
+                }
+            },
+        )
+        .unwrap();
+    // A rekey that finishes leaves no copy.
+    assert!(!next_path.exists());
+    drop(vault);
+    let (old_seal, next) = at_crash.into_inner().expect("the check ran");
+    std::fs::write(&keys_path, &old_seal).unwrap();
+    std::fs::write(&next_path, &next).unwrap();
+    // The next unlock reads the keys, and the next change puts them into the file.
+    let vault = open_vault(&path).unwrap();
+    assert!(same(&vault.kdbx_keys().unwrap(), &keys_of(&[(ID_A, 5)])));
+    link(&vault, ID_B, 6);
+    assert!(!next_path.exists());
+    assert!(!dir.0.join("vault2.kdbx-keys.old").exists());
+    assert!(open(
+        &std::fs::read(&keys_path).unwrap(),
+        &vault.vault_id(),
+        &vault.vault_key()
+    )
+    .is_ok());
+    assert!(same(
+        &vault.kdbx_keys().unwrap(),
+        &keys_of(&[(ID_A, 5), (ID_B, 6)])
+    ));
+    // A copy of a rekey that crashed before its vault write (another key) changes nothing.
+    std::fs::write(&next_path, &next).unwrap();
+    assert!(same(
+        &vault.kdbx_keys().unwrap(),
+        &keys_of(&[(ID_A, 5), (ID_B, 6)])
+    ));
+}
+
+#[test]
+fn a_patina_behind_a_rekey_of_another_does_not_drop_its_keys() {
+    let dir = TempDir::new();
+    let path = dir.0.join("vault2");
+    let first = create(&path);
+    link(&first, ID_A, 5);
+    let mut second = open_vault(&path).unwrap();
+    second
+        .rekey(
+            Some(&pw()),
+            &pw(),
+            None,
+            &NoFactors,
+            ChangeOptions::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+    // `first` still has the old vault key: the file is not its to replace.
+    let before = std::fs::read(dir.0.join("vault2.kdbx-keys")).unwrap();
+    assert_eq!(
+        first.update_kdbx_keys(|keys| {
+            keys.insert(ID_B.to_owned(), Zeroizing::new([6; 32]));
+        }),
+        Err(KeysError::Unusable)
+    );
+    assert_eq!(
+        std::fs::read(dir.0.join("vault2.kdbx-keys")).unwrap(),
+        before
+    );
+    assert!(same(&second.kdbx_keys().unwrap(), &keys_of(&[(ID_A, 5)])));
+}
+
 /// What a 3.1.0 knows of a record: its name as `SecretName::new` of 3.1.0 takes it (1 to 64 of
 /// `A-Z a-z 0-9 . _ -`, a letter or digit first). Everything else in a record is the same.
 fn name_known_to_3_1(name: &[u8]) -> bool {

@@ -44,7 +44,10 @@ recovery code. See [The vault format 2](vault-format.md) for how they work.
   the old one). Write it down; it opens the vault without the password and the factors.
 
 Adding the first key or key file takes away the locks that need the password only, so the
-factor is really required.
+factor is really required. The vault key stays the same: a copy made before (a backup, a copy
+of the file) still opens with the password alone, and the key in it opens the vault of today
+as well. If the password may be known to someone, use **New key …** afterwards (the same holds
+after a new password, a removed lock or a new recovery code).
 
 ## Locking
 
@@ -214,9 +217,10 @@ Patina's memory once it was used, also when the password was wrong.
     shown once, to put where the old one is used) and **Delete** (after a question). Everything
     in the vault is written at once.
   - **Copy** of a password or a one-time code, from the vault or any source (KeePass,
-    Bitwarden, keyring), puts the value on the clipboard once, keeps it out of the clipboard
+    Bitwarden, keyring), puts the value on the clipboard once, keeps it out of Patina's clipboard
     history and clears it again after `clipboard_clear_seconds` (30 seconds), only if it is still
-    there. A user name or URL is copied like any text.
+    there. A clipboard manager of the desktop (Klipper, a history extension of GNOME) can keep its
+    own copy: switch it off or exclude Patina there. A user name or URL is copied like any text.
 - **Scripts** sets the level for every script access (`script_access`): free, ask, ask and
   touch, never. The stricter level wins: a secret's own level counts where it is stricter. The
   last accesses are listed; more in the access log. While the vault is locked the level can only

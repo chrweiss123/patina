@@ -188,6 +188,28 @@ impl Vault {
         suffixed(&self.path, ".kdbx-keys")
     }
 
+    /// The keys sealed for the new vault key before a rekey writes the vault (`rekey`).
+    pub(super) fn kdbx_keys_next_path(&self) -> PathBuf {
+        suffixed(&self.path, ".kdbx-keys.next")
+    }
+
+    /// The keys of the copy a rekey sealed for this vault key before it wrote the vault: after a
+    /// crash between the vault write and the new seal of the file, the file still has the old
+    /// key and this copy has the keys under the key of the vault on the disk.
+    fn next_kdbx_keys(&self) -> Option<Keys> {
+        let bytes = store::read_file_max(&self.kdbx_keys_next_path(), MAX_FILE).ok()?;
+        open(&bytes, &self.preamble.vault_id, &self.vk).ok()
+    }
+
+    /// Whether the key file `bytes` of this vault's id (that does not open with this vault key)
+    /// was written by another Patina that gave the vault a new key meanwhile: the vault on the
+    /// disk is no longer the one this vault read or wrote. Its keys are not this vault's to drop.
+    fn rekeyed_elsewhere(&self, bytes: &[u8]) -> bool {
+        let this_vault = bytes.get(10..HEADER_LEN) == Some(&self.preamble.vault_id[..]);
+        let on_disk = store::read_file(&self.path).ok().map(|b| store::sha256(&b));
+        this_vault && on_disk != self.digest
+    }
+
     /// The keys of the KeePass files that unlock with this vault: none if there is no file.
     /// Read again each time; nothing stays in memory but what the caller keeps.
     pub fn kdbx_keys(&self) -> Result<Keys, KeysError> {
@@ -195,7 +217,8 @@ impl Vault {
             Err(Error::NoVault) => Ok(Keys::new()),
             Err(Error::Io(kind)) => Err(KeysError::Io(kind)),
             Err(_) => Err(KeysError::Unusable),
-            Ok(bytes) => open(&bytes, &self.preamble.vault_id, &self.vk),
+            Ok(bytes) => open(&bytes, &self.preamble.vault_id, &self.vk)
+                .or_else(|err| self.next_kdbx_keys().ok_or(err)),
         }
     }
 
@@ -217,10 +240,18 @@ impl Vault {
             Ok(bytes) if bytes.len() > MAX_FILE => return Err(KeysError::Unusable),
             Ok(bytes) => match open(&bytes, &self.preamble.vault_id, &self.vk) {
                 Ok(keys) => (keys, true),
-                Err(_) => {
-                    store::keep_copy(&suffixed(&path, ".old"), &bytes, true).map_err(io_error)?;
-                    (Keys::new(), true)
-                }
+                Err(_) => match self.next_kdbx_keys() {
+                    // A rekey that did not finish: the file is sealed under the old vault key.
+                    Some(keys) => (keys, true),
+                    None => {
+                        if self.rekeyed_elsewhere(&bytes) {
+                            return Err(KeysError::Unusable);
+                        }
+                        store::keep_copy(&suffixed(&path, ".old"), &bytes, true)
+                            .map_err(io_error)?;
+                        (Keys::new(), true)
+                    }
+                },
             },
         };
         change(&mut keys);
@@ -230,7 +261,10 @@ impl Vault {
         } else {
             store::write_file_new(&path, &file)
         }
-        .map_err(io_error)
+        .map_err(io_error)?;
+        // The copy of an unfinished rekey is in the file now (or of no use: another key).
+        let _ = std::fs::remove_file(self.kdbx_keys_next_path());
+        Ok(())
     }
 
     /// Moves the keys an earlier development build kept inside the vault into the file (keys
