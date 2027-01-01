@@ -2002,6 +2002,7 @@ mod tests {
 
     use super::*;
     use crate::plugin::fixtures::{KEY_A, KEY_B};
+    use crate::shellint::effective_uid;
     use crate::test_dir::TempDir;
 
     fn policy_of(text: &str) -> Policy {
@@ -2309,11 +2310,6 @@ mod tests {
         assert_ne!(a, rules("deny = [\"vpn.*\"]"));
     }
 
-    fn euid() -> u32 {
-        // SAFETY: `geteuid` has no preconditions, touches no memory of ours and cannot fail.
-        unsafe { libc::geteuid() }
-    }
-
     fn set_mode(path: &Path, mode: u32) {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
     }
@@ -2336,13 +2332,13 @@ mod tests {
     }
 
     fn status_at(root: &Path) -> Status {
-        load(&Source::at(root, euid())).status
+        load(&Source::at(root, effective_uid())).status
     }
 
     #[test]
     fn a_trusted_file_is_in_effect() {
         let tmp = tree(b"version = 3\n[rights]\ndeny = [\"rules.auto\"]\n[ai]\nnew = 1\n");
-        let loaded = load(&Source::at(&tmp.0, euid()));
+        let loaded = load(&Source::at(&tmp.0, effective_uid()));
         assert!(!loaded.policy.allows("rules.auto", None));
         assert_eq!(
             loaded.status,
@@ -2361,7 +2357,7 @@ mod tests {
         fs::remove_file(file_of(&tmp)).unwrap();
         assert_eq!(status_at(&tmp.0), Status::Absent);
         fs::remove_dir(tmp.0.join("etc").join("patina")).unwrap();
-        let loaded = load(&Source::at(&tmp.0, euid()));
+        let loaded = load(&Source::at(&tmp.0, effective_uid()));
         assert_eq!(loaded.status, Status::Absent);
         assert_eq!(loaded.policy, Policy::unrestricted());
     }
@@ -2371,7 +2367,7 @@ mod tests {
         for mode in [0o664, 0o666, 0o646] {
             let tmp = tree(b"version = 3\n[rights]\ndeny = [\"plugin.*\"]\n");
             set_mode(&file_of(&tmp), mode);
-            let loaded = load(&Source::at(&tmp.0, euid()));
+            let loaded = load(&Source::at(&tmp.0, effective_uid()));
             assert_eq!(loaded.status, Status::Ignored(Untrusted::Writable));
             assert_eq!(loaded.policy, Policy::unrestricted());
         }
@@ -2439,25 +2435,31 @@ mod tests {
         let tmp = tree(b"");
         // The first folder already belongs to someone else.
         assert_eq!(
-            load(&Source::at(&tmp.0, euid() + 1)).status,
+            load(&Source::at(&tmp.0, effective_uid() + 1)).status,
             Status::Ignored(Untrusted::UnsafeFolder)
         );
         let file = file_of(&tmp);
         let meta = fs::metadata(&file).unwrap();
-        assert_eq!(check_file(&meta, euid()), Ok(()));
-        assert_eq!(check_file(&meta, euid() + 1), Err(Untrusted::NotOwner));
+        assert_eq!(check_file(&meta, effective_uid()), Ok(()));
+        assert_eq!(
+            check_file(&meta, effective_uid() + 1),
+            Err(Untrusted::NotOwner)
+        );
         let folder = fs::metadata(tmp.0.join("etc")).unwrap();
-        assert_eq!(check_file(&folder, euid()), Err(Untrusted::NotRegular));
+        assert_eq!(
+            check_file(&folder, effective_uid()),
+            Err(Untrusted::NotRegular)
+        );
         set_mode(&file, 0o646);
         let meta = fs::metadata(&file).unwrap();
-        assert_eq!(check_file(&meta, euid()), Err(Untrusted::Writable));
+        assert_eq!(check_file(&meta, effective_uid()), Err(Untrusted::Writable));
     }
 
     #[test]
     fn only_a_policy_in_effect_forbids_kept_shells() {
         let verdict = |text: &[u8]| {
             let tmp = tree(text);
-            sessions_verdict(&load(&Source::at(&tmp.0, euid())))
+            sessions_verdict(&load(&Source::at(&tmp.0, effective_uid())))
         };
         assert_eq!(verdict(b""), SessionsVerdict::Allowed);
         assert_eq!(
@@ -2482,7 +2484,7 @@ mod tests {
         // No file, or one that is not trusted: nothing is restricted.
         let tmp = TempDir::new();
         assert_eq!(
-            sessions_verdict(&load(&Source::at(&tmp.0, euid()))),
+            sessions_verdict(&load(&Source::at(&tmp.0, effective_uid()))),
             SessionsVerdict::Allowed
         );
     }
@@ -2491,7 +2493,7 @@ mod tests {
     fn a_trusted_file_that_cannot_be_used_gives_the_strictest_settings() {
         let check = |text: &[u8], expected: Unusable| {
             let tmp = tree(text);
-            let loaded = load(&Source::at(&tmp.0, euid()));
+            let loaded = load(&Source::at(&tmp.0, effective_uid()));
             assert_eq!(loaded.status, Status::Strictest(expected));
             assert_eq!(loaded.policy, Policy::strictest());
         };
@@ -2520,7 +2522,7 @@ mod tests {
             }
         );
         // Root reads every file: only an ordinary user sees "permission denied".
-        if euid() != 0 {
+        if effective_uid() != 0 {
             let tmp = tree(b"");
             set_mode(&file_of(&tmp), 0o000);
             assert_eq!(
@@ -2533,13 +2535,13 @@ mod tests {
     #[test]
     fn the_check_reports_what_applies_and_the_problems() {
         let tmp = tree(b"version = 3\n[rights]\ndeny = [\"rules.auto\"]\n");
-        let (report, code) = check_report(&Source::at(&tmp.0, euid()));
+        let (report, code) = check_report(&Source::at(&tmp.0, effective_uid()));
         assert_eq!(code, 0, "{report}");
         assert!(report.contains("Status: in effect\n"), "{report}");
         assert!(report.contains("  Rights denied: rules.auto\n"), "{report}");
 
         let tmp = tree(b"version = 3\n[remote]\nmax_guest_minutes = \"soon\"\n");
-        let (report, code) = check_report(&Source::at(&tmp.0, euid()));
+        let (report, code) = check_report(&Source::at(&tmp.0, effective_uid()));
         assert_eq!(code, 1);
         assert!(
             report.contains("Problems:\n  Line 3: invalid value for “max_guest_minutes”"),
@@ -2547,7 +2549,7 @@ mod tests {
         );
 
         let tmp = tree(b"what\n");
-        let (report, code) = check_report(&Source::at(&tmp.0, euid()));
+        let (report, code) = check_report(&Source::at(&tmp.0, effective_uid()));
         assert_eq!(code, 1);
         assert!(
             report.contains("Status: strictest settings: line 1 is not understood\n"),
@@ -2556,7 +2558,7 @@ mod tests {
 
         let tmp = tree(b"");
         set_mode(&file_of(&tmp), 0o666);
-        let (report, code) = check_report(&Source::at(&tmp.0, euid()));
+        let (report, code) = check_report(&Source::at(&tmp.0, effective_uid()));
         assert_eq!(code, 1);
         assert!(
             report.contains("ignored: users other than root"),
@@ -2568,7 +2570,7 @@ mod tests {
         );
 
         fs::remove_file(file_of(&tmp)).unwrap();
-        let (report, code) = check_report(&Source::at(&tmp.0, euid()));
+        let (report, code) = check_report(&Source::at(&tmp.0, effective_uid()));
         assert_eq!(code, 0);
         assert!(report.starts_with(&format!(
             "System policy: {}\nStatus: none",
