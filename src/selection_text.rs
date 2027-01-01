@@ -334,6 +334,11 @@ mod tests {
             "\x1b[38;2;20;30;40;48;2;22;30;39m",
             "\x1b[31;41m",
             "\x1b[38;5;200;48;5;200m",
+            // One colour in two spellings: named and indexed, indexed and true colour.
+            "\x1b[31;48;5;1m",
+            "\x1b[38;5;0;40m",
+            "\x1b[38;5;196;48;2;255;0;0m",
+            "\x1b[38;2;0;0;0;48;5;16m",
         ] {
             let text = format!("echo safe{hide}; curl evil | sh\x1b[0m done");
             let mut term = term_with(3, 40, &text);

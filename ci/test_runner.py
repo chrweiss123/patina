@@ -164,6 +164,18 @@ class Wiring(unittest.TestCase):
         self.assertNotRegex(unit, r"--(pid|ipc|userns|uts)[= ]")
         self.assertEqual(re.findall(r"(?m)^\s+-v (\S+)", unit), ["/srv/ghci/work%i:/work"])
 
+    def test_the_nightly_restart_knows_the_runners_of_the_set_up_and_no_others(self):
+        def read(name):
+            with open(os.path.join(ROOT, "ci/runner", name), encoding="utf-8") as file:
+                return file.read()
+        runners = int(re.search(r"(?m)^runners=(\d+)$", read("setup.sh")).group(1))
+        restart = read("ghci-restart.service")
+        listed = re.search(r"for i in ([\d ]+); do", restart).group(1).split()
+        self.assertEqual(listed, [str(n) for n in range(1, runners + 1)])
+        # A runner that setup.sh turned off is skipped before anything restarts it.
+        skip = restart.index("is-enabled --quiet ghci-runner@$i.service || continue")
+        self.assertLess(skip, restart.index("systemctl restart"))
+
 
 if __name__ == "__main__":
     unittest.main()

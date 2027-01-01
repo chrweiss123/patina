@@ -1278,8 +1278,9 @@ jobs:
       fail-fast: false
       matrix:
         image: ['ubuntu:24.04', 'debian:12', 'fedora:latest', 'almalinux:9', 'archlinux:latest']
-        # The only line to change for a new old release: one of the three releases below the
-        # current version (the repositories keep the last three plain releases, publish.sh) with
+        # The only line to change for a new old release: one of the two releases below the
+        # current version (the repositories keep the last three plain releases, publish.sh, so
+        # these two are there before and after the current version is published) with
         # a folder testdata/upgrade/<major>.<minor>.x/ of the files it wrote. ci/upgrade_old.py
         # (its test runs with every push) fails when that no longer holds.
         old: ['3.1.0']

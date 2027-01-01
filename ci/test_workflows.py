@@ -242,6 +242,20 @@ class Workflows(unittest.TestCase):
                 self.assertEqual(runs[0][0], runs[1][0], f"{name} {ref}")
                 self.assertTrue(runs[1][1], f"{name} {ref}")
 
+    def test_a_pipe_into_tee_keeps_the_status_of_the_command(self):
+        # Without `shell:` a step runs `bash -e {0}` (no pipefail): `cmd | tee log` then ends
+        # with tee's status and a failing cmd passes the step.
+        for name in sorted(os.listdir(WORKFLOWS)):
+            text = read(name)
+            for step in re.split(r"(?m)^(?=\s+- (?:name|uses|run|if|id):)", text):
+                if re.search(r"\|\s*tee\b", step):
+                    self.assertTrue(
+                        re.search(r"(?m)^\s+shell: bash\s*$", step) or "pipefail" in step,
+                        f"{name}: {step.strip().splitlines()[0]}")
+        # The check itself tells a bad step apart.
+        bad = "      - name: x\n        run: cargo test | tee log\n"
+        self.assertFalse(re.search(r"(?m)^\s+shell: bash\s*$", bad) or "pipefail" in bad)
+
     def test_the_filter_patterns(self):
         self.assertTrue(glob_regex("**.md").fullmatch("docs/a/b.md"))
         self.assertTrue(glob_regex("*.md").fullmatch("README.md"))

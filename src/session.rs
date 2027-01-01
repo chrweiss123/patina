@@ -2018,7 +2018,7 @@ pub fn foreground_argvs(child_pid: u32) -> Vec<Vec<String>> {
 }
 
 /// The arguments in `/proc/<pid>/cmdline`; `None` when the process is gone or has none (a
-/// zombie).
+/// zombie). Of a line longer than [`MAX_CMDLINE_BYTES`] only the program.
 fn read_cmdline(pid: u32) -> Option<Vec<String>> {
     let file = std::fs::File::open(format!("/proc/{pid}/cmdline")).ok()?;
     let mut raw = Vec::new();
@@ -2028,9 +2028,11 @@ fn read_cmdline(pid: u32) -> Option<Vec<String>> {
     )
     .ok()?;
     // A cut line would read as another command (`-J` or `-i` of a long line lost, a host cut
-    // short): no line at all is the safe answer.
+    // short): only its program is kept, which no connection is read from, but which still
+    // tells an `ssh` in front (remote, see `hosts::is_remote_command`) from a local program.
     if raw.len() as u64 > MAX_CMDLINE_BYTES {
-        return None;
+        let end = raw.iter().position(|&byte| byte == 0)?;
+        return Some(split_cmdline(&raw[..end]));
     }
     let argv = split_cmdline(&raw);
     (!argv.is_empty()).then_some(argv)
@@ -3611,10 +3613,48 @@ mod foreground_tests {
             let _ = child.wait();
             argv
         };
-        // Below the limit the whole line is read; above it nothing is, so a long `ssh` line can
-        // never lose its later `-J` or `-i` and read as another connection.
+        // Below the limit the whole line is read; above it only the program is, so a long `ssh`
+        // line can never lose its later `-J` or `-i` and read as another connection.
         assert_eq!(run(1000).map(|argv| argv.len()), Some(6));
-        assert_eq!(run(MAX_CMDLINE_BYTES as usize / 2 + 100), None);
+        assert_eq!(
+            run(MAX_CMDLINE_BYTES as usize / 2 + 100),
+            Some(vec!["sh".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_long_ssh_line_in_a_pipeline_still_counts_as_remote() {
+        let dir = crate::test_dir::TempDir::sub("foreground-remote-long");
+        // Stands in for ssh: the name is what counts (a shell under that name).
+        let ssh = dir.join("ssh");
+        std::os::unix::fs::symlink("/bin/sh", &ssh).unwrap();
+        let session = running_shell();
+        let wait = |done: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(30);
+            while Instant::now() < end && !done() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            done()
+        };
+        assert!(wait(&|| session.shell_in_front() == Some(true)));
+        // `ssh <line longer than the limit> | cat`: the leader's line cannot be read whole, the
+        // other members (cat, the sleep) are local programs.
+        let long = MAX_CMDLINE_BYTES + 100;
+        session.write(
+            format!(
+                "{} -c 'sleep 30; true' x \"$(head -c {long} /dev/zero | tr '\\0' a)\" | cat\n",
+                ssh.display()
+            )
+            .into_bytes(),
+        );
+        assert!(wait(&|| session.shell_in_front() == Some(false)));
+        assert!(wait(&|| foreground_argvs(
+            session.io.as_ref().unwrap().child_pid
+        )
+        .iter()
+        .any(|argv| argv.len() == 1 && argv[0].ends_with("/ssh"))));
+        assert!(session.foreground_remote());
+        session.write(b"\x03".as_slice());
     }
 
     fn running_shell() -> Session {
