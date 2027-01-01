@@ -27,7 +27,7 @@ Patina 3.2 is a comfort release: a clearer settings window, a new context menu, 
 - Context menu: a host section (open an SSH pane to the pane's host, host note, tunnels, disconnect, docs, plugin entries), groups (Command block, Pane, Copy as, Search, AI, Tools, Plugins), "Search for the selection", and "Customize menu…" with ticks that are saved in `[menu] hidden`. A host found in the text only fills the quick connect; nothing is started from text.
 - Password manager table: chips per source (with a gear for unlock, lock, refresh and "Unlock with the vault"), search over name, user, URL and group, sortable and hideable columns, selection with a detail area, copy of user, password, URL and one-time code (cleared after the set time, never in the clipboard history), reveal with a time limit; up to 20,000 rows, only the visible ones drawn.
 - One-time codes (TOTP, RFC 6238: SHA-1, SHA-256, SHA-512, 6 to 10 digits, Steam) from KeePassXC (`otp`), KeePass 2.x (`TimeOtp-*`, `TOTP Seed`) and Bitwarden (`bw get totp`); seeds are read only when a code is asked for and never kept.
-- "Unlock with the vault" per KeePass file (off by default): the vault keeps the file's composite key as an entry of its own that no list, search, script or plugin sees; the file opens with the vault and locks with it.
+- "Unlock with the vault" per KeePass file (off by default): the file's key is kept encrypted in `vault2.kdbx-keys` next to the vault (its own sub-key of the vault key, bound to this vault); the file opens with the vault and locks with it. Backups do not contain it.
 - Updates card on the General page: search, the offer with its size, download with progress and Cancel, "Checking the signature …", "Installing …", failures with the step and a hint, "Try again"; for apt, dnf, pacman and AUR installs the command to copy. A notice bar in the window offers the update ("Update now", "What's new", "Later").
 - Update log: every search, download, signature check and install in `patina.log` (`update:`), without credentials or query strings; "Show update log" in the card.
 - "Report a problem": version, package type, system, desktop, the configuration check and the last 200 log lines, cleaned (home folder, IP addresses, host and user names Patina knows, secrets, e-mail addresses, your own redaction patterns, control characters), in a preview with a tick per part; copy, save as a file (never overwrites, mode 600) or open a prefilled issue on GitHub. Nothing is sent automatically.
@@ -44,6 +44,15 @@ Patina 3.2 is a comfort release: a clearer settings window, a new context menu, 
 - Windows with an open dialog could not be resized: the dialog's backdrop took the press at the window edge and closed the dialog. The window's resize edges now come first.
 - Plugins: the leftover requests of a stopped plugin run no longer hold up the requests of running plugins (at most 256 were taken per tick, leftovers included).
 - Copying a KeePass, Bitwarden or keyring entry did nothing: the copy treated every name as a vault name and vault names do not allow the `:` of `kdbx:work/Mail`, so the value was never read and no message said so. Source entries are now read from their source and copied like vault values.
+- A vault and its backups written with "Unlock with the vault" switched on open in Patina 3.1 without "damaged": the keys are no longer an entry of the vault. Keys that an earlier development build kept in the vault move to the new file.
+- "What's new" can be resized at its right edge, bottom edge and corner like the settings panel.
+- The chosen row of the password manager table has room for its three buttons (the one-time code button was cut off).
+- The fuzz crate builds again with the 3.2 modules.
+
+### Security
+
+- The KeePass keys file is bound to its vault (id and key), sealed with XChaCha20-Poly1305 and a key commitment, and refused for another vault, a changed file or an older format; it has a fuzz target (`vault_keys`). See `docs/security-review-3.2.md`.
+- The build dependency `minimatch` of the JavaScript example plugin is pinned to 11.0.25 (three Dependabot advisories; build time only, not part of Patina or the plugin).
 
 ## [3.1.0] - 2027-01-01
 
