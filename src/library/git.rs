@@ -151,7 +151,7 @@ pub struct Files {
 }
 
 /// One change of a publish: the path and its new bytes (`None`: remove it).
-pub type Write_ = (String, Option<Vec<u8>>);
+pub type FileWrite = (String, Option<Vec<u8>>);
 
 impl Git {
     /// The system git, if there is one.
@@ -500,7 +500,7 @@ impl Git {
         repo: &Path,
         branch: &str,
         parent: Option<&str>,
-        writes: &[Write_],
+        writes: &[FileWrite],
         message: &str,
     ) -> Result<String, GitError> {
         layout::check_branch(branch).map_err(|why| GitError::Failed(why.message().to_owned()))?;
@@ -518,7 +518,7 @@ impl Git {
         repo: &Path,
         branch: &str,
         parent: Option<&str>,
-        writes: &[Write_],
+        writes: &[FileWrite],
         message: &str,
     ) -> Result<String, GitError> {
         let index = work.join("index");
@@ -548,7 +548,7 @@ impl Git {
         // The new contents as objects: written to files of the private folder, hashed in one
         // call (no filters: the bytes as they are).
         let mut paths = String::new();
-        let added: Vec<&Write_> = writes.iter().filter(|(_, bytes)| bytes.is_some()).collect();
+        let added: Vec<&FileWrite> = writes.iter().filter(|(_, bytes)| bytes.is_some()).collect();
         for (number, (_, bytes)) in added.iter().enumerate() {
             let file = work.join(format!("{number}"));
             std::fs::write(&file, bytes.as_deref().unwrap_or_default())

@@ -251,12 +251,12 @@ pub fn claimed_hosts(text: &str) -> Vec<String> {
                 || looks_like_domain(word)
                 || (parts.userinfo.is_empty() && is_ipv4(parts.host))
             {
-                claim(comparable(parts.host));
+                claim(urlhost::comparable_host(parts.host));
             } else if !parts.userinfo.is_empty()
                 && (looks_like_domain(parts.host) || is_ipv4(parts.host))
             {
                 // An address: `parts.host` is the domain after the last `@`.
-                claim(comparable(parts.host));
+                claim(urlhost::comparable_host(parts.host));
             }
         }
     }
@@ -264,10 +264,6 @@ pub fn claimed_hosts(text: &str) -> Vec<String> {
         claim(Some(literal));
     }
     hosts
-}
-
-fn comparable(host: &str) -> Option<String> {
-    urlhost::comparable_host(host)
 }
 
 /// [`decide`] for a link whose own cells show `text` inside the visible word `word` (see
@@ -320,7 +316,7 @@ fn decide_mail(text: &str, uri: &str) -> Verdict {
     let written = mail_domains(uri);
     let Some(domains) = written
         .iter()
-        .map(|domain| comparable(domain))
+        .map(|domain| urlhost::comparable_host(domain))
         .collect::<Option<Vec<String>>>()
     else {
         return Verdict::Ignore;
@@ -394,7 +390,7 @@ pub fn target_shown(uri: &str) -> String {
 /// The rules of the module documentation for a web link.
 fn decide_web(text: &str, uri: &str) -> Verdict {
     let host = urlhost::split(uri).host;
-    let Some(target) = comparable(host) else {
+    let Some(target) = urlhost::comparable_host(host) else {
         return Verdict::Ignore;
     };
     if text.chars().nth(MAX_TEXT_CHARS).is_some() {

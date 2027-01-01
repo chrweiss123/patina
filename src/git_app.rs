@@ -4,7 +4,7 @@
 //!
 //! The folder is the shell's working directory as the kernel knows it (`/proc/<pid>/cwd`, as for
 //! new panes): it is right also without a prompt that reports it (OSC 7, which only the file
-//! browser follows, see `files_follow.rs`). A timer looks at the panes of the visible tabs every [`TICK`], but only while something
+//! browser follows, see `modules/files/follow.rs`). A timer looks at the panes of the visible tabs every [`TICK`], but only while something
 //! happened since a look found nothing to do (an idle window wakes up for nothing): a pane whose
 //! folder changed, or in which a command ended since the last look, is read again on a background
 //! thread (`git_info::read`, read-only commands only), at most once per [`MIN_GAP`] and never

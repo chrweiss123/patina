@@ -365,6 +365,7 @@ impl App {
             host: host.name.clone(),
             user: host.user.clone(),
             connect: host.connect,
+            extras: Default::default(),
         };
         let key = state::identity(&launch);
         let runs = &self.checks.state;

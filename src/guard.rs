@@ -1075,7 +1075,7 @@ fn visible_char(c: char) -> char {
 
 /// What a plugin's held text does once sent: whether Enter follows, and whether its line breaks
 /// run the lines before them. Empty for input that is not a plugin's (sent by it, or one of its
-/// snippets, see `App::hold_plugin_snippet`).
+/// snippets, see `App::paste_with`).
 pub fn plugin_notes(pending: &PendingRun) -> Vec<&'static str> {
     let enter = match pending.origin {
         Origin::Plugin(_, enter) => enter,

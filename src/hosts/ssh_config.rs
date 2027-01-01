@@ -59,9 +59,7 @@ impl SshConfigSource {
         let home = if cfg!(test) {
             None
         } else {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|home| home.is_absolute())
+            crate::envpath::home()
         };
         let ssh_dir = home.as_ref().map(|home| home.join(".ssh"));
         Self {

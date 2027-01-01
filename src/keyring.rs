@@ -10,7 +10,7 @@
 //! background thread that needs it.
 //!
 //! The password filler reads items of any application through the same connection
-//! (`password_keyring.rs`).
+//! (`modules/filler/keyring.rs`).
 //!
 //! Tests never reach the user's session bus: the session keyring is not compiled into them, they
 //! use a private bus with a keyring daemon of their own (`Keyring::at`).

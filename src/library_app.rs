@@ -27,7 +27,7 @@ use iced::Task;
 use crate::host_info;
 use crate::hosts::lists::{self, HostsFile};
 use crate::i18n::{count_text, fill, tr};
-use crate::library::git::{Files, Git, GitError, Write_};
+use crate::library::git::{FileWrite, Files, Git, GitError};
 use crate::library::items::{self, Item};
 use crate::library::layout::{self, Kind};
 use crate::library::manifest::{self, Manifest};
@@ -1668,7 +1668,7 @@ impl App {
         if sent.is_empty() {
             return Task::none();
         }
-        let mut writes: Vec<Write_> = sent
+        let mut writes: Vec<FileWrite> = sent
             .iter()
             .map(|(path, text)| (path.clone(), text.clone().map(String::into_bytes)))
             .collect();

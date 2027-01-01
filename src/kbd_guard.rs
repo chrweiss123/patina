@@ -159,7 +159,7 @@ impl KeyboardStackGuard {
     }
 
     /// The depths followed for the main and the alternate screen.
-    #[cfg(any(test, fuzzing))]
+    #[cfg(test)]
     pub fn depth(&self) -> [u16; 2] {
         self.depth
     }
