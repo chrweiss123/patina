@@ -305,6 +305,36 @@ mod tests {
     }
 
     #[test]
+    fn hostile_names_and_texts_are_refused_or_cleaned_and_a_link_is_not_written_through() {
+        let dir = crate::test_dir::TempDir::sub("host-note-hostile");
+        let (mut app, path) = app_with_file(dir.path());
+        for name in ["web,db", "web\u{202E}01", "web\n01", "web\u{200B}01", "@", "a@"] {
+            let _ = app.open_host_note(name);
+            assert!(app.w.host_note.is_none(), "{name:?}");
+        }
+        // A host name is only ever text in the file: no file is made from it.
+        let _ = app.open_host_note("../../escape");
+        type_into(&mut app, "x\u{1b}]52;c;aGk=\u{7}\u{202E}y\u{0}z");
+        let _ = app.update(Message::HostNote(Msg::Save));
+        let text = note_of(&app, "../../escape").expect("saved");
+        assert!(!text.chars().any(|c| c.is_control() && c != '\n'), "{text:?}");
+        assert!(!text.contains('\u{202E}'), "{text:?}");
+        assert!(!dir.path().join("../escape").exists());
+        // The file is a link to another file: the link is replaced, its target is not touched.
+        let target = dir.path().join("target.json");
+        std::fs::write(&target, "precious").unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        app.inventory = crate::inventory_app::InventoryApp::open(Some(path.clone()), None);
+        let _ = app.open_host_note("web01");
+        if app.w.host_note.is_some() {
+            type_into(&mut app, "note");
+            let _ = app.update(Message::HostNote(Msg::Save));
+        }
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "precious");
+    }
+
+    #[test]
     fn a_failed_save_keeps_the_card_and_the_text() {
         let dir = crate::test_dir::TempDir::sub("host-note-fail");
         let (mut app, path) = app_with_file(dir.path());

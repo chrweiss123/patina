@@ -553,6 +553,39 @@ mod tests {
     }
 
     #[test]
+    fn only_a_regular_file_of_this_user_is_an_identity_file() {
+        use std::os::unix::fs::symlink;
+        let dir = crate::test_dir::TempDir::sub("launch-identity");
+        let key = dir.path().join("id");
+        std::fs::write(&key, "x").unwrap();
+        let usable = |path: &std::path::Path| SshExtras::identity_usable(&path.display().to_string());
+        assert!(usable(&key));
+        // A link to it is followed (as ssh does); a loop, a dangling link, a folder, a FIFO,
+        // a device and a file of root's are no identity file.
+        let link = dir.path().join("link");
+        symlink(&key, &link).unwrap();
+        assert!(usable(&link));
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        symlink(&b, &a).unwrap();
+        symlink(&a, &b).unwrap();
+        assert!(!usable(&a));
+        symlink(dir.path().join("gone"), dir.path().join("dangling")).unwrap();
+        assert!(!usable(&dir.path().join("dangling")));
+        assert!(!usable(dir.path()));
+        let fifo = dir.path().join("fifo");
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        // SAFETY: a valid NUL-terminated path, no other memory involved.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        assert!(!usable(&fifo));
+        assert!(!usable(std::path::Path::new("/dev/null")));
+        assert!(!usable(std::path::Path::new("/etc/shadow")));
+        assert!(!usable(std::path::Path::new("/proc/1/environ")));
+        // A path with a NUL or a line break never reaches the check.
+        assert!(!SshExtras::valid_identity("/a\0b"));
+        assert!(!SshExtras::valid_identity("/a\nb"));
+    }
+
+    #[test]
     fn ssh_command_line() {
         let h = host("web01", None, SourceId::History, Connect::Ssh);
         assert_eq!(
