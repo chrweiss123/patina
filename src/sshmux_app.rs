@@ -192,7 +192,7 @@ pub(crate) fn reason_text(reason: Reason) -> Option<&'static str> {
         Reason::OddPath => Some(tr(
             "Not available here: the path of the runtime folder is too long or unusual for ssh's control sockets.",
         )),
-        Reason::Tsh | Reason::Policy | Reason::Off | Reason::Excepted => None,
+        Reason::Tsh | Reason::Policy | Reason::Off | Reason::Excepted | Reason::Options => None,
     }
 }
 
@@ -841,6 +841,7 @@ exec sleep 600
             .iter()
             .all(|id| app.any_pane(*id).unwrap().shared));
         let launch = Launch {
+            extras: Default::default(),
             host: "web01".to_owned(),
             user: Some("root".to_owned()),
             connect: Connect::Ssh,

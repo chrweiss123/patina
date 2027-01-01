@@ -771,6 +771,7 @@ mod tests {
     #[test]
     fn the_ssh_command_has_no_shell_and_validated_names() {
         let launch = Launch {
+            extras: Default::default(),
             host: "web01".into(),
             user: Some("admin".into()),
             connect: Connect::Ssh,
@@ -799,11 +800,13 @@ mod tests {
             ]
         );
         let bad = Launch {
+            extras: Default::default(),
             host: "-oProxyCommand=x".into(),
             ..launch.clone()
         };
         assert!(argv(&bad, &[]).is_err());
         let tsh = Launch {
+            extras: Default::default(),
             connect: Connect::Tsh,
             ..launch
         };

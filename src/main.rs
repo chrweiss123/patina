@@ -61,6 +61,8 @@ mod guard;
 mod help_app;
 mod host_info;
 mod host_info_app;
+mod host_note_app;
+mod host_note_card;
 mod hostcopy;
 mod hostcopy_app;
 mod hostdialog;
@@ -992,6 +994,8 @@ struct Win {
     input_line_focused: bool,
     /// The open "Open hosts" dialog, otherwise `None`.
     host_dialog: Option<hostdialog::State>,
+    /// The editor of a host's note (see `host_note_app.rs`).
+    host_note: Option<host_note_card::State>,
     /// The keyboard focus on the buttons of the notice, crash and update bars (`FocusBars`).
     bar_focus: Option<focus::Ring>,
     /// The row of the context menu the keyboard is on (an index into `menu::choices`).
@@ -1485,6 +1489,7 @@ enum Message {
     Broadcast(crate::modules::broadcast::ring::Msg),
     /// Message from the "Open hosts" dialog.
     HostDialog(hostdialog::Msg),
+    HostNote(host_note_card::Msg),
     /// Message from the host quick picker.
     Picker(picker::Msg),
     /// The host notes were read again (see `notes_app.rs`).
@@ -2354,6 +2359,7 @@ impl App {
         let mut pane = match leaf.valid_launch() {
             Some(launch) => {
                 let launch = connection::Launch {
+                    extras: Default::default(),
                     host: launch.host().to_owned(),
                     user: launch.user().map(str::to_owned),
                     connect: launch.connect(),
@@ -4095,6 +4101,7 @@ impl App {
             }
             Message::Broadcast(message) => return self.broadcast_message(message),
             Message::HostDialog(message) => return self.host_dialog_message(message),
+            Message::HostNote(message) => return self.host_note_message(message),
             Message::Picker(message) => return self.picker_message(message),
             Message::HostNotes(notes) => self.set_host_notes(&notes),
             Message::HostInfo(msg) => return self.host_info_message(msg),
@@ -7174,6 +7181,9 @@ impl App {
                     .map(Message::HostDialog),
             );
         }
+        if let Some(card) = &win.host_note {
+            layers.push(card.view().map(Message::HostNote));
+        }
         if let Some(card) = &win.snippet_card {
             layers.push(
                 card.view(appear(anim::Key::SnippetCard))
@@ -8441,6 +8451,8 @@ impl App {
         // hosts" dialog its focus ring is on, or an open name field, search bar or input line.
         if let Some(dialog) = &self.w.host_dialog {
             tasks.push(dialog.refocus().map(Message::HostDialog));
+        } else if let Some(card) = &self.w.host_note {
+            tasks.push(card.refocus().map(Message::HostNote));
         } else if let Some(card) = &self.w.snippet_card {
             tasks.push(card.refocus().map(Message::SnippetCard));
         } else if let Some(task) = self.refocus_open_field() {
@@ -8628,11 +8640,19 @@ impl App {
         chosen: Vec<hosts::Host>,
         user: Option<String>,
     ) -> Task<Message> {
-        self.open_hosts_to(name, chosen, user, Some(Axis::Vertical), false)
+        self.open_hosts_to(
+            name,
+            chosen,
+            user,
+            Some(Axis::Vertical),
+            false,
+            &hosts::SshExtras::default(),
+        )
     }
 
     /// [`App::open_hosts`]; a single host opens in a new pane split off along `axis` (`None`:
     /// in a new tab), and `live` protects every new pane as a live host whatever its name.
+    /// `extras` are the `-J` and `-i` of a typed ssh command ("Open SSH pane").
     fn open_hosts_to(
         &mut self,
         name: String,
@@ -8640,6 +8660,7 @@ impl App {
         user: Option<String>,
         axis: Option<Axis>,
         live: bool,
+        extras: &hosts::SshExtras,
     ) -> Task<Message> {
         let user = user
             .as_deref()
@@ -8662,6 +8683,7 @@ impl App {
                 None => host.user.clone(),
             };
             let launch = connection::Launch {
+                extras: extras.clone(),
                 host: host.name.clone(),
                 user: login,
                 connect: host.connect,
@@ -17245,6 +17267,7 @@ mod tests {
         assert_eq!(
             waiting[0].launch,
             Some(connection::Launch {
+                extras: Default::default(),
                 host: "web01".into(),
                 user: Some("admin".into()),
                 connect: hosts::Connect::Ssh
@@ -17572,6 +17595,7 @@ mod tests {
         assert_eq!(
             launch,
             connection::Launch {
+                extras: Default::default(),
                 host: "web01".into(),
                 user: Some("admin".into()),
                 connect: hosts::Connect::Ssh
@@ -17855,6 +17879,7 @@ mod tests {
             lines: 10,
         };
         let launch = |host: &str| connection::Launch {
+            extras: Default::default(),
             host: host.to_owned(),
             user: None,
             connect: hosts::Connect::Tsh,
@@ -18043,6 +18068,7 @@ mod tests {
             lines: 10,
         };
         let launch = connection::Launch {
+            extras: Default::default(),
             host: "-oProxyCommand=x".to_owned(),
             user: None,
             connect: hosts::Connect::Ssh,
@@ -23001,6 +23027,7 @@ mod tests {
         assert_eq!(
             web.launch,
             Some(connection::Launch {
+                extras: Default::default(),
                 host: "web01".into(),
                 user: Some("admin".into()),
                 connect: hosts::Connect::Ssh

@@ -30,9 +30,10 @@ pub mod ssh_resolve;
 pub mod teleport;
 
 // Shortcuts for the UI.
-pub use detect::{is_remote_command, ssh_endpoint};
+pub use detect::{is_remote_command, ssh_connection, ssh_endpoint};
 pub use fuzzy::search;
-pub use launch::{command, split_port, validate_host, validate_user};
+#[allow(unused_imports)]
+pub use launch::{command, command_with, split_port, validate_host, validate_user, SshExtras};
 pub use paste::{parse_list, ParsedList};
 
 use serde::{Deserialize, Serialize};

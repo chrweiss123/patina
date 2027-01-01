@@ -984,6 +984,7 @@ mod tests {
     fn app_with_host(host: &Path) -> App {
         let mut app = crate::test_env::app();
         app.focused_mut().launch = Some(Launch {
+            extras: Default::default(),
             host: "web01".into(),
             user: Some("admin".into()),
             connect: Connect::Ssh,
@@ -1067,6 +1068,7 @@ mod tests {
         assert!(app.w.toast.as_ref().unwrap().text.contains("ssh or tsh"));
         app.focused_mut().foreground = None;
         app.focused_mut().launch = Some(Launch {
+            extras: Default::default(),
             host: "web01".into(),
             user: None,
             connect: Connect::Tsh,

@@ -18,6 +18,7 @@ const DIR: &str = "/run/user/1000/patina/ssh";
 
 fn launch(host: &str, user: Option<&str>) -> Launch {
     Launch {
+        extras: Default::default(),
         host: host.to_owned(),
         user: user.map(str::to_owned),
         connect: Connect::Ssh,

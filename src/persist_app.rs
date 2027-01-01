@@ -551,6 +551,7 @@ impl App {
         match leaf.valid_launch() {
             Some(launch) => {
                 let launch = connection::Launch {
+                    extras: Default::default(),
                     host: launch.host().to_owned(),
                     user: launch.user().map(str::to_owned),
                     connect: launch.connect(),

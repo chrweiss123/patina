@@ -240,6 +240,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
                 live: 0,
                 focus: crate::focus::Ring::default(),
                 end_master: Some(crate::connection::Launch {
+                    extras: Default::default(),
                     host: "db-prod-7.example.net".into(),
                     user: Some("alice".into()),
                     connect: crate::hosts::Connect::Ssh,
@@ -647,6 +648,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             let mut card = Card::sample(
                 pane,
                 crate::connection::Launch {
+                    extras: Default::default(),
                     host: "db-prod-7.example.net".into(),
                     user: Some("alice".into()),
                     connect: crate::hosts::Connect::Ssh,
@@ -728,6 +730,10 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
                 vec!["alice".into()],
                 &list,
             ));
+            single(true)
+        }
+        Modal::HostNote => {
+            app.w.host_note = Some(crate::host_note_card::State::new(SAMPLE, SAMPLE));
             single(true)
         }
         Modal::SnippetCard => {
@@ -972,6 +978,7 @@ fn open_case(app: &mut App, variant: usize) -> Option<bool> {
 fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
     use crate::sidebar::Msg as Sidebar;
     let launch = crate::connection::Launch {
+        extras: Default::default(),
         host: "db-prod-7.example.net".into(),
         user: Some("alice".into()),
         connect: crate::hosts::Connect::Ssh,
@@ -1289,6 +1296,7 @@ fn presentation_mode_masks_bars_headers_menus_and_notices() {
         ("connection bar", |app, _| {
             let pane = app.focused_mut();
             pane.launch = Some(crate::connection::Launch {
+                extras: Default::default(),
                 host: "db-prod-7.example.net".into(),
                 user: Some("alice".into()),
                 connect: crate::hosts::Connect::Ssh,

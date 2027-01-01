@@ -160,6 +160,8 @@ impl App {
         };
         let refocus = if let Some(dialog) = &self.w.host_dialog {
             dialog.refocus().map(Message::HostDialog)
+        } else if let Some(card) = &self.w.host_note {
+            card.refocus().map(Message::HostNote)
         } else if let Some(card) = &self.w.snippet_card {
             card.refocus().map(Message::SnippetCard)
         } else {
@@ -575,6 +577,7 @@ mod tests {
             lines: 10,
         };
         let launch = connection::Launch {
+            extras: Default::default(),
             host: "n3".to_owned(),
             user: None,
             connect: hosts::Connect::Ssh,

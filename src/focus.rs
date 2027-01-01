@@ -272,6 +272,8 @@ fn is_activation(key: &Key) -> bool {
 pub enum Scope {
     Settings,
     HostDialog,
+    /// The editor of a host's note.
+    HostNote,
     PasteConfirm,
     RunConfirm,
     LinkConfirm,

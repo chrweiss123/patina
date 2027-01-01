@@ -2375,6 +2375,7 @@ esac
         ));
         let host = app.focused().id;
         app.pane_mut(host).unwrap().launch = Some(connection::Launch {
+            extras: Default::default(),
             host: "web1".to_owned(),
             user: None,
             connect: crate::hosts::Connect::Ssh,

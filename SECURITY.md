@@ -1125,6 +1125,18 @@ every key.
   user information in the address asks first, as for a link in the terminal.
 - **Presentation mode** hides the texts and links of every entry (a note may hold
   anything); only the level and the name, masked as usual, show.
+- **The note editor (3.3)** writes only its own entry (`Note: <host>`, one host, no pattern)
+  after reading the file again, through the writer of the inventory (atomic, mode 600,
+  refused while entries were left out or the file was changed by another process). The text
+  is cleaned like every note (no control or invisible characters), at most 8000 characters,
+  and a paste is bounded. Nothing in it runs or is sent anywhere.
+- **"Open SSH pane" from a typed command (3.3).** The options come from the running command
+  line (`/proc`), only `-p`, `-l`, `-J`, `-i` and the destination are read; the new
+  command is an argument list built by `hosts::command_with` (no shell), with host, user and
+  every jump hop checked as for any host and the identity path absolute, free of control
+  characters and, when the pane opens, a regular file of the user. `-o`, `-F` and anything
+  else is never passed on; a value that fails a check opens no pane. The path is not logged
+  or shown. The fuzz target `ssh_options` covers the parser.
 
 ## Remote access, relays and live sharing (2.0)
 

@@ -1524,6 +1524,7 @@ pub(crate) mod tests {
     pub(crate) fn app_with_host(host: &Path, local: &Path) -> App {
         let mut app = crate::test_env::app();
         app.focused_mut().launch = Some(Launch {
+            extras: Default::default(),
             host: "web01".into(),
             user: Some("admin".into()),
             connect: Connect::Ssh,

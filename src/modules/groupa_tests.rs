@@ -255,6 +255,7 @@ fn a_pane_of_an_ssh_host_with_a_port_of_its_own_is_an_ssh_pane_for_the_commands(
         (Connect::Tsh, false),
     ] {
         app.focused_mut().launch = Some(crate::connection::Launch {
+            extras: Default::default(),
             host: "web01".into(),
             user: Some("admin".into()),
             connect,

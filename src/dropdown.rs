@@ -249,6 +249,7 @@ impl App {
         win.snippet_scope_confirm = None;
         win.snippet_card = None;
         win.host_dialog = None;
+        win.host_note = None;
         win.picker = None;
         win.palette = None;
         win.all_search = None;

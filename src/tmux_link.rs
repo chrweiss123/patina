@@ -922,6 +922,7 @@ mod tests {
 
     fn launch(host: &str, user: Option<&str>, connect: Connect) -> Launch {
         Launch {
+            extras: Default::default(),
             host: host.to_string(),
             user: user.map(str::to_string),
             connect,

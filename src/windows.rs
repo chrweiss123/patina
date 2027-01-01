@@ -59,6 +59,7 @@ pub(crate) fn for_window(key: WinKey, message: Message) -> Message {
         Message::Paste(_)
             | Message::TabRenameFocus(_)
             | Message::HostDialog(_)
+            | Message::HostNote(_)
             | Message::Picker(_)
             | Message::Palette(_)
             | Message::AllSearch(_)
@@ -896,6 +897,9 @@ impl App {
     pub(crate) fn refocus_window(&self) -> Task<Message> {
         if let Some(dialog) = &self.w.host_dialog {
             return dialog.refocus().map(Message::HostDialog);
+        }
+        if let Some(card) = &self.w.host_note {
+            return card.refocus().map(Message::HostNote);
         }
         if let Some(card) = &self.w.snippet_card {
             return card.focus_first().map(Message::SnippetCard);
