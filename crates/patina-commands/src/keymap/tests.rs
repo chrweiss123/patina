@@ -741,7 +741,11 @@ fn a_command_without_a_binding_takes_no_chord_from_the_others_at_load() {
             }
         }
         assert!(next.apply_overrides(&stored).is_empty());
-        assert_eq!(next.user_overrides(), stored, "{gone} is gone: nothing is removed");
+        assert_eq!(
+            next.user_overrides(),
+            stored,
+            "{gone} is gone: nothing is removed"
+        );
         assert!(!next.is_unbound(&cid("a.one")) && !next.is_unbound(&cid("b.two")));
     }
     // The module of b.two is off: in its place the command of a.one runs.
