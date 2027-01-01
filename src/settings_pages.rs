@@ -1285,12 +1285,12 @@ pub fn update_check_overridden(variable: Option<&str>) -> bool {
 }
 
 /// The hint below the animations switch: the environment overrides the setting.
-pub(crate) fn animations_hint(overridden: bool) -> Option<String> {
-    Some(if overridden {
+pub(crate) fn animations_hint(overridden: bool) -> String {
+    if overridden {
         tr("PATINA_NO_ANIMATIONS is set: no animations, whatever is chosen here.").to_owned()
     } else {
         tr("Subtle fades for dialogs and tabs. Off automatically when the system turns animations off.").to_owned()
-    })
+    }
 }
 
 /// The hint below the log level: where the file is, that the change applies at once, and

@@ -97,7 +97,7 @@ pub fn note(key: &str, v: &View<'_>) -> Option<String> {
                 })
             }
         }
-        "general.animations" => pages::animations_hint(v.env.no_animations),
+        "general.animations" => Some(pages::animations_hint(v.env.no_animations)),
         "general.log_level" => Some(pages::log_level_hint(v.env.log_override)),
         "appearance.blur" => Some(
             if v.env.blur_offered {
