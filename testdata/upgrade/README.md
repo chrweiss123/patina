@@ -19,7 +19,7 @@ temporary home:
 - `state/session.json`: two windows, a tab with three panes and a pinned, named, coloured tab.
 
 Two tests use it: `first_start::tests` (the folders are renamed with their files and modes, once
-only) and the CI jobs "Upgrade from 2.4.0" (`ci/upgrade-check.sh`: the old package is installed, these
+only) and the CI jobs "Upgrade from 2.5.0" (`ci/upgrade-check.sh`: the old package is installed, these
 folders are put in place, the new package is installed over it and `patina --first-start` is run).
 When the last published 2.x release changes, replace this folder with its files and change the
 matrix `old` and `files` in `.github/workflows/ci.yml`.

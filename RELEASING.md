@@ -274,7 +274,7 @@ ones under "After the release" right after it.
 - [ ] 3.0 has no backward compatibility: it reads no file of 2.x, and its first start renames the
   old folders to `<name>.vor-3.0` (`src/first_start.rs`, [Upgrading to 3.0](docs/upgrading-to-3.md)).
   The CI jobs "Upgrade from <old>" are green: the last 2.x release (the matrix `old` in `ci.yml`,
-  2.4.0 with the folders of `testdata/upgrade/2.4.x`) installed from the package repositories, its
+  2.5.0 with the folders of `testdata/upgrade/2.4.x`, which 2.5.0 wrote too) installed from the package repositories, its
   folders in place, then the new package installed over it and `patina --first-start` run
   (`ci/upgrade-check.sh`: renamed, every file unchanged, none read, once only). Do not add
   fixtures of later 2.x releases; the matrix stays on the last published 2.x release until it
