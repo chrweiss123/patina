@@ -252,4 +252,10 @@ jobs:
       - name: Run the seed test
         env:
           RUSTFLAGS: --cfg fuzzing
+          # Line tables only (file and line in a panic still show): with full debug info every
+          # one of the many target binaries links the whole of Patina's, and parallel links ran
+          # out of the 11 GiB of a self-hosted runner (ld killed by signal 9).
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
+          # At most four compiles and links at once, also on a GitHub runner (16 GB, 4 CPUs).
+          CARGO_BUILD_JOBS: 4
         run: cargo test --manifest-path fuzz/Cargo.toml
