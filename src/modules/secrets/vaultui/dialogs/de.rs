@@ -3,6 +3,7 @@
 //! `tr()`.
 
 pub const ENTRIES: &[(&str, &str)] = &[
+    ("Other users can change this folder: they could delete your backups or put older ones in their place. Choose a folder only you can write to.", "Andere Nutzer können diesen Ordner ändern: Sie könnten deine Sicherungen löschen oder ältere an ihre Stelle legen. Wähle einen Ordner, in den nur du schreiben kannst."),
     ("High", "Hoch"),
     ("Maximum", "Maximal"),
     ("Memory, passes and threads are whole numbers.", "Speicher, Durchläufe und Threads sind ganze Zahlen."),

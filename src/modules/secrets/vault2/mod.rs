@@ -40,7 +40,7 @@ use std::fmt;
 use std::io;
 
 pub use aead::Cipher;
-pub use backup::{BackupLocks, RestoreOptions};
+pub use backup::{backup_folder_open_to_others, BackupLocks, RestoreOptions};
 #[cfg(test)]
 pub use counter::{CounterError, CounterStore, Mark, MemoryCounters};
 pub use format::{FactorKind, FactorRef, Id};

@@ -273,7 +273,9 @@ wipes what you typed; **Tab** moves only between the controls of the dialog.
 - **Change parameters**, **New cipher or new key** (a bar shows the progress), **Change password**,
   **Security keys and key files** (add, remove with a second press, remove all) and **New recovery code**.
 - **Backup** writes an encrypted copy into a folder (a full path; there is no file picker) and can switch
-  the weekly backup on (`[secrets] backup_dir`, `backup_weekly`). **Restore a backup** checks the file
+  the weekly backup on (`[secrets] backup_dir`, `backup_weekly`). The dialog warns when other users can
+  change the folder (writable by the group or everybody, or another user's folder without the sticky
+  bit): they could delete backups or put older ones in their place. **Restore a backup** checks the file
   completely first and keeps the old vault as a copy; a backup that is weaker than the vault was needs a tick.
 - **Take over the existing vault?** Patina finds the vault of 3.0 and asks, once per start, whether to take
   it over: a copy of the old file is made, the entries are checked one by one, you get a recovery code.

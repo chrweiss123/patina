@@ -1395,6 +1395,33 @@ fn a_restore_refuses_a_weaker_backup_unless_allowed() {
 }
 
 #[test]
+fn a_backup_folder_other_users_can_change_is_told() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new();
+    let folder = |name: &str, mode: u32| {
+        let path = dir.0.join(name);
+        std::fs::create_dir(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        path
+    };
+    std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let open = super::backup_folder_open_to_others;
+    assert!(!open(&folder("private", 0o700)));
+    assert!(!open(&folder("readable", 0o755)));
+    assert!(open(&folder("group", 0o770)));
+    assert!(open(&folder("everybody", 0o777)));
+    assert!(open(&folder("shared-tmp", 0o1777)));
+    // A folder that does not exist yet: the folder it will be made in counts.
+    assert!(!open(&dir.0.join("private").join("new").join("deeper")));
+    assert!(open(&dir.0.join("group").join("new")));
+    // A folder of another user (root's, without a sticky bit) is theirs to change.
+    // SAFETY: geteuid has no arguments and cannot fail.
+    if unsafe { libc::geteuid() } != 0 {
+        assert!(open(std::path::Path::new("/")));
+    }
+}
+
+#[test]
 fn without_a_keyring_a_restore_refuses_a_backup_weaker_than_the_vault_it_replaces() {
     let env = Env::new(TEST_POLICY, Arc::new(MemoryCounters::without_keyring()));
     let dir = TempDir::new();

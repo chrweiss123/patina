@@ -12,7 +12,9 @@ use super::{FactorPick, Field, Form, Level, Msg, Open, Step, Tick};
 use crate::focus;
 use crate::i18n::{fill, tr};
 use crate::modules::secrets::settings::{Shown, Typed};
-use crate::modules::secrets::vault2::{Cipher, FactorKind, KdfParams};
+use crate::modules::secrets::vault2::{
+    backup_folder_open_to_others, Cipher, FactorKind, KdfParams,
+};
 use crate::settings_ui::Message;
 use crate::ui::{self, Hue, Kind, Notice, Segmented, Severity};
 
@@ -398,6 +400,9 @@ fn create<'a>(form: &'a Form, shown: &'a Shown, room: f32) -> El<'a> {
             ),
             None,
         ));
+        if let Some(warning) = folder_warning(&form.dir) {
+            left = left.push(warning);
+        }
     }
     left = left.push(tick(
         tr("I understand: without the password, key or recovery code the vault stays closed for good."),
@@ -777,6 +782,17 @@ fn recovery<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
     )
 }
 
+/// A warning when other users can change the backup folder typed in.
+fn folder_warning<'a>(dir: &Typed) -> Option<El<'a>> {
+    let dir = std::path::Path::new(dir.as_str());
+    (dir.is_absolute() && backup_folder_open_to_others(dir)).then(|| {
+        notice(
+            Severity::Warning,
+            tr("Other users can change this folder: they could delete your backups or put older ones in their place. Choose a folder only you can write to."),
+        )
+    })
+}
+
 fn backup<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
     let look = ui::tokens();
     let working = busy(form, shown);
@@ -803,6 +819,9 @@ fn backup<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
         ),
     ]
     .spacing(look.space.m);
+    if let Some(warning) = folder_warning(&form.dir) {
+        body = body.push(warning);
+    }
     if let Some(work) = working_part(form, shown, tr("Writing the backup …")) {
         body = body.push(work);
     }
