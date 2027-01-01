@@ -63,6 +63,7 @@ jobs:
       - name: Every page is in the handbook (ci/check_book.py)
         run: python3 -I -B ci/check_book.py docs
       - name: Build the handbook
+        shell: bash
         run: |
           # A warning of mdBook (such as text in <angle brackets> taken for an HTML tag, which
           # hides it on the page) fails the job.
@@ -82,6 +83,7 @@ jobs:
             exit 1
           fi
       - name: Build the plugin book
+        shell: bash
         run: |
           mdbook build docs/plugins --dest-dir "$RUNNER_TEMP/docs/plugins" 2>&1 | tee "$RUNNER_TEMP/plugin-book.log"
           if grep -q ' WARN ' "$RUNNER_TEMP/plugin-book.log"; then
