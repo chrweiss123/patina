@@ -15,18 +15,16 @@
 //! The level for scripts and the removal of a KeePass file wait in the confirm bar of the
 //! settings dialog ("Apply"); a destructive vault step (delete a secret) asks on its own.
 
-use std::time::Instant;
-
 use iced::widget::{column, container, row, space};
 use iced::{Alignment, Element, Length};
 use patina_settings::Value;
 
 use crate::focus::{self, Spec};
-use crate::i18n::{count_text, fill, tr};
+use crate::i18n::{fill, tr};
 use crate::modules::secrets::settings::{
     approval_label, Busy, Editor, Field, Msg, Phase, Row, State, Typed, UnreadableFile,
-    KEY_FILE_FIELD, MAX_ROWS, NAME_FIELD, NOTE_FIELD, PASSWORD_FIELD, RECOVERY_FIELD, RENAME_FIELD,
-    SEARCH_FIELD, USED_FIELD, USER_FIELD, VALUE_FIELD,
+    KEY_FILE_FIELD, NAME_FIELD, NOTE_FIELD, PASSWORD_FIELD, RECOVERY_FIELD, RENAME_FIELD,
+    USED_FIELD, USER_FIELD, VALUE_FIELD,
 };
 use crate::modules::secrets::sources::page as src;
 use crate::modules::secrets::sources::SourceKind;
@@ -47,16 +45,16 @@ const SCRIPT_KEY: &str = "secrets.script_access";
 
 // ----- small building blocks -------------------------------------------------------------------
 
-fn send(msg: Msg) -> Message {
+pub(crate) fn send(msg: Msg) -> Message {
     Message::Secrets(msg)
 }
 
-fn from_sources(msg: src::Msg) -> Msg {
+pub(crate) fn from_sources(msg: src::Msg) -> Msg {
     Msg::Sources(msg)
 }
 
 /// A button in the keyboard focus; `None` disables it.
-fn press<'a>(label: &str, kind: Kind, msg: Option<Msg>) -> Element<'a, Message> {
+pub(crate) fn press<'a>(label: &str, kind: Kind, msg: Option<Msg>) -> Element<'a, Message> {
     let message = msg.map(send);
     focus::control(
         ui::button_of(label.to_owned(), kind).on_press_maybe(message.clone()),
@@ -66,7 +64,7 @@ fn press<'a>(label: &str, kind: Kind, msg: Option<Msg>) -> Element<'a, Message> 
 }
 
 /// A text link in the accent colour, in the keyboard focus.
-fn link<'a>(label: &str, msg: Msg) -> Element<'a, Message> {
+pub(crate) fn link<'a>(label: &str, msg: Msg) -> Element<'a, Message> {
     let message = send(msg);
     focus::control(
         ui::link(label.to_owned(), message.clone()),
@@ -76,7 +74,12 @@ fn link<'a>(label: &str, msg: Msg) -> Element<'a, Message> {
 }
 
 /// [`press`] with an icon before the label.
-fn press_icon<'a>(name: Name, label: &str, kind: Kind, msg: Option<Msg>) -> Element<'a, Message> {
+pub(crate) fn press_icon<'a>(
+    name: Name,
+    label: &str,
+    kind: Kind,
+    msg: Option<Msg>,
+) -> Element<'a, Message> {
     let message = msg.map(send);
     focus::control(
         ui::button_icon(name, label.to_owned(), kind).on_press_maybe(message.clone()),
@@ -86,7 +89,7 @@ fn press_icon<'a>(name: Name, label: &str, kind: Kind, msg: Option<Msg>) -> Elem
 }
 
 /// An icon-only button in the keyboard focus (its `help` is the tooltip).
-fn tool<'a>(name: Name, help: &str, msg: Option<Msg>) -> Element<'a, Message> {
+pub(crate) fn tool<'a>(name: Name, help: &str, msg: Option<Msg>) -> Element<'a, Message> {
     let message = msg.map(send);
     focus::control(
         ui::icon_button(name, help.to_owned(), Kind::Ghost, message.clone()),
@@ -96,7 +99,7 @@ fn tool<'a>(name: Name, help: &str, msg: Option<Msg>) -> Element<'a, Message> {
 }
 
 /// A text field: dots while `hidden`, else masked by presentation mode like every input.
-fn input<'a>(
+pub(crate) fn input<'a>(
     id: &'static str,
     placeholder: &str,
     value: &str,
@@ -143,7 +146,7 @@ fn field<'a>(
 }
 
 /// A name above a control, with an optional line of help below.
-fn labeled<'a>(
+pub(crate) fn labeled<'a>(
     name: &str,
     control: Element<'a, Message>,
     help: Option<&str>,
@@ -161,17 +164,17 @@ fn labeled<'a>(
     col.into()
 }
 
-fn muted<'a>(text: impl Into<String>) -> Element<'a, Message> {
+pub(crate) fn muted<'a>(text: impl Into<String>) -> Element<'a, Message> {
     let look = ui::tokens();
     ui::label(text, look.font.small, look.c.muted).into()
 }
 
-fn notice<'a>(severity: Severity, text: impl Into<String>) -> Element<'a, Message> {
+pub(crate) fn notice<'a>(severity: Severity, text: impl Into<String>) -> Element<'a, Message> {
     ui::Notice::new(severity, text).into()
 }
 
 /// The outcome of the last step.
-fn result_line<'a>(result: &Option<(String, bool)>) -> Option<Element<'a, Message>> {
+pub(crate) fn result_line<'a>(result: &Option<(String, bool)>) -> Option<Element<'a, Message>> {
     result.as_ref().map(|(text, error)| {
         notice(
             if *error {
@@ -184,7 +187,7 @@ fn result_line<'a>(result: &Option<(String, bool)>) -> Option<Element<'a, Messag
     })
 }
 
-fn divider<'a>() -> Element<'a, Message> {
+pub(crate) fn divider<'a>() -> Element<'a, Message> {
     let c = ui::tokens().c.divider;
     container(space::horizontal())
         .width(Length::Fill)
@@ -197,7 +200,7 @@ fn open(which: Open) -> Msg {
     Msg::Dialog(dialogs::Msg::Open(which))
 }
 
-fn access_of(level: Approval) -> ui::Access {
+pub(crate) fn access_of(level: Approval) -> ui::Access {
     match level {
         Approval::Free => ui::Access::Free,
         Approval::Confirm => ui::Access::Confirm,
@@ -468,100 +471,15 @@ fn protection_card(state: &State) -> Element<'_, Message> {
     ui::Card::new(body).title(tr("Protection")).into()
 }
 
-// ----- the table ----------------------------------------------------------------------------------
+// ----- the vault secret's questions ----------------------------------------------------------
 
-/// Width of the "Scripts" column and of the buttons at the end of a row.
-fn chip_width() -> f32 {
-    ui::tokens().font.body * 7.0
-}
-
-fn tools_width() -> f32 {
-    ui::tokens().font.body * 5.6
-}
-
-fn table_head<'a>() -> Element<'a, Message> {
-    let look = ui::tokens();
-    let head = |text: &str| ui::label(text.to_owned(), look.font.small, look.c.muted);
-    row![
-        container(head(tr("Name"))).width(Length::FillPortion(3)),
-        container(head(tr("Used by"))).width(Length::FillPortion(3)),
-        container(head(tr("Scripts"))).width(chip_width()),
-        space::horizontal().width(tools_width()),
-    ]
-    .spacing(look.space.m)
-    .into()
-}
-
-fn secret_row<'a>(state: &'a State, item: &'a Row, now: Instant) -> Element<'a, Message> {
+/// What belongs to a vault secret below its details: the question before its value is shown,
+/// its "…" menu, the rename form and the question before it is deleted (the detail area of the
+/// entries table shows them for the chosen secret).
+pub(crate) fn secret_extras<'a>(state: &'a State, item: &'a Row) -> Element<'a, Message> {
     let look = ui::tokens();
     let c = &look.c;
-    let presenting = crate::present_view::active();
-    let name = item.name.clone();
-    let revealed = state
-        .revealed
-        .as_ref()
-        .filter(|shown| shown.name == item.name);
-    let mut names =
-        column![ui::label(item.name.clone(), look.font.body, c.text).font(crate::fonts::UI_MEDIUM)]
-            .spacing(look.space.xxs);
-    if let Some(user) = &item.user {
-        names = names.push(ui::label(user.clone(), look.font.small, c.muted));
-    }
-    if let Some(days) = item.overdue_days {
-        names = names.push(ui::badge(
-            fill(tr("Rotate: {days} d over"), &[("days", &days.to_string())]),
-            Hue::Warning,
-        ));
-    }
-    let used = if item.used_in.is_empty() {
-        "—".to_owned()
-    } else {
-        item.used_in.join(", ")
-    };
-    let eye = tool(
-        if revealed.is_some() {
-            Name::EyeOff
-        } else {
-            Name::Eye
-        },
-        if revealed.is_some() {
-            tr("Hide the value")
-        } else {
-            tr("Show the value")
-        },
-        (!presenting).then(|| Msg::Reveal(name.clone())),
-    );
-    let more = tool(Name::More, tr("More"), Some(Msg::Menu(name.clone())));
-    let line = row![
-        container(names).width(Length::FillPortion(3)),
-        container(ui::label(used, look.font.small, c.muted)).width(Length::FillPortion(3)),
-        container(ui::access_chip(access_of(item.approval))).width(chip_width()),
-        container(row![eye, more].align_y(Alignment::Center))
-            .width(tools_width())
-            .align_x(Alignment::End),
-    ]
-    .spacing(look.space.m)
-    .align_y(Alignment::Center);
-    let mut parts = column![line].spacing(look.space.s);
-    if let Some(shown) = revealed {
-        let left = state.reveal_left(now).unwrap_or(0);
-        parts = parts.push(
-            row![
-                ui::label(shown.value.as_str().to_owned(), look.font.body, c.text)
-                    .font(crate::fonts::TERMINAL_FONT),
-                space::horizontal(),
-                ui::label(
-                    fill(
-                        tr("hides in {seconds} s"),
-                        &[("seconds", &left.to_string())]
-                    ),
-                    look.font.small,
-                    c.muted
-                ),
-            ]
-            .align_y(Alignment::Center),
-        );
-    }
+    let mut parts = column![].spacing(look.space.s);
     if state.reveal_ask.as_deref() == Some(item.name.as_str()) {
         let touch = if item.approval == Approval::ConfirmTouch {
             format!(" {}", tr("Touch your security key afterwards."))
@@ -633,12 +551,12 @@ fn secret_row<'a>(state: &'a State, item: &'a Row, now: Instant) -> Element<'a, 
             .align_y(Alignment::Center),
         );
     }
-    container(parts).padding([look.space.s, 0.0]).into()
+    parts.into()
 }
 
 /// The "…" menu of a row: edit, copy (cleared from the clipboard after a while), rename,
 /// rotate, delete.
-fn menu_line<'a>(item: &Row) -> Element<'a, Message> {
+pub(crate) fn menu_line<'a>(item: &Row) -> Element<'a, Message> {
     let look = ui::tokens();
     let name = &item.name;
     row![
@@ -675,61 +593,6 @@ fn menu_line<'a>(item: &Row) -> Element<'a, Message> {
     .spacing(look.space.s)
     .wrap()
     .into()
-}
-
-fn table_card(state: &State) -> Element<'_, Message> {
-    let look = ui::tokens();
-    let now = Instant::now();
-    let (rows, count) = state.rows();
-    let mut body = column![field(
-        SEARCH_FIELD,
-        tr("Search names, users, places"),
-        &state.search,
-        false,
-        Field::Search,
-        None,
-    )]
-    .spacing(look.space.s);
-    if state.shown.rows.is_empty() {
-        body = body.push(muted(tr("No secrets yet. “New secret” adds one.")));
-    } else if count == 0 {
-        body = body.push(muted(tr("No secret matches the search.")));
-    } else {
-        body = body.push(table_head()).push(divider());
-    }
-    for (index, item) in rows.into_iter().enumerate() {
-        if index > 0 {
-            body = body.push(divider());
-        }
-        body = body.push(secret_row(state, item, now));
-    }
-    if count > MAX_ROWS {
-        body = body.push(muted(fill(
-            tr("{count} more: narrow the search."),
-            &[("count", &(count - MAX_ROWS).to_string())],
-        )));
-    }
-    if crate::present_view::active() {
-        body = body.push(muted(tr("Presentation mode is on: values stay hidden.")));
-    }
-    let total = count_text(state.shown.rows.len(), "1 secret", "{count} secrets");
-    ui::Card::new(body)
-        .title(tr("Secrets"))
-        .subtitle(if state.shown.has_key {
-            fill(
-                tr("{count} · protected with a security key"),
-                &[("count", &total)],
-            )
-        } else {
-            total
-        })
-        .action(press_icon(
-            Name::Plus,
-            tr("New secret"),
-            Kind::Primary,
-            Some(Msg::New),
-        ))
-        .into()
 }
 
 // ----- the editor ---------------------------------------------------------------------------------
@@ -864,175 +727,75 @@ fn editor_card<'a>(state: &'a State, editor: &'a Editor) -> Element<'a, Message>
 
 // ----- sources ------------------------------------------------------------------------------------
 
-fn source_block<'a>(
+/// The unlock form of a KeePass file or Bitwarden (opened from its chip in the entries table).
+pub(crate) fn unlock_form<'a>(
     state: &'a State,
     source: &'a src::SourceRow,
-    entries: &[&'a src::EntryRow],
-    staged_removal: bool,
 ) -> Element<'a, Message> {
     let look = ui::tokens();
-    let c = &look.c;
     let s = &state.sources;
-    let idle = !source.busy;
-    let status = match &source.detail {
-        Some(detail) => format!("{} · {detail}", src::status_text(source)),
-        None => src::status_text(source),
-    };
-    let mut buttons: Vec<Element<'a, Message>> = Vec::new();
-    if staged_removal {
-        buttons.push(ui::badge(tr("Removed when applied"), Hue::Danger));
-    } else {
-        match (source.kind, &source.status) {
-            (SourceKind::Kdbx | SourceKind::Bitwarden, src::Status::Locked) => buttons.push(press(
-                tr("Unlock"),
-                Kind::Primary,
-                idle.then(|| from_sources(src::Msg::OpenUnlock(source.id.clone()))),
-            )),
-            (SourceKind::Kdbx | SourceKind::Bitwarden, src::Status::Unlocked) => {
-                buttons.push(press(
-                    tr("Lock"),
-                    Kind::Secondary,
-                    idle.then(|| from_sources(src::Msg::Lock(source.id.clone()))),
-                ));
-            }
-            _ => {}
-        }
-        if source.kind == SourceKind::Kdbx {
-            buttons.push(press(
-                tr("Remove"),
-                Kind::Secondary,
-                Some(from_sources(src::Msg::Remove(
-                    source.id.clone(),
-                    source.title.clone(),
-                ))),
-            ));
-        }
-        if !source.entries.is_empty() && source.status == src::Status::Unlocked {
-            let open = s.open.contains(&source.id);
-            buttons.push(tool(
-                if open {
-                    Name::ChevronUp
-                } else {
-                    Name::ChevronDown
-                },
-                if open {
-                    tr("Hide the entries")
-                } else {
-                    tr("Show the entries")
-                },
-                Some(from_sources(src::Msg::Entries(source.id.clone()))),
-            ));
-        }
-    }
-    let title_color = if staged_removal { c.muted } else { c.text };
-    let head = row![
-        column![
-            ui::label(source.title.clone(), look.font.body, title_color)
-                .font(crate::fonts::UI_MEDIUM),
-            ui::label(status, look.font.small, c.muted),
-        ]
-        .spacing(look.space.xxs)
-        .width(Length::Fill),
-        row(buttons)
-            .spacing(look.space.s)
-            .align_y(Alignment::Center),
-    ]
-    .spacing(look.space.m)
-    .align_y(Alignment::Center);
-    let mut parts = column![head].spacing(look.space.s);
-    if source.status == src::Status::LoggedOut {
-        parts = parts.push(muted(tr(
-            "Log in once with “bw login” in a terminal; then Patina can unlock it.",
-        )));
-    }
-    if let Some(error) = &source.error {
-        parts = parts.push(notice(Severity::Error, error.clone()));
-    }
-    if s.unlocking.as_deref() == Some(source.id.as_str()) {
-        let master = matches!(source.kind, SourceKind::Bitwarden);
+    let master = matches!(source.kind, SourceKind::Bitwarden);
+    let mut parts = column![ui::label(
+        fill(tr("Unlock {name}"), &[("name", &source.title)]),
+        look.font.body,
+        look.c.text
+    )
+    .font(crate::fonts::UI_MEDIUM)]
+    .spacing(look.space.m);
+    parts = parts.push(labeled(
+        if master {
+            tr("Master password")
+        } else {
+            tr("Password")
+        },
+        input(
+            src::PASSWORD_FIELD,
+            "",
+            s.password.as_str(),
+            true,
+            |text| from_sources(src::Msg::Input(src::Field::Password, Typed::new(text))),
+            Some(from_sources(src::Msg::Unlock)),
+        ),
+        None,
+    ));
+    if source.kind == SourceKind::Kdbx {
         parts = parts.push(labeled(
-            if master {
-                tr("Master password")
-            } else {
-                tr("Password")
-            },
+            tr("Key file (optional)"),
             input(
-                src::PASSWORD_FIELD,
-                "",
-                s.password.as_str(),
-                true,
-                |text| from_sources(src::Msg::Input(src::Field::Password, Typed::new(text))),
+                src::KEY_FILE_FIELD,
+                "/home/ops/work.keyx",
+                &s.key_file,
+                false,
+                |text| from_sources(src::Msg::Input(src::Field::KeyFile, Typed::new(text))),
                 Some(from_sources(src::Msg::Unlock)),
             ),
             None,
         ));
-        if source.kind == SourceKind::Kdbx {
-            parts = parts.push(labeled(
-                tr("Key file (optional)"),
-                input(
-                    src::KEY_FILE_FIELD,
-                    "/home/ops/work.keyx",
-                    &s.key_file,
-                    false,
-                    |text| from_sources(src::Msg::Input(src::Field::KeyFile, Typed::new(text))),
-                    Some(from_sources(src::Msg::Unlock)),
-                ),
-                None,
-            ));
-        }
-        parts = parts.push(
-            row![
-                press(
-                    tr("Unlock"),
-                    Kind::Primary,
-                    Some(from_sources(src::Msg::Unlock))
-                ),
-                press(
-                    tr("Cancel"),
-                    Kind::Secondary,
-                    Some(from_sources(src::Msg::CancelUnlock))
-                ),
-            ]
-            .spacing(look.space.m),
-        );
     }
-    for (reference, label) in &source.locked {
-        parts = parts.push(
-            row![
-                column![
-                    ui::label(label.clone(), look.font.body, c.text),
-                    ui::label(tr("Locked"), look.font.small, c.muted),
-                ]
-                .spacing(look.space.xxs)
-                .width(Length::Fill),
-                press(
-                    tr("Unlock"),
-                    Kind::Secondary,
-                    idle.then(|| from_sources(src::Msg::UnlockPart(
-                        source.id.clone(),
-                        reference.clone()
-                    ))),
-                ),
-            ]
-            .align_y(Alignment::Center),
-        );
-    }
-    let listed = s.open.contains(&source.id) || !s.search.trim().is_empty();
-    if listed && !staged_removal {
-        for entry in entries {
-            parts = parts.push(
-                column![
-                    ui::label(entry.name.clone(), look.font.body, c.text),
-                    ui::label(src::entry_details(entry), look.font.small, c.muted),
-                ]
-                .spacing(look.space.xxs),
-            );
-        }
-    }
-    container(parts).padding([look.space.s, 0.0]).into()
+    parts = parts.push(
+        row![
+            press(
+                tr("Unlock"),
+                Kind::Primary,
+                Some(from_sources(src::Msg::Unlock))
+            ),
+            press(
+                tr("Cancel"),
+                Kind::Secondary,
+                Some(from_sources(src::Msg::CancelUnlock))
+            ),
+        ]
+        .spacing(look.space.m),
+    );
+    container(parts)
+        .padding(look.space.l)
+        .width(Length::Fill)
+        .style(ui::boxed(look.c.raised, look.c.border, 1.0, look.radius.l))
+        .into()
 }
 
-fn add_form(state: &State) -> Element<'_, Message> {
+/// The form that adds a KeePass file ("+ Source").
+pub(crate) fn add_form(state: &State) -> Element<'_, Message> {
     let look = ui::tokens();
     let s = &state.sources;
     column![
@@ -1088,71 +851,6 @@ fn add_form(state: &State) -> Element<'_, Message> {
     ]
     .spacing(look.space.m)
     .into()
-}
-
-fn sources_card<'a>(state: &'a State, removing: &[String]) -> Element<'a, Message> {
-    let look = ui::tokens();
-    let s = &state.sources;
-    let mut rows: Vec<Element<'a, Message>> = vec![column![
-        muted(tr(
-            "Password managers Patina reads, never writes: names, users and URLs are listed, never values. Scripts ask for an entry by the name shown. They lock together with the vault.",
-        )),
-        row![
-            input(
-                src::SEARCH_FIELD,
-                tr("Search entries"),
-                &s.search,
-                false,
-                |text| from_sources(src::Msg::Input(src::Field::Search, Typed::new(text))),
-                None,
-            ),
-            press(
-                tr("Refresh"),
-                Kind::Secondary,
-                Some(from_sources(src::Msg::Refresh))
-            ),
-        ]
-        .spacing(look.space.m)
-        .align_y(Alignment::Center),
-    ]
-    .spacing(look.space.s)
-    .into()];
-    if let Some(line) = result_line(&s.result) {
-        rows.push(line);
-    }
-    if s.adding {
-        rows.push(add_form(state));
-    }
-    let (sources, count) = s.rows();
-    for (source, entries) in &sources {
-        rows.push(source_block(
-            state,
-            source,
-            entries,
-            removing.contains(&source.id),
-        ));
-    }
-    if s.shown.sources.is_empty() {
-        rows.push(muted(tr(
-            "No password manager found. “Add KeePass file” adds a .kdbx file.",
-        )));
-    }
-    if count > src::MAX_ROWS {
-        rows.push(muted(fill(
-            tr("{count} more: narrow the search."),
-            &[("count", &(count - src::MAX_ROWS).to_string())],
-        )));
-    }
-    pages::card(
-        Some(tr("Sources")),
-        Some(press_icon(
-            Name::Plus,
-            tr("Add KeePass file"),
-            Kind::Secondary,
-            Some(from_sources(src::Msg::OpenAdd)),
-        )),
-        rows,
-    )
 }
 
 // ----- scripts ------------------------------------------------------------------------------------
@@ -1230,52 +928,129 @@ fn locked_sources_hint<'a>() -> Element<'a, Message> {
 
 // ----- the page -----------------------------------------------------------------------------------
 
-/// The page. `removing`: the ids of the KeePass files whose removal waits in the confirm bar.
+/// The parts of the page (the settings show each on a page of its own).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    /// The sources, the entries table with its detail, the editor and the extras.
+    Entries,
+    /// The vault: no vault, unreadable, unlock, protection.
+    Vault,
+    /// The level for scripts and the recent accesses.
+    Scripts,
+}
+
+/// "Entries & sources" (locked: the unlock card, so the page is of use on its own).
+#[allow(
+    dead_code,
+    reason = "the settings pages that show the parts apart use them"
+)]
+pub fn entries_view<'a>(
+    state: &'a State,
+    v: &View<'a>,
+    removing: &[String],
+) -> Element<'a, Message> {
+    parts(state, v, removing, &[Part::Entries])
+}
+
+/// "Vault": its state, the unlock card and the protection.
+#[allow(
+    dead_code,
+    reason = "the settings pages that show the parts apart use them"
+)]
+pub fn vault_view<'a>(state: &'a State, v: &View<'a>, removing: &[String]) -> Element<'a, Message> {
+    parts(state, v, removing, &[Part::Vault])
+}
+
+/// "Scripts & access".
+#[allow(
+    dead_code,
+    reason = "the settings pages that show the parts apart use them"
+)]
+pub fn scripts_view<'a>(
+    state: &'a State,
+    v: &View<'a>,
+    removing: &[String],
+) -> Element<'a, Message> {
+    parts(state, v, removing, &[Part::Scripts])
+}
+
+/// The whole page. `removing`: the ids of the KeePass files whose removal waits in the confirm
+/// bar.
 pub fn view<'a>(state: &'a State, v: &View<'a>, removing: &[String]) -> Element<'a, Message> {
+    parts(
+        state,
+        v,
+        removing,
+        &[Part::Vault, Part::Entries, Part::Scripts],
+    )
+}
+
+fn parts<'a>(
+    state: &'a State,
+    v: &View<'a>,
+    removing: &[String],
+    shown: &[Part],
+) -> Element<'a, Message> {
     let look = ui::tokens();
+    let has = |part: Part| shown.contains(&part);
     let mut top: Vec<Element<'a, Message>> = Vec::new();
-    if let Some(banner) = state.dialogs.banner(&state.shown) {
-        top.push(banner);
-    }
-    if let Some(line) = result_line(&state.result) {
-        top.push(line);
+    if has(Part::Vault) || has(Part::Entries) {
+        if let Some(banner) = state.dialogs.banner(&state.shown) {
+            top.push(banner);
+        }
+        if let Some(line) = result_line(&state.result) {
+            top.push(line);
+        }
     }
     let mut main: Vec<Element<'a, Message>> = Vec::new();
     let mut side: Vec<Element<'a, Message>> = Vec::new();
     match state.shown.phase {
-        Phase::Unavailable => top.push(notice(
-            Severity::Error,
-            tr("Patina has no data folder here, so there can be no vault."),
-        )),
+        Phase::Unavailable => {
+            if has(Part::Vault) || has(Part::Entries) {
+                top.push(notice(
+                    Severity::Error,
+                    tr("Patina has no data folder here, so there can be no vault."),
+                ))
+            }
+        }
         Phase::NoVault => {
             // A vault of 3.0 waits: the banner asks, and "Create a new vault instead" there is
             // the only way to a new one.
-            if state.shown.legacy.is_none() {
+            if state.shown.legacy.is_none() && (has(Part::Vault) || has(Part::Entries)) {
                 main.push(no_vault_card());
             }
-            side.push(scripts_card(state, v));
         }
         Phase::Unreadable => {
-            if let Some(file) = &state.shown.unreadable {
+            if let (Some(file), true) = (
+                &state.shown.unreadable,
+                has(Part::Vault) || has(Part::Entries),
+            ) {
                 top.push(unreadable_notice(file));
             }
-            side.push(scripts_card(state, v));
         }
         Phase::Locked => {
-            main.push(unlock_card(state));
-            side.push(locked_sources_hint());
-            side.push(scripts_card(state, v));
+            if has(Part::Vault) || has(Part::Entries) {
+                main.push(unlock_card(state));
+            }
+            if has(Part::Entries) {
+                side.push(locked_sources_hint());
+            }
         }
         Phase::Unlocked => {
-            top.push(protection_card(state));
-            if let Some(editor) = &state.editor {
-                main.push(editor_card(state, editor));
+            if has(Part::Vault) {
+                top.push(protection_card(state));
             }
-            main.push(table_card(state));
-            main.extend(state.extras.cards(&state.shown));
-            side.push(sources_card(state, removing));
-            side.push(scripts_card(state, v));
+            if has(Part::Entries) {
+                if let Some(editor) = &state.editor {
+                    top.push(editor_card(state, editor));
+                }
+                top.push(super::table::view::view(state, removing));
+                main.extend(state.extras.cards(&state.shown));
+            }
         }
+    }
+    if has(Part::Scripts) {
+        side.push(scripts_card(state, v));
     }
     let mut page = column(top).spacing(look.space.l).width(Length::Fill);
     if pages::two_columns() && !main.is_empty() && !side.is_empty() {

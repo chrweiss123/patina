@@ -84,6 +84,10 @@ pub struct ProviderEntry {
     pub url: String,
     /// Group path (KDBX, "Servers / Linux"), collection (Secret Service), empty for Bitwarden.
     pub group: String,
+    /// The entry has a one-time code (TOTP) that [`SecretProvider::otp`] can make.
+    pub has_otp: bool,
+    /// The last change in Unix seconds, where the provider says it.
+    pub modified: Option<i64>,
 }
 
 impl ProviderEntry {
@@ -97,9 +101,24 @@ impl ProviderEntry {
             user: clean(user),
             url: clean(url),
             group: clean(group),
+            has_otp: false,
+            modified: None,
         }
     }
+
+    pub fn with_otp(mut self, has_otp: bool) -> Self {
+        self.has_otp = has_otp;
+        self
+    }
+
+    pub fn with_modified(mut self, modified: Option<i64>) -> Self {
+        self.modified = modified;
+        self
+    }
 }
+
+/// A one-time code made from an entry, and how long it stays valid.
+pub use crate::modules::secrets::tools::totp::Code as OtpCode;
 
 /// A part of a provider that is locked and can be unlocked on the user's request (a Secret
 /// Service collection).
@@ -237,6 +256,16 @@ pub trait SecretProvider: Send + Sync {
     fn list(&self) -> Result<Listing, ProviderError>;
     /// The password of one entry. Never asks the user to unlock anything.
     fn value(&self, entry: &EntryRef) -> Result<Secret, ProviderError>;
+    /// The current one-time code of an entry at `now` (Unix seconds): [`ProviderError::NoValue`]
+    /// when it has none (the default).
+    fn otp(&self, _entry: &EntryRef, _now: u64) -> Result<OtpCode, ProviderError> {
+        Err(ProviderError::NoValue)
+    }
+    /// A copy of the key that opens it, where Patina may keep it in its vault to unlock it
+    /// together with the vault (a KeePass file's composite key); `None` by default.
+    fn remembered_key(&self) -> Option<zeroize::Zeroizing<[u8; 32]>> {
+        None
+    }
     /// Forgets every key Patina holds for this provider (and locks it where Patina unlocked
     /// it). Nothing to do by default.
     fn lock(&self) -> Result<(), ProviderError> {

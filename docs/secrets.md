@@ -179,23 +179,36 @@ Patina's memory once it was used, also when the password was wrong.
   the counter that tells an old copy of the vault from the current one. The links open the dialogs:
   **Change parameters …**, **Password …**, **Security keys …**, **Recovery code …**, **New key …**,
   **Backup …**, **Restore …**.
-- **Secrets.** A table with name and user, where it is used and the level for scripts, never the
-  value. The search finds names, users and places. **New secret** opens the editor: name, value
-  (with the generator button, see [below](#extras)), user, where used, a note, how soon to change it,
-  and the level for scripts. The **eye** shows the value for 10 seconds, after the question the
-  level asks: free shows it at once; confirm and blocked ask first; confirm and touch asks, then
-  waits for a touch of the vault's security key. The **…** menu has **Edit**, **Copy**,
-  **Rename**, **Rotate** (the editor with a new generated value, shown once, to put where the old
-  one is used) and **Delete** (after a question). Everything in the vault is written at once.
-  **Copy** puts the value on the clipboard once and clears it again after the time of
-  `clipboard_clear_seconds` (30 seconds), only if it is still there.
-- **Sources** shows the [password managers](#password-managers-read-only) Patina reads: their
-  entries with user, URL and the name scripts use, never values. **Unlock** and **Lock** act on a
-  click only; **Add KeePass file** takes the path of a `.kdbx` file and its password and/or key
-  file (Patina remembers the paths in `kdbx_files` of the [`[secrets]` section](configuration.md),
-  never the password). Bitwarden is unlocked here, but logged in once in a terminal (`bw login`):
-  Patina does not log in for you. **Remove** takes a KeePass file off the list (the file stays);
-  like the level for scripts it waits for **Apply**.
+- **Entries & sources.** One table over the vault and every unlocked password manager.
+  - **Chips** at the top: **All**, **Vault** and one per [source](#password-managers-read-only)
+    with its state (open, locked, error) and number of entries. A chip filters the table; a locked
+    KeePass file or Bitwarden opens its unlock form. The **gear** of a chip opens the source's
+    settings: **Unlock** or **Lock**, **Refresh**, **Unlock with the vault** (KeePass, see
+    [below](#unlock-with-the-vault)), the fixed **Read only** mark and **Remove** (a KeePass file;
+    like the level for scripts it waits for **Apply**). **New source** adds a KeePass file: the
+    path of a `.kdbx` file and its password and/or key file (Patina remembers the paths in
+    `kdbx_files` of the [`[secrets]` section](configuration.md), never the password).
+    Bitwarden is unlocked here, but logged in once in a terminal (`bw login`).
+  - **Columns** Name, User, URL / used by, Stored in, Changed and Level (for scripts). A click on
+    a column head sorts by it, a second click the other way; **Columns** hides or shows them.
+    The search looks through names, users, URLs, places, groups, sources and the names scripts
+    use, never a value; several words must all match. At most 200 rows are drawn: the search
+    narrows a longer list.
+  - **Detail** at the right of the chosen row: user, password, one-time code (where the entry
+    has one) and URL, each with **Copy**; the **eye** shows the password or the code for a few
+    seconds (a code no longer than it is valid). Below: the level, the last change and the name
+    scripts use. **New entry** opens the vault's editor: name, value (with the generator button,
+    see [below](#extras)), user, where used, a note, how soon to change it, and the level for
+    scripts.
+  - For a vault secret the eye asks by its level: free shows it at once; confirm and blocked ask
+    first; confirm and touch asks, then waits for a touch of the vault's security key. Its **…**
+    menu has **Edit**, **Copy**, **Rename**, **Rotate** (the editor with a new generated value,
+    shown once, to put where the old one is used) and **Delete** (after a question). Everything
+    in the vault is written at once.
+  - **Copy** of a password or a one-time code, from the vault or any source (KeePass,
+    Bitwarden, keyring), puts the value on the clipboard once, keeps it out of the clipboard
+    history and clears it again after `clipboard_clear_seconds` (30 seconds), only if it is still
+    there. A user name or URL is copied like any text.
 - **Scripts** sets the level for every script access (`script_access`): free, ask, ask and
   touch, never. The stricter level wins: a secret's own level counts where it is stricter. The
   last accesses are listed; more in the access log. While the vault is locked the level can only
@@ -263,8 +276,8 @@ also closes when the vault locks.
 
 ## Password managers (read only)
 
-Patina reads entries from password managers you already use (Sources on the
-[Secrets page](#the-secrets-page)). It never writes to them: no entry is created, changed or
+Patina reads entries from password managers you already use (the chips of "Entries & sources"
+on the [Secrets page](#the-secrets-page)). It never writes to them: no entry is created, changed or
 deleted, and nothing is saved in another place. Lists show names, users, URLs and groups,
 never values. A value is read only when it is needed, kept in memory only for that moment and
 overwritten afterwards.
@@ -275,8 +288,8 @@ locks if Patina unlocked it (a session you opened yourself in a terminal is left
 keyring collection you unlocked stays unlocked: the keyring locks it by its own rules, and
 every program of your user can read an unlocked keyring anyway.
 
-**Names for scripts.** A script asks for an entry as `<source>:<entry>`, exactly as the page
-shows it under the entry:
+**Names for scripts.** A script asks for an entry as `<source>:<entry>`, exactly as the detail
+of the entry shows it ("Scripts: …"):
 
 | Source | Name |
 |--------|------|
@@ -317,11 +330,30 @@ Patina opens KeePass databases itself, read only, with a password, a key file or
   reads the file again for every list and every value, so changes saved in KeePassXC are seen.
   Locking forgets the hash.
 - History entries, attachments and entries in the recycle bin are not listed.
+- One-time codes (TOTP): the `otp` field of KeePassXC (`otpauth://` or the KeeOtp form), the
+  `TimeOtp-Secret-*` fields of KeePass 2.x and the old `TOTP Seed`/`TOTP Settings` pair; SHA-1,
+  SHA-256, SHA-512 and Steam codes. The seed is read only for a code and never listed.
 - The file is checked before anything is decrypted: the header and every block carry an
   HMAC. A damaged or changed file is refused. Limits protect against hostile files: at most
   128 MiB, key derivation at most 1 GiB of memory and about a minute of work.
 
 Opening a database takes as long as in KeePassXC or longer: Patina's Argon2 uses one core.
+
+#### Unlock with the vault
+
+Off by default, per file, in the gear of its chip, once the file is unlocked. Switched on,
+Patina's vault keeps the file's composite key (the SHA-256 hash KeePass makes of the password
+and key file, 32 bytes; never the password or the key file itself) as one of the vault's own
+entries, encrypted like every secret of the vault. This entry is in no list, no count, no search
+and no name a script can ask for.
+
+- The vault unlocks: the file is unlocked with the kept key in the background, once per unlock.
+- The vault locks: the file is locked like every source and its key is wiped from memory.
+- Locking the file by hand keeps it locked until the vault's next unlock.
+- Switched off, or the file removed from the list: the vault forgets the key.
+- If the file's password changed, the kept key no longer opens it; unlock it by hand and switch
+  the option off and on again.
+- The file stays read only: Patina never writes a KeePass file.
 
 ### Bitwarden and Vaultwarden
 
@@ -334,6 +366,7 @@ installs it. Log in once in a terminal with `bw login` (for Vaultwarden first
 - The session key `bw` returns stays in Patina's memory only. It is never written to a file or
   a log, and only `bw` itself gets it, again as an environment variable.
 - Only logins are listed (name, user, first URL); notes, cards and identities are not.
+- One-time codes come from `bw get totp`; the seed never reaches Patina.
 - Every run of `bw` has a time limit. Locking forgets the session key and runs `bw lock`.
 
 ## Scripts

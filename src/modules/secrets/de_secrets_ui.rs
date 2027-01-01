@@ -63,8 +63,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The vault is locked. Its password opens it; with a security key, touch the key when it blinks.",
         "Der Tresor ist gesperrt. Sein Passwort öffnet ihn; mit Sicherheitsschlüssel berühre den Schlüssel, wenn er blinkt.",
     ),
-    ("1 secret", "1 Geheimnis"),
-    ("{count} secrets", "{count} Geheimnisse"),
     (
         "Unlocked · {count} · with security key",
         "Entsperrt · {count} · mit Sicherheitsschlüssel",
@@ -109,15 +107,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("used in {places}", "verwendet in {places}"),
     ("scripts: {level}", "Skripte: {level}"),
-    ("Search names, users, places", "Namen, Benutzer, Orte suchen"),
-    (
-        "No secrets yet. “New secret” adds one.",
-        "Noch keine Geheimnisse. „Neues Geheimnis“ legt eins an.",
-    ),
-    (
-        "No secret matches the search.",
-        "Kein Geheimnis passt zur Suche.",
-    ),
     (
         "Delete the secret “{name}”? It cannot be brought back.",
         "Das Geheimnis „{name}“ löschen? Es lässt sich nicht zurückholen.",

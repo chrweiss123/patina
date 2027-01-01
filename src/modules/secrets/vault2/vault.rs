@@ -567,21 +567,58 @@ impl Vault {
 
     // ----- reading ---------------------------------------------------------------------------
 
-    /// The entries, sorted by name.
+    /// The entries, sorted by name (never Patina's own, see [`Vault::own`]).
     pub fn entries(&self) -> impl Iterator<Item = (&SecretName, &Entry)> {
-        self.entries.iter().map(|(name, (_, entry))| (name, entry))
+        self.entries
+            .iter()
+            .filter(|(name, _)| !name.is_reserved())
+            .map(|(name, (_, entry))| (name, entry))
     }
 
+    /// A user's entry (never one of Patina's own).
     pub fn get(&self, name: &SecretName) -> Option<&Entry> {
+        if name.is_reserved() {
+            return None;
+        }
         self.entries.get(name).map(|(_, entry)| entry)
     }
 
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.entries().count()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries().next().is_none()
+    }
+
+    /// One of Patina's own entries ([`SecretName::reserved`]: the key of a KeePass file that
+    /// unlocks with the vault). Never listed, never given to a script, never in a search.
+    pub fn own(&self, name: &SecretName) -> Option<&Entry> {
+        if !name.is_reserved() {
+            return None;
+        }
+        self.entries.get(name).map(|(_, entry)| entry)
+    }
+
+    /// The names of Patina's own entries.
+    pub fn own_names(&self) -> impl Iterator<Item = &SecretName> {
+        self.entries.keys().filter(|name| name.is_reserved())
+    }
+
+    /// Stores one of Patina's own entries (written at once, like [`Vault::put`]).
+    pub fn put_own(&mut self, name: SecretName, new: NewEntry) -> Result<(), Error> {
+        if !name.is_reserved() {
+            return Err(Error::NameTaken);
+        }
+        self.put_any(name, new)
+    }
+
+    /// Removes one of Patina's own entries; `false` if there was none.
+    pub fn remove_own(&mut self, name: &SecretName) -> Result<bool, Error> {
+        if !name.is_reserved() {
+            return Ok(false);
+        }
+        self.remove_any(name)
     }
 
     /// The second factors the password locks name (a lock with a key file or a security key).
@@ -627,7 +664,15 @@ impl Vault {
     // ----- writing ---------------------------------------------------------------------------
 
     /// Adds or replaces the secret `name`; written at once. `created` is kept when it exists.
+    /// Patina's own names are refused here ([`Vault::put_own`]).
     pub fn put(&mut self, name: SecretName, new: NewEntry) -> Result<(), Error> {
+        if name.is_reserved() {
+            return Err(Error::NameTaken);
+        }
+        self.put_any(name, new)
+    }
+
+    fn put_any(&mut self, name: SecretName, new: NewEntry) -> Result<(), Error> {
         let new = new.validated().map_err(Error::Entry)?;
         if self
             .entries
@@ -655,8 +700,15 @@ impl Vault {
         })
     }
 
-    /// Removes a secret; `false` if there was none.
+    /// Removes a secret; `false` if there was none (or it is one of Patina's own).
     pub fn remove(&mut self, name: &SecretName) -> Result<bool, Error> {
+        if name.is_reserved() {
+            return Ok(false);
+        }
+        self.remove_any(name)
+    }
+
+    fn remove_any(&mut self, name: &SecretName) -> Result<bool, Error> {
         if !self.entries.contains_key(name) {
             return Ok(false);
         }

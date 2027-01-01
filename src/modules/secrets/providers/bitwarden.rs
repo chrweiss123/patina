@@ -193,6 +193,8 @@ struct ItemJson {
     kind: u32,
     #[serde(default)]
     login: Option<LoginJson>,
+    #[serde(rename = "revisionDate", default)]
+    revision_date: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -201,6 +203,53 @@ struct LoginJson {
     username: Option<String>,
     #[serde(default)]
     uris: Option<Vec<UriJson>>,
+    /// Whether a one-time code's secret is there; the secret itself is passed over, never kept.
+    #[serde(default, deserialize_with = "present")]
+    totp: bool,
+}
+
+/// `true` for a value that is not `null` or empty, without keeping it.
+fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    struct Seen;
+    impl<'de> serde::de::Visitor<'de> for Seen {
+        type Value = bool;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a one-time code or null")
+        }
+        fn visit_unit<E>(self) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_none<E>(self) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_some<D2: serde::Deserializer<'de>>(self, inner: D2) -> Result<bool, D2::Error> {
+            inner.deserialize_any(Seen)
+        }
+        fn visit_str<E>(self, text: &str) -> Result<bool, E> {
+            Ok(!text.trim().is_empty())
+        }
+        fn visit_borrowed_str<E>(self, text: &'de str) -> Result<bool, E> {
+            Ok(!text.trim().is_empty())
+        }
+        fn visit_string<E>(self, mut text: String) -> Result<bool, E> {
+            let seen = !text.trim().is_empty();
+            zeroize::Zeroize::zeroize(&mut text);
+            Ok(seen)
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<bool, E> {
+            Ok(false)
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<bool, E> {
+            Ok(false)
+        }
+    }
+    deserializer.deserialize_option(Seen)
 }
 
 #[derive(Deserialize)]
@@ -419,13 +468,22 @@ impl SecretProvider for BitwardenProvider {
                 .and_then(|l| l.uris.as_ref())
                 .and_then(|uris| uris.iter().find_map(|u| u.uri.as_deref()))
                 .unwrap_or("");
-            listing.entries.push(ProviderEntry::shown(
-                EntryRef::new(item.id.to_ascii_lowercase()),
-                item.name.as_deref().unwrap_or(""),
-                user,
-                url,
-                "",
-            ));
+            let has_otp = login.is_some_and(|l| l.totp);
+            let modified = item
+                .revision_date
+                .as_deref()
+                .and_then(super::kdbx::xml::iso_seconds);
+            listing.entries.push(
+                ProviderEntry::shown(
+                    EntryRef::new(item.id.to_ascii_lowercase()),
+                    item.name.as_deref().unwrap_or(""),
+                    user,
+                    url,
+                    "",
+                )
+                .with_otp(has_otp)
+                .with_modified(modified),
+            );
         }
         Ok(listing)
     }
@@ -450,6 +508,34 @@ impl SecretProvider for BitwardenProvider {
             return Err(ProviderError::NoValue);
         }
         Ok(Secret::new(std::mem::take(&mut *stdout)))
+    }
+
+    /// `bw get totp <id>`: `bw` makes the code itself (the secret never comes to Patina).
+    fn otp(&self, entry: &EntryRef, now: u64) -> Result<super::OtpCode, ProviderError> {
+        if !valid_id(entry.as_str()) {
+            return Err(ProviderError::NotFound);
+        }
+        let output = self.with_session(|env| {
+            self.run(&["get", "totp", entry.as_str()], env, SHORT, MAX_STATUS)
+        })?;
+        if !output.success {
+            return Err(match failure(&output.stderr) {
+                ProviderError::NotFound => ProviderError::NoValue,
+                other => other,
+            });
+        }
+        let text = std::str::from_utf8(&output.stdout)
+            .map_err(|_| ProviderError::Corrupt("output of bw"))?
+            .trim();
+        if !(5..=10).contains(&text.len()) || !text.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return Err(ProviderError::NoValue);
+        }
+        let mut code = Zeroizing::new(String::with_capacity(text.len()));
+        code.push_str(text);
+        Ok(super::OtpCode {
+            code,
+            valid_for: 30 - now % 30,
+        })
     }
 
     /// Forgets the session key, then runs `bw lock` (without the key).
@@ -499,15 +585,20 @@ unlock)
 list)
   [ "$BW_SESSION" = '{session}' ] || {{ echo 'Vault is locked.' >&2; exit 1; }}
   cat <<'EOF'
-[{{"object":"item","id":"{web}","type":1,"name":"web01 \u202e admin","notes":"secret note","login":{{"uris":[{{"match":null,"uri":"ssh://web01.example.com"}}],"username":"root","password":"W3b-pw-in-list","totp":null}}}},
+[{{"object":"item","id":"{web}","type":1,"name":"web01 \u202e admin","notes":"secret note","login":{{"uris":[{{"match":null,"uri":"ssh://web01.example.com"}}],"username":"root","password":"W3b-pw-in-list","totp":"otpauth://totp/x?secret=JBSWY3DPEHPK3PXP"}},"revisionDate":"2024-03-01T12:30:00.000Z"}},
  {{"object":"item","id":"{note}","type":2,"name":"a secure note","notes":"note text"}},
  {{"object":"item","id":"--evil","type":1,"name":"bad id","login":{{"password":"x"}}}}]
 EOF
   ;;
 get)
   [ "$BW_SESSION" = '{session}' ] || {{ echo 'Vault is locked.' >&2; exit 1; }}
-  [ "$2" = "password" ] || exit 7
-  if [ "$3" = '{web}' ]; then printf 'W3b-pw'; else echo 'Not found.' >&2; exit 1; fi ;;
+  case "$2" in
+  password)
+    if [ "$3" = '{web}' ]; then printf 'W3b-pw'; else echo 'Not found.' >&2; exit 1; fi ;;
+  totp)
+    if [ "$3" = '{web}' ]; then echo '482913'; else echo 'Not found.' >&2; exit 1; fi ;;
+  *) exit 7 ;;
+  esac ;;
 lock)
   echo 'Your vault is locked.' ;;
 hang)
@@ -576,11 +667,20 @@ esac
                 "root",
                 "ssh://web01.example.com",
                 ""
-            )]
+            )
+            .with_otp(true)
+            .with_modified(Some(1_709_296_200))]
         );
         assert_eq!(
             provider.value(&EntryRef::new(ID_WEB)).unwrap().expose(),
             b"W3b-pw"
+        );
+        // The one-time code comes from bw (the secret stays there); none for the note.
+        let code = provider.otp(&EntryRef::new(ID_WEB), 100).unwrap();
+        assert_eq!((code.code.as_str(), code.valid_for), ("482913", 20));
+        assert_eq!(
+            provider.otp(&EntryRef::new(ID_NOTE), 100).err(),
+            Some(ProviderError::NoValue)
         );
         assert_eq!(
             provider.value(&EntryRef::new(ID_NOTE)).err(),
@@ -624,6 +724,11 @@ esac
         ] {
             assert_eq!(
                 provider.value(&EntryRef::new(bad)).err(),
+                Some(ProviderError::NotFound),
+                "{bad:?}"
+            );
+            assert_eq!(
+                provider.otp(&EntryRef::new(bad), 0).err(),
                 Some(ProviderError::NotFound),
                 "{bad:?}"
             );

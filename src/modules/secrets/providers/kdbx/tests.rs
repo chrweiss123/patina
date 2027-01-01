@@ -327,3 +327,55 @@ fn argon2_derives_what_openssl_derives() {
         assert_eq!(document.entries.len(), 3);
     }
 }
+
+/// "Unlock with the vault": the composite key of an unlocked file opens it again (the vault
+/// keeps it, never the password), a lock forgets it, a wrong one keeps nothing.
+#[test]
+fn the_composite_key_opens_the_file_again_and_a_lock_forgets_it() {
+    let (_dir, path) = copy("password-and-keyfile.kdbx");
+    let before = std::fs::read(&path).unwrap();
+    let provider = KdbxProvider::new(&path);
+    assert!(provider.composite().is_none());
+    provider
+        .unlock(Some(PASSWORD), Some(&data("ops-day-any.key")))
+        .unwrap();
+    let kept = provider.composite().expect("held while unlocked");
+    assert_eq!(provider.remembered_key().as_deref(), Some(&*kept));
+    provider.lock().unwrap();
+    assert!(provider.composite().is_none() && provider.remembered_key().is_none());
+    assert_eq!(provider.state(), ProviderState::Locked);
+    // Without the key file at hand: the composite key alone opens it.
+    let again = KdbxProvider::new(&path);
+    again.unlock_with_key(kept.clone()).unwrap();
+    assert_eq!(listed(&again), expected());
+    let wrong = KdbxProvider::new(&path);
+    assert_eq!(
+        wrong.unlock_with_key(Zeroizing::new([7; 32])),
+        Err(ProviderError::WrongKey)
+    );
+    assert!(wrong.composite().is_none());
+    // Read only: nothing of this changed the file.
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn entries_carry_their_last_change_and_no_code_where_there_is_none() {
+    let provider = KdbxProvider::new(data("argon2id-chacha20.kdbx"));
+    provider.unlock(Some(PASSWORD), None).unwrap();
+    let listing = provider.list().unwrap();
+    assert!(listing
+        .entries
+        .iter()
+        .all(|entry| entry.modified.is_some() && !entry.has_otp));
+    let web01 = &listing
+        .entries
+        .iter()
+        .find(|e| e.name == "web01")
+        .unwrap()
+        .reference;
+    assert_eq!(provider.otp(web01, 0).err(), Some(ProviderError::NoValue));
+    assert_eq!(
+        provider.otp(&EntryRef::new("nope"), 0).err(),
+        Some(ProviderError::NotFound)
+    );
+}

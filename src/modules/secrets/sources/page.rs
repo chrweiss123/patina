@@ -2,8 +2,10 @@
 //! The "Sources" and "Scripts" sections of the Secrets page (below the vault's list).
 //!
 //! "Sources": the password managers Patina reads (the keyring, KeePass files, Bitwarden): their
-//! entries (names, users, URLs, the name scripts use; never values), "Unlock" and "Lock" on
-//! click, adding and removing KeePass files. "Scripts": the level for every script access
+//! entries (names, users, URLs, the name scripts use; never values) for the entries table
+//! (`vaultui/table`), "Unlock" and "Lock" on click, adding and removing KeePass files, "Unlock
+//! with the vault" for a KeePass file, and copying or showing a value or one-time code (read by
+//! the application on a thread). "Scripts": the level for every script access
 //! (`[secrets] script_access`) and the recent access log with "Clear log".
 //!
 //! Like the rest of the page it shows what the application gives it ([`Shown`]) and hands its
@@ -16,12 +18,9 @@ use crate::modules::secrets::vault::Approval;
 
 use super::SourceKind;
 
-/// Most entries listed over all sources (a search narrows more).
-pub const MAX_ROWS: usize = 200;
 /// Most lines of the access log shown.
 pub const LOG_ROWS: usize = 50;
 
-pub const SEARCH_FIELD: &str = "sources-search";
 pub const PASSWORD_FIELD: &str = "sources-password";
 pub const KEY_FILE_FIELD: &str = "sources-key-file";
 pub const ADD_PATH_FIELD: &str = "sources-add-path";
@@ -30,7 +29,6 @@ pub const ADD_PASSWORD_FIELD: &str = "sources-add-password";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
-    Search,
     Password,
     KeyFile,
     AddPath,
@@ -57,8 +55,22 @@ pub enum Msg {
     Remove(String, String),
     /// A level looser than the one set was asked for while the vault is locked.
     LevelRefused,
-    /// The entries of a source open or close.
-    Entries(String),
+    /// Copy the password or one-time code of entry `reference` of source `id`.
+    Copy(String, String, Want),
+    /// Show it for a moment on the page.
+    Reveal(String, String, Want),
+    /// "Unlock with the vault" of the KeePass file of source `id` on or off.
+    Link(String, bool),
+    /// Copy a text that is no secret (a user name, a URL).
+    CopyText(String),
+}
+
+/// What of an entry is read for a copy or a look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Want {
+    Password,
+    /// The current one-time code (TOTP).
+    Otp,
 }
 
 /// What the application has to do. Passwords are not in here: the application takes them
@@ -71,6 +83,10 @@ pub enum Request {
     Lock(String),
     Add,
     Remove(String),
+    Copy(String, String, Want),
+    Reveal(String, String, Want),
+    Link(String, bool),
+    CopyText(String),
 }
 
 /// Where a source stands, as the page shows it.
@@ -94,6 +110,11 @@ pub struct EntryRow {
     pub group: String,
     /// The name scripts use (`None`: none, or it fits two entries).
     pub script: Option<String>,
+    /// The provider's reference of the entry (no secret: a UUID, an item id, a bus path).
+    pub reference: String,
+    pub has_otp: bool,
+    /// The last change in Unix seconds, where the provider says it.
+    pub modified: Option<i64>,
 }
 
 /// A source as the page shows it.
@@ -113,6 +134,8 @@ pub struct SourceRow {
     pub locked: Vec<(String, String)>,
     /// The remembered key file of a KeePass file.
     pub key_file: Option<String>,
+    /// A KeePass file whose key the vault keeps: it opens and closes with the vault.
+    pub linked: bool,
 }
 
 /// One line of the access log.
@@ -135,7 +158,6 @@ pub struct Shown {
 #[derive(Debug, Default)]
 pub struct State {
     pub shown: Shown,
-    pub search: String,
     /// The source whose unlock form is open.
     pub unlocking: Option<String>,
     pub password: Typed,
@@ -144,8 +166,6 @@ pub struct State {
     pub add_path: String,
     pub add_key_file: String,
     pub add_password: Typed,
-    /// The sources whose entries are listed.
-    pub open: Vec<String>,
     /// The outcome of the last step; `true`: an error.
     pub result: Option<(String, bool)>,
     /// Why the level for scripts was not changed (shown in "Scripts", also while locked).
@@ -176,40 +196,8 @@ impl State {
         self.shown = shown;
     }
 
-    /// The entries the search lets through (at most [`MAX_ROWS`] over all sources) per source,
-    /// and how many there are.
-    pub fn rows(&self) -> (Vec<(&SourceRow, Vec<&EntryRow>)>, usize) {
-        let query = self.search.trim().to_lowercase();
-        let fits = |entry: &&EntryRow| {
-            query.is_empty()
-                || [&entry.name, &entry.user, &entry.url, &entry.group]
-                    .iter()
-                    .any(|field| field.to_lowercase().contains(&query))
-                || entry
-                    .script
-                    .as_ref()
-                    .is_some_and(|script| script.to_lowercase().contains(&query))
-        };
-        let mut count = 0;
-        let mut left = MAX_ROWS;
-        let rows = self
-            .shown
-            .sources
-            .iter()
-            .map(|source| {
-                let all: Vec<&EntryRow> = source.entries.iter().filter(fits).collect();
-                count += all.len();
-                let take = all.len().min(left);
-                left -= take;
-                (source, all.into_iter().take(take).collect())
-            })
-            .collect();
-        (rows, count)
-    }
-
     pub fn update(&mut self, msg: Msg) -> Option<Request> {
         match msg {
-            Msg::Input(Field::Search, typed) => self.search = typed.as_str().to_owned(),
             Msg::Input(Field::Password, typed) => self.password = typed,
             Msg::Input(Field::KeyFile, typed) => self.key_file = typed.as_str().to_owned(),
             Msg::Input(Field::AddPath, typed) => self.add_path = typed.as_str().to_owned(),
@@ -283,13 +271,10 @@ impl State {
                 self.level_refused =
                     Some(tr("Unlock the vault to loosen the level for scripts.").to_owned());
             }
-            Msg::Entries(id) => {
-                if let Some(at) = self.open.iter().position(|open| *open == id) {
-                    self.open.remove(at);
-                } else {
-                    self.open.push(id);
-                }
-            }
+            Msg::Copy(id, reference, want) => return Some(Request::Copy(id, reference, want)),
+            Msg::Reveal(id, reference, want) => return Some(Request::Reveal(id, reference, want)),
+            Msg::Link(id, on) => return Some(Request::Link(id, on)),
+            Msg::CopyText(text) => return Some(Request::CopyText(text)),
         }
         None
     }
@@ -336,18 +321,4 @@ pub fn status_text(source: &SourceRow) -> String {
         (Status::LoggedOut, _) => tr("Not logged in").to_owned(),
         (Status::Unlocked, _) => fill(tr("Unlocked · {count}"), &[("count", &count)]),
     }
-}
-
-/// "user · URL · group · script name" of an entry.
-pub fn entry_details(entry: &EntryRow) -> String {
-    let mut parts: Vec<String> = [&entry.user, &entry.url, &entry.group]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .cloned()
-        .collect();
-    parts.push(match &entry.script {
-        Some(script) => fill(tr("scripts: {name}"), &[("name", script)]),
-        None => tr("no unique name for scripts").to_owned(),
-    });
-    parts.join(" · ")
 }

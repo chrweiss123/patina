@@ -35,7 +35,7 @@ fn typed(text: &str) -> Typed {
 
 /// A copy of a test database in `dir` named `name` (a test never reads the committed file
 /// in place, so a test may change or remove its copy).
-fn kdbx_copy(dir: &Path, file: &str, name: &str) -> PathBuf {
+pub(crate) fn kdbx_copy(dir: &Path, file: &str, name: &str) -> PathBuf {
     let from = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("testdata/kdbx")
         .join(file);
@@ -47,6 +47,7 @@ fn kdbx_copy(dir: &Path, file: &str, name: &str) -> PathBuf {
 /// A provider in memory: entries, values, unlocked or not; counts locks and reads.
 pub(crate) struct FakeProvider {
     id: String,
+    label: String,
     entries: Vec<ProviderEntry>,
     values: HashMap<String, Vec<u8>>,
     pub(crate) unlocked: Mutex<bool>,
@@ -66,6 +67,7 @@ impl FakeProvider {
     ) -> Arc<FakeProvider> {
         Arc::new(FakeProvider {
             id: id.into(),
+            label: id.into(),
             entries: entries
                 .iter()
                 .map(|(reference, name, user, url)| {
@@ -88,6 +90,28 @@ impl FakeProvider {
             during_read: Mutex::new(None),
         })
     }
+
+    /// A provider named `label` with `entries` as they are (times, one-time codes), unlocked.
+    pub(crate) fn with_entries(
+        id: &str,
+        label: &str,
+        entries: Vec<ProviderEntry>,
+    ) -> Arc<FakeProvider> {
+        Arc::new(FakeProvider {
+            id: id.into(),
+            label: label.into(),
+            values: entries
+                .iter()
+                .map(|entry| (entry.reference.as_str().to_owned(), b"demo".to_vec()))
+                .collect(),
+            entries,
+            unlocked: Mutex::new(true),
+            locks: AtomicUsize::new(0),
+            reads: AtomicUsize::new(0),
+            renamed: Mutex::new(HashMap::new()),
+            during_read: Mutex::new(None),
+        })
+    }
 }
 
 impl SecretProvider for FakeProvider {
@@ -95,7 +119,7 @@ impl SecretProvider for FakeProvider {
         self.id.clone()
     }
     fn label(&self) -> String {
-        self.id.clone()
+        self.label.clone()
     }
     fn state(&self) -> ProviderState {
         if *self.unlocked.lock().unwrap() {
@@ -144,6 +168,23 @@ impl SecretProvider for FakeProvider {
         self.locks.fetch_add(1, Ordering::SeqCst);
         *self.unlocked.lock().unwrap() = false;
         Ok(())
+    }
+    /// Every entry has the code "492817", valid for 17 more seconds.
+    fn otp(
+        &self,
+        entry: &EntryRef,
+        _now: u64,
+    ) -> Result<crate::modules::secrets::providers::OtpCode, ProviderError> {
+        if !*self.unlocked.lock().unwrap() {
+            return Err(ProviderError::Locked);
+        }
+        if !self.values.contains_key(entry.as_str()) {
+            return Err(ProviderError::NotFound);
+        }
+        Ok(crate::modules::secrets::providers::OtpCode {
+            code: Zeroizing::new("492817".to_owned()),
+            valid_for: 17,
+        })
     }
 }
 
