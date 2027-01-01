@@ -91,6 +91,11 @@ jobs:
     # three parts; the job "Tests" below collects them.
     runs-on: ${{ (github.event_name == 'pull_request' || github.ref_type == 'tag' || !vars.CI_RUNNER) && 'ubuntu-latest' || vars.CI_RUNNER }}
     timeout-minutes: 60
+    # No debug info (a panic still names the file and line): with it rustc needs about 5 GB for
+    # the test binary of patina, twice at once with the binary itself, above the 11 GiB of a
+    # self-hosted runner container.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
     strategy:
       fail-fast: false
       matrix:

@@ -36,6 +36,7 @@ Patina 3.3 helps you know a host before you type: the state of a system when you
 
 ### Fixed
 
+- Hovering over a long program link no longer checks its target again for every cell of the link (a link of a few thousand characters took seconds to find its ends).
 - The wrap toggle of the preview pane wraps at the width of the pane instead of after about ten columns.
 - A shortcut of a command whose module is off (or whose plugin is not loaded yet) no longer takes the chord away from another of your shortcuts when the settings are read.
 - `sharing.hint_hosts` in the config file is read the way the settings page applies it (one line, no invisible characters).

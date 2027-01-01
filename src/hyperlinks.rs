@@ -481,8 +481,13 @@ pub fn span_at<T>(term: &Term<T>, line: i32, col: usize) -> Option<Span> {
         .iter()
         .position(|cell| cell.first() <= at && at <= cell.last())?;
     let link = cell_link(grid, &cells[index])?;
-    let same =
-        |cell: &LineCell| cell_link(grid, cell).is_some_and(|other| other.uri() == link.uri());
+    // The same target as the accepted link is usable too: compare the text only (checking
+    // every cell of a long run again made a hover on it slow).
+    let same = |cell: &LineCell| {
+        grid[Line(cell.line)][Column(cell.col)]
+            .hyperlink()
+            .is_some_and(|other| other.uri() == link.uri())
+    };
     let mut start = index;
     while start > 0 && same(&cells[start - 1]) {
         start -= 1;
