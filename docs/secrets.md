@@ -44,10 +44,21 @@ recovery code. See [The vault format 2](vault-format.md) for how they work.
   the old one). Write it down; it opens the vault without the password and the factors.
 
 Adding the first key or key file takes away the locks that need the password only, so the
-factor is really required. The vault key stays the same: a copy made before (a backup, a copy
-of the file) still opens with the password alone, and the key in it opens the vault of today
-as well. If the password may be known to someone, use **New key …** afterwards (the same holds
-after a new password, a removed lock or a new recovery code).
+factor is really required. It also gives the vault a new key, in the same step (touch the key a
+second time when it blinks again), and so do a new password, a removed lock and a new recovery
+code. When the vault has a recovery code, each of them shows a new one: the old code is void.
+A vault that the recovery code opened asks for its password for these changes. If the vault
+has a key file lock, the dialog asks for that file as well, because the new key seals its lock
+again.
+
+Why a new key: a copy of the vault file made before the change opens with what opened it then
+(the old password, the old code, the removed key), by design, and the key in it would open the
+vault of today as well. After the change it no longer does. Such copies are your backups, the
+file ending in `.prev` while a new key is written (Patina removes its own copies of the same vault
+when the change succeeds), `vault2.vor-restore-…` after a restore and `vault.vor-3.1` after the take-over
+of a vault of 3.0. They still open with the old password, code or key: delete the ones you no
+longer need. If a lock was removed but the key could not be renewed (another lock's key or key
+file was not at hand), the dialog says so; use **New key …** once everything is at hand.
 
 ## Locking
 
@@ -273,7 +284,9 @@ wipes what you typed; **Tab** moves only between the controls of the dialog.
 - **Change parameters**, **New cipher or new key** (a bar shows the progress), **Change password**,
   **Security keys and key files** (add, remove with a second press, remove all) and **New recovery code**.
 - **Backup** writes an encrypted copy into a folder (a full path; there is no file picker) and can switch
-  the weekly backup on (`[secrets] backup_dir`, `backup_weekly`). **Restore a backup** checks the file
+  the weekly backup on (`[secrets] backup_dir`, `backup_weekly`). The dialog warns when other users can
+  change the folder (writable by the group or everybody, or another user's folder without the sticky
+  bit): they could delete backups or put older ones in their place. **Restore a backup** checks the file
   completely first and keeps the old vault as a copy; a backup that is weaker than the vault was needs a tick.
 - **Take over the existing vault?** Patina finds the vault of 3.0 and asks, once per start, whether to take
   it over: a copy of the old file is made, the entries are checked one by one, you get a recovery code.
@@ -387,8 +400,9 @@ Through the official Bitwarden command line program `bw`, if it is installed. Pa
 installs it. Log in once in a terminal with `bw login` (for Vaultwarden first
 `bw config server https://vault.example.com`).
 
-- Unlocking asks for your master password and hands it to `bw unlock` in an environment
-  variable of that one program, never on its command line.
+- Unlocking asks for your master password and hands it to `bw unlock` through a pipe on its
+  standard input (`--passwordfile /dev/stdin`), written once and closed: never on its command
+  line or in its environment, which other programs of your user could read while `bw` runs.
 - The session key `bw` returns stays in Patina's memory only. It is never written to a file or
   a log, and only `bw` itself gets it, again as an environment variable.
 - Only logins are listed (name, user, first URL); notes, cards and identities are not.

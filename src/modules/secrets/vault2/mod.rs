@@ -40,7 +40,7 @@ use std::fmt;
 use std::io;
 
 pub use aead::Cipher;
-pub use backup::{BackupLocks, RestoreOptions};
+pub use backup::{backup_folder_open_to_others, BackupLocks, RestoreOptions};
 #[cfg(test)]
 pub use counter::{CounterError, CounterStore, Mark, MemoryCounters};
 pub use format::{FactorKind, FactorRef, Id};
@@ -132,6 +132,8 @@ pub enum Error {
     FactorsUnavailable(Vec<Id>),
     /// A backup or import that fails its checks.
     BackupInvalid,
+    /// A second factor the vault could not read back (a security key credential over 900 bytes).
+    FactorTooLong,
     NotLegacy,
 }
 
@@ -202,9 +204,12 @@ impl fmt::Display for Error {
             Error::TooManyLocks => tr("The vault holds at most 16 locks."),
             Error::PasswordNeeded => tr("Enter the vault password for this."),
             Error::FactorsUnavailable(_) => tr(
-                "Some security keys are not available; their locks would be lost.",
+                "Some security keys or key files are not at hand; their locks would be lost.",
             ),
             Error::BackupInvalid => tr("This file is not a valid, intact vault backup."),
+            Error::FactorTooLong => tr(
+                "This security key has a credential longer than the vault holds (at most 900 bytes). Use another security key.",
+            ),
             Error::NotLegacy => tr("This is not a vault of the version before 3.1."),
         };
         f.write_str(text)

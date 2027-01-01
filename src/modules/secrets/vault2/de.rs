@@ -48,12 +48,16 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Gib dafür das Tresorpasswort ein.",
     ),
     (
-        "Some security keys are not available; their locks would be lost.",
-        "Einige Sicherheitsschlüssel sind nicht verfügbar; ihre Schlösser gingen verloren.",
+        "Some security keys or key files are not at hand; their locks would be lost.",
+        "Einige Sicherheitsschlüssel oder Schlüsseldateien sind nicht zur Hand; ihre Schlösser gingen verloren.",
     ),
     (
         "This file is not a valid, intact vault backup.",
         "Diese Datei ist keine gültige, unversehrte Tresorsicherung.",
+    ),
+    (
+        "This security key has a credential longer than the vault holds (at most 900 bytes). Use another security key.",
+        "Dieser Sicherheitsschlüssel hat eine längere Kennung, als der Tresor fasst (höchstens 900 Bytes). Nimm einen anderen Sicherheitsschlüssel.",
     ),
     (
         "This is not a vault of the version before 3.1.",

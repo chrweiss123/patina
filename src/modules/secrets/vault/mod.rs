@@ -139,6 +139,8 @@ pub(crate) fn test_vault(path: &Path) -> Vault {
 pub(crate) struct LegacyHeader {
     pub kdf: KdfParams,
     pub security_key: bool,
+    /// The length of the security key's credential id (0 without a key).
+    pub credential_id_len: usize,
 }
 
 /// The header of `file` if it is a version 1 vault of this Patina; `None` otherwise.
@@ -147,6 +149,11 @@ pub(crate) fn legacy_header(file: &[u8]) -> Option<LegacyHeader> {
     Some(LegacyHeader {
         kdf: parsed.header.kdf,
         security_key: parsed.header.fido.is_some(),
+        credential_id_len: parsed
+            .header
+            .fido
+            .as_ref()
+            .map_or(0, |fido| fido.credential.id.len()),
     })
 }
 

@@ -115,6 +115,11 @@ pub trait KeyHolder: Send + Sync {
     fn get(&self, label: &str) -> Result<Option<Zeroizing<[u8; 32]>>, QuickError>;
     /// Removes it (best effort: a failure is only logged).
     fn delete(&self, label: &str);
+    /// The labels it holds keys under, for the clean-up of Patinas that are gone (a holder that
+    /// keeps its keys beside the blob files needs none: the files name them).
+    fn labels(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// The two halves of quick unlock for one vault.
@@ -123,10 +128,36 @@ pub struct QuickStore {
     dir: Option<PathBuf>,
     /// Random, per process: see the module text.
     binding: LockedBytes,
+    /// This Patina among the others of the user in the same runtime folder (another display):
+    /// `<pid>-<start time>`, part of every name, so no Patina removes or replaces another's.
+    instance: String,
 }
 
-fn label(vault: &Id) -> String {
-    vault.iter().map(|b| format!("{b:02x}")).collect()
+/// `<pid>-<start time>` of a running process (the start time in clock ticks after boot, field
+/// 22 of `/proc/<pid>/stat`): a later process with the same pid has another one.
+fn instance_tag(pid: u32) -> Option<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The name (field 2) may hold blanks and parentheses: count after the last `)`.
+    let start: u64 = stat
+        .rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(19)?
+        .parse()
+        .ok()?;
+    Some(format!("{pid}-{start}"))
+}
+
+/// The instance in the label of a blob file (`<vault>-<pid>-<start>`), if it has that form.
+fn instance_of(label: &str) -> Option<(&str, &str)> {
+    let (vault, instance) = label.split_once('-')?;
+    let (pid, start) = instance.split_once('-')?;
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    (vault.len() == 32
+        && vault.bytes().all(|b| b.is_ascii_hexdigit())
+        && digits(pid)
+        && digits(start))
+    .then_some((pid, instance))
 }
 
 fn boot_id() -> String {
@@ -152,11 +183,18 @@ impl QuickStore {
     /// Without random numbers there is no binding and so no quick unlock (no folder).
     fn new(holder: Box<dyn KeyHolder>, dir: Option<PathBuf>) -> QuickStore {
         let binding = random::<32>().map(Zeroizing::new);
+        let pid = std::process::id();
         QuickStore {
             holder,
             dir: dir.filter(|_| binding.is_ok()),
             binding: LockedBytes::from_slice(binding.as_deref().map_or(&[0; 32], |b| b)),
+            instance: instance_tag(pid).unwrap_or_else(|| format!("{pid}-0")),
         }
+    }
+
+    fn label(&self, vault: &Id) -> String {
+        let vault: String = vault.iter().map(|b| format!("{b:02x}")).collect();
+        format!("{vault}-{}", self.instance)
     }
 
     /// The key the blob is sealed under: `Q` bound to this process.
@@ -183,7 +221,11 @@ impl QuickStore {
     }
 
     fn file(&self, vault: &Id) -> Option<PathBuf> {
-        Some(self.dir.as_ref()?.join(format!("quick-{}", label(vault))))
+        Some(
+            self.dir
+                .as_ref()?
+                .join(format!("quick-{}", self.label(vault))),
+        )
     }
 
     /// Seals the vault key for a later quick unlock that ends at `expires`.
@@ -223,7 +265,7 @@ impl QuickStore {
             &boot_id(),
         )
         .ok_or(QuickError::Failed)?;
-        self.holder.put(&label(vault), &q)?;
+        self.holder.put(&self.label(vault), &q)?;
         write_atomic(&path, &file).map_err(|_| QuickError::Failed)
     }
 
@@ -241,7 +283,7 @@ impl QuickStore {
         self.available().map_err(QuickError::Unavailable)?;
         let path = self.file(vault).ok_or(QuickError::Failed)?;
         let file = read_private(&path);
-        let q = self.holder.get(&label(vault));
+        let q = self.holder.get(&self.label(vault));
         // Single use, whatever follows.
         self.clear(vault);
         let file = file.map_err(|_| QuickError::Gone)?;
@@ -252,8 +294,9 @@ impl QuickStore {
         })
     }
 
-    /// Removes what an earlier Patina left (a crash): every blob file of this folder and its
-    /// holder keys.
+    /// Removes what Patinas that are gone left (a crash): their blob files in this folder and
+    /// their holder keys, and the files of versions before 3.3 (names without an instance).
+    /// What a running Patina of another display stored stays.
     pub fn clear_all(&self) {
         let Some(dir) = &self.dir else {
             return;
@@ -267,11 +310,34 @@ impl QuickStore {
                 continue;
             };
             let label = rest.split('.').next().unwrap_or(rest);
-            if label.len() == 32 && label.bytes().all(|b| b.is_ascii_hexdigit()) {
-                self.holder.delete(label);
+            match self.left_behind(label) {
+                Some(true) => self.holder.delete(label),
+                Some(false) => continue,
+                None => {}
             }
             let _ = std::fs::remove_file(entry.path());
         }
+        // Keys whose files went with a restart (the keyring keeps them).
+        for label in self.holder.labels() {
+            if self.left_behind(&label) == Some(true) {
+                self.holder.delete(&label);
+            }
+        }
+    }
+
+    /// Whether the label of a blob or key is left behind: of a Patina that is gone (or of this
+    /// one, which has stored nothing yet) or in the form of a version before 3.3 (`Some(true)`),
+    /// of another running Patina (`Some(false)`), no label of ours (`None`).
+    fn left_behind(&self, label: &str) -> Option<bool> {
+        if let Some((pid, instance)) = instance_of(label) {
+            let running = pid
+                .parse()
+                .ok()
+                .and_then(instance_tag)
+                .is_some_and(|now| now == instance);
+            return Some(!running || instance == self.instance);
+        }
+        (label.len() == 32 && label.bytes().all(|b| b.is_ascii_hexdigit())).then_some(true)
     }
 
     /// Removes both halves.
@@ -279,7 +345,7 @@ impl QuickStore {
         if let Some(path) = self.file(vault) {
             let _ = std::fs::remove_file(path);
         }
-        self.holder.delete(&label(vault));
+        self.holder.delete(&self.label(vault));
     }
 }
 
@@ -368,6 +434,10 @@ pub mod fake {
         fn delete(&self, label: &str) {
             self.keys.lock().unwrap().remove(label);
         }
+
+        fn labels(&self) -> Vec<String> {
+            self.keys.lock().unwrap().keys().cloned().collect()
+        }
     }
 }
 
@@ -401,7 +471,7 @@ mod tests {
             .unwrap();
         assert_eq!(store.expires(&ID), Some(BootTime::from_secs(500)));
         // Neither half alone holds the key in the clear.
-        let file = std::fs::read(dir.path().join(format!("quick-{}", label(&ID)))).unwrap();
+        let file = std::fs::read(dir.path().join(format!("quick-{}", store.label(&ID)))).unwrap();
         assert!(!file.windows(32).any(|w| w == [0x42; 32]));
         assert!(!holder
             .keys
@@ -464,7 +534,7 @@ mod tests {
     fn a_changed_file_or_a_wrong_holder_key_fails_and_removes_everything() {
         let dir = crate::test_dir::TempDir::new();
         let (store, holder) = store(dir.path());
-        let path = dir.path().join(format!("quick-{}", label(&ID)));
+        let path = dir.path().join(format!("quick-{}", store.label(&ID)));
         for at in [0, 5, 13, 40, 90] {
             store
                 .store(
@@ -510,8 +580,74 @@ mod tests {
             )
             .unwrap();
         let other: Id = [8; 16];
-        std::fs::copy(&path, dir.path().join(format!("quick-{}", label(&other)))).unwrap();
+        std::fs::copy(
+            &path,
+            dir.path().join(format!("quick-{}", store.label(&other))),
+        )
+        .unwrap();
         assert!(store.take(&other, BootTime::from_secs(2)).is_err());
+    }
+
+    #[test]
+    fn a_second_patina_neither_removes_nor_replaces_the_quick_unlock_of_the_first() {
+        let dir = crate::test_dir::TempDir::new();
+        let (first, holder) = store(dir.path());
+        first
+            .store(
+                &ID,
+                &key(),
+                BootTime::from_secs(1),
+                BootTime::from_secs(900),
+            )
+            .unwrap();
+        // What Patinas that are gone left: a pid that no process has, this pid with another
+        // start time (a reused pid), a key whose file went with a restart, a file of 3.2.
+        let hex: String = ID.iter().map(|b| format!("{b:02x}")).collect();
+        let me = std::process::id();
+        let gone = [format!("{hex}-4294967290-7"), format!("{hex}-{me}-1")];
+        for label in &gone {
+            std::fs::write(dir.path().join(format!("quick-{label}")), b"old").unwrap();
+            holder.keys.lock().unwrap().insert(label.clone(), [1; 32]);
+        }
+        holder
+            .keys
+            .lock()
+            .unwrap()
+            .insert(format!("{hex}-4294967291-3"), [2; 32]);
+        std::fs::write(dir.path().join(format!("quick-{hex}")), b"3.2").unwrap();
+        // A second Patina (another display) starts in the same folder with the same keyring.
+        let second = QuickStore {
+            instance: "4294967292-9".to_owned(),
+            ..QuickStore::in_dir(Box::new(holder.clone()), dir.path())
+        };
+        second.clear_all();
+        let mut names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, [format!("quick-{}", first.label(&ID))]);
+        assert_eq!(
+            holder.labels(),
+            [first.label(&ID)],
+            "only the running Patina's key stays"
+        );
+        // Its own blob for the same vault is another file.
+        second
+            .store(
+                &ID,
+                &key(),
+                BootTime::from_secs(1),
+                BootTime::from_secs(900),
+            )
+            .unwrap();
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+        let back = first.take(&ID, BootTime::from_secs(5)).unwrap();
+        assert_eq!(back.vault_key.as_slice(), &[0x42; 32]);
+        assert!(second.take(&ID, BootTime::from_secs(5)).is_ok());
+        // This Patina's tag is its pid and start time, read from `/proc`.
+        assert!(first.instance.starts_with(&format!("{me}-")));
+        assert_eq!(instance_tag(me).as_deref(), Some(first.instance.as_str()));
     }
 
     #[test]

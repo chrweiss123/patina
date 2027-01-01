@@ -57,6 +57,20 @@ fn stamp(secs: i64) -> String {
     )
 }
 
+/// Whether other users can change the backup folder `dir` (or, while it does not exist yet, the
+/// nearest folder above it that does): it is writable by the group or by everybody, or it
+/// belongs to another user and has no sticky bit. They could delete the backups or put older
+/// ones of the same vault in their place (restored, a backup that opens rolls the vault back).
+pub fn backup_folder_open_to_others(dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    const STICKY: u32 = 0o1000;
+    let Some(meta) = dir.ancestors().find_map(|dir| std::fs::metadata(dir).ok()) else {
+        return false;
+    };
+    let uid = crate::shellint::effective_uid();
+    meta.mode() & 0o022 != 0 || (meta.uid() != uid && meta.mode() & STICKY == 0)
+}
+
 impl Vault {
     /// Writes a backup into `dir` and returns its path.
     pub fn backup(&self, dir: &Path, locks: &BackupLocks) -> Result<PathBuf, Error> {

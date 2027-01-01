@@ -28,7 +28,9 @@ you keep using it, and never stays open longer than 24 h.
 
 Quick unlock opens the vault without the password after the idle lock only. After a screen
 lock, sleep or a restart the full unlock is always needed. Keyring and TPM 2.0 appear only where
-they work on this machine; the page says why a mode is missing.
+they work on this machine; the page says why a mode is missing. Each Patina (one per display)
+keeps its own quick unlock: a second one that starts removes only what Patinas that are gone
+left behind (known by process id and start time), never the quick unlock of a running one.
 
 ## The notice
 

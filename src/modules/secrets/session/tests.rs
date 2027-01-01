@@ -932,7 +932,10 @@ fn what_changes_who_can_open_the_vault_asks_for_the_password_also_after_a_quick_
         &Shared::default(),
         &NoFido,
     );
-    assert!(matches!(done, Ok(Done::RecoveryCode(_))));
+    assert!(matches!(
+        done,
+        Ok(Done::Renewed(ops::Changed::RecoveryCode, Ok(_)))
+    ));
 }
 
 #[test]
@@ -955,4 +958,369 @@ fn a_quick_unlock_ended_while_it_was_being_stored_leaves_nothing() {
     assert!(store_quick_job(&store, &gen, 5, &id, &key, now, expires));
     assert!(store.expires(&id).is_some());
     assert_eq!(holder.keys.lock().unwrap().len(), 1);
+}
+
+// ----- a change of who can open the vault gives it a new key ---------------------------------
+
+/// A vault with the test password and its recovery code.
+fn created_with_code(
+    path: &std::path::Path,
+) -> (Vault, crate::modules::secrets::vault2::RecoveryCode) {
+    Vault::create(
+        test_env(),
+        path,
+        &Password::new(PASSWORD.as_bytes()),
+        crate::modules::secrets::vault2::Cipher::XChaCha20Poly1305,
+        testing::SMALL,
+        None,
+        "",
+    )
+    .unwrap()
+}
+
+/// Whether the key that `copy` (a file of the vault from before) gives to `credential` still
+/// opens the vault at `path`.
+fn old_key_opens(copy: &std::path::Path, credential: Cred<'_>, path: &std::path::Path) -> bool {
+    let old = Vault::open(
+        test_env(),
+        copy,
+        credential,
+        OpenOptions { accept_older: true },
+    )
+    .expect("the copy opens with what opened it before");
+    let key = old.vault_key();
+    Vault::open(
+        test_env(),
+        path,
+        Cred::VaultKey(&key),
+        OpenOptions::default(),
+    )
+    .is_ok()
+}
+
+fn prev_copies(dir: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".prev"))
+        .collect()
+}
+
+fn pw_op() -> Option<Password> {
+    Some(Password::new(PASSWORD.as_bytes()))
+}
+
+#[test]
+fn every_change_of_who_can_open_the_vault_leaves_a_copy_from_before_a_key_that_no_longer_opens_it()
+{
+    use crate::modules::secrets::vault2::RecoveryCode;
+    let dir = crate::test_dir::TempDir::new();
+    let path = dir.path().join("vault");
+    let copy = dir.path().join("copy-from-before");
+    let key_file = dir.path().join("key-file.bin");
+    std::fs::write(&key_file, b"the bytes of a key file").unwrap();
+    let new_password = Password::new(b"a different password");
+    let run =
+        |vault: &mut Vault, op: Op, key_file: Option<std::path::PathBuf>, fido: &dyn Fido2| {
+            ops::run_with(vault, op, key_file, &Shared::default(), fido).unwrap()
+        };
+    let renewed = |done: Done, changed: ops::Changed| -> Option<RecoveryCode> {
+        match done {
+            Done::Renewed(got, Ok(report)) if got == changed => report.recovery_code,
+            other => panic!("{changed:?}: {other:?}"),
+        }
+    };
+    // A new password: the old password opens the copy, its key not the vault.
+    let (mut vault, code) = created_with_code(&path);
+    std::fs::copy(&path, &copy).unwrap();
+    let done = run(
+        &mut vault,
+        Op::ChangePassword {
+            current: pw_op(),
+            new: new_password.clone(),
+            params: None,
+            allow_weaker: false,
+            drop_unavailable: false,
+        },
+        None,
+        &NoFido,
+    );
+    let fresh = renewed(done, ops::Changed::Password).expect("a new recovery code");
+    drop(vault);
+    let old_password = Password::new(PASSWORD.as_bytes());
+    let by_password = Cred::Password {
+        password: &old_password,
+        factors: &NoFactors,
+    };
+    assert!(!old_key_opens(&copy, by_password, &path));
+    assert!(!old_key_opens(&copy, Cred::Recovery(&code), &path));
+    assert!(Vault::open(
+        test_env(),
+        &path,
+        Cred::Recovery(&fresh),
+        OpenOptions::default()
+    )
+    .is_ok());
+    assert!(prev_copies(dir.path()).is_empty());
+
+    // A new recovery code: the old code opens the copy, its key not the vault.
+    let mut vault = Vault::open(
+        test_env(),
+        &path,
+        Cred::Password {
+            password: &new_password,
+            factors: &NoFactors,
+        },
+        OpenOptions::default(),
+    )
+    .unwrap();
+    std::fs::copy(&path, &copy).unwrap();
+    let done = run(
+        &mut vault,
+        Op::NewRecoveryCode {
+            current: Some(new_password.clone()),
+        },
+        None,
+        &NoFido,
+    );
+    let newest = renewed(done, ops::Changed::RecoveryCode).expect("the new code");
+    drop(vault);
+    assert!(!old_key_opens(&copy, Cred::Recovery(&fresh), &path));
+    assert!(Vault::open(
+        test_env(),
+        &path,
+        Cred::Recovery(&newest),
+        OpenOptions::default()
+    )
+    .is_ok());
+    assert!(prev_copies(dir.path()).is_empty());
+
+    // The first security key, the first key file: the password alone opens the copy, its
+    // key not the vault.
+    for first_key_file in [false, true] {
+        std::fs::remove_file(&path).unwrap();
+        let (mut vault, _) = created_with_code(&path);
+        std::fs::copy(&path, &copy).unwrap();
+        let key = FakeKey::new(6);
+        let (op, file) = if first_key_file {
+            let op = Op::AddKeyFile {
+                path: key_file.clone(),
+                current: pw_op(),
+                label: String::new(),
+            };
+            (op, Some(key_file.clone()))
+        } else {
+            let op = Op::AddSecurityKey {
+                pin: None,
+                current: pw_op(),
+                label: String::new(),
+            };
+            (op, None)
+        };
+        let done = run(&mut vault, op, file.clone(), &key);
+        assert!(renewed(done, ops::Changed::FirstFactor).is_some());
+        drop(vault);
+        let by_password = Cred::Password {
+            password: &old_password,
+            factors: &NoFactors,
+        };
+        assert!(
+            !old_key_opens(&copy, by_password, &path),
+            "{first_key_file}"
+        );
+        assert!(open_with(&path, &key, file).is_ok());
+        assert!(open_with(&path, &NoFido, None).is_err());
+        assert!(prev_copies(dir.path()).is_empty());
+    }
+
+    // A lost key removed: found again, it opens the copy, its key not the vault.
+    std::fs::remove_file(&path).unwrap();
+    let lost = FakeKey::new(7);
+    let kept = FakeKey::new(8);
+    let (mut vault, _) = ops::create_with(
+        test_env(),
+        &path,
+        spec_with(FactorChoice::SecurityKey { pin: None }),
+        &lost,
+    )
+    .unwrap();
+    let spare = Op::AddSecurityKey {
+        pin: None,
+        current: pw_op(),
+        label: "kept".into(),
+    };
+    assert!(matches!(
+        run(&mut vault, spare, None, &kept),
+        Done::LockAdded
+    ));
+    std::fs::copy(&path, &copy).unwrap();
+    let lost_lock = vault
+        .status()
+        .locks
+        .iter()
+        .find(|lock| lock.label != "kept" && lock.kind != LockType::Recovery)
+        .unwrap()
+        .id;
+    let done = run(
+        &mut vault,
+        Op::RemoveLock {
+            id: lost_lock,
+            current: pw_op(),
+        },
+        None,
+        &kept,
+    );
+    assert!(renewed(done, ops::Changed::LockRemoved).is_some());
+    drop(vault);
+    let lost_factors = Factors {
+        fido: &lost,
+        key_file: None,
+    };
+    let by_lost_key = Cred::Password {
+        password: &old_password,
+        factors: &lost_factors,
+    };
+    assert!(!old_key_opens(&copy, by_lost_key, &path));
+    assert!(open_with(&path, &lost, None).is_err());
+    assert!(open_with(&path, &kept, None).is_ok());
+    assert!(prev_copies(dir.path()).is_empty());
+}
+
+#[test]
+fn a_removed_lock_is_saved_and_told_when_the_other_key_is_not_at_hand_for_the_new_vault_key() {
+    let dir = crate::test_dir::TempDir::new();
+    let path = dir.path().join("vault");
+    let lost = FakeKey::new(7);
+    let kept = FakeKey::new(8);
+    let (mut vault, _) = ops::create_with(
+        test_env(),
+        &path,
+        spec_with(FactorChoice::SecurityKey { pin: None }),
+        &lost,
+    )
+    .unwrap();
+    let spare = Op::AddSecurityKey {
+        pin: None,
+        current: pw_op(),
+        label: "kept".into(),
+    };
+    ops::run_with(&mut vault, spare, None, &Shared::default(), &kept).unwrap();
+    let lost_lock = vault
+        .status()
+        .locks
+        .iter()
+        .find(|lock| lock.label != "kept" && lock.kind != LockType::Recovery)
+        .unwrap()
+        .id;
+    let done = ops::run_with(
+        &mut vault,
+        Op::RemoveLock {
+            id: lost_lock,
+            current: pw_op(),
+        },
+        None,
+        &Shared::default(),
+        &NoFido,
+    )
+    .unwrap();
+    assert!(
+        matches!(
+            done,
+            Done::Renewed(
+                ops::Changed::LockRemoved,
+                Err(OpError::Vault(Error::FactorsUnavailable(_)))
+            )
+        ),
+        "{done:?}"
+    );
+    drop(vault);
+    // The removal is written: the lost key no longer opens the vault.
+    assert!(open_with(&path, &lost, None).is_err());
+    assert!(open_with(&path, &kept, None).is_ok());
+}
+
+#[test]
+fn a_vault_the_recovery_code_opened_asks_for_its_password_before_a_key_is_added() {
+    let dir = crate::test_dir::TempDir::new();
+    let path = dir.path().join("vault");
+    let (vault, code) = created_with_code(&path);
+    drop(vault);
+    let key = FakeKey::new(9);
+    let mut vault = Vault::open(
+        test_env(),
+        &path,
+        Cred::Recovery(&code),
+        OpenOptions::default(),
+    )
+    .unwrap();
+    for (current, error) in [
+        (None, Error::PasswordNeeded),
+        (Some(Password::new(b"not the password")), Error::Unlock),
+    ] {
+        let op = Op::AddSecurityKey {
+            pin: None,
+            current,
+            label: String::new(),
+        };
+        let err = ops::run_with(&mut vault, op, None, &Shared::default(), &key);
+        assert_eq!(err.err(), Some(OpError::Vault(error)));
+    }
+    let op = Op::AddSecurityKey {
+        pin: None,
+        current: pw_op(),
+        label: String::new(),
+    };
+    let done = ops::run_with(&mut vault, op, None, &Shared::default(), &key).unwrap();
+    assert!(matches!(
+        done,
+        Done::Renewed(ops::Changed::FirstFactor, Ok(_))
+    ));
+    drop(vault);
+    assert!(open_with(&path, &key, None).is_ok());
+}
+
+#[test]
+fn a_new_recovery_code_of_a_vault_with_a_key_file_needs_the_file_and_writes_nothing_without_it() {
+    let dir = crate::test_dir::TempDir::new();
+    let path = dir.path().join("vault");
+    let file = dir.path().join("key-file.bin");
+    std::fs::write(&file, b"the bytes of a key file").unwrap();
+    let (mut vault, code) = ops::create_with(
+        test_env(),
+        &path,
+        spec_with(FactorChoice::KeyFile(file.clone())),
+        &NoFido,
+    )
+    .unwrap();
+    let code = code.expect("a recovery code");
+    let before = std::fs::read(&path).unwrap();
+    let op = || Op::NewRecoveryCode { current: pw_op() };
+    let err = ops::run_with(&mut vault, op(), None, &Shared::default(), &NoFido);
+    assert!(matches!(
+        err,
+        Err(OpError::Vault(Error::FactorsUnavailable(_)))
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), before, "nothing is written");
+    let done = ops::run_with(
+        &mut vault,
+        op(),
+        Some(file.clone()),
+        &Shared::default(),
+        &NoFido,
+    )
+    .unwrap();
+    assert!(matches!(
+        done,
+        Done::Renewed(ops::Changed::RecoveryCode, Ok(_))
+    ));
+    drop(vault);
+    assert!(Vault::open(
+        test_env(),
+        &path,
+        Cred::Recovery(&code),
+        OpenOptions::default()
+    )
+    .is_err());
+    assert!(open_with(&path, &NoFido, Some(file)).is_ok());
 }

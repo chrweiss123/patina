@@ -3,6 +3,7 @@
 //! `tr()`.
 
 pub const ENTRIES: &[(&str, &str)] = &[
+    ("Other users can change this folder: they could delete your backups or put older ones in their place. Choose a folder only you can write to.", "Andere Nutzer können diesen Ordner ändern: Sie könnten deine Sicherungen löschen oder ältere an ihre Stelle legen. Wähle einen Ordner, in den nur du schreiben kannst."),
     ("High", "Hoch"),
     ("Maximum", "Maximal"),
     ("Memory, passes and threads are whole numbers.", "Speicher, Durchläufe und Threads sind ganze Zahlen."),
@@ -88,7 +89,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("The old file is replaced only when the new one is written and checked.", "Die alte Datei wird erst ersetzt, wenn die neue geschrieben und geprüft ist."),
     ("Your current password", "Dein aktuelles Passwort"),
     ("Changing the password …", "Passwort wird geändert …"),
-    ("The recovery code and the security keys stay valid.", "Der Wiederherstellungscode und die Sicherheitsschlüssel bleiben gültig."),
+    ("The security keys stay valid. The vault gets a new key and, if it has a recovery code, a new one: write it down.", "Die Sicherheitsschlüssel bleiben gültig. Der Tresor bekommt einen neuen Schlüssel und, wenn er einen Wiederherstellungscode hat, einen neuen Code: Schreib ihn auf."),
+    ("The first key or key file and a removed lock give the vault a new key and, if it has a recovery code, a new one (touch the key a second time when it blinks again).", "Der erste Schlüssel oder die erste Schlüsseldatei und ein entferntes Schloss geben dem Tresor einen neuen Schlüssel und, wenn er einen Wiederherstellungscode hat, einen neuen Code (berühre den Schlüssel ein zweites Mal, wenn er wieder blinkt)."),
+    ("The vault gets a new key with it, so a copy of the vault from before no longer gives a key that opens it.", "Der Tresor bekommt dabei einen neuen Schlüssel: Eine Kopie des Tresors von vorher liefert dann keinen Schlüssel mehr, der ihn öffnet."),
+    ("Key file of the vault", "Schlüsseldatei des Tresors"),
+    ("A new vault key seals its key file lock again.", "Mit einem neuen Tresorschlüssel wird das Schloss der Schlüsseldatei neu versiegelt."),
     ("Security keys and key files are extra locks: the vault then opens only with the password and one of them.", "Sicherheitsschlüssel und Schlüsseldateien sind zusätzliche Schlösser: Der Tresor öffnet sich dann nur mit dem Passwort und einem davon."),
     ("No security key and no key file yet.", "Noch kein Sicherheitsschlüssel und keine Schlüsseldatei."),
     ("Really remove", "Wirklich entfernen"),

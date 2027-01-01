@@ -25,7 +25,7 @@ use zeroize::Zeroizing;
 
 use crate::i18n::{fill, tr};
 use crate::modules::secrets::session::factors::Factors;
-use crate::modules::secrets::session::ops::{self, CreateSpec, Done, Op, OpError};
+use crate::modules::secrets::session::ops::{self, Changed, CreateSpec, Done, Op, OpError};
 use crate::modules::secrets::session::{BootTime, VaultState};
 use crate::modules::secrets::settings::{self as settings_secrets, Phase, Request, Row, Shown};
 use crate::modules::secrets::tools::clip::{Action as ClipAction, Clip};
@@ -34,7 +34,7 @@ use crate::modules::secrets::vault::{
     self as secrets, NewEntry, Password, SecretName, SecretValue,
 };
 use crate::modules::secrets::vault2::{
-    Credential, Env, Error, KdfParams, OpenOptions, RecoveryCode, Vault,
+    Credential, Env, Error, KdfParams, OpenOptions, RecoveryCode, RekeyReport, Vault,
 };
 use crate::{updater, App, Message};
 
@@ -1051,8 +1051,7 @@ impl App {
             // one is void by now) is still owed to the user: it is shown, not dropped.
             let owed = result.ok().and_then(|done| {
                 done.into_iter().find_map(|one| match one {
-                    Done::RecoveryCode(code) => Some(code),
-                    Done::Rekeyed(report) => report.recovery_code,
+                    Done::Rekeyed(report) | Done::Renewed(_, Ok(report)) => report.recovery_code,
                     _ => None,
                 })
             });
@@ -1072,30 +1071,35 @@ impl App {
         let outcome = match result {
             Ok(done) => {
                 let mut text = tr("The change is saved.").to_owned();
+                let mut failed = false;
                 for one in done {
                     match one {
-                        Done::RecoveryCode(code) => {
-                            self.secrets_ui.recovery_code = Some(code.to_text());
-                        }
                         Done::Rekeyed(report) => {
-                            let old_copy_left = report.old_copy_left;
-                            let keys_not_moved = report.keys_not_moved;
-                            if let Some(code) = report.recovery_code {
-                                self.secrets_ui.recovery_code = Some(code.to_text());
-                            }
-                            text = tr("The vault has a new key.").to_owned();
-                            if !report.dropped.is_empty() {
-                                text = fill(
-                                    tr("The vault has a new key. {count} lock(s) without their key were removed."),
-                                    &[("count", &report.dropped.len().to_string())],
-                                );
-                            }
-                            if keys_not_moved {
-                                text = tr("The vault has a new key, but the keys of the KeePass files could not be moved to it and were removed. Unlock those files by hand and switch on \"Unlock with the vault\" again.").to_owned();
-                            }
-                            if old_copy_left {
-                                text = tr("The vault has a new key, but the copy of the old vault next to it (the file ending in .prev) could not be removed. It still opens with the old password: delete it yourself.").to_owned();
-                            }
+                            text = self.secrets_new_key(report, tr("The vault has a new key."));
+                        }
+                        Done::Renewed(changed, Ok(report)) => {
+                            let first = match changed {
+                                Changed::Password => {
+                                    tr("The password is changed and the vault has a new key.")
+                                }
+                                Changed::FirstFactor => {
+                                    tr("The lock is added and the vault has a new key.")
+                                }
+                                Changed::LockRemoved => {
+                                    tr("The lock is removed and the vault has a new key.")
+                                }
+                                Changed::RecoveryCode => {
+                                    tr("The vault has a new recovery code and a new key.")
+                                }
+                            };
+                            text = self.secrets_new_key(report, first);
+                        }
+                        Done::Renewed(_, Err(err)) => {
+                            failed = true;
+                            text = fill(
+                                tr("The change is saved, but the vault could not get a new key: {error} Until it gets one, a copy of the vault from before unlocks its entries with the old password, code or key. Use \"New cipher or new key\" once every key and key file is at hand."),
+                                &[("error", &err.to_string())],
+                            );
                         }
                         Done::PasswordChanged(dropped) => {
                             text = tr("The password is changed.").to_owned();
@@ -1113,10 +1117,14 @@ impl App {
                                 .unwrap_or_default();
                             text = fill(tr("The backup is written: {name}"), &[("name", &name)]);
                         }
-                        Done::LockAdded | Done::FactorsRemoved | Done::LockRemoved => {}
+                        Done::LockAdded | Done::FactorsRemoved => {}
                     }
                 }
-                Ok(text)
+                if failed {
+                    Err(text)
+                } else {
+                    Ok(text)
+                }
             }
             Err(err) => Err(err.to_string()),
         };
@@ -1124,6 +1132,27 @@ impl App {
             Ok(text) => self.secrets_finished(&text, false),
             Err(text) => self.secrets_finished(&text, true),
         }
+    }
+
+    /// The text for a new vault key (`first`, or what went wrong beside it); a new recovery
+    /// code is shown.
+    fn secrets_new_key(&mut self, report: RekeyReport, first: &str) -> String {
+        if let Some(code) = &report.recovery_code {
+            self.secrets_ui.recovery_code = Some(code.to_text());
+        }
+        if report.old_copy_left {
+            return tr("The vault has a new key, but the copy of the old vault next to it (the file ending in .prev) could not be removed. It still opens with the old password: delete it yourself.").to_owned();
+        }
+        if report.keys_not_moved {
+            return tr("The vault has a new key, but the keys of the KeePass files could not be moved to it and were removed. Unlock those files by hand and switch on \"Unlock with the vault\" again.").to_owned();
+        }
+        if !report.dropped.is_empty() {
+            return fill(
+                tr("The vault has a new key. {count} lock(s) without their key were removed."),
+                &[("count", &report.dropped.len().to_string())],
+            );
+        }
+        first.to_owned()
     }
 
     /// A vault was made, unlocked or imported (or why not).

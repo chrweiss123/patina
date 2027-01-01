@@ -870,7 +870,7 @@ fn a_vault_made_with_a_security_key_needs_the_password_and_that_key() {
 #[test]
 fn each_security_key_has_its_own_lock_and_a_lock_can_be_removed() {
     let fx = Fixture::new();
-    let (mut vault, _) = fx.create(Cipher::Aes256GcmSiv);
+    let (mut vault, code) = fx.create(Cipher::Aes256GcmSiv);
     vault.put(name("a"), new_entry("1")).unwrap();
     let blue = vault.add_factor_lock(key(1), "blue").unwrap();
     let red = vault.add_factor_lock(key(2), "red").unwrap();
@@ -924,7 +924,6 @@ fn each_security_key_has_its_own_lock_and_a_lock_can_be_removed() {
     );
     assert_eq!(vault.remove_lock(&[0; 16]).err(), Some(Error::NoSuchLock));
     // A vault opened with the recovery code has no password session: a key needs the password.
-    let (_, code) = (0, vault.regenerate_recovery().unwrap());
     drop(vault);
     let mut by_code = Vault::open(
         fx.env.clone(),
@@ -1203,22 +1202,66 @@ fn the_recovery_code_is_grouped_base32_with_a_checksum() {
 }
 
 #[test]
-fn the_recovery_code_can_be_checked_and_regenerated() {
+fn the_recovery_code_can_be_checked_and_comes_new_with_a_new_key() {
     let fx = Fixture::new();
     let (mut vault, code) = fx.create(Cipher::XChaCha20Poly1305);
     assert!(vault.verify_recovery(&code));
     assert!(!vault.verify_recovery(&RecoveryCode::generate().unwrap()));
-    let fresh = vault.regenerate_recovery().unwrap();
-    assert!(!vault.verify_recovery(&code) && vault.verify_recovery(&fresh));
-    assert_eq!(
+    let recovery_locks = |vault: &Vault| {
         vault
             .status()
             .locks
             .iter()
             .filter(|l| l.kind == LockType::Recovery)
-            .count(),
-        1
-    );
+            .map(|l| l.id)
+            .collect::<Vec<_>>()
+    };
+    let rekey = |vault: &mut Vault, recovery: bool| {
+        vault
+            .rekey(
+                Some(&pw(PASSWORD)),
+                &pw(PASSWORD),
+                None,
+                &NoFactors,
+                ChangeOptions {
+                    recovery,
+                    ..ChangeOptions::default()
+                },
+                &mut |_| {},
+            )
+            .unwrap()
+            .recovery_code
+    };
+    let fresh = rekey(&mut vault, false).expect("the vault had a recovery lock");
+    assert!(!vault.verify_recovery(&code) && vault.verify_recovery(&fresh));
+    let old = recovery_locks(&vault);
+    assert_eq!(old.len(), 1);
+    // Without a recovery lock a new key makes none, unless a new code is asked for.
+    vault.remove_lock(&old[0]).unwrap();
+    assert!(rekey(&mut vault, false).is_none() && recovery_locks(&vault).is_empty());
+    let asked = rekey(&mut vault, true).expect("a new code was asked for");
+    assert!(vault.verify_recovery(&asked) && recovery_locks(&vault).len() == 1);
+    drop(vault);
+    let by_code = |code: &RecoveryCode| {
+        Vault::open(
+            fx.env.clone(),
+            &fx.path(),
+            Credential::Recovery(code),
+            OpenOptions::default(),
+        )
+    };
+    assert!(by_code(&code).is_err() && by_code(&fresh).is_err());
+    let mut vault = by_code(&asked).unwrap();
+    // Opened by the code, the vault has no password session: the password opens one, a wrong
+    // one does not.
+    assert!(vault
+        .password_session(Some(&pw("wrong")), &NoFactors)
+        .is_err());
+    assert!(vault.password_session(None, &NoFactors).is_err());
+    vault
+        .password_session(Some(&pw(PASSWORD)), &NoFactors)
+        .unwrap();
+    vault.add_factor_lock(key(1), "blue").unwrap();
 }
 
 #[test]
@@ -1395,6 +1438,33 @@ fn a_restore_refuses_a_weaker_backup_unless_allowed() {
 }
 
 #[test]
+fn a_backup_folder_other_users_can_change_is_told() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new();
+    let folder = |name: &str, mode: u32| {
+        let path = dir.0.join(name);
+        std::fs::create_dir(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        path
+    };
+    std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let open = super::backup_folder_open_to_others;
+    assert!(!open(&folder("private", 0o700)));
+    assert!(!open(&folder("readable", 0o755)));
+    assert!(open(&folder("group", 0o770)));
+    assert!(open(&folder("everybody", 0o777)));
+    assert!(open(&folder("shared-tmp", 0o1777)));
+    // A folder that does not exist yet: the folder it will be made in counts.
+    assert!(!open(&dir.0.join("private").join("new").join("deeper")));
+    assert!(open(&dir.0.join("group").join("new")));
+    // A folder of another user (root's, without a sticky bit) is theirs to change.
+    // SAFETY: geteuid has no arguments and cannot fail.
+    if unsafe { libc::geteuid() } != 0 {
+        assert!(open(std::path::Path::new("/")));
+    }
+}
+
+#[test]
 fn without_a_keyring_a_restore_refuses_a_backup_weaker_than_the_vault_it_replaces() {
     let env = Env::new(TEST_POLICY, Arc::new(MemoryCounters::without_keyring()));
     let dir = TempDir::new();
@@ -1468,6 +1538,98 @@ fn without_a_keyring_a_restore_refuses_a_backup_weaker_than_the_vault_it_replace
 }
 
 // ----- import of the 3.0 vault ---------------------------------------------------------------
+
+#[test]
+fn a_security_key_credential_the_vault_cannot_read_back_is_refused_before_anything_is_written() {
+    use super::super::session::testing::fake_key::FakeKey;
+    use super::super::vault::test_vault_with_key;
+    use crate::modules::secrets::vault::{Credential as FidoCredential, Fido2, FidoError};
+    use std::sync::atomic::Ordering;
+    /// A key that makes credential ids of 1000 bytes (3.0 took up to 1024).
+    struct LongId(FakeKey);
+    impl Fido2 for LongId {
+        fn make_credential(&self, pin: Option<&Password>) -> Result<FidoCredential, FidoError> {
+            let mut credential = self.0.make_credential(pin)?;
+            credential.id.resize(1000, self.0.device);
+            Ok(credential)
+        }
+        fn hmac_secret(
+            &self,
+            credential: &FidoCredential,
+            salt: &[u8; 32],
+        ) -> Result<super::super::vault::LockedBytes, FidoError> {
+            self.0.hmac_secret(credential, salt)
+        }
+        fn touch(&self, credential: &FidoCredential) -> Result<(), FidoError> {
+            self.0.touch(credential)
+        }
+    }
+    let dir = TempDir::new();
+    let old_path = dir.0.join("secrets").join("vault");
+    let key = LongId(FakeKey::new(7));
+    drop(test_vault_with_key(&old_path, &key));
+    let touches = key.0.touches.load(Ordering::SeqCst);
+    let names = || {
+        let mut names: Vec<_> = std::fs::read_dir(old_path.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = names();
+    let new_path = dir.0.join("secrets").join("vault2");
+    let result = migrate_legacy(
+        env().0,
+        &old_path,
+        &new_path,
+        &pw("correct horse battery"),
+        &key,
+        (Cipher::XChaCha20Poly1305, SMALL),
+        &mut |_| {},
+    );
+    assert_eq!(result.err(), Some(Error::FactorTooLong));
+    // Nothing written, no copy made, the key not asked.
+    assert_eq!(names(), before);
+    assert_eq!(key.0.touches.load(Ordering::SeqCst), touches);
+    // A lock with a descriptor longer than a lock holds (or none): refused when the vault is
+    // made and when a lock is added.
+    let too_long = |descriptor: Vec<u8>, kind| NewFactor {
+        reference: FactorRef { kind, descriptor },
+        secret: FactorSecret::new(&[1; 32]),
+    };
+    let fx = Fixture::new();
+    for factor in [
+        too_long(vec![1; format::MAX_DESCRIPTOR + 1], FactorKind::KeyFile),
+        too_long(Vec::new(), FactorKind::Fido2HmacSecret),
+    ] {
+        let made = Vault::create(
+            fx.env.clone(),
+            &fx.path(),
+            &pw(PASSWORD),
+            Cipher::XChaCha20Poly1305,
+            SMALL,
+            Some(factor),
+            "",
+        );
+        assert_eq!(made.err(), Some(Error::FactorTooLong));
+        assert!(!fx.path().exists());
+    }
+    let (mut vault, _) = fx.create(Cipher::XChaCha20Poly1305);
+    assert_eq!(
+        vault
+            .add_factor_lock(
+                too_long(
+                    vec![1; format::MAX_DESCRIPTOR + 1],
+                    FactorKind::Fido2HmacSecret
+                ),
+                "",
+            )
+            .err(),
+        Some(Error::FactorTooLong)
+    );
+    assert_eq!(vault.status().locks.len(), 2);
+}
 
 #[test]
 fn the_import_of_a_vault_with_a_security_key_needs_the_same_key_afterwards() {
