@@ -6,7 +6,7 @@ their tags, a search, a reachability check and Connect.
 ## What it lists
 
 The same hosts as the [host picker](hosts.md), from the sources switched on in
-**Settings → Hosts & Broadcast**:
+**Settings → Connections → Hosts & Broadcast**:
 
 - your typed-in hosts and host lists, the [inventory](hosts.md#the-host-inventory),
 - `~/.ssh/config` (only read, never written),

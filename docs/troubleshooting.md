@@ -65,7 +65,7 @@ Patina. `PATINA_DEBUG_KEYS=1` (above) shows what the keyboard sends. See
 
 ## Ligatures: `->` or `!=` stay two characters
 
-That is expected. With ligatures on (Settings → Appearance → Ligatures), pairs
+That is expected. With ligatures on (Settings → General → Appearance → Ligatures), pairs
 like `=>`, `==`, `<=` and `>=` are joined where the font has them (JetBrains
 Mono does, DejaVu Sans Mono does not); pairs with a place where a line may
 break, such as `->`, `!=` and `||`, stay two characters. See
@@ -113,7 +113,7 @@ anywhere and nothing is uploaded; Patina has no crash-reporting service.
   session restore, the shell integration and failed notifications, plus errors of
   the GUI libraries. It never holds terminal output, typed text, commands,
   clipboard contents, environment variables or the host names of connections;
-  paths show the home directory as `~`. The level is set in Settings → General
+  paths show the home directory as `~`. The level is set in Settings → Advanced → System
   (`[general] log_level`, applied at once) and by the environment variable
   `PATINA_LOG` (`error`, `warn`, `info`, `debug` or `trace`), which wins over the
   setting. The default is `info`.

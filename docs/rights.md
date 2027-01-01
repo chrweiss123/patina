@@ -88,7 +88,7 @@ card:
 strictly: at most 256 KiB and 2000 entries. A right that no longer exists is dropped with a
 notice, a duplicate keeps the stricter level, and a file that cannot be read is renamed to
 `rights.toml.broken` and starts empty. An answer the policy forbids does not count. Writes are
-atomic. **Settings → Rights** lists the answers with **Revoke**, marks rights the policy locks
+atomic. **Settings → Security & privacy → Rights & log** lists the answers with **Revoke**, marks rights the policy locks
 as "Set by the system policy", and shows the decision log (names only, never values).
 
 **What the old settings became.** The five levels of the AI agent are the rights

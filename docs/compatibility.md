@@ -16,7 +16,7 @@ inside tmux, underline styles (accepted; drawn as one plain underline),
 synchronized output, Backspace as DEL on every system. It leaves out what Patina does not do (clipboard access by programs,
 left and right margins, the visual bell).
 
-* **Use it locally:** in a profile of your own (Settings → Profiles, select it →
+* **Use it locally:** in a profile of your own (Settings → Terminal → Profiles, select it →
   Advanced → Environment variables), add `TERM=patina`, and set that profile as
   **Use for new tabs** (the built-in profile cannot be changed).
 * **Panes Patina opens for hosts** never get profile variables: they keep

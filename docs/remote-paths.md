@@ -10,7 +10,7 @@ preset by the [system policy](policy.md)) are ever contacted.
 
 ## Add a relay
 
-Settings → Remote access → **Relays**:
+Settings → Connections → Relay & sharing → **Relays**:
 
 1. On the relay, run `patina-relay invite` (see [Relay](relay.md)). It prints a line that
    begins with `patina-relay://`.

@@ -1,6 +1,6 @@
 # Live hosts
 
-A host is live when its name matches the live host pattern (Settings → Hosts &
+A host is live when its name matches the live host pattern (Settings → Connections → Hosts &
 Broadcast, or `live_pattern` under `[broadcast]` in the
 [configuration file](configuration.md)): comma-separated entries,
 case is ignored. An entry with `*` or `?` must match the whole name
@@ -9,7 +9,7 @@ included: `-live-` matches `dns-live-01`, but not `dns-live01` or
 `live-dns-01`.
 
 A host that carries the tag `live` in the [host inventory](hosts.md#the-host-inventory)
-is live too (give it the tag in Settings → Hosts & Broadcast → Hosts, or in the host cockpit).
+is live too (give it the tag in Settings → Connections → Hosts & Broadcast → Hosts, or in the host cockpit).
 It counts everywhere the pattern does: the pane marks, the confirmation and the broadcast
 filters.
 

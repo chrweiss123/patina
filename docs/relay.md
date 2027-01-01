@@ -3,7 +3,7 @@
 `patina-relay` is a small program you run yourself, for Patina devices that cannot reach each
 other directly (both behind NAT, no WireGuard between them). It only passes on end-to-end
 encrypted frames between random addresses. It never sees a terminal's content or who the
-devices are. Patina has no preset relay: you register yours (Settings → Remote access → Relays)
+devices are. Patina has no preset relay: you register yours (Settings → Connections → Relay & sharing → Relays)
 with the invitation the relay prints.
 
 ## What the operator can see
@@ -82,7 +82,7 @@ runuser -u patina-relay -- patina-relay --config /etc/patina-relay/relay.toml ad
 ```
 
 A code works for 24 hours (`[admin] code_valid_secs`, at most 30 days); after that it is refused
-and `admin-code` must issue a new one. Entered in Patina (Settings → Remote access → the relay → Activate
+and `admin-code` must issue a new one. Entered in Patina (Settings → Connections → Relay & sharing → the relay → Activate
 management), it makes that device the relay's first admin; the code is used up then. Case,
 spaces and dashes do not matter. The relay stores only a SHA-384 hash of it; wrong codes count
 as failed attempts for the brake.

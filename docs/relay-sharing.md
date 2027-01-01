@@ -2,7 +2,7 @@
 
 Members of a relay's team (see [Relay management](relay-management.md)) can share
 snippets and runbooks in folders on the relay, end-to-end encrypted. In Patina it is a
-second kind of [team library](team-library.md): Settings → **Team library**, section
+second kind of [team library](team-library.md): Settings → **Snippets & automation → Team library**, section
 "Relay library: *relay*". It is shown for every relay where this device is an active member
 and has the feature "sharing/storage". "Sync" fetches what changed; nothing is fetched or
 sent without a click.
@@ -17,7 +17,7 @@ sender itself checked end to end (see [Who gets keys](#who-gets-keys)).
    [Relay management](relay-management.md#activate)). The other devices join with an
    invitation and your approval under Management, with the feature "sharing/storage".
 2. **First admin**: create a folder ("New folder"). You make its key; nobody else has it.
-3. **Your own second device**: pair it with this one (Settings → Remote access → Devices,
+3. **Your own second device**: pair it with this one (Settings → Connections → Relay & sharing → Devices,
    "Show code" on one, "Enter a pairing code" on the other, store the pairing only when the 8
    digits match, level **Own device** on both sides). Give it rights on the folder ("Rights");
    it then shows under **New device with access** as "paired device “*name*”". Click **Confirm
@@ -51,8 +51,8 @@ On top, a member must **count** in the folder. The creator counts from the start
 counts once a different member who counts confirmed it there (handed it a key). Losing read
 access ends that. Making a key for yourself never counts: a device, paired or not, that starts a
 new key of its own (for example an admin by code, or a device whose access was taken away and
-given back) gets no key from anybody because of it, and nobody uses its key. Unpairing or blocking a device under Remote access →
-Devices, or the end of its pairing, takes it out at once.
+given back) gets no key from anybody because of it, and nobody uses its key. Unpairing or blocking a device under Relay & sharing
+→ Devices, or the end of its pairing, takes it out at once.
 
 ### New device with access
 
@@ -75,8 +75,8 @@ records that you handed them over (other members, and the relay, see that).
 Before you confirm, check:
 
 - that you expect this device. The name was given at approval and proves nothing;
-- the **fingerprint**: ask its owner to read it from their screen (Settings → Remote access →
-  Relays → the relay's Management, line “This device: …”) by phone or in person, not over a
+- the **fingerprint**: ask its owner to read it from their screen (Settings → Connections → Relay
+  & sharing → Relays → the relay's Management, line “This device: …”) by phone or in person, not over a
   chat that runs through the same relay. All 16 hex digits must be the same (the folder shows
   them in groups of four).
 
@@ -181,7 +181,7 @@ member is: they are encrypted on your device
 
 Patina keeps the encrypted items as the relay sent them in its state folder
 (`team/<relay>.objects`, readable only by you), never decrypted. Folder keys stay in memory,
-the storage key in the keyring. Removing the relay in Settings → Remote access removes them.
+the storage key in the keyring. Removing the relay in Settings → Connections → Relay & sharing removes them.
 
 ## Limits
 

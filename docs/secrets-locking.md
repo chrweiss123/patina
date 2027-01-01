@@ -1,6 +1,6 @@
 # Locking the vault
 
-The page **Settings → Security → Locking & notices** holds every rule for when the vault locks,
+The page **Settings → Password manager → Locking & notices** holds every rule for when the vault locks,
 what you are told afterwards, and how long accesses of scripts wait. Each rule has a coloured
 dot:
 
@@ -54,7 +54,7 @@ In presentation mode the names in the list are masked like everywhere else.
 
 The pill of the vault in the status bar shows an open lock (green) while the vault is open and a
 closed lock (yellow) while it is locked or an access waits. Hover for the minutes left. A click
-opens the Secrets page.
+opens the Vault page.
 
 ## System policy
 

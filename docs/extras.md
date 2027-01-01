@@ -1,6 +1,6 @@
 # Extras
 
-Small conveniences in **Settings, Extras** (`[extras]`), each with its own
+Small conveniences in **Settings, Terminal, Extras** (`[extras]`), each with its own
 switch and all off by default.
 
 Copy and paste:

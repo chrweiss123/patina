@@ -16,7 +16,7 @@ Only the Patina schemes use the verdigris brand accent. Every text pair of the
 other five reaches a contrast of at least 4.5:1 (WCAG); the ANSI colour that
 stands for the background (black on dark, white on light schemes) needs 3:1.
 
-Choose a scheme under **Settings, Appearance** (cards with a preview; the arrow
+Choose a scheme under **Settings, General, Appearance** (cards with a preview; the arrow
 keys move through them), in the **command palette** ("Color scheme: ...") or in
 the config file (`scheme = "graphite"`). A profile can use any scheme for its
 terminal area (see [Profiles](profiles.md)).
@@ -135,7 +135,7 @@ followed (a link is reported).
 
 ## Theme editor and accent colour
 
-You do not have to write the file by hand. **Settings → Appearance → Theme**
+You do not have to write the file by hand. **Settings → General → Theme editor**
 lists your own schemes and opens an editor for one: window, card, text, border,
 accent and the four status colours (success, warning, danger, info), each with
 the base value to start from and a reset. While you edit, the whole interface
@@ -149,14 +149,14 @@ export work on these files. Import is strict: the file must have no problem at
 all (the rules above), it is limited to 32 KB and it never runs anything;
 export never overwrites an existing file. Paths are typed as full paths.
 
-**Settings → Appearance → Accent color** replaces the accent of every scheme
+**Settings → General → Appearance → Accent color** replaces the accent of every scheme
 (`accent = "#RRGGBB"` in `[appearance]`, or empty for the scheme's own accent).
 Patina adjusts an accent that would be unreadable on the card colour and shows
 the adjusted result next to your choice.
 
 ## Transparency
 
-**Settings, Appearance, Background opacity** makes the terminal area
+**Settings, General, Appearance, Background opacity** makes the terminal area
 see-through (30 to 100 %, `background_opacity`). Tabs, bars, menus and the gaps
 between panes stay opaque; text and coloured cell backgrounds (htop, mc) are
 drawn as usual. Light schemes stay more readable with a higher opacity.

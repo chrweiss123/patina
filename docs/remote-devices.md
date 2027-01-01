@@ -6,7 +6,7 @@ pairing, trust levels and the device list. Relays and the direct path are in
 [Remote access: relays and the direct path](remote-paths.md), the protocol in
 [Protocol of remote access](protocol.md).
 
-Everything is on Settings → **Remote access**.
+Everything is on Settings → **Connections → Relay & sharing**.
 
 ## This device's keys
 
@@ -33,7 +33,7 @@ Two devices are paired once. One shows a code, the other enters it:
 1. Choose what the other device may do here (level, rights, how long).
 2. "Show code" shows a QR code (with its text to paste). "Show a code to type instead"
    shows a 12-character code like `ABCD-EFGH-JKMN`.
-3. On the other device: Settings → Remote access → "Enter a pairing code", paste or type
+3. On the other device: Settings → Connections → Relay & sharing → "Enter a pairing code", paste or type
    it, "Pair".
 4. Both screens show 8 digits. Store the pairing ("They match") only when they are exactly
    the same on both screens; otherwise "They differ".
@@ -152,8 +152,8 @@ it was last active, and whether a window or another device shows it now.
 ## Switching it off
 
 Remote access, live sharing and the relay administration are the module `relay`
-(Settings → Modules, see [Modules](modules.md)). Switched off, it is gone from the menu, the
-palette and Settings (no "Remote access" page), and it stops at once: shares and watched panes
+(Settings → Plugins & modules → Modules, see [Modules](modules.md)). Switched off, it is gone from the menu, the
+palette and Settings (no "Relay & sharing" page), and it stops at once: shares and watched panes
 end, device sessions and relay connections close, nothing listens any more, a pairing that
 waits is dropped and the device key leaves the memory. The session service does not serve the
 kept shells while no window is open either. The paired devices, `relays.toml` and the keys in the

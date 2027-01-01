@@ -11,7 +11,7 @@ only when you have granted it the right for it.
 
 ## Switch a module off
 
-Open **Settings → Modules**. Every module is listed with its name, a short help, what it needs,
+Open **Settings → Plugins & modules → Modules**. Every module is listed with its name, a short help, what it needs,
 what it adds and a switch. Only the built-in modules are listed.
 
 - Turning a module off takes effect at once, with the window open. Its commands do not run any
@@ -131,10 +131,10 @@ themes, the Modules page) and cannot be switched off. Two modules never own the 
 | `ai` | `ai.*` (`toggle`, `ask`, `log`, `docs`, `level`, `agent`) | AI assistant | `ai.chat`, `ai.agent.*` (the agent rights go with `agents`) |
 | `files` | `files.*` (`toggle`) | File browser | `fs.*`, `library.*` |
 | `case` | `case.*` (`evidence.toggle`, `evidence.logs`, `open`, `new`, `list`, `add.pane`, `add.note`, `add.bookmarks`, `check`, `export`) | Evidence log | `evidence.record` |
-| `secrets` | `secrets.*` (`details`) | Secrets | `secrets.*` |
+| `secrets` | `secrets.*` (`details`) | Password manager | `secrets.*` |
 | `checks` | none (a timer, no command) | Connection checks | none of its own |
 | `soc` | `soc.*` (`timeline`, `triage`, `decode`, `iocs.find`, `iocs.block`, `iocs.copy`, `iocs.copy-defanged`) | SOC tools | none of its own |
-| `relay` | `relay.*` (`share.pane`, `panel`, `stop`) | Remote access | `relay.*`, `remote.*`, `share.*` |
+| `relay` | `relay.*` (`share.pane`, `panel`, `stop`) | Relay & sharing | `relay.*`, `remote.*`, `share.*` |
 | `broadcast` | `broadcast.*` (`menu`, `input.toggle`, `start.tab`, `start.group`, `stop`, `pick`, `click`, `result`, `copy-hosts`, `pane.toggle`) | Broadcast | none of its own |
 | `agents` | none | Coding agents | `ai.agent.*` |
 | `tunnels` | `tunnels.*` (`list`, `vpn`) | Tunnels, VPN | `tunnel.*`, `vpn.*` |
@@ -192,7 +192,7 @@ by module:
   the module is on.
 - `clipboard` stops remembering copies.
 
-A settings page that is not a generated section (Remote access, Tunnels, VPN) belongs to a module:
+A settings page that is not a generated section (Relay & sharing, Tunnels, VPN) belongs to a module:
 switched off, its tab, its entry in the palette and its search hits are gone, and the open
 settings window follows the switch. "Share pane…", "SSH tunnels…" and "VPN for this pane…" change
 their label with the state of the pane, so they are entries of the core menu; they belong to the

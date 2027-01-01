@@ -16,7 +16,7 @@ terminals are in [Compatibility](compatibility.md).
 Only if you need what it adds: true colour inside tmux, underline styles
 (accepted; drawn as one plain underline), synchronized output. The packages
 bring the terminfo entry `patina` (not the AppImage); set `TERM=patina` in the
-environment variables of a profile of your own (Settings → Profiles → Advanced)
+environment variables of a profile of your own (Settings → Terminal → Profiles → Advanced)
 and use it for new tabs. Hosts you reach with ssh from such a shell usually
 lack the entry ("unknown terminal type"): there use `TERM=xterm-256color ssh host`, or open the host from
 Patina's host list, whose panes always keep `xterm-256color`. See
@@ -32,7 +32,7 @@ tunnels have files of their own next to them. To start over with the defaults, c
 
 ## How do I take my setup to another computer?
 
-Settings → **Export & Import** writes one `.patina-export` file with the areas
+Settings → **General → Export & Import** writes one `.patina-export` file with the areas
 you choose; import it on the other computer, which shows what would change
 before anything does. Secrets, histories and the session are never exported.
 See [Export and import](export-import.md).
@@ -90,7 +90,7 @@ tunnels and VPNs. There is no telemetry. The full list is under
 In full-screen programs (mc, htop, vim) F1 stays with the program;
 Ctrl+Shift+? always opens the list of shortcuts. Any other shortcut that a
 program needs (for example Shift+F10 in mc) can be moved to other keys or
-removed in Settings → Keyboard shortcuts. See
+removed in Settings → General → Keyboard shortcuts. See
 [Keyboard shortcuts](shortcuts.md).
 
 ## A program gets odd keys (Neovim, Helix, fish)
@@ -109,7 +109,7 @@ and restart Patina. See [Font](fonts.md#characters-the-font-lacks).
 
 ## How do I get ligatures (`=>` as an arrow)?
 
-Settings → Appearance → **Ligatures** (off by default). JetBrains Mono, the
+Settings → General → Appearance → **Ligatures** (off by default). JetBrains Mono, the
 bundled font, has them; the cursor and selections still work per character.
 See [Font](fonts.md#ligatures).
 

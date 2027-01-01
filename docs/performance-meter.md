@@ -2,7 +2,7 @@
 
 A small meter in the title bar, between search and broadcast, shows how your
 own computer is doing. It is off by default: turn it on in **Settings,
-Performance meter** (`[meter] enabled`). Switched on, it shows CPU, load
+General, Performance meter** (`[meter] enabled`). Switched on, it shows CPU, load
 (1 minute), memory, network down/up, VPN, a UTC clock and one with local time. Each value has an
 icon and turns from green to copper to red at thresholds you can change
 (load counts per CPU core, the battery warns when low).

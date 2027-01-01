@@ -1,7 +1,7 @@
 # Repositories
 
 A repository is a static folder on any web server (GitHub Pages works) with a signed list of
-plugins. Users add its address once in Settings → Plugins and see its plugins under Available
+plugins. Users add its address once in Settings → Plugins & modules → Plugins and see its plugins under Available
 plugins; they install them through the usual review and get updates when a newer version is
 listed.
 

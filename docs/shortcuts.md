@@ -104,7 +104,7 @@ attention instead of taking the focus.
 
 ## Changing shortcuts
 
-Settings → Keyboard shortcuts lists every [command](commands.md), not only the ones above. Press
+Settings → General → Keyboard shortcuts lists every [command](commands.md), not only the ones above. Press
 the new keys on a row (Backspace: no shortcut). A chord that another command has is taken all the
 same: yours wins, the row says whose it was, and both rows keep a red marker with "Same shortcut
 as …" until one of them is changed. A row can be reset to its default, or all of them.

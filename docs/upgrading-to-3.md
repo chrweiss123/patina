@@ -56,7 +56,7 @@ again from a repository or a file), and the vault (below). Open the old file nex
 page when you want to copy a value; the files are plain text.
 
 - **Settings, snippets, rules, layouts, host lists:** an export made with 2.x
-  (`.patina-export`, Settings → Export & Import) can still be loaded; the page shows what an
+  (`.patina-export`, Settings → General → Export & Import) can still be loaded; the page shows what an
   import would change before anything is written. Take the export before you upgrade, or run 2.x again
   from its package.
 - **The secrets vault:** the file is a format of its own. To keep using it, copy

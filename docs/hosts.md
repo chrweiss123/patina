@@ -10,7 +10,7 @@ Patina keeps one list of hosts for the quick picker, the [host cockpit](host-coc
   only (at most 256 files of 1 MiB, 16 levels deep); a link that leads elsewhere, a loop
   and an entry that is not a valid host name are not used, and the page says so. Patina
   looks again when the window gets the focus and a file changed, or on "Rescan ssh config".
-- the hosts you typed in (Settings → Hosts & Broadcast → Hosts → "Add host"): name,
+- the hosts you typed in (Settings → Connections → Hosts & Broadcast → Hosts → "Add host"): name,
   address, user, port, tags and groups,
 - [plugins](plugins.md) with the right to supply hosts, and Teleport.
 
@@ -47,7 +47,7 @@ the cockpit.
 ## Host quick picker
 
 Ctrl+Shift+H opens a search over all hosts Patina knows: the inventory above
-(`~/.ssh/config` and typed-in hosts can be switched off in Settings → Hosts &
+(`~/.ssh/config` and typed-in hosts can be switched off in Settings → Connections → Hosts &
 Broadcast), the history and Teleport, your [serial consoles](serial-console.md)
 and hosts from [plugins](plugins.md). Type to filter (fuzzy); the search also finds
 tags and groups. Each row shows its source, its tags (`#prod`) and its groups.
@@ -97,7 +97,7 @@ any list of host names: paste it from a spreadsheet, a ticket or a file.
 
 ## Host notes
 
-Settings → Hosts & Broadcast → "Host notes" keeps a short note per host, one
+Settings → Connections → Hosts & Broadcast → "Host notes" keeps a short note per host, one
 per line: the host name, then the note (`web01 Primary web server`). A note is
 one plain line of at most 120 characters (line breaks, control and invisible
 characters are removed); a line without a valid host name (also `user@host`),

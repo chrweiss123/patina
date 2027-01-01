@@ -29,7 +29,7 @@ end-to-end encrypted folders on the relay, without git: see
 
 ## Setting up a library
 
-Settings → **Team library**, "Add a library": a name, the git URL and the branch
+Settings → **Snippets & automation → Team library**, "Add a library": a name, the git URL and the branch
 (default `main`). Patina keeps a private clone in
 `$XDG_DATA_HOME/patina/library/<id>/` (named after the library, folder mode 700)
 and fetches once. An empty

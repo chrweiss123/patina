@@ -29,7 +29,7 @@ again without selecting it once more.
 
 ## Switching it off
 
-Clipboard history is a module (Settings → Modules, "Clipboard history"). Switched off, it is gone
+Clipboard history is a module (Settings → Plugins & modules → Modules, "Clipboard history"). Switched off, it is gone
 from the palette, the pane menu, the shortcut and the settings, copies are no longer kept and the
 ones kept so far are dropped. The "how long" setting keeps its value for when you switch it on again.
 See [Modules](modules.md).

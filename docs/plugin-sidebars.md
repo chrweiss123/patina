@@ -43,7 +43,7 @@ only with the right `pane.send`, and then every use asks you.
 ## Rights and limits
 
 A view needs the right `dock.sidebar` (a pane type `dock.pane`). You confirm it with the other
-rights when you install the plugin and can take it back in **Settings → Plugins**; the policy can
+rights when you install the plugin and can take it back in **Settings → Plugins & modules → Plugins**; the policy can
 deny it. The limits are there against plugins that would hang Patina: at most 100,000 nodes, 24
 levels of nesting and texts of 8,192 bytes per view; a view that is wrong is refused and the plugin
 gets an error.

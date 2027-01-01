@@ -19,7 +19,7 @@ program at all; see [Serial consoles](serial-console.md).
 
 Your serial consoles appear in the picker as hosts of their own (source "Serial").
 
-**For hosts of your host lists**, set the type once in **Settings → Hosts & Broadcast →
+**For hosts of your host lists**, set the type once in **Settings → Connections → Hosts & Broadcast →
 Connection types**, one host per line:
 
 ```text

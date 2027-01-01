@@ -58,7 +58,7 @@ granted. What the user decided is kept apart from the package, so an update cann
 - **An unsigned package, or a signature other than the remembered one,** needs an explicit "yes"
   ([signature](package.md#signature)).
 
-The user can switch a right off for a plugin later (Settings → Plugins); the next call gets
+The user can switch a right off for a plugin later (Settings → Plugins & modules → Plugins); the next call gets
 `denied`.
 
 ## How the rights engine asks

@@ -13,7 +13,7 @@ Right-click the pane → **Share pane…** (or the palette: "Share pane…"). Th
 1. Tick the paired devices that may watch. Only devices that are let in now and have the right
    to view are listed.
 2. Or tick **Invite a guest with a one-time code**: the code is valid for one guest for the
-   time set under Settings → Remote access → Sharing ("Guests may watch for", 60 minutes by
+   time set under Settings → Connections → Relay & sharing → Sharing ("Guests may watch for", 60 minutes by
    default).
 3. **Share**.
 
@@ -54,8 +54,8 @@ program reaches the viewer's terminal.
 
 ## Hints before sharing
 
-Sharing a pane that is connected to a host of your hint patterns (Settings → Remote access →
-Sharing → "Hint for these hosts", patterns as for live hosts) or that has a VPN ("Hint for panes
+Sharing a pane that is connected to a host of your hint patterns (Settings → Connections → Relay
+& sharing → Sharing → "Hint for these hosts", patterns as for live hosts) or that has a VPN ("Hint for panes
 with a VPN", on by default) shows a hint in the form first. The system policy can forbid sharing
 such panes.
 
@@ -87,7 +87,7 @@ policy forbids sharing.
 Guests' access also ends on its own:
 
 - when the screen is locked (logind or the screen saver over D-Bus),
-- after the idle time without typing in Patina (Settings → Remote access → Sharing, 15 minutes
+- after the idle time without typing in Patina (Settings → Connections → Relay & sharing → Sharing, 15 minutes
   by default),
 - when their time is up.
 
@@ -100,7 +100,7 @@ note in its own recording. The watching device notes what it watched.
 
 ## Settings and policy
 
-Settings → Remote access → **Sharing**; in the configuration file the `[sharing]` table (see
+Settings → Connections → Relay & sharing → **Sharing**; in the configuration file the `[sharing]` table (see
 [Configuration file](configuration.md)). The system policy's `[remote]` table can forbid
 sharing, guests and flagged panes (see [System policy](policy.md#from-the-2x-keys-to-rules)).
 

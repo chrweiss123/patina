@@ -139,7 +139,7 @@ the file size are bounded before anything is parsed.
 
 ## Switching it off
 
-The case file, the evidence log and the timeline of a case are one module (Settings → Modules, "Case
+The case file, the evidence log and the timeline of a case are one module (Settings → Plugins & modules → Modules, "Case
 file"). Switched off, its commands, shortcuts and settings page are gone from the palette, the menus
 and the settings, "Copy block as evidence" and "Add to case" leave the block menu, the evidence logs
 that run are finished and kept, the cards close and nothing starts a log by itself. The logs and case

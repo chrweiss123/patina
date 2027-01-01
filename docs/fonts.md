@@ -8,7 +8,7 @@ Sans Mono as a selectable alternative. Licenses (SIL OFL 1.1 / Bitstream Vera):
 
 ## Ligatures
 
-Settings → Appearance → Ligatures (off by default; `ligatures = true` under
+Settings → General → Appearance → Ligatures (off by default; `ligatures = true` under
 `[appearance]`). On, letter pairs such as `=>`, `==`, `<=` and `>=` are drawn as
 one symbol where the font has them (JetBrains Mono does, DejaVu Sans Mono does
 not). Pairs that contain a place where a line may break, such as `->`, `!=` and

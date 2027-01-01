@@ -36,7 +36,7 @@ One rights engine (`rights_app`, see [Rights](rights.md)) decides for every call
   in front of the user and the command is refused until it is answered; the caller tries again.
   `Deny` and a caller that cannot be asked are refused. Every check is logged (names only).
   The AI is the agent of the AI page and a script is named like the scripts of Secrets, so the
-  answers on the Rights page apply to commands too.
+  answers on the Rights & log page apply to commands too.
 - **The user** is never asked: a shortcut, a menu or the palette just runs the command. The
   system policy still wins: a right that the policy denies (`deny`, or an `only` list that allows
   nothing) is closed to the user as well, and the command shows "The system policy does not allow
@@ -54,7 +54,7 @@ One rights engine (`rights_app`, see [Rights](rights.md)) decides for every call
 
 The shortcuts of 2.x keep their chords (`clipboard.history` now comes from the clipboard module). They are listed in [Keyboard shortcuts](shortcuts.md).
 Your own are in the `[keys]` table of the config file (command id → chord, `""` = none, see
-[Configuration file](configuration.md)) and are set in Settings → Keyboard shortcuts, which lists
+[Configuration file](configuration.md)) and are set in Settings → General → Keyboard shortcuts, which lists
 all commands. A chord that two commands have is allowed: the one you set wins and both rows are
 marked. Patina 3.0 does not read the ids of 2.x; a line with an unknown id is reported and left out.
 A plugin never takes a chord that is already used.
@@ -81,7 +81,7 @@ showing it.
 ## All commands
 
 Every command of the registry with its English title, default shortcut and owner (a shortcut you set
-is shown in Settings → Keyboard shortcuts). A test keeps this table equal to the registry. Plugins
+is shown in Settings → General → Keyboard shortcuts). A test keeps this table equal to the registry. Plugins
 add `plugin.<plugin>.<command>` ids on top.
 
 | Command | Title | Default shortcut | Owner |
@@ -330,5 +330,5 @@ Commands that had no shortcut in 2.x (the palette and menu entries) are new ids:
 `edit.copy.markdown`, `selection.compare.mark`, `scrollback.save`, `bookmark.show`, `tmux.connect`,
 `case.new`, `soc.decode`, `soc.iocs.find`, `preview.open`, `preview.find`, `broadcast.start.tab`, `ai.log`, `layout.save.tab`, `workspace.save`, `info.whats-new`,
 `tab.pin.toggle`, `tab.close.others`, `relay.share.pane`, `tunnels.vpn` (2.x: `vpn.pane`), `blocks.copy-output`, …; all of them
-show up in the palette and in Settings → Keyboard shortcuts, where they can be given a chord.
+show up in the palette and in Settings → General → Keyboard shortcuts, where they can be given a chord.
 `[menu] hidden` uses the same ids (`pane.split.down`, `blocks.run-again`).
