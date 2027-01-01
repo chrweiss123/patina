@@ -2443,3 +2443,109 @@ fn a_manager_that_does_not_count_in_a_folder_makes_no_subfolder_in_it() {
     assert!(kim.state(&entry).counts(&inbox, &kim.id(&entry)));
     put(&mut kim, &entry, inbox, "Note");
 }
+
+/// A relay that records what it says about objects until `frozen` is set, and plays the
+/// recorded answers back (`List` and `Get`) once `replay` is set: an older state of the shared objects,
+/// as a relay restored from a backup or a malicious one shows it.
+#[derive(Default)]
+struct Playback {
+    recorded: Mutex<Vec<(Request, Reply)>>,
+    frozen: std::sync::atomic::AtomicBool,
+    replay: std::sync::atomic::AtomicBool,
+}
+
+struct PlaybackConnector(Arc<Playback>);
+
+struct PlaybackLink {
+    inner: Box<dyn super::transport::Transport>,
+    play: Arc<Playback>,
+}
+
+impl super::transport::Connector for PlaybackConnector {
+    fn open(
+        &self,
+        relay: &Relay,
+        access_key: &AccessKey,
+    ) -> Result<Box<dyn super::transport::Transport>, crate::remote::paths::client::LinkError> {
+        let inner = super::transport::RelayConnector.open(relay, access_key)?;
+        Ok(Box::new(PlaybackLink {
+            inner,
+            play: Arc::clone(&self.0),
+        }))
+    }
+}
+
+impl super::transport::Transport for PlaybackLink {
+    fn relay_key(&self) -> &patina_link::sign::VerifyingKey {
+        self.inner.relay_key()
+    }
+
+    fn request(
+        &mut self,
+        request: &Request,
+    ) -> Result<Reply, crate::remote::paths::client::LinkError> {
+        use std::sync::atomic::Ordering;
+        let objects = matches!(request, Request::List { .. } | Request::Get { .. });
+        if objects && self.play.replay.load(Ordering::SeqCst) {
+            let recorded = self.play.recorded.lock().unwrap();
+            let same = |a: &Request, b: &Request| a.encode() == b.encode();
+            if let Some((_, reply)) = recorded.iter().rev().find(|(r, _)| same(r, request)) {
+                return Ok(reply.clone());
+            }
+        }
+        let reply = self.inner.request(request)?;
+        if objects && !self.play.frozen.load(Ordering::SeqCst) {
+            self.play
+                .recorded
+                .lock()
+                .unwrap()
+                .push((request.clone(), reply.clone()));
+        }
+        Ok(reply)
+    }
+}
+
+/// Hunt P35-H7: a relay that plays an older version of an object back (restored from a backup,
+/// or hostile) never replaces the newer one this device saw.
+#[test]
+fn an_older_version_of_an_object_never_replaces_a_newer_one_the_device_saw() {
+    let (_relay, entry, mut admin, _laptop) = team();
+    let done = admin.share(
+        &entry,
+        Op::CreateFolder {
+            parent: None,
+            name: "Ops".into(),
+        },
+    );
+    let ops = folder(&done, "Ops").id;
+    // The relay's answers about version 1 are recorded.
+    let play = Arc::new(Playback::default());
+    admin.manager.connector = Arc::new(PlaybackConnector(Arc::clone(&play)));
+    let done = put(&mut admin, &entry, ops, "run");
+    let object = library(&done).items[0].object;
+    assert_eq!(seen_versions(&done), [1]);
+    play.frozen.store(true, std::sync::atomic::Ordering::SeqCst);
+    // Version 2 goes in and is seen.
+    let done = admin.share(
+        &entry,
+        Op::Put {
+            folder: ops,
+            base: Some((object, 1)),
+            kind: Kind::Snippet,
+            name: "run".into(),
+            body: snippet("run", "newer"),
+        },
+    );
+    assert_eq!(notice_error(&done), Some(false), "{done:?}");
+    assert_eq!(seen_versions(&done), [2]);
+    assert!(opened(&done)[0].2.contains("newer"));
+    // The relay now shows version 1 again: the device keeps version 2.
+    play.replay.store(true, std::sync::atomic::Ordering::SeqCst);
+    let done = admin.share(&entry, Op::Sync);
+    assert_eq!(seen_versions(&done), [2]);
+    assert!(opened(&done)[0].2.contains("newer"));
+}
+
+fn seen_versions(done: &Done) -> Vec<u64> {
+    opened(done).into_iter().map(|(_, v, _)| v).collect()
+}
