@@ -708,3 +708,49 @@ fn a_chord_the_user_gives_twice_goes_to_the_newer_choice() {
         run("b.two")
     );
 }
+
+/// Two shortcuts of the user on one chord for commands that apply in different places: when the
+/// module of one is off at the next start, the other keeps its shortcut (its `when` is unknown,
+/// which counts as everywhere, and must not take the chord away).
+#[test]
+fn a_command_without_a_binding_takes_no_chord_from_the_others_at_load() {
+    let mut km = Keymap::new();
+    km.add(bind("ctrl+alt+a", "a.one", Source::Default).with_when(when("focus == \"input\"")))
+        .unwrap();
+    km.add(bind("ctrl+alt+b", "b.two", Source::Default).with_when(when("focus == \"terminal\"")))
+        .unwrap();
+    km.rebind(&cid("a.one"), Some(chord("ctrl+alt+x"))).unwrap();
+    km.rebind(&cid("b.two"), Some(chord("ctrl+alt+x"))).unwrap();
+    let stored = km.user_overrides();
+    let mut reg = Registry::new();
+    reg.register(Command::new("a.one", "a", "t", "c").unwrap())
+        .unwrap();
+    // Either command may be the one that is gone.
+    for gone in ["a.one", "b.two"] {
+        let mut next = Keymap::new();
+        for (id, text, place) in [
+            ("a.one", "ctrl+alt+a", "input"),
+            ("b.two", "ctrl+alt+b", "terminal"),
+        ] {
+            if id != gone {
+                next.add(
+                    bind(text, id, Source::Default)
+                        .with_when(when(&format!("focus == \"{place}\""))),
+                )
+                .unwrap();
+            }
+        }
+        assert!(next.apply_overrides(&stored).is_empty());
+        assert_eq!(next.user_overrides(), stored, "{gone} is gone: nothing is removed");
+        assert!(!next.is_unbound(&cid("a.one")) && !next.is_unbound(&cid("b.two")));
+    }
+    // The module of b.two is off: in its place the command of a.one runs.
+    let mut next = Keymap::new();
+    next.add(bind("ctrl+alt+a", "a.one", Source::Default).with_when(when("focus == \"input\"")))
+        .unwrap();
+    next.apply_overrides(&stored);
+    assert_eq!(
+        next.lookup_in(&reg, &chord("ctrl+alt+x"), &ctx(&[("focus", "input")])),
+        run("a.one")
+    );
+}
