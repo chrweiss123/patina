@@ -1,0 +1,42 @@
+# Patina settings. Changes made here take effect while Patina is running.
+# Invalid values are ignored and replaced by their defaults.
+
+version = 1
+
+[general]
+start_layout = "Morgen \"früh\""
+settings_width = 1180
+settings_height = 760
+settings_x = 20
+settings_y = 85
+default_profile = "Büro ä"
+
+[appearance]
+font_family = "Fira \"Code\" \\ Mono"
+
+[keys]
+new_tab = "ctrl+alt+t"
+split_below = ""
+
+[[profile]]
+name = "Büro ä"
+shell = "/usr/bin/zsh"
+args = [
+    "-l",
+    "--no \"rcs\"",
+]
+cwd = "~/work space"
+scheme = "patina-light"
+env = [
+    "EDITOR=vim",
+    "LESS=-R =x",
+]
+log_highlight = false
+
+[[profile]]
+name = "Plain"
+shell = ""
+args = []
+cwd = ""
+scheme = "global"
+env = []

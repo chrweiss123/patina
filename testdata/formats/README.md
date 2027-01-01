@@ -10,6 +10,6 @@ change alters what Patina writes. A deliberate format change updates the files w
 
 Patina 3.0 reads no file of an earlier version: at its first start it renames the old folders
 (see `src/first_start.rs`), so there are no fixtures of old formats here. `testdata/upgrade/`
-holds the folders of the last 2.x release for the test of that rename.
+holds the files of an earlier 3.x release (the upgrade job) and the folders of 2.4 (the test of that rename).
 
 Export files (`.patina-export`) are covered by the tests of `src/transfer/bundle.rs`.

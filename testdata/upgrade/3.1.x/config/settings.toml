@@ -1,0 +1,28 @@
+[appearance]
+font_size = 13.5
+ligatures = true
+scheme = "patina-light"
+ui_scale = 125
+
+[extras]
+copy_markdown = true
+
+[general]
+animations = false
+check_updates = false
+language = "de"
+restore_session = false
+
+[notifications]
+enabled = false
+
+[secrets]
+lock_after_minutes = 45
+script_access = "confirm-touch"
+
+[terminal]
+clipboard_history_minutes = 45
+copy_on_select = true
+cursor_blink = true
+cursor_shape = "beam"
+scrollback_lines = 20000

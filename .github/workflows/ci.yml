@@ -9,7 +9,7 @@
 #                    "4 · All checks green" collects every check the release waits for
 #   5 · Release      release.yml: signed and published (v* tags only), after that job alone
 # Pull requests and main run one smoke image per kind of package; tags, the release dry run
-# and the nightly run every image and the upgrade from the last 2.x release (the first start of 3.0 renames its folders). Nightly also the three-hour soak
+# and the nightly run every image and the upgrade from an earlier 3.x release. Nightly also the three-hour soak
 # test and 15 minutes of fuzzing per target.
 # "Packages" (job package) is a required check of the rulesets (pull requests into release/*):
 # keep its name; the other three are in checks.yml.
@@ -1257,12 +1257,13 @@ jobs:
           grep -qx 'patina' /var/lib/pacman/local/patina-*/desc
           grep -qx 'usr/bin/patina' /var/lib/pacman/local/patina-*/files
 
-  # The upgrade from the last 2.x release as users do it: the old release installed from the
-  # project's own package repositories (the README's commands, the key of the checkout), the files
-  # of testdata/upgrade/<files>/ (what that Patina wrote) in a home folder, then the package of
-  # this run installed over it and `patina --first-start` run (ci/upgrade-check.sh: 3.0 reads none of
-  # those files, it renames the folders to <name>.vor-3.0 and keeps every file byte for byte).
-  # Tags, the release dry run and the nightly run (extra 'upgrade' by hand).
+  # The upgrade from an earlier 3.x release as users do it: the old release installed from the
+  # project's own package repositories (the README's commands, the key of the checkout), the
+  # files that release wrote (testdata/upgrade/<major>.<minor>.x/) in a home folder, then the
+  # package of this run installed over it (ci/upgrade-check.sh: the files are read without a
+  # notice, two starts change none byte for byte). The vault of those files is opened with its
+  # password by the tests of the source. Tags, the release dry run and the nightly run (extra
+  # 'upgrade' by hand).
   upgrade:
     name: 4 · Upgrade from ${{ matrix.old }} ${{ matrix.image }}
     if: ${{ inputs.nightly || inputs.release_dry_run || github.ref_type == 'tag' || contains(inputs.extra, 'upgrade') }}
@@ -1274,22 +1275,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every image with the last 2.x release (`include` adds kind and files to the cells). 3.0
-        # has no backward compatibility, so older releases give nothing more to test. The old
-        # release must still be in the repositories (publish.sh keeps the last three plain
-        # releases) and `files` names its folder in testdata/upgrade/ (2.4.0 wrote the files of 2.4.x).
         image: ['ubuntu:24.04', 'debian:12', 'fedora:latest', 'almalinux:9', 'archlinux:latest']
-        old: ['2.4.0']
+        # The only line to change for a new old release: one of the three releases below the
+        # current version (the repositories keep the last three plain releases, publish.sh) with
+        # a folder testdata/upgrade/<major>.<minor>.x/ of the files it wrote. ci/upgrade_old.py
+        # (its test runs with every push) fails when that no longer holds.
+        old: ['3.1.0']
         include:
           - {image: 'ubuntu:24.04', kind: apt}
           - {image: 'debian:12', kind: apt}
           - {image: 'fedora:latest', kind: dnf}
           - {image: 'almalinux:9', kind: dnf}
           - {image: 'archlinux:latest', kind: pacman}
-          - {old: '2.4.0', files: '2.4.x'}
     env:
       OLD: ${{ matrix.old }}
-      FILES: ${{ matrix.files }}
       VERSION: ${{ needs.package.outputs.version }}
       REPO: https://chrweiss123.github.io/patina
     steps:

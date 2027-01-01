@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "hosts": [
+    {"name": "web01", "hostname": "web01.example.org", "user": "deploy", "port": 2222, "tags": ["prod", "web"], "groups": ["frontend"]},
+    {"name": "db01", "hostname": "10.20.0.5", "user": "dba", "tags": ["prod", "db"], "groups": ["backend"]},
+    {"name": "lab-pi", "hostname": "lab-pi.local", "tags": ["lab"]}
+  ],
+  "labels": {"jump": {"tags": ["bastion"], "groups": ["infra"]}},
+  "groups": {"backend": {"user": "dba"}, "infra": {"own_user": true, "device_only": true}},
+  "meta": {"db01": {"note": "Failover pair of db02; do not reboot in business hours."}},
+  "info": [{"name": "Runbook", "hosts": ["web*"], "groups": ["frontend"], "level": "warning", "text": "Drain the node first.", "links": ["Wiki https://wiki.example.org/web"]}]
+}

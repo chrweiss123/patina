@@ -113,7 +113,7 @@ to the whole section in `CHANGELOG.md` at the tag.
 The tag starts the full CI run (`.github/workflows/ci.yml`, which calls `checks.yml`,
 `docs.yml` and at the end `release.yml`): tests (also on Arch Linux in German), stress
 tests, formatting and clippy, cargo-deny and cargo-audit, fuzzing, the packages (.deb, .rpm,
-Arch, tarball, AppImage) with smoke tests on every target system, the upgrade from the last 2.x release in the package repositories (the first start of 3.0 renames its folders), the
+Arch, tarball, AppImage) with smoke tests on every target system, the upgrade from an earlier 3.x release in the package repositories, the
 example plugins and a dry run of the package repositories. `gh workflow run ci.yml --ref
 <branch> -f release_dry_run=true` runs the same on a branch, and the release job on its
 artifacts without the environment `release`: nothing is signed or published. The jobs that build what is
@@ -271,15 +271,18 @@ ones under "After the release" right after it.
 
 ### Migration
 
-- [ ] 3.0 has no backward compatibility: it reads no file of 2.x, and its first start renames the
-  old folders to `<name>.vor-3.0` (`src/first_start.rs`, [Upgrading to 3.0](docs/upgrading-to-3.md)).
-  The CI jobs "Upgrade from <old>" are green: the last 2.x release (the matrix `old` in `ci.yml`,
-  2.4.0 with the folders of `testdata/upgrade/2.4.x`) installed from the package repositories, its
-  folders in place, then the new package installed over it and `patina --first-start` run
-  (`ci/upgrade-check.sh`: renamed, every file unchanged, none read, once only). Do not add
-  fixtures of later 2.x releases; the matrix stays on the last published 2.x release until it
-  leaves the repositories. A change of a file format in 3.x is a new format version with a migration
-  (docs/formats.md, "How a format changes") and gets its own fixture and job.
+- [ ] The CI jobs "Upgrade from <old>" are green: an earlier 3.x release (the matrix `old` in
+  `ci.yml`, with the files of `testdata/upgrade/<major>.<minor>.x/`, written by that release)
+  installed from the package repositories, its files in place, then the new package installed
+  over it (`ci/upgrade-check.sh`: read without a notice, two starts, every file unchanged byte for
+  byte). The repositories keep the last three plain releases, so before each release `old` must
+  be one of the three below the new version: `python3 -I -B ci/upgrade_old.py` says so (its test
+  runs with every push). If not, change `old` (one line) and, for a new minor version, add the
+  folder of its files (`testdata/upgrade/README.md`). The vault of those files is opened with its
+  password by `src/upgrade_fixtures.rs`. 3.0 has no backward compatibility with 2.x
+  ([Upgrading to 3.0](docs/upgrading-to-3.md), `src/first_start.rs`); `testdata/upgrade/2.4.x`
+  only serves the tests of that rename. A change of a file format in 3.x is a new format version
+  with a migration (docs/formats.md, "How a format changes") and gets its own fixture.
 
 ### Documentation
 

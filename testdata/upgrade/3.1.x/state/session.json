@@ -1,0 +1,111 @@
+{
+  "version": 2,
+  "active": 1,
+  "tabs": [
+    {
+      "tab_name": "Work",
+      "tab_color": "copper",
+      "pinned": true,
+      "protected": true,
+      "page": {
+        "format": 1,
+        "id": 1,
+        "root": {
+          "type": "split",
+          "axis": "vertical",
+          "parts": [
+            {
+              "weight": 0.4,
+              "node": {
+                "type": "leaf",
+                "id": 1,
+                "kind": "terminal",
+                "state": {
+                  "cwd": "/home/admin/src",
+                  "name": "build",
+                  "profile": "Fish"
+                }
+              }
+            },
+            {
+              "weight": 0.6,
+              "node": {
+                "type": "leaf",
+                "id": 2,
+                "kind": "terminal",
+                "state": {
+                  "cwd": "/var/log",
+                  "name": "logs",
+                  "excluded": true
+                }
+              }
+            }
+          ]
+        },
+        "focus": 2
+      }
+    },
+    {
+      "title": "web",
+      "group": {
+        "key": 7,
+        "name": "web",
+        "index": 0,
+        "count": 1
+      },
+      "tab_color": "blue",
+      "page": {
+        "format": 1,
+        "id": 1,
+        "root": {
+          "type": "leaf",
+          "id": 1,
+          "kind": "terminal",
+          "state": {
+            "cwd": null,
+            "name": "web01",
+            "launch": {
+              "host": "web01.example.org",
+              "user": "deploy",
+              "connect": "tsh"
+            }
+          }
+        },
+        "focus": 1
+      }
+    },
+    {
+      "page": {
+        "format": 1,
+        "id": 1,
+        "root": {
+          "type": "leaf",
+          "id": 1,
+          "kind": "terminal",
+          "state": {
+            "cwd": "/srv",
+            "name": "dropdown",
+            "profile": "Bash"
+          }
+        },
+        "focus": 1
+      }
+    }
+  ],
+  "windows": [
+    {
+      "tabs": 2,
+      "active": 1,
+      "width": 1280.0,
+      "height": 800.0,
+      "maximized": true
+    },
+    {
+      "tabs": 1,
+      "active": 0,
+      "width": 1280.0,
+      "height": 400.0,
+      "dropdown": true
+    }
+  ]
+}
