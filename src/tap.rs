@@ -2515,4 +2515,162 @@ mod tests {
         let world = run(&[&stream], 1);
         assert!(world.parsed == stream);
     }
+
+    /// Sends `stream` in reads of `piece` bytes through a tap with `scanner` into a real
+    /// terminal core of `lines` by `columns` cells, as the event loop does, and returns the core.
+    fn through_the_core(
+        stream: &[u8],
+        piece: usize,
+        scanner: Scanner,
+        lines: usize,
+        columns: usize,
+    ) -> Term<Quiet> {
+        let world = Rc::new(RefCell::new(World::default()));
+        let pipe = Pipe(stream.chunks(piece).map(<[u8]>::to_vec).collect());
+        let mut reader = TapReader::new(pipe, TestSink(world)).with_scanner(scanner);
+        let mut term = Term::new(Config::default(), &Size::new(lines, columns), Quiet);
+        let mut parser: Processor<StdSyncHandler> = Processor::new();
+        let mut buf = vec![0u8; 1 << 16];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(got) => parser.advance(&mut term, &buf[..got]),
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    if reader.inner.0.is_empty() && reader.pending.is_empty() {
+                        break;
+                    }
+                }
+                Err(err) => panic!("{err}"),
+            }
+        }
+        term
+    }
+
+    fn marks_on(term: &Term<Quiet>, column: usize) -> usize {
+        use alacritty_terminal::index::{Column, Line, Point};
+        term.grid()[Point::new(Line(0), Column(column))]
+            .zerowidth()
+            .map_or(0, <[char]>::len)
+    }
+
+    #[test]
+    fn a_flood_of_combining_marks_reaches_the_core_as_a_bounded_row() {
+        use crate::osc133::MAX_MARKS;
+        // Two and three bytes per mark: a megabyte and a half would be a million marks.
+        let mut stream = b"e".to_vec();
+        stream.extend("\u{301}".repeat(500_000).bytes());
+        stream.extend_from_slice(b"a");
+        stream.extend("\u{200d}".repeat(200_000).bytes());
+        // Text with marks within the limit, in other scripts too.
+        stream.extend_from_slice("\u{1}x\u{301} क\u{901} ก\u{e49}".as_bytes());
+        for piece in [1 << 20, 4096, 999, 3, 1] {
+            // (Reads of one byte: 2 MB of them take a while in a test build.)
+            let stream = if piece < 10 {
+                &stream[..20_000]
+            } else {
+                &stream[..]
+            };
+            let term = through_the_core(stream, piece, Scanner::new(), 5, 200);
+            assert_eq!(marks_on(&term, 0), MAX_MARKS, "reads of {piece}");
+            assert_eq!(marks_on(&term, 1), if piece < 10 { 0 } else { MAX_MARKS });
+            if piece >= 10 {
+                // Marks within the limit are all there.
+                assert_eq!(cell_char(&term, 1), 'a', "reads of {piece}");
+                assert_eq!(cell_char(&term, 2), 'x', "reads of {piece}");
+                assert_eq!(marks_on(&term, 2), 1, "reads of {piece}");
+                assert_eq!(marks_on(&term, 4), 1, "reads of {piece}");
+                assert_eq!(marks_on(&term, 6), 1, "reads of {piece}");
+            }
+        }
+    }
+
+    fn cell_char(term: &Term<Quiet>, column: usize) -> char {
+        use alacritty_terminal::index::{Column, Line, Point};
+        term.grid()[Point::new(Line(0), Column(column))].c
+    }
+
+    /// The bytes of all addresses of links in the visible grid of `term`, and how many cells
+    /// carry a link.
+    fn live_links(term: &Term<Quiet>, columns: usize) -> (usize, usize) {
+        use alacritty_terminal::grid::Dimensions;
+        use alacritty_terminal::index::{Column, Line, Point};
+        let (mut bytes, mut cells) = (0, 0);
+        let mut last = None;
+        for line in 0..term.screen_lines() {
+            for column in 0..columns {
+                let cell = &term.grid()[Point::new(Line(line as i32), Column(column))];
+                match cell.hyperlink() {
+                    Some(link) => {
+                        cells += 1;
+                        // A link over several cells is kept once.
+                        if last.as_ref() != Some(&link) {
+                            bytes += link.uri().len() + link.id().len();
+                        }
+                        last = Some(link);
+                    }
+                    None => last = None,
+                }
+            }
+        }
+        (bytes, cells)
+    }
+
+    #[test]
+    fn a_flood_of_unique_links_uses_a_bounded_amount_in_the_core_and_keeps_the_text() {
+        let budget = 1 << 20;
+        let mut stream = Vec::new();
+        for n in 0..3000 {
+            stream.extend_from_slice(format!("\x1b]8;id={n};https://example.org/{n}/").as_bytes());
+            stream.resize(stream.len() + 1000, b'p');
+            stream.extend_from_slice(b"\x1b\\x\x1b]8;;\x1b\\");
+        }
+        let (lines, columns) = (40, 100);
+        for piece in [1 << 20, 4096, 77] {
+            let scanner = Scanner::new().with_link_budget(budget);
+            let term = through_the_core(&stream, piece, scanner, lines, columns);
+            let (bytes, cells) = live_links(&term, columns);
+            assert!(
+                cells > 500 && cells < 1500,
+                "reads of {piece}: {cells} links"
+            );
+            assert!(bytes <= budget, "reads of {piece}: {bytes} bytes");
+            // All the text is there (3000 cells on 30 lines); the links after the budget are
+            // plain text.
+            let text = (0..3000)
+                .filter(|n| {
+                    use alacritty_terminal::index::{Column, Line, Point};
+                    let at = Point::new(Line((n / columns) as i32), Column(n % columns));
+                    term.grid()[at].c == 'x'
+                })
+                .count();
+            assert_eq!(text, 3000, "reads of {piece}");
+        }
+    }
+
+    #[test]
+    fn normal_links_and_long_ones_behave_in_the_core() {
+        use alacritty_terminal::index::{Column, Line, Point};
+        let mut stream = b"\x1b]8;id=a1;https://example.org/p?q=1;2\x1b\\click\x1b]8;;\x1b\\ no \
+                           \x1b]8;;file:///home/u/f.txt\x07f\x1b]8;;\x07 \x1b]8;;"
+            .to_vec();
+        stream.extend_from_slice(b"https://example.org/");
+        stream.resize(stream.len() + 6000, b'l');
+        stream.extend_from_slice(b"\x1b\\L\x1b]8;;\x1b\\z");
+        let term = through_the_core(&stream, 1 << 16, Scanner::new(), 5, 40);
+        let at = |column: usize| term.grid()[Point::new(Line(0), Column(column))].hyperlink();
+        let first = at(0).unwrap();
+        assert_eq!(first.uri(), "https://example.org/p?q=1;2");
+        assert_eq!(first.id(), "a1");
+        assert_eq!(at(4).unwrap().uri(), first.uri());
+        assert!(at(5).is_none() && at(7).is_none());
+        assert_eq!(at(9).unwrap().uri(), "file:///home/u/f.txt");
+        assert!(at(10).is_none());
+        // A very long address is cut; the text after it is plain again.
+        let long = at(11).unwrap();
+        assert_eq!(long.uri().len(), crate::osc133::MAX_LINK - 1);
+        assert!(long.uri().starts_with("https://example.org/lll"));
+        assert_eq!(term.grid()[Point::new(Line(0), Column(11))].c, 'L');
+        assert!(at(12).is_none());
+        assert_eq!(term.grid()[Point::new(Line(0), Column(12))].c, 'z');
+    }
 }

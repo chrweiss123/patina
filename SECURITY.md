@@ -579,6 +579,16 @@ network access and record no keystrokes.
   through the core's own limit (alacritty_terminal 0.26 panics at 4096). The
   added pops are never written into an evidence log. The conformance job
   checks this end to end with 5000 pushes.
+- **Links and combining marks.** The terminal core keeps the address of every
+  OSC 8 link and every zero-width character it is given without a bound (one
+  record per link, a list per cell). Patina limits both before the core sees
+  them: an OSC 8 string is cut at 4096 bytes, the links of a pane may use 32 MiB
+  between two clears of the scrollback (`ESC c`, `CSI 3 J`; a link that would
+  start past it is printed without one), and zero-width characters past 32 in a
+  row are dropped. Tests send floods of both through the real read path into the
+  core and check the counts. A program that moves the cursor between its rows of
+  marks can still pile marks on one cell; that needs the core's cursor and is a
+  known residual limit.
 - **No screen read-back.** DECRQCRA, DECRQSS and similar reports are not
   answered, so a program cannot read what other commands printed. OSC 52 stays
   off, and the terminfo entry `patina` has no `Ms`. The entry is local
