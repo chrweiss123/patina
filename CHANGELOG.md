@@ -8,6 +8,45 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [3.3.0] - 2027-01-01
+
+Patina 3.3 helps you know a host before you type: the state of a system when you connect, ssh options that survive "Open SSH pane", a note editor for hosts. It also closes what the review of 3.2 left open and ends with a clean-up and a bug hunt over the whole program.
+
+### Highlights
+
+- System state when connecting: the host card of a Linux host shows failed services, full file systems, load, uptime and a needed reboot, read with one constant read-only command. Off by default; you name the hosts.
+- "Open SSH pane" takes over port, user, jump hosts and identity file from a typed ssh command, and a host note editor writes the Markdown note of a host.
+- Password manager table: long URLs are shortened with the whole address as tooltip, and the chosen columns are kept.
+- Safer updates and reports: redirects only to GitHub release hosts; "Report a problem" masks much more.
+
+### Added
+
+- System state: `[checks] state_mode` (off, hosts, all), `state_hosts`, `state_checks`, `state_fs` (50 to 99 %); the right `ssh.state` (policy: `deny = ["ssh.state"]`); the line on the cockpit host card with "Check state" and "Check again"; fuzz target `system_state`.
+- Open SSH pane: `-p`, `-l` or `user@host`, `-J` (up to eight hops) and `-i` are taken over from the running command line (an argument list, no shell); the other options are named in a notice. Fuzz target `ssh_options`.
+- Host note editor ("Host note…", command `hosts.note`): Markdown up to 8000 characters, Ctrl+S, a question before unsaved changes are lost; it saves the entry `Note: <host>` of the inventory.
+- `[secrets] table_columns`: the choice of columns of the password table is kept, with Reset; long URLs are shortened by their display width and the whole address is the tooltip.
+- "What's new" window: resizable, centred, at least 480 x 360.
+- `docs/security-review-3.3.md`.
+
+### Changed
+
+- "Report a problem" also masks folders below home (except hidden Patina and desktop folders), `/mnt` and `/media` paths, the host and user names of saved lists and `~/.ssh/config` (also inside words), MAC addresses, machine and serial numbers, cookie headers, `psk`, `docker login -p`, key fingerprints and public keys, and keys and tokens in links.
+- Context menu: the cards never overlap and stay inside the window (the group moves aside, or takes the place of the menu in a narrow window).
+- Internal clean-up over the whole program: dead code, duplicate helpers, unused dependencies (the main crate no longer lists wasmtime) and stale comments removed.
+
+### Fixed
+
+- The wrap toggle of the preview pane wraps at the width of the pane instead of after about ten columns.
+
+### Security
+
+- The update check and the download follow redirects only hop by hop to https on `github.com`, `api.github.com`, `objects.githubusercontent.com` and `release-assets.githubusercontent.com` (default port, no user info, no IP address, at most five hops). Any other target ends the request before it is made.
+- System state: one constant command, read-only, with no input in it; the answer is read as hostile input (64 KiB, 400 lines). A click without a shared connection uses `BatchMode=yes` and `StrictHostKeyChecking=yes` and writes nothing to `known_hosts`. Presentation mode hides unit names and mount points on the card.
+- The tooltip of the password table no longer shows `user:password@`; addresses without a scheme and with `\` are read the way browsers read them.
+- A command line longer than 64 KiB is not read cut, so "Open SSH pane" no longer loses a typed `-J` or `-i`.
+- The host note editor writes only its own entry, atomically, with mode 600.
+- A review of the new parts, see `docs/security-review-3.3.md`.
+
 ## [3.2.0] - 2027-01-01
 
 Patina 3.2 is a comfort release: a clearer settings window, a new context menu, a table for the password manager and help that is easier to reach. Settings files, vaults and plugins of 3.1 keep working unchanged.
