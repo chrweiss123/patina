@@ -60,6 +60,7 @@ Patina 3.3 helps you know a host before you type: the state of a system when you
 - The host note editor writes only its own entry, atomically, with mode 600.
 - Rekey of the vault no longer leaves the KeePass key file sealed under the old vault key: if the keys cannot be moved to the new key the file is removed and you are told; a failed rekey removes its own copy of the vault with the old key, a working one the copies that unfinished rekeys of the same vault left.
 - Locking a KeePass or Bitwarden source wipes its key at once, even while a read or a `bw` run is in progress.
+- A program can no longer make the terminal core grow without bound through OSC 8 hyperlinks (an OSC 8 string is cut at 4096 bytes; the links of a pane may use 32 MiB until its scrollback is cleared; a link past that prints as plain text) or through zero-width and combining characters (more than 32 in a row are dropped before the core keeps them).
 - Relay library: a device keeps the newer version of a shared object it has already seen when the relay (restored from a backup, or hostile) shows an older one.
 - Copy, screen text and screen share leave out text drawn in the colour of its own background (it was copied along; only the "hidden" attribute was blanked before), as search and links already did.
 - The problem report also masks cookie headers, `psk`, `docker login -p`, key fingerprints and public keys, host names of two labels and the first folder below `/opt`, `/var/www`, `/var/lib` and `/tmp`.
