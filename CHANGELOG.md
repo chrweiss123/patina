@@ -51,6 +51,14 @@ Patina 3.3 helps you know a host before you type: the state of a system when you
 - A reattached kept shell whose full-screen program had written more than the replay ring holds gets the alternate screen, mouse, bracketed-paste, cursor-key, cursor and autowrap modes set again.
 - A character with countless combining marks no longer freezes drawing or screen share (at most 32 marks are drawn).
 - The session service no longer keeps a growing list of ended control connections.
+- A reattached kept shell starts its replay in the modes in force where the kept output begins: a full-screen program that had already ended no longer leaves its screen on the main screen, and the modes 47 and 1047 (which the terminal ignores) are ignored.
+- A character cut by a read boundary after a full row of combining marks no longer lets another row of marks onto the same cell.
+- The host card shows the system state of a pane connected to a host from `~/.ssh/config` with a `User` line (it offered "Check state" instead); "Check state" and "Check again" connect the way the pane does (its `-J` and `-i`), so they use its shared connection.
+- System state says "No reboot needed" only on Debian and Ubuntu; other hosts without `needs-restarting` show "not available".
+- The problem report no longer drops the log lines after a path with an unclosed quote.
+- An unknown entry in `checks.state_checks` is left out with a notice and kept in the backup; the known checks stay.
+- A crash between the vault write of a new key and the new seal of the KeePass key file no longer loses the keys; rekeys that crashed in a row no longer pile up `.prev` copies or block the next one; a Patina still on the old vault key no longer replaces the key file another Patina sealed for the new one.
+- Remote access: a session no longer stalls when both devices start a key update at once and the answer overtakes the other request (after a path switch or on a relay that reorders frames).
 
 ### Security
 
@@ -67,6 +75,20 @@ Patina 3.3 helps you know a host before you type: the state of a system when you
 - Copy, screen text and screen share leave out text drawn in the colour of its own background (it was copied along; only the "hidden" attribute was blanked before), as search and links already did.
 - The problem report also masks cookie headers, `psk`, `docker login -p`, key fingerprints and public keys, host names of two labels and the first folder below `/opt`, `/var/www`, `/var/lib` and `/tmp`.
 - A review of the new parts, see `docs/security-review-3.3.md`.
+- Erasing the history (`CSI 3 J`) on the alternate screen no longer renews the memory budget for hyperlinks; a program switching screens could otherwise grow link memory without bound.
+- The problem report masks the values of the unlocked vault before anything else, so a password that contains the user or host name no longer leaves its other characters in the report.
+- Text drawn in the colour of its own background is also recognised when the two colours are written differently (`ESC[31m` on `ESC[48;5;1m`, a 256-colour on the same true colour): it is not copied, searched or sent to the AI.
+- A pipeline with an ssh command line longer than 64 KiB still counts as remote (file links, reported folders, images over ssh).
+- Restoring a backup with weaker key derivation settings than the vault it replaces needs the tick also when no keyring is available.
+- KeePass: key derivations running at once use at most 1 GiB together, so several large files unlocking with the vault cannot exhaust memory; the gzip stage no longer leaves an unwiped copy of the decrypted data.
+- Passphrase generator: no part of a generated passphrase is left unwiped on the heap.
+- Remote access: a device's direct-path connection closes when its last session ends (refused, revoked, blocked or closed); a paired device or guest could keep all direct-path slots open after its block or end.
+- Remote access: unticking "existing sessions" (or "new sessions" for a shell it started) lets go at once of a kept shell the device has open.
+- Remote access: pairing a blocked device again is refused ("This device is blocked – unblock it first."); a new pairing never lifts a block.
+- Remote access: only the window that runs remote access changes the paired devices; the Devices page of another window only shows them. A block or removal written by another process of yours reaches the running remote end within a second and ends the device's connections; it is never undone by a later write.
+- Remote access: a handshake the session service answered just before the window took over is no longer answered a second time when a relay plays it back.
+- Relay library: a relay that withholds a shared object for a while and then shows an older version of it can no longer bring the old version back to a device that saw the newer one.
+- patina-relay: a revoked access key whose connection was waiting out the brake after a denied address registration ends at the next sweep too.
 
 ## [3.2.0] - 2027-01-01
 
