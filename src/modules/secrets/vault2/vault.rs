@@ -670,17 +670,46 @@ impl Vault {
         self.put_any(name, new)
     }
 
+    /// Replaces the secret `old` by `new` under the name `name` (another case of the same
+    /// name, or another name) in one write: a failing write leaves `old` as it was, never
+    /// neither of the two. `created` is kept.
+    pub fn put_renamed(
+        &mut self,
+        old: &SecretName,
+        name: SecretName,
+        new: NewEntry,
+    ) -> Result<(), Error> {
+        if old.is_reserved() || name.is_reserved() {
+            return Err(Error::NameTaken);
+        }
+        if !self.entries.contains_key(old) {
+            return Err(Error::NoVault);
+        }
+        self.put_as(Some(old), name, new)
+    }
+
     fn put_any(&mut self, name: SecretName, new: NewEntry) -> Result<(), Error> {
+        self.put_as(None, name, new)
+    }
+
+    fn put_as(
+        &mut self,
+        old: Option<&SecretName>,
+        name: SecretName,
+        new: NewEntry,
+    ) -> Result<(), Error> {
         let new = new.validated().map_err(Error::Entry)?;
+        // The secret that is replaced may share the name (in any case); no other one may.
+        let own = old.unwrap_or(&name);
         if self
             .entries
             .keys()
-            .any(|other| *other != name && other.same_ignoring_case(&name))
+            .any(|other| other != own && other.same_ignoring_case(&name))
         {
             return Err(Error::NameTaken);
         }
         let now = now_unix();
-        let (id, created) = match self.entries.get(&name) {
+        let (id, created) = match self.entries.get(old.unwrap_or(&name)) {
             Some((id, old)) => (*id, old.created),
             None => (random()?, now),
         };
@@ -694,6 +723,9 @@ impl Vault {
             used_in: new.used_in,
         };
         self.change_entries(|entries| {
+            if let Some(old) = old {
+                entries.remove(old);
+            }
             entries.insert(name, (id, entry));
         })
     }

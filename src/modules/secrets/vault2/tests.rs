@@ -2339,3 +2339,37 @@ fn a_rekey_says_when_the_keepass_keys_stay_sealed_under_the_old_key() {
     assert!(vault.kdbx_keys().is_err());
     assert!(!rekey_plain(&mut vault).unwrap().keys_not_moved);
 }
+
+#[test]
+fn a_secret_renamed_to_another_case_is_replaced_in_one_write() {
+    let fx = Fixture::new();
+    let (mut vault, _) = fx.create(Cipher::XChaCha20Poly1305);
+    vault.put(name("Db-Pass"), new_entry("1")).unwrap();
+    vault.put(name("other"), new_entry("2")).unwrap();
+    let created = vault.get(&name("Db-Pass")).unwrap().created;
+    let before = vault.status().counter;
+    vault
+        .put_renamed(&name("Db-Pass"), name("db-pass"), new_entry("3"))
+        .unwrap();
+    // One write: a cut between two of them (or a full disk for the second) cannot lose it.
+    assert_eq!(vault.status().counter, before + 1);
+    assert!(vault.get(&name("Db-Pass")).is_none());
+    assert_eq!(vault.get(&name("db-pass")).unwrap().created, created);
+    // Refused without a write: a name of another secret, a secret that is not there.
+    assert_eq!(
+        vault
+            .put_renamed(&name("db-pass"), name("OTHER"), new_entry("4"))
+            .err(),
+        Some(Error::NameTaken)
+    );
+    assert_eq!(
+        vault
+            .put_renamed(&name("nothing"), name("x"), new_entry("4"))
+            .err(),
+        Some(Error::NoVault)
+    );
+    assert_eq!(vault.status().counter, before + 1);
+    let again = fx.open().unwrap();
+    assert_eq!(again.len(), 2);
+    assert!(again.get(&name("db-pass")).is_some());
+}

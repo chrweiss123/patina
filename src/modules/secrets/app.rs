@@ -890,12 +890,7 @@ impl App {
             let vault = self.secrets.vault_mut().ok_or(Error::NoVault)?;
             let before = vault.get(&from).map(entry_again).ok_or(Error::NoVault)?;
             if from.same_ignoring_case(&to) {
-                vault.remove(&from)?;
-                if let Err(err) = vault.put(to, entry_again_of(&before)) {
-                    let _ = vault.put(from, before);
-                    return Err(err);
-                }
-                return Ok(());
+                return vault.put_renamed(&from, to, entry_again_of(&before));
             }
             if vault.get(&to).is_some() {
                 return Err(Error::NameTaken);
@@ -936,16 +931,9 @@ impl App {
                 return Err(Error::NameTaken);
             }
             match renamed {
-                // Another case of the same name: out with the old, in with the new (or back).
+                // Another case of the same name: one write replaces the old by the new.
                 Some(old) if old.same_ignoring_case(&name) => {
-                    let before = vault.get(old).map(entry_again);
-                    vault.remove(old)?;
-                    if let Err(err) = vault.put(name, entry) {
-                        if let Some(before) = before {
-                            let _ = vault.put(old.clone(), before);
-                        }
-                        return Err(err);
-                    }
+                    vault.put_renamed(old, name, entry)?;
                 }
                 Some(old) => {
                     if vault.get(&name).is_some() {
