@@ -1678,7 +1678,7 @@ fn pasted_as_is(pane: &crate::Pane, command: &str) -> bool {
 }
 
 /// `value` masked (presentation mode) before it is cut to one line.
-fn shown_short(value: &str) -> String {
+pub(super) fn shown_short(value: &str) -> String {
     crate::cleantext::one_line_max(&crate::present_view::shown(value), SHOWN_CHARS)
 }
 

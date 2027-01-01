@@ -25,6 +25,7 @@ use crate::fonts;
 use crate::hosts::Host;
 use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
+use crate::modules::checks::app::now_hm;
 use crate::modules::checks::engine::{self as checks, Cancel};
 use crate::modules::checks::state::{self, Failure, Mode, Outcome};
 use crate::overlay;
@@ -490,12 +491,6 @@ fn spawn(key: String, run: u64, job: Job) -> Task<Message> {
             Message::Checks(super::app::Msg::State(Msg::Done { key, run, outcome }))
         },
     )
-}
-
-/// The local time now, "14:05".
-fn now_hm() -> String {
-    let now = crate::clock::now_secs();
-    crate::clock::fmt_hm(now, crate::clock::local_offset(now))
 }
 
 #[cfg(test)]
