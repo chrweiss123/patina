@@ -2695,6 +2695,82 @@ mod tests {
     }
 
     #[test]
+    fn odd_spellings_cannot_smuggle_another_host_past_the_redirect_list() {
+        // What the checker reads is what the client connects to (one parser for both), and
+        // whatever the parser does not take as plain is refused.
+        for bad in [
+            "https://evil.example\\@github.com/x",
+            "https://github.com\\@evil.example/x",
+            "https://evil.example#@github.com/x",
+            "https://evil.example?@github.com/x",
+            "https://github.com:443@evil.example/x",
+            "https://github.com:443:8080/x",
+            "https://github.com:0/x",
+            "https://github.com%2eevil.example/x",
+            "https://github%2ecom/x",
+            "https://github.com%00.evil.example/x",
+            "https://github.com\t.evil.example/x",
+            "https://github.com /x",
+            "https://\u{ff47}ithub.com/x",
+            "https://github.com\u{2024}evil.example/x",
+            "https://github.com。evil.example/x",
+            "https://xn--github-3ya.com/x",
+            "https:github.com/x",
+            "https:///github.com/x",
+            "https:/github.com/x",
+            "HTTPS://evil.example/x",
+            "https://api.github.com.evil.example/x",
+            "https://.github.com/x",
+            "https://objects.githubusercontent.com.evil.example/x",
+            "https://[::ffff:140.82.112.3]/x",
+            "https://0x8c.0x52.0x70.0x03/x",
+            "https://github.com.:443/x",
+            "https://user@github.com/x",
+            ":@github.com",
+        ] {
+            assert!(redirect_allowed(bad).is_err(), "{bad:?}");
+        }
+        // Mixed case and the explicit default port are fine.
+        assert_eq!(
+            redirect_allowed("https://OBJECTS.githubusercontent.COM:443/x"),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_location_is_never_resolved_against_another_host_than_the_current_one() {
+        // A relative target stays on the server that sent it; anything that is not a plain
+        // path is refused before the list even looks at it.
+        let at = "https://github.com/a";
+        for location in [
+            "//evil.example/x",
+            "\\\\evil.example\\x",
+            "/\\evil.example/x",
+            "x",
+            "?a=b",
+            "#x",
+            "HTTPS://evil.example/x",
+            "ftp://github.com/x",
+            "data:text/plain,x",
+            " https://github.com/x",
+        ] {
+            let allowed = redirect_url(at, location).and_then(|next| {
+                assert!(
+                    next.starts_with("https://github.com/") || next.contains("://"),
+                    "{location:?} -> {next:?}"
+                );
+                redirect_allowed(&next).map(|()| next)
+            });
+            if let Ok(next) = allowed {
+                assert!(
+                    next.starts_with("https://github.com/"),
+                    "{location:?} -> {next:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn location_headers_are_absolute_or_a_path_on_the_same_server() {
         let at = "https://github.com/a/b?x=1";
         assert_eq!(

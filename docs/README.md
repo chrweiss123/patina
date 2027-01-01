@@ -138,6 +138,7 @@ for writing plugins.
 - [Security review of 3.0](security-review-3.md): the independent reviews of the rebuild: findings, fixes, what is left
 - [Security review of 3.1](security-review-3.1.md): the review of what is new in 3.1: findings, fixes, the limits that remain
 - [Security review of 3.2](security-review-3.2.md): the review of what is new in 3.2 (so far: the KeePass keys beside the vault)
+- [Security review of 3.3](security-review-3.3.md): the review of what is new in 3.3 (system state, ssh options of a typed command, host notes, updater redirects, report masking)
 - [The layout tree](layout-tree.md): windows, pages, splits, stacks, docks and what is saved
 - [The shell widgets](shell-widgets.md): how the layout tree is drawn: split, tabs, docks, pane frame, drop zones
 
