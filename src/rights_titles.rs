@@ -89,6 +89,7 @@ pub const TITLES: &[(&str, &str)] = &[
     ("evidence.record", "Record evidence logs"),
     ("session.persist", "Keep shells running in the background"),
     ("ssh.share", "Share ssh connections"),
+    ("ssh.state", "Read the system state of a host over ssh"),
     ("tmux.connect", "Connect with tmux"),
     ("library.use", "Use a team library"),
     ("remote.relay.connect", "Connect to a relay"),

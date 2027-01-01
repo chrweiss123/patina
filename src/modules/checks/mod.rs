@@ -15,6 +15,8 @@ pub mod engine;
 mod module;
 pub mod profiles;
 pub mod settings;
+pub mod state;
+pub(crate) mod state_app;
 
 pub(super) use module::MODULE;
 

@@ -508,6 +508,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "system_state"
+path = "fuzz_targets/system_state.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "host_info"
 path = "fuzz_targets/host_info.rs"
 test = false

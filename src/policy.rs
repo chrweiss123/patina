@@ -300,6 +300,8 @@ pub enum Locked {
     ClipboardHistory,
     /// Hosts: shared ssh connections (`deny ssh.share`).
     ConnectionSharing,
+    /// Hosts: the system state when connecting (`deny ssh.state`).
+    ConnectionState,
 }
 
 /// The rights engine of one policy, made once. Equal when the rules are equal.
@@ -607,6 +609,7 @@ impl Policy {
             Locked::PersistentSessions => !self.allows("session.persist", None),
             Locked::ClipboardHistory => !self.allows("clipboard.history", None),
             Locked::ConnectionSharing => !self.allows("ssh.share", None),
+            Locked::ConnectionState => !self.allows("ssh.state", None),
         }
     }
 

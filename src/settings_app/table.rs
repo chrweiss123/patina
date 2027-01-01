@@ -304,6 +304,18 @@ const GROUP_LAYOUT: &[(&str, &str)] = &[
     ("distributed", "Grid, spread over tabs"),
     ("single_tab", "All in one tab"),
 ];
+const STATE_MODES: &[(&str, &str)] = &[
+    ("off", "Off"),
+    ("hosts", "For host patterns"),
+    ("all", "For all systems"),
+];
+const STATE_CHECKS: &[(&str, &str)] = &[
+    ("services", "Failed services"),
+    ("disks", "Full file systems"),
+    ("load", "System load"),
+    ("uptime", "Uptime"),
+    ("reboot", "Reboot needed"),
+];
 const CLOCKS: &[(&str, &str)] = &[("utc", "UTC"), ("local", "Local time")];
 const UNLOCKED_HOURS: &[(&str, &str)] =
     &[("4", "4 h"), ("8", "8 h"), ("12", "12 h"), ("24", "24 h")];
@@ -615,6 +627,24 @@ pub(super) const ROWS: &[Row] = &[
     row("checks.off", "checks", C::HostChecks, "Connection checks")
         .kind(K::Texts)
         .group("Connection checks"),
+    // System state when connecting (see `modules/checks/state.rs`)
+    row("checks.state_mode", "checks", C::HostChecks, "Read the system state of Linux hosts").words("health zustand")
+        .kind(K::Choice(STATE_MODES))
+        .lock("settings.pin.connection-state")
+        .group("System state when connecting")
+        .help("One read-only command over the open ssh connection when a pane connects; the result shows on the host card. Without a shared connection the host card offers a button instead."),
+    row("checks.state_hosts", "checks", C::HostChecks, "For these hosts")
+        .kind(K::Text)
+        .group("System state when connecting")
+        .help("Host name patterns or tag:name, group:name, separated by commas, e.g. web-*."),
+    row("checks.state_checks", "checks", C::HostChecks, "What to look at")
+        .kind(K::Set(STATE_CHECKS))
+        .group("System state when connecting"),
+    row("checks.state_fs", "checks", C::HostChecks, "Flag file systems above")
+        .kind(K::Int(50, 99, 1))
+        .when("setting.checks.state_checks")
+        .group("System state when connecting")
+        .help("Percent used."),
     // Broadcast
     row("broadcast.live_pattern", "hosts", C::Hosts, "Live host pattern")
         .kind(K::Text)

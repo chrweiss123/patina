@@ -1109,6 +1109,32 @@ every key.
   clone inside is written by git under that folder. Only counts and kinds are
   logged.
 
+## System state when connecting (3.3)
+
+- **One constant command, read-only.** The host card can show the state of a Linux host (failed
+  services, full file systems, load, uptime, reboot needed). On the host runs exactly `sh -c
+  '<script>'` with a script that is a constant in the program (`modules/checks/state.rs`,
+  `COMMAND`): it reads `uname -s`, `nproc`, `/proc/loadavg`, `/proc/uptime`, `systemctl --failed`,
+  `df -P -k`, `/var/run/reboot-required` and `needs-restarting -r`; it writes only to `/dev/null`
+  and installs and changes nothing. No host name, user name, setting or other input is ever put
+  into it, so there is nothing to quote or escape; a test checks that the text has no `'`, `!` or
+  backslash (it passes through the login shell of the host, whatever it is), writes only to
+  `/dev/null` and is not flagged by the live-host protection, and runs it in bash, busybox and fish.
+  On anything but Linux the script stops after `uname -s`.
+- **Only over the channel of the user's choice.** By itself only as a second session of Patina's
+  shared ssh connection of a pane (`engine::exec_agent`: every way to log in is off, so it cannot
+  open a connection of its own), once per connection, and only for hosts the setting names
+  (off by default). On a click without a shared connection it runs over one connection of its own
+  with `BatchMode=yes` (no question of any kind, no password), `StrictHostKeyChecking=yes` (an unknown or changed host key ends it) and nothing written to `known_hosts`, no
+  forwarding, agent or X11, no local or remote command of the ssh configuration, 5 seconds to
+  connect; host and user are the validated arguments of any host pane, no shell runs on this
+  computer. The system policy can forbid it (`deny = ["ssh.state"]`).
+- **The answer is hostile input.** Read with at most 64 KiB and 400 lines of 1 KiB, known line
+  kinds only, numbers range-checked, at most 50 units and 64 file systems, names cut to one short
+  line, the error output of the session ignored; a fuzz target (`system_state`) covers the parser.
+  Nothing in it runs, opens or is sent anywhere. 10 seconds, no retry, one run per host at a
+  time, the result kept 5 minutes per host identity. Presentation mode masks what is shown.
+
 ## Host info (2.1)
 
 - **Text from others is only shown.** A host info entry may come from a team

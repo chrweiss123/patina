@@ -149,6 +149,14 @@ pub struct Settings {
     pub interval_minutes: u32,
     /// Keys of checks that are switched off (for every profile that has them).
     pub off: Vec<String>,
+    /// System state when connecting (see `state.rs`): for which hosts it runs by itself.
+    pub state_mode: crate::modules::checks::state::Mode,
+    /// Host name patterns (as `hosts`) of the mode "for host patterns".
+    pub state_hosts: String,
+    /// The state checks that are switched on (keys of `state::Check`).
+    pub state_checks: Vec<String>,
+    /// File systems above this many percent are flagged.
+    pub state_fs: u32,
 }
 
 impl Default for Settings {
@@ -158,6 +166,13 @@ impl Default for Settings {
             lists: String::new(),
             interval_minutes: INTERVAL_MINUTES.0,
             off: Vec::new(),
+            state_mode: crate::modules::checks::state::Mode::Off,
+            state_hosts: String::new(),
+            state_checks: crate::modules::checks::state::Check::ALL
+                .iter()
+                .map(|check| check.key().to_owned())
+                .collect(),
+            state_fs: crate::modules::checks::state::FS_THRESHOLD.0,
         }
     }
 }
@@ -611,7 +626,7 @@ impl Cancel {
 
 /// How one program ended.
 #[derive(Debug, PartialEq, Eq)]
-enum Ended {
+pub(crate) enum Ended {
     /// Its exit code (`None`: a signal) and stdout (already cleaned).
     Exit(Option<i32>, String),
     TimedOut,
@@ -635,7 +650,7 @@ fn run_program(
 
 /// [`run_program`]; with `stderr` the error output of the program (at most `max` bytes more)
 /// follows the output in what is returned.
-fn run_program_with(
+pub(crate) fn run_program_with(
     program: &str,
     args: &[String],
     timeout: Duration,

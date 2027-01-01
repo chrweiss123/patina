@@ -1,0 +1,11 @@
+Z@patina 1
+os Linux
+cores 4
+load 0.52 0.40 0.30 1/345 12345
+up 123456.78 400000.00
+S yes
+U apt-daily.service loaded failed failed apt-daily
+F Filesystem 1024-blocks Used Available Capacity Mounted on
+F /dev/sda2 102626232 96000000 6600000 94% /
+F tmpfs 1631032 1500 1629532 1% /run
+R yes

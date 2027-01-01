@@ -72,6 +72,8 @@ pub(crate) struct PaneChecks {
     last: Option<Instant>,
     /// "Run now" was asked for (runs at the next look, or after the running one).
     soon: bool,
+    /// The system state was looked at for this connection (or is not due), see `state_app.rs`.
+    pub(crate) state_tried: bool,
     /// The card is open.
     pub(crate) card: bool,
     /// The suggested issue is shown for review.
@@ -129,6 +131,8 @@ pub(crate) struct State {
     /// Tests: the fake ssh run instead of the real one.
     #[cfg(test)]
     pub(crate) fake_ssh: Option<std::path::PathBuf>,
+    /// The system state's results and runs (see `state_app.rs`).
+    pub(crate) state: super::state_app::Runs,
 }
 
 #[derive(Clone, Debug)]
@@ -150,6 +154,8 @@ pub enum Msg {
     OpenIssue(PaneId),
     /// The profiles were loaded (with the warnings about the user's files).
     Loaded(Arc<Profiles>, Vec<String>),
+    /// The system state on the host card (`state_app.rs`).
+    State(super::state_app::Msg),
 }
 
 fn ticks() -> impl iced::futures::Stream<Item = Message> {
@@ -162,7 +168,7 @@ impl App {
         if !self.modules.is_enabled(super::ID) {
             return Subscription::none();
         }
-        if self.checks_subscription_on() || self.checks_shown() {
+        if self.checks_subscription_on() || self.checks_shown() || self.state_wanted() {
             Subscription::run(ticks)
         } else {
             Subscription::none()
@@ -180,7 +186,11 @@ impl App {
             return Task::none();
         }
         match msg {
-            Msg::Tick => self.checks_tick(Instant::now()),
+            Msg::Tick => {
+                let now = Instant::now();
+                Task::batch([self.state_tick(now), self.checks_tick(now)])
+            }
+            Msg::State(msg) => self.state_message(msg),
             Msg::Done { pane, run, outcome } => {
                 self.checks_done(pane, run, outcome);
                 // A place became free: a run that waited for it starts now.
@@ -363,6 +373,7 @@ impl App {
             }
         }
         self.checks.lists = None;
+        self.checks.state.clear();
     }
 
     /// The checks of the Linux profiles, for the switches in the settings: those of the loaded
@@ -774,4 +785,4 @@ fn done_view<'a>(id: PaneId, shown: &'a Shown, at: &str, issue: bool) -> Vec<Ele
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

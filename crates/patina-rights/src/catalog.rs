@@ -272,6 +272,7 @@ const ROWS: &[Row] = &[
     ("evidence.record", A, D, D, D, USER_ONLY, NO_ROLES),
     ("session.persist", A, D, D, D, USER_ONLY, NO_ROLES),
     ("ssh.share",       A, D, D, D, USER_ONLY, NO_ROLES),
+    ("ssh.state",       A, D, D, D, USER_ONLY, NO_ROLES),
     ("tmux.connect",    A, D, D, D, USER_ONLY, NO_ROLES),
     ("library.use",     A, D, D, D, NAMED | USER_ONLY, NO_ROLES),
     // Remote access, sharing, relays.
