@@ -43,6 +43,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # A crate download is tried again on a network hiccup (cargo's default is 3 tries).
+  CARGO_NET_RETRY: '10'
   # Keep these in step with ci.yml (ci/test_workflows.py checks it).
   RUST_TOOLCHAIN: '1.93.1'
   RUSTUP_VERSION: '1.29.4'
@@ -92,8 +94,8 @@ jobs:
     runs-on: ${{ (github.event_name == 'pull_request' || github.ref_type == 'tag' || !vars.CI_RUNNER) && 'ubuntu-latest' || vars.CI_RUNNER }}
     timeout-minutes: 60
     # No debug info (a panic still names the file and line): with it rustc needs about 5 GB for
-    # the test binary of patina, twice at once with the binary itself, above the 11 GiB of a
-    # self-hosted runner container.
+    # the test binary of patina, twice at once with the binary itself plus a linker; that went
+    # above the 11 GiB the self-hosted runner containers had then (16 GiB now, as on GitHub).
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
     strategy:
@@ -121,12 +123,15 @@ jobs:
             "$NEXTEST_SHA256" cargo-nextest
       - name: Install zsh and fish (their shell-integration tests run when present), D-Bus and GNOME Keyring (the keyring tests, on a private bus)
         if: runner.environment == 'github-hosted'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh fish gnome-keyring dbus-daemon
+        run: sudo apt-get -o Acquire::Retries=5 update -qq && sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends zsh fish gnome-keyring dbus-daemon
       - name: Run tests
         env:
           RUSTFLAGS: -D warnings
           PATINA_TEST_KEYRING: required
-        run: cargo nextest run --locked --profile ci --partition 'count:${{ matrix.part }}/3'
+        run: cargo nextest run --locked --profile ci --partition 'count:${{ matrix.part }}/3' 2>&1 | tee "$RUNNER_TEMP/nextest.log"
+      - name: Warn about tests that passed only on the second try
+        if: always()
+        run: bash ci/flaky-warnings.sh "$RUNNER_TEMP/nextest.log"
       # The example plugins of examples/plugins (a workspace of its own, small): alarm-list in
       # Rust (built for WebAssembly, made a component) and status-counter in JavaScript (jco,
       # pinned in its package-lock.json, install scripts off), for the tests of the plugin host
@@ -230,8 +235,11 @@ jobs:
             bash -euo pipefail -c '
               bash ci/install-rust.sh
               export PATH="$CARGO_HOME/bin:$PATH"
-              cargo nextest run --locked --profile ci
+              cargo nextest run --locked --profile ci 2>&1 | tee nextest.log
             '
+      - name: Warn about tests that passed only on the second try
+        if: always()
+        run: bash ci/flaky-warnings.sh nextest.log
 
   fuzz-seeds:
     name: 2 · Fuzz targets over their seeds (stable)

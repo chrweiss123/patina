@@ -54,6 +54,7 @@ Patina 3.3 helps you know a host before you type: the state of a system when you
 
 ### Security
 
+- patina-relay: a revoked access key whose connection was waiting out the brake after a failed team request (up to 5 minutes) or the bandwidth limit kept that connection until the wait was over; it now ends at the next sweep like any other.
 - The update check and the download follow redirects only hop by hop to https on `github.com`, `api.github.com`, `objects.githubusercontent.com` and `release-assets.githubusercontent.com` (default port, no user info, no IP address, at most five hops). Any other target ends the request before it is made.
 - System state: one constant command, read-only, with no input in it; the answer is read as hostile input (64 KiB, 400 lines). A click without a shared connection uses `BatchMode=yes` and `StrictHostKeyChecking=yes` and writes nothing to `known_hosts`. Presentation mode hides unit names and mount points on the card.
 - The tooltip of the password table no longer shows `user:password@`; addresses without a scheme and with `\` are read the way browsers read them.

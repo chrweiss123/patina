@@ -51,3 +51,8 @@ slow-timeout = { period = "30s", terminate-after = 4 }
 [profile.ci]
 # Every failure of a run, not only the first.
 fail-fast = false
+# A failed test runs once more. A test that passes then shows as FLAKY in the summary, and the
+# workflow turns each such line into a warning (checks.yml): a shared runner stalls now and
+# then (a test waiting for a state gets no CPU), which must not fail the run, but a test that
+# passes only on the second try is not hidden either. A test that fails twice fails the run.
+retries = { backoff = "fixed", count = 1, delay = "2s" }

@@ -55,6 +55,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # A crate download is tried again on a network hiccup (cargo's default is 3 tries).
+  CARGO_NET_RETRY: '10'
   # RUST_TOOLCHAIN and RUSTUP_* also in checks.yml and docs.yml (ci/test_workflows.py).
   RUST_TOOLCHAIN: '1.93.1'
   # Oldest supported glibc (AlmaLinux 9)
@@ -141,7 +143,7 @@ jobs:
             "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v${CARGO_LLVM_COV_VERSION}/cargo-llvm-cov-x86_64-unknown-linux-musl.tar.gz" \
             "$CARGO_LLVM_COV_SHA256" cargo-llvm-cov
       - name: Install zsh and fish (their shell-integration tests run when present), D-Bus and GNOME Keyring (the keyring tests, on a private bus)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends zsh fish gnome-keyring dbus-daemon
+        run: sudo apt-get -o Acquire::Retries=5 update -qq && sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends zsh fish gnome-keyring dbus-daemon
       - name: Run the tests with coverage
         env:
           RUSTFLAGS: -D warnings
@@ -234,8 +236,8 @@ jobs:
           shared-key: stress
       - name: Install the programs under test
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends vttest tmux screen vim neovim htop btop \
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends vttest tmux screen vim neovim htop btop \
             less mc nano fzf ncurses-bin python3 fonts-noto-color-emoji fonts-noto-cjk
       - name: Build the tests (profile stress)
         env:
@@ -550,10 +552,10 @@ jobs:
         run: cargo build --profile profiling --locked
       - name: Install sway, wtype and perf
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends sway wtype linux-tools-common
-          sudo apt-get install -y -qq --no-install-recommends "linux-tools-$(uname -r)" \
-            || sudo apt-get install -y -qq --no-install-recommends linux-tools-azure
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends sway wtype linux-tools-common
+          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends "linux-tools-$(uname -r)" \
+            || sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends linux-tools-azure
           sudo sysctl -w kernel.perf_event_paranoid=1
       - name: Measure with perf record
         run: |
@@ -635,10 +637,10 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "plain=${plain}" >> "$GITHUB_OUTPUT"
       - name: Install tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq rpm desktop-file-utils groff-base
+        run: sudo apt-get -o Acquire::Retries=5 update -qq && sudo apt-get -o Acquire::Retries=5 install -y -qq rpm desktop-file-utils groff-base
       - name: Download appimagetool (pinned version, verified checksum)
         run: |
-          curl -fsSL -o appimagetool.AppImage "$APPIMAGETOOL_URL"
+          curl --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 -fsSL -o appimagetool.AppImage "$APPIMAGETOOL_URL"
           echo "$APPIMAGETOOL_SHA256  appimagetool.AppImage" | sha256sum -c -
           chmod +x appimagetool.AppImage
       - name: Build packages
@@ -994,7 +996,7 @@ jobs:
           path: bin
       - name: Install sway, wtype and minisign
         # wtype types the keys of the latency measurement; without it only that is missing.
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends sway wtype minisign
+        run: sudo apt-get -o Acquire::Retries=5 update -qq && sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends sway wtype minisign
       - name: Download and verify the baseline releases
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1086,8 +1088,8 @@ jobs:
           path: plugin-examples-raw
       - name: Install tools
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
             apt-utils createrepo-c rpm gnupg minisign shellcheck
       - name: Build the official plugin repository (dry run, throwaway key)
         run: |
@@ -1185,8 +1187,8 @@ jobs:
       - name: Install and run (deb)
         if: matrix.kind == 'deb'
         run: |
-          apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ./out/patina_*_amd64.deb
+          apt-get -o Acquire::Retries=5 update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y -qq ./out/patina_*_amd64.deb
           patina --version
           test -f /usr/share/applications/io.github.chrweiss123.Patina.desktop
           # The AppArmor profile of the pane VPN (packaging/apparmor), kept as a conffile.
@@ -1305,17 +1307,17 @@ jobs:
       - name: apt
         if: matrix.kind == 'apt'
         run: |
-          apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ca-certificates
+          apt-get -o Acquire::Retries=5 update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y -qq ca-certificates
           install -d -m 0755 /etc/apt/keyrings
           cp packaging/repo/patina-repo.asc /etc/apt/keyrings/patina.asc
           printf 'Types: deb\nURIs: %s/apt\nSuites: stable\nComponents: main\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/patina.asc\n' \
             "$REPO" > /etc/apt/sources.list.d/patina.sources
-          apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "patina=$OLD"
+          apt-get -o Acquire::Retries=5 update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y -qq "patina=$OLD"
           test "$(dpkg-query -W -f='${Version}' patina)" = "$OLD"
           sh ci/upgrade-check.sh before "$OLD"
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ./out/patina_*_amd64.deb
+          DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y -qq ./out/patina_*_amd64.deb
           test "$(dpkg-query -W -f='${Version}' patina)" = "$(sh packaging/pkg-version.sh deb "$VERSION")"
           sh ci/upgrade-check.sh after "$VERSION"
       - name: dnf
@@ -1339,8 +1341,8 @@ jobs:
           # The repository's database lists only its newest package: the old one by its file,
           # checked against its signature first.
           pkg="patina-$OLD-1-x86_64.pkg.tar.zst"
-          curl -fsSLO "$REPO/arch/x86_64/$pkg"
-          curl -fsSLO "$REPO/arch/x86_64/$pkg.sig"
+          curl --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 -fsSLO "$REPO/arch/x86_64/$pkg"
+          curl --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 -fsSLO "$REPO/arch/x86_64/$pkg.sig"
           pacman-key --verify "$pkg.sig" "$pkg"
           pacman -Sy --noconfirm --needed wayland libxkbcommon
           pacman -U --noconfirm "./$pkg"
@@ -1406,8 +1408,8 @@ jobs:
             exit 1
           fi
           sources "$PWD/site"
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq patina
+          apt-get -o Acquire::Retries=5 update
+          DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y -qq patina
           patina --version
           test "$(dpkg-query -W -f='${Version}' patina)" = "$VERSION"
           apt-cache madison patina

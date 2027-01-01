@@ -2309,7 +2309,8 @@ for a change to the documentation alone only the documentation checks):
   script could make the green mark of a branch run false until the next restart (see
   `ci/runner/README.md`); it finds no secret.
 - The test suite (cargo-nextest, every test in a process of its own, a time limit per
-  test), with zsh and fish installed for the shell
+  test; in CI a failed test runs once more, and one that passes only then is a warning of
+  the run, never hidden), with zsh and fish installed for the shell
   integration tests, and again on Arch Linux with German as the system
   language, bash as `/bin/sh` and an unprivileged user. The keyring tests run
   against a temporary GNOME Keyring on a private D-Bus, the network tests

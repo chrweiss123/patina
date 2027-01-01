@@ -400,6 +400,44 @@ fn register(dev: &mut Dev) -> Result<(), Error> {
     dev.client.register(&key, &key).map(|_| ())
 }
 
+/// A connection waiting out the brake after a failed team request is still ended at once
+/// when its access key is revoked (the brake may last minutes).
+#[test]
+fn a_revoked_key_ends_its_connection_also_while_it_is_braked() {
+    let relay = start("[limits]\nbrake_base_secs = 120\nbrake_max_secs = 120\n");
+    let mut dev = relay.join();
+    let wrong = AdminCode::generate().unwrap();
+    let genesis = Action::Genesis {
+        settings: Settings::default(),
+    };
+    let s = status(&mut dev);
+    let p =
+        Proposal::sign_as_actor(&dev.key, &relay.fp, s.next_seq, s.head, now(), genesis).unwrap();
+    let request = Request::Append {
+        proposal: p,
+        admin_code: Some(wrong),
+    };
+    // The client gives up after its own timeout; the relay's session sleeps in the brake.
+    let asking = std::thread::spawn(move || {
+        let _ = dev.client.team_request(7, &request.encode());
+    });
+    let end = Instant::now() + Duration::from_secs(20);
+    while !relay.logs().contains("team request failed") {
+        assert!(Instant::now() < end, "no failed team request");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(relay.store().revoke("dev").unwrap());
+    let revoked = Instant::now();
+    while !relay.logs().contains("session key=") {
+        assert!(
+            revoked.elapsed() < Duration::from_secs(30),
+            "the braked connection outlived the revocation"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    asking.join().unwrap();
+}
+
 #[test]
 fn activation_with_the_admin_code_and_the_approval_queue() {
     let relay = start("[limits]\nbrake_base_secs = 1\nbrake_max_secs = 1\n");

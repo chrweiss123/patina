@@ -490,8 +490,12 @@ impl Relay {
                         let mut state = self.state.lock().unwrap();
                         state.buckets.get_mut(&key).map_or(Duration::ZERO, |b| b.take(frame.len(), last))
                     };
+                    // A revocation does not wait for the throttle either.
                     if !wait.is_zero() {
-                        sleep(wait).await;
+                        tokio::select! {
+                            _ = sleep(wait) => {}
+                            _ = revoked.changed() => break 'session,
+                        }
                     }
                     match RelayFrame::decode(&frame).ok().map(|f| self.handle(f, conn, &key, &tx, &mut mine, transcript)) {
                         Some(Step::Reply(reply)) => reply,
@@ -499,7 +503,10 @@ impl Relay {
                             if failed_attempt {
                                 let wait = self.state.lock().unwrap().brake.fail(ip, Instant::now());
                                 self.log(&format!("team request failed key={id}"));
-                                sleep(wait).await;
+                                tokio::select! {
+                                    _ = sleep(wait) => {}
+                                    _ = revoked.changed() => break 'session,
+                                }
                             }
                             Some(reply)
                         }

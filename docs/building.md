@@ -37,7 +37,9 @@ floors in `.github/coverage-floors.txt`.
 tests of the CI scripts, the tests in English and in German (cargo-nextest, with a temporary
 home folder),
 the fuzz targets over their seeds and, when the documentation changed, the two books without
-warnings. Run it before every push and push only when it ends with "all green".
+warnings. Run it before every push and push only when it ends with "all green". It runs
+every test once: CI runs a failed test a second time and marks one that passes then as a
+warning ("Flaky test"), so a test that fails here but passes in CI still needs a look.
 `--full` adds the documentation, cargo-deny, cargo-audit and the example plugins.
 
 `scripts/gui-headless.sh BINARY [OLD_VAULT PASSWORD]` starts a (debug) binary under Xvfb with

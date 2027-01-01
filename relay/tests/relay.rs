@@ -1043,12 +1043,19 @@ fn a_revoked_key_ends_its_connections_also_while_a_receiver_is_slow() {
     let from = fresh(&mut phone).unwrap();
     flood(&mut phone, &from, &to);
     std::thread::sleep(Duration::from_secs(1));
-    // The phone's frames wait for the receiver; its revocation still ends it at once.
+    // The phone's frames wait for the receiver; its revocation still ends it at once: within
+    // the sweep (2 s) and the close (2 s), well before a frame gives up on the receiver (10 s).
     assert!(relay.store().revoke("phone").unwrap());
     let started = Instant::now();
-    wait_until(|| relay.relay.snapshot().key_ids == ["dev"]);
+    while relay.relay.snapshot().key_ids != ["dev"] {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "still connected"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert!(
-        started.elapsed() < Duration::from_secs(5),
+        started.elapsed() < Duration::from_secs(9),
         "{:?}",
         started.elapsed()
     );

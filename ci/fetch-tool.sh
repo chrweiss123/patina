@@ -14,7 +14,8 @@ strip="${4:-0}"
 
 tools="$RUNNER_TEMP/tools"
 archive="$RUNNER_TEMP/tool-archive.tar.gz"
-curl -fsSL -o "$archive" "$url"
+# A failed download is tried again (a network hiccup must not fail the job); the checksum decides.
+curl --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 -fsSL -o "$archive" "$url"
 echo "$sha256  $archive" | sha256sum -c -
 mkdir -p "$tools"
 tar -xzf "$archive" -C "$tools" --strip-components="$strip" "$member"

@@ -7302,9 +7302,11 @@ mod tests {
         std::thread::spawn(move || {
             let _ = done.send(save(&file, &custom(), &mut Backups::default()));
         });
+        // A save that waits for the FIFO waits forever: 30 s tells it apart from a runner that
+        // stalls under load.
         let saved = finished
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .expect("the save did not wait for the FIFO");
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("the save waited for the FIFO");
         assert_eq!(saved.unwrap(), Saved::BackedUp(fifo));
         assert!(fs::symlink_metadata(&backup).unwrap().file_type().is_file());
         assert_eq!(fs::read_to_string(&backup).unwrap(), original);

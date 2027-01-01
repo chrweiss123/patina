@@ -4,4 +4,4 @@ Description=Restart of the idle CI runner containers
 [Service]
 Type=oneshot
 # A runner that works is left alone until the next night.
-ExecStart=/bin/sh -c 'for i in 1 2 3 4; do /usr/bin/docker exec ghci-runner-$i pgrep -f Runner.Worker >/dev/null || /usr/bin/systemctl restart ghci-runner@$i.service; done'
+ExecStart=/bin/sh -c 'for i in 1 2 3; do /usr/bin/docker exec ghci-runner-$i pgrep -f Runner.Worker >/dev/null || /usr/bin/systemctl restart ghci-runner@$i.service; done'
