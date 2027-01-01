@@ -1795,6 +1795,13 @@ Patina 3.1 stores the vault in a new format ([description](docs/vault-format.md)
   Patina on (`PR_SET_DUMPABLE 0`, soft `RLIMIT_CORE` 0), so the password typed into the unlock
   dialog is covered too.
 
+- **KeePass keys beside the vault (3.2).** "Unlock with the vault" keeps the composite key of a KeePass
+  file in `vault2.kdbx-keys` next to the vault, never as a record of the vault (a Patina 3.1 would call
+  such a vault damaged). XChaCha20-Poly1305 with a key commitment under a sub-key of its own
+  (HKDF-SHA-512 of the vault key), the vault id in the key derivation and the associated data, a fresh
+  salt and nonce per write, mode 600, read only while the vault is unlocked. A file of another vault
+  or a changed one is refused with a message and leaves the vault untouched. A stale copy of the same
+  vault's file is accepted (see [the review](docs/security-review-3.2.md)). Not part of backups.
 - **Second factors.** A security key is one more lock: the FIDO2 `hmac-secret` answer is mixed into the
   key of a password lock or opens a lock of its own. The descriptor (credential id, public key, salt) is
   decoded strictly and sits in the authenticated part of the file. The libfido2 client is the same
