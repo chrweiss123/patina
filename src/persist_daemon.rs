@@ -723,7 +723,15 @@ fn greet(shared: &Shared, conn: &Conn, buf: &mut [u8]) -> Option<Role> {
 
 fn control_loop(shared: &Arc<Shared>, conn: Conn, buf: &mut [u8]) {
     let conn = Arc::new(conn);
-    shared.registry().controls.push(Arc::downgrade(&conn));
+    {
+        // Those of connections that ended are let go here, or the list grows for as long as
+        // the service lives.
+        let mut registry = shared.registry();
+        registry
+            .controls
+            .retain(|control| control.strong_count() > 0);
+        registry.controls.push(Arc::downgrade(&conn));
+    }
     if conn.sock.set_timeouts(None, Some(SEND_WAIT * 5)).is_err() {
         return;
     }
@@ -1790,6 +1798,25 @@ mod tests {
             assert!(head.contains(mode), "{mode:?} is not restored: {head:?}");
         }
         pane.send(&ToDaemon::Kill);
+    }
+
+    #[test]
+    fn the_list_of_control_connections_does_not_grow_with_every_connection() {
+        let (_tmp, dir) = runtime();
+        let handle = serve(config(&dir)).unwrap();
+        for _ in 0..40 {
+            let mut control = Client::greeted(&dir, Role::Control);
+            assert!(control.list().is_empty());
+        }
+        let mut last = Client::greeted(&dir, Role::Control);
+        assert!(last.list().is_empty());
+        // The ended ones are let go when the next connection comes (its thread may still be
+        // on its way out for a moment: wait for the count to settle).
+        assert!(wait_until(Duration::from_secs(5), || {
+            let mut again = Client::greeted(&dir, Role::Control);
+            again.list();
+            handle.shared.registry().controls.len() <= 4
+        }));
     }
 
     #[test]

@@ -3284,7 +3284,9 @@ mod tests {
             let first = &drawn.first().expect("text is drawn").1;
             assert!(first.starts_with('a'));
             assert_eq!(first.chars().count(), 1 + MAX_MARKS, "{ligatures}");
-            assert!(drawn.iter().any(|(col, text)| *col == 1 && text.starts_with('b')));
+            assert!(drawn
+                .iter()
+                .any(|(col, text)| *col == 1 && text.starts_with('b')));
         }
     }
 
