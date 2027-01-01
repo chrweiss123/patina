@@ -113,8 +113,9 @@ const SAME_COLOUR_CHANNEL: u8 = 4;
 /// Whether the cell's character does not show: hidden (SGR 8), or drawn in the colour of its
 /// own background (the same colour value, or two true colours that differ by at most
 /// [`SAME_COLOUR_CHANNEL`] in each channel). A dim cell is drawn in a darker colour that may
-/// show, so it counts as shown. Colours that only resolve to the same through the palette
-/// (`ESC[30m` on a true black) are not looked at.
+/// show, so it counts as shown. One colour in two spellings is the same colour (`ESC[31m` on
+/// `ESC[48;5;1m`, `ESC[38;5;196m` on a true red); colours that only resolve to the same through
+/// the palette (`ESC[30m` on a true black) are not looked at.
 pub(crate) fn not_shown(cell: &Cell) -> bool {
     if cell.flags.contains(Flags::HIDDEN) {
         return true;
@@ -122,13 +123,27 @@ pub(crate) fn not_shown(cell: &Cell) -> bool {
     if cell.flags.contains(Flags::DIM) {
         return false;
     }
-    match (cell.fg, cell.bg) {
+    match (fixed_colour(cell.fg), fixed_colour(cell.bg)) {
         (Color::Spec(fg), Color::Spec(bg)) => {
             fg.r.abs_diff(bg.r) <= SAME_COLOUR_CHANNEL
                 && fg.g.abs_diff(bg.g) <= SAME_COLOUR_CHANNEL
                 && fg.b.abs_diff(bg.b) <= SAME_COLOUR_CHANNEL
         }
         (fg, bg) => fg == bg,
+    }
+}
+
+/// `color` in the one spelling every palette agrees on: the 16 ANSI colours by their number
+/// (named or indexed), the other 240 indexed colours as their fixed value.
+fn fixed_colour(color: Color) -> Color {
+    match color {
+        Color::Named(named) if (named as usize) < 16 => Color::Indexed(named as u8),
+        Color::Indexed(index) if index >= 16 => Color::Spec(colors::rgb_for_index_in(
+            colors::palette(),
+            usize::from(index),
+            &alacritty_terminal::term::color::Colors::default(),
+        )),
+        other => other,
     }
 }
 
