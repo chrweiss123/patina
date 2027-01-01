@@ -214,7 +214,9 @@ impl InventoryApp {
     /// the window gets the focus. Whether anything changed.
     pub fn refresh(&mut self) -> bool {
         let mut changed = false;
-        if self.path.is_some() && self.stamp != self.path.as_deref().and_then(inventory_import::stamp) {
+        if self.path.is_some()
+            && self.stamp != self.path.as_deref().and_then(inventory_import::stamp)
+        {
             self.read_store();
             changed = true;
         }
