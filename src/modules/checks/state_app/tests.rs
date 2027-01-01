@@ -79,6 +79,7 @@ fn launch(name: &str) -> Launch {
         host: name.to_owned(),
         user: Some("ops".to_owned()),
         connect: hosts::Connect::Ssh,
+        extras: Default::default(),
     }
 }
 
