@@ -1043,16 +1043,14 @@ impl Run<'_, '_> {
             let listed = self.list(folder)?;
             let ids: BTreeSet<ObjectId> = listed.iter().map(|i| i.object).collect();
             let before = objects.of(&folder).count();
-            objects
-                .map
-                .retain(|(f, o), _| *f != folder || ids.contains(o));
+            objects.keep_listed(&folder, &ids);
             let mut n = before - objects.of(&folder).count();
             for info in listed {
-                let seen = objects.version(&folder, &info.object);
                 // An older version than this device saw (a relay restored from a backup, or
-                // one that plays an old object back) never replaces it: the next write would
-                // build on the old one and drop the newer content for good.
-                if seen.is_some_and(|v| v >= info.version) {
+                // one that plays an old object back, also after it withheld the object for a
+                // while) never replaces it: the next write would build on the old one and drop
+                // the newer content for good.
+                if objects.stale(&folder, &info.object, info.version) {
                     continue;
                 }
                 match self.ask(&Request::Get {
@@ -1060,7 +1058,7 @@ impl Run<'_, '_> {
                     object: info.object,
                 })? {
                     Reply::Object(env) if env.folder == folder && env.object == info.object => {
-                        if seen.is_some_and(|v| v >= env.version) {
+                        if objects.stale(&folder, &info.object, env.version) {
                             continue;
                         }
                         objects.insert(env);

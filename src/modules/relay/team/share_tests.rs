@@ -2452,6 +2452,8 @@ struct Playback {
     recorded: Mutex<Vec<(Request, Reply)>>,
     frozen: std::sync::atomic::AtomicBool,
     replay: std::sync::atomic::AtomicBool,
+    /// Lists no object at all (withholds them).
+    hide: std::sync::atomic::AtomicBool,
 }
 
 struct PlaybackConnector(Arc<Playback>);
@@ -2486,6 +2488,12 @@ impl super::transport::Transport for PlaybackLink {
     ) -> Result<Reply, crate::remote::paths::client::LinkError> {
         use std::sync::atomic::Ordering;
         let objects = matches!(request, Request::List { .. } | Request::Get { .. });
+        if matches!(request, Request::List { .. }) && self.play.hide.load(Ordering::SeqCst) {
+            return Ok(Reply::Objects {
+                items: Vec::new(),
+                more: false,
+            });
+        }
         if objects && self.play.replay.load(Ordering::SeqCst) {
             let recorded = self.play.recorded.lock().unwrap();
             let same = |a: &Request, b: &Request| a.encode() == b.encode();
@@ -2541,6 +2549,51 @@ fn an_older_version_of_an_object_never_replaces_a_newer_one_the_device_saw() {
     assert!(opened(&done)[0].2.contains("newer"));
     // The relay now shows version 1 again: the device keeps version 2.
     play.replay.store(true, std::sync::atomic::Ordering::SeqCst);
+    let done = admin.share(&entry, Op::Sync);
+    assert_eq!(seen_versions(&done), [2]);
+    assert!(opened(&done)[0].2.contains("newer"));
+}
+
+/// A relay that withholds an object for a while and then plays an older version of it back
+/// cannot bring the old version back either: the device remembers the version it saw last.
+/// The version it saw comes back (as when the relay lists it again).
+#[test]
+fn an_older_version_of_an_object_never_comes_back_after_the_relay_withheld_it() {
+    use std::sync::atomic::Ordering;
+    let (_relay, entry, mut admin, _laptop) = team();
+    let done = admin.share(
+        &entry,
+        Op::CreateFolder {
+            parent: None,
+            name: "Ops".into(),
+        },
+    );
+    let ops = folder(&done, "Ops").id;
+    let play = Arc::new(Playback::default());
+    admin.manager.connector = Arc::new(PlaybackConnector(Arc::clone(&play)));
+    let done = put(&mut admin, &entry, ops, "run");
+    let object = library(&done).items[0].object;
+    play.frozen.store(true, Ordering::SeqCst);
+    let done = admin.share(
+        &entry,
+        Op::Put {
+            folder: ops,
+            base: Some((object, 1)),
+            kind: Kind::Snippet,
+            name: "run".into(),
+            body: snippet("run", "newer"),
+        },
+    );
+    assert_eq!(seen_versions(&done), [2]);
+    // Withheld: the device no longer shows it.
+    play.hide.store(true, Ordering::SeqCst);
+    assert!(seen_versions(&admin.share(&entry, Op::Sync)).is_empty());
+    // Version 1 played back: not taken.
+    play.hide.store(false, Ordering::SeqCst);
+    play.replay.store(true, Ordering::SeqCst);
+    assert!(seen_versions(&admin.share(&entry, Op::Sync)).is_empty());
+    // The relay lists version 2 again: it is back.
+    play.replay.store(false, Ordering::SeqCst);
     let done = admin.share(&entry, Op::Sync);
     assert_eq!(seen_versions(&done), [2]);
     assert!(opened(&done)[0].2.contains("newer"));
