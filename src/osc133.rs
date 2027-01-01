@@ -36,6 +36,30 @@ pub const MAX_BODY: usize = 96;
 /// with an OSC string needs more (titles, colours, links).
 pub const MAX_OSC: usize = 16 * 1024;
 
+/// Most zero-width characters (combining marks, joiners) in a row that reach the terminal. The
+/// core keeps every one of them in the cell of the base character, without a limit, so a
+/// stream of them would use memory without limit; a row of this many is far more than any
+/// script needs. The ones after it are left out (see [`Scanner::dropped`]). Escape sequences and
+/// control characters do not interrupt a row: only a character with a width does (the core
+/// puts a mark on the cell left of the cursor, wherever it was moved to). A program that
+/// moves the cursor between the characters of many rows can still pile marks on one cell;
+/// that cannot be seen without the core's cursor.
+pub const MAX_MARKS: usize = 32;
+
+/// Longest OSC 8 string after `8;` (the parameters, `;` and the address). The core keeps one
+/// copy of it for every link a cell carries. A longer address is cut at this length (the same
+/// way the part of any OSC string past [`MAX_OSC`] is).
+pub const MAX_LINK: usize = 4096;
+
+/// What the links of one pane may use in the core since the screen was last reset or its
+/// history cleared (`ESC c`, `CSI 3 J`): the bytes of their strings plus [`LINK_OVERHEAD`]
+/// for each. A link that would start past it is shown without a link (its address is left
+/// out, which ends the link before it).
+pub const LINK_BUDGET: usize = 32 << 20;
+
+/// What a link costs besides its bytes (its shared record and its identifier).
+const LINK_OVERHEAD: usize = 128;
+
 /// The largest exit code that is recorded (shells report 0..=255).
 pub const MAX_EXIT: i32 = 255;
 
@@ -75,6 +99,8 @@ enum State {
     /// Inside another OSC string: this many bytes of it so far (at most [`MAX_OSC`]; the
     /// bytes past it are dropped, see [`Scanner::dropped`]).
     Osc { len: usize },
+    /// Inside an OSC 8 string (a hyperlink).
+    Link(Link),
     /// After `ESC [`: a control sequence (only synchronized updates matter).
     Csi(Csi),
     /// After `ESC _` (an APC string; `G` makes it a kitty graphics command).
@@ -91,6 +117,19 @@ enum State {
     SixelEsc,
 }
 
+/// What has been seen of an OSC 8 string so far.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Link {
+    /// Bytes kept after `8;` (at most [`MAX_LINK`]).
+    len: usize,
+    /// Past the `;` that ends the parameters.
+    uri: bool,
+    /// The budget was used up when the address began: all of it is left out.
+    refused: bool,
+    /// [`LINK_OVERHEAD`] was charged (a link with an empty address, which ends one, costs none).
+    charged: bool,
+}
+
 /// Which OSC sequence is being read: the sequences the scanner looks at begin differently.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -100,6 +139,8 @@ enum Kind {
     Progress,
     /// A reported folder (`7;`).
     Cwd,
+    /// A hyperlink (`8;`), see [`Link`].
+    Link,
 }
 
 impl Kind {
@@ -109,6 +150,7 @@ impl Kind {
             Kind::Mark => PREFIX,
             Kind::Progress => PROGRESS_PREFIX,
             Kind::Cwd => CWD_PREFIX,
+            Kind::Link => LINK_PREFIX,
         }
     }
 }
@@ -116,11 +158,17 @@ impl Kind {
 /// The bytes after `ESC ]` that make a reported folder.
 const CWD_PREFIX: &[u8; 2] = b"7;";
 
+/// The bytes after `ESC ]` that make a hyperlink.
+const LINK_PREFIX: &[u8; 2] = b"8;";
+
 /// The bytes after `ESC ]` that make an OSC 133 sequence.
 const PREFIX: &[u8; 4] = b"133;";
 
 /// The bytes after `ESC ]` that make a progress report.
 const PROGRESS_PREFIX: &[u8; 4] = b"9;4;";
+
+/// The bytes after `ESC [` that, with a final `J`, clear the scrollback.
+const ERASE_HISTORY: &[u8; 1] = b"3";
 
 /// The bytes after `ESC [` that make a synchronized update's begin (`h`) or end (`l`).
 const SYNC_PREFIX: &[u8; 5] = b"?2026";
@@ -149,12 +197,15 @@ struct Csi {
     separators: u8,
     /// The first value of a parameter was 2026.
     mode_2026: bool,
+    /// Bytes of [`ERASE_HISTORY`] matched exactly, with nothing else (`None`: not exact).
+    erase: Option<u8>,
 }
 
 impl Csi {
     fn new() -> Self {
         Self {
             exact: Some(0),
+            erase: Some(0),
             ..Self::default()
         }
     }
@@ -162,7 +213,7 @@ impl Csi {
     /// Neither `CSI ? 2026` exactly nor a private mode sequence: whatever follows, the sequence
     /// can neither begin nor end a synchronized update, so only where it ends matters.
     fn is_plain(&self) -> bool {
-        self.started && !self.private && self.exact.is_none()
+        self.started && !self.private && self.exact.is_none() && self.erase.is_none()
     }
 
     fn end_value(&mut self) {
@@ -176,6 +227,9 @@ impl Csi {
     fn byte(mut self, byte: u8) -> Result<Self, CsiEnd> {
         let exact = self.exact.and_then(|matched| {
             (SYNC_PREFIX.get(usize::from(matched)) == Some(&byte)).then_some(matched + 1)
+        });
+        let erase = self.erase.and_then(|matched| {
+            (ERASE_HISTORY.get(usize::from(matched)) == Some(&byte)).then_some(matched + 1)
         });
         match byte {
             0x1b => return Err(CsiEnd::Esc),
@@ -199,6 +253,7 @@ impl Csi {
                 self.end_value();
                 return Err(CsiEnd::Final {
                     byte,
+                    erases: byte == b'J' && self.erase == Some(ERASE_HISTORY.len() as u8),
                     exact: self.exact == Some(SYNC_PREFIX.len() as u8),
                     begins: byte == b'h' && self.private && self.separators < 32 && self.mode_2026,
                 });
@@ -210,6 +265,7 @@ impl Csi {
             self.started = true;
         }
         self.exact = exact;
+        self.erase = erase;
         Ok(self)
     }
 }
@@ -223,9 +279,179 @@ enum CsiEnd {
     /// a synchronized update with it (outside of one).
     Final {
         byte: u8,
+        /// It was exactly `CSI 3 J`: the core clears the scrollback.
+        erases: bool,
         exact: bool,
         begins: bool,
     },
+}
+
+/// Zero-width characters in a row so far in the text the core prints (see [`MAX_MARKS`]).
+#[derive(Debug, Default)]
+struct Text {
+    /// Zero-width characters since the last character with a width.
+    run: usize,
+    /// The first bytes of a UTF-8 character that the last piece ended in the middle of.
+    carry: [u8; 3],
+    carry_len: usize,
+    /// Those bytes were left out (the row was full): the rest of the character is as well.
+    carry_left_out: bool,
+}
+
+impl Text {
+    /// A piece of text (no ESC in it): leaves out, by `dropped`, the zero-width characters
+    /// past [`MAX_MARKS`] in a row. `base` is where the piece starts in the bytes scanned.
+    fn feed(&mut self, piece: &[u8], base: usize, dropped: &mut Vec<std::ops::Range<usize>>) {
+        // Nothing below U+0300 has zero width, and U+0080 to U+009F have none at all: skip the
+        // decoding where all there is of that kind is ASCII and U+00A0 to U+02FF.
+        if self.carry_len == 0 && piece.iter().all(|&byte| byte != 0xc2 && byte < 0xcc) {
+            if piece
+                .iter()
+                .any(|&byte| matches!(byte, 0x20..=0x7e | 0xc3..=0xcb))
+            {
+                self.run = 0;
+            }
+            return;
+        }
+        let mut at = 0;
+        if self.carry_len > 0 {
+            // Finish the character the last piece began.
+            let have = self.carry_len;
+            let need = utf8_len(self.carry[0]) - have;
+            let take = need.min(piece.len());
+            let mut joined = [0u8; 4];
+            joined[..have].copy_from_slice(&self.carry[..have]);
+            joined[have..have + take].copy_from_slice(&piece[..take]);
+            self.carry_len = 0;
+            if !joined[1..have + take]
+                .iter()
+                .all(|&byte| byte & 0xc0 == 0x80)
+            {
+                // Broken: the core prints a replacement character and reads on.
+                self.run = 0;
+                self.carry_left_out = false;
+            } else if take < need {
+                if self.carry_left_out {
+                    leave_out_range(dropped, base..base + take);
+                }
+                self.carry[..have + take].copy_from_slice(&joined[..have + take]);
+                self.carry_len = have + take;
+                return;
+            } else {
+                let left_out = std::mem::take(&mut self.carry_left_out);
+                self.character(&joined[..have + take], base..base + take, left_out, dropped);
+                at = take;
+            }
+        }
+        while at < piece.len() {
+            let lead = piece[at];
+            if lead < 0x80 {
+                if matches!(lead, 0x20..=0x7e) {
+                    self.run = 0;
+                }
+                at += 1;
+                continue;
+            }
+            // Latin to Cyrillic (U+00C0 to U+047F except U+0300 to U+036F) have a width: no need
+            // to decode them.
+            if matches!(lead, 0xc3..=0xcb | 0xce..=0xd1)
+                && piece.get(at + 1).is_some_and(|&next| next & 0xc0 == 0x80)
+            {
+                self.run = 0;
+                at += 2;
+                continue;
+            }
+            let len = utf8_len(lead);
+            if len == 1 {
+                // A stray continuation byte: the core prints a replacement character.
+                self.run = 0;
+                at += 1;
+            } else if at + len > piece.len() {
+                let rest = &piece[at + 1..];
+                if rest.iter().all(|&byte| byte & 0xc0 == 0x80) {
+                    self.carry[..rest.len() + 1].copy_from_slice(&piece[at..]);
+                    self.carry_len = rest.len() + 1;
+                    // With the row full, a character cut by the end of the piece is left out
+                    // from its beginning (the core would show it as a replacement character
+                    // if its end were dropped): if it was no mark, one character is lost.
+                    self.carry_left_out = self.run >= MAX_MARKS;
+                    if self.carry_left_out {
+                        leave_out_range(dropped, base + at..base + piece.len());
+                    }
+                } else {
+                    self.run = 0;
+                }
+                return;
+            } else if piece[at + 1..at + len]
+                .iter()
+                .all(|&byte| byte & 0xc0 == 0x80)
+            {
+                self.character(
+                    &piece[at..at + len],
+                    base + at..base + at + len,
+                    false,
+                    dropped,
+                );
+                at += len;
+            } else {
+                // Broken: the core shows a replacement character and reads on with the byte
+                // that does not belong.
+                self.run = 0;
+                at += 1;
+            }
+        }
+    }
+
+    /// One character (all its bytes) at `range`.
+    fn character(
+        &mut self,
+        bytes: &[u8],
+        range: std::ops::Range<usize>,
+        left_out: bool,
+        dropped: &mut Vec<std::ops::Range<usize>>,
+    ) {
+        use unicode_width::UnicodeWidthChar;
+        let Some(c) = std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|text| text.chars().next())
+        else {
+            self.run = 0;
+            return;
+        };
+        // The way the core sorts them: no width at all is ignored, zero width is a mark.
+        match c.width() {
+            None => {}
+            Some(0) => {
+                self.run += 1;
+                if left_out || self.run > MAX_MARKS {
+                    leave_out_range(dropped, range);
+                    return;
+                }
+            }
+            Some(_) => self.run = 0,
+        }
+        if left_out {
+            leave_out_range(dropped, range);
+        }
+    }
+}
+
+/// How many bytes the UTF-8 character with this first byte has (1 for a byte that begins none).
+fn utf8_len(lead: u8) -> usize {
+    match lead {
+        0xc2..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf4 => 4,
+        _ => 1,
+    }
+}
+
+/// Adds `range` to the ordered `dropped`, joined to the last one if they touch.
+fn leave_out_range(dropped: &mut Vec<std::ops::Range<usize>>, range: std::ops::Range<usize>) {
+    match dropped.last_mut() {
+        Some(last) if last.end == range.start => last.end = range.end,
+        _ => dropped.push(range),
+    }
 }
 
 /// Looks for OSC 133 sequences in a stream that arrives in arbitrary pieces.
@@ -251,6 +477,12 @@ pub struct Scanner {
     cut_after_esc: bool,
     /// The bytes of the last `scan_found` the terminal must not get (see `dropped`).
     dropped: Vec<std::ops::Range<usize>>,
+    /// Zero-width characters in a row.
+    text: Text,
+    /// What the links since the last reset use in the core (see [`LINK_BUDGET`]).
+    link_used: usize,
+    /// What they may use (smaller in tests).
+    link_budget: usize,
 }
 
 impl Default for Scanner {
@@ -266,6 +498,9 @@ impl Default for Scanner {
             cwd: None,
             cut_after_esc: false,
             dropped: Vec::new(),
+            text: Text::default(),
+            link_used: 0,
+            link_budget: LINK_BUDGET,
         }
     }
 }
@@ -281,6 +516,12 @@ impl Scanner {
             images: crate::graphics::Receiver::new(Some(images)),
             ..Self::default()
         }
+    }
+
+    #[cfg(test)]
+    pub fn with_link_budget(mut self, budget: usize) -> Self {
+        self.link_budget = budget;
+        self
     }
 
     #[cfg(any(test, fuzzing))]
@@ -311,6 +552,7 @@ impl Scanner {
             Kind::Mark => MAX_BODY,
             Kind::Progress => crate::progress::MAX_BODY,
             Kind::Cwd => crate::osc7::MAX_BODY,
+            Kind::Link => unreachable!("a link has no body"),
         }
     }
 
@@ -355,7 +597,43 @@ impl Scanner {
                 }
                 None
             }
+            Kind::Link => None,
         }
+    }
+
+    /// The next piece (at `base` in the bytes scanned) of an OSC 8 string: keeps the bytes up
+    /// to [`MAX_LINK`] of the string and, once [`LINK_BUDGET`] is used up, none of an address
+    /// (an empty address ends the link before it; the text is still printed).
+    fn link_piece(&mut self, mut link: Link, piece: &[u8], base: usize) -> Link {
+        let mut at = 0;
+        while at < piece.len() {
+            let rest = &piece[at..];
+            // The parameters end at the first `;`, the address is the rest.
+            let (take, begins_uri) = match (link.uri, memchr::memchr(b';', rest)) {
+                (false, Some(semicolon)) => (semicolon + 1, true),
+                _ => (rest.len(), false),
+            };
+            let kept = if link.refused {
+                0
+            } else {
+                take.min(MAX_LINK - link.len)
+            };
+            if kept < take {
+                leave_out_range(&mut self.dropped, base + at + kept..base + at + take);
+            }
+            link.len += kept;
+            self.link_used = self.link_used.saturating_add(kept);
+            if link.uri && kept > 0 && !link.charged {
+                link.charged = true;
+                self.link_used = self.link_used.saturating_add(LINK_OVERHEAD);
+            }
+            if begins_uri {
+                link.uri = true;
+                link.refused = self.link_used >= self.link_budget;
+            }
+            at += take;
+        }
+        link
     }
 
     /// Scans `bytes` (the next piece of the stream) up to the end of the first
@@ -384,8 +662,34 @@ impl Scanner {
             match self.state {
                 State::Ground => {
                     // The common case: skip to the next ESC.
-                    i += memchr::memchr(0x1b, &bytes[i..])? + 1;
+                    let rest = &bytes[i..];
+                    let end = memchr::memchr(0x1b, rest);
+                    self.text
+                        .feed(&rest[..end.unwrap_or(rest.len())], i, &mut self.dropped);
+                    i += end? + 1;
+                    // The core abandons a character the ESC interrupts.
+                    self.text.carry_len = 0;
                     self.state = State::Esc;
+                    continue;
+                }
+                State::Link(link) => {
+                    let rest = &bytes[i..];
+                    let end = rest
+                        .iter()
+                        .position(|&b| matches!(b, 0x07 | 0x18 | 0x1a | 0x1b))
+                        .unwrap_or(rest.len());
+                    let link = self.link_piece(link, &rest[..end], i);
+                    i += end;
+                    let Some(&byte) = bytes.get(i) else {
+                        self.state = State::Link(link);
+                        return None;
+                    };
+                    i += 1;
+                    self.state = if byte == 0x1b {
+                        State::Esc
+                    } else {
+                        State::Ground
+                    };
                     continue;
                 }
                 State::Apc => {
@@ -474,7 +778,7 @@ impl Scanner {
             let byte = bytes[i];
             i += 1;
             match self.state {
-                State::Ground | State::Apc | State::Sixel | State::Osc { .. } => {
+                State::Ground | State::Apc | State::Sixel | State::Osc { .. } | State::Link(_) => {
                     unreachable!("handled above")
                 }
                 State::Esc => {
@@ -486,6 +790,11 @@ impl Scanner {
                         b'[' => State::Csi(Csi::new()),
                         b'_' => State::ApcFirst,
                         b'P' => State::DcsParams,
+                        // A full reset (RIS) clears the history.
+                        b'c' => {
+                            self.link_used = 0;
+                            State::Ground
+                        }
                         // The core's parser stays in the escape for these (and executes the
                         // control characters).
                         0x1b => State::Esc,
@@ -547,9 +856,13 @@ impl Scanner {
                         Err(CsiEnd::Cancelled) => State::Ground,
                         Err(CsiEnd::Final {
                             byte,
+                            erases,
                             exact,
                             begins,
                         }) => {
+                            if erases {
+                                self.link_used = 0;
+                            }
                             if self.sync {
                                 // Inside an update the core acts on the exact forms only.
                                 match byte {
@@ -571,7 +884,11 @@ impl Scanner {
                         if usize::from(matched) + 1 == pattern.len() {
                             self.body.clear();
                             self.body_kind = kind;
-                            State::Body
+                            if kind == Kind::Link {
+                                State::Link(Link::default())
+                            } else {
+                                State::Body
+                            }
                         } else {
                             State::Prefix {
                                 matched: matched + 1,
@@ -587,6 +904,11 @@ impl Scanner {
                         State::Prefix {
                             matched: 1,
                             kind: Kind::Cwd,
+                        }
+                    } else if kind == Kind::Mark && matched == 0 && byte == LINK_PREFIX[0] {
+                        State::Prefix {
+                            matched: 1,
+                            kind: Kind::Link,
                         }
                     } else {
                         other_osc(byte, usize::from(matched) + 1)
@@ -1179,5 +1501,276 @@ mod tests {
                 assert_eq!(found, whole, "cut at {cut} of {input:?}");
             }
         }
+    }
+
+    /// What of `pieces` the terminal would get: the bytes outside `dropped`.
+    fn kept(scanner: &mut Scanner, pieces: &[&[u8]]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for piece in pieces {
+            let mut offset = 0;
+            loop {
+                let found = scanner.scan_found(&piece[offset..]);
+                let end = found.as_ref().map_or(piece.len(), |(end, _)| offset + end);
+                let mut from = offset;
+                for range in scanner.dropped() {
+                    assert!(
+                        range.start >= from && range.end <= end - offset,
+                        "{range:?}"
+                    );
+                    out.extend_from_slice(&piece[from..offset + range.start]);
+                    from = offset + range.end;
+                }
+                out.extend_from_slice(&piece[from..end]);
+                if found.is_none() {
+                    break;
+                }
+                offset = end;
+            }
+        }
+        out
+    }
+
+    fn chunks(stream: &[u8], size: usize) -> Vec<&[u8]> {
+        stream.chunks(size).collect()
+    }
+
+    /// The most zero-width characters in a row in `bytes`, counted as the core does (broken
+    /// UTF-8 shows as a replacement character, which has a width).
+    fn longest_row(bytes: &[u8]) -> usize {
+        use unicode_width::UnicodeWidthChar;
+        let (mut row, mut longest) = (0, 0);
+        for c in String::from_utf8_lossy(bytes).chars() {
+            match c.width() {
+                Some(0) => {
+                    row += 1;
+                    longest = longest.max(row);
+                }
+                Some(_) => row = 0,
+                None => {}
+            }
+        }
+        longest
+    }
+
+    const ACUTE: &str = "\u{301}";
+
+    #[test]
+    fn a_row_of_zero_width_characters_is_cut_at_the_limit_in_any_pieces() {
+        // Two, three and four bytes long; the last one is a variation selector.
+        for mark in [ACUTE, "\u{200d}", "\u{e0100}"] {
+            let mut stream = b"a".to_vec();
+            stream.extend(mark.repeat(1000).bytes());
+            stream.extend_from_slice(b"b");
+            let mut expected = b"a".to_vec();
+            expected.extend(mark.repeat(MAX_MARKS).bytes());
+            expected.extend_from_slice(b"b");
+            // Cut anywhere, also in the middle of a mark: the same bytes come out.
+            for size in [1, 2, 3, 4, 5, 7, 64, 999, stream.len()] {
+                let mut scanner = Scanner::new();
+                let pieces = chunks(&stream, size);
+                assert_eq!(kept(&mut scanner, &pieces), expected, "{mark:?} by {size}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_character_with_a_width_ends_the_row_and_nothing_else_does() {
+        let marks = |count: usize| ACUTE.repeat(count);
+        let mut stream = String::new();
+        // Every base character gets its own row, whatever its width or script.
+        for base in ["a", "é", "中", "क", "\u{1f600}"] {
+            stream.push_str(base);
+            stream.push_str(&marks(40));
+        }
+        let mut expected = String::new();
+        for base in ["a", "é", "中", "क", "\u{1f600}"] {
+            expected.push_str(base);
+            expected.push_str(&marks(MAX_MARKS));
+        }
+        let mut scanner = Scanner::new();
+        assert_eq!(
+            kept(&mut scanner, &[stream.as_bytes()]),
+            expected.as_bytes()
+        );
+        // Controls and escape sequences between the marks do not end it (the core puts the
+        // marks on the cell left of the cursor, wherever that is).
+        let stream = format!(
+            "a{}\x1b[m\n\r\x08{}\x1b[5D{}",
+            marks(20),
+            marks(20),
+            marks(20)
+        );
+        let mut scanner = Scanner::new();
+        let out = kept(&mut scanner, &[stream.as_bytes()]);
+        assert_eq!(
+            String::from_utf8(out).unwrap().matches(ACUTE).count(),
+            MAX_MARKS
+        );
+    }
+
+    #[test]
+    fn ordinary_text_loses_nothing() {
+        // Marks up to a long zalgo row, other scripts, invalid bytes, controls, an image of
+        // escape sequences.
+        let text = "Zälgö Привет αβγ ĉ e\u{301} क\u{901} ก\u{e49}\u{e49} \u{2764}\u{fe0f} 👨\u{200d}👩\u{200d}👧 \
+                    \x1b[1;31mred\x1b[0m\t\x07\u{80}\u{a0}\u{ad} ";
+        let mut stream = text.as_bytes().to_vec();
+        stream.extend(ACUTE.repeat(MAX_MARKS).bytes());
+        stream.extend_from_slice(b"\xff\xc3\xe2\x82 \x80 tail\n");
+        for size in [1, 3, stream.len()] {
+            let mut scanner = Scanner::new();
+            assert_eq!(
+                kept(&mut scanner, &chunks(&stream, size)),
+                stream,
+                "by {size}"
+            );
+        }
+    }
+
+    #[test]
+    fn hostile_bytes_never_leave_a_longer_row_in_any_pieces() {
+        // A deterministic mix of marks, wide characters, broken UTF-8 and escape sequences.
+        let parts: [&[u8]; 12] = [
+            "\u{301}".as_bytes(),
+            "\u{200d}".as_bytes(),
+            "\u{e0100}".as_bytes(),
+            b"a",
+            "中".as_bytes(),
+            b"\xe2\x80",
+            b"\xf0\x9f",
+            b"\xc3",
+            b"\x80",
+            b"\x1b[m",
+            b"\n",
+            b"\x1b]8;;https://example.org/\x07",
+        ];
+        let mut state = 0x2545_f491_u32;
+        let mut stream = Vec::new();
+        for _ in 0..4000 {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            // Mostly marks, so that the limit is reached again and again.
+            let pick = (state >> 16) as usize % 64;
+            stream.extend_from_slice(parts[if pick < 60 { pick % 3 } else { 3 + pick % 9 }]);
+        }
+        assert!(longest_row(&stream) > 3 * MAX_MARKS);
+        for size in [1, 2, 3, 4, 5, 13, 100, 1000, stream.len()] {
+            let mut scanner = Scanner::new();
+            let out = kept(&mut scanner, &chunks(&stream, size));
+            assert!(out.len() < stream.len());
+            assert!(longest_row(&out) <= MAX_MARKS, "by {size}");
+        }
+    }
+
+    fn link(id: usize, uri_len: usize) -> Vec<u8> {
+        let mut link = format!("\x1b]8;id={id};").into_bytes();
+        link.resize(link.len() + uri_len, b'u');
+        link.extend_from_slice(b"\x1b\\x\x1b]8;;\x1b\\");
+        link
+    }
+
+    #[test]
+    fn normal_links_are_left_alone_and_a_long_address_is_cut() {
+        let normal = b"\x1b]8;id=a:b;https://example.org/a;b%20c?d=e\x07text\x1b]8;;\x07 \
+                       \x1b]8;;file:///home/u/x\x1b\\y\x1b]8;;\x1b\\";
+        for size in [1, 5, normal.len()] {
+            let mut scanner = Scanner::new();
+            assert_eq!(
+                kept(&mut scanner, &chunks(normal, size)),
+                normal,
+                "by {size}"
+            );
+            assert!(scanner.link_used < 1000);
+        }
+        // An address of the limit (with its parameters) stays whole, a longer one is cut.
+        let mut stream = b"\x1b]8;;".to_vec();
+        stream.resize(stream.len() + MAX_LINK - 1, b'u');
+        stream.extend_from_slice(b"\x1b\\");
+        let mut scanner = Scanner::new();
+        assert_eq!(kept(&mut scanner, &[&stream]), stream);
+        let mut long = b"\x1b]8;;".to_vec();
+        long.resize(long.len() + 3 * MAX_OSC, b'u');
+        long.extend_from_slice(b"\x1b\\text");
+        for size in [1, 100, 4096, long.len()] {
+            let mut scanner = Scanner::new();
+            let out = kept(&mut scanner, &chunks(&long, size));
+            assert_eq!(out.len(), 4 + MAX_LINK + 2 + 4, "by {size}");
+            assert!(out.ends_with(b"\x1b\\text"));
+        }
+        // The parameters count as well.
+        let mut params = b"\x1b]8;id=".to_vec();
+        params.resize(params.len() + 3 * MAX_LINK, b'i');
+        params.extend_from_slice(b";https://example.org/\x07");
+        let out = kept(&mut Scanner::new(), &[&params]);
+        assert_eq!(out.len(), 4 + MAX_LINK + 1);
+    }
+
+    #[test]
+    fn links_past_the_budget_are_printed_without_one_until_the_screen_is_reset() {
+        let budget: usize = 100_000;
+        let one = 6 + 1000 + LINK_OVERHEAD;
+        let stream: Vec<u8> = (0..300).flat_map(|n| link(n, 1000)).collect();
+        // The address of a link that starts past the budget is left out: what is left ends
+        // the link before it.
+        let expect = |kept_links: usize| -> Vec<u8> {
+            (0..300)
+                .flat_map(|n| {
+                    if n < kept_links {
+                        link(n, 1000)
+                    } else {
+                        format!("\x1b]8;id={n};\x1b\\x\x1b]8;;\x1b\\").into_bytes()
+                    }
+                })
+                .collect()
+        };
+        let accepted = budget.div_ceil(one);
+        assert!(accepted > 50 && accepted < 150, "{accepted}");
+        for size in [1, 37, 1000, stream.len()] {
+            let mut scanner = Scanner::new().with_link_budget(budget);
+            let out = kept(&mut scanner, &chunks(&stream, size));
+            // Ids have 1 to 3 digits: the count may be a little off.
+            let shown = (0..300)
+                .find(|&n| {
+                    let whole = link(n, 1000);
+                    !out.windows(whole.len()).any(|window| window == whole)
+                })
+                .unwrap();
+            assert!(
+                shown.abs_diff(accepted) <= 2,
+                "by {size}: {shown} of {accepted}"
+            );
+            assert_eq!(out, expect(shown), "by {size}");
+            // (What is over the budget is the parameters of the links that were refused.)
+            assert!(scanner.link_used < budget + one + 300 * 10, "by {size}");
+        }
+        // `CSI 3 J` and `ESC c` clear it, `CSI 2 J` and other sequences do not.
+        for (reset, frees) in [
+            (&b"\x1b[3J"[..], true),
+            (b"\x1bc", true),
+            (b"\x1b[2J", false),
+            (b"\x1b[3;1J", false),
+            (b"\x1b[?3J", false),
+            (b"\x1b[3m", false),
+            (b"\x1b[3H", false),
+        ] {
+            let mut scanner = Scanner::new().with_link_budget(budget);
+            kept(&mut scanner, &[&stream]);
+            let used = scanner.link_used;
+            assert!(used >= budget);
+            for piece in [reset.to_vec(), [&reset[..1], &reset[1..]].concat()] {
+                let mut scanner2 = Scanner::new().with_link_budget(budget);
+                scanner2.link_used = used;
+                let mut parts: Vec<&[u8]> = vec![&piece];
+                if piece.len() > 2 {
+                    parts = vec![&piece[..2], &piece[2..]];
+                }
+                kept(&mut scanner2, &parts);
+                assert_eq!(scanner2.link_used == 0, frees, "{reset:?}");
+            }
+        }
+        // After a reset the next link is kept again.
+        let mut scanner = Scanner::new().with_link_budget(budget);
+        kept(&mut scanner, &[&stream]);
+        let again = [&b"\x1b[3J"[..], &link(7, 1000)].concat();
+        assert_eq!(kept(&mut scanner, &[&again]), again);
     }
 }

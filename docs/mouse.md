@@ -76,6 +76,8 @@
   if the target host has non-ASCII characters (or `%` escapes), or if the target has a user
   name in front of the host (`https://name@host/`). As with plain addresses, nothing is clickable while a program uses the mouse
   (hold Shift to get it back).
+  A program cannot make Patina keep more than 32 MiB of links per pane (see
+  [Known limits](known-limits.md)); past that, links print as plain text.
 - A click at the left edge of a finished command block (where a failed one
   shows its red mark) selects it and opens its menu (see
   [Command blocks](command-blocks.md)); the context menu inside a block has the

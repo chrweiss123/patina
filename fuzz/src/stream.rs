@@ -324,10 +324,13 @@ pub fn terminal(data: &[u8]) {
         passes += 1;
     }
     // The terminal got the stream unchanged, apart from the ends and begins of synchronized
-    // updates the tap adds around an image inside one. (An OSC string longer than
-    // `osc133::MAX_OSC` loses its middle; inputs are far shorter, see `tap.rs` for its tests.)
+    // updates the tap adds around an image inside one. (It leaves out the end of an OSC string
+    // longer than `osc133::MAX_OSC` (`MAX_LINK` for a link) and the zero-width characters past
+    // `osc133::MAX_MARKS` in a row, each of which has a first byte from 0xCC on; see `tap.rs`
+    // for their tests.)
     assert!(
-        stream.len() > crate::osc133::MAX_OSC
+        stream.len() > crate::osc133::MAX_LINK
+            || stream.iter().filter(|&&byte| byte >= 0xcc).count() > crate::osc133::MAX_MARKS
             || strip_splits(&world.parsed.borrow(), stream) == stream,
         "the terminal did not get the stream unchanged"
     );

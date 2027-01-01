@@ -112,6 +112,13 @@ post-quantum group) are in
 * **Memory per pane** grows with the scrollback: about lines × columns × 24
   bytes when it is full (10 000 lines of 140 columns ≈ 32 MiB; 100 000 lines of
   200 columns ≈ 460 MiB). Lower `scrollback_lines` when running many panes.
+  Two more limits keep hostile output from using more (the terminal core keeps
+  both without a bound): the links a program sends (OSC 8) may use 32 MiB per
+  pane between two clears of the scrollback (`clear`, `reset`, `CSI 3 J`, `ESC c`;
+  a link costs its parameters and address plus 128 bytes), and an address is cut
+  after 4096 bytes (parameters and address together). A link that starts past the
+  budget is printed as plain text. More than 32 combining marks or zero-width
+  characters in a row are dropped; text in any script needs far fewer.
 * **Software rendering** is slower than the graphics card; wgpu on a CPU-only
   adapter (llvmpipe) counts as a graphics card, see
   [Troubleshooting](troubleshooting.md#drawing-is-slow-or-the-window-stays-empty).
