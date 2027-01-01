@@ -501,6 +501,7 @@ fn a_host_is_told_by_name_user_and_way_not_by_address_alone() {
         host: host.to_owned(),
         user: user.map(str::to_owned),
         connect: Connect::Ssh,
+        extras: Default::default(),
     };
     assert_eq!(
         identity(&launch("Web01.", None)),
