@@ -13,6 +13,12 @@ download with its progress ("Cancel" stops it), the signature check and the
 install. A failed step says what went wrong and what to try; "Try again" starts
 over.
 
+Downloads follow redirects only to the GitHub release hosts `github.com`,
+`api.github.com`, `objects.githubusercontent.com` and
+`release-assets.githubusercontent.com` (https, no port, no IP address, at most
+five hops). Any other target stops the update with a short message; nothing is
+stored.
+
 | Installation | Update                                                        |
 |--------------|---------------------------------------------------------------|
 | .deb         | `apt install` as root (system password prompt)                |

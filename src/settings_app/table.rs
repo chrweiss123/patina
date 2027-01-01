@@ -350,6 +350,15 @@ const CATEGORIES: &[(&str, &str)] = &[
     ("custom", "Own patterns"),
 ];
 
+/// The optional columns of the entries table (`secrets::session::settings::TABLE_COLUMNS`).
+const TABLE_COLUMNS: &[(&str, &str)] = &[
+    ("user", "User"),
+    ("place", "URL / used by"),
+    ("source", "Stored in"),
+    ("changed", "Changed"),
+    ("level", "Level"),
+];
+
 use Category as C;
 
 /// All plain settings, in the order of their pages.
@@ -714,6 +723,9 @@ pub(super) const ROWS: &[Row] = &[
         .help("Writes an encrypted backup into the backup folder every week while the vault is unlocked."),
     row("secrets.script_access", "secrets", C::SecretsScripts, "Access for scripts")
         .kind(K::Choice(ACCESS)),
+    row("secrets.table_columns", "secrets", C::SecretsEntries, "Columns in the entries table")
+        .kind(K::Set(TABLE_COLUMNS))
+        .help("Which columns the table shows besides the name. The column menu of the table changes the same setting."),
     row("secrets.kdbx_files", "secrets", C::SecretsEntries, "KeePass files").kind(K::Texts),
     // Extras
     row("extras.copy_markdown", "extras", C::Extras, "Copy as Markdown")

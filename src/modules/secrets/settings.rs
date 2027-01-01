@@ -120,6 +120,8 @@ pub enum Msg {
     Sources(crate::modules::secrets::sources::page::Msg),
     /// A message of the entries table (`vaultui/table`).
     Table(crate::modules::secrets::vaultui::table::Msg),
+    /// The columns of the entries table changed: the choice is saved.
+    Columns,
     Dialog(crate::modules::secrets::vaultui::dialogs::Msg),
     Extras(crate::modules::secrets::vaultui::extras::Msg),
 }
@@ -148,6 +150,8 @@ pub enum Request {
     Sources(crate::modules::secrets::sources::page::Request),
     Dialog(crate::modules::secrets::vaultui::dialogs::Request),
     Extras(crate::modules::secrets::vaultui::extras::Request),
+    /// Save the columns shown in the entries table (`[secrets] table_columns`).
+    Columns(Vec<String>),
 }
 
 /// Where the vault stands.
@@ -625,6 +629,7 @@ impl State {
                 let next = self.table.update(msg)?;
                 return self.update(next);
             }
+            Msg::Columns => return Some(Request::Columns(self.table.shown_ids())),
             Msg::Dialog(msg) => return self.dialogs.update(msg, &self.shown).map(Request::Dialog),
             Msg::Extras(msg) => {
                 return match self.extras.update(msg, &self.shown)? {

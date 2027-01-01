@@ -808,7 +808,9 @@ pub fn tls_config(roots: RootCerts) -> TlsConfig {
 fn agent(https_only: bool, timeouts: Timeouts) -> ureq::Agent {
     let builder = ureq::Agent::config_builder()
         .tls_config(tls_config(RootCerts::WebPki))
-        .https_only(https_only);
+        .https_only(https_only)
+        // Redirects are followed by `call_following`, which checks every hop.
+        .max_redirects(0);
     timeouts
         .apply(builder)
         .user_agent(format!("patina/{}", env!("CARGO_PKG_VERSION")))
@@ -816,17 +818,90 @@ fn agent(https_only: bool, timeouts: Timeouts) -> ureq::Agent {
         .new_agent()
 }
 
-fn get(agent: &ureq::Agent, url: &str, limit: u64, json: bool) -> Result<Vec<u8>, String> {
-    let mut request = agent.get(url);
-    if json {
-        request = request.header("Accept", "application/vnd.github+json");
+/// The hosts a redirect of the updater may lead to: the release page and the hosts GitHub serves
+/// release assets from (`objects.` before 2025, `release-assets.` now).
+const REDIRECT_HOSTS: [&str; 4] = [
+    "github.com",
+    "api.github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+];
+/// The most redirects one request follows.
+const MAX_REDIRECTS: usize = 5;
+
+/// Checks one redirect target: `https` on the default port, no user info, a host of
+/// [`REDIRECT_HOSTS`] (which keeps out IP addresses and look-alike names). The message names
+/// nothing of the target, which is the server's text.
+fn redirect_allowed(url: &str) -> Result<(), String> {
+    let refused =
+        || tr("The server redirected to a place that is not a GitHub release host").to_owned();
+    let uri: ureq::http::Uri = url.parse().map_err(|_| refused())?;
+    let authority = uri.authority().ok_or_else(refused)?;
+    let plain = uri.scheme_str() == Some("https")
+        && !authority.as_str().contains('@')
+        && authority.port().is_none_or(|port| port.as_u16() == 443)
+        && REDIRECT_HOSTS
+            .iter()
+            .any(|host| host.eq_ignore_ascii_case(authority.host()));
+    if plain {
+        Ok(())
+    } else {
+        Err(refused())
     }
-    let mut response = request.call().map_err(|e| {
-        fill(
-            tr("{url}: {error}"),
-            &[("url", url), ("error", &e.to_string())],
-        )
-    })?;
+}
+
+/// The URL a `Location` header names: absolute, or a path on the same server (not `//host`).
+fn redirect_url(current: &str, location: &str) -> Result<String, String> {
+    if location.starts_with("https://") || location.starts_with("http://") {
+        return Ok(location.to_owned());
+    }
+    let origin = current
+        .split_once("://")
+        .and_then(|(scheme, rest)| Some((scheme, rest.split(['/', '?', '#']).next()?)));
+    match origin {
+        Some((scheme, host)) if location.starts_with('/') && !location.starts_with("//") => {
+            Ok(format!("{scheme}://{host}{location}"))
+        }
+        _ => {
+            Err(tr("The server redirected to a place that is not a GitHub release host").to_owned())
+        }
+    }
+}
+
+/// `GET url`, following at most [`MAX_REDIRECTS`] redirects; `allowed` must accept every target
+/// before it is requested. A refused hop ends the request with an error, nothing is read from it.
+fn call_following(
+    agent: &ureq::Agent,
+    url: &str,
+    json: bool,
+    allowed: &dyn Fn(&str) -> Result<(), String>,
+) -> Result<ureq::http::Response<ureq::Body>, String> {
+    let mut url = url.to_owned();
+    for hop in 0..=MAX_REDIRECTS {
+        let mut request = agent.get(&url);
+        if json {
+            request = request.header("Accept", "application/vnd.github+json");
+        }
+        let response = request.call().map_err(|e| e.to_string())?;
+        if !response.status().is_redirection() {
+            return Ok(response);
+        }
+        let location = response
+            .headers()
+            .get("location")
+            .and_then(|value| value.to_str().ok())
+            .filter(|_| hop < MAX_REDIRECTS)
+            .ok_or_else(|| tr("The server redirected too often or without a target").to_owned())?;
+        let next = redirect_url(&url, location)?;
+        allowed(&next)?;
+        url = next;
+    }
+    unreachable!("the loop returns or fails on its last hop")
+}
+
+fn get(agent: &ureq::Agent, url: &str, limit: u64, json: bool) -> Result<Vec<u8>, String> {
+    let mut response = call_following(agent, url, json, &redirect_allowed)
+        .map_err(|e| fill(tr("{url}: {error}"), &[("url", url), ("error", &e)]))?;
     response
         .body_mut()
         .with_config()
@@ -937,7 +1012,7 @@ fn get_with_progress(
             &fill(tr("{url}: {error}"), &[("url", url), ("error", &error)]),
         )
     };
-    let mut response = agent.get(url).call().map_err(|e| failed(e.to_string()))?;
+    let mut response = call_following(agent, url, false, &redirect_allowed).map_err(failed)?;
     let total = response
         .body()
         .content_length()
@@ -1499,6 +1574,7 @@ mod tests {
     use super::*;
     use std::io::Read;
     use std::net::TcpListener;
+    use std::sync::atomic::AtomicUsize;
 
     #[test]
     fn https_clients_offer_the_hybrid_groups_first() {
@@ -2547,6 +2623,136 @@ mod tests {
             }
         });
         format!("http://{addr}")
+    }
+
+    /// A server that answers `/start` with `status` and the `Location` given; everything else with
+    /// a plain 200 (counted in the second value).
+    fn serve_redirect(status: &'static str, location: String) -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counted = hits.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]).to_string();
+                counted.fetch_add(1, Ordering::SeqCst);
+                let response = if request.contains("GET /start") || request.contains("GET /loop") {
+                    let to = if request.contains("GET /loop") {
+                        "/loop"
+                    } else {
+                        location.as_str()
+                    };
+                    format!("HTTP/1.1 {status}\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                } else {
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_owned()
+                };
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        (format!("http://{addr}"), hits)
+    }
+
+    #[test]
+    fn redirect_targets_must_be_https_github_release_hosts() {
+        for ok in [
+            "https://github.com/chrweiss123/patina/releases/download/v3.3.0/a",
+            "https://objects.githubusercontent.com/x?sig=1",
+            "https://release-assets.githubusercontent.com/github-production-release-asset/1",
+            "https://GitHub.com:443/x",
+            "https://api.github.com/repositories/1/releases/latest",
+        ] {
+            assert_eq!(redirect_allowed(ok), Ok(()), "{ok}");
+        }
+        for bad in [
+            "http://github.com/x",
+            "https://example.org/x",
+            "https://github.com.evil.example/x",
+            "https://evilgithub.com/x",
+            "https://github.com@evil.example/x",
+            "https://evil.example@github.com/x",
+            "https://github.com:8443/x",
+            "https://github.com./x",
+            "https://127.0.0.1/x",
+            "https://[::1]/x",
+            "https://140.82.112.3/x",
+            "https://2130706433/x",
+            "https://githubusercontent.com/x",
+            "https://raw.githubusercontent.com/x",
+            "ftp://github.com/x",
+            "//github.com/x",
+            "/x",
+            "",
+        ] {
+            assert!(redirect_allowed(bad).is_err(), "{bad}");
+        }
+        // The message names nothing of the target.
+        assert!(!redirect_allowed("https://evil.example/secret")
+            .unwrap_err()
+            .contains("evil"));
+    }
+
+    #[test]
+    fn location_headers_are_absolute_or_a_path_on_the_same_server() {
+        let at = "https://github.com/a/b?x=1";
+        assert_eq!(
+            redirect_url(at, "/c/d"),
+            Ok("https://github.com/c/d".into())
+        );
+        assert_eq!(
+            redirect_url(at, "https://objects.githubusercontent.com/z"),
+            Ok("https://objects.githubusercontent.com/z".into())
+        );
+        assert!(redirect_url(at, "//evil.example/x").is_err());
+        assert!(redirect_url(at, "x/y").is_err());
+        assert!(redirect_url(at, "").is_err());
+    }
+
+    #[test]
+    fn a_refused_redirect_is_not_followed_and_leaves_a_calm_message() {
+        let agent = agent(false, QUERY_TIMEOUTS);
+        let (base, hits) = serve_redirect("302 Found", "http://127.0.0.2:1/x".into());
+        // Production list: the loopback target is not on it.
+        let error = get(&agent, &format!("{base}/start"), 1024, false).unwrap_err();
+        assert!(error.contains("not a GitHub release host"), "{error}");
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "only the first request was made"
+        );
+        // A hop down to plain http or to an IP literal is refused the same way.
+        for target in [
+            "http://github.com/x",
+            "https://140.82.112.3/x",
+            "//github.com/x",
+        ] {
+            let (base, hits) = serve_redirect("301 Moved Permanently", target.into());
+            assert!(
+                get(&agent, &format!("{base}/start"), 1024, false).is_err(),
+                "{target}"
+            );
+            assert_eq!(hits.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    #[test]
+    fn an_allowed_redirect_is_followed_and_a_loop_ends() {
+        let agent = agent(false, QUERY_TIMEOUTS);
+        let any = |_: &str| Ok(());
+        let (base, hits) = serve_redirect("307 Temporary Redirect", "/final".into());
+        let response = call_following(&agent, &format!("{base}/start"), false, &any).unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        // A loop stops after the hop limit with a message.
+        let (base, hits) = serve_redirect("302 Found", "/loop".into());
+        let error = call_following(&agent, &format!("{base}/loop"), false, &any).unwrap_err();
+        assert!(error.contains("too often"), "{error}");
+        assert_eq!(hits.load(Ordering::SeqCst), MAX_REDIRECTS + 1);
+        // A redirect without a target.
+        let (base, _) = serve_redirect("302 Found", String::new());
+        assert!(call_following(&agent, &format!("{base}/start"), false, &any).is_err());
     }
 
     #[test]

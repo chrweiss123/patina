@@ -2,6 +2,9 @@
 //! Text from files, programs or other people, made safe to show: the one set of characters
 //! that reorder or hide text, and the one-line cleaner built on it.
 
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
 /// Characters that change the direction of text: the bidi marks (U+061C, U+200E, U+200F),
 /// embeddings and overrides (U+202A–U+202E) and isolates (U+2066–U+2069). With them a
 /// text can be shown in another order than it is stored (`gpj.exe` for `exe.jpg`).
@@ -61,6 +64,58 @@ pub fn ellipsize_after(text: &str, max: usize) -> String {
         shown.push('…');
     }
     shown
+}
+
+/// Whether `c` belongs to a right-to-left script (Hebrew, Arabic and its relatives, Thaana, N'Ko,
+/// Syriac and the historic ones): a text with one is cut only at ASCII punctuation, so no
+/// run of letters is split and the text cannot end up looking like another one.
+fn is_rtl(c: char) -> bool {
+    matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF)
+}
+
+/// A place where text with right-to-left letters may be cut: next to ASCII punctuation or blank.
+fn is_break(grapheme: &str) -> bool {
+    grapheme
+        .chars()
+        .all(|c| c.is_ascii_punctuation() || c == ' ')
+}
+
+/// The longest start of `text` that is at most `cells` columns wide, cut only between grapheme
+/// clusters (and, for text with right-to-left letters, only before punctuation).
+pub fn take_cells(text: &str, cells: usize) -> &str {
+    let rtl = text.chars().any(is_rtl);
+    let mut used = 0;
+    let mut end = 0;
+    for (at, grapheme) in text.grapheme_indices(true) {
+        used += grapheme.width();
+        if used > cells {
+            break;
+        }
+        // The cut sits before the next grapheme: allowed when that one is a break (or the end).
+        let next = at + grapheme.len();
+        if !rtl || next == text.len() || text[next..].graphemes(true).next().is_some_and(is_break) {
+            end = next;
+        }
+    }
+    &text[..end]
+}
+
+/// The longest end of `text` that is at most `cells` columns wide; the mirror of [`take_cells`]
+/// (for right-to-left text the cut sits after punctuation).
+pub fn take_cells_end(text: &str, cells: usize) -> &str {
+    let rtl = text.chars().any(is_rtl);
+    let mut used = 0;
+    let mut start = text.len();
+    for (at, grapheme) in text.grapheme_indices(true).rev() {
+        used += grapheme.width();
+        if used > cells {
+            break;
+        }
+        if !rtl || at == 0 || text[..at].graphemes(true).next_back().is_some_and(is_break) {
+            start = at;
+        }
+    }
+    &text[start..]
 }
 
 /// The characters of a line of screen text as Patina shows or copies them: a tab becomes a
@@ -200,6 +255,54 @@ pub fn free_name(base: &str, max: usize, taken: impl Fn(&str) -> bool) -> String
 
 #[cfg(test)]
 mod tests {
+    use unicode_width::UnicodeWidthStr;
+
+    #[test]
+    fn a_cut_by_cells_falls_between_graphemes_and_fits() {
+        use super::{take_cells, take_cells_end};
+        assert_eq!(take_cells("abcdef", 3), "abc");
+        assert_eq!(take_cells_end("abcdef", 3), "def");
+        assert_eq!(take_cells("abc", 10), "abc");
+        assert_eq!(take_cells("abc", 0), "");
+        // Wide characters count two cells and are never cut in half.
+        assert_eq!(take_cells("日本語", 5), "日本");
+        assert_eq!(take_cells_end("日本語", 5), "本語");
+        // An accent, a flag, a family and a skin tone are one grapheme each.
+        for cluster in ["e\u{301}", "🇩🇪", "👨\u{200D}👩\u{200D}👧", "👍🏽"] {
+            let text = format!("a{cluster}b");
+            for cells in 0..6 {
+                for cut in [take_cells(&text, cells), take_cells_end(&text, cells)] {
+                    assert!(cut.width() <= cells, "{text:?} {cells} {cut:?}");
+                    assert!(
+                        cut.is_empty()
+                            || cut == text
+                            || cut == "a"
+                            || cut == "b"
+                            || cut.contains(cluster),
+                        "{text:?} {cells} cut a cluster: {cut:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn right_to_left_text_is_cut_only_at_punctuation() {
+        use super::{take_cells, take_cells_end};
+        // Hebrew letters next to ASCII: the run stays whole.
+        let text = "/שלום/abc1";
+        assert_eq!(take_cells(text, 3), "");
+        assert_eq!(take_cells(text, 6), "/שלום");
+        // "abc1" is one run: no cut between its letters and its digit.
+        assert_eq!(take_cells(text, 8), "/שלום");
+        assert_eq!(take_cells(text, 10), text);
+        assert_eq!(take_cells_end(text, 5), "abc1");
+        assert_eq!(take_cells_end(text, 3), "");
+        // Arabic with digits.
+        assert_eq!(take_cells("مرحبا.123", 8), "مرحبا");
+        // Without right-to-left letters the same width cuts anywhere.
+        assert_eq!(take_cells("/abcd/abc1", 8), "/abcd/ab");
+    }
     use super::*;
 
     /// Every character of the set, in one text.

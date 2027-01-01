@@ -25,7 +25,6 @@ use std::rc::Rc;
 
 use iced::{Point, Task};
 
-use crate::hosts::lists::{HostList, ListUser};
 use crate::modules::case::evidence::redact::Category;
 use crate::modules::{mt, mtn};
 use crate::present::Masker;
@@ -70,22 +69,6 @@ impl State {
             }
         }
     }
-}
-
-/// The hosts and users of the host lists.
-fn listed_names(lists: &[HostList]) -> (Vec<String>, Vec<String>) {
-    let mut hosts = Vec::new();
-    let mut users = Vec::new();
-    for list in lists {
-        if let ListUser::Other(user) = &list.user {
-            users.push(user.clone());
-        }
-        for entry in &list.hosts {
-            hosts.push(entry.host.clone());
-            users.extend(entry.user.clone());
-        }
-    }
-    (hosts, users)
 }
 
 /// Adds an ssh target (`host` or `user@host`) to the names.
@@ -182,15 +165,7 @@ impl App {
             // An open palette's titles were cut unmasked, and a cut name or address is no
             // longer recognised by the view's masking.
             self.w.palette = None;
-            self.present.listed = listed_names(&crate::inventory_lists::saved());
-            // The aliases and users of `~/.ssh/config` (read here, never with `ssh -G`).
-            let (hosts, users) = &mut self.present.listed;
-            let config =
-                crate::hosts::HostSource::load(&crate::hosts::ssh_config::SshConfigSource::new());
-            for host in config.unwrap_or_default() {
-                hosts.push(host.name);
-                users.extend(host.user);
-            }
+            self.present.listed = crate::inventory_lists::stored_names();
             self.present_sync();
             let mut notice = mt(crate::modules::presentation::ID, "toast-on").to_owned();
             let skipped = self.present.masker.as_deref().map_or(0, Masker::skipped);
@@ -355,6 +330,7 @@ fn skipped_text(count: usize) -> String {
 mod tests {
     use super::*;
     use crate::hosts::lists::ListHost;
+    use crate::hosts::lists::{HostList, ListUser};
 
     #[test]
     fn hosts_of_evidence_logs_and_case_entries_are_known() {
@@ -413,7 +389,7 @@ mod tests {
             ],
             device_only: false,
         }];
-        let (hosts, users) = listed_names(&lists);
+        let (hosts, users) = crate::inventory_lists::listed_names(&lists);
         assert_eq!(hosts, vec!["web-1.example.com", "web-2"]);
         assert_eq!(users, vec!["deploy", "ops"]);
     }

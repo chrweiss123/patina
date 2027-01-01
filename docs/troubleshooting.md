@@ -124,8 +124,14 @@ Settings, General, "Report a problem": "Create diagnostic report …" collects
 the Patina version and package type, the system (distribution and kernel), the
 desktop with Wayland or X11, the output of `patina --check-config` and the last
 200 lines of `patina.log`. Before you see it, the report is cleaned: your home
-folder becomes `~`, your user and host name, IP addresses, e-mail addresses,
-host names, known secrets and the values of your vault are masked.
+folder becomes `~` (folders below it, except the hidden ones of Patina and the
+desktop, and paths on `/mnt`, `/media` and the like are hidden as `[path]`), your
+user and host name (also inside longer words), the host and user names of your
+saved lists and of `~/.ssh/config`, IP and MAC addresses, machine and serial
+numbers, e-mail addresses, known secrets, keys and tokens in links and the values
+of your vault are masked. Read the preview before you send it: a name Patina
+does not know and that is not a pattern of the report (your own patterns are
+masked too, Settings, Terminal, Evidence log) can still stand in it.
 
 The preview shows the whole text; untick what should not go along (system,
 config check, log). Then "Copy", "Save as file" (`~/patina-report-<time>.txt`,

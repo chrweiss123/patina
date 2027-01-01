@@ -453,6 +453,10 @@ impl App {
                 },
             },
         };
+        let columns = self.settings.secrets.table_columns.clone();
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.secrets.table.show_only(&columns);
+        }
         shown.extras = extras;
         shown.clip_secs = rules.clipboard_clear.map(|after| after.as_secs());
         self.secrets_extra_shown(&mut shown);
@@ -794,6 +798,11 @@ impl App {
             Request::Sources(request) => self.secret_sources_request(request),
             Request::Dialog(request) => self.secrets_dialog_request(request),
             Request::Extras(request) => self.secrets_extras_request(request),
+            Request::Columns(columns) => {
+                let mut settings = self.settings.clone();
+                settings.secrets.table_columns = columns;
+                self.update_message(Message::settings_changed(settings))
+            }
         };
         self.secrets_page_refresh();
         task

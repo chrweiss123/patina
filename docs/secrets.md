@@ -194,7 +194,11 @@ Patina's memory once it was used, also when the password was wrong.
     `kdbx_files` of the [`[secrets]` section](configuration.md), never the password).
     Bitwarden is unlocked here, but logged in once in a terminal (`bw login`).
   - **Columns** Name, User, URL / used by, Stored in, Changed and Level (for scripts). A click on
-    a column head sorts by it, a second click the other way; **Columns** hides or shows them.
+    a column head sorts by it, a second click the other way; **Columns** hides or shows them, and
+    the choice is kept (`table_columns`, also a row under **Entries table** on the page, with
+    Reset). A URL wider than its column is shortened with "…" at the end of the path (scheme and
+    host stay; a `user:password@` before the host is never shown there); the whole address is the
+    tooltip, hidden in presentation mode like every value.
     The search looks through names, users, URLs, places, groups, sources and the names scripts
     use, never a value; several words must all match. At most 200 rows are drawn: the search
     narrows a longer list.
