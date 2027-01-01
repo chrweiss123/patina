@@ -132,7 +132,7 @@ pub struct Settings {
     /// The workspaces (see `workspaces.rs`). Like the tunnels they live in their own file
     /// (`workspaces.toml`) and are neither read from nor written to the config file.
     pub workspaces: crate::workspaces::Workspaces,
-    /// Live sharing: hints, guests' times, the outer layer (see `remote/share/settings.rs`).
+    /// Live sharing: hints, guests' times, the outer layer (see `modules/relay/share/settings.rs`).
     pub sharing: crate::remote::share::settings::ShareSettings,
     /// Patina Secrets: when the vault locks itself (see `secrets/`).
     pub secrets: crate::modules::secrets::session::SecretSettings,
