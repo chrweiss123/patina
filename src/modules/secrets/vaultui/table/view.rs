@@ -388,8 +388,9 @@ fn width_of(column: Column) -> Length {
     }
 }
 
+/// Room for the three buttons of a chosen row (user, password, one-time code).
 fn tools_width() -> f32 {
-    ui::tokens().font.body * 7.5
+    ui::tokens().font.body * 9.0
 }
 
 fn head<'a>(state: &'a State) -> Element<'a, Message> {
