@@ -362,6 +362,7 @@ impl App {
             return None;
         }
         let launch = Launch {
+            extras: Default::default(),
             host: host.name.clone(),
             user: host.user.clone(),
             connect: host.connect,
