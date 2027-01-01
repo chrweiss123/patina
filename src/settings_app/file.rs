@@ -9,7 +9,7 @@ use super::schema::core_schema;
 use crate::config::{self, LoadReport, Settings};
 use crate::i18n::{fill, tr};
 use patina_settings::{Invalid, Issue, IssueKind, Store, MAX_INPUT};
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 
 pub const FILE_NAME: &str = "settings.toml";
@@ -30,15 +30,12 @@ pub enum Read_ {
 
 /// The file's text, `None` when there is no file.
 pub fn read(path: &Path) -> Option<Read_> {
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
+    // Not `File::open`: a named pipe in its place must not stop the start.
+    let bytes = match crate::config::read_capped_to(path, MAX_INPUT as u64) {
+        Ok(bytes) => bytes,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
         Err(e) => return Some(Read_::Unusable(unusable(&e.to_string()))),
     };
-    let mut bytes = Vec::new();
-    if let Err(e) = file.take(MAX_INPUT as u64 + 1).read_to_end(&mut bytes) {
-        return Some(Read_::Unusable(unusable(&e.to_string())));
-    }
     if bytes.len() > MAX_INPUT {
         return Some(Read_::Unusable(
             tr("The settings file is too large and was ignored.").to_owned(),

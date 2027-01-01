@@ -125,7 +125,10 @@ the Patina version and package type, the system (distribution and kernel), the
 desktop with Wayland or X11, the output of `patina --check-config` and the last
 200 lines of `patina.log`. Before you see it, the report is cleaned: your home
 folder becomes `~` (folders below it, except the hidden ones of Patina and the
-desktop, and paths on `/mnt`, `/media` and the like are hidden as `[path]`), your
+desktop, and paths on `/mnt`, `/media` and the like are hidden as `[path]`; below
+`/opt`, `/var/www`, `/var/lib` and `/tmp` the first folder is hidden, except
+Patina's and the system's), host names of two labels such as `acme.com` (not
+`example.com`/`.org`/`.net`, `github.com` and file names like `main.rs`), your
 user and host name (also inside longer words), the host and user names of your
 saved lists and of `~/.ssh/config`, IP and MAC addresses, machine and serial
 numbers, e-mail addresses, known secrets, keys and tokens in links and the values
