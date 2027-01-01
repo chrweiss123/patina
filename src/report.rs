@@ -258,8 +258,8 @@ const EXTRA_PATTERNS: [&str; 11] = [
     r"(?:[A-Za-z0-9_-]+\.)*[\p{L}\p{N}_-]*[^\x00-\x7F][\p{L}\p{N}_-]*(?:\.[\p{L}\p{N}_-]+)+",
     // A long value in the query of a link (keys, signatures, sessions under any name).
     r"[?&][A-Za-z0-9_.-]+=[A-Za-z0-9_%.+/~=-]{20,}",
-    // A WireGuard key.
-    r"[A-Za-z0-9+/]{43}=",
+    // A WireGuard key, the fingerprint of an ssh key and the base64 of an ssh public key.
+    r"[A-Za-z0-9+/]{43}=|\b(?:SHA256|MD5):[A-Za-z0-9+/=:]{16,}|\bAAAA[BCE][A-Za-z0-9+/]{30,}={0,2}",
 ];
 
 /// Cleans the parts of one report: the same value gets the same placeholder in all of them.
@@ -882,6 +882,48 @@ mod tests {
         let mut cleaner = Cleaner::new(&identity());
         let mut leaks = Vec::new();
         for (line, secret) in probes() {
+            let cleaned = cleaner.clean(line);
+            if cleaned.to_lowercase().contains(&secret.to_lowercase()) {
+                leaks.push(format!("{line:?} -> {cleaned:?}"));
+            }
+        }
+        assert!(leaks.is_empty(), "leaks:\n{}", leaks.join("\n"));
+    }
+
+    #[test]
+    fn nothing_personal_survives_the_second_round_of_probes() {
+        let mut cleaner = Cleaner::new(&identity());
+        let mut leaks = Vec::new();
+        for (line, secret) in [
+            // Other spellings of an address.
+            ("peer 192.168.010.077:2222 closed", "168"),
+            ("peer 192.168.10.77/24 up", "10.77"),
+            ("gateway=10.20.30.1,dns=10.20.30.2", "10.20.30"),
+            // Secrets in headers, flags, URLs and dumps.
+            ("Cookie: sid=9f8e7d6c5b4a; theme=dark", "9f8e7d6c5b4a"),
+            ("Set-Cookie: session=abcDEF123456; Path=/", "abcDEF123456"),
+            ("wifi 802-11-wireless-security.psk: s3cr3tpassphrase", "s3cr3tpassphrase"),
+            ("psk=s3cr3tpassphrase", "s3cr3tpassphrase"),
+            ("docker login -u mira -p s3cr3tpw registry.example.org", "s3cr3tpw"),
+            ("sshpass -p s3cr3tpw ssh x", "s3cr3tpw"),
+            ("mysql -u root -ps3cr3tpw db", "s3cr3tpw"),
+            ("export GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789", "abcdefghijklmnop"),
+            ("AWS_ACCESS_KEY_ID=AKIAABCDEFGHIJKLMNOP", "AKIAABCDEF"),
+            ("\"client_secret\": \"abc123def456\"", "abc123def456"),
+            ("password = 'x y z'", "x y z"),
+            ("pass: hunter2", "hunter2"),
+            ("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&issuer=y", "JBSWY3DP"),
+            ("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDyour0wnPublicKeyMaterial0123456789abcd mira@box", "AAAAC3Nza"),
+            ("SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s", "uNiVztks"),
+            // A private key, line by line.
+            ("-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\n-----END OPENSSH PRIVATE KEY-----", "b3BlbnNzaC1r"),
+            // Names in other shapes.
+            ("Accepted publickey for mira.kovac from 10.0.0.2", "kovac"),
+            ("uid=1000(mira.kovac) gid=1000(mira.kovac)", "kovac"),
+            ("/home/mira.kovac%2Fprojects", "kovac"),
+            ("file:///home/mira%2Ekovac/x", "kovac"),
+            ("user=Mira.Kovac@LAB-STATION", "kovac"),
+        ] {
             let cleaned = cleaner.clean(line);
             if cleaned.to_lowercase().contains(&secret.to_lowercase()) {
                 leaks.push(format!("{line:?} -> {cleaned:?}"));
