@@ -115,7 +115,8 @@ fn params(fields: &[(String, Zeroizing<Vec<u8>>)]) -> Result<Params, OtpError> {
         if let Some(rest) = strip_prefix_ignore_case(text, "otpauth://") {
             return from_uri(rest);
         }
-        if text.contains('=') {
+        // A query has a name before its `=`; a Base32 secret only has `=` as padding, at the end.
+        if text.trim_end_matches('=').contains('=') {
             return from_query(text);
         }
         return Ok(Params {
@@ -206,9 +207,27 @@ fn from_query(query: &str) -> Result<Params, OtpError> {
     let mut steam = false;
     for pair in query.split('&') {
         let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let name = name.to_ascii_lowercase();
+        // Only the parameters that are read are decoded: `issuer=100%` is no reason to refuse
+        // the code.
+        if !matches!(
+            name.as_str(),
+            "secret"
+                | "key"
+                | "digits"
+                | "size"
+                | "period"
+                | "step"
+                | "algorithm"
+                | "otphashmode"
+                | "encoder"
+                | "type"
+        ) {
+            continue;
+        }
         let value = percent_decoded(value)?;
         let text = value.as_str();
-        match name.to_ascii_lowercase().as_str() {
+        match name.as_str() {
             "secret" | "key" => secret = Some(base32(text)?),
             "digits" | "size" => digits = text.parse().map_err(|_| OtpError::Unsupported)?,
             "period" | "step" => period = text.parse().map_err(|_| OtpError::Unsupported)?,
@@ -492,6 +511,57 @@ mod tests {
             assert_eq!(got.code.as_str(), want, "{pairs:?}");
             assert_eq!(got.valid_for, 1);
         }
+    }
+
+    #[test]
+    fn a_padded_bare_secret_and_odd_unread_parameters_do_not_spoil_the_code() {
+        // 32 bytes in Base32 end in `====`; it is a secret, not a query.
+        let padded = base32_of(&[7u8; 32]);
+        assert!(padded.ends_with('='));
+        let bare = code(&fields(&[("otp", &padded)]), 59).unwrap();
+        let uri = code(
+            &fields(&[("otp", &format!("otpauth://totp/x?secret={padded}"))]),
+            59,
+        )
+        .unwrap();
+        assert_eq!(bare.code.as_str(), uri.code.as_str());
+        // A `%` that is no escape, or bytes that are no UTF-8, in a parameter nobody reads.
+        for odd in ["issuer=100%", "issuer=%ZZ", "issuer=%FF%FE", "image=%"] {
+            let text = format!("otpauth://totp/x?secret={padded}&{odd}");
+            let got = code(&fields(&[("otp", &text)]), 59).unwrap();
+            assert_eq!(got.code.as_str(), bare.code.as_str(), "{odd}");
+        }
+        // Read parameters stay strict.
+        assert_eq!(
+            code(
+                &fields(&[("otp", "otpauth://totp/x?secret=GEZDGNBV&digits=%ZZ")]),
+                0
+            )
+            .err(),
+            Some(OtpError::Malformed)
+        );
+    }
+
+    fn base32_of(bytes: &[u8]) -> String {
+        const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        let mut out = String::new();
+        let (mut buffer, mut bits) = (0u32, 0);
+        for byte in bytes {
+            buffer = (buffer << 8) | u32::from(*byte);
+            bits += 8;
+            while bits >= 5 {
+                bits -= 5;
+                out.push(char::from(ALPHABET[((buffer >> bits) & 31) as usize]));
+            }
+            buffer &= (1 << bits) - 1;
+        }
+        if bits > 0 {
+            out.push(char::from(ALPHABET[((buffer << (5 - bits)) & 31) as usize]));
+        }
+        while out.len() % 8 != 0 {
+            out.push('=');
+        }
+        out
     }
 
     #[test]
