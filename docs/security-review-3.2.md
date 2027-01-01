@@ -57,7 +57,7 @@ name, never replaced) before it is replaced.
 **Downgrade.** An unknown version, a wrong magic, a changed label or any other byte is refused. There is
 no unencrypted or weaker mode to fall back to. 3.1 does not read the file at all.
 
-**Memory.** The keys are `Zeroizing` buffers; the derived sub-key is wiped when the step ends. Nothing is
+**Memory.** The keys are `Zeroizing` buffers (not `mlock`ed: they live for one step and are handed to the KeePass provider, which keeps its copy in a wiped buffer too; the vault key they are derived from is in locked pages); the derived sub-key is wiped when the step ends. Nothing is
 cached: the file is read again at each unlock and when a linked file is due, and only the ids (no keys)
 stay in the application until the vault locks. The composite key of an open KeePass file is in the
 provider's memory as before and is wiped when the file locks.
