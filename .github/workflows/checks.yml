@@ -252,10 +252,11 @@ jobs:
       - name: Run the seed test
         env:
           RUSTFLAGS: --cfg fuzzing
-          # Line tables only (file and line in a panic still show): with full debug info every
-          # one of the many target binaries links the whole of Patina's, and parallel links ran
-          # out of the 11 GiB of a self-hosted runner (ld killed by signal 9).
-          CARGO_PROFILE_DEV_DEBUG: line-tables-only
-          # At most four compiles and links at once, also on a GitHub runner (16 GB, 4 CPUs).
-          CARGO_BUILD_JOBS: 4
+          # No debug info (a panic still names the file and line): with it the build of the 90
+          # targets writes 15 GB, without it 2.8 GB. On a self-hosted runner the written pages
+          # of the linkers filled its 11 GiB faster than its work disk (a loop device) took
+          # them, and the kernel killed a linker (signal 9) with 2 GB of real memory in use.
+          CARGO_PROFILE_DEV_DEBUG: 0
+          # Fewer links at once on the self-hosted runners (a slower disk), four on GitHub's.
+          CARGO_BUILD_JOBS: ${{ runner.environment == 'self-hosted' && 2 || 4 }}
         run: cargo test --manifest-path fuzz/Cargo.toml
