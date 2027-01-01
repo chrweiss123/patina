@@ -89,6 +89,12 @@ Patina 3.3 helps you know a host before you type: the state of a system when you
 - Remote access: a handshake the session service answered just before the window took over is no longer answered a second time when a relay plays it back.
 - Relay library: a relay that withholds a shared object for a while and then shows an older version of it can no longer bring the old version back to a device that saw the newer one.
 - patina-relay: a revoked access key whose connection was waiting out the brake after a denied address registration ends at the next sweep too.
+- Vault: a new password, the first security key or key file, a removed lock and a new recovery code give the vault a new key in the same step (with a new recovery code when it has one). A copy of the vault from before (a backup, `.prev`, `.vor-restore-…`) still opens with the old password, code or key, but its key no longer opens the vault of today.
+- Vault: in a vault the recovery code opened, changes of the locks ask for the vault password and check it; vaults with a key file lock are asked for the file when the vault gets a new key.
+- Bitwarden: the master password goes to `bw unlock` through a pipe on its standard input; it is no longer in the environment of `bw`, where other processes of the same user could read it.
+- Vault takeover: a 3.0 security key credential over 900 bytes is refused before anything is written, instead of making a vault that cannot read it back.
+- Backup and weekly backup: the dialogs warn when other users can change the backup folder.
+- Quick unlock: each Patina instance keeps its own blob; another instance no longer removes or replaces it, and blobs of instances that are gone are still cleaned up.
 
 ## [3.2.0] - 2027-01-01
 
