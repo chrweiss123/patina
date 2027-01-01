@@ -184,6 +184,7 @@ impl Vault {
         )?;
         let slots = vault.slots.clone();
         vault.install(written, None, Some(slots), entries);
+        vault.adopt_kdbx_keys(opened.legacy);
         Ok(vault)
     }
 

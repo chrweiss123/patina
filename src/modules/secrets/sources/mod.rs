@@ -311,6 +311,12 @@ pub struct Sources {
     pub log_read: Option<std::time::Instant>,
     /// The vault was unlocked when the sources last looked: its lock is to be followed.
     pub vault_open: bool,
+    /// The KeePass files whose key the key file next to the vault keeps (ids only, no key; as
+    /// the file was last read in this unlock).
+    pub linked: std::collections::BTreeSet<String>,
+    /// The key file was read in this unlock, and a file that does not match was told.
+    pub keys_loaded: bool,
+    pub keys_told: bool,
     /// Tests: the reads of the entries table started (source, reference, what, reveal); a
     /// test runs the job itself, as a task would.
     #[cfg(test)]
@@ -375,6 +381,9 @@ impl Sources {
     pub fn lock_all(&mut self) -> Vec<Arc<dyn Provider>> {
         self.epoch += 1;
         self.vault_open = false;
+        self.linked.clear();
+        self.keys_loaded = false;
+        self.keys_told = false;
         let open = self
             .list
             .iter()
@@ -388,18 +397,6 @@ impl Sources {
         }
         open
     }
-}
-
-/// The vault's name for the key of the KeePass file of source `id` (`kdbx:<hash>`): one of
-/// Patina's own names (`_kdbx.<hash>`), never listed or given to a script.
-pub fn vault_key_name(id: &str) -> Option<crate::modules::secrets::vault::SecretName> {
-    let hash = id.strip_prefix("kdbx:")?;
-    crate::modules::secrets::vault::SecretName::reserved(&format!("kdbx.{hash}")).ok()
-}
-
-/// Whether `name` is the vault's name of a KeePass file's key ([`vault_key_name`]).
-pub fn is_vault_key_name(name: &crate::modules::secrets::vault::SecretName) -> bool {
-    name.as_str().starts_with("_kdbx.")
 }
 
 pub use page::Want;

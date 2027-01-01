@@ -19,6 +19,11 @@ pub fn sha256(bytes: &[u8]) -> [u8; 32] {
 /// Reads a vault file: a regular file (never through a link, never waiting on a FIFO) of at most
 /// [`MAX_FILE`] bytes (one more is read to tell).
 pub fn read_file(path: &Path) -> Result<Vec<u8>, Error> {
+    read_file_max(path, MAX_FILE)
+}
+
+/// [`read_file`] with another limit (one byte more than `max` means "too large").
+pub fn read_file_max(path: &Path, max: usize) -> Result<Vec<u8>, Error> {
     use std::os::unix::fs::OpenOptionsExt;
     let file = match std::fs::OpenOptions::new()
         .read(true)
@@ -33,7 +38,7 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>, Error> {
         return Err(Error::Format);
     }
     let mut bytes = Vec::new();
-    file.take(MAX_FILE as u64 + 1).read_to_end(&mut bytes)?;
+    file.take(max as u64 + 1).read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 

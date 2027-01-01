@@ -10,13 +10,13 @@ use std::time::{Duration, Instant};
 use super::{Column, Filter, Key, Msg, Origin, State, MAX_DRAWN};
 use crate::modules::secrets::access::tests::app_with;
 use crate::modules::secrets::providers::{EntryRef, ProviderState};
-use crate::modules::secrets::settings::{Msg as PageMsg, Row, Typed, REVEAL};
+use crate::modules::secrets::settings::{Msg as PageMsg, Row, REVEAL};
 use crate::modules::secrets::sources::app::Done;
 use crate::modules::secrets::sources::page::{
     self as src, EntryRow, Msg as SrcMsg, SourceRow, Status, Want,
 };
 use crate::modules::secrets::sources::tests::{add_source, kdbx_copy, look_now, FakeProvider};
-use crate::modules::secrets::sources::{read_job, vault_key_name, Provider, SourceKind, Unlock};
+use crate::modules::secrets::sources::{read_job, Provider, SourceKind, Unlock};
 use crate::modules::secrets::vault::{Approval, SecretValue};
 use crate::settings_ui::{Category, Message as SettingsMessage};
 use crate::test_dir::TempDir;
@@ -648,9 +648,14 @@ fn one_time_codes_are_copied_and_shown_for_every_source() {
     assert!(!text.contains("492817"), "{text}");
 }
 
-/// "Unlock with the vault": the vault keeps the file's composite key as one of its own
-/// entries (no list, no script, no count shows it); the file opens with the vault and closes
-/// with it, its key forgotten; the file itself is never written.
+/// The keys of the KeePass files that unlock with the vault (the file next to the vault).
+fn stored_keys(app: &App) -> crate::modules::secrets::vault2::Keys {
+    app.secrets.vault().unwrap().kdbx_keys().unwrap()
+}
+
+/// "Unlock with the vault": the key file next to the vault keeps the file's composite key (the
+/// vault itself holds no entry for it); the file opens with the vault and closes with it, its
+/// key forgotten; the file itself is never written.
 #[test]
 fn a_keepass_file_opens_and_closes_with_the_vault_and_is_never_written() {
     let dir = TempDir::new();
@@ -658,17 +663,13 @@ fn a_keepass_file_opens_and_closes_with_the_vault_and_is_never_written() {
     let (id, file) = open_keepass(&mut app, &dir.0);
     let before = std::fs::read(&file).unwrap();
     let provider = app.secret_sources.find(&id).unwrap().provider();
-    let name = vault_key_name(&id).unwrap();
-    assert!(name.is_reserved());
-    // Off by default: the vault keeps nothing.
-    assert_eq!(app.secrets.vault().unwrap().own_names().count(), 0);
+    // Off by default: nothing is kept.
+    assert!(stored_keys(&app).is_empty());
     page_msg(&mut app, PageMsg::Sources(SrcMsg::Link(id.clone(), true)));
     {
+        assert_eq!(stored_keys(&app).keys().collect::<Vec<_>>(), [&id]);
         let vault = app.secrets.vault().unwrap();
-        assert_eq!(vault.own_names().count(), 1);
-        assert_eq!(vault.own(&name).unwrap().value().as_bytes().len(), 32);
-        assert_eq!(vault.own(&name).unwrap().approval(), Approval::Blocked);
-        assert!(vault.get(&name).is_none() && vault.entries().count() == 0 && vault.is_empty());
+        assert!(vault.entries().count() == 0 && vault.is_empty());
     }
     let page = &app.settings_dialog.as_ref().unwrap().secrets;
     assert!(
@@ -677,8 +678,6 @@ fn a_keepass_file_opens_and_closes_with_the_vault_and_is_never_written() {
     );
     assert!(page.sources.shown.sources[0].linked);
     assert_eq!(table(&app).vault_count, 0);
-    // The key's entry is no name a script can ask for.
-    assert!(crate::modules::secrets::vault::SecretName::new(name.as_str()).is_err());
     // The vault locks: the file closes, its key is forgotten, the table is empty.
     assert!(app.secrets.lock());
     let _ = app.update(Message::SecretsTick);
@@ -696,17 +695,7 @@ fn a_keepass_file_opens_and_closes_with_the_vault_and_is_never_written() {
     assert_eq!(app.secret_sources.auto_unlocks, std::slice::from_ref(&id));
     assert!(app.secret_sources.find(&id).unwrap().view.busy);
     // The unlock's thread, run here with the key the vault keeps.
-    let key = {
-        let value = app
-            .secrets
-            .vault()
-            .unwrap()
-            .own(&name)
-            .unwrap()
-            .value()
-            .clone();
-        zeroize::Zeroizing::new(<[u8; 32]>::try_from(value.as_bytes()).unwrap())
-    };
+    let key = stored_keys(&app).remove(&id).unwrap();
     look_now(&mut app, provider.as_ref(), Some(Unlock::Composite(key)));
     assert_eq!(provider.state(), ProviderState::Unlocked);
     assert!(table(&app).rows.iter().any(|row| row.name == "Mail"));
@@ -723,7 +712,7 @@ fn a_keepass_file_opens_and_closes_with_the_vault_and_is_never_written() {
     assert_eq!(provider.state(), ProviderState::Locked);
     // Off: the vault forgets the key.
     page_msg(&mut app, PageMsg::Sources(SrcMsg::Link(id.clone(), false)));
-    assert_eq!(app.secrets.vault().unwrap().own_names().count(), 0);
+    assert!(stored_keys(&app).is_empty());
     // Read only: the file is as it was.
     assert_eq!(std::fs::read(&file).unwrap(), before);
 }
@@ -738,7 +727,7 @@ fn the_key_of_a_removed_keepass_file_leaves_the_vault_and_a_locked_file_is_not_l
     let _ = provider.lock();
     look_now(&mut app, provider.as_ref(), None);
     page_msg(&mut app, PageMsg::Sources(SrcMsg::Link(id.clone(), true)));
-    assert_eq!(app.secrets.vault().unwrap().own_names().count(), 0);
+    assert!(stored_keys(&app).is_empty());
     assert!(app
         .settings_dialog
         .as_ref()
@@ -757,7 +746,7 @@ fn the_key_of_a_removed_keepass_file_leaves_the_vault_and_a_locked_file_is_not_l
         }),
     );
     page_msg(&mut app, PageMsg::Sources(SrcMsg::Link(id.clone(), true)));
-    assert_eq!(app.secrets.vault().unwrap().own_names().count(), 1);
+    assert_eq!(stored_keys(&app).len(), 1);
     // The file leaves the settings: its key leaves the vault.
     page_msg(
         &mut app,
@@ -766,7 +755,71 @@ fn the_key_of_a_removed_keepass_file_leaves_the_vault_and_a_locked_file_is_not_l
     let _ = app.update(Message::Settings(SettingsMessage::ApplyPending));
     let _ = app.update(Message::SecretsTick);
     assert!(app.secret_sources.find(&id).is_none());
-    assert_eq!(app.secrets.vault().unwrap().own_names().count(), 0);
+    assert!(stored_keys(&app).is_empty());
+}
+
+/// The key file does not match the vault (another vault's, damaged): the file stays locked, a
+/// toast says why once, the vault works as before, and linking again makes a new file (the
+/// other one kept beside it). A lock forgets which files were linked.
+#[test]
+fn a_key_file_that_does_not_match_leaves_the_keepass_file_locked_and_the_vault_working() {
+    let dir = TempDir::new();
+    let (mut app, vault_dir, _) = app_with(&[], true);
+    let (id, _) = open_keepass(&mut app, &dir.0);
+    let provider = app.secret_sources.find(&id).unwrap().provider();
+    page_msg(&mut app, PageMsg::Sources(SrcMsg::Link(id.clone(), true)));
+    assert!(app.secret_sources.linked.contains(&id));
+    let keys_file = vault_dir.join("vault.kdbx-keys");
+    assert!(keys_file.exists());
+    // The vault locks: nothing of the key is left, and which files were linked is forgotten.
+    assert!(app.secrets.lock());
+    let _ = app.update(Message::SecretsTick);
+    wait_locked(provider.as_ref());
+    assert!(app.secret_sources.linked.is_empty());
+    // The file is not this vault's any more.
+    std::fs::write(&keys_file, b"another vault's file, or a damaged one").unwrap();
+    app.secrets
+        .opened(crate::modules::secrets::session::testing::open(
+            &vault_dir.join("vault"),
+            crate::modules::secrets::session::testing::PASSWORD,
+        ));
+    app.secrets_page_refresh();
+    let _ = app.update(Message::SecretsTick);
+    assert!(
+        app.secret_sources.auto_unlocks.is_empty(),
+        "nothing opens with it"
+    );
+    assert!(app.w.toast.take().is_some(), "and the user is told");
+    assert!(app.secrets.is_unlocked(), "the vault is unaffected");
+    assert_eq!(provider.state(), ProviderState::Locked);
+    assert!(
+        !app.settings_dialog
+            .as_ref()
+            .unwrap()
+            .secrets
+            .sources
+            .shown
+            .sources[0]
+            .linked
+    );
+    // Told once per unlock, not at every message.
+    let _ = app.update(Message::SecretsTick);
+    assert!(app.w.toast.is_none());
+    // Link again (the file has to be unlocked by hand first): a new file, the old one kept.
+    look_now(
+        &mut app,
+        provider.as_ref(),
+        Some(Unlock::Key {
+            password: Some(zeroize::Zeroizing::new(KDBX_PASSWORD.as_bytes().to_vec())),
+            key_file: None,
+        }),
+    );
+    page_msg(&mut app, PageMsg::Sources(SrcMsg::Link(id.clone(), true)));
+    assert_eq!(stored_keys(&app).len(), 1);
+    assert_eq!(
+        std::fs::read(vault_dir.join("vault.kdbx-keys.old")).unwrap(),
+        b"another vault's file, or a damaged one"
+    );
 }
 
 #[test]
@@ -1028,13 +1081,4 @@ fn table_shots() {
     }
     set_language(Lang::En);
     crate::colors::set_scheme(Scheme::PatinaDark);
-}
-
-#[test]
-fn the_vault_key_of_a_keepass_file_is_a_name_of_its_own() {
-    let name = vault_key_name("kdbx:0123abcd").unwrap();
-    assert_eq!(name.as_str(), "_kdbx.0123abcd");
-    assert!(vault_key_name("bitwarden").is_none());
-    assert!(vault_key_name("kdbx:../x").is_none());
-    let _ = Typed::default();
 }

@@ -14,8 +14,8 @@ use zeroize::Zeroizing;
 
 use super::page::{EntryRow, LogRow, Request, Shown, SourceRow, Status, Want};
 use super::{
-    lock_providers, vault_key_name, KdbxFile, Provider, Read, Resolved, SecretRef, Source,
-    SourceKind, Unlock, MAX_FILES,
+    lock_providers, KdbxFile, Provider, Read, Resolved, SecretRef, Source, SourceKind, Unlock,
+    MAX_FILES,
 };
 use crate::i18n::{fill, tr};
 use crate::modules::filler::password::{self as password, Choice, Target};
@@ -225,12 +225,24 @@ impl App {
             .map(|dialog| &mut dialog.secrets.sources)
     }
 
-    /// The vault's copy of the key of KeePass source `id`, if it keeps one.
-    fn vault_key_of(&self, id: &str) -> Option<zeroize::Zeroizing<[u8; 32]>> {
-        let name = vault_key_name(id)?;
-        let value = self.secrets.vault()?.own(&name)?.value().clone();
-        let bytes: [u8; 32] = value.as_bytes().try_into().ok()?;
-        Some(zeroize::Zeroizing::new(bytes))
+    /// The key file next to the vault, read: `linked` follows it. One that does not match is
+    /// told once per unlock (when there are KeePass files), and nothing opens with it.
+    fn secret_sources_keys(&mut self) -> crate::modules::secrets::vault2::Keys {
+        let read = self.secrets.vault().map(|vault| vault.kdbx_keys());
+        match read {
+            Some(Ok(keys)) => {
+                self.secret_sources.linked = keys.keys().cloned().collect();
+                keys
+            }
+            Some(Err(error)) => {
+                self.secret_sources.linked.clear();
+                if !std::mem::replace(&mut self.secret_sources.keys_told, true) {
+                    self.show_toast(error.to_string());
+                }
+                Default::default()
+            }
+            None => Default::default(),
+        }
     }
 
     fn sources_finished(&mut self, text: String, error: bool) {
@@ -268,13 +280,28 @@ impl App {
                 })
                 .map(|(at, source)| (at, source.id()))
                 .collect();
+            // The key file is read when the vault opened (which files are linked) and again
+            // when a linked file is due; what it holds stays in memory only for this step.
+            let mut stored = crate::modules::secrets::vault2::Keys::new();
+            let linked_due = due
+                .iter()
+                .any(|(_, id)| self.secret_sources.linked.contains(id));
+            let any_file = self
+                .secret_sources
+                .list
+                .iter()
+                .any(|source| source.kind == SourceKind::Kdbx);
+            if linked_due || (any_file && !self.secret_sources.keys_loaded) {
+                self.secret_sources.keys_loaded = true;
+                stored = self.secret_sources_keys();
+            }
             let mut keys = Vec::new();
             for (at, id) in due {
                 self.secret_sources.list[at].auto_done = true;
                 if self.secret_sources.list[at].view.state == Some(ProviderState::Unlocked) {
                     continue;
                 }
-                if let Some(key) = self.vault_key_of(&id) {
+                if let Some(key) = stored.remove(&id) {
                     keys.push((at, key));
                 }
             }
@@ -370,7 +397,7 @@ impl App {
         if !gone.is_empty() {
             lock_in_background(gone);
         }
-        // The vault forgets the keys of KeePass files that are no longer in the list.
+        // The key file forgets the keys of KeePass files that are no longer in the list.
         let known: Vec<String> = files
             .iter()
             .map(|file| {
@@ -378,30 +405,22 @@ impl App {
                     &crate::modules::secrets::providers::kdbx::KdbxProvider::new(file.path.clone()),
                 )
             })
-            .filter_map(|id: String| vault_key_name(&id).map(|name| name.as_str().to_owned()))
             .collect();
-        let orphans: Vec<crate::modules::secrets::vault::SecretName> = self
-            .secrets
-            .vault()
-            .map(|vault| {
-                vault
-                    .own_names()
-                    .filter(|name| super::is_vault_key_name(name))
-                    .filter(|name| !known.iter().any(|known| known == name.as_str()))
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        if let Some(vault) = (!orphans.is_empty())
-            .then(|| self.secrets.vault_mut())
-            .flatten()
+        if self
+            .secret_sources
+            .linked
+            .iter()
+            .any(|id| !known.contains(id))
         {
-            for name in &orphans {
-                if let Err(error) = vault.remove_own(name) {
-                    log::warn!(
-                        "secrets: a removed KeePass file's key stays in the vault ({error:?})"
-                    );
-                }
+            let forgot = self.secrets.vault().map(|vault| {
+                vault.update_kdbx_keys(|keys| keys.retain(|id, _| known.contains(id)))
+            });
+            match forgot {
+                Some(Ok(())) => self.secret_sources.linked.retain(|id| known.contains(id)),
+                Some(Err(error)) => log::warn!(
+                    "secrets: the key of a removed KeePass file stays in its file ({error:?})"
+                ),
+                None => {}
             }
         }
         let sources = &mut self.secret_sources;
@@ -589,12 +608,9 @@ impl App {
         }
     }
 
-    /// "Unlock with the vault" on: the vault keeps the composite key of the open KeePass file
-    /// (never its password); off: the vault forgets it.
+    /// "Unlock with the vault" on: the key file next to the vault keeps the composite key of the
+    /// open KeePass file (never its password); off: the key file forgets it.
     fn secret_sources_link(&mut self, id: &str, on: bool) {
-        let Some(name) = vault_key_name(id) else {
-            return;
-        };
         let key = self
             .secret_sources
             .find(id)
@@ -603,38 +619,42 @@ impl App {
         let Some(key) = key else {
             return;
         };
-        let result = if on {
-            let Some(key) = key else {
+        let id = id.to_owned();
+        let result = match (on, key) {
+            (true, None) => {
                 self.sources_finished(
                     tr("Unlock the file first; then it can unlock with the vault.").to_owned(),
                     true,
                 );
                 return;
-            };
-            let entry = crate::modules::secrets::vault::NewEntry {
-                value: crate::modules::secrets::vault::SecretValue::new(&key[..]),
-                user: None,
-                note: String::new(),
-                approval: crate::modules::secrets::vault::Approval::Blocked,
-                used_in: Vec::new(),
-            };
-            self.secrets
-                .vault_mut()
-                .map(|vault| vault.put_own(name, entry))
-        } else {
-            self.secrets
-                .vault_mut()
-                .map(|vault| vault.remove_own(&name).map(|_| ()))
+            }
+            (true, Some(key)) => self.secrets.vault().map(|vault| {
+                vault.update_kdbx_keys(|keys| {
+                    keys.insert(id.clone(), key);
+                })
+            }),
+            (false, _) => self.secrets.vault().map(|vault| {
+                vault.update_kdbx_keys(|keys| {
+                    keys.remove(&id);
+                })
+            }),
         };
         match result {
-            Some(Ok(())) if on => self.sources_finished(
-                tr("This file now opens and closes with the vault.").to_owned(),
-                false,
-            ),
-            Some(Ok(())) => self.sources_finished(
-                tr("The vault no longer keeps the key of this file.").to_owned(),
-                false,
-            ),
+            Some(Ok(())) if on => {
+                self.secret_sources.linked.insert(id);
+                self.secret_sources.keys_loaded = true;
+                self.sources_finished(
+                    tr("This file now opens and closes with the vault.").to_owned(),
+                    false,
+                );
+            }
+            Some(Ok(())) => {
+                self.secret_sources.linked.remove(&id);
+                self.sources_finished(
+                    tr("The vault no longer keeps the key of this file.").to_owned(),
+                    false,
+                );
+            }
             Some(Err(error)) => self.sources_finished(error.to_string(), true),
             None => self.sources_finished(tr("The vault is locked.").to_owned(), true),
         }
@@ -772,11 +792,7 @@ impl App {
                         .and_then(|file| file.key_file.as_ref())
                         .map(|key| key.display().to_string()),
                     linked: source.kind == SourceKind::Kdbx
-                        && vault_key_name(&source.id()).is_some_and(|name| {
-                            self.secrets
-                                .vault()
-                                .is_some_and(|vault| vault.own(&name).is_some())
-                        }),
+                        && self.secret_sources.linked.contains(&source.id()),
                 }
             })
             .collect();

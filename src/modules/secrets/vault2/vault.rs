@@ -24,6 +24,7 @@ use super::format::{
 use super::harden::{self, Hardening};
 use super::image::{self, Entries};
 use super::kdf::{self, KdfParams, Policy, SALT_LEN};
+use super::keyfile::Keys;
 use super::locks::{self, FactorSource, NewFactor};
 use super::recovery::RecoveryCode;
 use super::store;
@@ -287,6 +288,32 @@ pub(super) struct Opened {
     pub vk: LockedBytes,
     pub entries: Entries,
     pub session: Option<Session>,
+    /// Keys of KeePass files that an earlier development build kept as entries of the vault
+    /// (see [`take_legacy_keys`]).
+    pub legacy: Keys,
+}
+
+/// Development builds of 3.2 kept the key of a KeePass file as the entry `_kdbx.<hash>`, which
+/// a Patina 3.1 reports as a damaged vault. Such entries are taken out of `entries` here (the
+/// next write of the vault leaves them out of the file) and returned to be moved to the key
+/// file ([`Vault::adopt_kdbx_keys`]).
+fn take_legacy_keys(entries: &mut Entries) -> Keys {
+    let legacy: Vec<SecretName> = entries
+        .keys()
+        .filter(|name| name.as_str().starts_with("_kdbx."))
+        .cloned()
+        .collect();
+    let mut keys = Keys::new();
+    for name in legacy {
+        let Some((_, entry)) = entries.remove(&name) else {
+            continue;
+        };
+        let id = name.as_str().replacen("_kdbx.", "kdbx:", 1);
+        if let Ok(key) = <[u8; KEY_LEN]>::try_from(entry.value.as_bytes()) {
+            keys.insert(id, Zeroizing::new(key));
+        }
+    }
+    keys
 }
 
 /// Opens the bytes of a file with a credential: the key from a lock, the seal, the entries and the
@@ -298,7 +325,8 @@ pub(super) fn open_bytes(
 ) -> Result<Opened, Error> {
     let parsed = format::parse(file, &env.policy)?;
     let (vk, session) = unwrap_vault_key(&parsed, env, credential)?;
-    let entries = image::open_records(&parsed, &vk)?;
+    let mut entries = image::open_records(&parsed, &vk)?;
+    let legacy = take_legacy_keys(&mut entries);
     // Authenticated now: no lock may be weaker than the vault ever had (without the user's say).
     let state = parsed.state;
     for slot in &parsed.slots {
@@ -320,6 +348,7 @@ pub(super) fn open_bytes(
         vk,
         entries,
         session,
+        legacy,
     })
 }
 
@@ -550,6 +579,7 @@ impl Vault {
         if remembered.is_none_or(|m| m.counter < vault.state.counter) {
             vault.remember(vault.state);
         }
+        vault.adopt_kdbx_keys(opened.legacy);
         Ok(vault)
     }
 
@@ -567,7 +597,7 @@ impl Vault {
 
     // ----- reading ---------------------------------------------------------------------------
 
-    /// The entries, sorted by name (never Patina's own, see [`Vault::own`]).
+    /// The entries, sorted by name.
     pub fn entries(&self) -> impl Iterator<Item = (&SecretName, &Entry)> {
         self.entries
             .iter()
@@ -575,7 +605,6 @@ impl Vault {
             .map(|(name, (_, entry))| (name, entry))
     }
 
-    /// A user's entry (never one of Patina's own).
     pub fn get(&self, name: &SecretName) -> Option<&Entry> {
         if name.is_reserved() {
             return None;
@@ -589,36 +618,6 @@ impl Vault {
 
     pub fn is_empty(&self) -> bool {
         self.entries().next().is_none()
-    }
-
-    /// One of Patina's own entries ([`SecretName::reserved`]: the key of a KeePass file that
-    /// unlocks with the vault). Never listed, never given to a script, never in a search.
-    pub fn own(&self, name: &SecretName) -> Option<&Entry> {
-        if !name.is_reserved() {
-            return None;
-        }
-        self.entries.get(name).map(|(_, entry)| entry)
-    }
-
-    /// The names of Patina's own entries.
-    pub fn own_names(&self) -> impl Iterator<Item = &SecretName> {
-        self.entries.keys().filter(|name| name.is_reserved())
-    }
-
-    /// Stores one of Patina's own entries (written at once, like [`Vault::put`]).
-    pub fn put_own(&mut self, name: SecretName, new: NewEntry) -> Result<(), Error> {
-        if !name.is_reserved() {
-            return Err(Error::NameTaken);
-        }
-        self.put_any(name, new)
-    }
-
-    /// Removes one of Patina's own entries; `false` if there was none.
-    pub fn remove_own(&mut self, name: &SecretName) -> Result<bool, Error> {
-        if !name.is_reserved() {
-            return Ok(false);
-        }
-        self.remove_any(name)
     }
 
     /// The second factors the password locks name (a lock with a key file or a security key).
@@ -664,7 +663,6 @@ impl Vault {
     // ----- writing ---------------------------------------------------------------------------
 
     /// Adds or replaces the secret `name`; written at once. `created` is kept when it exists.
-    /// Patina's own names are refused here ([`Vault::put_own`]).
     pub fn put(&mut self, name: SecretName, new: NewEntry) -> Result<(), Error> {
         if name.is_reserved() {
             return Err(Error::NameTaken);
@@ -700,7 +698,7 @@ impl Vault {
         })
     }
 
-    /// Removes a secret; `false` if there was none (or it is one of Patina's own).
+    /// Removes a secret; `false` if there was none.
     pub fn remove(&mut self, name: &SecretName) -> Result<bool, Error> {
         if name.is_reserved() {
             return Ok(false);
@@ -1221,6 +1219,10 @@ impl Vault {
         });
         let old_copy_left = std::fs::remove_file(&prev_path)
             .is_err_and(|err| err.kind() != std::io::ErrorKind::NotFound);
+        // The keys of KeePass files are sealed under the vault key: under the new one now.
+        if let Ok(keys) = self.kdbx_keys() {
+            self.reseal_kdbx_keys(keys, &vk);
+        }
         self.vk = vk;
         self.install(written, Some(preamble), Some(slots), entries);
         self.session = Some(session);
