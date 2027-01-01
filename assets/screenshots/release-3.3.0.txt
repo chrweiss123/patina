@@ -1,0 +1,1 @@
+The host card of a Linux host that needs a look: the system state line with failed services and a full file system, the details below it, beside the shell of that host

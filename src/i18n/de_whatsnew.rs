@@ -131,5 +131,36 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Updates zeigen ihren Fortschritt und die Signaturprüfung; \u{201e}Problem melden\u{201c} erstellt einen bereinigten Bericht, den du prüfst, bevor er irgendwohin geht.",
     ),
     ("Open updates", "Updates öffnen"),
+    ("Know the host before you type", "Den Host kennen, bevor du tippst"),
+    (
+        "A Linux host can show its state on the host card, Open SSH pane keeps what you typed, hosts get a note editor, and the password table and the updates got a polish.",
+        "Ein Linux-Host zeigt seinen Zustand auf der Host-Karte, \u{201e}SSH-Pane öffnen\u{201c} behält, was du getippt hast, Hosts bekommen einen Notiz-Editor, und Passworttabelle und Updates sind überarbeitet.",
+    ),
+    ("System state when connecting", "Systemzustand beim Verbinden"),
+    (
+        "Failed services, full file systems, load and a needed reboot on the host card, from one read-only command. Off by default; you name the hosts.",
+        "Fehlgeschlagene Dienste, volle Dateisysteme, Last und ein nötiger Neustart auf der Host-Karte, aus einem einzigen lesenden Befehl. Standardmäßig aus; du nennst die Hosts.",
+    ),
+    ("Open connection checks", "Verbindungsprüfungen öffnen"),
+    ("Open SSH pane keeps your options", "\u{201e}SSH-Pane öffnen\u{201c} behält deine Optionen"),
+    (
+        "In a pane where you typed ssh, the new pane takes over port, user, jump hosts and identity file. Nothing goes through a shell.",
+        "In einem Pane, in dem du ssh getippt hast, übernimmt das neue Pane Port, Benutzer, Sprungserver und Identitätsdatei. Nichts läuft durch eine Shell.",
+    ),
+    ("A host note editor", "Ein Editor für Host-Notizen"),
+    (
+        "Write a Markdown note for a host in an editor of its own: Ctrl+S saves, Esc closes. It shows on the host card when a pane of that host opens.",
+        "Schreibe eine Markdown-Notiz für einen Host in einem eigenen Editor: Strg+S speichert, Esc schließt. Sie erscheint auf der Host-Karte, wenn ein Pane dieses Hosts öffnet.",
+    ),
+    ("A password table that fits", "Eine Passworttabelle, die passt"),
+    (
+        "Long URLs are shortened, the whole address is the tooltip, and the columns you choose are kept. Presentation mode hides the tooltip.",
+        "Lange URLs werden gekürzt, die ganze Adresse steht im Tooltip, und die gewählten Spalten bleiben erhalten. Der Präsentationsmodus blendet den Tooltip aus.",
+    ),
+    ("Safer updates and reports", "Sicherere Updates und Berichte"),
+    (
+        "The update check follows redirects only to GitHub release hosts. \u{201c}Report a problem\u{201d} masks more: folders, saved host names, MAC addresses, keys in links.",
+        "Die Update-Prüfung folgt Weiterleitungen nur zu den GitHub-Release-Hosts. \u{201e}Problem melden\u{201c} maskiert mehr: Ordner, gespeicherte Hostnamen, MAC-Adressen, Schlüssel in Links.",
+    ),
 
 ];
