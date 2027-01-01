@@ -81,7 +81,7 @@ keep their own confirmation.
 | Group › page | Option | Values (default first) |
 |---|---|---|
 | General | Language | Automatic, English, Deutsch (see [Languages](#languages)) |
-| General | Check for updates automatically | on / off; "Check for updates now" checks once, also with the automatic check off |
+| General | Check for updates automatically | on / off; the Updates card above it checks once ("Check for updates now", also with the automatic check off), updates and shows the update log (see [Updates](updates.md)) |
 | General | Restore session at startup | on / off |
 | General | Keep shells running in the background | off / on (see [Persistent sessions](persistent-sessions.md)) |
 | General | Show "What's new" after updates | on / off (see [What's new](updates.md#whats-new)) |

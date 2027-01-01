@@ -164,6 +164,12 @@ pub const ENTRIES: &[Entry] = &[
     row(General, None, "Check for updates now")
         .at(Anchor::Row("Check for updates automatically"))
         .keywords(&["update", "version"]),
+    row(General, None, "Show update log")
+        .at(Anchor::Section("Updates"))
+        .keywords(&["update", "log", "protokoll"]),
+    row(General, None, "Report a problem")
+        .at(Anchor::Page)
+        .keywords(&["bug", "issue", "diagnostic", "github", "fehler", "diagnose"]),
     part(General, "Dropdown window").keywords(&["quake", "toggle"]),
     // Appearance
     whole(Appearance),

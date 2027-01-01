@@ -7,7 +7,8 @@
 //! `[general] log_level` and overridden by the environment variable `PATINA_LOG`
 //! (`error`, `warn`, `info`, `debug`, `trace`). Our own records (target `patina…`) use
 //! that level; other crates only report errors (warnings too at `debug` and `trace`),
-//! otherwise wgpu or iced would flood the file.
+//! otherwise wgpu or iced would flood the file. The few lines of the update log
+//! (`update_log.rs`) are written at any level ([`record`]).
 //!
 //! Privacy: the log never gets terminal output, typed input, commands, clipboard
 //! contents, environment variables or the host names of connections. Call sites keep to
@@ -543,6 +544,14 @@ pub fn set_setting(setting: LogLevelSetting) {
     if let Some(logger) = LOGGER.get() {
         logger.set_level(level);
         log::set_max_level(filter_of(level));
+    }
+}
+
+/// Writes a line whatever the level in force (the update log, `update_log.rs`: a few lines a
+/// day that the settings show). Cleaned and flood-limited like every other line.
+pub fn record(level: Level, target: &str, message: &str) {
+    if let Some(logger) = LOGGER.get() {
+        logger.write(level, target, message, true);
     }
 }
 

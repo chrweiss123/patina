@@ -13,8 +13,9 @@ use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use iced::futures::SinkExt;
 use iced::futures::Stream;
@@ -24,6 +25,7 @@ use serde::Deserialize;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use crate::i18n::{fill, tr};
+use crate::update_log::{self, Step};
 
 /// URL of the latest-release query.
 const API_URL: &str = "https://api.github.com/repos/chrweiss123/patina/releases/latest";
@@ -79,6 +81,42 @@ pub enum InstallKind {
     Managed,
 }
 
+impl InstallKind {
+    /// How the update log and the problem report name it (English, no path).
+    pub fn label(&self) -> &'static str {
+        match self {
+            InstallKind::Deb => "deb package",
+            InstallKind::Rpm => "rpm package",
+            InstallKind::AppImage(_) => "AppImage",
+            InstallKind::Pacman => "pacman package",
+            InstallKind::Arch => "AUR package",
+            InstallKind::Manual => "tarball or unknown",
+            InstallKind::Repo(RepoTool::Apt) => "Patina repository (apt)",
+            InstallKind::Repo(RepoTool::Dnf) => "Patina repository (dnf)",
+            InstallKind::Repo(RepoTool::Pacman) => "Patina repository (pacman)",
+            InstallKind::Managed => "managed by the administrator",
+        }
+    }
+
+    /// The command that updates Patina where a package manager does it (the Updates card shows
+    /// it with a copy button); `None` where Patina updates itself or only a hint helps.
+    pub fn update_command(&self) -> Option<&'static str> {
+        match self {
+            InstallKind::Repo(RepoTool::Apt) => Some("sudo apt update && sudo apt install patina"),
+            InstallKind::Repo(RepoTool::Dnf) => Some("sudo dnf upgrade patina"),
+            InstallKind::Repo(RepoTool::Pacman) => Some("sudo pacman -Syu patina"),
+            // The AUR helper varies; yay is the common one.
+            InstallKind::Arch => Some("yay -Syu patina-bin"),
+            InstallKind::Deb
+            | InstallKind::Rpm
+            | InstallKind::AppImage(_)
+            | InstallKind::Pacman
+            | InstallKind::Manual
+            | InstallKind::Managed => None,
+        }
+    }
+}
+
 /// The package manager that updates Patina from the Patina package repository.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RepoTool {
@@ -93,6 +131,8 @@ pub struct Asset {
     pub name: String,
     pub url: String,
     pub signature_url: String,
+    /// The size the release names, if any (for the card; the download counts what comes).
+    pub size: Option<u64>,
 }
 
 /// A newer version that is available.
@@ -113,22 +153,15 @@ impl Available {
         self.asset.is_some()
     }
 
-    /// Hint text for install kinds without self-update.
+    /// Hint text for install kinds without self-update (the command, if any, is shown beside
+    /// it: [`InstallKind::update_command`]).
     pub fn manual_hint(&self) -> String {
         match self.kind {
             InstallKind::Arch => {
-                tr("Update through your AUR helper, e.g.: yay -Syu patina-bin").to_owned()
+                tr("Installed from the AUR: update it with your AUR helper.").to_owned()
             }
-            InstallKind::Repo(RepoTool::Apt) => tr(
-                "Installed from the Patina repository: update with apt, e.g. sudo apt update && sudo apt upgrade",
-            )
-            .to_owned(),
-            InstallKind::Repo(RepoTool::Dnf) => tr(
-                "Installed from the Patina repository: update with dnf, e.g. sudo dnf upgrade patina",
-            )
-            .to_owned(),
-            InstallKind::Repo(RepoTool::Pacman) => tr(
-                "Installed from the Patina repository: update with pacman, e.g. sudo pacman -Syu",
+            InstallKind::Repo(_) => tr(
+                "Installed from the Patina package repository: update it with your package manager.",
             )
             .to_owned(),
             InstallKind::Managed => {
@@ -208,13 +241,17 @@ async fn sleep(duration: Duration) {
 // Checking
 // ---------------------------------------------------------------------------
 
-/// Asks GitHub for the latest release. `Ok(None)`: nothing new.
+/// Asks GitHub for the latest release. `Ok(None)`: nothing new. The result is logged.
 pub fn check() -> Result<Option<Available>, String> {
-    let agent = agent(true, QUERY_TIMEOUTS);
-    let json = get(&agent, API_URL, MAX_JSON_BYTES, true)?;
-    let json = String::from_utf8(json).map_err(|_| tr("Response is not text").to_owned())?;
-    let found = parse_release(&json, env!("CARGO_PKG_VERSION"), detect_kind())?;
-    Ok(found.map(|available| managed_by(available, crate::policy::current())))
+    let result = (|| {
+        let agent = agent(true, QUERY_TIMEOUTS);
+        let json = get(&agent, API_URL, MAX_JSON_BYTES, true)?;
+        let json = String::from_utf8(json).map_err(|_| tr("Response is not text").to_owned())?;
+        let found = parse_release(&json, env!("CARGO_PKG_VERSION"), detect_kind())?;
+        Ok(found.map(|available| managed_by(available, crate::policy::current())))
+    })();
+    update_log::searched(&result);
+    result
 }
 
 /// `available` as the system policy lets Patina offer it: when the administrator installs
@@ -246,6 +283,8 @@ struct ReleaseJson {
 struct AssetJson {
     name: String,
     browser_download_url: String,
+    #[serde(default)]
+    size: Option<u64>,
 }
 
 /// Evaluates the release response. Only returns releases newer than `current`.
@@ -316,6 +355,7 @@ fn parse_release(
                 name: package.name.clone(),
                 url,
                 signature_url,
+                size: package.size,
             })
         }
     };
@@ -462,7 +502,7 @@ pub(crate) fn running_appimage() -> Option<PathBuf> {
 
 /// Detects how Patina is updated: by the package manager from the Patina repository, or as
 /// the package (or file) it was installed as.
-fn detect_kind() -> InstallKind {
+pub(crate) fn detect_kind() -> InstallKind {
     let kind = detect_package_kind();
     repo_tool(Path::new("/"), &kind).map_or(kind, InstallKind::Repo)
 }
@@ -844,19 +884,123 @@ pub fn check_signature(
     Ok(signature)
 }
 
+/// How far an update is, reported while it runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    /// `done` bytes of the package are here, of `total` if known.
+    Download { done: u64, total: Option<u64> },
+    /// The signature and the format are checked.
+    Verify,
+    /// The package manager installs it (the password may be asked), or the AppImage is replaced.
+    Install,
+}
+
+/// Why an update did not end installed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// The user cancelled the download.
+    Cancelled,
+    /// `step` failed; `detail` says why (without secrets, see `update_log::clean_detail`).
+    Failed { step: Step, detail: String },
+}
+
+impl Failure {
+    /// Logs the failure of `step` and gives it with its cleaned detail.
+    fn of(step: Step, detail: &str) -> Self {
+        update_log::failed(step, detail);
+        Failure::Failed {
+            step,
+            detail: update_log::clean_detail(detail),
+        }
+    }
+}
+
+/// How often the download reports its progress at most.
+const PROGRESS_EVERY: Duration = Duration::from_millis(150);
+/// The most memory set aside ahead for a package (the size the server names is not trusted).
+const MAX_RESERVED_BYTES: u64 = 64 << 20;
+
+/// Fetches `url` (at most `limit` bytes) in pieces, reporting the bytes done, and stops when
+/// `cancel` is set. `size` is the size the release named, used when the server names none.
+fn get_with_progress(
+    agent: &ureq::Agent,
+    url: &str,
+    limit: u64,
+    size: Option<u64>,
+    progress: &mut dyn FnMut(Progress),
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, Failure> {
+    use std::io::Read;
+    let failed = |error: String| {
+        Failure::of(
+            Step::Download,
+            &fill(tr("{url}: {error}"), &[("url", url), ("error", &error)]),
+        )
+    };
+    let mut response = agent.get(url).call().map_err(|e| failed(e.to_string()))?;
+    let total = response
+        .body()
+        .content_length()
+        .or(size)
+        .filter(|total| *total <= limit);
+    let mut reader = response.body_mut().with_config().limit(limit).reader();
+    let reserve = total.unwrap_or(0).min(MAX_RESERVED_BYTES);
+    let mut data = Vec::with_capacity(usize::try_from(reserve).unwrap_or(0));
+    let mut chunk = vec![0u8; 64 << 10];
+    let mut reported: Option<Instant> = None;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            update_log::cancelled();
+            return Err(Failure::Cancelled);
+        }
+        let read = reader.read(&mut chunk).map_err(|e| failed(e.to_string()))?;
+        if read == 0 {
+            break;
+        }
+        data.extend_from_slice(&chunk[..read]);
+        if reported.is_none_or(|at| at.elapsed() >= PROGRESS_EVERY) {
+            reported = Some(Instant::now());
+            progress(Progress::Download {
+                done: data.len() as u64,
+                total,
+            });
+        }
+    }
+    progress(Progress::Download {
+        done: data.len() as u64,
+        total,
+    });
+    Ok(data)
+}
+
 /// Downloads package and signature and returns the verified package data with its signature.
-/// `query` fetches the signature, `download` the package.
+/// `query` fetches the signature, `download` the package. Each step is logged.
 fn download_verified(
     query: &ureq::Agent,
     download: &ureq::Agent,
     asset: &Asset,
     tag: &str,
-) -> Result<(Vec<u8>, String), String> {
-    let signature = get(query, &asset.signature_url, MAX_SIGNATURE_BYTES, false)?;
-    let signature =
-        String::from_utf8(signature).map_err(|_| tr("Signature is not text").to_owned())?;
-    let data = get(download, &asset.url, MAX_PACKAGE_BYTES, false)?;
-    verify(&data, &signature, tag)?;
+    progress: &mut dyn FnMut(Progress),
+    cancel: &AtomicBool,
+) -> Result<(Vec<u8>, String), Failure> {
+    let signature = get(query, &asset.signature_url, MAX_SIGNATURE_BYTES, false)
+        .map_err(|e| Failure::of(Step::Download, &e))?;
+    let signature = String::from_utf8(signature)
+        .map_err(|_| Failure::of(Step::Signature, tr("Signature is not text")))?;
+    let data = get_with_progress(
+        download,
+        &asset.url,
+        MAX_PACKAGE_BYTES,
+        asset.size,
+        progress,
+        cancel,
+    )?;
+    update_log::done(
+        Step::Download,
+        &format!("{} ({} bytes)", asset.name, data.len()),
+    );
+    progress(Progress::Verify);
+    verify(&data, &signature, tag).map_err(|e| Failure::of(Step::Signature, &e))?;
     Ok((data, signature))
 }
 
@@ -864,32 +1008,61 @@ fn download_verified(
 // Installing
 // ---------------------------------------------------------------------------
 
-/// Downloads, verifies and installs. Running shells are left untouched; the new
-/// version only takes effect after a restart.
-pub fn install(available: &Available) -> Result<(), String> {
+/// Downloads, verifies and installs, reporting the steps to `progress`; a set `cancel` stops
+/// the download. Every step is logged (`update_log`). Running shells are left untouched; the
+/// new version only takes effect after a restart.
+pub fn install_with(
+    available: &Available,
+    progress: &mut dyn FnMut(Progress),
+    cancel: &AtomicBool,
+) -> Result<(), Failure> {
     if !crate::rights_app::allowed("updates.install", None) {
-        return Err(tr("The system policy does not allow installing updates.").to_owned());
+        return Err(Failure::of(
+            Step::Install,
+            tr("The system policy does not allow installing updates."),
+        ));
     }
-    let asset = available
-        .asset
-        .as_ref()
-        .ok_or(tr("This installation kind has no self-update"))?;
+    let asset = available.asset.as_ref().ok_or_else(|| {
+        Failure::of(
+            Step::Install,
+            tr("This installation kind has no self-update"),
+        )
+    })?;
     let (data, signature) = download_verified(
         &agent(true, QUERY_TIMEOUTS),
         &agent(true, DOWNLOAD_TIMEOUTS),
         asset,
         &available.tag,
+        progress,
+        cancel,
     )?;
     // All files of a release share one signed comment: make sure this one
     // really is the package for this install kind before handing it on.
-    check_format(&available.kind, &data)?;
-    if let InstallKind::AppImage(target) = &available.kind {
-        return replace_file(target, &data);
-    }
-    let Some(package) = PackageKind::of(&available.kind) else {
-        return Err(tr("Self-update not possible").to_owned());
+    check_format(&available.kind, &data).map_err(|e| Failure::of(Step::Signature, &e))?;
+    update_log::done(
+        Step::Signature,
+        &format!("valid (Patina {})", available.tag),
+    );
+    progress(Progress::Install);
+    let installed = if let InstallKind::AppImage(target) = &available.kind {
+        replace_file(target, &data)
+    } else {
+        match PackageKind::of(&available.kind) {
+            Some(package) => {
+                install_package(&data, &signature, &asset.name, package, &available.tag)
+            }
+            None => Err(tr("Self-update not possible").to_owned()),
+        }
     };
-    install_package(&data, &signature, &asset.name, package, &available.tag)
+    installed.map_err(|e| Failure::of(Step::Install, &e))?;
+    update_log::done(
+        Step::Install,
+        &format!(
+            "{} installed, takes effect after a restart",
+            available.version
+        ),
+    );
+    Ok(())
 }
 
 /// Checks the file format of a verified package against the install kind.
@@ -1424,7 +1597,8 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(!arch.installable());
-        assert!(arch.manual_hint().contains("patina-bin"));
+        assert!(arch.manual_hint().contains("AUR helper"));
+        assert_eq!(arch.kind.update_command(), Some("yay -Syu patina-bin"));
         assert!(!parse_release(&json, "0.2.0", InstallKind::Manual)
             .unwrap()
             .unwrap()
@@ -1918,10 +2092,10 @@ mod tests {
         let json = release_json("v0.2.1", "");
         let zstd = b"\x28\xb5\x2f\xfd\x04\x58\x00\x00".to_vec();
         let deb = b"!<arch>\ndebian-binary   1342943816  0     0     100644  4         `\n2.0\n";
-        for (tool, word) in [
-            (RepoTool::Apt, "sudo apt update"),
-            (RepoTool::Dnf, "sudo dnf upgrade"),
-            (RepoTool::Pacman, "sudo pacman -Syu"),
+        for (tool, command) in [
+            (RepoTool::Apt, "sudo apt update && sudo apt install patina"),
+            (RepoTool::Dnf, "sudo dnf upgrade patina"),
+            (RepoTool::Pacman, "sudo pacman -Syu patina"),
         ] {
             let kind = InstallKind::Repo(tool);
             let offer = parse_release(&json, "0.2.0", kind.clone())
@@ -1931,11 +2105,9 @@ mod tests {
             assert_eq!(offer.asset, None);
             assert!(!offer.installable());
             let hint = offer.manual_hint();
-            assert!(
-                hint.contains("Patina repository") && hint.contains(word),
-                "{hint}"
-            );
-            assert!(install(&offer).is_err());
+            assert!(hint.contains("package repository"), "{hint}");
+            assert_eq!(offer.kind.update_command(), Some(command));
+            assert!(install_quietly(&offer).is_err());
             for name in [
                 "patina_0.2.1_amd64.deb",
                 "patina-0.2.1-1.x86_64.rpm",
@@ -2400,8 +2572,30 @@ mod tests {
             name: "p".into(),
             url: format!("{base}/p"),
             signature_url: format!("{base}/p.minisig"),
+            size: None,
         };
-        assert!(download_verified(&agent, &agent, &asset, "v0.2.1").is_err());
+        let mut steps = Vec::new();
+        let result = download_verified(
+            &agent,
+            &agent,
+            &asset,
+            "v0.2.1",
+            &mut |step| steps.push(step),
+            &AtomicBool::new(false),
+        );
+        assert!(matches!(
+            result,
+            Err(Failure::Failed {
+                step: Step::Signature,
+                ..
+            })
+        ));
+        // The whole package came, then the signature was checked.
+        assert_eq!(steps.last(), Some(&Progress::Verify), "{steps:?}");
+        assert!(steps.contains(&Progress::Download {
+            done: DATA.len() as u64,
+            total: Some(DATA.len() as u64)
+        }));
         // Missing file and size limit
         assert!(get(&agent, &format!("{base}/missing"), MAX_PACKAGE_BYTES, false).is_err());
         assert!(get(&agent, &format!("{base}/p"), 4, false).is_err());
@@ -2501,6 +2695,93 @@ mod tests {
         crate::policy::Policy::denying(&["updates.install"])
     }
 
+    /// [`install_with`] without progress and without cancelling.
+    fn install_quietly(offer: &Available) -> Result<(), Failure> {
+        install_with(offer, &mut |_| {}, &AtomicBool::new(false))
+    }
+
+    #[test]
+    fn a_download_reports_progress_and_stops_when_cancelled() {
+        let agent = agent(false, QUERY_TIMEOUTS);
+        // Cancelled at the first report: the rest never comes.
+        let base = serve_slowly(40, Duration::from_millis(20));
+        let cancel = AtomicBool::new(false);
+        let mut reports = 0;
+        let result = get_with_progress(
+            &agent,
+            &format!("{base}/p"),
+            MAX_PACKAGE_BYTES,
+            None,
+            &mut |step| {
+                reports += 1;
+                assert!(matches!(
+                    step,
+                    Progress::Download {
+                        total: Some(40),
+                        ..
+                    }
+                ));
+                cancel.store(true, Ordering::Relaxed);
+            },
+            &cancel,
+        );
+        assert_eq!(result, Err(Failure::Cancelled));
+        assert_eq!(reports, 1);
+        // Not cancelled: all of it, the last report says so.
+        let base = serve_slowly(3, Duration::from_millis(1));
+        let mut last = None;
+        let data = get_with_progress(
+            &agent,
+            &format!("{base}/p"),
+            MAX_PACKAGE_BYTES,
+            None,
+            &mut |step| last = Some(step),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(data, b"xxx");
+        assert_eq!(
+            last,
+            Some(Progress::Download {
+                done: 3,
+                total: Some(3)
+            })
+        );
+        // Larger than allowed: a download failure, not a crash.
+        let base = serve_slowly(10, Duration::from_millis(1));
+        let result = get_with_progress(
+            &agent,
+            &format!("{base}/p"),
+            4,
+            None,
+            &mut |_| {},
+            &AtomicBool::new(false),
+        );
+        assert!(matches!(
+            result,
+            Err(Failure::Failed {
+                step: Step::Download,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn install_kinds_have_labels_and_commands() {
+        assert_eq!(InstallKind::Deb.label(), "deb package");
+        assert_eq!(InstallKind::Deb.update_command(), None);
+        assert_eq!(
+            InstallKind::AppImage("/home/u/P.AppImage".into()).label(),
+            "AppImage"
+        );
+        assert_eq!(
+            InstallKind::Repo(RepoTool::Apt).update_command(),
+            Some("sudo apt update && sudo apt install patina")
+        );
+        assert_eq!(InstallKind::Managed.update_command(), None);
+        assert_eq!(InstallKind::Manual.update_command(), None);
+    }
+
     fn deb_offer() -> Available {
         Available {
             tag: "v999.0.0".into(),
@@ -2510,6 +2791,7 @@ mod tests {
                 name: "patina_999.0.0_amd64.deb".into(),
                 url: "https://example.invalid/patina_999.0.0_amd64.deb".into(),
                 signature_url: "https://example.invalid/patina_999.0.0_amd64.deb.minisig".into(),
+                size: Some(14_200_000),
             }),
         }
     }
@@ -2554,8 +2836,11 @@ mod tests {
         crate::policy::set_policy_for_test(notice_only());
         // Refused before any request is made (the server does not exist).
         assert_eq!(
-            install(&deb_offer()),
-            Err("The system policy does not allow installing updates.".to_owned())
+            install_quietly(&deb_offer()),
+            Err(Failure::Failed {
+                step: Step::Install,
+                detail: "The system policy does not allow installing updates.".to_owned()
+            })
         );
     }
 

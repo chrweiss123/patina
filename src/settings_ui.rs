@@ -57,7 +57,7 @@ use crate::settings_workspaces;
 use crate::theme::{self, dim};
 use crate::tip;
 use crate::ui;
-use crate::update_check::ManualCheck;
+use crate::update_card::Help;
 
 /// Id of the scrollable around a page.
 pub(crate) const PAGE_SCROLL: &str = "settings-page";
@@ -708,6 +708,10 @@ pub enum Message {
     Set(Change),
     /// "Check for updates now" on the General page.
     CheckUpdatesNow,
+    /// A button of the Updates card on the General page (`update_card.rs`).
+    Updates(crate::update_card::Msg),
+    /// A control of the "Report a problem" card on the General page (`report.rs`).
+    Report(crate::report::Msg),
     /// "Show evidence logs…" on the Terminal page.
     ShowEvidenceLogs,
     /// "Check again" in the tool check of the System page.
@@ -816,6 +820,10 @@ pub enum Outcome {
     Extra(Vec<(String, patina_settings::Value)>),
     /// "Check for updates now": the application runs one check and shows its result here.
     CheckUpdates,
+    /// The Updates card: the application keeps the update state.
+    Updates(crate::update_card::Msg),
+    /// The "Report a problem" card: the application collects, copies, saves and opens.
+    Report(crate::report::Msg),
     /// "Show evidence logs…": the dialog closes and the card "Evidence logs" opens.
     EvidenceLogs,
     /// Put this text on the clipboard.
@@ -1553,6 +1561,8 @@ impl State {
             Message::Close => Outcome::Close,
             Message::FieldSubmitted | Message::CardMenu(_) => Outcome::Nothing,
             Message::CheckUpdatesNow => Outcome::CheckUpdates,
+            Message::Updates(message) => Outcome::Updates(message),
+            Message::Report(message) => Outcome::Report(message),
             Message::ShowEvidenceLogs => Outcome::EvidenceLogs,
             Message::CheckTools => {
                 self.tools = Some(crate::toolcheck::check_now());
@@ -2072,13 +2082,13 @@ impl State {
         ])
     }
 
-    /// The modal dialog over the whole window; `update_check` is the state of "Check for
-    /// updates now" on the General page, as the application reports it.
+    /// The modal dialog over the whole window; `help` is the state of the Updates and "Report a
+    /// problem" cards on the General page, as the application reports it.
     pub fn view<'a>(
         &'a self,
         settings: &'a Settings,
         keymap: &'a Keymap,
-        update_check: &'a ManualCheck,
+        help: Help<'a>,
         anim: f32,
     ) -> Element<'a, Message> {
         // A confirm page is drawn with what it staged: its controls show the pending values.
@@ -2088,8 +2098,7 @@ impl State {
             let rect = panel_rect(window, place);
             let wide = two_columns(window.width);
             // A click beside the panel closes the dialog; the layer keeps everything below inert.
-            let (panel, dialog) =
-                self.panel(settings, keymap, update_check, rect.size(), anim, wide);
+            let (panel, dialog) = self.panel(settings, keymap, help, rect.size(), anim, wide);
             let layer =
                 overlay::modal(panel, Place::At(rect.x, rect.y), Some(Message::Close), anim);
             let layer = match dialog {
@@ -2228,14 +2237,13 @@ impl State {
         &'a self,
         settings: &'a Settings,
         keymap: &'a Keymap,
-        update_check: &'a ManualCheck,
+        help: Help<'a>,
         size: Size,
         anim: f32,
         wide: bool,
     ) -> (Element<'a, Message>, Option<Element<'a, Message>>) {
         let build = settings_pages::BuildCtx::opened(self.advanced.clone());
-        let (panel, dialog, _) =
-            self.panel_built(settings, keymap, update_check, size, anim, wide, build);
+        let (panel, dialog, _) = self.panel_built(settings, keymap, help, size, anim, wide, build);
         (panel, dialog)
     }
 
@@ -2245,7 +2253,7 @@ impl State {
         &'a self,
         settings: &'a Settings,
         keymap: &'a Keymap,
-        update_check: &'a ManualCheck,
+        help: Help<'a>,
         size: Size,
         anim: f32,
         wide: bool,
@@ -2300,7 +2308,7 @@ impl State {
                     ..build
                 };
                 let (page, ctx) =
-                    settings_pages::with_build(build, || self.page(settings, keymap, update_check));
+                    settings_pages::with_build(build, || self.page(settings, keymap, help));
                 built = ctx;
                 page
             };
@@ -2581,11 +2589,11 @@ impl State {
         &'a self,
         settings: &'a Settings,
         keymap: &'a Keymap,
-        update_check: &'a ManualCheck,
+        help: Help<'a>,
     ) -> Element<'a, Message> {
         match self.category {
             Category::General | Category::System | Category::Appearance | Category::Terminal => {
-                app_page::core_page(&self.view_of(settings, keymap, update_check), self.category)
+                app_page::core_page(&self.view_of(settings, keymap, help), self.category)
             }
             Category::Privacy => settings_pages::page(vec![settings_pages::section(
                 Some(tr("Presentation mode")),
@@ -2612,7 +2620,7 @@ impl State {
             Category::HostChecks => column![
                 settings_hosts::view_checks(&self.hosts, settings),
                 app_page::rows_of(
-                    &self.view_of(settings, keymap, update_check),
+                    &self.view_of(settings, keymap, help),
                     tr("Checks in the background"),
                     &["hosts.auto_check"]
                 ),
@@ -2642,7 +2650,7 @@ impl State {
             Category::Tunnels => settings_tunnels::view(&self.tunnels, settings),
             Category::Vpn => settings_vpn::view(&self.vpn),
             Category::SecretsEntries | Category::Secrets | Category::SecretsScripts => {
-                let view = self.view_of(settings, keymap, update_check);
+                let view = self.view_of(settings, keymap, help);
                 let removing: Vec<String> = self
                     .pending
                     .messages()
@@ -2692,11 +2700,9 @@ impl State {
             Category::Rules => settings_rules::view(&self.rules, settings),
             Category::Plugins => {
                 let mut sections = vec![settings_plugins::view(&self.plugins, settings)];
-                sections.extend(app_page::extra_sections(&self.view_of(
-                    settings,
-                    keymap,
-                    update_check,
-                )));
+                sections.extend(app_page::extra_sections(
+                    &self.view_of(settings, keymap, help),
+                ));
                 column(sections)
                     .spacing(dim::space_xxl())
                     .width(Length::Fill)
@@ -2718,10 +2724,9 @@ impl State {
             ),
             Category::Transfer => settings_transfer::view(&self.transfer),
             Category::Policy => settings_policy::view(),
-            Category::SecretsLock => app_page::core_page(
-                &self.view_of(settings, keymap, update_check),
-                Category::SecretsLock,
-            ),
+            Category::SecretsLock => {
+                app_page::core_page(&self.view_of(settings, keymap, help), Category::SecretsLock)
+            }
             Category::Rights => settings_rights::view(),
             Category::Modules => self.modules.view(),
         }
@@ -2732,7 +2737,7 @@ impl State {
         &'a self,
         settings: &'a Settings,
         keymap: &'a Keymap,
-        update_check: &'a ManualCheck,
+        help: Help<'a>,
     ) -> app_page::View<'a> {
         let values = self.values(settings);
         let ai_provider = self.ready(terms::Feature::AiProvider);
@@ -2745,7 +2750,7 @@ impl State {
             when,
             items: &self.items,
             env: &self.env,
-            check: update_check,
+            help,
             fonts: &self.fonts,
             hosts: &self.hosts,
             editor: &self.editor,
@@ -2759,15 +2764,15 @@ impl State {
     /// view builds lazily inside `responsive`, which the tests do not lay out).
     #[cfg(test)]
     pub fn rebuild(&self, settings: &Settings, keymap: &Keymap) {
-        let idle = ManualCheck::Idle;
-        let _ = self.panel(settings, keymap, &idle, preferred_size(), 1.0, false);
+        let idle = Help::idle();
+        let _ = self.panel(settings, keymap, idle, preferred_size(), 1.0, false);
     }
 
     /// [`State::rebuild`] with the two-column layout of a wide window.
     #[cfg(test)]
     pub fn rebuild_wide(&self, settings: &Settings, keymap: &Keymap) {
-        let idle = ManualCheck::Idle;
-        let _ = self.panel(settings, keymap, &idle, preferred_size(), 1.0, true);
+        let idle = Help::idle();
+        let _ = self.panel(settings, keymap, idle, preferred_size(), 1.0, true);
     }
 
     /// Builds the panel like `rebuild` and returns what the page builders made.
@@ -2777,13 +2782,13 @@ impl State {
         settings: &Settings,
         keymap: &Keymap,
     ) -> Vec<settings_pages::Recorded> {
-        let idle = ManualCheck::Idle;
+        let idle = Help::idle();
         let build = settings_pages::BuildCtx {
             record: Some(Vec::new()),
             ..settings_pages::BuildCtx::opened(self.advanced.clone())
         };
         let (_, _, built) =
-            self.panel_built(settings, keymap, &idle, preferred_size(), 1.0, false, build);
+            self.panel_built(settings, keymap, idle, preferred_size(), 1.0, false, build);
         built.record.unwrap_or_default()
     }
 
@@ -3552,17 +3557,73 @@ mod tests {
             ),
             Outcome::CheckUpdates
         );
+        // The cards pass their messages on.
+        let message = crate::update_card::Msg::Install;
+        assert_eq!(
+            state.update(
+                Message::Updates(message.clone()),
+                &Settings::default(),
+                &Keymap::default()
+            ),
+            Outcome::Updates(message)
+        );
         // The page shows what the application reports, built in every state.
         let settings = Settings::default();
-        for check in [
-            ManualCheck::Checking,
-            ManualCheck::UpToDate,
-            ManualCheck::Failed("offline".into()),
-        ] {
+        let offer = crate::updater::Available {
+            tag: "v9.9.9".into(),
+            version: "9.9.9".into(),
+            kind: crate::updater::InstallKind::Repo(crate::updater::RepoTool::Apt),
+            asset: None,
+        };
+        let phases = [
+            crate::update_card::Phase::Available(offer.clone()),
+            crate::update_card::Phase::Working {
+                offer: offer.clone(),
+                work: crate::update_card::Work::Download {
+                    done: 5,
+                    total: Some(10),
+                },
+            },
+            crate::update_card::Phase::Installed("9.9.9".into()),
+            crate::update_card::Phase::Failed {
+                offer: Some(offer),
+                step: crate::update_log::Step::Signature,
+                detail: "invalid".into(),
+            },
+        ];
+        let searches = [
+            crate::update_card::Search::Running,
+            crate::update_card::Search::UpToDate,
+            crate::update_card::Search::Failed("offline".into()),
+        ];
+        let states = searches
+            .into_iter()
+            .map(|search| (crate::update_card::Phase::Idle, search))
+            .chain(
+                phases
+                    .into_iter()
+                    .map(|phase| (phase, crate::update_card::Search::Idle)),
+            );
+        for (phase, search) in states {
+            let mut updates = crate::update_card::Updates::default();
+            updates.phase = phase;
+            updates.search = search;
+            updates.log = Some(vec!["update: search: up to date".into()]);
+            let report = crate::report::State {
+                draft: Some(crate::report::Draft::new(
+                    crate::report::Parts::default(),
+                    "~/r.txt".into(),
+                )),
+                ..Default::default()
+            };
+            let help = Help {
+                updates: &updates,
+                report: &report,
+            };
             let _ = state.panel(
                 &settings,
                 &Keymap::default(),
-                &check,
+                help,
                 preferred_size(),
                 1.0,
                 false,
@@ -4418,8 +4479,10 @@ mod tests {
         );
         assert_eq!(
             count(&general, focus::Kind::Press),
-            7 + 1 + 2 + 1,
-            "seven switches, \"Check for updates now\", the \"⋯\" of the two cards and the \
+            7 + 2 + 2 + 2 + 1,
+            "seven switches, \"Check for updates now\" and \"Show update log\" (Updates), \
+             \"Open log folder\" and \"Create diagnostic report …\" (Report a problem), the \
+             \"⋯\" of the two cards of settings and the \
              close button"
         );
         let system = slots_of(&mut state, Category::System, &settings);
@@ -5330,7 +5393,7 @@ mod tests {
         for scheme in schemes::BUILT_IN {
             crate::colors::set_scheme(scheme);
             state.rebuild(&settings, &Keymap::default());
-            let _ = state.view(&settings, &Keymap::default(), &ManualCheck::Idle, 1.0);
+            let _ = state.view(&settings, &Keymap::default(), Help::idle(), 1.0);
         }
         crate::colors::set_scheme(crate::colors::Scheme::PatinaDark);
         schemes::set_custom(Vec::new());
@@ -5351,8 +5414,7 @@ mod tests {
                         for index in [0, slots.len() / 2, slots.len() - 1] {
                             state.focus.set(index, &slots);
                             state.rebuild(&settings, &Keymap::default());
-                            let _ =
-                                state.view(&settings, &Keymap::default(), &ManualCheck::Idle, 1.0);
+                            let _ = state.view(&settings, &Keymap::default(), Help::idle(), 1.0);
                         }
                     }
                 });
@@ -5441,11 +5503,11 @@ mod tests {
                 };
                 for category in Category::ALL {
                     state.category = category;
-                    let _ = state.view(&settings, &keymap, &ManualCheck::Idle, 1.0);
+                    let _ = state.view(&settings, &keymap, Help::idle(), 1.0);
                     let _ = state.panel(
                         &settings,
                         &keymap,
-                        &ManualCheck::Idle,
+                        Help::idle(),
                         preferred_size(),
                         1.0,
                         false,
@@ -5462,7 +5524,7 @@ mod tests {
             let _ = state.panel(
                 &settings,
                 &keymap,
-                &ManualCheck::Idle,
+                Help::idle(),
                 preferred_size(),
                 1.0,
                 false,
@@ -5500,11 +5562,11 @@ mod tests {
             let mut state = State::with_hosts(settings_hosts::State::with_paths(None, None));
             for category in Category::ALL {
                 state.category = category;
-                let _ = state.view(&settings, &keymap, &ManualCheck::Idle, 1.0);
+                let _ = state.view(&settings, &keymap, Help::idle(), 1.0);
                 let _ = state.panel(
                     &settings,
                     &keymap,
-                    &ManualCheck::Idle,
+                    Help::idle(),
                     preferred_size(),
                     1.0,
                     false,
@@ -5534,7 +5596,7 @@ mod tests {
                                 let _ = state.panel(
                                     &settings,
                                     &keymap,
-                                    &ManualCheck::Idle,
+                                    Help::idle(),
                                     preferred_size(),
                                     1.0,
                                     wide,

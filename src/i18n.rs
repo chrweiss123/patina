@@ -51,6 +51,7 @@ mod de_formats;
 mod de_git;
 mod de_groups;
 mod de_guard;
+mod de_help;
 mod de_hostdialog;
 mod de_hostinfo;
 mod de_hostlists;
@@ -189,6 +190,7 @@ const TABLES: &[&[(&str, &str)]] = &[
     de_comfort::ENTRIES,
     de_tips::ENTRIES,
     de_updates::ENTRIES,
+    de_help::ENTRIES,
     de_windows::ENTRIES,
     de_images::ENTRIES,
     de_dropdown::ENTRIES,

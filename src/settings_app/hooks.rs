@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What a generated page adds to its items: notes that depend on the machine or on the policy,
-//! rows that are no setting ("Check for updates now"), and the parts of a page the owner draws
-//! itself (the colour scheme cards, the font list, the input editor and the evidence log).
+//! rows that are no setting, and the parts of a page the owner draws itself (the Updates and
+//! "Report a problem" cards, the colour scheme cards, the font list, the input editor and the
+//! evidence log).
 
 use super::page::View;
 use crate::i18n::tr;
@@ -14,7 +15,12 @@ use patina_settings::{Item, Value};
 pub fn drawn_elsewhere(key: &str) -> bool {
     matches!(
         key,
-        "appearance.scheme" | "appearance.accent" | "appearance.font_size" | "appearance.ligatures"
+        "appearance.scheme"
+            | "appearance.accent"
+            | "appearance.font_size"
+            | "appearance.ligatures"
+            // In the Updates card (`update_card.rs`).
+            | "general.check_updates"
     ) || key.starts_with("editor.")
         || key.starts_with("recording.")
 }
@@ -114,7 +120,6 @@ pub fn note(key: &str, v: &View<'_>) -> Option<String> {
 /// Rows after an item that are no setting.
 pub fn after<'a>(key: &str, v: &View<'a>) -> Vec<Element<'a, Message>> {
     match key {
-        "general.check_updates" => vec![pages::update_check_row(v.check, v.env.no_update)],
         "appearance.background_opacity" if pages::needs_restart(v.settings) => {
             vec![crate::overlay::hint(tr(
                 "See-through windows and blur take effect after a restart of Patina.",
@@ -141,6 +146,7 @@ pub fn group_intro(group: &str) -> Option<&'static str> {
 /// What a page shows before its items.
 pub fn head<'a>(category: Category, v: &View<'a>) -> Vec<Element<'a, Message>> {
     match category {
+        Category::General => vec![crate::update_card::card(v)],
         Category::Appearance => appearance_head(v),
         _ => Vec::new(),
     }
@@ -149,6 +155,7 @@ pub fn head<'a>(category: Category, v: &View<'a>) -> Vec<Element<'a, Message>> {
 /// What a page shows after its items.
 pub fn tail<'a>(category: Category, v: &View<'a>) -> Vec<Element<'a, Message>> {
     match category {
+        Category::General => vec![crate::report::card(v.help.report)],
         Category::System => vec![
             crate::settings_tools::tool_check(v.tools),
             crate::settings_about::card(),

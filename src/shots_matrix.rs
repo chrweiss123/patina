@@ -201,3 +201,106 @@ fn cards() {
         }
     }
 }
+
+/// The update notice bar, the Updates card in its steps and the report preview.
+#[test]
+#[ignore = "writes pictures to PATINA_SCREENS_DIR, to look at"]
+fn updates() {
+    use crate::updater::{Asset, Available, Failure, InstallKind, Progress, RepoTool};
+    let Some(dir) = std::env::var_os("PATINA_SCREENS_DIR") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let deb = Available {
+        tag: "v9.9.9".into(),
+        version: "9.9.9".into(),
+        kind: InstallKind::Deb,
+        asset: Some(Asset {
+            name: "patina_9.9.9_amd64.deb".into(),
+            url: "https://example.invalid/p.deb".into(),
+            signature_url: "https://example.invalid/p.deb.minisig".into(),
+            size: Some(14_200_000),
+        }),
+    };
+    let repo = Available {
+        kind: InstallKind::Repo(RepoTool::Apt),
+        asset: None,
+        ..deb.clone()
+    };
+    let (w, h) = (1180.0, 760.0);
+    let size = Size::new(w, h);
+    for (lang, scheme, tag) in variants() {
+        let fresh = || {
+            let mut app = crate::test_env::app();
+            crate::i18n::set_language(lang);
+            crate::colors::set_scheme(scheme);
+            app.w.window_width = w;
+            app.w.window_height = h;
+            app
+        };
+        let general = |app: &mut crate::App| {
+            let _ = app.update(Message::Title(crate::titlebar::Event::OpenSettings));
+            let mut dialog =
+                State::with_hosts(crate::settings_hosts::State::with_paths(None, None));
+            dialog.category = Category::General;
+            app.settings_dialog = Some(dialog);
+            app.w.anims.settle(|_| true);
+        };
+        let mut app = fresh();
+        terminal_lines(&app);
+        app.updates.found(deb.clone());
+        shot(&app, size, &dir, &format!("upd-bar-{tag}"));
+        let _ = app.updates.accept();
+        app.updates.progress(Progress::Download {
+            done: 8_800_000,
+            total: Some(14_200_000),
+        });
+        shot(&app, size, &dir, &format!("upd-bar-download-{tag}"));
+        general(&mut app);
+        shot(&app, size, &dir, &format!("upd-download-{tag}"));
+        app.updates.finished(Err(Failure::Failed {
+            step: crate::update_log::Step::Signature,
+            detail: "The signature does not match the package.".into(),
+        }));
+        shot(&app, size, &dir, &format!("upd-failed-{tag}"));
+        let mut app = fresh();
+        app.updates.found(repo.clone());
+        shot(&app, size, &dir, &format!("upd-repo-bar-{tag}"));
+        general(&mut app);
+        shot(&app, size, &dir, &format!("upd-repo-{tag}"));
+        // The report card alone (it sits at the end of the page).
+        let state = crate::report::State {
+            draft: Some(crate::report::Draft::new(
+                crate::report::Parts {
+                    version: "9.9.9 (release, x86_64-linux)".into(),
+                    package: ".deb".into(),
+                    system: "Linux 6.8 · Ubuntu 24.04".into(),
+                    desktop: "GNOME · Wayland".into(),
+                    check: "All config files are fine.".into(),
+                    log: vec!["2027-01-01T09:00:00Z INFO  update: up to date (9.9.9)".into(); 20],
+                },
+                "~/patina-report-20270101-0900.txt".into(),
+            )),
+            ..crate::report::State::default()
+        };
+        let card = iced::widget::container(crate::report::card(&state))
+            .padding(24)
+            .width(iced::Length::Fill)
+            .height(iced::Length::Fill);
+        let theme = if scheme.light() {
+            iced::Theme::Light
+        } else {
+            iced::Theme::Dark
+        };
+        let pixels = crate::shots::raster_of(card.into(), Size::new(900.0, 640.0), &theme);
+        write_png(
+            &dir,
+            &format!("report-{tag}"),
+            &pixels,
+            Size::new(900.0, 640.0),
+        );
+    }
+    crate::i18n::set_language(Lang::En);
+    crate::colors::set_scheme(Scheme::PatinaDark);
+}
