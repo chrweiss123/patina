@@ -475,7 +475,7 @@ pub fn changed_text(at: Option<i64>, now: i64) -> String {
     let Some(at) = at else {
         return "—".to_owned();
     };
-    let days = (now - at).max(0) / 86_400;
+    let days = now.saturating_sub(at).max(0) / 86_400;
     let n = |count: i64| count.to_string();
     match days {
         0 => tr("today").to_owned(),

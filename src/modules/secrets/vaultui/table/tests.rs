@@ -1334,3 +1334,15 @@ fn table_shots() {
     set_language(Lang::En);
     crate::colors::set_scheme(Scheme::PatinaDark);
 }
+
+#[test]
+fn the_age_of_a_time_from_a_hostile_file_cannot_overflow() {
+    // A KeePass file may carry any time; the oldest one it can name is not "today" or a panic.
+    let now = 1_800_000_000;
+    for at in [i64::MIN, i64::MIN + 1, i64::MAX, -62_135_596_800] {
+        let text = super::view::changed_text(Some(at), now);
+        assert!(!text.is_empty());
+    }
+    assert!(super::view::changed_text(Some(i64::MIN), now).contains('y'));
+    assert_eq!(super::view::changed_text(Some(i64::MAX), now), "today");
+}
