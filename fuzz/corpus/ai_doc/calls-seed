@@ -1,0 +1,2 @@
+{"tool":"write_runbook","title":"Free disk space","steps":[{"text":"Find it","command":"du -xh /var"}]}
+{"tool":"write_host_note","pane":1,"text":"Disk fills up every Monday."}

@@ -1,0 +1,13 @@
+# Free disk space
+
+Find the big folders first.
+
+```sh
+du -xh /var
+```
+
+Then clean the logs.
+
+```sh
+journalctl --vacuum-size=200M
+```
