@@ -445,10 +445,6 @@ impl App {
 
     /// A command of the module (`preview.*`): the one entry the command registry calls.
     /// `arg` is the path of `preview.open`.
-    #[allow(
-        dead_code,
-        reason = "called by the command registry once the commands are wired (W1)"
-    )]
     pub(crate) fn preview_command(&mut self, name: &str, arg: Option<&str>) -> Task<Message> {
         if name == "open" {
             return self.open_preview(arg.unwrap_or("").trim(), None);

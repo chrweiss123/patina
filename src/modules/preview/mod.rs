@@ -13,11 +13,6 @@
 //! start as a hex dump. Other image formats are refused with a message: the decoder of the
 //! terminal's own graphics handles PNG only.
 
-#![allow(
-    dead_code,
-    reason = "the pane and its entry points are wired in when the layout tree plumbing lands"
-)]
-
 pub mod app;
 pub mod csv;
 pub mod doc;

@@ -81,13 +81,3 @@ pub fn summary(v: &Value) -> String {
         Value::Map(m) => format!("{{{}}}", m.len()),
     }
 }
-
-/// How many values the tree holds (tests).
-#[cfg(test)]
-pub fn count(v: &Value) -> usize {
-    1 + match v {
-        Value::List(l) => l.iter().map(count).sum(),
-        Value::Map(m) => m.iter().map(|(_, v)| count(v)).sum(),
-        _ => 0,
-    }
-}
