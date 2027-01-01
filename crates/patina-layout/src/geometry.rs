@@ -30,9 +30,6 @@ impl Rect {
     pub fn bottom(&self) -> f32 {
         self.y + self.height
     }
-    pub fn contains(&self, x: f32, y: f32) -> bool {
-        x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
-    }
 }
 
 /// The divider between part `index` and `index + 1` of the split at `path`.
@@ -205,14 +202,6 @@ impl Geometry {
             .iter()
             .find(|(id, _)| *id == pane)
             .map(|(_, r)| *r)
-    }
-
-    /// The shown pane at a point.
-    pub fn pane_at(&self, x: f32, y: f32) -> Option<PaneId> {
-        self.panes
-            .iter()
-            .find(|(_, r)| r.contains(x, y))
-            .map(|(id, _)| *id)
     }
 
     /// The divider within `grab` pixels of a point (the nearest one).

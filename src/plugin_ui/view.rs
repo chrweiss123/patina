@@ -138,7 +138,6 @@ impl UiMsg {
 pub struct ViewCtx {
     /// The room the view has, in logical pixels.
     pub width: f32,
-    pub height: f32,
     /// Unix seconds now: `since` shows the age against it.
     pub now: i64,
     pub tokens: &'static Tokens,
@@ -146,11 +145,10 @@ pub struct ViewCtx {
 }
 
 impl ViewCtx {
-    /// A view in `width` × `height` pixels with the tokens and language of the app.
-    pub fn new(width: f32, height: f32, now: i64) -> Self {
+    /// A view `width` pixels wide with the tokens and language of the app.
+    pub fn new(width: f32, now: i64) -> Self {
         ViewCtx {
             width,
-            height,
             now,
             tokens: tokens_iced::tokens(),
             lang: crate::i18n::language(),

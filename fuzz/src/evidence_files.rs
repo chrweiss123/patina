@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 
 use crate::blocks::Typed;
 use crate::i18n::Lang;
+use crate::markdown::fences_balanced;
 use crate::modules::case::evidence::export::{self, ExportOptions, Format, Meta};
 use crate::modules::case::evidence::format::{self, Log, LogKind, Millis, Record};
 use crate::modules::case::evidence::framer::Framer;
@@ -49,22 +50,6 @@ fn check_written(text: &str) {
             );
         }
     }
-}
-
-/// Every code fence is closed again (CommonMark: three or more backticks, closed by a line of
-/// at least as many backticks and nothing else).
-fn fences_balanced(markdown: &str) -> bool {
-    let mut open: Option<usize> = None;
-    for line in markdown.lines() {
-        let line = line.trim_start_matches(' ');
-        let run = line.chars().take_while(|c| *c == '`').count();
-        match open {
-            None if run >= 3 => open = Some(run),
-            Some(length) if run >= length && line[run..].trim().is_empty() => open = None,
-            _ => {}
-        }
-    }
-    open.is_none()
 }
 
 fn options(format: Format, line_times: bool, categories: BTreeSet<Category>) -> ExportOptions {

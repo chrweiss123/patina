@@ -85,7 +85,7 @@ fn answer(app: &mut App, answer: Answer) {
     let _ = app.rights_message(rights_card::Msg::Answer(asked.id, answer));
 }
 
-fn setup() {
+pub(super) fn setup() {
     set_policy_for_test(Policy::unrestricted());
     rights_app::set_store_for_test(None);
     rights_app::set_arm_delay_for_test(Duration::ZERO);

@@ -93,7 +93,7 @@ pub(crate) fn pill_kind(color: &str) -> PillKind {
 /// not fit is cut off.
 pub(crate) fn item_tree<'a>(state: &'a plugin_ui::UiState) -> Element<'a, plugin_ui::UiMsg> {
     let size = item_size();
-    let ctx = ViewCtx::new(size.width, size.height, unix_now());
+    let ctx = ViewCtx::new(size.width, unix_now());
     container(plugin_ui::view(state, &ctx))
         .width(size.width)
         .height(size.height)
@@ -324,7 +324,6 @@ impl App {
             Some(state) if !state.is_empty() => {
                 let ctx = ViewCtx::new(
                     sidebar::WIDTH - 2.0 * dim::space_l(),
-                    600.0,
                     crate::plugin_app::view::unix_now(),
                 );
                 let tree: Element<'a, plugin_ui::UiMsg> = plugin_ui::view(state, &ctx);

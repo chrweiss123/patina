@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Sessions and layouts with every kind of pane, on the real app (temporary folders only).
 
-use super::rig;
+use super::rig::{self, place};
 use super::*;
 use crate::bars_store::{self, Place, Side};
 use crate::pages::Axis;
@@ -15,13 +15,6 @@ fn demo_script() -> String {
         "opens_with = \"open-board\"}},",
         "opens_with = \"open-board\"}, {kind = \"shell\", title = \"view-board\", embeds_terminal = true, opens_with = \"open-board\"}},",
     )
-}
-
-fn place(app: &mut App, view: &str, place: Place) {
-    let _ = app.update(crate::Message::Customize(Msg::Place(
-        view.to_owned(),
-        place,
-    )));
 }
 
 /// (kind, state) of every leaf of every tab, in order.
