@@ -73,11 +73,16 @@ pub fn snapshot<T>(term: &Term<T>, masker: Option<&Masker>) -> Snapshot {
                 for _ in 0..width {
                     builder.push(MASK, run);
                 }
-            } else if cell.flags.contains(Flags::HIDDEN) {
+            } else if crate::search::not_shown(cell) {
                 builder.push(' ', run);
             } else {
                 builder.push(clean(cell.c), run);
-                for &mark in cell.zerowidth().unwrap_or_default() {
+                for &mark in cell
+                    .zerowidth()
+                    .unwrap_or_default()
+                    .iter()
+                    .take(crate::view::MAX_MARKS)
+                {
                     if shown(mark) && !mark.is_control() {
                         builder.extend(mark);
                     }
@@ -510,6 +515,24 @@ mod tests {
         assert_eq!(snap.lines[1].text, "next ltr");
         assert_eq!(snap.cursor, Some((8, 1)));
         assert!(snap.lines[4].text.is_empty() && snap.lines[4].runs.is_empty());
+    }
+
+    #[test]
+    fn a_character_with_countless_combining_marks_goes_with_a_few() {
+        let mut bytes = b"a".to_vec();
+        bytes.extend("\u{301}".repeat(100_000).as_bytes());
+        bytes.extend(b"b");
+        let term = term(&bytes);
+        let text = &snapshot(&term, None).lines[0].text;
+        assert_eq!(text.chars().count(), 2 + crate::view::MAX_MARKS);
+        assert!(text.starts_with('a') && text.ends_with('b'));
+    }
+
+    #[test]
+    fn text_in_the_colour_of_its_background_goes_as_blanks() {
+        let term = term(b"a\x1b[38;2;5;5;5;48;2;5;5;5msecret\x1b[0m b \x1b[31;41mhidden\x1b[0m c");
+        let text = &snapshot(&term, None).lines[0].text;
+        assert_eq!(text, "a       b        c", "{text:?}");
     }
 
     #[test]

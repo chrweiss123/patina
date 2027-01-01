@@ -56,7 +56,8 @@ What does not come back:
 - shells that ended while Patina was closed;
 - command blocks and images, except as far as the kept output reaches back;
 - the exact screen of full-screen programs, which redraw themselves at the
-  next key or resize.
+  next key or resize. Their alternate screen, mouse and paste modes come back
+  even when the kept output no longer reaches back to where they were set.
 
 Output is wrapped again at the window's current width.
 

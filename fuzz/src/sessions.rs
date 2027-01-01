@@ -109,6 +109,14 @@ fn layout_and_ring(data: &[u8]) {
                         assert!(!(0x80..=0xBF).contains(first));
                     }
                 }
+                // The modes a replay sets again: only after a drop, a few whole sequences.
+                let modes = ring.restore_modes();
+                assert!(modes.is_empty() || dropped);
+                assert!(modes.len() <= 12 * 8);
+                for sequence in modes.split(|&byte| byte == 0x1b).skip(1) {
+                    assert!(sequence.starts_with(b"[?"));
+                    assert!(matches!(sequence.last(), Some(b'h' | b'l')));
+                }
                 // Keep the reference bounded: only its tail matters.
                 if pushed.len() > 1 << 16 {
                     pushed.drain(..pushed.len() - 8192);

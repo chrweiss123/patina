@@ -169,6 +169,12 @@ fn measure_font(font: Font, font_size: f32) -> Option<CellMetrics> {
 /// frames (see [`fitted_frame_start`]), never in the middle of one.
 const MAX_FITTED: usize = 16384;
 
+/// Most combining marks of one cell that are drawn (and sent to viewers of a shared screen). The
+/// core keeps every mark a program writes after a character, and the text of such a cell is
+/// shaped at every redraw: a few hundred thousand marks (a file of zalgo text) took seconds per
+/// frame. Real text stacks a handful.
+pub(crate) const MAX_MARKS: usize = 32;
+
 /// Longest cell text (in bytes) whose glyph is fitted: a character with a long tail of
 /// combining marks is drawn as it is, and not remembered.
 const MAX_FITTED_TEXT: usize = 32;
@@ -2137,7 +2143,7 @@ fn paint(
             c if painter.draw_box(frame, col, c, fg) => {}
             c => {
                 let mut text = String::from(c);
-                text.extend(extra.into_iter().flatten());
+                text.extend(extra.into_iter().flatten().take(MAX_MARKS));
                 let cells = if flags.contains(Flags::WIDE_CHAR) {
                     2
                 } else {
@@ -3268,6 +3274,20 @@ mod tests {
             .iter()
             .map(|(col, text)| (*col, (*text).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn a_character_with_countless_combining_marks_is_drawn_with_a_few() {
+        let output = format!("a{}b", "\u{301}".repeat(100_000));
+        for ligatures in [false, true] {
+            let drawn = first_row_drawn(&output, true, true, ligatures);
+            let first = &drawn.first().expect("text is drawn").1;
+            assert!(first.starts_with('a'));
+            assert_eq!(first.chars().count(), 1 + MAX_MARKS, "{ligatures}");
+            assert!(drawn
+                .iter()
+                .any(|(col, text)| *col == 1 && text.starts_with('b')));
+        }
     }
 
     #[test]

@@ -723,7 +723,15 @@ fn greet(shared: &Shared, conn: &Conn, buf: &mut [u8]) -> Option<Role> {
 
 fn control_loop(shared: &Arc<Shared>, conn: Conn, buf: &mut [u8]) {
     let conn = Arc::new(conn);
-    shared.registry().controls.push(Arc::downgrade(&conn));
+    {
+        // Those of connections that ended are let go here, or the list grows for as long as
+        // the service lives.
+        let mut registry = shared.registry();
+        registry
+            .controls
+            .retain(|control| control.strong_count() > 0);
+        registry.controls.push(Arc::downgrade(&conn));
+    }
     if conn.sock.set_timeouts(None, Some(SEND_WAIT * 5)).is_err() {
         return;
     }
@@ -1108,6 +1116,7 @@ impl Pump {
             }
             let (front, back) = self.ring.as_slices();
             let mut frames = Vec::new();
+            proto::push_output_frames(&self.ring.restore_modes(), &mut |frame| frames.push(frame));
             proto::push_output_frames(front, &mut |frame| frames.push(frame));
             proto::push_output_frames(back, &mut |frame| frames.push(frame));
             for frame in frames {
@@ -1742,6 +1751,72 @@ mod tests {
         let (a, b) = (replay.find("aaa"), replay.find("bbb"));
         assert!(a.is_some() && b.is_some() && a < b, "{replay}");
         pane.send(&ToDaemon::Kill);
+    }
+
+    #[test]
+    fn modes_a_program_set_before_the_ring_wrapped_come_back_with_the_replay() {
+        let (_tmp, dir) = runtime();
+        let _handle = serve(config(&dir)).unwrap();
+        // A full-screen program: alternate screen, mouse, bracketed paste, then more output
+        // than the ring keeps.
+        let script = "printf '\\033[?1049h\\033[?1000h\\033[?1006h\\033[?2004h\\033[?25l'; \
+            yes 0123456789012345678901234567890123456789012345678901234567890123456789 | head -c 5300000; \
+            echo done-writing; exec sleep 600";
+        let (client, id, _) = spawn(&dir, script);
+        client.send(&ToDaemon::Detach);
+        drop(client);
+        std::thread::sleep(Duration::from_secs(2));
+        let mut pane = Client::greeted(&dir, Role::Pane);
+        pane.send(&ToDaemon::Attach { id, size: SIZE });
+        assert!(matches!(pane.recv(), Some(FromDaemon::Ready { .. })));
+        let mut replay = String::new();
+        let until = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < until {
+            match pane.recv() {
+                Some(FromDaemon::Output(data)) => replay += &String::from_utf8_lossy(&data),
+                Some(FromDaemon::ReplayEnd) | None => break,
+                Some(_) => {}
+            }
+        }
+        assert!(
+            replay.len() > 3_000_000,
+            "the ring was full: {}",
+            replay.len()
+        );
+        assert!(
+            replay.ends_with("done-writing\r\n"),
+            "the end of the output"
+        );
+        let head: String = replay.chars().take(200).collect();
+        for mode in [
+            "\x1b[?1049h",
+            "\x1b[?1000h",
+            "\x1b[?1006h",
+            "\x1b[?2004h",
+            "\x1b[?25l",
+        ] {
+            assert!(head.contains(mode), "{mode:?} is not restored: {head:?}");
+        }
+        pane.send(&ToDaemon::Kill);
+    }
+
+    #[test]
+    fn the_list_of_control_connections_does_not_grow_with_every_connection() {
+        let (_tmp, dir) = runtime();
+        let handle = serve(config(&dir)).unwrap();
+        for _ in 0..40 {
+            let mut control = Client::greeted(&dir, Role::Control);
+            assert!(control.list().is_empty());
+        }
+        let mut last = Client::greeted(&dir, Role::Control);
+        assert!(last.list().is_empty());
+        // The ended ones are let go when the next connection comes (its thread may still be
+        // on its way out for a moment: wait for the count to settle).
+        assert!(wait_until(Duration::from_secs(5), || {
+            let mut again = Client::greeted(&dir, Role::Control);
+            again.list();
+            handle.shared.registry().controls.len() <= 4
+        }));
     }
 
     #[test]

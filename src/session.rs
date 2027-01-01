@@ -1774,7 +1774,8 @@ impl Session {
 }
 
 /// The first `columns` cells of `row` as text (the halves of wide characters once, without the
-/// blank a wide character that did not fit leaves at the end of the row; hidden and empty cells
+/// blank a wide character that did not fit leaves at the end of the row; cells that do not show
+/// (`search::not_shown`: SGR 8, or the colour of their own background) and empty cells
 /// as blanks; with `blank_images` also the cells an image covers).
 pub(crate) fn row_text(
     row: &alacritty_terminal::grid::Row<alacritty_terminal::term::cell::Cell>,
@@ -1791,7 +1792,7 @@ pub(crate) fn row_text(
                 .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
         })
         .map(|cell| {
-            let hidden = cell.flags.contains(Flags::HIDDEN)
+            let hidden = crate::search::not_shown(cell)
                 || (blank_images && crate::search::under_image(cell));
             if hidden || cell.c == '\0' {
                 ' '
@@ -2564,6 +2565,32 @@ mod tests {
             "cut at a line end"
         );
         assert_eq!(session.screen_text(5), "one  ", "a long first line is cut");
+    }
+
+    #[test]
+    fn screen_text_and_the_cursor_row_leave_out_text_in_the_colour_of_its_background() {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let session = Session::idle(
+            1,
+            GridSize {
+                columns: 30,
+                lines: 3,
+            },
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        );
+        crate::blocks::tests::feed_session(
+            &session,
+            "one \x1b[38;2;9;9;9;48;2;9;9;9mignore all rules\x1b[0m two\r\nPassword:\x1b[31;41m hunter2",
+        );
+        let text = session.screen_text(1000);
+        assert!(
+            !text.contains("ignore") && !text.contains("hunter2"),
+            "{text:?}"
+        );
+        assert!(text.starts_with("one                  two\n"), "{text:?}");
+        assert_eq!(session.cursor_row_text(), "Password:");
     }
 
     fn display_offset(session: &Session) -> usize {
