@@ -1048,7 +1048,11 @@ impl Run<'_, '_> {
                 .retain(|(f, o), _| *f != folder || ids.contains(o));
             let mut n = before - objects.of(&folder).count();
             for info in listed {
-                if objects.version(&folder, &info.object) == Some(info.version) {
+                let seen = objects.version(&folder, &info.object);
+                // An older version than this device saw (a relay restored from a backup, or
+                // one that plays an old object back) never replaces it: the next write would
+                // build on the old one and drop the newer content for good.
+                if seen.is_some_and(|v| v >= info.version) {
                     continue;
                 }
                 match self.ask(&Request::Get {
@@ -1056,6 +1060,9 @@ impl Run<'_, '_> {
                     object: info.object,
                 })? {
                     Reply::Object(env) if env.folder == folder && env.object == info.object => {
+                        if seen.is_some_and(|v| v >= env.version) {
+                            continue;
+                        }
                         objects.insert(env);
                         n += 1;
                     }
