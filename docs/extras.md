@@ -65,8 +65,8 @@ Display and control:
   both. In a pane opened for a host the connection itself is the program, so
   only something ssh put in front of it would ask.
 
-Copying never includes text a program hid (SGR 8): hidden cells are copied as
-blanks, with or without the extras.
+Copying never includes text a program hid (SGR 8, or text in the colour of its own
+background): such cells are copied as blanks, with or without the extras.
 
 ## Context menu
 
