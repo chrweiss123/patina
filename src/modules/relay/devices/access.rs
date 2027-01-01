@@ -824,14 +824,27 @@ impl Registry {
     ) -> Result<(), String> {
         let name = book::fit_name(name);
         let fingerprint = record.peer.fingerprint();
-        let (vault, allowed) = {
+        let (vault, allowed, blocked) = {
             let inner = self.lock();
-            (inner.vault.clone(), inner.rules.allows(grant.level))
+            let blocked = inner
+                .book
+                .find(&fingerprint)
+                .is_some_and(|known| known.blocked);
+            (
+                inner.vault.clone(),
+                inner.rules.allows(grant.level),
+                blocked,
+            )
         };
         if !allowed {
             return Err(
                 crate::i18n::tr("The system policy does not allow this trust level.").to_owned(),
             );
+        }
+        // Pairing again never lifts a block: only the Block button does.
+        if blocked {
+            self.pairing_aborted("the device is blocked");
+            return Err(crate::i18n::tr("This device is blocked – unblock it first.").to_owned());
         }
         vault
             .set_pair_secret(&fingerprint, &name, &record.secret)
@@ -844,6 +857,7 @@ impl Registry {
                 return Err(crate::i18n::tr("Too many paired devices.").to_owned());
             }
             let now = now_secs();
+            let known = inner.book.find(&fingerprint);
             let device = Device {
                 name,
                 grant: Grant {
@@ -851,7 +865,8 @@ impl Registry {
                     rights: grant.rights.intersection(grant.level.max_rights()),
                     expires_at: grant.expires_at,
                 },
-                blocked: false,
+                // Blocked meanwhile: the block stays.
+                blocked: known.is_some_and(|known| known.blocked),
                 paired: now,
                 granted: now,
                 last_contact: None,
@@ -859,10 +874,7 @@ impl Registry {
                 kem_known: 0,
                 identity: record.peer.clone(),
                 // Paired again: its security key stays.
-                security_key: inner
-                    .book
-                    .find(&fingerprint)
-                    .and_then(|known| known.security_key.clone()),
+                security_key: known.and_then(|known| known.security_key.clone()),
             };
             inner.log.record(&Event::Paired {
                 who: who(&device),
@@ -1730,6 +1742,43 @@ pub(crate) mod tests {
         assert!(!window.seen(&fp, t), "answered twice");
         assert!(window.seen(&fp, t + 1));
         assert!(!service.seen(&fp, t + 1));
+    }
+
+    /// Pairing a blocked device again does not lift the block: the pairing is refused before
+    /// the keyring is touched, and the device stays blocked with its old secret.
+    #[test]
+    fn pairing_a_blocked_device_again_is_refused_and_keeps_the_block() {
+        let registry = registry();
+        let fp = pair(&registry, 1, TrustLevel::Own);
+        registry.set_blocked(&fp, true);
+        let record = PairingRecord {
+            peer: identities()[1].public().clone(),
+            secret: PairSecret::from_bytes(&[9; 32]),
+            sas: sas(),
+        };
+        let grant = Grant {
+            level: TrustLevel::Own,
+            rights: TrustLevel::Own.max_rights(),
+            expires_at: None,
+        };
+        assert_eq!(
+            registry.store_pairing(&record, "Again", grant),
+            Err("This device is blocked – unblock it first.".to_owned())
+        );
+        let listed = registry.list();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].blocked);
+        assert_eq!(listed[0].name, "Device 1");
+        let secret = registry.lock().secrets.get(&fp.0).cloned().unwrap();
+        assert_eq!(secret.as_bytes(), &[1; 32]);
+        assert!(registry
+            .written()
+            .iter()
+            .any(|line| line.contains("pairing aborted: the device is blocked")));
+        // Unblocked first, pairing again works.
+        registry.set_blocked(&fp, false);
+        assert_eq!(registry.store_pairing(&record, "Again", grant), Ok(()));
+        assert!(!registry.list()[0].blocked);
     }
 
     #[test]
