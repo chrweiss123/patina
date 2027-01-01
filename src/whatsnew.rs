@@ -18,14 +18,17 @@ use std::path::Path;
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{column, container, responsive, rich_text, row, scrollable, space, Id};
-use iced::{Alignment, Element, Length};
+use iced::widget::{
+    column, container, mouse_area, responsive, rich_text, row, scrollable, space, stack, Id,
+};
+use iced::{Alignment, Element, Length, Point, Size};
 
 use crate::changelog::{self, Release, Style};
 use crate::focus::{self, Scope, Spec};
 use crate::fonts;
 use crate::i18n::{self, tr};
 use crate::overlay::{self, Place};
+use crate::settings_ui::{self, Drag};
 use crate::theme::{self, dim};
 use crate::ui::{self, Hue, Kind};
 use crate::whatsnew_data::{self, Action, Highlight, Notes};
@@ -235,6 +238,11 @@ pub enum Msg {
     Auto(bool),
     /// The link to all releases.
     Releases,
+    /// An edge or the corner of the window was pressed (or the mouse moved or was released
+    /// during such a drag: the position in the app window and its size).
+    DragStart(Drag),
+    DragMove(Point, Size),
+    DragEnd,
 }
 
 /// What a key does while the window is open.
@@ -342,6 +350,56 @@ pub struct State {
     viewport: Option<f32>,
     /// The ring over the buttons, the switch and the links.
     pub focus: focus::Ring,
+    /// The size the user gave the window at its edges (logical pixels); `None`: the preferred one.
+    pub size: Option<Size>,
+    /// A drag at an edge in progress.
+    dragging: Option<Dragging>,
+}
+
+/// A drag in progress: what it resizes, the size it started from and the first cursor position.
+#[derive(Clone, Copy, Debug)]
+struct Dragging {
+    kind: Drag,
+    start: Option<Size>,
+    from: Option<Point>,
+}
+
+/// The smallest window (design pixels) a drag leaves; a smaller app window makes it smaller still.
+const MIN_SIZE: Size = Size::new(480.0, 360.0);
+
+/// The size of the window in an app window of size `window`: the size the user gave it (`stored`)
+/// or the preferred one (most of the app window, at most 1120 x 800), never smaller than
+/// [`MIN_SIZE`] and never larger than the app window minus a margin.
+pub fn panel_size(window: Size, stored: Option<Size>) -> Size {
+    let margin = dim::scaled(24.0).min(window.width / 12.0);
+    let room = Size::new(
+        (window.width - 2.0 * margin).max(0.0),
+        (window.height - 2.0 * margin).max(0.0),
+    );
+    let (width, height) = match stored {
+        Some(size) => (size.width, size.height),
+        None => (dim::scaled(1120.0), dim::scaled(800.0)),
+    };
+    Size::new(
+        width.max(dim::scaled(MIN_SIZE.width)).min(room.width),
+        height.max(dim::scaled(MIN_SIZE.height)).min(room.height),
+    )
+}
+
+/// The size after a drag of `kind` by `delta`. The window stays centred, so an edge that follows
+/// the mouse grows it by twice what the mouse moved.
+fn dragged(kind: Drag, start: Size, delta: iced::Vector, window: Size) -> Size {
+    let Drag::Resize { right, bottom } = kind else {
+        return start;
+    };
+    let by = |on: bool, by: f32| if on { 2.0 * by } else { 0.0 };
+    panel_size(
+        window,
+        Some(Size::new(
+            start.width + by(right, delta.x),
+            start.height + by(bottom, delta.y),
+        )),
+    )
 }
 
 /// Pixels per arrow key press, at 100 % interface size.
@@ -363,7 +421,37 @@ impl State {
             scroll_id: Id::unique(),
             viewport: None,
             focus: focus::Ring::default(),
+            size: None,
+            dragging: None,
         }
+    }
+
+    /// An edge is pressed: the drag starts from the current size.
+    pub fn drag_start(&mut self, kind: Drag) {
+        self.dragging = Some(Dragging {
+            kind,
+            start: self.size,
+            from: None,
+        });
+    }
+
+    /// The mouse moved during a drag, in an app window of size `window`.
+    pub fn drag_move(&mut self, at: Point, window: Size) {
+        let Some(drag) = &mut self.dragging else {
+            return;
+        };
+        // The press carries no position: the first move is the anchor.
+        match drag.from {
+            None => drag.from = Some(at),
+            Some(from) => {
+                let start = panel_size(window, drag.start);
+                self.size = Some(dragged(drag.kind, start, at - from, window));
+            }
+        }
+    }
+
+    pub fn drag_end(&mut self) {
+        self.dragging = None;
     }
 
     pub fn entries(&self) -> &[Entry] {
@@ -797,26 +885,39 @@ impl State {
             column![header, rule(false), body, rule(false), footer]
         });
         let style = ui::style::boxed(c.window, c.border_strong, 1.0, look.radius.xl);
-        container(content)
+        let card = container(content)
             .width(Length::Fixed(width))
             .height(Length::Fixed(height))
-            .style(move |theme| overlay::faded(style(theme), anim))
+            .style(move |theme| overlay::faded(style(theme), anim));
+        container(stack![card, settings_ui::resize_edges(Msg::DragStart)])
+            .width(Length::Fixed(width))
+            .height(Length::Fixed(height))
             .into()
     }
 
-    /// The modal window over the whole app: it takes most of the room and follows the size of
-    /// the app window.
+    /// The modal window over the whole app: it takes most of the room (or the size the user gave
+    /// it at its edges) and follows the size of the app window.
     pub fn view(&self, anim: f32, shown: Option<usize>) -> Element<'_, Msg> {
         responsive(move |window| {
-            let margin = dim::scaled(24.0).min(window.width / 12.0);
-            let width = (window.width - 2.0 * margin).clamp(0.0, dim::scaled(1120.0));
-            let height = (window.height - 2.0 * margin).clamp(0.0, dim::scaled(800.0));
-            overlay::modal(
-                self.panel(width, height, anim, shown),
+            let size = panel_size(window, self.size);
+            let layer = overlay::modal(
+                self.panel(size.width, size.height, anim, shown),
                 Place::Center,
                 Some(Msg::Close),
                 anim,
-            )
+            );
+            // Always there (the tree keeps its shape); it only listens during a drag, so the
+            // mouse does not rebuild the window on every move.
+            let area = mouse_area(layer);
+            match self.dragging {
+                Some(drag) => area
+                    .on_move(move |at| Msg::DragMove(at, window))
+                    .on_release(Msg::DragEnd)
+                    .on_exit(Msg::DragEnd)
+                    .interaction(drag.kind.interaction())
+                    .into(),
+                None => area.into(),
+            }
         })
         .into()
     }
@@ -1150,6 +1251,70 @@ mod tests {
         assert_eq!(versions(&decision.show), ["3.1.0"]);
         // The first start shows nothing.
         assert!(decide(None, false, "3.1.0", &two()).show.is_empty());
+    }
+
+    #[test]
+    fn the_size_is_the_preferred_one_until_the_user_gives_another_within_the_limits() {
+        let window = Size::new(1400.0, 900.0);
+        assert_eq!(panel_size(window, None), Size::new(1120.0, 800.0));
+        let given = Some(Size::new(900.0, 500.0));
+        assert_eq!(panel_size(window, given), Size::new(900.0, 500.0));
+        // Too small: the minimum; too large: the app window minus the margin.
+        assert_eq!(panel_size(window, Some(Size::new(10.0, 10.0))), MIN_SIZE);
+        assert_eq!(
+            panel_size(window, Some(Size::new(9999.0, 9999.0))),
+            Size::new(1352.0, 852.0)
+        );
+        // A smaller app window makes even a given size smaller, and a tiny one the room.
+        assert_eq!(
+            panel_size(Size::new(700.0, 500.0), given),
+            Size::new(652.0, 452.0)
+        );
+        assert_eq!(panel_size(Size::ZERO, given), Size::ZERO);
+    }
+
+    #[test]
+    fn a_drag_at_the_edges_resizes_around_the_centre_and_is_clamped() {
+        let window = Size::new(1400.0, 900.0);
+        let mut state = State::open(&two(), "1.1.0", true);
+        let drag = |state: &mut State, kind, by: (f32, f32)| {
+            state.drag_start(kind);
+            let from = Point::new(100.0, 100.0);
+            state.drag_move(from, window);
+            state.drag_move(Point::new(from.x + by.0, from.y + by.1), window);
+            state.drag_end();
+        };
+        let corner = Drag::Resize {
+            right: true,
+            bottom: true,
+        };
+        // The anchor alone changes nothing; the edge follows the mouse (twice the move).
+        state.drag_start(corner);
+        state.drag_move(Point::new(5.0, 5.0), window);
+        assert_eq!(state.size, None);
+        state.drag_end();
+        drag(&mut state, corner, (-100.0, -60.0));
+        assert_eq!(state.size, Some(Size::new(920.0, 680.0)));
+        // Only the right edge: the height stays.
+        let right = Drag::Resize {
+            right: true,
+            bottom: false,
+        };
+        drag(&mut state, right, (-50.0, 999.0));
+        assert_eq!(state.size, Some(Size::new(820.0, 680.0)));
+        // Far too small and far too large.
+        drag(&mut state, corner, (-5000.0, -5000.0));
+        assert_eq!(state.size, Some(MIN_SIZE));
+        drag(&mut state, corner, (5000.0, 5000.0));
+        assert_eq!(state.size, Some(Size::new(1352.0, 852.0)));
+        // A move without a drag, and the move drag of the settings panel, change nothing.
+        let before = state.size;
+        state.drag_move(Point::new(1.0, 1.0), window);
+        state.drag_move(Point::new(300.0, 300.0), window);
+        state.drag_start(Drag::Move);
+        state.drag_move(Point::new(1.0, 1.0), window);
+        state.drag_move(Point::new(300.0, 300.0), window);
+        assert_eq!(state.size, before);
     }
 
     #[test]

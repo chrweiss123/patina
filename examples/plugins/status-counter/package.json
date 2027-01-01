@@ -10,5 +10,8 @@
   },
   "devDependencies": {
     "@bytecodealliance/jco": "1.44.0"
+  },
+  "overrides": {
+    "minimatch": "11.0.25"
   }
 }

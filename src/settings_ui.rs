@@ -464,7 +464,7 @@ pub enum Drag {
 
 impl Drag {
     /// The mouse cursor while it goes on.
-    fn interaction(self) -> mouse::Interaction {
+    pub fn interaction(self) -> mouse::Interaction {
         match self {
             Drag::Move => mouse::Interaction::Grabbing,
             Drag::Resize {
@@ -2417,7 +2417,10 @@ impl State {
             if dialog.is_some() {
                 focus::disable_before(mark);
             }
-            (stack![card, resize_edges()].into(), dialog)
+            (
+                stack![card, resize_edges(Message::DragStart)].into(),
+                dialog,
+            )
         });
         (panel.0, panel.1, built)
     }
@@ -2991,8 +2994,9 @@ fn needs_provider<'a>() -> Element<'a, Message> {
     )])
 }
 
-/// The right and bottom edge and the corner between them, which resize the panel.
-fn resize_edges<'a>() -> Element<'a, Message> {
+/// The right and bottom edge and the corner between them, which resize a panel; a press sends
+/// `start` with what the drag does. (The settings panel and "What's new" use it.)
+pub fn resize_edges<'a, M: Clone + 'a>(start: impl Fn(Drag) -> M) -> Element<'a, M> {
     let edge = dim::scaled(6.0);
     let corner = dim::scaled(14.0);
     // The handle fills its zone. (`space::horizontal()` is as high as nothing: a handle built
@@ -3000,7 +3004,7 @@ fn resize_edges<'a>() -> Element<'a, Message> {
     let handle = |right: bool, bottom: bool| {
         let kind = Drag::Resize { right, bottom };
         mouse_area(space().width(Length::Fill).height(Length::Fill))
-            .on_press(Message::DragStart(kind))
+            .on_press(start(kind))
             .interaction(kind.interaction())
     };
     stack![

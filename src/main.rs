@@ -1009,6 +1009,8 @@ struct Win {
     jobs: Option<jobs::State>,
     /// The open "What's new" card, otherwise `None`.
     whats_new: Option<whatsnew::State>,
+    /// The size the user gave the "What's new" card at its edges; kept for the next opening.
+    whats_new_size: Option<iced::Size>,
     /// The open overview of failed connections, otherwise `None`.
     failures: Option<failures::State>,
     /// The open list of SSH tunnels, otherwise `None`.
@@ -10991,17 +10993,20 @@ impl App {
         if !releases.is_empty() {
             self.w.menu = None;
             self.w.profile_menu = None;
-            self.w.whats_new = Some(whatsnew::State::open(&all, current, wanted));
+            let mut state = whatsnew::State::open(&all, current, wanted);
+            state.size = self.w.whats_new_size;
+            self.w.whats_new = Some(state);
         }
     }
 
     /// Opens the window by hand, on the running version.
     fn open_whats_new(&mut self) -> Task<Message> {
-        let state = whatsnew::State::open(
+        let mut state = whatsnew::State::open(
             &changelog::embedded(),
             env!("CARGO_PKG_VERSION"),
             self.settings.general.whats_new,
         );
+        state.size = self.w.whats_new_size;
         if state.entries().is_empty() {
             return Task::none();
         }
@@ -11052,6 +11057,22 @@ impl App {
                 self.settings.general.whats_new = on;
                 self.save_settings();
                 self.dialog_reload();
+            }
+            whatsnew::Msg::DragStart(kind) => {
+                if let Some(card) = &mut self.w.whats_new {
+                    card.drag_start(kind);
+                }
+            }
+            whatsnew::Msg::DragMove(at, window) => {
+                if let Some(card) = &mut self.w.whats_new {
+                    card.drag_move(at, window);
+                }
+            }
+            whatsnew::Msg::DragEnd => {
+                if let Some(card) = &mut self.w.whats_new {
+                    card.drag_end();
+                    self.w.whats_new_size = card.size;
+                }
             }
             whatsnew::Msg::Releases => {
                 let url = whatsnew::RELEASES_URL;
@@ -13551,6 +13572,76 @@ mod tests {
         assert!(!edge
             .iter()
             .any(|m| matches!(m, Message::Settings(settings_ui::Message::Close))));
+    }
+
+    /// "What's new" is resized at its right edge, bottom edge and corner with the mouse routed
+    /// through the widgets (as for the settings panel), the window's own edges still resize the
+    /// window, and the size is kept for the next opening.
+    #[test]
+    fn the_whats_new_card_is_resized_at_its_edges() {
+        use crate::shots::{messages_of, moved, press};
+        use iced::Point;
+        let mut app = app();
+        let size = iced::Size::new(1400.0, 900.0);
+        app.w.window_width = size.width;
+        app.w.window_height = size.height;
+        let _ = app.open_whats_new();
+        app.w.anims.settle(|_| true);
+        // Centred, 1120 x 800.
+        let (right, bottom) = (size.width / 2.0 + 560.0, size.height / 2.0 + 400.0);
+        let messages =
+            |app: &App, events: &[(iced::Event, Point)]| messages_of(app.view(), size, events);
+        let started = |app: &App, at: Point| {
+            messages(app, &[press(at)])
+                .into_iter()
+                .find_map(|m| match m {
+                    Message::WhatsNew(whatsnew::Msg::DragStart(kind)) => Some(kind),
+                    _ => None,
+                })
+        };
+        let resize = |right, bottom| Some(settings_ui::Drag::Resize { right, bottom });
+        assert_eq!(
+            started(&app, Point::new(right - 3.0, bottom - 3.0)),
+            resize(true, true)
+        );
+        assert_eq!(
+            started(&app, Point::new(right - 2.0, 450.0)),
+            resize(true, false)
+        );
+        assert_eq!(
+            started(&app, Point::new(700.0, bottom - 2.0)),
+            resize(false, true)
+        );
+        // A press inside the card starts nothing and does not close it.
+        assert_eq!(started(&app, Point::new(700.0, 300.0)), None);
+        // A drag at the corner makes the card smaller by twice what the mouse moved.
+        let corner = Point::new(right - 3.0, bottom - 3.0);
+        for message in messages(&app, &[press(corner)]) {
+            let _ = app.update(message);
+        }
+        let to = Point::new(corner.x - 100.0, corner.y - 60.0);
+        for message in messages(&app, &[moved(corner), moved(to)]) {
+            let _ = app.update(message);
+        }
+        let _ = app.whats_new_message(whatsnew::Msg::DragEnd);
+        let want = Some(iced::Size::new(920.0, 680.0));
+        assert_eq!(app.w.whats_new.as_ref().map(|c| c.size), Some(want));
+        assert_eq!(app.w.whats_new_size, want);
+        // Kept for the next opening.
+        app.close_whats_new();
+        let _ = app.open_whats_new();
+        assert_eq!(app.w.whats_new.as_ref().map(|c| c.size), Some(want));
+        // The window's right edge resizes the window and leaves the card open.
+        app.w.anims.settle(|_| true);
+        let edge = messages(&app, &[press(Point::new(size.width - 2.0, 450.0))]);
+        assert!(
+            edge.iter()
+                .any(|m| matches!(m, Message::Title(titlebar::Event::Resize(_)))),
+            "the window edge did not resize"
+        );
+        assert!(!edge
+            .iter()
+            .any(|m| matches!(m, Message::WhatsNew(whatsnew::Msg::Close))));
     }
 
     #[test]
