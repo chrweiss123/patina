@@ -124,9 +124,9 @@ connecting**:
 What is flagged: services that `systemctl --failed` lists; file systems above the threshold
 (tmpfs, devtmpfs, overlay, squashfs, efivarfs, loop devices and the mounts under `/run`, `/dev`,
 `/sys`, `/proc`, `/snap` and the container stores are left out); a 15-minute load above 1 per
-core; a needed reboot (`/var/run/reboot-required`, or `needs-restarting -r` on RPM systems).
-Uptime is only shown. A check whose tool is missing (no systemd, no `needs-restarting`) says so
-quietly and never counts as a problem. Other errors (no answer, a login that needs a password,
+core; a needed reboot (`/var/run/reboot-required` on Debian and Ubuntu, `needs-restarting -r` on
+RPM systems; elsewhere it says "not available"). Uptime is only shown. A check whose tool is
+missing (no systemd, no `needs-restarting`) says so quietly and never counts as a problem. Other errors (no answer, a login that needs a password,
 a timeout) show as a muted note, never as an alarm.
 
 How it runs:
@@ -161,7 +161,7 @@ if [ -d /run/systemd/system ] && command -v systemctl; then echo "S yes";
 (df -P -k -l || df -P -k) | head -n 200 | sed "s/^/F /";
 if [ -e /var/run/reboot-required ]; then echo "R yes";
 elif command -v needs-restarting; then needs-restarting -r; echo "R rc$?";
-elif command -v rpm; then echo "R na"; else echo "R no"; fi'
+elif [ -e /etc/debian_version ]; then echo "R no"; else echo "R na"; fi'
 ```
 
 (Shown with line breaks and without the error redirections; the real command is one line.) The

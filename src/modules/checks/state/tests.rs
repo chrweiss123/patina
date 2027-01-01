@@ -425,6 +425,40 @@ fn the_command_runs_in_the_shells_a_host_may_have_and_reads_back() {
 }
 
 #[test]
+fn no_reboot_is_said_only_where_the_reboot_file_is_the_way_to_tell() {
+    // The command with the tools it reads and nothing else: no `needs-restarting`, and no
+    // package tool of another system's (an Arch host may have `rpm` or `dpkg` as a tool).
+    let dir = crate::test_dir::TempDir::new();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    for tool in ["sh", "uname", "nproc", "cat", "grep", "head", "sed", "df"] {
+        let Some(found) = std::env::split_paths(&path)
+            .map(|folder| folder.join(tool))
+            .find(|file| file.exists())
+        else {
+            return;
+        };
+        std::os::unix::fs::symlink(found, dir.0.join(tool)).unwrap();
+    }
+    let out = std::process::Command::new(dir.0.join("sh"))
+        .arg("-c")
+        .arg(COMMAND)
+        .env("PATH", &dir.0)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let snap = linux(&String::from_utf8_lossy(&out.stdout));
+    let expected = if std::path::Path::new("/var/run/reboot-required").exists() {
+        Reboot::Yes
+    } else if std::path::Path::new("/etc/debian_version").exists() {
+        Reboot::No
+    } else {
+        // Arch, Alpine, Gentoo, ...: a kernel update leaves no mark this command could read.
+        Reboot::Unknown
+    };
+    assert_eq!(snap.reboot, expected);
+}
+
+#[test]
 fn the_direct_session_has_no_question_no_forwarding_and_the_constant_command() {
     let target = Target {
         program: "ssh".to_owned(),
