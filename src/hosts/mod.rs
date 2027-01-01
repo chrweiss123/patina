@@ -32,7 +32,7 @@ pub mod teleport;
 // Shortcuts for the UI.
 pub use detect::{is_remote_command, ssh_connection, ssh_endpoint};
 pub use fuzzy::search;
-#[allow(unused_imports)]
+#[allow(unused_imports, reason = "the plain form: tests and the fuzz targets")]
 pub use launch::{command, command_with, split_port, validate_host, validate_user, SshExtras};
 pub use paste::{parse_list, ParsedList};
 

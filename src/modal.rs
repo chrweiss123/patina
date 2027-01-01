@@ -420,7 +420,8 @@ impl App {
                 Task::none()
             }
             Modal::HostDialog => self.host_dialog_key(key, modifiers),
-            // Its editor takes the keys; Escape and Ctrl+S (which it captures) are the card's.
+            // Its editor takes the keys it uses; Escape, Ctrl+S and Tab are the card's.
+            Modal::HostNote if captured => Task::none(),
             Modal::HostNote => self.host_note_key(key, modifiers),
             // Enter or Ctrl+Enter inserts (a field's Enter did already), Escape cancels.
             Modal::SnippetCard if captured => {
@@ -499,7 +500,8 @@ mod tests {
             .into_iter()
             .filter(|m| m.anim_key().is_none())
             .collect();
-        assert_eq!(unanimated, [Modal::ClickMode]);
+        // The note editor is a dialog frame of the UI foundation: it has no fade of its own.
+        assert_eq!(unanimated, [Modal::HostNote, Modal::ClickMode]);
     }
 
     #[test]

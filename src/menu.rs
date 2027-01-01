@@ -3207,7 +3207,7 @@ mod tests {
             dim::with_ui_scale(percent, || {
                 for window in windows {
                     for group in Group::ALL {
-                        let mut open = full.clone();
+                        let mut open = full;
                         open.open = Some(group);
                         let lines = lines(&open, &keymap);
                         let group_lines = group_lines(&open, &keymap, group);

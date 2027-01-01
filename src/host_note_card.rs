@@ -240,10 +240,11 @@ impl State {
                 .font(fonts::TERMINAL_FONT)
                 .padding(dim::space_l())
                 .style(overlay::editor_style(dim::scaled(10.0)))
-                // Ctrl+S and Escape are the card's (handled by the app), not the editor's.
+                // Ctrl+S, Escape and Tab (which moves to the buttons) are the card's (handled by
+                // the app), not the editor's.
                 .key_binding(|press| {
                     if is_save_chord(&press.key, press.modifiers)
-                        || matches!(press.key, Key::Named(Named::Escape))
+                        || matches!(press.key, Key::Named(Named::Escape | Named::Tab))
                     {
                         return None;
                     }

@@ -38,7 +38,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Keep editing", "Weiter bearbeiten"),
     (
         "Write in Markdown: **bold**, - lists, `code`, [links](https://example.org)",
-        "In Markdown schreiben: **fett**, - Listen, `Code`, [Links](https://…)",
+        "In Markdown schreiben: **fett**, - Listen, `Code`, [Links](https://example.org)",
     ),
     ("{count} / {max}", "{count} / {max}"),
     (

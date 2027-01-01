@@ -301,7 +301,7 @@ impl SshExtras {
 /// IPv6 addresses are passed without brackets. The program is a bare name that
 /// is looked up in `PATH` when it is executed. Host and user are validated first;
 /// an invalid one is an error for the user.
-#[allow(dead_code)] // the plain form: tests and the fuzz targets
+#[allow(dead_code, reason = "the plain form: tests and the fuzz targets")]
 pub fn command(host: &Host, user_override: Option<&str>) -> Result<(String, Vec<String>), String> {
     command_with(host, user_override, &SshExtras::default())
 }
