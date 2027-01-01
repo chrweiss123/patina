@@ -2333,10 +2333,12 @@ fn a_rekey_says_when_the_keepass_keys_stay_sealed_under_the_old_key() {
     drop(held);
     let report = report.unwrap();
     assert!(report.keys_not_moved);
+    // The file sealed under the void key is gone, not left for whoever has that key.
+    assert!(!super::vault::suffixed(&fx.path(), ".kdbx-keys").exists());
     // Nothing else is said: the copy of the old vault went.
     assert!(!report.old_copy_left);
-    // Free again: the next rekey moves the keys, as the vault key is new again.
-    assert!(vault.kdbx_keys().is_err());
+    // No file, no keys, and nothing to move at the next rekey.
+    assert_eq!(vault.kdbx_keys().map(|keys| keys.len()), Ok(0));
     assert!(!rekey_plain(&mut vault).unwrap().keys_not_moved);
 }
 

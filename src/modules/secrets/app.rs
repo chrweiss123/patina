@@ -1091,7 +1091,7 @@ impl App {
                                 );
                             }
                             if keys_not_moved {
-                                text = tr("The vault has a new key, but the keys of the KeePass files could not be moved to it. Unlock those files by hand and switch on \"Unlock with the vault\" again.").to_owned();
+                                text = tr("The vault has a new key, but the keys of the KeePass files could not be moved to it and were removed. Unlock those files by hand and switch on \"Unlock with the vault\" again.").to_owned();
                             }
                             if old_copy_left {
                                 text = tr("The vault has a new key, but the copy of the old vault next to it (the file ending in .prev) could not be removed. It still opens with the old password: delete it yourself.").to_owned();

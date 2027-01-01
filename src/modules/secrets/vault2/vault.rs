@@ -184,8 +184,8 @@ pub struct RekeyReport {
     /// could not be removed: the user has to.
     pub old_copy_left: bool,
     /// The keys of KeePass files (`<vault>.kdbx-keys`) could not be sealed under the new
-    /// vault key: they stay sealed under the old one (which is void now) and the files are
-    /// unlocked by hand once more.
+    /// vault key: their file is removed (it would stay readable with the old key, which is
+    /// void now) and the KeePass files are unlocked by hand once more.
     pub keys_not_moved: bool,
 }
 
@@ -1272,6 +1272,10 @@ impl Vault {
             Err(KeysError::Unusable) => false,
             Err(KeysError::Io(_)) => true,
         };
+        if keys_not_moved {
+            // A file sealed under the void key is of no use and readable to whoever has that key.
+            let _ = std::fs::remove_file(suffixed(&self.path, ".kdbx-keys"));
+        }
         let mut old_copy_left = std::fs::remove_file(&prev_path)
             .is_err_and(|err| err.kind() != std::io::ErrorKind::NotFound);
         // Copies of this vault that unfinished rekeys left (they open with an older key): the
