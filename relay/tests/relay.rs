@@ -601,6 +601,51 @@ fn an_address_is_claimed_only_with_its_key() {
     );
 }
 
+/// A connection waiting out the brake after a denied registration (up to minutes) still holds
+/// the addresses it registered before: the revocation of its key ends it at once.
+#[test]
+fn a_revoked_key_ends_its_connection_also_while_a_denied_registration_is_braked() {
+    let relay = start(
+        "tls",
+        "",
+        "[limits]\nbrake_base_secs = 120\nbrake_max_secs = 120\n",
+    );
+    let (mut thief, _) = relay.joined(tls());
+    fresh(&mut thief).unwrap();
+    assert_eq!(relay.relay.snapshot().addresses, 1);
+    let RelayFrame::Register {
+        public, signature, ..
+    } = AddressKey::generate()
+        .unwrap()
+        .register(None, &[0; 32], &[0; 32], b"")
+        .unwrap()
+    else {
+        panic!()
+    };
+    thief
+        .send_frame(&RelayFrame::Register {
+            address: AddressKey::generate().unwrap().address(),
+            public,
+            signature,
+            guard: None,
+        })
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    while !relay.logs().contains("register denied key=dev") {
+        assert!(Instant::now() < end, "no denied registration");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(relay.store().revoke("dev").unwrap());
+    let revoked = Instant::now();
+    while relay.relay.snapshot().connections != 0 || relay.relay.snapshot().addresses != 0 {
+        assert!(
+            revoked.elapsed() < Duration::from_secs(30),
+            "the braked connection outlived the revocation"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[test]
 fn websocket_modes_carry_the_same_protocol() {
     for (mode, client_mode) in [

@@ -55,6 +55,8 @@ struct Conn {
     peer: SocketAddr,
     opened: Instant,
     confirmed: bool,
+    /// Opened by this device ([`Direct::connect`]), not accepted.
+    ours: bool,
 }
 
 #[derive(Default)]
@@ -175,6 +177,21 @@ impl Direct {
 
     pub fn close(&self, conn: u64) {
         close(&self.shared, conn);
+    }
+
+    /// Closes `conn` if a peer opened it (the end-to-end layer ended its last session there);
+    /// a connection this device opened stays for its own session.
+    pub fn close_incoming(&self, conn: u64) {
+        let incoming = self
+            .shared
+            .conns
+            .lock()
+            .unwrap()
+            .get(&conn)
+            .is_some_and(|c| !c.ours);
+        if incoming {
+            close(&self.shared, conn);
+        }
     }
 
     /// The open connections and their peers (for the status display).
@@ -373,6 +390,8 @@ fn add(
             peer,
             opened: Instant::now(),
             confirmed,
+            // Only the connections this device opens start confirmed.
+            ours: confirmed,
         },
     );
     let shared = Arc::clone(shared);
@@ -509,6 +528,39 @@ mod tests {
             rx2.recv_timeout(Duration::from_secs(5)).unwrap().payload,
             b"ping"
         );
+        direct.stop();
+        other.stop();
+    }
+
+    /// When the end-to-end layer ends the last session of a peer's connection, the connection
+    /// goes (a confirmed one would otherwise stay as long as the peer sends something); one this
+    /// device opened stays.
+    #[test]
+    fn the_end_of_its_session_closes_a_peers_connection_but_not_our_own() {
+        let (sink, rx) = mpsc::channel();
+        let (direct, _) = Direct::start(&["127.0.0.1:0".parse().unwrap()], sink);
+        let mut peer = TcpStream::connect(direct.bound()[0]).unwrap();
+        peer.write_all(&frame(b"hello")).unwrap();
+        let Via::Direct { conn, .. } = rx.recv_timeout(Duration::from_secs(5)).unwrap().via else {
+            panic!()
+        };
+        direct.confirm(conn);
+        let (sink2, _rx2) = mpsc::channel();
+        let (other, _) = Direct::start(&["127.0.0.1:0".parse().unwrap()], sink2);
+        let out = direct
+            .connect(other.bound()[0], Duration::from_secs(2))
+            .unwrap();
+        direct.close_incoming(out);
+        direct.close_incoming(conn);
+        assert_eq!(
+            direct.connections().iter().map(|c| c.0).collect::<Vec<_>>(),
+            [out]
+        );
+        // The peer sees its connection end.
+        peer.set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        let mut byte = [0u8; 1];
+        assert!(matches!(peer.read(&mut byte), Ok(0) | Err(_)));
         direct.stop();
         other.stop();
     }

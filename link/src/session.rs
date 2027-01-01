@@ -446,6 +446,12 @@ impl Session {
         if kind == INNER_DATA && counter >= self.limits.reject_after_messages {
             return Err(Error::Malformed("data past the frame limit"));
         }
+        // A key update of the previous epoch is always one that lost a crossing (both sides
+        // asked, the reply overtook the other request): answering it would move this side one
+        // epoch past the peer for good.
+        if !current && matches!(kind, INNER_REKEY_REQUEST | INNER_REKEY_REPLY) {
+            return Ok(Incoming::Nothing);
+        }
         match kind {
             INNER_DATA => Ok(Incoming::Data(Zeroizing::new(data.to_vec()))),
             INNER_REKEY_REQUEST => {
@@ -578,6 +584,38 @@ mod tests {
         a.set_limits(limits);
         let close = a.close(now).unwrap();
         assert_eq!(b.decrypt(&close, now), Ok(Incoming::Closed));
+    }
+
+    /// Both sides start a key update at once and the responder's reply overtakes its own
+    /// request (a path failover, or a relay that reorders): the late request of the old epoch
+    /// is not answered, both end in the same epoch and data flows both ways.
+    #[test]
+    fn a_crossed_key_update_whose_reply_overtakes_the_request_keeps_the_session() {
+        let now = Instant::now();
+        let (mut i, mut r) = pair();
+        let ri = i.start_rekey(now).unwrap();
+        let rr = r.start_rekey(now).unwrap();
+        // The initiator's request wins at the responder, whose reply arrives first.
+        let Ok(Incoming::Reply(reply)) = r.decrypt(&ri, now) else {
+            panic!("the responder did not answer");
+        };
+        assert_eq!(i.decrypt(&reply, now), Ok(Incoming::RekeyDone));
+        // The responder's own request of the old epoch comes late: dropped, not answered.
+        assert_eq!(i.decrypt(&rr, now), Ok(Incoming::Nothing));
+        assert_eq!((i.info().epoch, r.info().epoch), (1, 1));
+        for _ in 0..2 {
+            let f = i.encrypt(b"to r", now).unwrap();
+            assert!(matches!(r.decrypt(&f, now), Ok(Incoming::Data(d)) if d.as_slice() == b"to r"));
+            let f = r.encrypt(b"to i", now).unwrap();
+            assert!(matches!(i.decrypt(&f, now), Ok(Incoming::Data(d)) if d.as_slice() == b"to i"));
+        }
+        // The next key update works as usual.
+        let req = r.start_rekey(now).unwrap();
+        let Ok(Incoming::Reply(reply)) = i.decrypt(&req, now) else {
+            panic!("no reply");
+        };
+        assert_eq!(r.decrypt(&reply, now), Ok(Incoming::RekeyDone));
+        assert_eq!((i.info().epoch, r.info().epoch), (2, 2));
     }
 
     /// Decrypted data never shows up in debug output (logs, panics).

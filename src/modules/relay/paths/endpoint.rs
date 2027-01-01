@@ -88,6 +88,9 @@ pub enum Action {
     },
     /// The peer on this path authenticated (the direct path stops its unconfirmed timer).
     Confirm(Via),
+    /// The last session on this direct connection of a peer ended: close the connection (else
+    /// a refused, revoked or blocked device could keep it, and the direct path's slots, open).
+    Drop(Via),
     Opened {
         session: u32,
         info: SessionInfo,
@@ -456,6 +459,7 @@ impl Endpoint {
                         self.registry.closed(id, "closed by the other device");
                         actions.push(Action::Closed { session: index });
                     }
+                    actions.extend(self.drop_unused(p.via));
                 }
             }
         }
@@ -537,10 +541,11 @@ impl Endpoint {
         let mut actions = Vec::new();
         if let Ok(f) = peer.session.close(now) {
             actions.push(Action::Send {
-                via: peer.via,
+                via: peer.via.clone(),
                 frame: f,
             });
         }
+        actions.extend(self.drop_unused(peer.via));
         if let Stage::Open(id) = peer.stage {
             if tell_registry {
                 self.registry.closed(id, "access ended");
@@ -548,6 +553,14 @@ impl Endpoint {
             actions.push(Action::Closed { session: index });
         }
         actions
+    }
+
+    /// [`Action::Drop`] for a direct connection that no session or pending handshake uses any
+    /// more.
+    fn drop_unused(&self, via: Via) -> Option<Action> {
+        let used = self.sessions.values().any(|p| p.via == via)
+            || self.pending.values().any(|p| p.via == via);
+        (matches!(via, Via::Direct { .. }) && !used).then_some(Action::Drop(via))
     }
 
     /// Seals `data` for an open `session`: the frame and its path.
@@ -723,6 +736,12 @@ impl Paths {
             d.confirm(*conn);
         }
     }
+
+    fn close_incoming(&self, via: &Via) {
+        if let (Via::Direct { conn, .. }, Some(d)) = (via, &self.direct) {
+            d.close_incoming(*conn);
+        }
+    }
 }
 
 /// Runs `endpoint` with `paths` and `service` until `stop` is set: frames from `inbound`, the
@@ -743,6 +762,7 @@ pub fn run(
                 match action {
                     Action::Send { via, frame } => paths.send(&via, frame),
                     Action::Confirm(via) => paths.confirm(&via),
+                    Action::Drop(via) => paths.close_incoming(&via),
                     Action::Opened {
                         session,
                         info,
@@ -1089,6 +1109,65 @@ pub(crate) mod tests {
             assert!(ep.handle(inbound(&via(), frame), now).is_empty());
         }
         assert!(handshake(&mut ep, laptop(), &via()).is_some());
+    }
+
+    /// A peer's direct connection goes with its last session: a device that is refused or
+    /// blocked cannot keep it (and the direct path's slots) open by sending on it.
+    #[test]
+    fn the_last_session_of_a_direct_connection_closes_the_connection() {
+        let registry = target(TrustLevel::Own);
+        let mut ep = Endpoint::new(registry.clone(), true).unwrap();
+        let direct = Via::Direct {
+            conn: 7,
+            ip: "192.0.2.8".parse().unwrap(),
+        };
+        let drops = |actions: &[Action]| {
+            actions
+                .iter()
+                .filter(|a| matches!(a, Action::Drop(v) if *v == direct))
+                .count()
+        };
+        // Two sessions on one connection: the end of the first keeps it; a peer that closes
+        // its last session there loses it too.
+        let (mut first, _) = connected(&mut ep, &direct);
+        let (_second, index) = connected(&mut ep, &direct);
+        let frame = first.close(Instant::now()).unwrap();
+        assert_eq!(
+            drops(&ep.handle(inbound(&direct, frame), Instant::now())),
+            0
+        );
+        let (mut third, _) = connected(&mut ep, &direct);
+        let other = Via::Direct {
+            conn: 8,
+            ip: "192.0.2.8".parse().unwrap(),
+        };
+        let (mut alone, _) = connected(&mut ep, &other);
+        let frame = alone.close(Instant::now()).unwrap();
+        let actions = ep.handle(inbound(&other, frame), Instant::now());
+        assert!(actions.contains(&Action::Drop(other)), "{actions:?}");
+        let frame = third.close(Instant::now()).unwrap();
+        assert_eq!(
+            drops(&ep.handle(inbound(&direct, frame), Instant::now())),
+            0
+        );
+        // Blocking ends the second, and the connection goes after the close frame.
+        registry.set_blocked(&laptop().fingerprint(), true);
+        let actions = ep.commands(Instant::now());
+        assert_eq!(drops(&actions), 1);
+        let close = actions
+            .iter()
+            .rposition(|a| matches!(a, Action::Send { .. }));
+        let drop = actions.iter().position(|a| matches!(a, Action::Drop(_)));
+        assert!(close < drop, "{actions:?}");
+        assert!(ep.sessions().iter().all(|(i, ..)| *i != index));
+        // A session refused at its request drops its connection too; a relay path has none.
+        registry.set_blocked(&laptop().fingerprint(), false);
+        let mut session = handshake(&mut ep, laptop(), &direct).unwrap();
+        let actions = send(&mut ep, &mut session, &direct, b"no request");
+        assert_eq!(drops(&actions), 1);
+        let mut session = handshake(&mut ep, laptop(), &via()).unwrap();
+        let actions = send(&mut ep, &mut session, &via(), b"no request");
+        assert!(!actions.iter().any(|a| matches!(a, Action::Drop(_))));
     }
 
     #[test]

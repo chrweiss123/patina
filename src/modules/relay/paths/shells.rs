@@ -31,11 +31,21 @@ struct Attached {
     reader: HeldReader,
     writer: HeldWriter,
     handle: HeldHandle,
+    /// Started by this session (`NEW_SESSIONS`), not an existing one it opened.
+    spawned: bool,
 }
 
 impl Attached {
     fn let_go(self) {
         self.handle.release(Release::Detach);
+    }
+
+    /// Whether `rights` still allow holding this shell: watching, and the right it was opened
+    /// with (a shell this session started counts as an existing one too).
+    fn allowed(&self, rights: Rights) -> bool {
+        rights.contains(Rights::VIEW)
+            && (rights.contains(Rights::EXISTING_SESSIONS)
+                || (self.spawned && rights.contains(Rights::NEW_SESSIONS)))
     }
 }
 
@@ -75,7 +85,12 @@ impl ShellService {
         Link::connect(&self.socket).ok()
     }
 
-    fn hold(&mut self, session: u32, conn: crate::persist_client::HeldConn) -> ShellMsg {
+    fn hold(
+        &mut self,
+        session: u32,
+        conn: crate::persist_client::HeldConn,
+        spawned: bool,
+    ) -> ShellMsg {
         let id = conn.id;
         let Ok((mut pty, handle)) = HeldPty::new(conn, Arc::new(AtomicBool::new(false))) else {
             return ShellMsg::Refused(Refusal::Unavailable);
@@ -92,6 +107,7 @@ impl ShellService {
                 reader,
                 writer,
                 handle,
+                spawned,
             }),
         ) {
             old.let_go();
@@ -146,7 +162,7 @@ impl ShellService {
                     return Some(ShellMsg::Refused(Refusal::Unavailable));
                 };
                 match link.attach(id, winsize(cols, rows)) {
-                    Ok(conn) => Some(self.hold(session, conn)),
+                    Ok(conn) => Some(self.hold(session, conn, false)),
                     Err(_) => Some(ShellMsg::Refused(Refusal::Unknown)),
                 }
             }
@@ -165,7 +181,7 @@ impl ShellService {
                     size: winsize(cols, rows),
                 };
                 match link.spawn(&req) {
-                    Ok(conn) => Some(self.hold(session, conn)),
+                    Ok(conn) => Some(self.hold(session, conn, true)),
                     Err(_) => Some(ShellMsg::Refused(Refusal::Unavailable)),
                 }
             }
@@ -223,6 +239,8 @@ impl Service for ShellService {
         if !self.sessions.contains_key(&session) {
             return Vec::new();
         }
+        // The rights of this very message count, also before the change itself arrives.
+        self.rights_changed(session, rights);
         let answer = match ShellMsg::decode(data) {
             Some(msg) => self.request(session, msg, rights),
             None => Some(ShellMsg::Refused(Refusal::Malformed)),
@@ -267,10 +285,13 @@ impl Service for ShellService {
     }
 
     fn rights_changed(&mut self, session: u32, rights: Rights) {
-        // Without the right to watch, no more output: the shell is let go (as on attach).
-        if !rights.contains(Rights::VIEW) {
-            if let Some(a) = self.sessions.get_mut(&session).and_then(Option::take) {
-                a.let_go();
+        // Without the right to watch, or the right the shell was opened with, the shell is let
+        // go at once (the same rights as on attach): no more output, no more input.
+        if let Some(slot) = self.sessions.get_mut(&session) {
+            if slot.as_ref().is_some_and(|a| !a.allowed(rights)) {
+                if let Some(a) = slot.take() {
+                    a.let_go();
+                }
             }
         }
     }
@@ -346,7 +367,7 @@ mod tests {
             ask(
                 &mut service,
                 ShellMsg::Input(b"echo no\n".to_vec()),
-                Rights::VIEW
+                all.without(Rights::TYPE)
             ),
             Some(ShellMsg::Refused(Refusal::Rights))
         );
@@ -391,6 +412,50 @@ mod tests {
             ask(&mut service, ShellMsg::Input(b"x".to_vec()), all),
             Some(ShellMsg::Refused(Refusal::Unknown))
         );
+        assert_eq!(
+            ask(
+                &mut service,
+                ShellMsg::Attach {
+                    id,
+                    cols: 80,
+                    rows: 24
+                },
+                all
+            ),
+            Some(ShellMsg::Attached { id })
+        );
+        // The right to open existing shells taken away: an opened shell is let go too (at
+        // once, and with the first message under the narrower rights), a shell this session
+        // started stays while it may start new ones.
+        let narrower = Rights::ALL.without(Rights::EXISTING_SESSIONS);
+        service.rights_changed(1, narrower);
+        assert!(matches!(service.sessions.get(&1), Some(None)));
+        assert_eq!(
+            ask(
+                &mut service,
+                ShellMsg::Attach {
+                    id,
+                    cols: 80,
+                    rows: 24
+                },
+                all
+            ),
+            Some(ShellMsg::Attached { id })
+        );
+        assert_eq!(
+            ask(&mut service, ShellMsg::Input(b"x".to_vec()), narrower),
+            Some(ShellMsg::Refused(Refusal::Unknown))
+        );
+        let Some(ShellMsg::Attached { id: started }) =
+            ask(&mut service, ShellMsg::Spawn { cols: 80, rows: 24 }, all)
+        else {
+            panic!("not started");
+        };
+        assert_ne!(started, id);
+        service.rights_changed(1, narrower);
+        assert!(matches!(service.sessions.get(&1), Some(Some(_))));
+        service.rights_changed(1, narrower.without(Rights::NEW_SESSIONS));
+        assert!(matches!(service.sessions.get(&1), Some(None)));
         assert_eq!(
             ask(
                 &mut service,

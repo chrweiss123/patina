@@ -1483,8 +1483,17 @@ impl AccessGate for Registry {
             return false;
         }
         let mut inner = self.lock();
+        // The file too: the other process of this device (the session service before the
+        // window took over, or the other way round) may have stored a newer handshake since
+        // this one read it, and a relay could play that one's first message back here.
+        let stored = inner
+            .path
+            .as_ref()
+            .and_then(|path| book::load(path).ok())
+            .and_then(|parsed| parsed.book.find(fingerprint).map(|d| d.last_handshake))
+            .unwrap_or(0);
         match inner.book.find_mut(fingerprint) {
-            Some(device) if timestamp > device.last_handshake => {
+            Some(device) if timestamp > device.last_handshake.max(stored) => {
                 device.last_handshake = timestamp;
             }
             _ => return false,
@@ -1697,6 +1706,30 @@ pub(crate) mod tests {
             route: "relay test".into(),
             attended: true,
         }
+    }
+
+    /// A handshake the session service answered is not answered again by the window that took
+    /// over with an older copy of devices.toml (a relay that plays its first message back).
+    #[test]
+    fn a_handshake_the_other_process_answered_is_not_answered_again() {
+        let dir = crate::test_dir::TempDir::new();
+        let open = || {
+            Registry::open(
+                Some(dir.join("devices.toml")),
+                Arc::new(MemoryVault::default()),
+                DeviceRules::unrestricted(),
+                None,
+                &mut Vec::new(),
+            )
+        };
+        let service = open();
+        let fp = pair(&service, 1, TrustLevel::Own);
+        let window = open();
+        let t = crate::clock::now_secs() * 1_000_000_000;
+        assert!(service.seen(&fp, t));
+        assert!(!window.seen(&fp, t), "answered twice");
+        assert!(window.seen(&fp, t + 1));
+        assert!(!service.seen(&fp, t + 1));
     }
 
     #[test]
