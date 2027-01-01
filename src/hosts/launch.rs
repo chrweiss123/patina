@@ -580,7 +580,17 @@ mod tests {
         assert!(!usable(&fifo));
         assert!(!usable(std::path::Path::new("/dev/null")));
         assert!(!usable(std::path::Path::new("/etc/shadow")));
-        assert!(!usable(std::path::Path::new("/proc/1/environ")));
+        // Process 1 belongs to root on a normal system; in a container the tests may run as
+        // that very process's user, and then its file is this user's own and fine.
+        {
+            use std::os::unix::fs::MetadataExt;
+            let init = std::path::Path::new("/proc/1/environ");
+            // SAFETY: `geteuid` has no preconditions, touches no memory of ours and cannot fail.
+            let me = unsafe { libc::geteuid() };
+            if std::fs::metadata(init).is_ok_and(|m| m.uid() != me) {
+                assert!(!usable(init));
+            }
+        }
         // A path with a NUL or a line break never reaches the check.
         assert!(!SshExtras::valid_identity("/a\0b"));
         assert!(!SshExtras::valid_identity("/a\nb"));
