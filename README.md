@@ -221,7 +221,8 @@ A short tour: [First steps](docs/getting-started.md). More in
   [Secrets](docs/secrets.md); 3.1: [dialogs](docs/secrets.md#dialogs-of-the-vault) for protection levels with
   measured unlock times, a recovery code shown once, encrypted backups (weekly, optional), restore and the
   take-over of the vault of 3.0, new password manager pages (protection bar, table with reveal by level, rename and
-  rotate, health check, access log, status pill) and [locking and notices](docs/secrets-locking.md)
+  rotate, health check, access log, status pill) and [locking and notices](docs/secrets-locking.md);
+  3.3: long URLs shortened with the whole address as tooltip, the chosen columns kept
 - **Connection checks** (2.5): opt-in health badges in the pane header for Linux servers and
   Junos, Cisco, Aruba, Comware, VyOS and UniFi devices, read-only over the shared ssh connection,
   with your own profiles – [Connection checks](docs/connection-checks.md),
@@ -349,7 +350,7 @@ All pages: the handbook in [docs/](docs/README.md), online at
 ## Security & privacy
 
 Patina has no account and no telemetry. It goes on the network only for the
-update check (signed packages from GitHub, can be switched off), for plugin
+update check (signed packages from GitHub, redirects only to the GitHub release hosts, can be switched off), for plugin
 requests to the servers you approved at install, for plugin repositories (none
 is built in; only those you or your administrator added, and only when you press
 Fetch, Install or Update, or once a day for a repository you switched that on for), for

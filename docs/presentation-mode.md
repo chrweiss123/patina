@@ -60,6 +60,8 @@ Masked places on the screen:
 - the tab titles, the window title (task bars and the pickers of screen sharing tools show
   it), the link and host pills over the terminal, the label of a pane being dragged, and the
   desktop notification of a finished command.
+- the [host note editor](hosts.md#the-note-editor) (host name and text), the system state on the
+  host card, and the tooltip with the whole address in the password table.
 
 Input fields: a field whose value holds something to mask shows its whole value as dots.
 Typing, deleting and pasting still work; copying out of the field does not. Multi-line
