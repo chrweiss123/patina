@@ -3570,6 +3570,15 @@ mod foreground_tests {
                 .stdin(std::process::Stdio::null())
                 .spawn()
                 .unwrap();
+            // Right after the exec the kernel may still show the parent's line: wait until the
+            // file is the child's own.
+            let end = Instant::now() + Duration::from_secs(10);
+            let path = format!("/proc/{}/cmdline", child.id());
+            while Instant::now() < end
+                && !std::fs::read(&path).is_ok_and(|raw| raw.starts_with(b"sh\0-c\0"))
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
             let argv = read_cmdline(child.id());
             let _ = child.kill();
             let _ = child.wait();
