@@ -322,11 +322,14 @@ impl Cleaner {
     /// unlocked vault too.
     pub fn clean(&mut self, text: &str) -> String {
         // Hidden characters go first, so none can split a name or a path.
-        let plain: String = text
+        let mut plain: String = text
             .chars()
             .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
             .filter(|c| !crate::cleantext::is_invisible_format(*c))
             .collect();
+        // The vault's values before the rest: a mask below that takes a part of one (the user
+        // name in `mira.kovac-2024`) would leave the rest of the value in the report.
+        crate::modules::secrets::vault::mask::redact_in_place(&mut plain);
         let home = self.homes.iter().fold(plain, |text, home| {
             crate::logging::strip_home(&text, Some(home))
         });
@@ -466,12 +469,14 @@ fn hide_paths(text: &str) -> String {
             at += c.len_utf8().max(1);
             continue;
         };
-        // A quoted path runs to the closing quote (it may hold blanks).
-        let end = match before.filter(|c| matches!(c, '"' | '\'')) {
-            Some(quote) => rest.find(quote),
-            None => rest.find(ends),
-        }
-        .unwrap_or(rest.len());
+        // A quoted path runs to the closing quote of its line (it may hold blanks); without
+        // one it ends as an unquoted path does, not at a quote of a later line.
+        let line = &rest[..rest.find('\n').unwrap_or(rest.len())];
+        let end = before
+            .filter(|c| matches!(c, '"' | '\''))
+            .and_then(|quote| line.find(quote))
+            .or_else(|| rest.find(ends))
+            .unwrap_or(rest.len());
         let path = &rest[place.len()..end];
         let first = path.split('/').next().unwrap_or_default();
         if first.is_empty() {
@@ -1054,6 +1059,32 @@ mod tests {
             hide_paths("/usr/home/x /etc/mnt/y"),
             "/usr/home/x /etc/mnt/y"
         );
+    }
+
+    #[test]
+    fn a_path_with_an_open_quote_does_not_swallow_the_lines_after_it() {
+        assert_eq!(
+            hide_paths("can't open '/tmp/job-7: gone\nnext line\nlast 'word'"),
+            "can't open '/tmp/[path] gone\nnext line\nlast 'word'"
+        );
+        assert_eq!(
+            hide_paths("read \"/home/x/y\nline two \"q\""),
+            "read \"/home/[path]\nline two \"q\""
+        );
+        // A quote closed on its line still holds blanks.
+        assert_eq!(
+            hide_paths("a '/mnt/my disk/x' b\nc"),
+            "a '/mnt/[path]' b\nc"
+        );
+    }
+
+    #[test]
+    fn a_vault_value_that_holds_a_known_name_is_masked_whole() {
+        crate::modules::secrets::vault::mask::tests::publish_values(&["Mira.Kovac-2024!x"]);
+        let mut cleaner = Cleaner::new(&identity());
+        let cleaned = cleaner.clean("typed Mira.Kovac-2024!x into the prompt");
+        crate::modules::secrets::vault::mask::publish(None);
+        assert_eq!(cleaned, "typed [SECRET] into the prompt");
     }
 
     #[test]
