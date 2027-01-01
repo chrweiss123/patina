@@ -5,6 +5,8 @@
 //! for more than about a minute. The memory for Argon2 is reserved fallibly (no abort when it
 //! is not there) and wiped after use.
 
+use std::sync::{Condvar, Mutex, PoisonError};
+
 use aws_lc_rs::cipher::{EncryptingKey, UnboundCipherKey, AES_256};
 use aws_lc_rs::digest;
 use zeroize::{Zeroize, Zeroizing};
@@ -36,6 +38,43 @@ pub const MAX_ARGON2_WORK: u64 = 64 << 20;
 pub const MAX_ARGON2_LANES: u32 = 256;
 /// Most rounds of AES-KDF (about as long as the Argon2 cap at worst).
 pub const MAX_AES_ROUNDS: u64 = 300_000_000;
+
+/// Argon2 memory of all derivations at once, KiB: as much as one of the largest allowed. Files
+/// that unlock together (every file that unlocks with the vault), or reads of a file whose
+/// parameters change with every save, wait for each other instead of adding up to many GiB
+/// (which wakes the OOM killer, and it takes every terminal of Patina with it).
+const MAX_MEMORY_AT_ONCE_KIB: u64 = MAX_ARGON2_MEMORY / 1024;
+
+static IN_FLIGHT: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// Whether a derivation of `kib` may start while `used` KiB are in use (one always may).
+fn fits(used: u64, kib: u64) -> bool {
+    used == 0 || used.saturating_add(kib) <= MAX_MEMORY_AT_ONCE_KIB
+}
+
+/// Memory of a running derivation, counted in [`IN_FLIGHT`] until dropped.
+struct Reserved(u64);
+
+impl Reserved {
+    fn take(kib: u64) -> Reserved {
+        let (used, freed) = &IN_FLIGHT;
+        let mut used = used.lock().unwrap_or_else(PoisonError::into_inner);
+        while !fits(*used, kib) {
+            used = freed.wait(used).unwrap_or_else(PoisonError::into_inner);
+        }
+        *used += kib;
+        Reserved(kib)
+    }
+}
+
+impl Drop for Reserved {
+    fn drop(&mut self) {
+        let (used, freed) = &IN_FLIGHT;
+        let mut used = used.lock().unwrap_or_else(PoisonError::into_inner);
+        *used = used.saturating_sub(self.0);
+        freed.notify_all();
+    }
+}
 
 /// The KDF named by a file's parameters, checked against the caps.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -192,6 +231,7 @@ fn argon2(
         argon2::Algorithm::Argon2d
     };
     let argon = argon2::Argon2::new(algorithm, version, params);
+    let _reserved = Reserved::take(u64::from(memory_kib));
     // Reserved fallibly: a machine without the memory gets an error, not an abort.
     let mut memory: Vec<argon2::Block> = Vec::new();
     memory
@@ -226,6 +266,26 @@ mod tests {
             entry(0x04, "V", &0x13u32.to_le_bytes()),
         ]))
         .unwrap()
+    }
+
+    #[test]
+    fn derivations_at_once_never_hold_more_memory_than_the_largest_one_allowed() {
+        use std::time::Duration;
+        let max = MAX_MEMORY_AT_ONCE_KIB;
+        assert!(fits(0, max) && fits(max / 2, max / 2));
+        assert!(!fits(max / 2, max / 2 + 1) && !fits(1, max));
+        let first = Reserved::take(max);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let second = std::thread::spawn(move || {
+            let _reserved = Reserved::take(64);
+            tx.send(()).unwrap();
+        });
+        // It cannot start while the first holds everything (this wait only limits the look).
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+        drop(first);
+        rx.recv_timeout(Duration::from_secs(60))
+            .expect("it starts once the first is done");
+        second.join().unwrap();
     }
 
     /// The KeePass mapping (composite key as password, the file's salt, 32 bytes out) gives
