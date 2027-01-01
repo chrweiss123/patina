@@ -136,7 +136,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "A Linux host can show its state on the host card, Open SSH pane keeps what you typed, hosts get a note editor, and the password table and the updates got a polish.",
         "Ein Linux-Host zeigt seinen Zustand auf der Host-Karte, \u{201e}SSH-Pane öffnen\u{201c} behält, was du getippt hast, Hosts bekommen einen Notiz-Editor, und Passworttabelle und Updates sind überarbeitet.",
     ),
-    ("System state when connecting", "Systemzustand beim Verbinden"),
     (
         "Failed services, full file systems, load and a needed reboot on the host card, from one read-only command. Off by default; you name the hosts.",
         "Fehlgeschlagene Dienste, volle Dateisysteme, Last und ein nötiger Neustart auf der Host-Karte, aus einem einzigen lesenden Befehl. Standardmäßig aus; du nennst die Hosts.",
