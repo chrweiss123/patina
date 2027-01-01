@@ -153,6 +153,21 @@ F /dev/sda1 1000 900 100 90% /mnt/my disk\r\nF /dev/sda2 1000 999 1 99% /x\r\nR 
 }
 
 #[test]
+fn startup_output_of_the_host_before_the_head_line_is_dropped() {
+    let banner = "Welcome to web01\nos Windows\ncores 99\nF /dev/x 1 1 1 99% /bad\n\n";
+    let snap = linux(&format!("{banner}{DEBIAN}"));
+    assert_eq!(snap, linux(DEBIAN));
+    assert!(!snap.disks.iter().any(|d| d.mount == "/bad"));
+    // A head line further down than the allowance is not found.
+    let late = format!("{}{DEBIAN}", "noise\n".repeat(HEAD_LINES));
+    assert_eq!(parse(&late), None);
+    let edge = format!("{}{DEBIAN}", "noise\n".repeat(HEAD_LINES - 1));
+    assert!(parse(&edge).is_some());
+    // Without a head line the banner's text is never taken for output.
+    assert_eq!(parse("os Windows\ncores 4\n"), None);
+}
+
+#[test]
 fn huge_and_long_outputs_are_cut() {
     // Too large: not read at all.
     let huge = format!(
@@ -420,7 +435,17 @@ fn the_direct_session_has_no_question_no_forwarding_and_the_constant_command() {
             "web01".to_owned(),
         ],
     };
-    let args = direct_argv(&target);
+    let old = direct_argv(&target, false);
+    assert!(!old.iter().any(|a| a.starts_with("SessionType")));
+    let args = direct_argv(&target, true);
+    for option in [
+        "SessionType=default",
+        "ForkAfterAuthentication=no",
+        "StdinNull=yes",
+    ] {
+        assert!(args.contains(&option.to_owned()), "{option}");
+    }
+    let args = direct_argv(&target, false);
     assert_eq!(args.last().map(String::as_str), Some(COMMAND));
     assert_eq!(
         args[args.len() - 5..args.len() - 1],

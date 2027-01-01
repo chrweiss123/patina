@@ -463,6 +463,69 @@ mod tests {
     }
 
     #[test]
+    fn hostile_documents_of_every_kind_finish_quickly_and_stay_bounded() {
+        let mib = 1 << 20;
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            // YAML: an alias bomb and deep flow nesting.
+            (
+                "bomb.yaml",
+                b"a: &a [x,x,x,x,x,x,x,x,x]\nb: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a]\nc: &c [*b,*b,*b,*b,*b,*b,*b,*b,*b]\nd: &d [*c,*c,*c,*c,*c,*c,*c,*c,*c]\ne: &e [*d,*d,*d,*d,*d,*d,*d,*d,*d]\nf: &f [*e,*e,*e,*e,*e,*e,*e,*e,*e]\ng: [*f,*f,*f,*f,*f,*f,*f,*f,*f]\n".to_vec(),
+            ),
+            ("deep.yaml", "[".repeat(mib).into_bytes()),
+            ("deep2.yaml", "- ".repeat(mib / 2).into_bytes()),
+            ("keys.yaml", "? ".repeat(mib / 2).into_bytes()),
+            ("merge.yaml", "<<: *x\n".repeat(100_000).into_bytes()),
+            // JSON.
+            ("deep.json", "[".repeat(mib).into_bytes()),
+            ("deep2.json", "{\"a\":".repeat(mib / 6).into_bytes()),
+            ("num.json", format!("[{}]", "9".repeat(mib)).into_bytes()),
+            ("esc.json", format!("\"{}\"", "\\ud800".repeat(mib / 6)).into_bytes()),
+            ("many.json", format!("[{}0]", "0,".repeat(mib / 2)).into_bytes()),
+            ("dups.json", format!("{{{}\"z\":0}}", "\"a\":0,".repeat(mib / 6)).into_bytes()),
+            // Markdown.
+            ("quote.md", "> ".repeat(mib / 2).into_bytes()),
+            ("list.md", "  - ".repeat(mib / 4).into_bytes()),
+            ("link.md", "[".repeat(mib).into_bytes()),
+            ("link2.md", "[a](".repeat(mib / 4).into_bytes()),
+            ("emph.md", "*_".repeat(mib / 2).into_bytes()),
+            ("emph2.md", "*a ".repeat(mib / 3).into_bytes()),
+            ("tick.md", "`".repeat(mib).into_bytes()),
+            ("tick2.md", "``a ".repeat(mib / 4).into_bytes()),
+            ("table.md", format!("{}\n{}\n", "|a".repeat(mib / 4), "|-".repeat(mib / 4)).into_bytes()),
+            ("html.md", "<a ".repeat(mib / 3).into_bytes()),
+            ("fence.md", "```\n".repeat(mib / 4).into_bytes()),
+            ("refs.md", "[a]: b\n".repeat(mib / 7).into_bytes()),
+            ("heads.md", "# ".repeat(mib / 2).into_bytes()),
+            // CSV and text.
+            ("quote.csv", format!("\"{}", "a,\"\"".repeat(mib)).into_bytes()),
+            ("commas.csv", ",".repeat(8 * mib).into_bytes()),
+            ("rows.csv", "\n".repeat(8 * mib).into_bytes()),
+            ("cr.csv", "a,b\r".repeat(mib).into_bytes()),
+            ("line.txt", "e\u{301}".repeat(mib).into_bytes()),
+            ("cr.log", "x\r".repeat(4 * mib).into_bytes()),
+            ("tabs.log", "\t".repeat(4 * mib).into_bytes()),
+            ("ansi.log", "\x1b[31m".repeat(mib).into_bytes()),
+            ("osc.log", "\x1b]52;c;AAAA\x07".repeat(mib / 8).into_bytes()),
+        ];
+        for (name, data) in cases {
+            let started = std::time::Instant::now();
+            let d = parse(name, &data, false);
+            let took = started.elapsed();
+            assert!(took.as_secs() < 20, "{name}: {took:?}");
+            assert!(
+                d.lines.len() <= MD_LINES.max(crate::modules::preview::text::MAX_LINES),
+                "{name}"
+            );
+            for line in d.lines.iter().take(1000) {
+                assert!(
+                    !line.chars().any(|c| c.is_control() && c != '\t'),
+                    "{name}: a control character reaches the view: {line:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_cut_file_says_so() {
         let d = parse("a.log", b"line1\nline2\n\xc3", true);
         assert!(d.truncated && !d.lossy);

@@ -18,13 +18,14 @@ const PANE_SSH: &str = "#!/bin/sh\nexec sleep 600\n";
 
 /// The checks' ssh: records each call (one file per call), answers `-O check` with the file
 /// `master` beside it (default 0) and the commands like a Debian server (`os-release` beside it
-/// replaces its os-release).
+/// replaces its os-release; a file `newssh` makes `-G` name `sessiontype` like an ssh of 8.7 or newer).
 const CHECK_SSH: &str = r#"#!/bin/sh
 d="$(dirname "$0")"
 n=$(ls "$d" | grep -c '^call')
 for a in "$@"; do printf '%s\n' "$a"; done > "$d/call$n"
 if [ "$1" = "-G" ]; then
   for a in "$@"; do case "$a" in ControlPath=*) p="${a#ControlPath=}"; echo "controlpath ${p%/%C}/0123456789abcdef0123456789abcdef01234567";; esac; done
+  [ -f "$d/newssh" ] && echo "sessiontype default"
   exit 0
 fi
 if [ "$1" = "-O" ]; then exit "$(cat "$d/master" 2>/dev/null || echo 0)"; fi

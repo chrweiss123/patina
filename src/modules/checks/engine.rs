@@ -138,6 +138,17 @@ pub fn knows_new_options(output: &str) -> bool {
     output.lines().any(|line| line.starts_with("sessiontype "))
 }
 
+/// Whether the ssh of `target` knows [`NEW_CHANNEL_OPTIONS`] (`ssh -G` connects nowhere); a
+/// session without a shared connection asks before it sends them.
+pub(crate) fn ssh_knows_new_options(target: &Target, cancel: &Cancel) -> bool {
+    let mut args = vec!["-G".to_owned()];
+    args.extend(target.args.iter().cloned());
+    matches!(
+        run_program(&target.program, &args, MASTER_TIMEOUT, MAX_OUTPUT, cancel),
+        Ended::Exit(Some(0), output) if knows_new_options(&output)
+    )
+}
+
 /// The `[checks]` settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {

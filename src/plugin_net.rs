@@ -535,9 +535,8 @@ mod tests {
         assert_eq!(fetch(&server, "/big"), Err(FetchError::TooLarge));
         assert_eq!(fetch_short(&server, "/slow"), Err(FetchError::Timeout));
         // A port where nobody listens.
-        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = closed.local_addr().unwrap().port();
-        drop(closed);
+        let closed = crate::test_port::Refusing::new();
+        let port = closed.port;
         let plan = plan_at(
             parse_host_entry(&format!("localhost:{port}")).unwrap(),
             "/",
