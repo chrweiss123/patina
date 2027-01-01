@@ -48,8 +48,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Gib dafür das Tresorpasswort ein.",
     ),
     (
-        "Some security keys are not available; their locks would be lost.",
-        "Einige Sicherheitsschlüssel sind nicht verfügbar; ihre Schlösser gingen verloren.",
+        "Some security keys or key files are not at hand; their locks would be lost.",
+        "Einige Sicherheitsschlüssel oder Schlüsseldateien sind nicht zur Hand; ihre Schlösser gingen verloren.",
     ),
     (
         "This file is not a valid, intact vault backup.",

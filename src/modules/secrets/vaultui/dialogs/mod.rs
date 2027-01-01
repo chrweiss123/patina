@@ -159,6 +159,9 @@ pub enum Field {
     /// The PIN of a security key.
     Pin,
     KeyFile,
+    /// The key file of a key file lock the vault has (a change that seals every lock again
+    /// needs it).
+    OwnKeyFile,
     /// A folder (backup).
     Dir,
     /// A file (a backup to restore).
@@ -265,6 +268,7 @@ pub struct Form {
     pub repeat: Typed,
     pub pin: Typed,
     pub key_file: Typed,
+    pub own_key_file: Typed,
     pub dir: Typed,
     pub file: Typed,
     pub code: Typed,
@@ -418,6 +422,7 @@ impl Form {
             Field::Repeat => &mut self.repeat,
             Field::Pin => &mut self.pin,
             Field::KeyFile => &mut self.key_file,
+            Field::OwnKeyFile => &mut self.own_key_file,
             Field::Dir => &mut self.dir,
             Field::File => &mut self.file,
             Field::Code => &mut self.code,
@@ -833,6 +838,11 @@ impl State {
                 }),
             },
             Open::Create | Open::Restore | Open::Migrate => return None,
+        }
+        // The key file of the vault's own key file lock, when given: a new vault key seals that
+        // lock again (a spare key file then needs it only to check the password).
+        if let Some(own) = Some(form.own_key_file.as_str().trim()).filter(|path| !path.is_empty()) {
+            job.key_file = Some(PathBuf::from(own));
         }
         Some(job)
     }

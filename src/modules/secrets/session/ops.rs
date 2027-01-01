@@ -153,19 +153,23 @@ pub fn create_with(
     Ok((vault, None))
 }
 
-/// What to do with the open vault.
+/// What to do with the open vault. A change of who can open it (a new password, the first
+/// factor, a removed lock, a new recovery code) gives the vault a new key as well: a copy of
+/// the file from before opens with the old password, code or key, and without a new key the
+/// vault key in it would open the vault of today too. See [`Done::Renewed`].
 pub enum Op {
-    /// A new password and/or key derivation setting for every password lock.
+    /// A new key derivation setting for every password lock (`params`), or a new password
+    /// (`params: None`, the setting the vault has; the vault gets a new key with it).
     ChangePassword {
         current: Option<Password>,
         new: Password,
-        /// `None`: the setting the vault has.
         params: Option<KdfParams>,
         allow_weaker: bool,
         drop_unavailable: bool,
     },
     /// Adds a lock that needs the password and a security key (a spare key, or the first one:
-    /// then locks without a key are removed, so the key is required).
+    /// then locks without a key are removed, so the key is required, and the vault gets a new
+    /// key).
     AddSecurityKey {
         /// The key's PIN.
         pin: Option<Password>,
@@ -183,11 +187,12 @@ pub enum Op {
         current: Option<Password>,
         label: String,
     },
+    /// Removes a lock (a lost key); the vault gets a new key.
     RemoveLock {
         id: Id,
         current: Option<Password>,
     },
-    /// A new recovery code (the old one is void).
+    /// A new recovery code (the old one is void), with a new vault key.
     NewRecoveryCode {
         current: Option<Password>,
     },
@@ -206,27 +211,40 @@ pub enum Op {
 
 /// What an [`Op`] brought.
 pub enum Done {
-    /// The ids of locks dropped for lack of their factor (only if the user said so).
+    /// New key derivation settings. The ids of locks dropped for lack of their factor (only
+    /// if the user said so).
     PasswordChanged(Vec<Id>),
+    /// A spare factor (nothing else changed).
     LockAdded,
     FactorsRemoved,
-    LockRemoved,
-    RecoveryCode(RecoveryCode),
     Rekeyed(RekeyReport),
+    /// A change of who can open the vault, then its new key (with a new recovery code when the
+    /// vault has one): the report, or why the key could not be renewed although the change is
+    /// saved (a factor of another lock was not at hand).
+    Renewed(Changed, Result<RekeyReport, OpError>),
     BackedUp(PathBuf),
+}
+
+/// The change that [`Done::Renewed`] followed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Changed {
+    Password,
+    FirstFactor,
+    LockRemoved,
+    RecoveryCode,
 }
 
 impl std::fmt::Debug for Done {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Done::PasswordChanged(_) => "PasswordChanged",
-            Done::LockAdded => "LockAdded",
-            Done::FactorsRemoved => "FactorsRemoved",
-            Done::LockRemoved => "LockRemoved",
-            Done::RecoveryCode(_) => "RecoveryCode(<hidden>)",
-            Done::Rekeyed(_) => "Rekeyed",
-            Done::BackedUp(_) => "BackedUp",
-        })
+        match self {
+            Done::PasswordChanged(_) => f.write_str("PasswordChanged"),
+            Done::LockAdded => f.write_str("LockAdded"),
+            Done::FactorsRemoved => f.write_str("FactorsRemoved"),
+            Done::Rekeyed(_) => f.write_str("Rekeyed"),
+            Done::Renewed(changed, Ok(_)) => write!(f, "Renewed({changed:?})"),
+            Done::Renewed(changed, Err(err)) => write!(f, "Renewed({changed:?}, {err:?})"),
+            Done::BackedUp(_) => f.write_str("BackedUp"),
+        }
     }
 }
 
@@ -268,14 +286,17 @@ pub fn run_with(
     // that a quick unlock opened (no password was typed for it), and a form that left it out
     // is refused here, not in the form.
     match &op {
-        Op::ChangePassword { current, .. }
-        | Op::Rekey { current, .. }
-        | Op::AddSecurityKey { current, .. }
+        Op::ChangePassword { current, .. } | Op::Rekey { current, .. } => {
+            vault.confirm_password(current.as_ref(), &factors)?;
+        }
+        // These seal locks for the password (a new lock, or every lock for the new key): it
+        // must be the vault's, also in a vault the recovery code opened.
+        Op::AddSecurityKey { current, .. }
         | Op::AddKeyFile { current, .. }
         | Op::RemoveFactors { current, .. }
         | Op::RemoveLock { current, .. }
         | Op::NewRecoveryCode { current } => {
-            vault.confirm_password(current.as_ref(), &factors)?;
+            vault.password_session(current.as_ref(), &factors)?;
         }
         Op::Backup { .. } => {}
     }
@@ -290,21 +311,35 @@ pub fn run_with(
             let options = ChangeOptions {
                 allow_weaker,
                 drop_unavailable,
+                ..ChangeOptions::default()
             };
-            let params = params
-                .or_else(|| vault.status().locks.iter().find_map(|lock| lock.kdf))
-                .ok_or(Error::Params)?;
+            let Some(params) = params else {
+                // A new password: every lock sealed for it under a new vault key, in one write.
+                let report =
+                    vault.rekey(current.as_ref(), &new, None, &factors, options, &mut |p| {
+                        progress.set(p)
+                    })?;
+                return Ok(Done::Renewed(Changed::Password, Ok(report)));
+            };
             let dropped =
                 vault.change_password(current.as_ref(), &new, params, &factors, options)?;
             Ok(Done::PasswordChanged(dropped))
         }
-        Op::AddSecurityKey { pin, label, .. } => {
+        Op::AddSecurityKey {
+            pin,
+            label,
+            current,
+        } => {
             let factor = enroll_security_key(fido, pin.as_ref())?;
-            add_with_factor(vault, factor, &label)
+            add_with_factor(vault, factor, &label, current.as_ref(), &factors, progress)
         }
-        Op::AddKeyFile { path, label, .. } => {
+        Op::AddKeyFile {
+            path,
+            label,
+            current,
+        } => {
             let factor = enroll_key_file(&path)?;
-            add_with_factor(vault, factor, &label)
+            add_with_factor(vault, factor, &label, current.as_ref(), &factors, progress)
         }
         Op::RemoveFactors { label, .. } => {
             vault.add_plain_lock(&label)?;
@@ -320,11 +355,16 @@ pub fn run_with(
             }
             Ok(Done::FactorsRemoved)
         }
-        Op::RemoveLock { id, .. } => {
+        Op::RemoveLock { id, current } => {
             vault.remove_lock(&id)?;
-            Ok(Done::LockRemoved)
+            let renewed = renew(vault, current.as_ref(), &factors, progress, false);
+            Ok(Done::Renewed(Changed::LockRemoved, renewed))
         }
-        Op::NewRecoveryCode { .. } => Ok(Done::RecoveryCode(vault.regenerate_recovery()?)),
+        Op::NewRecoveryCode { current } => {
+            // The code comes with the new key: nothing is written when that fails.
+            let report = renew(vault, current.as_ref(), &factors, progress, true)?;
+            Ok(Done::Renewed(Changed::RecoveryCode, Ok(report)))
+        }
         Op::Rekey {
             current,
             password,
@@ -335,6 +375,7 @@ pub fn run_with(
             let options = ChangeOptions {
                 allow_weaker,
                 drop_unavailable,
+                ..ChangeOptions::default()
             };
             let report = vault.rekey(
                 current.as_ref(),
@@ -351,8 +392,17 @@ pub fn run_with(
 }
 
 /// A new lock with a factor; when the vault had locks without one, they go (the factor is
-/// then required). A spare key (the vault has factor locks already) removes nothing.
-fn add_with_factor(vault: &mut Vault, factor: NewFactor, label: &str) -> Result<Done, OpError> {
+/// then required) and the vault gets a new key (a copy from before would otherwise still give
+/// its key to the password alone). A spare key (the vault has factor locks already) removes
+/// nothing.
+fn add_with_factor(
+    vault: &mut Vault,
+    factor: NewFactor,
+    label: &str,
+    current: Option<&Password>,
+    factors: &Factors<'_>,
+    progress: &Shared,
+) -> Result<Done, OpError> {
     let plain: Vec<Id> = vault
         .status()
         .locks
@@ -361,8 +411,34 @@ fn add_with_factor(vault: &mut Vault, factor: NewFactor, label: &str) -> Result<
         .map(|lock| lock.id)
         .collect();
     vault.add_factor_lock(factor, label)?;
-    for old in plain {
-        vault.remove_lock(&old)?;
+    for old in &plain {
+        vault.remove_lock(old)?;
     }
-    Ok(Done::LockAdded)
+    if plain.is_empty() {
+        return Ok(Done::LockAdded);
+    }
+    let renewed = renew(vault, current, factors, progress, false);
+    Ok(Done::Renewed(Changed::FirstFactor, renewed))
+}
+
+/// A new vault key after a change of the locks: every lock sealed again for the password
+/// (`current`, the vault's, checked before), a new recovery code (`recovery`: also when the
+/// vault had none). Needs the factor of every factor lock; nothing is dropped.
+fn renew(
+    vault: &mut Vault,
+    current: Option<&Password>,
+    factors: &Factors<'_>,
+    progress: &Shared,
+    recovery: bool,
+) -> Result<RekeyReport, OpError> {
+    let password = current.ok_or(Error::PasswordNeeded)?;
+    let options = ChangeOptions {
+        recovery,
+        ..ChangeOptions::default()
+    };
+    Ok(
+        vault.rekey(Some(password), password, None, factors, options, &mut |p| {
+            progress.set(p)
+        })?,
+    )
 }

@@ -213,6 +213,26 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("The change is saved.", "Die Änderung ist gespeichert."),
     ("The vault has a new key.", "Der Tresor hat einen neuen Schlüssel."),
     (
+        "The password is changed and the vault has a new key.",
+        "Das Passwort ist geändert und der Tresor hat einen neuen Schlüssel.",
+    ),
+    (
+        "The lock is added and the vault has a new key.",
+        "Das Schloss ist hinzugefügt und der Tresor hat einen neuen Schlüssel.",
+    ),
+    (
+        "The lock is removed and the vault has a new key.",
+        "Das Schloss ist entfernt und der Tresor hat einen neuen Schlüssel.",
+    ),
+    (
+        "The vault has a new recovery code and a new key.",
+        "Der Tresor hat einen neuen Wiederherstellungscode und einen neuen Schlüssel.",
+    ),
+    (
+        "The change is saved, but the vault could not get a new key: {error} Until it gets one, a copy of the vault from before unlocks its entries with the old password, code or key. Use \"New cipher or new key\" once every key and key file is at hand.",
+        "Die Änderung ist gespeichert, aber der Tresor konnte keinen neuen Schlüssel bekommen: {error} Bis er einen hat, öffnet eine Kopie des Tresors von vorher seine Einträge mit dem alten Passwort, Code oder Schlüssel. Nutze „Neue Verschlüsselung oder neuer Schlüssel“, sobald jeder Schlüssel und jede Schlüsseldatei zur Hand ist.",
+    ),
+    (
         "The vault has a new key, but the copy of the old vault next to it (the file ending in .prev) could not be removed. It still opens with the old password: delete it yourself.",
         "Der Tresor hat einen neuen Schlüssel, aber die Kopie des alten Tresors daneben (die Datei mit der Endung .prev) konnte nicht entfernt werden. Sie öffnet sich noch mit dem alten Passwort: Lösche sie selbst.",
     ),

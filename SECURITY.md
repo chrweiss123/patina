@@ -1887,8 +1887,15 @@ Patina 3.1 stores the vault in a new format ([description](docs/vault-format.md)
   extension) may keep its own copy, which clearing does not reach: switch it off or exclude Patina there.
 - **Changes of the locks.** A new recovery code, adding or removing a security key or key file and "remove
   all" ask for the vault password, also in a vault that a quick unlock opened (it has no password session;
-  "change password" and "new key" refuse until the password opened one). The `tpm2-tools` and `fido2-tools`
-  are looked for in the system folders only, never in the user's `PATH`.
+  "change password" and "new key" refuse until the password opened one). In a vault the recovery code
+  opened, the typed password must open one of its password locks. A new password, the first security key
+  or key file, a removed lock and a new recovery code give the vault a new key in the same step (with a new
+  recovery code when it has one), so the vault key in a copy from before no longer opens the vault of today.
+  Copies made before (backups, `.prev` while a new key is written, `.vor-restore-…`, `.vor-3.1`) still open
+  with the old password, code or key by design; Patina removes its own `.prev` copies of the same vault when
+  the change succeeds. If a removed lock is saved but the new key fails (another lock's factor not at hand),
+  the dialog says so. The `tpm2-tools` and `fido2-tools` are looked for in the system folders only, never
+  in the user's `PATH`.
 - **Generator.** Passwords come from the kernel's random source with rejection sampling (no modulo bias) and a
   shuffle; passphrases use a word list of 2048 words written for Patina (about 11 bits each, the estimate is
   shown). The generator does not log or store what it makes.

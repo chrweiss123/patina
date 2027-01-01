@@ -300,6 +300,30 @@ fn current_password<'a>(form: &'a Form) -> El<'a> {
     )
 }
 
+/// The key file of the vault's key file lock, asked for when it has one: a change that gives
+/// the vault a new key seals that lock again.
+fn own_key_file<'a>(form: &'a Form, shown: &'a Shown) -> Option<El<'a>> {
+    shown
+        .info
+        .factors
+        .iter()
+        .any(|chip| chip.kind == FactorKind::KeyFile)
+        .then(|| {
+            labeled(
+                tr("Key file of the vault"),
+                input(
+                    "vault-own-keyfile",
+                    "/home/…/vault.key",
+                    &form.own_key_file,
+                    false,
+                    Field::OwnKeyFile,
+                    Some(Msg::Submit),
+                ),
+                Some(tr("A new vault key seals its key file lock again.")),
+            )
+        })
+}
+
 /// How long one unlock of the vault takes now.
 fn unlock_line(shown: &Shown) -> Option<String> {
     let kdf = shown.info.kdf?;
@@ -529,6 +553,9 @@ fn params<'a>(form: &'a Form, shown: &'a Shown, room: f32) -> El<'a> {
     }
     body = body.push(level_block(form, shown, true));
     body = body.push(current_password(form));
+    if let Some(own) = own_key_file(form, shown) {
+        body = body.push(own);
+    }
     let lowers = form
         .params()
         .ok()
@@ -569,6 +596,9 @@ fn new_key<'a>(form: &'a Form, shown: &'a Shown, room: f32) -> El<'a> {
         current_password(form),
     ]
     .spacing(look.space.m);
+    if let Some(own) = own_key_file(form, shown) {
+        body = body.push(own);
+    }
     if let Some(work) = working_part(form, shown, tr("Sealing every entry with the new key …")) {
         body = body.push(work);
     }
@@ -604,6 +634,9 @@ fn password<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
         password_pair(form, tr("New password"), true),
     ]
     .spacing(look.space.m);
+    if let Some(own) = own_key_file(form, shown) {
+        body = body.push(own);
+    }
     if let Some(work) = working_part(form, shown, tr("Changing the password …")) {
         body = body.push(work);
     }
@@ -614,7 +647,7 @@ fn password<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
         Open::Password,
         body.into(),
         buttons(form, shown, tr("Change password"), Kind::Primary),
-        Some(tr("The recovery code and the security keys stay valid.")),
+        Some(tr("The security keys stay valid. The vault gets a new key and, if it has a recovery code, a new one: write it down.")),
         560.0,
     )
 }
@@ -624,9 +657,15 @@ fn factors<'a>(form: &'a Form, shown: &'a Shown, room: f32) -> El<'a> {
     let working = busy(form, shown);
     let mut body = column![muted(tr(
         "Security keys and key files are extra locks: the vault then opens only with the password and one of them.",
+    )),
+    muted(tr(
+        "The first key or key file and a removed lock give the vault a new key and, if it has a recovery code, a new one (touch the key a second time when it blinks again).",
     ))]
     .spacing(look.space.m);
     body = body.push(current_password(form));
+    if let Some(own) = own_key_file(form, shown) {
+        body = body.push(own);
+    }
     if let Some(text) = &form.done {
         body = body.push(notice(Severity::Success, text.clone()));
     }
@@ -759,14 +798,20 @@ fn recovery<'a>(form: &'a Form, shown: &'a Shown) -> El<'a> {
         muted(tr(
             "A new recovery code opens the vault if the password is lost. It is shown once; write it down.",
         )),
+        muted(tr(
+            "The vault gets a new key with it, so a copy of the vault from before no longer gives a key that opens it.",
+        )),
         current_password(form),
-        tick(
-            tr("I know that the old code stops working."),
-            form.confirm,
-            Tick::Confirm
-        ),
     ]
     .spacing(look.space.m);
+    if let Some(own) = own_key_file(form, shown) {
+        body = body.push(own);
+    }
+    body = body.push(tick(
+        tr("I know that the old code stops working."),
+        form.confirm,
+        Tick::Confirm,
+    ));
     if let Some(work) = working_part(form, shown, tr("Making the code …")) {
         body = body.push(work);
     }

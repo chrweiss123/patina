@@ -204,7 +204,7 @@ impl fmt::Display for Error {
             Error::TooManyLocks => tr("The vault holds at most 16 locks."),
             Error::PasswordNeeded => tr("Enter the vault password for this."),
             Error::FactorsUnavailable(_) => tr(
-                "Some security keys are not available; their locks would be lost.",
+                "Some security keys or key files are not at hand; their locks would be lost.",
             ),
             Error::BackupInvalid => tr("This file is not a valid, intact vault backup."),
             Error::FactorTooLong => tr(

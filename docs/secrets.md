@@ -44,10 +44,21 @@ recovery code. See [The vault format 2](vault-format.md) for how they work.
   the old one). Write it down; it opens the vault without the password and the factors.
 
 Adding the first key or key file takes away the locks that need the password only, so the
-factor is really required. The vault key stays the same: a copy made before (a backup, a copy
-of the file) still opens with the password alone, and the key in it opens the vault of today
-as well. If the password may be known to someone, use **New key …** afterwards (the same holds
-after a new password, a removed lock or a new recovery code).
+factor is really required. It also gives the vault a new key, in the same step (touch the key a
+second time when it blinks again), and so do a new password, a removed lock and a new recovery
+code. When the vault has a recovery code, each of them shows a new one: the old code is void.
+A vault that the recovery code opened asks for its password for these changes. If the vault
+has a key file lock, the dialog asks for that file as well, because the new key seals its lock
+again.
+
+Why a new key: a copy of the vault file made before the change opens with what opened it then
+(the old password, the old code, the removed key), by design, and the key in it would open the
+vault of today as well. After the change it no longer does. Such copies are your backups, the
+file ending in `.prev` while a new key is written (Patina removes its own copies of the same vault
+when the change succeeds), `vault2.vor-restore-…` after a restore and `vault.vor-3.1` after the take-over
+of a vault of 3.0. They still open with the old password, code or key: delete the ones you no
+longer need. If a lock was removed but the key could not be renewed (another lock's key or key
+file was not at hand), the dialog says so; use **New key …** once everything is at hand.
 
 ## Locking
 

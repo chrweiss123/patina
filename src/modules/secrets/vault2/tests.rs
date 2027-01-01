@@ -870,7 +870,7 @@ fn a_vault_made_with_a_security_key_needs_the_password_and_that_key() {
 #[test]
 fn each_security_key_has_its_own_lock_and_a_lock_can_be_removed() {
     let fx = Fixture::new();
-    let (mut vault, _) = fx.create(Cipher::Aes256GcmSiv);
+    let (mut vault, code) = fx.create(Cipher::Aes256GcmSiv);
     vault.put(name("a"), new_entry("1")).unwrap();
     let blue = vault.add_factor_lock(key(1), "blue").unwrap();
     let red = vault.add_factor_lock(key(2), "red").unwrap();
@@ -924,7 +924,6 @@ fn each_security_key_has_its_own_lock_and_a_lock_can_be_removed() {
     );
     assert_eq!(vault.remove_lock(&[0; 16]).err(), Some(Error::NoSuchLock));
     // A vault opened with the recovery code has no password session: a key needs the password.
-    let (_, code) = (0, vault.regenerate_recovery().unwrap());
     drop(vault);
     let mut by_code = Vault::open(
         fx.env.clone(),
@@ -1203,22 +1202,66 @@ fn the_recovery_code_is_grouped_base32_with_a_checksum() {
 }
 
 #[test]
-fn the_recovery_code_can_be_checked_and_regenerated() {
+fn the_recovery_code_can_be_checked_and_comes_new_with_a_new_key() {
     let fx = Fixture::new();
     let (mut vault, code) = fx.create(Cipher::XChaCha20Poly1305);
     assert!(vault.verify_recovery(&code));
     assert!(!vault.verify_recovery(&RecoveryCode::generate().unwrap()));
-    let fresh = vault.regenerate_recovery().unwrap();
-    assert!(!vault.verify_recovery(&code) && vault.verify_recovery(&fresh));
-    assert_eq!(
+    let recovery_locks = |vault: &Vault| {
         vault
             .status()
             .locks
             .iter()
             .filter(|l| l.kind == LockType::Recovery)
-            .count(),
-        1
-    );
+            .map(|l| l.id)
+            .collect::<Vec<_>>()
+    };
+    let rekey = |vault: &mut Vault, recovery: bool| {
+        vault
+            .rekey(
+                Some(&pw(PASSWORD)),
+                &pw(PASSWORD),
+                None,
+                &NoFactors,
+                ChangeOptions {
+                    recovery,
+                    ..ChangeOptions::default()
+                },
+                &mut |_| {},
+            )
+            .unwrap()
+            .recovery_code
+    };
+    let fresh = rekey(&mut vault, false).expect("the vault had a recovery lock");
+    assert!(!vault.verify_recovery(&code) && vault.verify_recovery(&fresh));
+    let old = recovery_locks(&vault);
+    assert_eq!(old.len(), 1);
+    // Without a recovery lock a new key makes none, unless a new code is asked for.
+    vault.remove_lock(&old[0]).unwrap();
+    assert!(rekey(&mut vault, false).is_none() && recovery_locks(&vault).is_empty());
+    let asked = rekey(&mut vault, true).expect("a new code was asked for");
+    assert!(vault.verify_recovery(&asked) && recovery_locks(&vault).len() == 1);
+    drop(vault);
+    let by_code = |code: &RecoveryCode| {
+        Vault::open(
+            fx.env.clone(),
+            &fx.path(),
+            Credential::Recovery(code),
+            OpenOptions::default(),
+        )
+    };
+    assert!(by_code(&code).is_err() && by_code(&fresh).is_err());
+    let mut vault = by_code(&asked).unwrap();
+    // Opened by the code, the vault has no password session: the password opens one, a wrong
+    // one does not.
+    assert!(vault
+        .password_session(Some(&pw("wrong")), &NoFactors)
+        .is_err());
+    assert!(vault.password_session(None, &NoFactors).is_err());
+    vault
+        .password_session(Some(&pw(PASSWORD)), &NoFactors)
+        .unwrap();
+    vault.add_factor_lock(key(1), "blue").unwrap();
 }
 
 #[test]

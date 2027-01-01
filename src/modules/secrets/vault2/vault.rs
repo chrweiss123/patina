@@ -105,6 +105,8 @@ pub struct ChangeOptions {
     pub allow_weaker: bool,
     /// Locks whose second factor is not available are dropped instead of refusing the change.
     pub drop_unavailable: bool,
+    /// `rekey`: a recovery lock (with a new code) also when the vault had none.
+    pub recovery: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -959,6 +961,30 @@ impl Vault {
         if !self.by_key {
             return self.confirm(current);
         }
+        self.open_password_session(current, factors)
+    }
+
+    /// Like [`Vault::confirm_password`], for a change that needs the password itself (it seals
+    /// locks for it): a vault opened with the recovery code has no password session either, so
+    /// there too `current` must open one of the vault's password locks.
+    pub fn password_session(
+        &mut self,
+        current: Option<&Password>,
+        factors: &dyn FactorSource,
+    ) -> Result<(), Error> {
+        if self.session.is_some() {
+            return self.confirm(current);
+        }
+        self.open_password_session(current, factors)
+    }
+
+    /// `current` must give this vault's key through a password lock of the file: then it is
+    /// the password session.
+    fn open_password_session(
+        &mut self,
+        current: Option<&Password>,
+        factors: &dyn FactorSource,
+    ) -> Result<(), Error> {
         let current = current.ok_or(Error::PasswordNeeded)?;
         let file = store::read_file(&self.path)?;
         let parsed = format::parse(&file, &self.env.policy)?;
@@ -1156,29 +1182,6 @@ impl Vault {
         Ok(())
     }
 
-    /// Makes a new recovery code and a lock for it; an earlier recovery lock is replaced (its
-    /// code is void). The code is shown once.
-    pub fn regenerate_recovery(&mut self) -> Result<RecoveryCode, Error> {
-        let code = RecoveryCode::generate()?;
-        let mut slots = self.slots.clone();
-        slots.retain(|(h, _)| h.kind != SlotKind::Recovery);
-        slots.push(recovery_slot(&self.preamble, &code, &self.vk)?);
-        if slots.len() > MAX_LOCKS {
-            return Err(Error::TooManyLocks);
-        }
-        let entries = clone_entries(&self.entries);
-        let written = self.write_out(
-            &self.preamble,
-            &self.vk,
-            &slots,
-            &entries,
-            MarkRule::Raise,
-            &mut |_| {},
-        )?;
-        self.install(written, None, Some(slots), entries);
-        Ok(code)
-    }
-
     /// Whether `code` is the code of this vault's recovery lock (for the "check your code" step).
     #[cfg(test)]
     pub fn verify_recovery(&self, code: &RecoveryCode) -> bool {
@@ -1225,7 +1228,7 @@ impl Vault {
             self.rewrapped_passwords(&preamble, &vk, password, kdf, factors, options)?;
         let had_recovery = slots.iter().any(|(h, _)| h.kind == SlotKind::Recovery);
         slots.retain(|(h, _)| h.kind != SlotKind::Recovery);
-        let recovery_code = if had_recovery {
+        let recovery_code = if had_recovery || options.recovery {
             let code = RecoveryCode::generate()?;
             slots.push(recovery_slot(&preamble, &code, &vk)?);
             Some(code)

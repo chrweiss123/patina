@@ -631,6 +631,47 @@ fn a_new_recovery_code_needs_the_tick_and_is_shown_once_like_the_first() {
     assert!(rig.app.secrets_ui.recovery_code.is_none());
 }
 
+#[test]
+fn the_first_key_file_brings_a_new_code_and_a_later_new_key_asks_for_the_file() {
+    let mut rig = Rig::new();
+    rig.open(Open::Create);
+    rig.input(Field::Password, PASSWORD);
+    rig.input(Field::Repeat, PASSWORD);
+    rig.tick(Tick::Understood);
+    rig.msg(Msg::Submit);
+    let first = rig.code();
+    rig.tick(Tick::Stored);
+    rig.msg(Msg::Submit);
+    rig.verify_code();
+    rig.msg(Msg::Submit);
+    let file = rig.dir.path().join("vault.key");
+    std::fs::write(&file, b"some bytes that make a key file").unwrap();
+    rig.open(Open::Factors);
+    rig.input(Field::Current, PASSWORD);
+    rig.input(Field::KeyFile, file.to_str().unwrap());
+    rig.msg(Msg::AddKeyFile);
+    // The first factor gives the vault a new key, and with it a new recovery code.
+    assert_eq!(rig.step(), Step::Code, "{:?}", rig.error());
+    let second = rig.code();
+    assert_ne!(second, first);
+    rig.msg(Msg::Cancel);
+    rig.open(Open::Recovery);
+    crate::present_view::start_recording();
+    let _ = rig.dialogs().view(rig.shown(), 900.0);
+    let seen = crate::present_view::take_shown().join("\n");
+    assert!(seen.contains(tr("Key file of the vault")), "{seen}");
+    rig.tick(Tick::Confirm);
+    rig.input(Field::Current, PASSWORD);
+    rig.msg(Msg::Submit);
+    assert!(rig.error().is_some(), "without the key file no new key");
+    assert!(rig.shown().job.recovery_code.is_none());
+    rig.input(Field::OwnKeyFile, file.to_str().unwrap());
+    rig.input(Field::Current, PASSWORD);
+    rig.msg(Msg::Submit);
+    assert_eq!(rig.step(), Step::Code, "{:?}", rig.error());
+    assert_ne!(rig.code(), second);
+}
+
 // ----- backup and restore ---------------------------------------------------------------------
 
 fn backups_in(dir: &std::path::Path) -> Vec<std::path::PathBuf> {

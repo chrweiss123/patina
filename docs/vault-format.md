@@ -94,10 +94,13 @@ password, recovery code or security key, or the file was changed").
   run opens or changes all of them, and a file cannot make Patina run it once per lock).
 * **Recovery lock:** 256 random bits, shown once as 14 groups of four base32 characters (52 for the key,
   4 for a checksum). HKDF only; the code is not a password.
-* **Change password or preset = re-seal the password locks** (the VK and the entries stay). A lock whose
+* **Change preset = re-seal the password locks** (the VK and the entries stay). A lock whose
   factor is not at hand cannot be re-sealed: the call fails and names it, or (explicitly) drops it.
 * **New key (`rekey`)** = new VK, every entry sealed again, every lock sealed again (the recovery code
-  is new): for a cipher change or a suspected leak. The file is replaced atomically, read back and compared
+  is new; `ChangeOptions::recovery` makes one also for a vault without): for a cipher change or a suspected
+  leak, and in the same step as every change of who can open the vault (a new password, the first factor,
+  a removed lock, a new recovery code: `session/ops.rs`), so the VK in a copy from before does not open the
+  vault of today. The file is replaced atomically, read back and compared
   entry by entry; the old file stays as `<vault>.prev` until then. Copies of this vault that older, unfinished
   rekeys left are removed when they are older than the vault (lower counter); a copy with the bytes of the vault is
   used as this rekey's copy, so crashed rekeys in a row do not pile up.
@@ -138,7 +141,7 @@ let vault = Vault::open(env, &path, Credential::Password { password: &pw, factor
 vault.put(name, NewEntry { .. })?;  vault.get(&name);  vault.entries();  vault.remove(&name)?;  // written at once
 vault.change_password(Some(&current), &new, Preset::High.params(lanes_here()), &source, ChangeOptions::default())?;
 vault.add_factor_lock(NewFactor { reference, secret }, "YubiKey, blue")?;   // needs the password session
-vault.remove_lock(&id)?;  vault.regenerate_recovery()?;  vault.verify_recovery(&code);
+vault.remove_lock(&id)?;  vault.verify_recovery(&code);      // a new recovery code: rekey, ChangeOptions { recovery: true, .. }
 vault.rekey(Some(&current), &password, Some(Cipher::Cascade), &source, ChangeOptions::default(), &mut |p| {})?;
 vault.backup(&dir, &BackupLocks::All)?;   Vault::restore(env, &file, &target, credential, RestoreOptions::default())?;
 vault.status();                            // cipher, locks, counter, mark, keyring, entries, memory lock, hardening
