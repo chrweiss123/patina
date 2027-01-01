@@ -512,6 +512,7 @@ fn detect_package_kind() -> InstallKind {
     let Ok(exe) = std::env::current_exe() else {
         return InstallKind::Manual;
     };
+    let exe = without_deleted_mark(exe);
     let env = launch_env();
     if let Some(path) = appimage_path(env.appimage.as_deref(), env.appdir.as_deref(), &exe) {
         return InstallKind::AppImage(path);
@@ -543,6 +544,23 @@ fn detect_package_kind() -> InstallKind {
         InstallKind::Arch
     } else {
         InstallKind::Manual
+    }
+}
+
+/// Linux names the file of a running program `<path> (deleted)` once a package upgrade has
+/// replaced it (apt, dnf and pacman do, while the window stays open): the path without the mark
+/// is the new file of the package, which the package manager knows. Without this, every check
+/// after such an upgrade found an unknown installation and gave the hint of a tarball.
+fn without_deleted_mark(exe: PathBuf) -> PathBuf {
+    if exe.exists() {
+        return exe;
+    }
+    match exe
+        .to_str()
+        .and_then(|text| text.strip_suffix(" (deleted)"))
+    {
+        Some(path) => PathBuf::from(path),
+        None => exe,
     }
 }
 
@@ -1946,6 +1964,23 @@ mod tests {
             list.push('\n');
         }
         fs::write(dir.join("files"), list).unwrap();
+    }
+
+    #[test]
+    fn a_program_file_replaced_by_an_upgrade_is_still_found_by_its_path() {
+        let temp = crate::test_dir::TempDir::new();
+        let file = temp.path().join("patina");
+        fs::write(&file, b"new").unwrap();
+        let mark = temp.path().join("patina (deleted)");
+        assert_eq!(without_deleted_mark(mark.clone()), file);
+        assert_eq!(without_deleted_mark(file.clone()), file);
+        // A file that really has this name (and nothing else is there) stays as it is.
+        fs::remove_file(&file).unwrap();
+        fs::write(&mark, b"x").unwrap();
+        assert_eq!(without_deleted_mark(mark.clone()), mark);
+        // Nothing to strip: unchanged.
+        let other = temp.path().join("gone");
+        assert_eq!(without_deleted_mark(other.clone()), other);
     }
 
     #[test]
