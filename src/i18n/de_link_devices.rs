@@ -159,6 +159,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Die Systemrichtlinie erlaubt diese Vertrauensstufe nicht.",
     ),
     ("Too many paired devices.", "Zu viele gekoppelte Geräte."),
+    (
+        "Another Patina window runs remote access: change the devices there.",
+        "Ein anderes Patina-Fenster betreibt den Fernzugriff: Ändere die Geräte dort.",
+    ),
+    (
+        "This device is blocked – unblock it first.",
+        "Dieses Gerät ist gesperrt – entsperre es zuerst.",
+    ),
     ("The keys could not be made.", "Die Schlüssel konnten nicht erzeugt werden."),
     ("The keys of this device are ready.", "Die Schlüssel dieses Geräts sind bereit."),
     ("The device key was renewed.", "Der Geräteschlüssel wurde erneuert."),

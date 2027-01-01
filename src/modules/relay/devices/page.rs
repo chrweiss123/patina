@@ -218,6 +218,14 @@ pub struct State {
     /// The outcome of the last action; `true`: an error.
     pub result: Option<(String, bool)>,
     pub shells: Option<Shells>,
+    /// Another window runs remote access: the devices are changed there, this page only shows
+    /// them (two processes writing devices.toml would undo each other's changes).
+    pub elsewhere: bool,
+}
+
+/// What the page says while another window runs remote access.
+fn elsewhere_text() -> &'static str {
+    tr("Another Patina window runs remote access: change the devices there.")
 }
 
 impl Default for State {
@@ -242,6 +250,7 @@ impl Default for State {
             confirm_rotate: false,
             result: None,
             shells: None,
+            elsewhere: false,
         }
     }
 }
@@ -318,6 +327,30 @@ impl State {
     }
 
     pub fn update(&mut self, msg: Msg) -> Option<Request> {
+        let changes = matches!(
+            msg,
+            Msg::Create
+                | Msg::AskRotate
+                | Msg::Rotate
+                | Msg::NameDone
+                | Msg::ShowCode(_)
+                | Msg::ShowDirectCode
+                | Msg::EnterCode
+                | Msg::Matches
+                | Msg::Block(..)
+                | Msg::Edit(_)
+                | Msg::SaveEdit
+                | Msg::SecurityKey(..)
+                | Msg::AskRemove(_)
+                | Msg::Remove
+        );
+        if self.elsewhere && changes {
+            self.editing = None;
+            self.confirm_remove = None;
+            self.confirm_rotate = false;
+            self.result = Some((elsewhere_text().to_owned(), true));
+            return None;
+        }
         match msg {
             Msg::Create => {
                 if self.busy {
@@ -598,7 +631,7 @@ fn this_device(state: &State) -> Element<'_, Message> {
                         tr("Create keys")
                     },
                     ButtonKind::Primary,
-                    (!state.busy).then_some(msg(Msg::Create)),
+                    (!state.busy && !state.elsewhere).then_some(msg(Msg::Create)),
                 )]
                 .into(),
             );
@@ -617,8 +650,8 @@ fn this_device(state: &State) -> Element<'_, Message> {
             );
             let name_input = text_input(tr("Name shown to other devices"), &state.name)
                 .id(NAME_FIELD)
-                .on_input(|name| msg(Msg::Name(name)))
-                .on_submit(msg(Msg::NameDone))
+                .on_input_maybe((!state.elsewhere).then_some(|name| msg(Msg::Name(name))))
+                .on_submit_maybe((!state.elsewhere).then_some(msg(Msg::NameDone)))
                 .size(dim::font_ui())
                 .padding([dim::space_m(), dim::space_l()])
                 .width(Length::Fixed(dim::scaled(240.0)))
@@ -646,7 +679,7 @@ fn this_device(state: &State) -> Element<'_, Message> {
                     button_of(
                         if state.busy { tr("Renewing…") } else { tr("Renew") },
                         ButtonKind::Secondary,
-                        (!state.busy).then_some(msg(Msg::AskRotate)),
+                        (!state.busy && !state.elsewhere).then_some(msg(Msg::AskRotate)),
                     ),
                 ));
             }
@@ -960,17 +993,18 @@ fn devices(state: &State) -> Element<'_, Message> {
             continue;
         }
         // Not a `setting` row: a device's name is the user's, never a search entry.
+        let change = |message: Msg| (!state.elsewhere).then_some(msg(message));
         let block = if device.blocked {
             button_of(
                 tr("Unblock"),
                 ButtonKind::Secondary,
-                Some(msg(Msg::Block(fingerprint, false))),
+                change(Msg::Block(fingerprint, false)),
             )
         } else {
             button_of(
                 tr("Block"),
                 ButtonKind::Danger,
-                Some(msg(Msg::Block(fingerprint, true))),
+                change(Msg::Block(fingerprint, true)),
             )
         };
         list.push(
@@ -990,12 +1024,12 @@ fn devices(state: &State) -> Element<'_, Message> {
                 button_of(
                     tr("Change"),
                     ButtonKind::Secondary,
-                    Some(msg(Msg::Edit(fingerprint)))
+                    change(Msg::Edit(fingerprint))
                 ),
                 button_of(
                     tr("Remove"),
                     ButtonKind::Secondary,
-                    Some(msg(Msg::AskRemove(fingerprint)))
+                    change(Msg::AskRemove(fingerprint))
                 ),
             ]
             .spacing(dim::space_m())
@@ -1087,6 +1121,21 @@ pub fn sections(state: &State) -> Vec<Element<'_, Message>> {
         Some((text, true)) => intro.push(error_hint(text.clone())),
         Some((text, false)) => intro.push(muted(text.clone())),
         None => {}
+    }
+    if state.elsewhere {
+        if state
+            .result
+            .as_ref()
+            .is_none_or(|(text, _)| text != elsewhere_text())
+        {
+            intro.push(error_hint(elsewhere_text().to_owned()));
+        }
+        // Pairing needs the remote end, which runs in the other window.
+        return vec![
+            section(Some(tr("How it works")), intro),
+            this_device(state),
+            devices(state),
+        ];
     }
     vec![
         section(Some(tr("How it works")), intro),
@@ -1223,6 +1272,61 @@ mod tests {
         assert!(!shown.iter().any(|t| t.contains("ABCD")), "{shown:?}");
         state.direct = true;
         let _ = sections(&state);
+    }
+
+    /// While another window runs remote access, this page only shows the devices: nothing it
+    /// offers changes devices.toml, and it says where to change them.
+    #[test]
+    fn the_page_only_shows_the_devices_while_another_window_runs_remote_access() {
+        let mut state = State {
+            rows: vec![listed(TrustLevel::Own)],
+            fingerprint: Some("AAAA".into()),
+            elsewhere: true,
+            ..State::default()
+        };
+        let fingerprint = state.rows[0].fingerprint;
+        state.code = Zeroizing::new("ABCD-EFGH-JKMN".into());
+        state.pairing.phase = Some(Phase::Compare("1234 5678".into()));
+        for msg in [
+            Msg::Create,
+            Msg::AskRotate,
+            Msg::Rotate,
+            Msg::NameDone,
+            Msg::ShowCode(true),
+            Msg::ShowDirectCode,
+            Msg::EnterCode,
+            Msg::Matches,
+            Msg::Block(fingerprint, true),
+            Msg::Block(fingerprint, false),
+            Msg::Edit(fingerprint),
+            Msg::SaveEdit,
+            Msg::SecurityKey(fingerprint, true),
+            Msg::AskRemove(fingerprint),
+            Msg::Remove,
+        ] {
+            let shown = format!("{msg:?}");
+            assert_eq!(state.update(msg), None, "{shown}");
+            assert_eq!(
+                state.result,
+                Some((
+                    "Another Patina window runs remote access: change the devices there.".into(),
+                    true
+                )),
+                "{shown}"
+            );
+            assert!(!state.busy && state.editing.is_none() && state.confirm_remove.is_none());
+        }
+        let _ = sections(&state);
+        // Looking stays possible; once this window runs remote access, changing works again.
+        assert_eq!(
+            state.update(Msg::Shells(fingerprint)),
+            Some(Request::Shells(Some(fingerprint)))
+        );
+        state.elsewhere = false;
+        assert_eq!(
+            state.update(Msg::Block(fingerprint, true)),
+            Some(Request::Block(fingerprint, true))
+        );
     }
 
     /// Presentation mode on or off for the views built now.

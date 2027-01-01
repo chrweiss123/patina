@@ -105,10 +105,16 @@ The list shows each device's level, rights, end, last contact and fingerprint, a
 connections run.
 
 - **Block**: one click; the device cannot connect any more and every running connection of
-  it ends at once. "Unblock" lets it in again.
+  it ends at once. "Unblock" lets it in again. Pairing a blocked device again is refused
+  ("unblock it first"): a new pairing never lifts a block.
 - **Change**: level, rights and end ("No end", 1 hour, 1 day, 7 days; guests always have an
   end, from 15 min), and the security key.
 - **Remove**: forgets the device and its key; it can only connect after a new pairing.
+
+Only the window that runs remote access changes the devices. In another Patina window the page
+only shows them and says "Another Patina window runs remote access: change the devices there."
+A block or removal still written by another process of yours (the session service, an older
+window) reaches the running remote end within a second and ends the device's connections.
 
 ## Shells of a paired device
 
