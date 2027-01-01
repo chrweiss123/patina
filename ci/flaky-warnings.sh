@@ -13,5 +13,9 @@ while IFS= read -r test; do
   echo "::warning title=Flaky test::$test passed only on the second try"
 done <<< "$flaky"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-  { echo "### Tests that passed only on the second try"; echo; sed 's/^/- `/; s/$/`/' <<< "$flaky"; } >> "$GITHUB_STEP_SUMMARY"
+  {
+    echo "### Tests that passed only on the second try"
+    echo
+    while IFS= read -r test; do printf -- "- \`%s\`\n" "$test"; done <<< "$flaky"
+  } >> "$GITHUB_STEP_SUMMARY"
 fi

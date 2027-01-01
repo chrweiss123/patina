@@ -54,6 +54,13 @@ cargo fmt --manifest-path fuzz/Cargo.toml --all --check
 step "1 · CI scripts"
 python3 -I -B -m unittest discover -s ci
 if command -v tic >/dev/null; then tic -x -c packaging/terminfo/patina.terminfo; fi
+# The shell scripts as the job "Package repositories" checks them (shellcheck, when installed).
+if command -v shellcheck >/dev/null; then
+  shellcheck packaging/repo/*.sh ci/*.sh packaging/pkg-version.sh
+  git ls-files -z '*.sh' | xargs -0 shellcheck -S error
+else
+  echo "ci-local: shellcheck is not installed; CI runs it on the shell scripts" >&2
+fi
 
 if [ -n "${VM:-}" ]; then
   step "1 · Clippy (VM)"
