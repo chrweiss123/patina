@@ -40,30 +40,29 @@ use std::fmt;
 use std::io;
 
 pub use aead::Cipher;
-#[allow(unused_imports, reason = "for the pages of the UI stage")]
 pub use backup::{BackupLocks, RestoreOptions};
 #[cfg(test)]
-pub use counter::MemoryCounters;
-#[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
-pub use counter::{CounterError, CounterStore, Mark};
+pub use counter::{CounterError, CounterStore, Mark, MemoryCounters};
 pub use format::{FactorKind, FactorRef, Id};
-#[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
-pub use harden::{apply as harden_process, Hardening};
-#[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
-pub use kdf::{calibrate, lanes_here, KdfParams, Policy, Preset};
+#[cfg(not(test))]
+pub use harden::apply as harden_process;
+#[cfg(not(test))]
+pub use kdf::calibrate;
+pub use kdf::{lanes_here, KdfParams, Policy, Preset};
 pub use keyfile::Keys;
-#[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
-pub use legacy::{inspect_legacy, migrate_legacy, LegacyInfo, Migrated};
-#[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
-pub use locks::{FactorError, FactorSecret, FactorSource, NewFactor, NoFactors};
+pub use legacy::{inspect_legacy, migrate_legacy, LegacyInfo};
+#[cfg(test)]
+pub use locks::NoFactors;
+pub use locks::{FactorError, FactorSecret, FactorSource, NewFactor};
 pub use recovery::RecoveryCode;
 pub use store::is_readable_vault;
 #[cfg(all(test, not(fuzzing)))]
 pub use vault::test_env;
-#[allow(unused_imports, reason = "for the pages of the UI stage and the tests")]
+#[cfg(test)]
+pub use vault::LockInfo;
 pub use vault::{
-    default_path, ChangeOptions, Credential, Env, KeyringState, LockInfo, LockType, MemoryLock,
-    OpenOptions, Phase, Progress, RekeyReport, Status, Vault,
+    default_path, ChangeOptions, Credential, Env, KeyringState, LockType, MemoryLock, OpenOptions,
+    Phase, Progress, RekeyReport, Vault,
 };
 
 pub(crate) use super::vault::MAX_ENTRIES;

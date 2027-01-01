@@ -1142,7 +1142,6 @@ fn copy_note<'a>(kind: Open, shown: &Shown) -> Option<El<'a>> {
 // ----- the banner of the page --------------------------------------------------------------
 
 /// While a vault of 3.0 waits to be taken over: a notice with the way to do it.
-#[allow(dead_code, reason = "the page of the UI stage renders it")]
 pub(super) fn banner<'a>(shown: &'a Shown) -> Option<El<'a>> {
     shown.legacy?;
     let look = ui::tokens();

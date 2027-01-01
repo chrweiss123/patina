@@ -157,7 +157,6 @@ impl Manager {
 
     /// The slot of a relay (for other parts that use the verified state, e.g. the team
     /// library).
-    #[allow(dead_code, reason = "the team library builds on it")]
     pub fn slot(&self, relay: &str) -> Option<&Slot> {
         self.slots.get(relay)
     }

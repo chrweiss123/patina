@@ -24,8 +24,7 @@
 //!   Blocked`; `a.stricter(b)` picks the stricter.
 //! - The vault, unlocked: [`Vault`]. Blocking calls (Argon2 for about a second, a security key
 //!   for up to 40 s) are marked; run them off the UI thread and hand the result back.
-//!   - `Vault::create(path, &password, SecondFactor::None | SecurityKey { fido, pin })`
-//!     (blocking) makes a new, empty vault.
+//!   - A new vault is made by the tests only (`test_vault`); the app creates format 2.
 //!   - `Vault::unlock(path, &password, &fido)` (blocking) opens it; a vault with weaker
 //!     Argon2 parameters than today's is encrypted again with them on the way.
 //!   - `names()`, `entries()`, `get(&name)`, `len()`: reading, no I/O.
@@ -206,13 +205,6 @@ pub enum Error {
     /// The vault opened, but its content is not well-formed.
     Damaged,
     PasswordTooShort,
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "part of the vault's API; only its tests use it so far"
-        )
-    )]
     Name(NameError),
     /// Another secret has this name in another case.
     NameTaken,
@@ -422,14 +414,6 @@ impl fmt::Debug for Vault {
 
 impl Vault {
     /// Makes a new, empty vault at `path` (blocking: Argon2, and the security key if chosen).
-    pub fn create(
-        path: &Path,
-        password: &Password,
-        second: SecondFactor<'_>,
-    ) -> Result<Vault, Error> {
-        Self::create_with(path, password, second, &policy())
-    }
-
     fn create_with(
         path: &Path,
         password: &Password,
@@ -555,13 +539,6 @@ impl Vault {
     }
 
     /// The names, sorted.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "part of the vault's API; only its tests use it so far"
-        )
-    )]
     pub fn names(&self) -> impl Iterator<Item = &SecretName> {
         self.entries.keys()
     }
@@ -575,13 +552,6 @@ impl Vault {
         self.entries.get(name)
     }
 
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "part of the vault's API; only its tests use it so far"
-        )
-    )]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -605,26 +575,12 @@ impl Vault {
 
     /// A fresh touch of the vault's security key (blocking, up to 40 s): the "confirm +
     /// touch" approval level. [`FidoError::NotSetUp`] without a security key.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "part of the vault's API; only its tests use it so far"
-        )
-    )]
     pub fn touch(&self, fido: &dyn Fido2) -> Result<(), Error> {
         let credential = self.credential().ok_or(FidoError::NotSetUp)?;
         Ok(fido.touch(&credential)?)
     }
 
     /// The Argon2 parameters of the file.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "part of the vault's API; only its tests use it so far"
-        )
-    )]
     pub fn kdf_params(&self) -> KdfParams {
         self.header.kdf
     }
