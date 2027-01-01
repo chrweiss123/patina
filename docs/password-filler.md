@@ -60,7 +60,7 @@ It asks for the password. Saving from within Patina is not offered yet.
 
 While Patina's own [vault](secrets.md#the-password-filler) is unlocked, its entries whose
 "where used" names the host (and user) come first in the list, labelled "Vault: name".
-Then come entries of KeePass files and Bitwarden unlocked on the Secrets page whose URL names
+Then come entries of KeePass files and Bitwarden unlocked on the Entries & sources page whose URL names
 the host (and whose user is the prompt's), labelled with their source ("work: web01").
 
 The offer follows the lock. When the vault locks (by hand, after the idle time, with the screen
@@ -96,7 +96,7 @@ are never shown in any mode.
 
 ## Switching it off
 
-The password filler is a module (Settings → Modules, "Password filler") and needs the module
+The password filler is a module (Settings → Plugins & modules → Modules, "Password filler") and needs the module
 "Secrets": switching Secrets off switches the filler off first, and the filler cannot be switched on
 while Secrets is off. Switched off, no prompt is looked at, no offer is shown, the shortcut reaches
 the program as usual and a secret that was on its way is not typed. See [Modules](modules.md).

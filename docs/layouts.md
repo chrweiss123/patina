@@ -10,12 +10,12 @@ were (a plugin view shows a notice while its plugin is off).
 * Save one from the [command palette](command-palette.md): "Save tab as
   layout…", "Save window as layout…" or, with several windows, "Save all
   windows as layout…". The settings then show it under
-  **Settings, Layouts**, with the cursor in its name.
+  **Settings, General, Layouts & workspaces**, with the cursor in its name.
 * Open one from the palette ("Open layout: …") or the menu at "+". Its tabs
   are added after the ones there are; the tabs of its other windows open in
   new windows. Host panes open disconnected and show
   "Connect"; nothing connects by itself.
-* **Settings, Layouts**: rename, delete (asks first), and choose what
+* **Settings, General, Layouts & workspaces**: rename, delete (asks first), and choose what
   Patina opens **on start**: the last session (default), a start layout,
   or both (the start layout, then the other tabs of the last session). With
   both, the start layout's tabs open as saved at every start: changes in them

@@ -218,7 +218,7 @@ A short tour: [First steps](docs/getting-started.md). More in
   for the unlock are released one by one), and the [password filler](docs/password-filler.md) –
   [Secrets](docs/secrets.md); 3.1: [dialogs](docs/secrets.md#dialogs-of-the-vault) for protection levels with
   measured unlock times, a recovery code shown once, encrypted backups (weekly, optional), restore and the
-  take-over of the vault of 3.0, a new Secrets page (protection bar, table with reveal by level, rename and
+  take-over of the vault of 3.0, new password manager pages (protection bar, table with reveal by level, rename and
   rotate, health check, access log, status pill) and [locking and notices](docs/secrets-locking.md)
 - **Connection checks** (2.5): opt-in health badges in the pane header for Linux servers and
   Junos, Cisco, Aruba, Comware, VyOS and UniFi devices, read-only over the shared ssh connection,
@@ -303,7 +303,7 @@ A short tour: [First steps](docs/getting-started.md). More in
   decides for plugins, scripts, the AI and the policy, and settings, texts and colours come from
   one schema, catalogue and set of tokens – [Layout tree](docs/layout-tree.md),
   [Commands](docs/commands.md), [Rights](docs/rights.md)
-- **Modules** (3.0): every built-in feature is a module you can switch off in Settings → Modules.
+- **Modules** (3.0): every built-in feature is a module you can switch off in Settings → Plugins & modules → Modules.
   A module that is off is gone from menus, palette, shortcuts and settings and does nothing;
   its data stays – [Modules](docs/modules.md)
 - **Customise the window** (3.0): drag the items of the head bar, pane header, pane footer and

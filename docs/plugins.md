@@ -12,7 +12,7 @@ what you allow.
 
 ## Installing
 
-**Settings → Plugins** holds everything: Install from file, the repositories and their plugins,
+**Settings → Plugins & modules → Plugins** holds everything: Install from file, the repositories and their plugins,
 the installed plugins.
 
 - **From a file:** enter the path of a `.patina-plugin` file and press **Load**, or drop the file on
@@ -82,7 +82,7 @@ A right the plugin has been granted is used at once. Besides, every use goes thr
 engine that Patina uses for plugins, scripts, the AI and relay roles, and it can ask you. Each
 right has a level: allowed, **ask**, **ask every time** or denied. When it asks you answer **once**
 (this use), **for this session** (until Patina ends) or **always**; or you say **never**, and the
-right is denied from then on. Settings → Rights shows and changes these answers per plugin and
+right is denied from then on. Settings → Security & privacy → Rights & log shows and changes these answers per plugin and
 right, and every decision is written to its decision log with names and never with values.
 
 A plugin that is denied a right gets an error from that call and has to cope; it is never
@@ -106,7 +106,7 @@ only be removed.
 ## Plugin repositories
 
 A repository is a web address with a signed list of plugins. Patina has none built in. Add one
-under **Settings → Plugins → Repositories** with its address and the fingerprint of its key, as
+under **Settings → Plugins & modules → Plugins → Repositories** with its address and the fingerprint of its key, as
 its owner published it elsewhere: Patina pins that key and never takes it from the server, and
 every later list must be signed with it. A list signed by another key, an older list than the
 last one and a package that differs from its entry are refused. Patina contacts a repository only
@@ -147,7 +147,7 @@ failed), the rights and **powerful** where it applies.
 
 - **On/off switch:** a plugin that is off adds nothing: it is gone from menus, palette, bars and
   settings and its timers stop. Its settings and storage stay. It is also on the page
-  **Settings → Modules**, like Patina's own features.
+  **Settings → Plugins & modules → Modules**, like Patina's own features.
 - **Rights** shows the plugin's rights with a switch each, the network targets with a switch
   each, and who signed it.
 - **Update to X** appears when a list you fetched offers a newer version; it opens the review.

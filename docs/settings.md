@@ -10,24 +10,37 @@ schema of all settings: each option has a title, a help text, its default, its b
 the condition under which it shows. Another module or plugin that adds options gets its own
 section the same way; its values are kept as `plugin.<id>.<key>`.
 
-## The settings window
+## The settings dialog
 
 The settings open as a panel over the Patina window: a header with the title and the
 version, the search field, the navigation at the left and the page at the right. The
-navigation has twelve groups, each with an icon: General, Appearance, Terminal, Keyboard
-shortcuts, Hosts & Broadcast, Connections, Modules, AI assistant, Security & privacy (Secrets,
-Privacy, Policy, Rights), Relay & sharing, Plugins and Advanced. A group with more than one
-page shows its pages indented below it while it is chosen. A lock marks the pages that
-change what Patina may do (AI assistant, Security & privacy, Relay & sharing, Plugins):
-they save differently, see [Saving](#saving). The page has a title and a line that says what
-it is for, and its settings stand in cards; from a window width of 1100 pixels (at interface
-size 100 %) the cards stand in two columns. The path of the settings file is at the bottom
-right, with a grip to resize the panel.
+navigation has nine groups:
 
-- **Size and place**: drag the right or bottom edge or the corner to resize the
-  panel, drag its title ("Settings" or the section's name) to move it. The
-  smallest panel is 640 × 420 pixels (at interface size 100 %); in a smaller
-  window it shrinks with the window. Size and place are kept in
+| Group | Pages |
+|---|---|
+| General | General, Appearance, Keyboard shortcuts, Layouts & workspaces, Theme editor, Performance meter, Export & Import |
+| Terminal | Terminal, Profiles, Extras |
+| Snippets & automation | Snippets, Rules, Team library |
+| Connections | Hosts & Broadcast, Connection checks, Tunnels, VPN, Relay & sharing |
+| Password manager | Entries & sources, Vault, Locking & notices, Scripts & access |
+| AI assistant | Providers & models, Rights & autonomous mode, Classification |
+| Plugins & modules | Plugins, Modules |
+| Security & privacy | Presentation mode, Rights & log, Policy |
+| Advanced | System |
+
+A group shows its other pages indented below it while it is chosen. A lock marks the groups
+with pages that save differently, see [Saving](#saving). The page has a title and a line that
+says what it is for, and its settings stand in cards; from a window width of 1100 pixels (at
+interface size 100 %) the cards stand in two columns. The path of the settings file is at the
+bottom right.
+
+Every card of settings has a "⋯" button in its title row; its menu has "Reset this card",
+which puts the card's options back to their defaults. A single option is reset with "reset"
+in its row. Drag the right edge, the bottom edge or the corner to resize the panel, and the
+header to move it.
+
+- **Size and place**: the smallest panel is 640 × 420 pixels (at interface size 100 %); in a
+  smaller window it shrinks with the window. Size and place are kept in
   `config.toml` (`general.settings_width`, `settings_height`, `settings_x`,
   `settings_y`) and come back the next time, on X11 and Wayland alike: the
   panel lives inside the Patina window, so it needs no window position from the
@@ -55,7 +68,8 @@ the rows near the visible part, so thousands of entries stay smooth.
 Most pages apply a change at once and write it: a message at the bottom says "Saved: …"
 with an "Undo" that puts the old value back (and writes it) for a few seconds.
 
-The pages with a lock (AI assistant, Security & privacy, Relay & sharing, Plugins) do not
+The sensitive pages (the four of Password manager, Relay & sharing, Providers & models,
+Rights & autonomous mode, Plugins, Rights & log and Policy) do not
 change anything at once. Their changes collect in a bar at the bottom ("2 changes: …" with
 "Discard" and "Apply"); the changed fields say "changed (not applied yet)". Nothing is written
 before "Apply". Closing the settings, choosing another page or ending Patina with changes
@@ -64,7 +78,7 @@ Enter applies only when you moved to the button with Tab). Actions (installing o
 plugin, pairing, deleting) are no setting changes: they run when you press their button and
 keep their own confirmation.
 
-| Section › page | Option | Values (default first) |
+| Group › page | Option | Values (default first) |
 |---|---|---|
 | General | Language | Automatic, English, Deutsch (see [Languages](#languages)) |
 | General | Check for updates automatically | on / off; "Check for updates now" checks once, also with the automatic check off |
@@ -73,14 +87,16 @@ keep their own confirmation.
 | General | Show "What's new" after updates | on / off (see [What's new](updates.md#whats-new)) |
 | General | Animations | on / off (subtle fades; also off when GNOME animations are off or `PATINA_NO_ANIMATIONS=1`) |
 | General | Dropdown window | height, width, screen, always on top, hide when another app is focused (see [windows](windows.md#one-patina-dropdown-window)) |
-| General › Layouts | When Patina starts, saved layouts, workspaces | on start: Last session, Start layout, Both (see [Layouts](layouts.md), [Workspaces](workspaces.md)) |
-| Appearance | Color scheme | Patina Dark, Patina Light, Follow system, the other built-in schemes and your own (see [Colour schemes](colour-schemes.md)) |
-| Appearance | Accent color | the scheme's own accent (empty), a preset (blue, green, violet, orange, rose) or any `#RRGGBB`; replaces the accent of every scheme, shows the readability and, if needed, the adjusted color; Reset to default (see [Theme editor](colour-schemes.md#theme-editor-and-accent-colour)) |
-| Appearance › Theme | your own color schemes | create, edit with live preview and contrast warnings, duplicate, delete, import, export (see [Theme editor](colour-schemes.md#theme-editor-and-accent-colour)) |
-| Appearance | Font | bundled JetBrains Mono, DejaVu Sans Mono or an installed monospace font; size 14 (8 to 32); ligatures off / on (see [Font](fonts.md)) |
-| Appearance | Interface size | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size. − and + step by 10 |
-| Appearance | Transparency | background opacity 100 % (30 to 100 %); blur behind the terminal off / on (see [Transparency](colour-schemes.md#transparency)) |
-| Appearance › Performance meter | values, order, clock, more time zones, thresholds, interval, sources, VPN names | off (see [Performance meter](performance-meter.md)) |
+| General › Appearance | Color scheme | Patina Dark, Patina Light, Follow system, the other built-in schemes and your own (see [Colour schemes](colour-schemes.md)) |
+| General › Appearance | Accent color | the scheme's own accent (empty), a preset (blue, green, violet, orange, rose) or any `#RRGGBB`; replaces the accent of every scheme, shows the readability and, if needed, the adjusted color; Reset to default (see [Theme editor](colour-schemes.md#theme-editor-and-accent-colour)) |
+| General › Appearance | Font | bundled JetBrains Mono, DejaVu Sans Mono or an installed monospace font; size 14 (8 to 32); ligatures off / on (see [Font](fonts.md)) |
+| General › Appearance | Interface size | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size. − and + step by 10 |
+| General › Appearance | Transparency | background opacity 100 % (30 to 100 %); blur behind the terminal off / on (see [Transparency](colour-schemes.md#transparency)) |
+| General › Keyboard shortcuts | all actions ([list](shortcuts.md)) | change by pressing the new keys (Backspace: no shortcut); conflicts are reported; reset one or all |
+| General › Layouts & workspaces | When Patina starts, saved layouts, workspaces | on start: Last session, Start layout, Both (see [Layouts](layouts.md), [Workspaces](workspaces.md)) |
+| General › Theme editor | your own color schemes | create, edit with live preview and contrast warnings, duplicate, delete, import, export (see [Theme editor](colour-schemes.md#theme-editor-and-accent-colour)) |
+| General › Performance meter | values, order, clock, more time zones, thresholds, interval, sources, VPN names | off (see [Performance meter](performance-meter.md)) |
+| General › Export & Import | Export, Import | see [Export and import](export-import.md) |
 | Terminal | Cursor | Block, Beam, Underline; blink off / on |
 | Terminal | Scrollback and selection | 10000 lines (0 to 100000); copy on select off / on (the primary selection is always set); clipboard history 15 min (off, 5, 15, 60; see [Clipboard history](clipboard-history.md)) |
 | Terminal | Images | on / off; also in ssh panes off / on (see [Images](images.md)) |
@@ -91,30 +107,37 @@ keep their own confirmation.
 | Terminal | Shell | shell integration on / off (for new panes); highlight user@host in the prompt on / off; git info in the pane header on / off; file browser follows the pane's folder on / off; guard CSV copies against formulas on / off |
 | Terminal | Keyboard | kitty keyboard protocol on / off (off: classic xterm keys for all programs) |
 | Terminal › Profiles | list, editor | name, shell, start directory, color scheme, arguments, environment variables; use for new tabs (see [Profiles](profiles.md)) |
-| Keyboard shortcuts | all actions ([list](shortcuts.md)) | change by pressing the new keys (Backspace: no shortcut); conflicts are reported; reset one or all |
-| Hosts & Broadcast | Groups | 12 hosts per tab (1 to 64); layout: grid spread over tabs, or all in one tab; keep panes open when a connection ends on / off |
-| Hosts & Broadcast | Shared ssh connections | on / off; keep an unused connection open for 5 min (30 s to 1 h); not for these hosts (see [Shared ssh connections](ssh-sharing.md)) |
-| Hosts & Broadcast | Live hosts | pattern `-live-`, a test field, the commands that need confirmation (see [Live hosts](live-hosts.md)) |
-| Hosts & Broadcast | History, host lists, host notes, saved broadcast selections | see [Hosts](hosts.md) and [Broadcast](broadcast.md) |
-| Hosts & Broadcast | Sources | SSH config, host lists, history, Teleport: each on / off (Teleport only with `tsh` installed and logged in) |
-| Hosts & Broadcast | Broadcast, broadcast input line | broadcast on for opened groups on / off; compare outputs on / off; keep the broadcast history after a restart off / on |
+| Terminal › Extras | copy and paste, hosts and groups, display and control, context menu | each off / on (see [Extras](extras.md)) |
+| Snippets & automation › Snippets | list, editor | name, description, text with `{{placeholders}}`, send Enter, show in (see [Snippets](snippets.md)) |
+| Snippets & automation › Rules | automatic runs, allow list, rules, rule log | automatic runs off (see [Rules](rules.md)) |
+| Snippets & automation › Team library | libraries, add a library | see [Team library](team-library.md) |
+| Connections › Hosts & Broadcast | Groups | 12 hosts per tab (1 to 64); layout: grid spread over tabs, or all in one tab; keep panes open when a connection ends on / off |
+| Connections › Hosts & Broadcast | Shared ssh connections | on / off; keep an unused connection open for 5 min (30 s to 1 h); not for these hosts (see [Shared ssh connections](ssh-sharing.md)) |
+| Connections › Hosts & Broadcast | Live hosts | pattern `-live-`, a test field, the commands that need confirmation (see [Live hosts](live-hosts.md)) |
+| Connections › Hosts & Broadcast | History, host lists, host notes, saved broadcast selections | see [Hosts](hosts.md) and [Broadcast](broadcast.md) |
+| Connections › Hosts & Broadcast | Sources | SSH config, host lists, history, Teleport: each on / off (Teleport only with `tsh` installed and logged in) |
+| Connections › Hosts & Broadcast | Broadcast, broadcast input line | broadcast on for opened groups on / off; compare outputs on / off; keep the broadcast history after a restart off / on |
+| Connections › Connection checks | Connection checks, check hosts in the background | see [Connection checks](connection-checks.md) |
 | Connections › Tunnels | list, editor | see [SSH tunnels](tunnels.md) |
 | Connections › VPN | Import, Profiles | import a WireGuard `.conf` file, remove a profile (see [VPN for a pane](vpn.md)) |
-| Relay & sharing | this device, pairing, devices, relays, reachability, paths, sharing | see [Paired devices](remote-devices.md), [Relays and the direct path](remote-paths.md), [Live sharing](sharing.md) |
-| Security & privacy › Privacy | Presentation mode | what is masked; all ticked (see [Presentation mode](presentation-mode.md)) |
-| Security & privacy › Privacy | Classification levels, redaction | only with an AI provider set up (see [AI assistant](ai-assistant.md)) |
+| Connections › Relay & sharing | this device, pairing, devices, relays, reachability, paths, sharing | see [Paired devices](remote-devices.md), [Relays and the direct path](remote-paths.md), [Live sharing](sharing.md) |
+| Password manager › Entries & sources | entries, KeePass files and other sources, clipboard clearing | see [Secrets](secrets.md) |
+| Password manager › Vault | protection, backups | see [Secrets](secrets.md#the-password-manager-pages) |
+| Password manager › Locking & notices | auto lock, reminders, rotation reminder | see [Locking the vault](secrets-locking.md) |
+| Password manager › Scripts & access | script access | see [Scripts](secrets.md#scripts) |
+| AI assistant › Providers & models | assistant, providers, semantic search | all off; the semantic search only with an AI provider (see [AI assistant](ai-assistant.md), [Semantic search](semantic-search.md)) |
+| AI assistant › Rights & autonomous mode | agent settings | only with an AI provider (see [AI agent](ai-agent.md)) |
+| AI assistant › Classification | Classification levels, redaction | only with an AI provider set up (see [AI assistant](ai-assistant.md)) |
+| Plugins & modules › Plugins | plugins, repositories, install from file | see [Plugins](plugins.md) |
+| Plugins & modules › Modules | one switch per module | see [Modules](modules.md) |
+| Security & privacy › Presentation mode | Presentation mode | what is masked; all ticked (see [Presentation mode](presentation-mode.md)) |
+| Security & privacy › Rights & log | answers given to plugins and the AI, decision log | see [Rights](rights.md) |
 | Security & privacy › Policy | – | read only: what the [system policy](policy.md) holds, or that there is none |
-| Terminal › Snippets | list, editor | name, description, text with `{{placeholders}}`, send Enter, show in (see [Snippets](snippets.md)) |
-| Terminal › Rules | automatic runs, allow list, rules, rule log | automatic runs off (see [Rules](rules.md)) |
-| Terminal › Extras | copy and paste, hosts and groups, display and control, context menu | each off / on (see [Extras](extras.md)) |
-| Advanced › Team library | libraries, add a library | see [Team library](team-library.md) |
-| AI assistant | assistant, providers, semantic search | all off; the semantic search only with an AI provider (see [AI assistant](ai-assistant.md), [Semantic search](semantic-search.md)) |
-| Plugins | plugins, repositories, install from file | see [Plugins](plugins.md) |
 | Advanced › System | One Patina for all windows | on / off |
 | Advanced › System | Log level | info (error, warn, info, debug, trace; `PATINA_LOG` wins) |
 | Advanced › System | Software rendering | off / on: draw without the graphics card (after a restart; see [Troubleshooting](troubleshooting.md#drawing-is-slow-or-the-window-stays-empty)) |
 | Advanced › System | Tool check | read only: which programs Patina's features use are found (see [Troubleshooting](troubleshooting.md#a-feature-does-not-work-the-tool-check)) |
-| Advanced › Export & Import | Export, Import | see [Export and import](export-import.md) |
+| Advanced › System | About Patina | read only: version, licence, fonts, icons |
 
 Rows the system policy holds are read only and say so. The live host pattern and the command
 list apply after a short pause in typing. The hosts, host lists and notes (`inventory.json`) and the history

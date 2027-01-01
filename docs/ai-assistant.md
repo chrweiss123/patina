@@ -14,7 +14,7 @@ asking before it changes anything) see [AI agent](ai-agent.md).
 
 ## Setting it up
 
-Settings → **AI assistant**:
+Settings → **AI assistant → Providers & models**:
 
 1. Switch on **Use the AI assistant**.
 2. **Add provider**: a name, the kind of API, the URL and the model.
@@ -110,7 +110,7 @@ Optional, off by default. With levels on, data only goes to a provider whose lev
 least the data's level.
 
 - **Levels**: `public`, `internal`, `confidential`, `secret` (lowest first); rename them in
-  Settings → Security & privacy → Privacy → **Level names** (2 to 8 names, separated by
+  Settings → AI assistant → Classification → **Level names** (2 to 8 names, separated by
   commas).
 - **Providers** get a level on the same page. A provider without a level only gets data of
   the lowest level. A changed URL drops the provider's level.
@@ -122,8 +122,8 @@ least the data's level.
   earlier questions of the conversation (they are sent again). **Unclassified data counts as
   the highest level**: when none of these has a level, it only goes to a provider of the
   highest level.
-- **Where levels are set**: hosts, broadcast groups and workspaces on Settings → Security &
-  privacy → Privacy (by name); a pane from its context menu, **AI level for this pane…**, which opens the chat
+- **Where levels are set**: hosts, broadcast groups and workspaces on Settings → AI assistant
+  → Classification (by name); a pane from its context menu, **AI level for this pane…**, which opens the chat
   with the pane's level to choose (it lasts until Patina ends and is not saved with the
   session: a restored pane starts unclassified).
 - An [AI agent](ai-agent.md) run with a folder or with plugin data counts as the highest level
@@ -198,7 +198,7 @@ providers by id, hosts, broadcast groups and workspaces by name). See
 ## As a module
 
 The AI assistant, the [agent](ai-agent.md) and the [documentation](ai-docs.md) are one module
-(Settings → Modules, "AI assistant and agent"). Switched off, every request and job stops, the chat is
+(Settings → Plugins & modules → Modules, "AI assistant and agent"). Switched off, every request and job stops, the chat is
 cleared, the panels close, and its commands, shortcut, menu entries, settings page and the AI levels on
-the Privacy page are gone. The semantic search and "Ask AI about this block" go through the same gate and
+the Classification page are gone. The semantic search and "Ask AI about this block" go through the same gate and
 are hidden too. The request history, the levels file and the keys stay. See [Modules](modules.md).

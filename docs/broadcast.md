@@ -101,7 +101,7 @@ them all as "Broadcast selection: name") with the number of open panes each
 takes in and a LIVE mark. Choosing one starts a broadcast over the panes open
 right now whose host is in it or whose host or pane name matches one of its
 patterns. Nothing is connected: hosts without an open pane are only counted
-("2 hosts of “DNS live” are not open."). Settings → Hosts & Broadcast →
+("2 hosts of “DNS live” are not open."). Settings → Connections → Hosts & Broadcast →
 "Saved broadcast selections" adds, edits and deletes them. They live in
 `~/.config/patina/broadcast-selections.json` (readable only by you, at most
 1 MiB: a change that would make it larger is refused); a file Patina cannot
@@ -124,7 +124,7 @@ newest ("uptime · 19:49 · 6 hosts"), the palette all of them ("Broadcast
 history: uptime"). Choosing one puts it into the input line of the tab
 (opening it, and with it a broadcast over the tab, if needed); it is never
 sent until you press Enter there. The history stays in memory (the 100
-newest) unless "Keep the broadcast history after a restart" (Settings →
+newest) unless "Keep the broadcast history after a restart" (Settings → Connections →
 Hosts & Broadcast → "Broadcast input line") is on: then the newest (up to 200,
 as many as fit into 1 MiB) are also kept in
 `~/.local/state/patina/broadcast-history.json`, readable only by you.
@@ -179,7 +179,7 @@ the result card.
   At most 2000 lines of 4096 characters are compared; a longer output is
   marked "Output cut: only its start is compared", and cut outputs are
   compared on the lines all of them have.
-  Settings → Hosts & Broadcast → "Compare outputs after input line commands"
+  Settings → Connections → Hosts & Broadcast → "Compare outputs after input line commands"
   switches it off.
 
 ## Copy host names

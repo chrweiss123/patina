@@ -210,7 +210,7 @@ redact_patterns = []   # own regular expressions, at most 16
 
 ## Switching it off
 
-The evidence log belongs to the module "Case file" (Settings → Modules). Switched off, running logs
+The evidence log belongs to the module "Case file" (Settings → Plugins & modules → Modules). Switched off, running logs
 are finished and kept, a new one cannot be started (not by hand, not by the automatic start for hosts)
 and old logs are no longer cleaned up. The logs on disk stay. See [Case files](case-file.md) and
 [Modules](modules.md).

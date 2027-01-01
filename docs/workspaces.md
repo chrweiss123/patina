@@ -35,7 +35,7 @@ local shells.
   new layout and makes a workspace that opens it (with the hosts, snippets and
   variables of the active workspace, if one is active). The settings then show
   it, with the cursor in its name.
-* **Settings, Layouts, Workspaces**: add ("New workspace"), rename, delete
+* **Settings, General, Layouts & workspaces, Workspaces**: add ("New workspace"), rename, delete
   (asks first), and choose the layout, the hosts (one `host` or `user@host` per
   line), the host lists and the snippets (one name per line) and the
   environment variables (one `NAME=value` per line). A list with a line that is

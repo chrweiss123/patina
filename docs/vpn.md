@@ -52,7 +52,7 @@ The profile restricts nothing; it only allows the user namespace.
 
 ## Importing a profile
 
-Settings → **VPN**, "Import a WireGuard file": the path of a `.conf` file as
+Settings → **Connections → VPN**, "Import a WireGuard file": the path of a `.conf` file as
 `wg-quick` and most VPN providers write it. The profile is named after the file
 (`office.conf` becomes "office"); importing a file of the same name again replaces
 the profile.
@@ -159,7 +159,7 @@ again to use a profile there.
 
 ## Switching it off
 
-The VPN of a pane belongs to the module `tunnels` (Settings → Modules, see [Modules](modules.md)).
+The VPN of a pane belongs to the module `tunnels` (Settings → Plugins & modules → Modules, see [Modules](modules.md)).
 Switched off, every pane in a VPN gets a plain shell again (the VPN ends with the old shell, and
 a program that ran in it ends too), a notice says how many, and no VPN starts. `vpn.toml` and the
 keys in the keyring stay.

@@ -21,7 +21,7 @@ entry of the same name at the end of the pane menu. **Esc** or **Done** leaves i
   colour of its role (a warning is orange, an alarm red). The pane header reads "for all ssh
   panes" and the head bar "left · centre · right": the tabs stay in the centre.
 - **Docks** (under the status bar): every sidebar view with its place, see below.
-- **Right**: the Modules page, the same switches as Settings → Modules. Each module is one line;
+- **Right**: the Modules page, the same switches as Settings → Plugins & modules → Modules. Each module is one line;
   the chevron shows what it adds and what it needs. An item of a module that you switch off
   leaves the bars and the list at once and comes back in its place when the module is on again.
   Plugins are listed as cards with the dock points they use.

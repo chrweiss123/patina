@@ -10,8 +10,8 @@ Patina knows, and how to add your own, is in [Check profiles](check-profiles.md)
 
 ## Off unless you opt in
 
-Nothing is checked until you name hosts or host lists. Settings →
-**Hosts & Broadcast**, "Connection checks":
+Nothing is checked until you name hosts or host lists. Settings → **Connections →
+Connection checks**:
 
 - **Check these hosts**: host name patterns separated by commas
   (`web-*, db01.example.com`), or labels of the [host inventory](hosts.md#the-host-inventory):
@@ -124,7 +124,7 @@ notice.
 
 ## Switching it off
 
-Connection checks are a module (Settings → Modules, "Connection checks"). Switched off, the timer
+Connection checks are a module (Settings → Plugins & modules → Modules, "Connection checks"). Switched off, the timer
 stops, a check under way ends, the badges and cards in the pane headers go and nothing is run over
 ssh; the settings and your own check profiles stay for when you switch it on again. See
 [Modules](modules.md).

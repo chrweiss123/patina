@@ -12,7 +12,7 @@ computer**. Nothing goes anywhere else. It is **off** until you switch it on.
 ## Setting it up
 
 1. Install Ollama and pull an embedding model, for example `ollama pull nomic-embed-text`.
-2. Settings → **AI assistant**: add Ollama on this computer as a provider
+2. Settings → **AI assistant → Providers & models**: add Ollama on this computer as a provider
    (`http://localhost:11434`) and approve it, as for the [AI assistant](ai-assistant.md).
    The assistant's master switch must be on.
 3. In the section **Semantic search** of the same page, switch on **Use the semantic

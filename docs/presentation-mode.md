@@ -21,7 +21,7 @@ is on, it takes the place of the search button, so the sign is always there.
 ## What is masked
 
 Right click the eye button to choose what is masked. The same choices are under
-Settings → Security & privacy → Privacy → Presentation mode. By default everything is ticked.
+Settings → Security & privacy → Presentation mode. By default everything is ticked.
 
 | Choice | What is found |
 |--------|---------------|

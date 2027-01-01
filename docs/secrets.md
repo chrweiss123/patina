@@ -35,7 +35,7 @@ recovery code. See [The vault format 2](vault-format.md) for how they work.
   touches, unlocking one.
 - **A spare key.** Every key has a lock of its own. With exactly one key the page recommends a
   second one: a lost only key, with the password, is the end of the vault (the recovery code is
-  the other way in). Remove a lost key's lock with "Security keys …" in the protection bar of the Secrets page.
+  the other way in). Remove a lost key's lock with "Security keys …" in the protection bar of the Vault page.
 - **Key file** (optional): any file, up to 256 MiB, as a second factor instead of or besides a
   key. Patina uses a hash of its contents and stores neither the path nor anything that would
   let someone check a guess without the password. You pick the file at every unlock; it is never
@@ -48,7 +48,7 @@ factor is really required.
 
 ## Locking
 
-Settings → Secrets → *Locking and notices*. Every rule is of one of three kinds: *free*,
+Settings → Password manager → *Locking & notices*. Every rule is of one of three kinds: *free*,
 *with warning* (turning the protection down asks first) or *fixed*.
 
 | rule | kind | default |
@@ -86,8 +86,8 @@ noticed; then only the idle time locks the vault, so choose it short.
 
 ## Quick unlock
 
-After the idle lock, the vault can open again without the password: **Settings → Secrets →
-Quick unlock**, *Off*, *Keyring* or *TPM 2.0*.
+After the idle lock, the vault can open again without the password: **Settings → Password manager
+→ Locking & notices → Quick unlock**, *Off*, *Keyring* or *TPM 2.0*.
 
 - Only the **idle lock** leaves a way back. A screen lock, a sleep, a restart, quitting, a lock
   you ask for, the longest time unlocked and any failure end it. It works once and for the
@@ -147,10 +147,14 @@ older key derivation, so delete both yourself once you have checked the new vaul
   [access log](#scripts) (skipped when the log does not reach back that far), and secrets
   without a place of use. It shows names and numbers, never values.
 
-## The Secrets page
+## The Password manager pages
 
-Settings → Security & privacy → Secrets (or "Secret details…" in the command palette while no
-vault is unlocked). At the top right of the page stands the state of the vault ("Vault
+Settings → Password manager has four pages: **Entries & sources** (the table of secrets, the
+sources, health check, access log, clipboard clearing), **Vault** (protection, backups),
+**Locking & notices** and **Scripts & access** (the level for scripts).
+
+Open Settings → Password manager → Vault (or "Secret details…" in the command palette while no
+vault is unlocked). At the top right of the Vault page stands the state of the vault ("Vault
 unlocked · locks in 8 min") and **Lock**.
 
 **No vault yet.** The page offers **Create vault …**, which opens the [dialog](#dialogs-of-the-vault)
@@ -170,7 +174,7 @@ again without the password for a while after an idle lock. Unlocking runs in the
 Argon2 takes about a second, a security key waits for its touch. What you type is wiped from
 Patina's memory once it was used, also when the password was wrong.
 
-**Unlocked.** From top to bottom:
+**Unlocked.** The parts, each on its page:
 
 - **Protection.** What protects this vault: the key derivation (Argon2id, memory and passes), the
   cipher, each security key or key file, whether a recovery code exists, how long one unlock takes on
@@ -202,7 +206,7 @@ Patina's memory once it was used, also when the password was wrong.
   be made stricter; loosening it needs the vault unlocked.
 - **Health check** and **Access log** (see [Extras](#extras)).
 
-Changes of settings on this page (the level for scripts, removing a KeePass file) collect in
+Changes of settings on these pages (the level for scripts, removing a KeePass file) collect in
 the bar at the bottom ("2 changes … Discard, Apply"), as everywhere in the sensitive pages.
 Steps that act on the vault itself (saving or deleting a secret, rekeying, a backup) are not
 settings: they ask on their own and run at once.
@@ -236,7 +240,7 @@ settings. Every icon button names itself in a tooltip.
 
 ## Dialogs of the vault
 
-The buttons of the Secrets page open dialogs over the settings. **Escape** or "Cancel" closes one and
+The buttons of these pages open dialogs over the settings. **Escape** or "Cancel" closes one and
 wipes what you typed; **Tab** moves only between the controls of the dialog.
 
 - **Create vault.** Four protection levels (Standard, High, Maximum, your own values) with the unlock
@@ -264,7 +268,7 @@ also closes when the vault locks.
 ## Password managers (read only)
 
 Patina reads entries from password managers you already use (Sources on the
-[Secrets page](#the-secrets-page)). It never writes to them: no entry is created, changed or
+[Entries & sources](#the-password-manager-pages)). It never writes to them: no entry is created, changed or
 deleted, and nothing is saved in another place. Lists show names, users, URLs and groups,
 never values. A value is read only when it is needed, kept in memory only for that moment and
 overwritten afterwards.
@@ -356,7 +360,7 @@ as they are. Neither command opens a window.
 quote names with blanks).
 
 What a script gets depends on the level: the stricter of `script_access` in the
-[`[secrets]` section](configuration.md) (default **confirm**, also on the Secrets page) and the
+[`[secrets]` section](configuration.md) (default **confirm**, also on the Scripts & access page) and the
 secret's own level. An entry of a password manager has no level of its own and always needs at
 least **confirm**, even when `script_access` is free: otherwise every program of your user could
 read the whole password manager while it is unlocked. Its value is read after you allowed it, and
@@ -469,7 +473,7 @@ plugin.
 
 ## Switching it off
 
-Secrets is a module (Settings → Modules, "Secrets"). Switching it off locks the vault at once: the key
+Secrets is a module (Settings → Plugins & modules → Modules, "Secrets"). Switching it off locks the vault at once: the key
 and the values are wiped from memory, the password managers are locked, the socket for scripts is
 closed (a request that still arrives is refused), open secret cards and what was typed on the page
 are dropped, and an unlock that was on its way ends without opening anything. The vault file is not

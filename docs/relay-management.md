@@ -9,7 +9,7 @@ only).
 
 1. Get a one-time **admin code**: `patina-relay admin-code` as the relay's user (`init` on a
    terminal printed one too). It works for 24 hours (see [Relay](relay.md#admin-code)).
-2. In Patina: **Settings → Remote access → Relays**, the relay's **Management** button, then
+2. In Patina: **Settings → Connections → Relay & sharing → Relays**, the relay's **Management** button, then
    **Activate management…**, enter the code (case, spaces and dashes do not matter) and
    **Activate**.
 
@@ -21,7 +21,7 @@ operator can always make itself admin, but never unnoticed.
 
 A role at the relay governs management only and never brings folder keys, for the first admin
 neither: a key goes only to a device the sender itself checked end to end. To start sharing,
-create a folder, pair your own and your colleagues' devices under Remote access → Devices
+create a folder, pair your own and your colleagues' devices under Relay & sharing → Devices
 (8-digit comparison) and confirm them in the folder. An admin reaches other members' folders
 only when a member that paired with it confirms it there. The steps are in
 [Sharing over a relay](relay-sharing.md#first-steps).

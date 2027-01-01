@@ -22,4 +22,4 @@ highlighted. Without a query the entries you ran last come first.
   "Start tunnel “…”", "Stop tunnel “…”" and "Reconnect tunnel “…”" act on one
   directly (a tunnel the system policy does not allow is not offered).
 - Per paired device: "Kept shells on “…”…" lists that device's kept shells on the
-  Remote access page (see [Shells of a paired device](remote-devices.md#shells-of-a-paired-device)).
+  Relay & sharing page (see [Shells of a paired device](remote-devices.md#shells-of-a-paired-device)).

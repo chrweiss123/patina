@@ -2,7 +2,7 @@
 
 A rule does one thing when something happens: "when a command in an ssh pane
 prints `No space left on device`, put `df -h` into the command line". Rules
-are made in Settings → **Rules** (a form, no TOML needed) and live in
+are made in Settings → **Snippets & automation → Rules** (a form, no TOML needed) and live in
 `$XDG_CONFIG_HOME/patina/rules.toml` (mode 600). A rule has a name, a switch,
 where it applies (all panes, local or ssh panes, host patterns such as
 `*.example.org`, tab groups), one trigger and one action. Every matching rule
@@ -68,7 +68,7 @@ such commands are up to you as the author of the rule.
 **Automatic runs.** A rule runs its command without asking only if all of
 these hold:
 
-1. automatic runs are switched on (Settings → Rules, off by default; this
+1. automatic runs are switched on (Settings → Snippets & automation → Rules, off by default; this
    computer only, an import switches them off),
 2. the rule allows it ("May run without asking"),
 3. the command stands word for word on the allow list, without placeholders,
@@ -101,7 +101,7 @@ filled in from a block and runs the dry run on it; nothing is saved before
 "Clear" empties it.
 
 ```toml
-# rules.toml (written by Settings → Rules)
+# rules.toml (written by Settings → Snippets & automation → Rules)
 version = 1          # the file format, see Files and formats
 
 [automatic]

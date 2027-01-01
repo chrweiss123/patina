@@ -16,7 +16,7 @@ network change, not from a rule, a plugin, a session or a layout.
 
 ## Setting up a tunnel
 
-Settings → **Tunnels**, "Add tunnel". Each tunnel has:
+Settings → **Connections → Tunnels**, "Add tunnel". Each tunnel has:
 
 - **Name**: shown in the list, on the console and in the command palette.
 - **Kind of tunnel**: Local, SOCKS or Remote.
@@ -58,7 +58,7 @@ a shell), every value is checked first, and the host comes last, after `--`.
 - **The list** shows every tunnel with its state (Stopped, Starting…, Active,
   Stopping…, Failed), what it does and, when it failed, why. Buttons:
   **Start**, **Stop**, **Console**, and for a failed tunnel **Reconnect** and
-  **Dismiss**. **Settings…** opens Settings → Tunnels. A tunnel that still runs
+  **Dismiss**. **Settings…** opens Settings → Connections → Tunnels. A tunnel that still runs
   but was removed from the settings is listed with Stop only.
 - **Command palette**: "SSH tunnels…" opens the list; "Start tunnel “…”",
   "Stop tunnel “…”" and "Reconnect tunnel “…”" act directly.
@@ -171,13 +171,13 @@ To rule out listeners on SSH hosts, leave `"remote"` out of `allowed_kinds`.
 
 ## Export and import
 
-Tunnels are an area of their own ("SSH tunnels") in Settings → Export &
-Import (see [Export and import](export-import.md)). Tunnels via a host that
+Tunnels are an area of their own ("SSH tunnels") in Settings → General →
+Export & Import (see [Export and import](export-import.md)). Tunnels via a host that
 only lists marked "Only on this device" hold are left out.
 
 ## Switching it off
 
-Tunnels and the VPN of a pane are the module `tunnels` (Settings → Modules, see
+Tunnels and the VPN of a pane are the module `tunnels` (Settings → Plugins & modules → Modules, see
 [Modules](modules.md)). Switched off, the "SSH tunnels…" entries, the tunnel pill, the palette
 entries and the pages Tunnels and VPN are gone, and every running tunnel is asked to stop like
 its "Stop" button does. Nothing starts while it is off. `tunnels.toml` stays.

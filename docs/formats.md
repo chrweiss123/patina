@@ -36,7 +36,7 @@ rename or delete one (see [Drag and drop](drag-and-drop.md) and the
 | `settings.toml` | config | the plain settings of the settings window: only the values that differ from the default; a key Patina does not know is kept | none | yes | yes (with `config.toml`, as the settings of an export) | 3.0.0 |
 | `modules.toml` | config | the modules you switched on or off (only those that differ from what the module brings) | `version = 1` | yes | no | 3.0.0 |
 | `bars.toml` | config | the items of the head bar, pane header, pane footer and status bar, the places of the sidebar views and the widths of the docks ([customise mode](customize.md#the-file)) | `version = 1` | yes | no | 3.0.0 |
-| `rights.toml` | config | the answers "Always" and the levels of the [Rights page](rights.md) | `version = 1` | yes | no | 3.0.0 |
+| `rights.toml` | config | the answers "Always" and the levels of the [Rights & log page](rights.md) | `version = 1` | yes | no | 3.0.0 |
 | `check-profiles/<name>.toml` | config | your own [check profiles](check-profiles.md) | none | yes | no | 2.5.0 |
 | `triage/<name>.toml` | config | your own [triage sets](soc-timeline-triage.md) | none | yes | no | 2.6.0 |
 | `inventory.json` | config | the [host inventory](hosts.md#the-host-inventory): typed-in hosts, tags and groups, host notes, connection types and host info | `"version": 1` | yes | partly (host lists, notes and connection types) | 3.0.0 |

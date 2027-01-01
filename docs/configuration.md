@@ -136,7 +136,7 @@ rotation_days = 0          # remind to change secrets older than this many days,
 script_access = "confirm"  # level for scripts: "free", "confirm", "confirm-touch", "blocked"; a secret's stricter level wins
 backup_dir = ""            # folder for encrypted vault backups (a full path; "" = none)
 backup_weekly = false      # write a backup into backup_dir every week while the vault is unlocked
-kdbx_files = []            # KeePass files of the Secrets page: "/path/file.kdbx" or "/path/file.kdbx\t/path/key.keyx" (never a password)
+kdbx_files = []            # KeePass files of the Entries & sources page: "/path/file.kdbx" or "/path/file.kdbx\t/path/key.keyx" (never a password)
 
 [meter]                    # performance meter in the title bar
 enabled = false
@@ -293,7 +293,7 @@ hidden = []                # ids of context menu entries to leave out; see below
 ## Relays and the direct path
 
 The relays, which relays each paired device is reached through, reachability and the direct
-path are not in `config.toml` but in `relays.toml` next to it (Settings, Remote access), see
+path are not in `config.toml` but in `relays.toml` next to it (Settings, Connections, Relay & sharing), see
 [Remote access: relays and the direct path](remote-paths.md#relaystoml). Keys are in the
 keyring, never in a file. A relay (or a reverse proxy in front of it) without a hybrid
 post-quantum TLS key exchange is refused; an `outer_pq_only` key in `[sharing]` of older
@@ -301,8 +301,8 @@ versions is ignored.
 
 ## Context menu entries
 
-`[menu] hidden` lists the context menu entries you hid (Settings, Extras,
-Context menu), for example `hidden = ["pane.split.down", "blocks.run-again"]`. A
+`[menu] hidden` lists the context menu entries you hid (Settings, Terminal,
+Extras, Context menu), for example `hidden = ["pane.split.down", "blocks.run-again"]`. A
 hidden entry is only left out of the menu; its command stays in the command
 palette and on its shortcut. At most 64 ids of at most 48 characters (lower-case
 letters, digits, `_`, `-` and `.`, starting with a letter); a malformed id is left
@@ -366,7 +366,7 @@ and change nothing. `settings.open` cannot be hidden. The ids are the ids of the
 ## AI assistant
 
 The [AI assistant](ai-assistant.md) keeps its own file, `ai.toml` beside `config.toml` (mode
-600), written by Settings → AI assistant. API keys are never in it, only in the system keyring.
+600), written by Settings → AI assistant → Providers & models. API keys are never in it, only in the system keyring.
 
 ```toml
 enabled = false            # the master switch; default off

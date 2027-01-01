@@ -15,7 +15,7 @@ last section lists the limits.
   themselves.
 - **Names for icons.** Every icon-only button has a tooltip with its name. A test scans the
   sources and fails when a new icon-only button has none.
-- **Size.** Settings > Appearance > Interface size scales the whole interface from 70 to
+- **Size.** Settings > General > Appearance > Interface size scales the whole interface from 70 to
   200 %: the title bar, tab strip, pane headers, bars, dialogs and cards. The tests build every
   window, overlay and settings page at 70, 100 and 200 % in every colour scheme and check that
   the title bar keeps room for at least one tab down to a 640 px window.

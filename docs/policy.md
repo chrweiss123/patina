@@ -5,7 +5,7 @@ An administrator can limit Patina for every user of a machine with
 [Rights of 3.0](rights.md)) and a few settings that are not rights. It wins over every
 setting and every answer of the user, for every subject: the user, plugins, Lua scripts, the
 AI, scripts that read secrets and the roles of a relay. What it holds is greyed out with "Set
-by the system policy", and Settings → Policy shows what applies.
+by the system policy", and Settings → Security & privacy → Policy shows what applies.
 
 - Start from the commented example: `packaging/policy.example.toml` (installed as
   `/usr/share/doc/patina/policy.example.toml`). As it stands it changes nothing.
@@ -49,7 +49,7 @@ never = ["remote.relay.connect=relay.other.example"]
 | Key | Entry | Meaning |
 |---|---|---|
 | `deny` | right pattern | Nobody gets the right, whatever the user allows. |
-| `lock` | right pattern | The user cannot change grants for the right in Settings → Rights ("set by policy"). |
+| `lock` | right pattern | The user cannot change grants for the right in Settings → Security & privacy → Rights & log ("set by policy"). |
 | `ceiling` | `pattern=level` | The most open level the right may have: `allow`, `ask`, `ask_each` or `deny`. |
 | `only` | `pattern=resource` | The right works only on these resources. `pattern=` with nothing after it: on none. |
 | `never` | `pattern=resource` | The right never works on this resource. |
@@ -296,7 +296,7 @@ key = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
 `[[plugin_repo]]` tables list repositories every user gets; users cannot remove or change them
 (Settings marks them as set by the policy). `plugin.repo.use` and `plugin.repo.add` are checked
 before every request; a repository the policy does not allow stays in the list, greyed out with the
-reason. Users may mark a repository or a signing key as a trusted source (Settings → Plugins):
+reason. Users may mark a repository or a signing key as a trusted source (Settings → Plugins & modules → Plugins):
 its plugins then install and update without the review, unless they ask for something new that is
 risky. `plugin.trust.repo` and `plugin.trust.key` decide whether they may (`deny` them to switch
 trusting off, or `only` them to name the repositories and keys that may be trusted); a policy that
@@ -316,8 +316,8 @@ key = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
   right the policy denies is greyed out in Settings (read-only, "Set by the system policy"),
   missing from menus and the palette, and refused if it is asked for anyway.
 - A right the policy `lock`s can still be at its default; what is locked is the user's power to
-  change it. Settings → Rights marks it "set by policy" and does not offer a grant.
-- Settings → Rights lists the grants the user has given, lets the user revoke each of them and
+  change it. Settings → Security & privacy → Rights & log marks it "set by policy" and does not offer a grant.
+- Settings → Security & privacy → Rights & log lists the grants the user has given, lets the user revoke each of them and
   shows the audit log (the last 2000 decisions: time, subject, right, outcome; names of
   resources only for rights whose resource is a name, never a secret value or the text of a
   command).

@@ -28,7 +28,7 @@ and the same stored values. Nothing has to be installed again.
 ## The secrets vault
 
 The vault of 3.0 (`secrets/vault`, format 1) is not changed. At the first start with it, the
-Secrets page says "migration pending" and asks whether to take it over; until you say yes the
+Vault page says "migration pending" and asks whether to take it over; until you say yes the
 secrets features wait. Taking over:
 
 1. asks for the old password (and the security key, if the old vault has one);
@@ -44,7 +44,7 @@ the old vault as it was. After a takeover, or when the new vault exists, nothing
 and a second takeover is refused. The old file and its copy are kept on purpose; delete them
 yourself once the new vault works. If the encrypted part of the old file is damaged, the
 takeover says so (wrong password or damaged file) and changes nothing. If its header is damaged
-or the file is cut off, the Secrets page does not say "no vault": it says "Vault found, but it
+or the file is cut off, the Vault page does not say "no vault": it says "Vault found, but it
 cannot be read" with the path of the file, and a toast says so once per start. Patina does not
 change the file. The page offers to make a new vault next to it (`secrets/vault2`); the old file
 stays where it is. The same notice appears for a vault of 3.1 (`secrets/vault2`) that is damaged,

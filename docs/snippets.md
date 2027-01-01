@@ -30,7 +30,7 @@ pane.
   complete there), and not at all if it holds letters beyond ASCII (an older line
   editor in a C locale may read them as editing keys); a notice says so. The same
   holds for rule runs, runbook steps and plugins.
-* Manage them under **Settings → Snippets**: add, duplicate, move up or down,
+* Manage them under **Settings → Snippets & automation → Snippets**: add, duplicate, move up or down,
   delete (asks first), name, optional description, text (several lines),
   "Send Enter". The page lists the placeholders it found. A name must be
   unique, a text must not be empty (at most 8 KB, at most 12 different

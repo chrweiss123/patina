@@ -110,7 +110,7 @@ reads files only in the folder you chose.
 - When a right asks, a card asks you. Its Allow buttons wake a moment after it appears, it
   is one card per question, and nothing is answered for you.
 - Your answers are in `rights.toml`, read strictly and written atomically. **Settings →
-  Rights** shows and revokes them. The decision log keeps names, never values.
+  Security & privacy → Rights & log** shows and revokes them. The decision log keeps names, never values.
 - An unreadable system policy, or one in the format of 2.x, gives the strictest policy.
 
 ## Presentation mode and policy

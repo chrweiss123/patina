@@ -34,7 +34,7 @@ The settings say which of these applies. Teleport (`tsh`) panes and
 
 ## Settings and policy
 
-Settings → **Hosts & Broadcast**, "Shared ssh connections":
+Settings → **Connections → Hosts & Broadcast**, "Shared ssh connections":
 
 - **Share one connection per host**: on or off.
 - **Keep an unused connection open for**: 30 s to 1 h (default 5 min).

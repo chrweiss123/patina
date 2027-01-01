@@ -86,7 +86,7 @@ Patina sees the command still runs:
 | **Read only** | The agent reads panes, files and the output you send. It runs nothing. |
 | **Suggest** | Commands are shown with **Put into input**: into the input line of the focused pane, never with Enter. |
 | **Run after approval** (default) | Commands that only read run by themselves; every other command runs after the approval dialog. |
-| **Allow list** | As above, and a command that is word for word on the allow list of automatic runs (Settings → Rules → Automatic runs) runs without the dialog. |
+| **Allow list** | As above, and a command that is word for word on the allow list of automatic runs (Settings → Snippets & automation → Rules → Automatic runs) runs without the dialog. |
 | **Autonomous** | Every command runs without the dialog, redirections included. No time limit. |
 
 A command that runs without the dialog also sends its output by itself, once the commands of
@@ -99,8 +99,8 @@ the answer have ended, in one message.
   braces, a backslash or a line break never matches, so an allowed command cannot carry
   another one.
 - **Autonomous** is for a task you watch and trust, for example in a test environment.
-  It is not offered until you switch on **Offer autonomous mode** (Settings → AI assistant,
-  `[agent] autonomous`, off by default). Then it is switched on only by you, for this window
+  It is not offered until you switch on **Offer autonomous mode** (Settings → AI assistant
+  → Rights & autonomous mode, `[agent] autonomous`, off by default). Then it is switched on only by you, for this window
   and this session: choose it, read the warning (what runs without asking, that there is no
   time limit, that live hosts still ask; **Cancel** has the focus, so Enter does not switch it
   on), click **Switch on**. It is never stored (a new start, a new window or a new run
@@ -147,13 +147,13 @@ output**. A hint holds no output, no command and no host name, so it cannot carr
 or an instruction. Hints of the same kind in a pane are merged, at most one message of at
 most two lines goes out per five seconds, and a hint never starts a request by itself: it
 rides on the next one. The agent reads the pane to learn more. The panel shows each hint in a
-muted line. **Event hints** (Settings → AI assistant, `[agent] hints`, on by default) switches
+muted line. **Event hints** (Settings → AI assistant → Rights & autonomous mode, `[agent] hints`, on by default) switches
 them off: nothing is shown and nothing goes to the model.
 
 ## Where commands run
 
-Setting **Where the agent runs read commands** (Settings → AI assistant → AI agent, `[agent]
-place` in `config.toml`):
+Setting **Where the agent runs read commands** (Settings → AI assistant → Rights & autonomous
+mode, `[agent] place` in `config.toml`):
 
 - **Beside the pane** (default): a command that only reads runs as a separate process, and
   you see nothing typed in the pane.
@@ -221,8 +221,8 @@ Without a run it only says so.
 
 ## The settings page
 
-Settings → AI assistant holds the agent's cards below the providers (they show once a
-provider exists). The page is a [sensitive page](settings-pages.md): changes wait for
+Settings → AI assistant → Rights & autonomous mode holds the agent's cards (they show
+once a provider exists). The page is a [sensitive page](settings-pages.md): changes wait for
 **Apply**, and each row has its **Reset**.
 
 - **Providers**: each with a chip for its approval (**approved**, **not approved**, **not
@@ -319,7 +319,7 @@ Panic ends the session by the same path, so the setting applies after a panic as
 A plugin can publish text for the agent under a name that starts with `ai.` (for example
 `ai.status`) with the publish call of the plugin API; names without that prefix stay
 private to the plugin. The agent reads it only for plugins you list in Settings → AI
-assistant → AI agent (`[agent] plugins` in `config.toml`; empty by default), only
+assistant → Rights & autonomous mode (`[agent] plugins` in `config.toml`; empty by default), only
 through the `plugin_data` tool, and only text: a plugin gets no other access. At most 16
 plugins, 16 topics each, 8 KiB per topic, kept in memory until Patina ends. Text of a plugin
 has no [classification level](ai-assistant.md#classification-levels), so a run that read

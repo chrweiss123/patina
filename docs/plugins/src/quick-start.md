@@ -85,7 +85,7 @@ patina --plugin-tool verify hello-1.0.0.patina-plugin
 only register what `[docks]` declares) and prints every problem. It never runs the plugin.
 See [patina --plugin-tool](tool.md).
 
-Then open **Settings → Plugins → Install from file**, choose the file and read the review: it
+Then open **Settings → Plugins & modules → Plugins → Install from file**, choose the file and read the review: it
 lists each right with your reason and a switch. Patina warns for an unsigned package, and for a
 signature that is not the one it remembers for this plugin. Press **Install**. The view
 **Hello** is in the sidebar list; the **Greetings** counter is kept in the plugin's store and

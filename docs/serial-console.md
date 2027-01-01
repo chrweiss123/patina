@@ -5,7 +5,7 @@ Patina opens a serial device itself (a USB serial adapter, an on-board port, a B
 
 ## Setting up a console
 
-**Settings → Hosts & Broadcast → Serial consoles**: one console per line, a name, the device,
+**Settings → Connections → Hosts & Broadcast → Serial consoles**: one console per line, a name, the device,
 then optionally the speed, the framing and the flow control:
 
 ```text

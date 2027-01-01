@@ -103,7 +103,7 @@ the pane's folder" (`[terminal] files_follow = false`).
 
 ## As a module
 
-The file browser is a module (Settings → Modules, "File browser"). Switched off, its command and shortcut
+The file browser is a module (Settings → Plugins & modules → Modules, "File browser"). Switched off, its command and shortcut
 are gone, the panel closes in every window and drops its listing, its ssh sessions and its running
 copies, and the folder-follow setting does nothing. The "Preview in pane" button needs the
 [file preview](file-preview.md) module. See [Modules](modules.md).

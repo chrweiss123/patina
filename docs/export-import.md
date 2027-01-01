@@ -1,6 +1,6 @@
 # Export and import
 
-Settings → **Export & Import** takes your setup to another computer, or keeps
+Settings → **General → Export & Import** takes your setup to another computer, or keeps
 a copy of it.
 
 **Export**: switch on the areas you want (Settings & shortcuts, Snippets,
