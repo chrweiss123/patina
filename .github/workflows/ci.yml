@@ -1277,16 +1277,16 @@ jobs:
         # Every image with the last 2.x release (`include` adds kind and files to the cells). 3.0
         # has no backward compatibility, so older releases give nothing more to test. The old
         # release must still be in the repositories (publish.sh keeps the last three plain
-        # releases) and `files` names its folder in testdata/upgrade/ (2.4.0 wrote the files of 2.4.x).
+        # releases) and `files` names its folder in testdata/upgrade/ (2.5.0 wrote the files of 2.4.x).
         image: ['ubuntu:24.04', 'debian:12', 'fedora:latest', 'almalinux:9', 'archlinux:latest']
-        old: ['2.4.0']
+        old: ['2.5.0']
         include:
           - {image: 'ubuntu:24.04', kind: apt}
           - {image: 'debian:12', kind: apt}
           - {image: 'fedora:latest', kind: dnf}
           - {image: 'almalinux:9', kind: dnf}
           - {image: 'archlinux:latest', kind: pacman}
-          - {old: '2.4.0', files: '2.4.x'}
+          - {old: '2.5.0', files: '2.4.x'}
     env:
       OLD: ${{ matrix.old }}
       FILES: ${{ matrix.files }}
