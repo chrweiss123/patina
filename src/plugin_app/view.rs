@@ -38,6 +38,17 @@ pub(crate) struct MenuEntry {
     pub command: String,
     /// "<plugin>: <entry>", masked in presentation mode.
     pub label: String,
+    /// Its `applies` reads the pane's host (`pane.host`, `pane.is_ssh`): it stands in the host
+    /// section of the menu while there is one.
+    pub host: bool,
+}
+
+/// Whether a menu entry's `applies` reads the pane's host.
+fn reads_host(applies: &patina_when::When) -> bool {
+    let source = applies.source();
+    ["pane.host", "pane.is_ssh"]
+        .iter()
+        .any(|key| source.contains(key))
 }
 
 /// The views of the plugins, by what shows them.
@@ -484,6 +495,11 @@ impl App {
                 self.plugin_menu_entries(state.can_copy)
             };
         state.plugin_entries = entries.len() as u8;
+        state.plugin_host = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.host)
+            .fold(0, |bits, (index, _)| bits | 1 << index);
         self.w.menu_plugins = entries;
     }
 
@@ -512,6 +528,7 @@ impl App {
                             ("entry", &self.plugins.text(plugin, m.value.title.as_str())),
                         ],
                     )),
+                    host: reads_host(&m.value.applies),
                 })
             })
             .take(MAX_MENU_ROWS)

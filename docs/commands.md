@@ -193,6 +193,8 @@ add `plugin.<plugin>.<command>` ids on top.
 | `plugins.commands` | Plugin commands… |  | `core` |
 | `links.open` | Open link |  | `core` |
 | `links.copy` | Copy link |  | `core` |
+| `search.selection` | Search for the selection |  | `core` |
+| `hosts.note` | Host note… |  | `core` |
 | `ai.toggle` | Show or hide the AI assistant | `Ctrl+Shift+Alt+A` | `ai` |
 | `ai.log` | AI request log |  | `ai` |
 | `ai.docs` | Create documentation from blocks… |  | `ai` |

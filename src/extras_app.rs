@@ -433,7 +433,7 @@ pub(crate) fn program_names(running: &[(usize, Vec<String>)]) -> Vec<String> {
 }
 
 /// Whether a clicked host is `host` or `user@host` with names ssh may get.
-fn host_target_ok(target: &str) -> bool {
+pub(crate) fn host_target_ok(target: &str) -> bool {
     let (user, host) = match target.rsplit_once('@') {
         Some((user, host)) => (Some(user), host),
         None => (None, target),

@@ -9,13 +9,13 @@ action is also in the command palette (Ctrl+Shift+P).
 
 | What | Keys | Mouse |
 |---|---|---|
-| Split to the right / below | Ctrl+Shift+E / Ctrl+Shift+O | context menu: split |
+| Split to the right / below | Ctrl+Shift+E / Ctrl+Shift+O | context menu: Pane, split |
 | Focus the neighbouring pane | Alt+Arrow keys | click into the pane |
 | Change the sizes | – | drag the divider between two panes |
 | Show one pane alone, bring the others back | Ctrl+Shift+X | click the "maximised" pill |
 | Move the pane one place (swaps with its neighbour) | Ctrl+Shift+Alt+Arrow keys | drag the name pill |
-| Name the pane | Ctrl+Shift+R | context menu: rename pane |
-| Close the pane | Ctrl+Shift+W, or `exit` in the shell | context menu: close pane |
+| Name the pane | Ctrl+Shift+R | context menu: Pane, rename pane |
+| Close the pane | Ctrl+Shift+W, or `exit` in the shell | context menu: Pane, close pane |
 | Bring back the last closed pane or tab | Ctrl+Shift+Alt+T | – |
 
 - Alt+Arrow keys and Ctrl+PageUp / Ctrl+PageDown move only while there is another
@@ -35,6 +35,29 @@ action is also in the command palette (Ctrl+Shift+P).
   closes the window. A protected tab asks first.
 - Ctrl+Plus, Ctrl+Minus and Ctrl+0 change the font size (zoom), not the
   layout.
+
+## The context menu
+
+Right click a pane (or Shift+F10, the Menu key) for its menu:
+
+- **At the top**: Copy, Paste and what fits the selection or the click: open or copy the
+  link, search for the selection, preview a selected file, decode the selection, ask the AI
+  about it.
+- **The host**: for the pane's ssh host, or a host name under the pointer or selected, a
+  section under its name: open another SSH pane to it, its host note, documentation, SSH
+  tunnels and the entries of plugins for the host. A host that only stands in the text is
+  never connected to at once: "Connect to host…" fills in the quick connect, Enter connects.
+- **Groups**: Command block (over a finished command), Pane, Copy as, Search, AI, Tools and
+  Plugins open beside the menu (click, point at them, or Right / Enter).
+- At the end **Settings** and **Customize menu…**.
+
+Only what fits is shown: a module that is off, the AI without a provider or no plugin entries
+leave their entries and groups out. **Customize menu…** lists every entry with a tick: untick
+one to hide it (saved at once in `[menu] hidden`, the same list as Settings, Extras, Context
+menu). A hidden entry keeps its shortcut and its palette entry.
+
+Keys: Up / Down / Home / End move, Enter or Space chooses, Right or Enter opens a group,
+Left or Esc closes it (and leaves the list "Customize menu…"), Esc closes the menu.
 
 ## Tabs
 

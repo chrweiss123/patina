@@ -302,7 +302,7 @@ versions is ignored.
 ## Context menu entries
 
 `[menu] hidden` lists the context menu entries you hid (Settings, Extras,
-Context menu), for example `hidden = ["pane.split.down", "blocks.run-again"]`. A
+Context menu, or "Customize menu…" in the menu itself), for example `hidden = ["pane.split.down", "blocks.run-again"]`. A
 hidden entry is only left out of the menu; its command stays in the command
 palette and on its shortcut. At most 64 ids of at most 48 characters (lower-case
 letters, digits, `_`, `-` and `.`, starting with a letter); a malformed id is left
@@ -315,6 +315,7 @@ and change nothing. `settings.open` cannot be hidden. The ids are the ids of the
 | `edit.paste`            | Paste                                    | pane          |
 | `edit.select-all`       | Select all                               | pane          |
 | `search.pane`           | Search                                   | pane          |
+| `search.all`            | Search in all panes                      | pane          |
 | `pane.split.down`       | Split below                              | pane          |
 | `pane.split.right`      | Split beside                             | pane          |
 | `pane.rename`           | Rename pane                              | pane          |
@@ -336,11 +337,14 @@ and change nothing. `settings.open` cannot be hidden. The ids are the ids of the
 | `ai.ask`                | Ask AI about the selection               | pane          |
 | `ai.level`              | AI level for this pane…                  | pane          |
 | `soc.decode` | Decode selection | pane |
+| `search.selection`      | Search for the selection                 | pane          |
 | `preview.selection` | Preview file | pane |
 | `soc.iocs.find` | Find IOCs | pane |
 | `ai.agent`              | AI assistance for this pane              | pane          |
 | `tunnels.vpn`           | VPN for this pane or turn it off         | pane          |
 | `relay.share.pane`      | Share pane                               | pane          |
+| `hosts.connect`         | Open SSH pane / Connect to host…         | pane (host)   |
+| `hosts.note`            | Host note…                               | pane (host)   |
 | `hosts.docs.open`       | Open documentation                       | pane          |
 | `links.open`            | Open link                                | pane          |
 | `links.copy`            | Copy link                                | pane          |

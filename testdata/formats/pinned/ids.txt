@@ -115,7 +115,9 @@ menu edit.copy.markdown
 menu edit.paste
 menu edit.select-all
 menu editor.toggle
+menu hosts.connect
 menu hosts.docs.open
+menu hosts.note
 menu hosts.open
 menu links.copy
 menu links.open
@@ -128,7 +130,9 @@ menu preview.selection
 menu relay.share.pane
 menu scrollback.save
 menu scrollback.view
+menu search.all
 menu search.pane
+menu search.selection
 menu settings.open
 menu snippets.open
 menu soc.decode

@@ -659,6 +659,8 @@ pub static ROWS: &[Row] = &[
     row("plugins.commands", "Plugin commands…", None, None),
     row("links.open", "Open link", None, None),
     row("links.copy", "Copy link", None, None),
+    row("search.selection", "Search for the selection", None, None),
+    row("hosts.note", "Host note…", None, None),
 ];
 
 /// The row of a command id.
@@ -805,7 +807,13 @@ mod tests {
             let typed = crate::keymap::Action::from_id(row.id).is_some();
             let menu_only = matches!(
                 row.id,
-                "ai.ask" | "ai.level" | "links.open" | "links.copy" | "plugins.commands"
+                "ai.ask"
+                    | "ai.level"
+                    | "links.open"
+                    | "links.copy"
+                    | "plugins.commands"
+                    | "search.selection"
+                    | "hosts.note"
             );
             assert!(
                 typed || menu_only || row.owner == "preview" || fixed(row.id).is_some(),

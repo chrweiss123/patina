@@ -265,7 +265,7 @@ impl App {
     /// name), or an address typed as in the quick connect (`user@host`, `ssh://host:port`, ...)
     /// that passes the same checks. Anything else is refused with a toast; nothing runs through
     /// a shell.
-    fn connect_named_host(&mut self, text: &str) -> Task<Message> {
+    pub(crate) fn connect_named_host(&mut self, text: &str) -> Task<Message> {
         let (rows, keys) = self.inventory.rows(true, true);
         let text = text.trim();
         let known = keys
@@ -325,6 +325,8 @@ impl App {
             "links.open" => self.menu_message(menu::Message::OpenLink(pane)),
             "links.copy" => self.menu_message(menu::Message::CopyLink(pane)),
             "plugins.commands" => self.menu_message(menu::Message::PluginCommands),
+            "search.selection" => self.menu_message(menu::Message::SearchSelection(pane)),
+            "hosts.note" => self.menu_message(menu::Message::HostNote(pane)),
             _ => return None,
         })
     }
