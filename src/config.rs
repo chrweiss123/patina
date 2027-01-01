@@ -2650,7 +2650,14 @@ impl Reader<'_> {
         let base = &all.sharing;
         match key {
             "hint_hosts" => {
-                self.out.sharing.hint_hosts = self.text(name, &value, &base.hint_hosts);
+                // As the page applies it: one line, no invisible characters, cut at its limit.
+                let text = self.text(name, &value, &base.hint_hosts);
+                self.out.sharing.hint_hosts = crate::remote::share::settings::ShareSettings {
+                    hint_hosts: text,
+                    ..Default::default()
+                }
+                .clamped()
+                .hint_hosts;
             }
             "hint_vpn" => self.out.sharing.hint_vpn = self.boolean(name, &value, base.hint_vpn),
             "guest_minutes" => {
