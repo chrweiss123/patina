@@ -67,6 +67,26 @@ impl Rig {
         (Rig { app, dir }, old)
     }
 
+    /// Like [`Rig::with_legacy`], with the header of the old file damaged.
+    fn with_damaged_legacy() -> (Rig, std::path::PathBuf) {
+        let dir = crate::test_dir::TempDir::new();
+        let old = dir.path().join("old-vault");
+        drop(crate::modules::secrets::vault::test_vault(&old));
+        let mut bytes = std::fs::read(&old).unwrap();
+        bytes[..16].fill(0x55);
+        std::fs::write(&old, bytes).unwrap();
+        let mut app = crate::test_env::app();
+        app.secrets =
+            crate::modules::secrets::session::Secrets::new(Some(dir.path().join("vault")))
+                .with_legacy(Some(old.clone()));
+        app.secrets_ui.inline = Some(Arc::new(FakeKey::new(7)));
+        app.open_settings();
+        let _ = app.update(Message::Settings(SettingsMessage::Select(
+            Category::Secrets,
+        )));
+        (Rig { app, dir }, old)
+    }
+
     fn page(&self) -> &crate::modules::secrets::settings::State {
         &self.app.settings_dialog.as_ref().unwrap().secrets
     }
@@ -860,6 +880,33 @@ fn a_vault_of_3_0_is_asked_about_once_and_declining_leaves_the_old_file_alone() 
 }
 
 #[test]
+fn a_damaged_vault_of_3_0_is_told_by_a_toast_asks_no_question_and_cannot_be_taken_over() {
+    let (mut rig, old) = Rig::with_damaged_legacy();
+    let before = std::fs::read(&old).unwrap();
+    assert!(rig.app.w.toast.is_some());
+    assert!(!rig.dialogs().is_open(), "there is nothing to take over");
+    assert_eq!(rig.shown().phase, Phase::Unreadable);
+    assert!(rig.shown().legacy.is_none());
+    rig.open(Open::Migrate);
+    rig.input(Field::Password, PASSWORD);
+    rig.msg(Msg::Submit);
+    assert!(!rig.app.secrets.is_unlocked());
+    assert!(!rig.app.secrets.path().unwrap().exists());
+    assert_eq!(std::fs::read(&old).unwrap(), before);
+    // No copy was made of a file that is not a vault.
+    let names: Vec<_> = std::fs::read_dir(rig.dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert!(
+        names
+            .iter()
+            .all(|name| !name.to_string_lossy().contains("vor-3.1")),
+        "{names:?}"
+    );
+}
+
+#[test]
 fn taking_over_a_vault_of_3_0_keeps_a_copy_and_shows_the_new_code() {
     let (mut rig, old) = Rig::with_legacy();
     let before = std::fs::read(&old).unwrap();
@@ -868,6 +915,10 @@ fn taking_over_a_vault_of_3_0_keeps_a_copy_and_shows_the_new_code() {
     rig.input(Field::Password, "wrong horse battery");
     rig.msg(Msg::Submit);
     assert!(rig.error().is_some(), "a wrong password is told");
+    assert!(
+        rig.dialogs().form.password.is_empty(),
+        "the wrong password is wiped from the field"
+    );
     assert!(!rig.app.secrets.exists(), "nothing was made");
     rig.input(Field::Password, PASSWORD);
     rig.msg(Msg::Submit);

@@ -1701,6 +1701,431 @@ fn the_committed_fuzz_seeds_are_real_vaults() {
     assert_eq!(opened, 3, "one file seed per cipher");
 }
 
+// ----- nothing is ever written over a file that is there ------------------------------------
+
+/// Every kind of thing that can sit at a vault path, as bytes in a file or as another kind of
+/// entry; each is made at `path`.
+fn plant(kind: &str, path: &std::path::Path, valid: &[u8]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    match kind {
+        "valid" => std::fs::write(path, valid).unwrap(),
+        "garbage" => std::fs::write(path, b"this was never a vault, but it is somebody's").unwrap(),
+        "empty" => std::fs::write(path, b"").unwrap(),
+        "truncated" => std::fs::write(path, &valid[..valid.len() / 2]).unwrap(),
+        "header" => std::fs::write(path, &valid[..9]).unwrap(),
+        "folder" => std::fs::create_dir(path).unwrap(),
+        "dangling-link" => {
+            std::os::unix::fs::symlink(path.with_file_name("nowhere"), path).unwrap()
+        }
+        "link" => {
+            let target = path.with_file_name("target");
+            std::fs::write(&target, valid).unwrap();
+            std::os::unix::fs::symlink(&target, path).unwrap();
+        }
+        other => panic!("{other}"),
+    }
+}
+
+/// What is at `path`, to see that it did not change.
+fn snapshot(path: &std::path::Path) -> (Option<Vec<u8>>, Option<std::path::PathBuf>, bool) {
+    let meta = std::fs::symlink_metadata(path).unwrap();
+    (
+        meta.is_file().then(|| std::fs::read(path).unwrap()),
+        std::fs::read_link(path).ok(),
+        meta.is_dir(),
+    )
+}
+
+const PLANTED: [&str; 8] = [
+    "valid",
+    "garbage",
+    "empty",
+    "truncated",
+    "header",
+    "folder",
+    "dangling-link",
+    "link",
+];
+
+#[test]
+fn creating_a_vault_never_replaces_whatever_is_at_its_path() {
+    for kind in PLANTED {
+        let fx = Fixture::new();
+        let valid = {
+            let other = Fixture::new();
+            drop(other.create(Cipher::XChaCha20Poly1305));
+            std::fs::read(other.path()).unwrap()
+        };
+        plant(kind, &fx.path(), &valid);
+        let before = snapshot(&fx.path());
+        let made = Vault::create(
+            fx.env.clone(),
+            &fx.path(),
+            &pw(PASSWORD),
+            Cipher::XChaCha20Poly1305,
+            SMALL,
+            None,
+            "",
+        );
+        assert_eq!(made.err(), Some(Error::Exists), "{kind}");
+        assert_eq!(snapshot(&fx.path()), before, "{kind}: untouched");
+    }
+}
+
+/// Puts a file at `path` the moment the vault asks the keyring: after the checks, just before
+/// the write (a race the file system alone decides).
+struct Appearing {
+    path: std::path::PathBuf,
+    bytes: Vec<u8>,
+    inner: MemoryCounters,
+}
+
+impl CounterStore for Appearing {
+    fn get(&self, id: &super::Id) -> Result<Option<super::Mark>, super::CounterError> {
+        let _ = std::fs::write(&self.path, &self.bytes);
+        self.inner.get(id)
+    }
+    fn set(&self, id: &super::Id, mark: super::Mark) -> Result<(), super::CounterError> {
+        self.inner.set(id, mark)
+    }
+}
+
+fn appearing(path: &std::path::Path, bytes: &[u8]) -> Env {
+    Env::new(
+        TEST_POLICY,
+        Arc::new(Appearing {
+            path: path.to_owned(),
+            bytes: bytes.to_vec(),
+            inner: MemoryCounters::default(),
+        }),
+    )
+}
+
+#[test]
+fn a_file_that_appears_while_the_vault_is_made_stays_and_the_creation_fails() {
+    let fx = Fixture::new();
+    let planted = b"somebody else's vault, written a moment ago";
+    let made = Vault::create(
+        appearing(&fx.path(), planted),
+        &fx.path(),
+        &pw(PASSWORD),
+        Cipher::XChaCha20Poly1305,
+        SMALL,
+        None,
+        "",
+    );
+    assert_eq!(made.err(), Some(Error::Exists));
+    assert_eq!(std::fs::read(fx.path()).unwrap(), planted);
+    // Nothing of ours is left next to it.
+    let names: Vec<_> = std::fs::read_dir(fx.path().parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".tmp"))
+        .collect();
+    assert!(names.is_empty(), "{names:?}");
+}
+
+#[test]
+fn the_write_of_a_new_file_takes_the_name_or_fails_and_never_replaces() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new();
+    let path = dir.0.join("sub").join("file");
+    super::store::write_file_new(&path, b"first").unwrap();
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    assert_eq!(
+        super::store::write_file_new(&path, b"second").err(),
+        Some(Error::Exists)
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"first");
+    // A link, also a dangling one, is a name that is taken.
+    let link = dir.0.join("sub").join("link");
+    std::os::unix::fs::symlink(dir.0.join("nowhere"), &link).unwrap();
+    assert_eq!(
+        super::store::write_file_new(&link, b"x").err(),
+        Some(Error::Exists)
+    );
+    assert!(!dir.0.join("nowhere").exists());
+    // The same for the file in a folder the user chose (a backup).
+    assert_eq!(
+        super::store::write_file_in_folder(&path, b"third").err(),
+        Some(Error::Exists)
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"first");
+}
+
+#[test]
+fn a_copy_takes_the_first_free_name_and_never_replaces_one() {
+    let dir = TempDir::new();
+    let base = dir.0.join("vault.vor-3.1");
+    let kept = |bytes: &[u8], reuse| super::store::keep_copy(&base, bytes, reuse).unwrap();
+    assert_eq!(kept(b"one", false), base);
+    // Taken: the next name, the first stays.
+    let second = kept(b"two", false);
+    assert_eq!(second, dir.0.join("vault.vor-3.1.1"));
+    assert_eq!(std::fs::read(&base).unwrap(), b"one");
+    // The same bytes again: another name without `reuse`, the existing copy with it.
+    assert_eq!(kept(b"two", true), second);
+    assert_eq!(kept(b"two", false), dir.0.join("vault.vor-3.1.2"));
+    // A link is a taken name, not a copy.
+    std::os::unix::fs::symlink(dir.0.join("nowhere"), dir.0.join("vault.vor-3.1.3")).unwrap();
+    assert_eq!(kept(b"two", true), second);
+    assert_eq!(kept(b"three", true), dir.0.join("vault.vor-3.1.4"));
+    assert!(!dir.0.join("nowhere").exists());
+}
+
+#[test]
+fn the_import_copy_keeps_a_copy_that_is_there_under_its_name_and_takes_another() {
+    use super::super::vault::test_vault;
+    let dir = TempDir::new();
+    let old_path = dir.0.join("secrets").join("vault");
+    let mut old = test_vault(&old_path);
+    old.put(name("db-prod"), new_entry("pw-1")).unwrap();
+    drop(old);
+    let taken = dir.0.join("secrets").join("vault.vor-3.1");
+    std::fs::write(&taken, b"an older, different copy").unwrap();
+    let dangling = dir.0.join("secrets").join("vault.vor-3.1.1");
+    std::os::unix::fs::symlink(dir.0.join("nowhere"), &dangling).unwrap();
+    let (env, _) = env();
+    let new_path = dir.0.join("secrets").join("vault2");
+    let migrated = migrate_legacy(
+        env,
+        &old_path,
+        &new_path,
+        &pw("correct horse battery"),
+        &NoFido,
+        (Cipher::XChaCha20Poly1305, SMALL),
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!(
+        migrated.backup,
+        dir.0.join("secrets").join("vault.vor-3.1.2")
+    );
+    assert_eq!(
+        std::fs::read(&migrated.backup).unwrap(),
+        std::fs::read(&old_path).unwrap()
+    );
+    assert_eq!(std::fs::read(&taken).unwrap(), b"an older, different copy");
+    assert!(std::fs::symlink_metadata(&dangling).unwrap().is_symlink());
+}
+
+#[test]
+fn an_import_onto_a_file_that_is_there_or_appears_leaves_that_file_alone() {
+    use super::super::vault::test_vault;
+    for kind in PLANTED {
+        let dir = TempDir::new();
+        let old_path = dir.0.join("secrets").join("vault");
+        let mut old = test_vault(&old_path);
+        old.put(name("db-prod"), new_entry("pw-1")).unwrap();
+        drop(old);
+        let old_bytes = std::fs::read(&old_path).unwrap();
+        let new_path = dir.0.join("secrets").join("vault2");
+        plant(kind, &new_path, &old_bytes);
+        let before = snapshot(&new_path);
+        let (env, _) = env();
+        let result = migrate_legacy(
+            env,
+            &old_path,
+            &new_path,
+            &pw("correct horse battery"),
+            &NoFido,
+            (Cipher::XChaCha20Poly1305, SMALL),
+            &mut |_| {},
+        );
+        assert_eq!(result.err(), Some(Error::Exists), "{kind}");
+        assert_eq!(snapshot(&new_path), before, "{kind}");
+        assert_eq!(std::fs::read(&old_path).unwrap(), old_bytes);
+    }
+    // A file that comes after the checks is not removed by the clean-up of a failed import.
+    let dir = TempDir::new();
+    let old_path = dir.0.join("secrets").join("vault");
+    drop(test_vault(&old_path));
+    let new_path = dir.0.join("secrets").join("vault2");
+    let planted = b"a vault that appeared meanwhile";
+    let result = migrate_legacy(
+        appearing(&new_path, planted),
+        &old_path,
+        &new_path,
+        &pw("correct horse battery"),
+        &NoFido,
+        (Cipher::XChaCha20Poly1305, SMALL),
+        &mut |_| {},
+    );
+    assert_eq!(result.err(), Some(Error::Exists));
+    assert_eq!(std::fs::read(&new_path).unwrap(), planted);
+}
+
+#[test]
+fn backups_in_one_second_all_stay_and_a_name_that_is_taken_is_skipped() {
+    let fx = Fixture::new();
+    let (vault, _) = fx.create(Cipher::XChaCha20Poly1305);
+    let folder = TempDir::new().0.join("backups");
+    let paths: Vec<_> = (0..4)
+        .map(|_| vault.backup(&folder, &BackupLocks::All).unwrap())
+        .collect();
+    let mut sorted = paths.clone();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(sorted.len(), 4, "{paths:?}");
+    // A file with the name of the next backup is not replaced, whatever the second.
+    let taken = std::fs::read_dir(&folder).unwrap().count();
+    for path in &paths {
+        std::fs::write(path, b"overwritten by the test, not by the vault").unwrap();
+    }
+    let fifth = vault.backup(&folder, &BackupLocks::All).unwrap();
+    assert!(!paths.contains(&fifth));
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), taken + 1);
+    for path in &paths {
+        assert_eq!(
+            std::fs::read(path).unwrap(),
+            b"overwritten by the test, not by the vault"
+        );
+    }
+}
+
+#[test]
+fn two_restores_in_one_second_keep_both_replaced_files() {
+    let fx = Fixture::new();
+    let (mut vault, code) = fx.create(Cipher::XChaCha20Poly1305);
+    vault.put(name("kept"), new_entry("1")).unwrap();
+    let folder = TempDir::new().0.join("backups");
+    let backup = vault.backup(&folder, &BackupLocks::All).unwrap();
+    vault.put(name("later"), new_entry("2")).unwrap();
+    drop(vault);
+    let first_old = std::fs::read(fx.path()).unwrap();
+    let restore = || {
+        Vault::restore(
+            fx.env.clone(),
+            &backup,
+            &fx.path(),
+            Credential::Recovery(&code),
+            RestoreOptions::default(),
+        )
+        .unwrap()
+    };
+    drop(restore());
+    let second_old = std::fs::read(fx.path()).unwrap();
+    drop(restore());
+    let kept: Vec<Vec<u8>> = std::fs::read_dir(fx.path().parent().unwrap())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().contains(".vor-restore-"))
+        .map(|e| std::fs::read(e.path()).unwrap())
+        .collect();
+    assert_eq!(kept.len(), 2);
+    assert!(kept.contains(&first_old) && kept.contains(&second_old));
+}
+
+#[test]
+fn a_restore_over_a_damaged_file_keeps_it_and_over_a_folder_changes_nothing() {
+    let fx = Fixture::new();
+    let (mut vault, code) = fx.create(Cipher::XChaCha20Poly1305);
+    vault.put(name("kept"), new_entry("1")).unwrap();
+    let folder = TempDir::new().0.join("backups");
+    let backup = vault.backup(&folder, &BackupLocks::All).unwrap();
+    drop(vault);
+    let damaged = {
+        let mut bytes = std::fs::read(fx.path()).unwrap();
+        bytes.truncate(bytes.len() / 2);
+        bytes
+    };
+    std::fs::write(fx.path(), &damaged).unwrap();
+    let restored = Vault::restore(
+        fx.env.clone(),
+        &backup,
+        &fx.path(),
+        Credential::Recovery(&code),
+        RestoreOptions::default(),
+    )
+    .unwrap();
+    assert!(restored.get(&name("kept")).is_some());
+    let copies: Vec<Vec<u8>> = std::fs::read_dir(fx.path().parent().unwrap())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().contains(".vor-restore-"))
+        .map(|e| std::fs::read(e.path()).unwrap())
+        .collect();
+    assert_eq!(copies, vec![damaged]);
+    drop(restored);
+    // A folder in the place of the vault: refused, and still a folder.
+    let other = Fixture::new();
+    std::fs::create_dir_all(other.path()).unwrap();
+    let result = Vault::restore(
+        other.env.clone(),
+        &backup,
+        &other.path(),
+        Credential::Recovery(&code),
+        RestoreOptions::default(),
+    );
+    assert!(result.is_err());
+    assert!(other.path().is_dir());
+}
+
+#[test]
+fn a_rekey_never_replaces_an_older_prev_file() {
+    let fx = Fixture::new();
+    let (mut vault, _) = fx.create(Cipher::XChaCha20Poly1305);
+    vault.put(name("a"), new_entry("1")).unwrap();
+    let prev = super::vault::suffixed(&fx.path(), ".prev");
+    std::fs::write(&prev, b"the last copy of an earlier, unfinished rekey").unwrap();
+    vault
+        .rekey(
+            Some(&pw(PASSWORD)),
+            &pw(PASSWORD),
+            None,
+            &NoFactors,
+            ChangeOptions::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        std::fs::read(&prev).unwrap(),
+        b"the last copy of an earlier, unfinished rekey"
+    );
+    assert!(!super::vault::suffixed(&fx.path(), ".prev.1").exists());
+    assert!(fx.open().is_ok());
+}
+
+#[test]
+fn only_a_file_that_reads_and_parses_counts_as_a_vault() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new();
+    let valid = {
+        let fx = Fixture::new();
+        drop(fx.create(Cipher::XChaCha20Poly1305));
+        std::fs::read(fx.path()).unwrap()
+    };
+    for (kind, readable) in [
+        ("valid", true),
+        ("garbage", false),
+        ("empty", false),
+        ("truncated", false),
+        ("header", false),
+        ("folder", false),
+        ("dangling-link", false),
+        ("link", false),
+    ] {
+        let path = dir.0.join(kind).join("vault2");
+        plant(kind, &path, &valid);
+        assert_eq!(super::is_readable_vault(&path), readable, "{kind}");
+    }
+    // A damaged middle (a vault of another version in the header) is not a vault either.
+    let mut bumped = valid.clone();
+    bumped[8] = 0xFF;
+    let path = dir.0.join("version");
+    std::fs::write(&path, &bumped).unwrap();
+    assert!(!super::is_readable_vault(&path));
+    // No right to read.
+    // SAFETY: `geteuid` has no preconditions and cannot fail.
+    if unsafe { libc::geteuid() } != 0 {
+        let path = dir.0.join("closed");
+        std::fs::write(&path, &valid).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o0)).unwrap();
+        assert!(!super::is_readable_vault(&path));
+    }
+}
+
 #[test]
 fn a_failed_import_never_removes_a_file_that_is_not_its_own() {
     use super::super::session::testing::fake_key::FakeKey;
@@ -1790,42 +2215,4 @@ fn a_rekey_says_when_the_copy_of_the_old_vault_could_not_be_removed() {
         )
         .unwrap();
     assert!(!report.old_copy_left);
-}
-
-#[test]
-fn two_restores_in_one_second_keep_both_replaced_files() {
-    let fx = Fixture::new();
-    let (mut vault, code) = fx.create(Cipher::XChaCha20Poly1305);
-    vault.put(name("kept"), new_entry("1")).unwrap();
-    let folder = TempDir::new().0.join("backups");
-    let backup = vault.backup(&folder, &BackupLocks::All).unwrap();
-    vault.put(name("later"), new_entry("2")).unwrap();
-    let first = std::fs::read(fx.path()).unwrap();
-    drop(vault);
-    let restore = || {
-        Vault::restore(
-            fx.env.clone(),
-            &backup,
-            &fx.path(),
-            Credential::Recovery(&code),
-            RestoreOptions::default(),
-        )
-        .unwrap()
-    };
-    drop(restore());
-    let second = std::fs::read(fx.path()).unwrap();
-    drop(restore());
-    let mut kept: Vec<Vec<u8>> = std::fs::read_dir(fx.path().parent().unwrap())
-        .unwrap()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_name().to_string_lossy().contains(".vor-restore-"))
-        .map(|e| std::fs::read(e.path()).unwrap())
-        .collect();
-    kept.sort();
-    let mut expected = vec![first, second];
-    expected.sort();
-    assert_eq!(
-        kept, expected,
-        "the vault before each restore is still there"
-    );
 }

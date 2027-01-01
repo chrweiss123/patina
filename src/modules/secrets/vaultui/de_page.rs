@@ -3,6 +3,19 @@
 
 pub const ENTRIES: &[(&str, &str)] = &[
     ("No vault yet", "Noch kein Tresor"),
+    ("Vault of the earlier version found", "Tresor der früheren Version gefunden"),
+    ("Vault not readable", "Tresor nicht lesbar"),
+    ("Vault found, but it cannot be read", "Tresor gefunden, aber nicht lesbar"),
+    (
+        "{path}\nThis is the vault file of the earlier version. It is damaged, cut off or cannot be read. Patina did not change it and will not. A new vault can be made next to it; the old file stays where it is.",
+        "{path}\nDas ist die Tresordatei der früheren Version. Sie ist beschädigt, abgeschnitten oder nicht lesbar. Patina hat sie nicht verändert und wird sie nicht verändern. Daneben kann ein neuer Tresor angelegt werden; die alte Datei bleibt, wo sie ist.",
+    ),
+    (
+        "{path}\nThis file is damaged, cut off, no regular file, or you may not read it. Patina did not change it, and no new vault is made over it. Restore a backup (the file is kept under a new name), or move the file away yourself.",
+        "{path}\nDiese Datei ist beschädigt, abgeschnitten, keine normale Datei, oder du darfst sie nicht lesen. Patina hat sie nicht verändert, und über ihr wird kein neuer Tresor angelegt. Stelle ein Backup wieder her (die Datei bleibt unter einem neuen Namen erhalten) oder verschiebe die Datei selbst.",
+    ),
+    ("Create a new vault …", "Neuen Tresor anlegen …"),
+    ("Restore a backup …", "Backup wiederherstellen …"),
     ("Vault locked", "Tresor gesperrt"),
     ("Vault unlocked · locks in {minutes} min", "Tresor entsperrt · sperrt in {minutes} Min."),
     ("Vault unlocked", "Tresor entsperrt"),

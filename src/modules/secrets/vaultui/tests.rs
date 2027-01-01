@@ -40,6 +40,25 @@ impl Rig {
         Rig { app, _dir: dir }
     }
 
+    /// The page with the files of `setup` in place (it gets the folder; the vault of 3.1 is
+    /// `admin/vault2`, the one of 3.0 `admin/vault`).
+    fn with_files(setup: impl FnOnce(&std::path::Path)) -> Rig {
+        let dir = crate::test_dir::TempDir::new();
+        std::fs::create_dir(dir.path().join("admin")).unwrap();
+        setup(&dir.path().join("admin"));
+        let mut app = crate::test_env::app();
+        app.secrets = crate::modules::secrets::session::Secrets::new(Some(
+            dir.path().join("admin").join("vault2"),
+        ))
+        .with_legacy(Some(dir.path().join("admin").join("vault")));
+        app.secrets_ui.inline = Some(Arc::new(FakeKey::new(7)));
+        app.open_settings();
+        let _ = app.update(Message::Settings(SettingsMessage::Select(
+            Category::Secrets,
+        )));
+        Rig { app, _dir: dir }
+    }
+
     fn page(&self) -> &State {
         &self.app.settings_dialog.as_ref().unwrap().secrets
     }
@@ -249,6 +268,217 @@ fn the_protection_bar_warns_when_the_key_is_not_fully_protected_in_memory() {
         .info
         .memory_weak = true;
     assert!(rig.says("could not be fully protected in memory"));
+}
+
+// ----- a vault file that cannot be read -------------------------------------------------------
+
+/// A vault of 3.0 whose header is damaged.
+fn damaged_legacy(dir: &std::path::Path) {
+    let path = dir.join("vault");
+    drop(crate::modules::secrets::vault::test_vault(&path));
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes[..16].fill(0x55);
+    std::fs::write(&path, bytes).unwrap();
+}
+
+#[test]
+fn a_damaged_vault_of_3_0_is_a_notice_with_the_path_not_the_no_vault_page() {
+    let mut rig = Rig::with_files(damaged_legacy);
+    let path = rig.app.secrets.legacy_path().unwrap().display().to_string();
+    let before = std::fs::read(&path).unwrap();
+    assert_eq!(rig.page().shown.phase, Phase::Unreadable);
+    let unreadable = rig.page().shown.unreadable.clone().unwrap();
+    assert_eq!(
+        (unreadable.path.as_str(), unreadable.legacy),
+        (path.as_str(), true)
+    );
+    for wide in [false, true] {
+        let seen = rig.seen(wide).join("\n");
+        assert!(
+            seen.contains("Vault found, but it cannot be read"),
+            "{seen}"
+        );
+        assert!(seen.contains(&path), "{seen}");
+        assert!(seen.contains("Create a new vault"), "{seen}");
+        assert!(!seen.contains("No vault yet"), "{seen}");
+        assert!(!seen.contains("Create vault …"), "{seen}");
+        assert!(!seen.contains("Take over"), "{seen}");
+    }
+    let (some, seen) = {
+        crate::present_view::start_recording();
+        let element = super::page::header_action(rig.page());
+        (
+            element.is_some(),
+            crate::present_view::take_shown().join("\n"),
+        )
+    };
+    assert!(some && seen.contains("Vault not readable"), "{seen}");
+    // A new vault goes next to it; the damaged file stays as it was.
+    rig.make_vault(false);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(rig.app.secrets.path().unwrap().exists());
+}
+
+#[test]
+fn a_damaged_vault_of_3_1_is_a_notice_that_offers_no_new_vault_and_changes_nothing() {
+    let mut rig =
+        Rig::with_files(|dir| std::fs::write(dir.join("vault2"), b"PTNAVLT\0cut off").unwrap());
+    let path = rig.app.secrets.path().unwrap().to_path_buf();
+    assert_eq!(rig.page().shown.phase, Phase::Unreadable);
+    let seen = rig.seen(false).join("\n");
+    assert!(
+        seen.contains("Vault found, but it cannot be read"),
+        "{seen}"
+    );
+    assert!(seen.contains(&path.display().to_string()), "{seen}");
+    assert!(seen.contains("Restore a backup"), "{seen}");
+    assert!(!seen.contains("Create"), "{seen}");
+    assert!(!seen.contains("No vault yet"), "{seen}");
+    // Even a Create that gets through to the application (a key, a stale dialog) is refused.
+    rig.dialog(DMsg::Open(Open::Create));
+    rig.dialog(DMsg::Input(
+        DField::Password,
+        Typed::new(PASSWORD.to_owned()),
+    ));
+    rig.dialog(DMsg::Input(DField::Repeat, Typed::new(PASSWORD.to_owned())));
+    rig.dialog(DMsg::Tick(Tick::Recovery, false));
+    rig.dialog(DMsg::Tick(Tick::Understood, true));
+    rig.dialog(DMsg::Submit);
+    assert_eq!(std::fs::read(&path).unwrap(), b"PTNAVLT\0cut off");
+    assert!(!rig.app.secrets.is_unlocked());
+    assert_eq!(rig.page().shown.phase, Phase::Unreadable);
+    let (text, error) = rig.page().result.clone().expect("the refusal is told");
+    assert!(error && text.contains("exists already"), "{text}");
+}
+
+#[test]
+fn every_kind_of_unreadable_file_shows_the_notice_and_the_good_state_comes_back() {
+    use std::os::unix::fs::PermissionsExt;
+    for kind in ["empty", "folder", "unreadable", "link"] {
+        // SAFETY: `geteuid` has no preconditions and cannot fail.
+        if kind == "unreadable" && unsafe { libc::geteuid() } == 0 {
+            continue;
+        }
+        let mut rig = Rig::with_files(|dir| {
+            let path = dir.join("vault2");
+            match kind {
+                "empty" => std::fs::write(&path, b"").unwrap(),
+                "folder" => std::fs::create_dir(&path).unwrap(),
+                "link" => std::os::unix::fs::symlink(dir.join("nowhere"), &path).unwrap(),
+                _ => {
+                    std::fs::write(&path, b"x").unwrap();
+                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o0)).unwrap();
+                }
+            }
+        });
+        assert_eq!(rig.page().shown.phase, Phase::Unreadable, "{kind}");
+        assert!(rig.says("Vault found, but it cannot be read"), "{kind}");
+        assert!(!rig.says("No vault yet"), "{kind}");
+        // A good vault in its place is an ordinary locked vault.
+        let path = rig.app.secrets.path().unwrap().to_path_buf();
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        if std::fs::symlink_metadata(&path).unwrap().is_dir() {
+            std::fs::remove_dir(&path).unwrap();
+        } else {
+            std::fs::remove_file(&path).unwrap();
+        }
+        drop(crate::modules::secrets::session::testing::create(
+            &path, PASSWORD,
+        ));
+        rig.app.secrets_page_refresh();
+        assert_eq!(rig.page().shown.phase, Phase::Locked, "{kind}");
+        assert!(rig.page().shown.unreadable.is_none());
+    }
+}
+
+#[test]
+fn the_notice_is_in_german_and_masks_the_path_in_presentation_mode() {
+    let rig = Rig::with_files(damaged_legacy);
+    let path = rig.app.secrets.legacy_path().unwrap().display().to_string();
+    set_language(Lang::De);
+    for wide in [false, true] {
+        let seen = rig.seen(wide).join("\n");
+        assert!(
+            seen.contains("Tresor gefunden, aber nicht lesbar"),
+            "{seen}"
+        );
+        assert!(seen.contains(&path), "{seen}");
+        assert!(!seen.contains("Vault found"), "{seen}");
+        assert!(!seen.contains("Noch kein Tresor"), "{seen}");
+    }
+    // The folder of the path is the user's name here: presentation mode masks it.
+    crate::present_view::set(Some(masker()));
+    let seen = rig.seen(false).join("\n");
+    crate::present_view::set(None);
+    set_language(Lang::En);
+    assert!(
+        seen.contains("Tresor gefunden, aber nicht lesbar"),
+        "{seen}"
+    );
+    assert!(!seen.contains("/admin/"), "{seen}");
+    assert!(!seen.contains(&path), "{seen}");
+}
+
+#[test]
+fn a_vault_of_3_0_that_waits_is_named_in_the_pill_and_creating_is_only_the_secondary_choice() {
+    let rig = Rig::with_files(|dir| {
+        drop(crate::modules::secrets::vault::test_vault(
+            &dir.join("vault"),
+        ));
+    });
+    assert_eq!(rig.page().shown.phase, Phase::NoVault);
+    assert!(rig.page().shown.legacy.is_some());
+    for lang in [Lang::En, Lang::De] {
+        set_language(lang);
+        crate::present_view::start_recording();
+        let element = super::page::header_action(rig.page());
+        let pill = crate::present_view::take_shown().join("\n");
+        assert!(element.is_some());
+        let (pill_text, no_vault, create) = match lang {
+            Lang::En => (
+                "Vault of the earlier version found",
+                "No vault yet",
+                "Create vault …",
+            ),
+            Lang::De => (
+                "Tresor der früheren Version gefunden",
+                "Noch kein Tresor",
+                "Tresor anlegen …",
+            ),
+        };
+        assert!(pill.contains(pill_text), "{pill}");
+        assert!(!pill.contains(no_vault), "{pill}");
+        let seen = rig.seen(false).join("\n");
+        assert!(!seen.contains(create) && !seen.contains(no_vault), "{seen}");
+        // The banner (not in the recorded page text) has the secondary way, see the dialogs.
+        assert!(rig.page().dialogs.banner(&rig.page().shown).is_some());
+    }
+    set_language(Lang::En);
+    // Without a vault of 3.0 the ordinary page is back.
+    let mut plain = Rig::new();
+    assert!(plain.says("Create vault …"));
+    plain.make_vault(false);
+}
+
+#[test]
+fn after_a_failed_unlock_the_password_field_gets_the_keyboard_back() {
+    use crate::modules::secrets::app::How;
+    use crate::modules::secrets::settings::{PASSWORD_FIELD, RECOVERY_FIELD};
+    let mut rig = Rig::new();
+    rig.make_vault(false);
+    rig.lock();
+    // The notice with the reason shifts the form in the widget tree: the field is focused by id.
+    assert_eq!(
+        rig.app.secrets_refocus(How::Unlocked, true),
+        Some(PASSWORD_FIELD)
+    );
+    rig.msg(Msg::Options(true));
+    assert_eq!(
+        rig.app.secrets_refocus(How::Unlocked, true),
+        Some(RECOVERY_FIELD)
+    );
+    assert_eq!(rig.app.secrets_refocus(How::Unlocked, false), None);
+    assert_eq!(rig.app.secrets_refocus(How::Created, true), None);
 }
 
 // ----- unlock and lock ------------------------------------------------------------------------

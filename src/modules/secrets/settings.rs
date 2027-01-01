@@ -159,6 +159,8 @@ pub enum Phase {
     Unavailable,
     #[default]
     NoVault,
+    /// A vault file is there but cannot be read: the page says so (`Shown::unreadable`).
+    Unreadable,
     Locked,
     Unlocked,
 }
@@ -234,6 +236,8 @@ pub struct Shown {
     pub calibrated: Vec<(KdfParams, Option<Duration>)>,
     /// A vault of 3.0 that can be taken over (while there is no vault of 3.1).
     pub legacy: Option<LegacyInfo>,
+    /// The vault file that cannot be read (with [`Phase::Unreadable`]).
+    pub unreadable: Option<UnreadableFile>,
     /// The copy of the old vault made by the import.
     pub import_backup: Option<String>,
     /// The folder of the backups and whether one is written every week.
@@ -242,6 +246,14 @@ pub struct Shown {
     pub extras: crate::modules::secrets::vaultui::extras::ExtrasShown,
     /// A quick unlock is possible now: the mode and the minutes it stays possible.
     pub quick: Option<(QuickMode, u32)>,
+}
+
+/// A vault file that is there but cannot be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadableFile {
+    pub path: String,
+    /// It is the vault file of 3.0 (a new vault can still be made next to it).
+    pub legacy: bool,
 }
 
 /// The editor of one secret.

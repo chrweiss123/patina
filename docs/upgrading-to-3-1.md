@@ -43,9 +43,19 @@ A wrong password changes nothing but the copy. A failed takeover removes the new
 the old vault as it was. After a takeover, or when the new vault exists, nothing is offered again,
 and a second takeover is refused. The old file and its copy are kept on purpose; delete them
 yourself once the new vault works. If the encrypted part of the old file is damaged, the
-takeover says so (wrong password or damaged file) and changes nothing. If its header is damaged,
-Patina does not recognise the file as a vault and offers to make a new one; the old file stays
-where it is.
+takeover says so (wrong password or damaged file) and changes nothing. If its header is damaged
+or the file is cut off, the Secrets page does not say "no vault": it says "Vault found, but it
+cannot be read" with the path of the file, and a toast says so once per start. Patina does not
+change the file. The page offers to make a new vault next to it (`secrets/vault2`); the old file
+stays where it is. The same notice appears for a vault of 3.1 (`secrets/vault2`) that is damaged,
+cut off, empty, not a normal file or not readable for you; there no new vault is offered (it
+would have to replace the file), only "Restore a backup …", which keeps the damaged file under
+a new name (`vault2.vor-restore-…`).
+
+Creating, taking over and restoring a vault never replace a file that is there: a file at the
+place of the new vault (also one that appears while the key is derived) is left as it is, the
+action stops with "A vault exists already.", and every copy Patina keeps (`.vor-3.1`,
+`.vor-restore-…`, `.prev`, backups) takes the first free name.
 
 ## Going back
 

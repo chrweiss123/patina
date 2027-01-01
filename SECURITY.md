@@ -1769,6 +1769,11 @@ store's. It does not hide that a vault exists, nor its rough size.
 Patina 3.1 stores the vault in a new format ([description](docs/vault-format.md)); the file of
 3.0 is imported once and never changed or deleted (a copy `vault.vor-3.1` is made first).
 
+- **Nothing is replaced.** Creating a vault, taking over the vault of 3.0, restoring a backup and every
+  copy Patina keeps (`.vor-3.1`, `.vor-restore-…`, `.prev`, the backups) take their name atomically
+  (`renameat2` with `RENAME_NOREPLACE`) or stop: a file, a damaged vault, a folder or a link at the
+  place, also one that appears while the key is derived, is left as it is. A vault file that cannot be
+  read is shown as such with its path, never as "no vault", and nothing is offered that could replace it.
 - **Keys.** A random 256-bit vault key; each lock (password, recovery code, one per security key) holds
   its own sealed copy, so changing the password or the preset re-seals the locks and nothing else. Each
   entry is sealed under sub-keys of its own (HKDF-SHA-512, a fresh 256-bit salt per entry and write,

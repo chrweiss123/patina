@@ -24,9 +24,9 @@ use patina_settings::Value;
 use crate::focus::{self, Spec};
 use crate::i18n::{count_text, fill, tr};
 use crate::modules::secrets::settings::{
-    approval_label, Busy, Editor, Field, Msg, Phase, Row, State, Typed, KEY_FILE_FIELD, MAX_ROWS,
-    NAME_FIELD, NOTE_FIELD, PASSWORD_FIELD, RECOVERY_FIELD, RENAME_FIELD, SEARCH_FIELD, USED_FIELD,
-    USER_FIELD, VALUE_FIELD,
+    approval_label, Busy, Editor, Field, Msg, Phase, Row, State, Typed, UnreadableFile,
+    KEY_FILE_FIELD, MAX_ROWS, NAME_FIELD, NOTE_FIELD, PASSWORD_FIELD, RECOVERY_FIELD, RENAME_FIELD,
+    SEARCH_FIELD, USED_FIELD, USER_FIELD, VALUE_FIELD,
 };
 use crate::modules::secrets::sources::page as src;
 use crate::modules::secrets::sources::SourceKind;
@@ -213,7 +213,12 @@ pub fn header_action<'a>(state: &State) -> Option<Element<'a, Message>> {
     let look = ui::tokens();
     let (text, hue) = match state.shown.phase {
         Phase::Unavailable => return None,
+        Phase::NoVault if state.shown.legacy.is_some() => (
+            tr("Vault of the earlier version found").to_owned(),
+            Hue::Info,
+        ),
         Phase::NoVault => (tr("No vault yet").to_owned(), Hue::Neutral),
+        Phase::Unreadable => (tr("Vault not readable").to_owned(), Hue::Warning),
         Phase::Locked => (tr("Vault locked").to_owned(), Hue::Warning),
         Phase::Unlocked => (
             match state.shown.info.minutes_left {
@@ -351,6 +356,36 @@ fn no_vault_card<'a>() -> Element<'a, Message> {
             Kind::Primary,
             Some(open(Open::Create)),
         ))
+        .into()
+}
+
+/// A vault file that is there but cannot be read: never the "no vault" page. Nothing here
+/// changes the file: a new vault is offered only next to a damaged file of 3.0 (another
+/// name), and a restore keeps the damaged file under a new name.
+fn unreadable_notice(file: &UnreadableFile) -> Element<'_, Message> {
+    let look = ui::tokens();
+    let (text, actions) = if file.legacy {
+        (
+            tr("{path}\nThis is the vault file of the earlier version. It is damaged, cut off or cannot be read. Patina did not change it and will not. A new vault can be made next to it; the old file stays where it is."),
+            press(
+                tr("Create a new vault …"),
+                Kind::Secondary,
+                Some(open(Open::Create)),
+            ),
+        )
+    } else {
+        (
+            tr("{path}\nThis file is damaged, cut off, no regular file, or you may not read it. Patina did not change it, and no new vault is made over it. Restore a backup (the file is kept under a new name), or move the file away yourself."),
+            press(
+                tr("Restore a backup …"),
+                Kind::Secondary,
+                Some(open(Open::Restore)),
+            ),
+        )
+    };
+    ui::Notice::new(Severity::Warning, fill(text, &[("path", &file.path)]))
+        .title(tr("Vault found, but it cannot be read"))
+        .action(row![actions].spacing(look.space.m))
         .into()
 }
 
@@ -1213,7 +1248,17 @@ pub fn view<'a>(state: &'a State, v: &View<'a>, removing: &[String]) -> Element<
             tr("Patina has no data folder here, so there can be no vault."),
         )),
         Phase::NoVault => {
-            main.push(no_vault_card());
+            // A vault of 3.0 waits: the banner asks, and "Create a new vault instead" there is
+            // the only way to a new one.
+            if state.shown.legacy.is_none() {
+                main.push(no_vault_card());
+            }
+            side.push(scripts_card(state, v));
+        }
+        Phase::Unreadable => {
+            if let Some(file) = &state.shown.unreadable {
+                top.push(unreadable_notice(file));
+            }
             side.push(scripts_card(state, v));
         }
         Phase::Locked => {

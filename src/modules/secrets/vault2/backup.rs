@@ -89,14 +89,20 @@ impl Vault {
             &mut |_, _| {},
         )?;
         let base = format!("patina-vault-{}", stamp(super::vault::now_unix()));
-        let mut path = dir.join(format!("{base}.pvault"));
-        let mut n = 1;
-        while std::fs::symlink_metadata(&path).is_ok() {
-            path = dir.join(format!("{base}-{n}.pvault"));
-            n += 1;
+        // The name is taken by the write itself: two backups in one second, or a file that
+        // appears now, move on to the next name and never replace one.
+        for n in 0..1000 {
+            let path = if n == 0 {
+                dir.join(format!("{base}.pvault"))
+            } else {
+                dir.join(format!("{base}-{n}.pvault"))
+            };
+            match store::write_file_in_folder(&path, &file) {
+                Err(Error::Exists) => {}
+                done => return done.map(|()| path),
+            }
         }
-        store::write_file_in_folder(&path, &file)?;
-        Ok(path)
+        Err(Error::Exists)
     }
 
     /// Restores `backup` as the vault at `target` (blocking). The backup is checked completely
@@ -136,19 +142,14 @@ impl Vault {
                 if let Ok(parsed) = format::parse(&old, &env.policy) {
                     state.counter = state.counter.max(parsed.state.counter);
                 }
-                // Never over an earlier copy: two restores in one second keep both.
-                let base = format!(".vor-restore-{}", stamp(super::vault::now_unix()));
-                let mut kept = suffixed(target, &base);
-                for n in 1..1000 {
-                    if std::fs::symlink_metadata(&kept).is_err() {
-                        break;
-                    }
-                    kept = suffixed(target, &format!("{base}-{n}"));
-                }
-                if std::fs::symlink_metadata(&kept).is_ok() {
-                    return Err(Error::Exists);
-                }
-                store::write_file(&kept, &old)?;
+                store::keep_copy(
+                    &suffixed(
+                        target,
+                        &format!(".vor-restore-{}", stamp(super::vault::now_unix())),
+                    ),
+                    &old,
+                    false,
+                )?;
                 Some(store::sha256(&old))
             }
             Err(Error::NoVault) => None,

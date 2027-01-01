@@ -58,25 +58,6 @@ pub struct Migrated {
     pub backup: PathBuf,
 }
 
-fn free_backup_name(old: &Path, bytes: &[u8]) -> Result<(PathBuf, bool), Error> {
-    for n in 0..100 {
-        let suffix = if n == 0 {
-            ".vor-3.1".to_owned()
-        } else {
-            format!(".vor-3.1.{n}")
-        };
-        let path = suffixed(old, &suffix);
-        match store::read_file(&path) {
-            Err(Error::NoVault) => return Ok((path, false)),
-            // The same bytes are there already: that is the copy.
-            Ok(existing) if existing == bytes => return Ok((path, true)),
-            Ok(_) => continue,
-            Err(err) => return Err(err),
-        }
-    }
-    Err(Error::Exists)
-}
-
 /// Imports the vault at `old_path` into a new one at `new_path` (blocking: Argon2id twice, and
 /// the security key if the old vault has one). `password` opens the old vault and becomes the
 /// password of the new one; the new vault gets `cipher` and the key derivation `kdf`.
@@ -94,10 +75,8 @@ pub fn migrate_legacy(
     }
     let bytes = store::read_file(old_path)?;
     vault::legacy_header(&bytes).ok_or(Error::NotLegacy)?;
-    let (backup, exists) = free_backup_name(old_path, &bytes)?;
-    if !exists {
-        store::write_file(&backup, &bytes)?;
-    }
+    // The first free name; the same bytes there already are the copy. Nothing is replaced.
+    let backup = store::keep_copy(&suffixed(old_path, ".vor-3.1"), &bytes, true)?;
     let old = vault::legacy_entries(&bytes, password, fido).map_err(legacy_error)?;
     // The security key of the old vault stays a requirement of the new one (same credential,
     // same salt, so the same answer): taking over never opens the vault to the password alone.
@@ -117,13 +96,11 @@ pub fn migrate_legacy(
             (Some(factor), Some(Known(secret)))
         }
     };
-    // Whether the file at `new_path` is this call's own: only then does a failure remove it
-    // (another process may have made a vault there since the check above).
-    let mut made = false;
+    // A failing create leaves nothing of ours at `new_path` (it may be somebody else's file by
+    // now): only what this call wrote is removed below.
+    let (mut vault, code) =
+        Vault::create(env.clone(), new_path, password, cipher, kdf, factor, "")?;
     let result = (|| -> Result<(Vault, RecoveryCode), Error> {
-        let (mut vault, code) =
-            Vault::create(env.clone(), new_path, password, cipher, kdf, factor, "")?;
-        made = true;
         vault.import(old.clone(), progress)?;
         // Read it back from the disk, not from memory.
         let file = store::read_file(new_path)?;
@@ -150,9 +127,7 @@ pub fn migrate_legacy(
             backup,
         }),
         Err(err) => {
-            if made {
-                let _ = std::fs::remove_file(new_path);
-            }
+            let _ = std::fs::remove_file(new_path);
             Err(err)
         }
     }

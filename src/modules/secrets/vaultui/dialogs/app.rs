@@ -80,6 +80,13 @@ impl App {
     }
 
     /// A new job starts: the outcome of the last one is not the answer to it.
+    /// The password typed into the dialog is wiped (after a takeover that failed).
+    pub(crate) fn dialog_wipe_password(&mut self) {
+        if let Some(dialogs) = self.dialogs_mut() {
+            dialogs.form.password.clear();
+        }
+    }
+
     fn dialog_fresh(&mut self) {
         self.secrets_ui.result = None;
         self.secrets_ui.recovery_code = None;
@@ -288,6 +295,15 @@ impl App {
         if !self.secrets_on()
             || (self.secrets_ui.migration_toasted && self.secrets_ui.migration_opened)
         {
+            return Task::none();
+        }
+        if matches!(self.secrets.state(), VaultState::Unreadable(_)) {
+            // No question to ask (nothing can be taken over): the toast says where to look.
+            self.secrets_ui.migration_toasted = true;
+            self.secrets_ui.migration_opened = true;
+            self.show_toast(
+                tr("Vault found, but it cannot be read. Settings → Secrets says more.").to_owned(),
+            );
             return Task::none();
         }
         if self.secrets.legacy_info().is_none() {

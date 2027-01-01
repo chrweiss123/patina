@@ -156,6 +156,13 @@ unlocked · locks in 8 min") and **Lock**.
 **No vault yet.** The page offers **Create vault …**, which opens the [dialog](#dialogs-of-the-vault)
 with the protection levels. If Patina finds the vault of 3.0, a banner asks whether to take it over.
 
+**Vault found, but it cannot be read.** A vault file is there (the vault of 3.1, or the file of
+3.0) but it is damaged, cut off, empty, not a normal file, or you may not read it. The notice
+names the path and the page shows no "no vault" and no **Create vault …**: Patina never makes
+a vault over a file that is there. Next to a damaged file of 3.0 a new vault can be made (the old
+file stays untouched); for a damaged vault of 3.1 the notice offers **Restore a backup …**, which
+keeps the damaged file as `vault2.vor-restore-…`. In presentation mode the path is masked.
+
 **Locked.** The password (and a touch of the security key, if the vault has one) opens it:
 **Unlock**, or Enter in the field. "Key file or recovery code …" opens the other ways in. With
 "Quick unlock" switched on in [Locking & notices](secrets-locking.md), a button opens the vault

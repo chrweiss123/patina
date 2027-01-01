@@ -435,6 +435,17 @@ impl App {
                         .map(|dialog| dialog.secrets.shown.clone())
                         .unwrap_or_default()
                 },
+                VaultState::Unreadable(_) => Shown {
+                    phase: Phase::Unreadable,
+                    unreadable: self.secrets.unreadable_path().map(|(path, which)| {
+                        settings_secrets::UnreadableFile {
+                            path: path.display().to_string(),
+                            legacy: which == crate::modules::secrets::session::Which::Legacy,
+                        }
+                    }),
+                    job,
+                    ..Shown::default()
+                },
                 VaultState::NoVault | VaultState::MigrationPending(_) => Shown {
                     job,
                     ..Shown::default()
@@ -485,6 +496,18 @@ impl App {
             self.secrets_finished(tr("There is no vault yet."), true);
             return Task::none();
         };
+        // Nothing is made over a file that is there (also one the page does not offer to
+        // replace); the vault itself refuses again at the moment it writes.
+        if matches!(
+            self.secrets.state(),
+            VaultState::Locked
+                | VaultState::Busy
+                | VaultState::Unlocked
+                | VaultState::Unreadable(crate::modules::secrets::session::Which::Current)
+        ) {
+            self.secrets_finished(&Error::Exists.to_string(), true);
+            return Task::none();
+        }
         self.secrets_ui.working = Some(Working::Creating);
         let fido = self.secrets_fido();
         let make = move || {
@@ -952,10 +975,14 @@ impl App {
                 let Some(result) = result.take() else {
                     return Task::none();
                 };
+                let refocus = self.secrets_refocus(how, result.is_err());
                 self.secrets_opened(how, result);
                 // How long one unlock takes with the vault's own settings.
                 self.secrets_page_refresh();
-                return self.secrets_measure_next();
+                return Task::batch([
+                    self.secrets_measure_next(),
+                    refocus.map_or_else(Task::none, iced::widget::operation::focus),
+                ]);
             }
             Msg::Measured(params, time) => {
                 self.secrets_ui.measuring = false;
@@ -991,6 +1018,21 @@ impl App {
         }
         self.secrets_page_refresh();
         Task::none()
+    }
+
+    /// The field that gets the keyboard back after a failed unlock. The notice with the reason
+    /// appears above the form and shifts it in the widget tree, so the text field loses its real
+    /// focus while the ring still shows it: it is given back by id.
+    pub(crate) fn secrets_refocus(&self, how: How, failed: bool) -> Option<&'static str> {
+        let page = self
+            .settings_dialog
+            .as_ref()
+            .map(|dialog| &dialog.secrets)?;
+        (failed && how == How::Unlocked && !page.dialogs.is_open()).then_some(if page.options {
+            settings_secrets::RECOVERY_FIELD
+        } else {
+            settings_secrets::PASSWORD_FIELD
+        })
     }
 
     /// A job ended: the vault is back (or wiped, if the vault locked meanwhile).
@@ -1130,6 +1172,8 @@ impl App {
             Err(err) => {
                 if how == How::Imported {
                     self.secrets_ui.import.error = Some(err.to_string());
+                    // The password was wrong (or the file is): it is typed again, not edited.
+                    self.dialog_wipe_password();
                 }
                 self.secrets_finished(&err.to_string(), true);
             }
