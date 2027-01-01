@@ -26,6 +26,47 @@ pub fn saved() -> Vec<HostList> {
         .unwrap_or_default()
 }
 
+/// The hosts and users of the host lists.
+pub fn listed_names(lists: &[HostList]) -> (Vec<String>, Vec<String>) {
+    let mut hosts = Vec::new();
+    let mut users = Vec::new();
+    for list in lists {
+        if let crate::hosts::lists::ListUser::Other(user) = &list.user {
+            users.push(user.clone());
+        }
+        for entry in &list.hosts {
+            hosts.push(entry.host.clone());
+            users.extend(entry.user.clone());
+        }
+    }
+    (hosts, users)
+}
+
+/// The host and user names of the saved lists and the aliases and users of `~/.ssh/config`
+/// (read here, never with `ssh -G`): presentation mode masks them, and so does the report.
+pub fn stored_names() -> (Vec<String>, Vec<String>) {
+    names_of(&saved(), &crate::hosts::ssh_config::SshConfigSource::new())
+}
+
+fn names_of(
+    lists: &[HostList],
+    ssh: &crate::hosts::ssh_config::SshConfigSource,
+) -> (Vec<String>, Vec<String>) {
+    let (mut hosts, mut users) = listed_names(lists);
+    let named = ssh.names();
+    hosts.extend(named.hosts);
+    users.extend(named.users);
+    (hosts, users)
+}
+
+/// Tests: the names of an ssh config given by `source` (and no saved lists).
+#[cfg(test)]
+pub fn names_of_for_test(
+    source: &crate::hosts::ssh_config::SshConfigSource,
+) -> (Vec<String>, Vec<String>) {
+    names_of(&[], source)
+}
+
 fn open(path: &Path) -> Result<InventoryApp, String> {
     open_with(path, None)
 }

@@ -82,6 +82,16 @@ impl SshConfigSource {
     }
 }
 
+impl SshConfigSource {
+    /// The host and user names of the config file and its includes ([`read_names`]).
+    pub fn names(&self) -> Named {
+        match (&self.config, &self.ssh_dir) {
+            (Some(config), Some(ssh_dir)) => read_names(config, ssh_dir, self.home.as_deref()),
+            _ => Named::default(),
+        }
+    }
+}
+
 impl HostSource for SshConfigSource {
     fn id(&self) -> &str {
         SOURCE_SSH
@@ -126,12 +136,104 @@ pub fn read_config(
         hosts: Vec::new(),
         index: HashMap::new(),
         seen: HashSet::new(),
+        named: Named::default(),
     };
     if let Ok(canonical) = config.canonicalize() {
         reader.seen.insert(canonical);
     }
     reader.parse(&text, 0);
     Ok(reader.hosts)
+}
+
+/// Every host and user name a config and its includes mention, in any block (wildcard `Host`
+/// and `Match` blocks too): the `Host` names, `HostName`, the hops of `ProxyJump` and every
+/// `User`. For masking names, not for connecting (a missing file means none).
+pub fn read_names(config: &Path, ssh_dir: &Path, home: Option<&Path>) -> Named {
+    let Ok(Some(text)) = super::files::read_bounded(config, MAX_FILE_BYTES) else {
+        return Named::default();
+    };
+    let mut reader = Reader {
+        ssh_dir,
+        home,
+        hosts: Vec::new(),
+        index: HashMap::new(),
+        seen: HashSet::new(),
+        named: Named::default(),
+    };
+    if let Ok(canonical) = config.canonicalize() {
+        reader.seen.insert(canonical);
+    }
+    reader.parse(&text, 0);
+    let mut named = reader.named;
+    for host in reader.hosts {
+        named.hosts.push(host.name);
+        named.users.extend(host.user);
+    }
+    named
+}
+
+/// The names of [`read_names`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Named {
+    pub hosts: Vec<String>,
+    pub users: Vec<String>,
+}
+
+/// The most names of one kind kept.
+const MAX_NAMES: usize = 2048;
+
+impl Named {
+    fn host(&mut self, name: &str) {
+        let name = name.trim().trim_matches(['[', ']']);
+        // `%h` and friends are no names; a name is short text without blanks.
+        if !name.is_empty()
+            && name.len() <= 253
+            && !name.contains(['%', '*', '?', '!', '$'])
+            && !name.chars().any(|c| c.is_whitespace() || c.is_control())
+            && self.hosts.len() < MAX_NAMES
+        {
+            self.hosts.push(name.to_owned());
+        }
+    }
+
+    fn user(&mut self, name: &str) {
+        if validate_user(name) && self.users.len() < MAX_NAMES {
+            self.users.push(name.to_owned());
+        }
+    }
+
+    /// The hops of a `ProxyJump` value: `[user@]host[:port]` or `ssh://…`, comma separated.
+    fn jump(&mut self, value: &str) {
+        for hop in value.split(',') {
+            let hop = hop.trim().trim_start_matches("ssh://");
+            if hop.eq_ignore_ascii_case("none") {
+                continue;
+            }
+            let hop = hop.split('/').next().unwrap_or(hop);
+            let (user, rest) = match hop.rsplit_once('@') {
+                Some((user, rest)) => (Some(user), rest),
+                None => (None, hop),
+            };
+            if let Some(user) = user {
+                self.user(user);
+            }
+            // A port after the host (not the colons of an IPv6 address).
+            let host = match rest.rsplit_once(':') {
+                Some((host, port))
+                    if host.ends_with(']') && port.bytes().all(|b| b.is_ascii_digit()) =>
+                {
+                    host
+                }
+                Some((host, port))
+                    if !host.contains(':') && port.bytes().all(|b| b.is_ascii_digit()) =>
+                {
+                    host
+                }
+                _ => rest,
+            };
+            self.host(host);
+        }
+    }
 }
 
 struct Reader<'a> {
@@ -142,6 +244,8 @@ struct Reader<'a> {
     index: HashMap<String, usize>,
     /// Canonical paths of all files read so far.
     seen: HashSet<PathBuf>,
+    /// The names of every block (for [`read_names`]).
+    named: Named,
 }
 
 /// The block a line belongs to.
@@ -170,7 +274,20 @@ impl Reader<'_> {
                     }
                 }
                 "match" => block = Block::Match,
+                "hostname" => {
+                    if let Some(name) = args.first() {
+                        self.named.host(name);
+                    }
+                }
+                "proxyjump" => {
+                    if let Some(value) = args.first() {
+                        self.named.jump(value);
+                    }
+                }
                 "user" => {
+                    if let Some(user) = args.first() {
+                        self.named.user(user);
+                    }
                     // Only the first `User` of a block counts.
                     if let Block::Host {
                         names,
@@ -672,6 +789,63 @@ Host plain
                 host("plain", None),
             ]
         );
+    }
+
+    #[test]
+    fn every_name_a_config_mentions_is_found_for_masking() {
+        let dir = TempDir::new();
+        let ssh = dir.path().join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        std::fs::write(
+            ssh.join("extra"),
+            "Host inc\n  HostName inc.internal.example\n  User incuser\n",
+        )
+        .unwrap();
+        std::fs::write(
+            ssh.join("config"),
+            "Include extra\n\
+             Host *.corp.example !bad\n  User wildcard-user\n\
+             Match host x\n  User match-user\n\
+             Host web db\n  HostName 10.1.2.3\n  HostName=%h.example\n  User deploy\n\
+             Host far\n  ProxyJump jumper@hop-1.example:2222,ssh://hop-2.example,[2001:db8::7]:22,none\n",
+        )
+        .unwrap();
+        let named = read_names(&ssh.join("config"), &ssh, Some(dir.path()));
+        for host in [
+            "web",
+            "db",
+            "far",
+            "inc",
+            "10.1.2.3",
+            "inc.internal.example",
+            "hop-1.example",
+            "hop-2.example",
+            "2001:db8::7",
+        ] {
+            assert!(
+                named.hosts.iter().any(|h| h == host),
+                "{host}: {:?}",
+                named.hosts
+            );
+        }
+        for user in ["wildcard-user", "match-user", "deploy", "jumper", "incuser"] {
+            assert!(
+                named.users.iter().any(|u| u == user),
+                "{user}: {:?}",
+                named.users
+            );
+        }
+        // No pattern, no `%h`, no "none".
+        assert!(
+            !named
+                .hosts
+                .iter()
+                .any(|h| h.contains(['*', '%', '!']) || h == "none"),
+            "{:?}",
+            named.hosts
+        );
+        // A missing file or a source without paths: nothing.
+        assert_eq!(read_names(&ssh.join("none"), &ssh, None), Named::default());
     }
 
     #[test]

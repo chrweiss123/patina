@@ -646,6 +646,17 @@ fn ipv6_address(text: &str, range: Range<usize>) -> Option<Range<usize>> {
         .rsplit_once('.')
         .filter(|(_, port)| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
         .map(|(address, _)| start..start + address.len());
+    // A port after a full address without brackets (`2001:db8:0:0:0:0:0:1:22`): nine groups.
+    let without_group_port = trimmed
+        .rsplit_once(':')
+        .filter(|(address, port)| {
+            address.matches(':').count() == 7
+                && !address.contains("::")
+                && !port.is_empty()
+                && port.len() <= 5
+                && port.bytes().all(|b| b.is_ascii_digit())
+        })
+        .map(|(address, _)| start..start + address.len());
     // A name ending in hex letters before a colon (`src:2001:db8::5`): the address follows
     // the colon.
     let after_name = trimmed
@@ -658,6 +669,7 @@ fn ipv6_address(text: &str, range: Range<usize>) -> Option<Range<usize>> {
         .map(|(name, _)| start + name.len() + 1..range.end);
     std::iter::once(range)
         .chain(without_port)
+        .chain(without_group_port)
         .chain(after_name)
         .find(usable)
 }
@@ -670,39 +682,88 @@ fn user_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_' || c == '-'
 }
 
-/// Where the names occur in `text` as whole names (ASCII case ignored): the characters next
-/// to a find are no name characters (`part`); a dot after it counts as the end of a sentence
-/// when no name character follows the dot.
-fn known_names(text: &str, names: &[String], part: fn(char) -> bool) -> Vec<Range<usize>> {
-    let bytes = text.as_bytes();
-    let mut found = Vec::new();
-    for name in names {
-        let needle = name.as_bytes();
-        if needle.is_empty() || needle.len() > bytes.len() {
-            continue;
+/// The length in bytes of the start of `text` that equals `folded` when both are lower-cased
+/// (by character, so `MÜLLER` is `müller`); `None` if it does not start with it.
+fn fold_prefix(text: &str, folded: &[char]) -> Option<usize> {
+    let mut wanted = folded.iter();
+    for (at, c) in text.char_indices() {
+        for lower in c.to_lowercase() {
+            if wanted.next() != Some(&lower) {
+                return None;
+            }
         }
-        let mut start = 0;
-        while start + needle.len() <= bytes.len() {
-            let end = start + needle.len();
-            if bytes[start..end].eq_ignore_ascii_case(needle)
-                && text.is_char_boundary(start)
-                && text.is_char_boundary(end)
-            {
-                let before = text[..start].chars().next_back();
-                let mut rest = text[end..].chars();
-                let after = rest.next();
-                let ends = match after {
-                    None => true,
-                    Some('.') => !rest.next().is_some_and(part),
-                    Some(c) => !part(c),
-                };
-                if !before.is_some_and(part) && ends {
-                    found.push(start..end);
-                    start = end;
-                    continue;
+        if wanted.as_slice().is_empty() {
+            return Some(at + c.len_utf8());
+        }
+    }
+    None
+}
+
+/// Where `names` occur in `text` at all, inside longer words too (case ignored, also beyond
+/// ASCII); sorted, disjoint. For names that are long enough not to be words of their own.
+pub(crate) fn embedded_names(text: &str, names: &[String]) -> Vec<Range<usize>> {
+    let mut found: Vec<Range<usize>> = Vec::new();
+    for name in names {
+        let folded: Vec<char> = name.chars().flat_map(char::to_lowercase).collect();
+        let Some(&first) = folded.first() else {
+            continue;
+        };
+        for (start, c) in text.char_indices() {
+            if c.to_lowercase().next() == Some(first) {
+                if let Some(length) = fold_prefix(&text[start..], &folded) {
+                    found.push(start..start + length);
                 }
             }
-            start += 1;
+        }
+    }
+    found.sort_by_key(|range| (range.start, std::cmp::Reverse(range.end)));
+    let mut merged: Vec<Range<usize>> = Vec::with_capacity(found.len());
+    for range in found {
+        match merged.last_mut() {
+            Some(last) if range.start < last.end => last.end = last.end.max(range.end),
+            _ => merged.push(range),
+        }
+    }
+    merged
+}
+
+/// Where the names occur in `text` as whole names (case ignored, also beyond ASCII): the
+/// characters next to a find are no name characters (`part`); a dot after it counts as the end
+/// of a sentence when no name character follows the dot.
+fn known_names(text: &str, names: &[String], part: fn(char) -> bool) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    for name in names {
+        let folded: Vec<char> = name.chars().flat_map(char::to_lowercase).collect();
+        let Some(&first) = folded.first() else {
+            continue;
+        };
+        let mut start = 0;
+        while start < text.len() {
+            let c = text[start..].chars().next().unwrap_or_default();
+            let next = start + c.len_utf8().max(1);
+            if c.to_lowercase().next() != Some(first) {
+                start = next;
+                continue;
+            }
+            let Some(length) = fold_prefix(&text[start..], &folded) else {
+                start = next;
+                continue;
+            };
+            let end = start + length;
+            let before = text[..start].chars().next_back();
+            let mut rest = text[end..].chars();
+            let after = rest.next();
+            let ends = match after {
+                None => true,
+                Some('.') => !rest.next().is_some_and(part),
+                Some(c) => !part(c),
+            };
+            if !before.is_some_and(part) && ends {
+                found.push(start..end);
+                start = end;
+                continue;
+            }
+            start = next;
         }
     }
     found
@@ -739,6 +800,49 @@ mod tests {
                 "{category:?}: {input}"
             );
         }
+    }
+
+    #[test]
+    fn a_port_after_a_full_ipv6_address_without_brackets_is_no_part_of_it() {
+        assert_eq!(
+            redacted(&[Category::Ip], "connect 2001:db8:0:0:0:0:0:17:22 refused"),
+            "connect [IP-1]:22 refused"
+        );
+        assert_eq!(
+            redacted(&[Category::Ip], "from fe80:0:0:0:1c2b:3dff:fe4e:5f60:2222"),
+            "from [IP-1]:2222"
+        );
+        // A full address is a full address, and a time is not.
+        assert_eq!(
+            redacted(&[Category::Ip], "up 2001:db8:0:0:0:0:0:17 at 10:30:00"),
+            "up [IP-1] at 10:30:00"
+        );
+    }
+
+    #[test]
+    fn known_names_match_in_any_case_also_beyond_ascii() {
+        let mut redactor = Redactor::new(Options {
+            categories: [Category::User, Category::Host].into_iter().collect(),
+            known_users: vec!["Jörg".into(), "ÅSA".into(), "İrem".into()],
+            known_hosts: vec!["Büro-PC".into()],
+            ..Options::default()
+        });
+        assert_eq!(
+            redactor.line("JÖRG, jörg and åsa on büro-pc; Jörgen is another; İREM"),
+            "[USER-1], [USER-1] and [USER-2] on [HOST-1]; Jörgen is another; [USER-3]"
+        );
+    }
+
+    #[test]
+    fn embedded_names_are_found_inside_words_and_merged() {
+        let names = ["mira".to_owned(), "mirakov".to_owned(), "MÜLLER".to_owned()];
+        let text = "x-mirakov-y, Mira, müllerbau and nothing";
+        let found: Vec<&str> = embedded_names(text, &names)
+            .into_iter()
+            .map(|range| &text[range])
+            .collect();
+        assert_eq!(found, ["mirakov", "Mira", "müller"]);
+        assert!(embedded_names("plain", &[String::new()]).is_empty());
     }
 
     #[test]

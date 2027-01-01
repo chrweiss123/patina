@@ -607,8 +607,10 @@ fn hostile_or_old_column_values_are_clamped() {
     let report = crate::config::parse(&format!("[secrets]\ntable_columns = [{many}]\n"));
     assert_eq!(report.settings.secrets.table_columns, ["user"]);
     // Settings built in memory are clamped too.
-    let mut settings = crate::modules::secrets::session::settings::SecretSettings::default();
-    settings.table_columns = vec!["x".into(), "level".into(), "level".into()];
+    let settings = crate::modules::secrets::session::settings::SecretSettings {
+        table_columns: vec!["x".into(), "level".into(), "level".into()],
+        ..Default::default()
+    };
     assert_eq!(settings.clamped().table_columns, ["level"]);
 }
 

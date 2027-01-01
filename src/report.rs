@@ -21,7 +21,7 @@ use iced::widget::{column, container, row, scrollable};
 use iced::{Alignment, Element, Length};
 
 use crate::i18n::{fill, tr};
-use crate::modules::case::evidence::redact::{Category, Options, Redactor};
+use crate::modules::case::evidence::redact::{compile_custom, Category, Options, Redactor};
 use crate::settings_pages::{button_of, field, muted, tick};
 use crate::settings_ui::Message;
 use crate::theme::ButtonKind;
@@ -190,6 +190,8 @@ impl State {
 #[derive(Clone, Debug, Default)]
 pub struct Known {
     pub home: Option<String>,
+    /// The home folder with links resolved (the log may name either).
+    pub home_real: Option<String>,
     pub user: Option<String>,
     pub host: Option<String>,
     /// The host and user names Patina knows besides this computer's (inventory, tunnels, the
@@ -214,8 +216,13 @@ impl Known {
             .filter(|user| !user.is_empty());
         let host =
             Some(crate::snippet_scope::local_hostname().to_owned()).filter(|h| !h.is_empty());
+        let home = std::env::var("HOME").ok();
         Known {
-            home: std::env::var("HOME").ok(),
+            home_real: home
+                .as_deref()
+                .and_then(|home| std::fs::canonicalize(home).ok())
+                .map(|path| path.to_string_lossy().into_owned()),
+            home,
             user,
             host,
             ..Known::default()
@@ -223,14 +230,50 @@ impl Known {
     }
 }
 
+/// Own user and host names of at least this many characters are masked inside longer words too
+/// (`alice-laptop`, `/mnt/alice-backup`, a kernel build named after the user); shorter ones are
+/// real words (`ann`, `bob`) and only masked as whole names.
+const EMBEDDED_MIN_CHARS: usize = 5;
+/// The same for the other names Patina knows (saved lists, ssh config): more characters, as such
+/// a list may hold a name that is a word (`deploy` in `deployment`).
+const EMBEDDED_LISTED_MIN_CHARS: usize = 8;
+
+/// What the report masks besides the evidence redaction: hardware and machine ids, host names
+/// the redaction's pattern does not see (underscores, private and non-ASCII names), secrets in
+/// the query of a link and serial numbers. Each find becomes `[REDACTED]`.
+const EXTRA_PATTERNS: [&str; 11] = [
+    // MAC addresses (`aa:bb:cc:dd:ee:ff`, `aa-bb-…`, `aabb.ccdd.eeff`).
+    r"\b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\b",
+    r"\b[0-9A-Fa-f]{4}(?:\.[0-9A-Fa-f]{4}){2}\b",
+    // UUIDs (partitions, boot and network ids) and long hex ids (`/etc/machine-id`).
+    r"\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b",
+    r"\b[0-9A-Fa-f]{32,}\b",
+    // Serial numbers and asset tags as a tool prints them (`Serial Number: XYZ`).
+    r"(?i)\b(?:serial(?:[ _-]?(?:number|no))?|service[ _-]?tag|asset[ _-]?tag|s/n)\b[ \t]*[:=#][ \t]*\S+",
+    // Private names (`nas.lan`, `printer.local`), names with an underscore, punycode.
+    r"\b[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:local|lan|home|internal|intranet|corp|localdomain|private|home\.arpa)\b",
+    r"\b(?:[A-Za-z0-9-]+\.)*[A-Za-z0-9-]*_[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+){2,}\b",
+    r"\b(?:[A-Za-z0-9_-]+\.)*xn--[A-Za-z0-9-]+(?:\.[A-Za-z0-9_-]+)*\b",
+    // Dotted names with a letter beyond ASCII (`büro.example.de`).
+    r"(?:[A-Za-z0-9_-]+\.)*[\p{L}\p{N}_-]*[^\x00-\x7F][\p{L}\p{N}_-]*(?:\.[\p{L}\p{N}_-]+)+",
+    // A long value in the query of a link (keys, signatures, sessions under any name).
+    r"[?&][A-Za-z0-9_.-]+=[A-Za-z0-9_%.+/~=-]{20,}",
+    // A WireGuard key.
+    r"[A-Za-z0-9+/]{43}=",
+];
+
 /// Cleans the parts of one report: the same value gets the same placeholder in all of them.
 pub struct Cleaner {
-    home: Option<String>,
+    homes: Vec<String>,
+    /// Names that are masked inside longer words too, and what replaces them.
+    embedded: Vec<(Vec<String>, &'static str)>,
     redactor: Redactor,
 }
 
 impl Cleaner {
     pub fn new(known: &Known) -> Self {
+        let mut custom = compile_custom(&EXTRA_PATTERNS.map(str::to_owned)).0;
+        custom.extend(compile_custom(&known.patterns).0);
         let redactor = Redactor::new(Options {
             categories: [
                 Category::Ip,
@@ -242,29 +285,139 @@ impl Cleaner {
             ]
             .into_iter()
             .collect(),
-            custom: crate::modules::case::evidence::redact::compile_custom(&known.patterns).0,
+            custom,
             known_hosts: known.host.iter().chain(&known.hosts).cloned().collect(),
             known_users: known.user.iter().chain(&known.users).cloned().collect(),
         });
+        let host = known.host.as_deref().unwrap_or_default().trim();
+        let long = |names: &[String], min: usize| -> Vec<String> {
+            names
+                .iter()
+                .map(|name| name.trim().to_owned())
+                .filter(|name| name.chars().count() >= min)
+                .collect()
+        };
+        let mut users = long(
+            &known.user.iter().cloned().collect::<Vec<_>>(),
+            EMBEDDED_MIN_CHARS,
+        );
+        users.extend(long(&known.users, EMBEDDED_LISTED_MIN_CHARS));
+        // `workbox` of `workbox.example.net` too.
+        let own_host = [
+            host.to_owned(),
+            host.split('.').next().unwrap_or_default().to_owned(),
+        ];
+        let mut hosts = long(&own_host, EMBEDDED_MIN_CHARS);
+        hosts.extend(long(&known.hosts, EMBEDDED_LISTED_MIN_CHARS));
+        let embedded = vec![(users, "[USER]"), (hosts, "[HOST]")];
         Cleaner {
-            home: known.home.clone(),
+            homes: known.home.iter().chain(&known.home_real).cloned().collect(),
+            embedded,
             redactor,
         }
     }
 
-    /// `text` with the home folder as `~`, without control characters (escape sequences) and with
-    /// host and user names, addresses and secrets replaced; the values of the unlocked vault too.
+    /// `text` with the home folder as `~`, own folders hidden, without control characters (escape
+    /// sequences) and with host and user names, addresses and secrets replaced; the values of the
+    /// unlocked vault too.
     pub fn clean(&mut self, text: &str) -> String {
-        let home = crate::logging::strip_home(text, self.home.as_deref());
-        let plain: String = home
+        // Hidden characters go first, so none can split a name or a path.
+        let plain: String = text
             .chars()
             .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
             .filter(|c| !crate::cleantext::is_invisible_format(*c))
             .collect();
-        let mut out = self.redactor.text(&plain);
+        let home = self.homes.iter().fold(plain, |text, home| {
+            crate::logging::strip_home(&text, Some(home))
+        });
+        let mut masked = hide_paths(&home);
+        for (names, mask) in &self.embedded {
+            let mut out = String::with_capacity(masked.len());
+            let mut at = 0;
+            for range in crate::modules::case::evidence::redact::embedded_names(&masked, names) {
+                out += &masked[at..range.start];
+                out += mask;
+                at = range.end;
+            }
+            out += &masked[at..];
+            masked = out;
+        }
+        let mut out = self.redactor.text(&masked);
         crate::modules::secrets::vault::mask::redact_in_place(&mut out);
         out
     }
+}
+
+/// The folders of the home that tell what the user works on are hidden: `~/projects/acme/x`
+/// becomes `~/[path]`, and so do paths on the places data lives (`/mnt/…`, `/media/…`, other
+/// users' homes). The hidden folders Patina and the desktop keep their files in stay
+/// (`~/.config/patina/settings.toml`), other hidden ones lose what follows them (`~/.ssh/[path]`).
+fn hide_paths(text: &str) -> String {
+    const PLACES: [&str; 9] = [
+        "/mnt/",
+        "/media/",
+        "/run/media/",
+        "/srv/",
+        "/data/",
+        "/home/",
+        "/var/home/",
+        "/root/",
+        "/Users/",
+    ];
+    const KEPT: [&str; 4] = [".config", ".local", ".cache", ".var"];
+    let on_path = |c: char| c.is_alphanumeric() || matches!(c, '/' | '_' | '-' | '.' | '~');
+    let ends = |c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\'' | '<' | '>' | ')' | ']' | '}' | ',' | ';' | '|'
+            )
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < text.len() {
+        let rest = &text[at..];
+        let before = text[..at].chars().next_back();
+        let starts = before.is_none_or(|c| !on_path(c)) || text[..at].ends_with("file://");
+        let place = starts
+            .then(|| {
+                PLACES
+                    .iter()
+                    .find(|place| rest.starts_with(**place))
+                    .copied()
+                    .or_else(|| rest.starts_with("~/").then_some("~/"))
+            })
+            .flatten();
+        let Some(place) = place else {
+            let c = rest.chars().next().unwrap_or_default();
+            out.push(c);
+            at += c.len_utf8().max(1);
+            continue;
+        };
+        // A quoted path runs to the closing quote (it may hold blanks).
+        let end = match before.filter(|c| matches!(c, '"' | '\'')) {
+            Some(quote) => rest.find(quote),
+            None => rest.find(ends),
+        }
+        .unwrap_or(rest.len());
+        let path = &rest[place.len()..end];
+        let first = path.split('/').next().unwrap_or_default();
+        if first.is_empty() {
+            out += place;
+            at += place.len();
+        } else if place == "~/" && KEPT.contains(&first) {
+            out += &rest[..end];
+            at += end;
+        } else if place == "~/" && first.starts_with('.') {
+            out += &format!("~/{first}/[path]");
+            at += end;
+        } else {
+            out += place;
+            out += "[path]";
+            at += end;
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -375,9 +528,13 @@ fn check_config_output() -> String {
 )]
 pub fn collect(names: Known) -> Parts {
     let platform = crate::crashlog::Platform::current();
+    // The saved lists and `~/.ssh/config` are masked whether or not presentation mode is on.
+    let (mut hosts, mut users) = crate::inventory_lists::stored_names();
+    hosts.extend(names.hosts);
+    users.extend(names.users);
     let mut cleaner = Cleaner::new(&Known {
-        hosts: names.hosts,
-        users: names.users,
+        hosts,
+        users,
         patterns: names.patterns,
         ..Known::current()
     });
@@ -623,6 +780,228 @@ mod tests {
         for leak in ["deploy", "prod-db", "nas.lan", "TICKET-4711", "workbox"] {
             assert!(!cleaned.contains(leak), "{leak} leaks: {cleaned}");
         }
+    }
+
+    /// A synthetic identity: nothing here is a real name, address or key.
+    fn identity() -> Known {
+        Known {
+            home: Some("/home/mira.kovac".into()),
+            home_real: Some("/var/home/mira.kovac".into()),
+            user: Some("mira.kovac".into()),
+            host: Some("lab-station.example.net".into()),
+            hosts: vec!["prod_db".into(), "edge-1".into()],
+            users: vec!["deploy".into()],
+            ..Known::default()
+        }
+    }
+
+    /// Lines that carry one personal value each, the value, and why a reader might miss it.
+    fn probes() -> Vec<(&'static str, &'static str)> {
+        vec![
+            // Home folder, also through a link, and folders of the user's work.
+            ("config in /home/mira.kovac/.config/patina", "mira"),
+            (
+                "opened /var/home/mira.kovac/projects/acme-audit/x.kdbx",
+                "acme-audit",
+            ),
+            (
+                "opened /var/home/mira.kovac/projects/acme-audit/x.kdbx",
+                "mira",
+            ),
+            ("saved to ~/Clients/Globex/notes.md", "Globex"),
+            ("file:///home/mira.kovac/Clients/Globex/a.txt", "Globex"),
+            ("key ~/.ssh/id_globex_ed25519 loaded", "globex"),
+            ("mounted /run/media/other/BACKUP-OF-GLOBEX", "GLOBEX"),
+            ("copy to /mnt/nas-globex/share", "globex"),
+            ("/home/someone-else/projects/x", "someone-else"),
+            // The user's name in other words and other cases, beyond ASCII.
+            ("kernel 6.1.0-mira.kovac-custom", "mira"),
+            ("volume /mnt/MIRA.KOVAC-backup", "KOVAC"),
+            ("user MIRA.KOVAC logged in", "KOVAC"),
+            // Host names: short, fqdn, underscores, private and non-ASCII, punycode.
+            ("connect lab-station.example.net:22", "lab-station"),
+            ("host LAB-STATION refused", "LAB-STATION"),
+            ("reach lab-station.lan", "lab-station"),
+            ("ssh prod_db failed", "prod_db"),
+            ("dns db_main.corp.example.com", "db_main"),
+            ("dns db_main.lan", "db_main"),
+            ("dns nas-büro.example.de", "büro"),
+            ("dns shop.xn--bcher-kva.example", "bcher"),
+            ("dns printer.local", "printer"),
+            // Addresses of every kind.
+            ("from 192.168.10.77 port 22", "192.168.10.77"),
+            ("from [fe80::1c2b:3dff:fe4e:5f60%eth0]:22", "fe80"),
+            ("mapped ::ffff:10.20.30.40 peer", "10.20.30.40"),
+            ("2001:DB8:0:0:0:0:0:17 up", "2001:DB8"),
+            ("link aa:bb:cc:11:22:33 up", "aa:bb:cc"),
+            ("link AA-BB-CC-11-22-33 up", "AA-BB-CC"),
+            ("link aabb.cc11.2233 up", "aabb.cc11"),
+            (
+                "machine 0123456789abcdef0123456789abcdef boot",
+                "0123456789abcdef",
+            ),
+            (
+                "root=UUID=0a1b2c3d-1111-2222-3333-444455556666 ro",
+                "0a1b2c3d",
+            ),
+            ("Serial Number: SN-8842-XZ-01", "8842"),
+            ("serial=WX1234567", "WX1234567"),
+            // Mail, tokens and keys in links and text.
+            ("contact mira@example.org", "mira@example"),
+            ("mailto:jörg.müller@bäckerei-süd.de", "bäckerei"),
+            (
+                "GET https://api.example.org/v1/x?sig=QWERTYUIOPASDFGHJKLZXCVBNM12&a=1",
+                "QWERTYUIOP",
+            ),
+            (
+                "GET https://api.example.org/v1/x?session=abcdefghijklmnopqrstuvwxyz",
+                "abcdefghij",
+            ),
+            ("https://user:pw-1234@git.example.org/r.git", "pw-1234"),
+            (
+                "Authorization: Bearer abcdefghijklmnop.qrstuvwxyz",
+                "abcdefghijklmnop",
+            ),
+            (
+                "wg key = 8Ux3f4ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi012=",
+                "8Ux3f4",
+            ),
+            ("DB_PASSWORD=correct-horse-battery", "correct-horse"),
+            (
+                "api_key: \"sk-ant-abcdefghijklmnopqrstuvwx\"",
+                "abcdefghijklmnopqrstuvwx",
+            ),
+            // A name split by invisible characters or control characters.
+            ("/home/mira\u{200B}.kovac/x and mi\u{202E}ra.kovac", "kovac"),
+            ("user\x1b[31m mira.kovac \x1b[0m", "kovac"),
+        ]
+    }
+
+    #[test]
+    fn nothing_personal_survives_the_probes_of_a_synthetic_identity() {
+        let mut cleaner = Cleaner::new(&identity());
+        let mut leaks = Vec::new();
+        for (line, secret) in probes() {
+            let cleaned = cleaner.clean(line);
+            if cleaned.to_lowercase().contains(&secret.to_lowercase()) {
+                leaks.push(format!("{line:?} -> {cleaned:?}"));
+            }
+        }
+        assert!(leaks.is_empty(), "leaks:\n{}", leaks.join("\n"));
+    }
+
+    #[test]
+    fn the_extra_patterns_all_compile_and_stay_off_ordinary_text() {
+        let sources: Vec<String> = EXTRA_PATTERNS.iter().map(|p| (*p).to_owned()).collect();
+        let (compiled, errors) = compile_custom(&sources);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(compiled.len(), EXTRA_PATTERNS.len());
+        let mut cleaner = Cleaner::new(&identity());
+        for line in [
+            "2027-01-01T09:00:00Z INFO  app: Patina 3.3.0 started (Wayland, scheme patina-dark)",
+            "Linux 7.4.0-6-cachyos (CachyOS)",
+            "KDE · Wayland",
+            "update: signature check: valid (Patina v3.2.0)",
+            "Konfigurationsordner: ~/.config/patina",
+            "Keine Fehler gefunden. Größe wird später geprüft.",
+            "the module pane_id ran; see https://github.com/chrweiss123/patina/issues",
+            "renderer: graphics card (wgpu)",
+            "a serial number is printed on the case",
+            "~/.local/state/patina/patina.log",
+            "/usr/bin/patina --root-install",
+        ] {
+            assert_eq!(cleaner.clean(line), line, "{line}");
+        }
+    }
+
+    #[test]
+    fn hidden_home_folders_of_patina_stay_and_the_rest_is_hidden() {
+        assert_eq!(
+            hide_paths("~/.config/patina/settings.toml"),
+            "~/.config/patina/settings.toml"
+        );
+        assert_eq!(hide_paths("a ~/.cache/x, b"), "a ~/.cache/x, b");
+        assert_eq!(hide_paths("~/.ssh/id_work"), "~/.ssh/[path]");
+        assert_eq!(hide_paths("(~/projects/acme/x y)"), "(~/[path] y)");
+        assert_eq!(hide_paths("~/ and ~"), "~/ and ~");
+        assert_eq!(
+            hide_paths("\"/mnt/data/a b\" and /srv/x;"),
+            "\"/mnt/[path]\" and /srv/[path];"
+        );
+        // Not the middle of another path or word.
+        assert_eq!(hide_paths("x/mnt/y and a~/b"), "x/mnt/y and a~/b");
+        assert_eq!(
+            hide_paths("/usr/home/x /etc/mnt/y"),
+            "/usr/home/x /etc/mnt/y"
+        );
+    }
+
+    #[test]
+    fn names_beyond_ascii_match_in_any_case() {
+        let mut cleaner = Cleaner::new(&Known {
+            user: Some("Jörg-Müller".into()),
+            users: vec!["ÅSA".into()],
+            hosts: vec!["büro-rechner".into()],
+            ..Known::default()
+        });
+        for line in [
+            "Benutzer JÖRG-MÜLLER angemeldet",
+            "/mnt/jörg-müller_daten/x",
+            "user åsa on BÜRO-RECHNER",
+        ] {
+            let cleaned = cleaner.clean(line).to_lowercase();
+            for leak in ["rg-m", "åsa", "büro"] {
+                assert!(!cleaned.contains(leak), "{leak}: {line} -> {cleaned}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_short_user_name_is_masked_as_a_word_but_not_inside_words() {
+        let mut cleaner = Cleaner::new(&Known {
+            user: Some("ann".into()),
+            host: Some("pc".into()),
+            ..Known::default()
+        });
+        let cleaned = cleaner.clean("ann ran the channel and the annual job; user ann@pc");
+        assert!(
+            cleaned.contains("channel") && cleaned.contains("annual"),
+            "{cleaned}"
+        );
+        assert!(
+            !cleaned.contains("ann ran") && !cleaned.contains("ann@"),
+            "{cleaned}"
+        );
+    }
+
+    #[test]
+    fn the_report_also_masks_the_names_of_the_saved_lists_and_of_the_ssh_config() {
+        let dir = crate::test_dir::TempDir::new();
+        let ssh = dir.0.join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        std::fs::write(
+            ssh.join("config"),
+            "Host jump-box\n  HostName 10.9.8.7\n  User svc-backup\n",
+        )
+        .unwrap();
+        let source = crate::hosts::ssh_config::SshConfigSource::with_paths(
+            ssh.join("config"),
+            ssh,
+            Some(dir.0.clone()),
+        );
+        let (hosts, users) = crate::inventory_lists::names_of_for_test(&source);
+        assert!(hosts.iter().any(|h| h == "jump-box"), "{hosts:?}");
+        assert!(users.iter().any(|u| u == "svc-backup"), "{users:?}");
+        let mut cleaner = Cleaner::new(&Known {
+            hosts,
+            users,
+            ..Known::default()
+        });
+        let cleaned = cleaner.clean("ssh svc-backup@jump-box: connection refused");
+        assert!(
+            !cleaned.contains("jump-box") && !cleaned.contains("svc-backup"),
+            "{cleaned}"
+        );
     }
 
     #[test]
