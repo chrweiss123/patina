@@ -194,6 +194,24 @@ fn a_file_of_garbage_is_unusable_and_a_big_one_is_refused() {
     assert!(matches!(file::read(&path), Some(Read_::Unusable(_))));
 }
 
+#[test]
+fn a_named_pipe_in_place_of_the_settings_file_does_not_stop_the_read() {
+    use super::file::Read_;
+    let dir = crate::test_dir::TempDir::new();
+    let path = dir.0.join("settings.toml");
+    let c_path = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+    let (send, receive) = std::sync::mpsc::channel();
+    // A blocked open would never answer: the thread is left behind and the test fails.
+    std::thread::spawn(move || {
+        let _ = send.send(matches!(file::read(&path), Some(Read_::Unusable(_))));
+    });
+    assert_eq!(
+        receive.recv_timeout(std::time::Duration::from_secs(30)),
+        Ok(true)
+    );
+}
+
 mod search_tests {
     use super::super::search::{find, Goal};
     use super::super::terms::Feature;
