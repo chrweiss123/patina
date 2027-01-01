@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use zeroize::Zeroizing;
 
-use super::super::session::factors::Fido2Descriptor;
+use super::super::session::factors::{Fido2Descriptor, ID_MAX};
 use super::super::vault::{self, Fido2, Password};
 use super::aead::Cipher;
 use super::format::FactorRef;
@@ -74,7 +74,12 @@ pub fn migrate_legacy(
         return Err(Error::Exists);
     }
     let bytes = store::read_file(old_path)?;
-    vault::legacy_header(&bytes).ok_or(Error::NotLegacy)?;
+    let header = vault::legacy_header(&bytes).ok_or(Error::NotLegacy)?;
+    // A credential id the vault format 2 does not hold (3.0 took up to 1024 bytes): refused
+    // before anything is written or the key is asked.
+    if header.credential_id_len > ID_MAX {
+        return Err(Error::FactorTooLong);
+    }
     // The first free name; the same bytes there already are the copy. Nothing is replaced.
     let backup = store::keep_copy(&suffixed(old_path, ".vor-3.1"), &bytes, true)?;
     let old = vault::legacy_entries(&bytes, password, fido).map_err(legacy_error)?;

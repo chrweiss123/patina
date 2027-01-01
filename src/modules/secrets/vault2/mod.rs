@@ -132,6 +132,8 @@ pub enum Error {
     FactorsUnavailable(Vec<Id>),
     /// A backup or import that fails its checks.
     BackupInvalid,
+    /// A second factor the vault could not read back (a security key credential over 900 bytes).
+    FactorTooLong,
     NotLegacy,
 }
 
@@ -205,6 +207,9 @@ impl fmt::Display for Error {
                 "Some security keys are not available; their locks would be lost.",
             ),
             Error::BackupInvalid => tr("This file is not a valid, intact vault backup."),
+            Error::FactorTooLong => tr(
+                "This security key has a credential longer than the vault holds (at most 900 bytes). Use another security key.",
+            ),
             Error::NotLegacy => tr("This is not a vault of the version before 3.1."),
         };
         f.write_str(text)

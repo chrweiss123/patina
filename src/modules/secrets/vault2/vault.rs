@@ -250,6 +250,20 @@ fn check_label(label: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// A factor with a longer description than a lock holds would be written but never read back:
+/// the vault would not open again. (The security key's own limit, 900 bytes of credential id,
+/// is checked where a key is enrolled or taken over.)
+fn check_factor(factor: Option<&NewFactor>) -> Result<(), Error> {
+    match factor {
+        Some(factor)
+            if !(1..=format::MAX_DESCRIPTOR).contains(&factor.reference.descriptor.len()) =>
+        {
+            Err(Error::FactorTooLong)
+        }
+        _ => Ok(()),
+    }
+}
+
 fn password_kdf(slots: &[(SlotHeader, Vec<u8>)]) -> impl Iterator<Item = (&SlotHeader, KdfParams)> {
     slots.iter().filter_map(|(header, _)| match &header.kind {
         SlotKind::Password { kdf, .. } => Some((header, *kdf)),
@@ -479,6 +493,7 @@ impl Vault {
         harden::apply();
         check_password(password)?;
         check_label(label)?;
+        check_factor(factor.as_ref())?;
         if std::fs::symlink_metadata(path).is_ok() {
             return Err(Error::Exists);
         }
@@ -1076,6 +1091,7 @@ impl Vault {
 
     fn add_password_lock(&mut self, factor: Option<NewFactor>, label: &str) -> Result<Id, Error> {
         check_label(label)?;
+        check_factor(factor.as_ref())?;
         if self.slots.len() >= MAX_LOCKS {
             return Err(Error::TooManyLocks);
         }

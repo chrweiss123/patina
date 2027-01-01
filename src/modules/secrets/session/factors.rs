@@ -33,7 +33,7 @@ const VERSION: u8 = 1;
 const SALT_LEN: usize = 32;
 const PUBLIC_LEN: usize = 65;
 /// Longest credential id kept (a lock's descriptor holds at most 1100 bytes; keys give 64 to 128).
-const ID_MAX: usize = 900;
+pub const ID_MAX: usize = 900;
 /// Largest key file read (a larger one is refused, not cut: the same file must always give the
 /// same secret).
 pub const MAX_KEY_FILE: u64 = 256 << 20;

@@ -1470,6 +1470,98 @@ fn without_a_keyring_a_restore_refuses_a_backup_weaker_than_the_vault_it_replace
 // ----- import of the 3.0 vault ---------------------------------------------------------------
 
 #[test]
+fn a_security_key_credential_the_vault_cannot_read_back_is_refused_before_anything_is_written() {
+    use super::super::session::testing::fake_key::FakeKey;
+    use super::super::vault::test_vault_with_key;
+    use crate::modules::secrets::vault::{Credential as FidoCredential, Fido2, FidoError};
+    use std::sync::atomic::Ordering;
+    /// A key that makes credential ids of 1000 bytes (3.0 took up to 1024).
+    struct LongId(FakeKey);
+    impl Fido2 for LongId {
+        fn make_credential(&self, pin: Option<&Password>) -> Result<FidoCredential, FidoError> {
+            let mut credential = self.0.make_credential(pin)?;
+            credential.id.resize(1000, self.0.device);
+            Ok(credential)
+        }
+        fn hmac_secret(
+            &self,
+            credential: &FidoCredential,
+            salt: &[u8; 32],
+        ) -> Result<super::super::vault::LockedBytes, FidoError> {
+            self.0.hmac_secret(credential, salt)
+        }
+        fn touch(&self, credential: &FidoCredential) -> Result<(), FidoError> {
+            self.0.touch(credential)
+        }
+    }
+    let dir = TempDir::new();
+    let old_path = dir.0.join("secrets").join("vault");
+    let key = LongId(FakeKey::new(7));
+    drop(test_vault_with_key(&old_path, &key));
+    let touches = key.0.touches.load(Ordering::SeqCst);
+    let names = || {
+        let mut names: Vec<_> = std::fs::read_dir(old_path.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = names();
+    let new_path = dir.0.join("secrets").join("vault2");
+    let result = migrate_legacy(
+        env().0,
+        &old_path,
+        &new_path,
+        &pw("correct horse battery"),
+        &key,
+        (Cipher::XChaCha20Poly1305, SMALL),
+        &mut |_| {},
+    );
+    assert_eq!(result.err(), Some(Error::FactorTooLong));
+    // Nothing written, no copy made, the key not asked.
+    assert_eq!(names(), before);
+    assert_eq!(key.0.touches.load(Ordering::SeqCst), touches);
+    // A lock with a descriptor longer than a lock holds (or none): refused when the vault is
+    // made and when a lock is added.
+    let too_long = |descriptor: Vec<u8>, kind| NewFactor {
+        reference: FactorRef { kind, descriptor },
+        secret: FactorSecret::new(&[1; 32]),
+    };
+    let fx = Fixture::new();
+    for factor in [
+        too_long(vec![1; format::MAX_DESCRIPTOR + 1], FactorKind::KeyFile),
+        too_long(Vec::new(), FactorKind::Fido2HmacSecret),
+    ] {
+        let made = Vault::create(
+            fx.env.clone(),
+            &fx.path(),
+            &pw(PASSWORD),
+            Cipher::XChaCha20Poly1305,
+            SMALL,
+            Some(factor),
+            "",
+        );
+        assert_eq!(made.err(), Some(Error::FactorTooLong));
+        assert!(!fx.path().exists());
+    }
+    let (mut vault, _) = fx.create(Cipher::XChaCha20Poly1305);
+    assert_eq!(
+        vault
+            .add_factor_lock(
+                too_long(
+                    vec![1; format::MAX_DESCRIPTOR + 1],
+                    FactorKind::Fido2HmacSecret
+                ),
+                "",
+            )
+            .err(),
+        Some(Error::FactorTooLong)
+    );
+    assert_eq!(vault.status().locks.len(), 2);
+}
+
+#[test]
 fn the_import_of_a_vault_with_a_security_key_needs_the_same_key_afterwards() {
     use super::super::session::factors::Factors;
     use super::super::session::testing::fake_key::FakeKey;

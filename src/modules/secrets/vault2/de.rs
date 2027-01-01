@@ -56,6 +56,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Diese Datei ist keine gültige, unversehrte Tresorsicherung.",
     ),
     (
+        "This security key has a credential longer than the vault holds (at most 900 bytes). Use another security key.",
+        "Dieser Sicherheitsschlüssel hat eine längere Kennung, als der Tresor fasst (höchstens 900 Bytes). Nimm einen anderen Sicherheitsschlüssel.",
+    ),
+    (
         "This is not a vault of the version before 3.1.",
         "Das ist kein Tresor der Version vor 3.1.",
     ),
