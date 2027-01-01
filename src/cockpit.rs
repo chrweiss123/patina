@@ -481,14 +481,19 @@ mod tests {
             port,
             proxied: false,
         };
-        match probe(&open, Duration::from_secs(2)) {
+        match probe(&open, Duration::from_secs(10)) {
             Check::Reachable { target, .. } => assert_eq!(target, format!("127.0.0.1:{port}")),
             other => panic!("{other:?}"),
         }
-        // The port closed: unreachable.
-        drop(listener);
+        // A port that refuses (held, so that no parallel test can listen on it): unreachable.
+        let refusing = crate::test_port::Refusing::new();
+        let closed = Target {
+            host: "127.0.0.1".into(),
+            port: refusing.port,
+            proxied: false,
+        };
         assert!(matches!(
-            probe(&open, Duration::from_secs(2)),
+            probe(&closed, Duration::from_secs(10)),
             Check::Unreachable { .. }
         ));
         // Through a jump host: no direct connection at all.
@@ -496,6 +501,7 @@ mod tests {
             proxied: true,
             ..open
         };
+        drop(listener);
         assert!(matches!(
             probe(&proxied, Duration::from_secs(2)),
             Check::NotPossible(_)

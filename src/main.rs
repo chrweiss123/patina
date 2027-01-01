@@ -239,6 +239,8 @@ mod test_dir;
 mod test_env;
 #[cfg(test)]
 mod test_https;
+#[cfg(test)]
+mod test_port;
 mod theme;
 mod theme_editor;
 mod themefile;
