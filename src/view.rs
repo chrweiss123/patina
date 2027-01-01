@@ -360,7 +360,7 @@ pub enum ViewEvent {
     /// A click on the exit marker of a command block: open its menu at this window position.
     BlockMenu { block: BlockId, position: Point },
     /// The pointer moved onto another command block whose command runs or ran (`None`: off
-    /// any): its header shows (see `block_header.rs`).
+    /// any): its header shows (see `modules/blocks/header.rs`).
     BlockHover(Option<BlockId>),
     /// The pointer moved onto a mark of a plugin that has a hover card, or off it (`None`).
     PluginMark(Option<PluginMark>),

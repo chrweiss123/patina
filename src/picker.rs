@@ -51,7 +51,7 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// Source id of the row offered for a typed host name.
 pub const SOURCE_TYPED: &str = "typed";
 /// Source id prefix of a paired device's row (its fingerprint follows): it opens the device's
-/// kept shells (`remote/shells_app.rs`), never a connection to a host of that name.
+/// kept shells (`modules/relay/shells_app.rs`), never a connection to a host of that name.
 pub const SOURCE_DEVICE: &str = "paired-device:";
 /// Longest host note shown in a row (cut with "…").
 const NOTE_CHARS: usize = 50;

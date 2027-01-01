@@ -253,7 +253,7 @@ pub struct LaunchSnap {
     connect: Connect,
 }
 
-/// A plugin view in a pane (see `plugin_view_app.rs`): the plugin and its view, by name only.
+/// A plugin view in a pane (see `plugin_app/view.rs`): the plugin and its view, by name only.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewSnap {
     pub plugin: String,

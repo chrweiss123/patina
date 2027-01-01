@@ -116,6 +116,7 @@ pub fn tone_now(tone: Tone) -> (Color, Color) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::schemes::luminance;
 
     #[test]
     fn colours_convert_exactly() {
@@ -295,17 +296,6 @@ mod tests {
             }
         }
         colors::set_scheme(colors::Scheme::PatinaDark);
-    }
-
-    fn luminance(c: Color) -> f32 {
-        let lin = |v: f32| {
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
     }
 
     #[test]

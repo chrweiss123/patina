@@ -3,8 +3,8 @@
 //!
 //! The scanner of the PTY tap (`osc133.rs`) collects the body after `7;` and hands it to
 //! [`parse`]; the session keeps the last folder of each pane (see `session.rs`). The file
-//! browser follows it (see `files_follow.rs`). Like everything in the terminal's output it is
-//! untrusted: nothing in it is ever run, a host named in it is never connected to, and only a
+//! browser follows it (see `modules/files/follow.rs`). Like everything in the terminal's output
+//! it is untrusted: nothing in it is ever run, a host named in it is never connected to, and only a
 //! plain `file://` URL with a host name of ordinary characters and an absolute path that
 //! decodes to text without control, bidi or other invisible format characters is taken;
 //! anything else is ignored.

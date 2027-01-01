@@ -1000,6 +1000,7 @@ fn over_alpha(color: Color, factor: f32) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::schemes::luminance;
 
     #[test]
     fn scale_is_the_identity_at_100_percent() {
@@ -1111,17 +1112,6 @@ mod tests {
     }
 
     const SCHEMES: [(&str, &Tokens); 2] = [("dark", &DARK), ("light", &LIGHT)];
-
-    fn luminance(c: Color) -> f32 {
-        let lin = |v: f32| {
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
-    }
 
     /// WCAG contrast of two opaque colors.
     fn contrast(a: Color, b: Color) -> f32 {

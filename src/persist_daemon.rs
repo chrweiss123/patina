@@ -188,7 +188,7 @@ fn run() -> i32 {
     };
     log::info!("session service started");
     // Remote access to the kept shells while no window is open, if the user switched it on
-    // (remote/paths/remote_end.rs): it holds the device key only while it runs.
+    // (modules/relay/paths/remote_end.rs): it holds the device key only while it runs.
     let remote_stop = Arc::new(AtomicBool::new(false));
     let socket = remote_dir.join(SOCKET_NAME);
     #[cfg(not(fuzzing))]

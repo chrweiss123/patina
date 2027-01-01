@@ -574,12 +574,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::Shell;
     use crate::watch_card::Msg as CardMsg;
 
     /// An app whose panes run `sleep` (the terminal itself echoes what is written).
     fn app() -> App {
-        let shell = Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let shell = crate::test_env::quiet_shell();
         let mut app = App::with_shell(Some(shell)).0;
         app.w.window = Some(iced::window::Id::unique());
         app

@@ -57,7 +57,7 @@ pub enum Request {
     Copy(String, String),
     /// The items of a library are shown: the own items for "Add to library" are needed.
     Expanded,
-    /// Something for the "Relay library" sections (`remote/team/share_app.rs`).
+    /// Something for the "Relay library" sections (`modules/relay/team/share_app.rs`).
     Relay(crate::remote::team::share_page::Request),
 }
 

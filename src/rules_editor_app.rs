@@ -254,7 +254,7 @@ mod tests {
     #[test]
     fn a_rule_from_a_block_opens_the_page_prefilled_and_tested_without_acting() {
         use crate::blocks::tests::{command_output, feed_session};
-        let shell = crate::session::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let shell = crate::test_env::quiet_shell();
         let mut app = App::with_shell(Some(shell)).0;
         app.w.window = Some(iced::window::Id::unique());
         let pane = app.focused().id;
