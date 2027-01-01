@@ -107,6 +107,12 @@ pub fn short_place(text: &str, cells: usize) -> String {
         })
         .map(|end| end + 3);
     let Some(scheme_end) = scheme_end else {
+        // `name:password@host` without a scheme: the part before the `@` is not shown either.
+        let hidden = match line.split(['/', ' ']).next().and_then(|head| head.rsplit_once('@')) {
+            Some((info, _)) if info.contains(':') => Some(format!("…@{}", &line[info.len() + 1..])),
+            _ => None,
+        };
+        let line = hidden.unwrap_or(line);
         return if line.width() <= cells {
             line
         } else {
@@ -114,7 +120,7 @@ pub fn short_place(text: &str, cells: usize) -> String {
         };
     };
     let (scheme, rest) = line.split_at(scheme_end);
-    let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let (authority, tail) = rest.split_at(rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len()));
     let (marker, host) = match authority.rfind('@') {
         Some(at) => ("…@", &authority[at + 1..]),
         None => ("", authority),

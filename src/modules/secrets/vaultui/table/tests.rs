@@ -483,6 +483,33 @@ fn a_look_alike_user_info_is_never_shown_in_the_cell() {
 }
 
 #[test]
+fn a_backslash_does_not_hide_the_real_host_and_a_scheme_less_password_is_not_shown() {
+    // Browsers read `\` as `/`: the host is `evil.example`, and the cell shows that.
+    let short = short_place("https://evil.example\\@github.com/x", 60);
+    assert!(short.starts_with("https://evil.example"), "{short}");
+    // `name:password@host` without a scheme.
+    for text in ["admin:hunter2@10.0.0.5", "admin:hunter2@10.0.0.5/panel"] {
+        let short = short_place(text, 60);
+        assert!(short.starts_with("…@10.0.0.5"), "{short}");
+        assert!(!short.contains("hunter2") && !short.contains("admin"), "{short}");
+    }
+    // A user without a password, a mail address and plain text stay as they are.
+    assert_eq!(short_place("backup@db.example.com", 60), "backup@db.example.com");
+    assert_eq!(short_place("used by: me@x.org", 60), "used by: me@x.org");
+}
+
+#[test]
+fn the_tooltip_never_holds_a_password_of_the_address() {
+    let url = "https://paypal.com:hunter2@evil.example.org/a/very/long/path/that/does/not/fit/in/the/cell";
+    crate::present_view::start_recording();
+    drop(super::view::place_cell_for_test(url, 44));
+    let shown = crate::present_view::take_shown().join("\n");
+    assert!(shown.contains("evil.example.org/a/very/long/path"), "{shown}");
+    assert!(shown.contains("in/the/cell"), "the whole address: {shown}");
+    assert!(!shown.contains("hunter2") && !shown.contains("paypal"), "{shown}");
+}
+
+#[test]
 fn places_in_other_scripts_are_cut_between_characters_and_runs() {
     use unicode_width::UnicodeWidthStr;
     // Wide characters, emoji and combining marks in the path.
