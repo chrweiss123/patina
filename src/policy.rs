@@ -2326,8 +2326,14 @@ mod tests {
                         big.allows(right, resource),
                         open.allows(right, resource),
                     );
-                    assert!(!b || s, "{right} {resource:?}: {all:?} opens what {base:?} refuses");
-                    assert!(!s || o, "{right} {resource:?}: {base:?} opens what no policy refuses");
+                    assert!(
+                        !b || s,
+                        "{right} {resource:?}: {all:?} opens what {base:?} refuses"
+                    );
+                    assert!(
+                        !s || o,
+                        "{right} {resource:?}: {base:?} opens what no policy refuses"
+                    );
                 }
             }
         }
