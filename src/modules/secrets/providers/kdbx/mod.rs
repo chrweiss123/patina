@@ -31,7 +31,7 @@ use aws_lc_rs::digest;
 use zeroize::Zeroizing;
 
 use super::{
-    EntryRef, Listing, ProviderEntry, ProviderError, ProviderState, Secret, SecretProvider,
+    EntryRef, Listing, OtpCode, ProviderEntry, ProviderError, ProviderState, Secret, SecretProvider,
 };
 
 /// The largest database file read (attachments included).
@@ -96,12 +96,28 @@ fn read_file(path: &Path) -> Result<Zeroizing<Vec<u8>>, ProviderError> {
 }
 
 /// Opens a file's bytes with its derived key: everything after the KDF (also the entry point
-/// of the fuzz target, which skips the KDF).
+/// of the fuzz target, which skips the KDF). `want`: the entry whose password is read.
+#[cfg(any(test, fuzzing))]
 pub fn open_derived(
-    mut file: Zeroizing<Vec<u8>>,
+    file: Zeroizing<Vec<u8>>,
     header: &header::Header,
     derived: &[u8; 32],
     want: Option<[u8; 16]>,
+) -> Result<xml::Document, ProviderError> {
+    open_derived_field(
+        file,
+        header,
+        derived,
+        want.map(|uuid| (uuid, xml::Field::Password)),
+    )
+}
+
+/// [`open_derived`] that reads `want`'s password or its one-time code's fields.
+pub fn open_derived_field(
+    mut file: Zeroizing<Vec<u8>>,
+    header: &header::Header,
+    derived: &[u8; 32],
+    want: Option<([u8; 16], xml::Field)>,
 ) -> Result<xml::Document, ProviderError> {
     let keys = payload::Keys::new(&header.master_seed, derived);
     let start = payload::check_header(&file, header, &keys)?;
@@ -109,7 +125,7 @@ pub fn open_derived(
     payload::decrypt(&mut file, header, &keys)?;
     let inner = payload::inner(&file, header.gzip)?;
     drop(file);
-    xml::parse(&inner.xml, &inner.stream, want)
+    xml::parse_field(&inner.xml, &inner.stream, want)
 }
 
 /// The derived key for `header`, from the cache when its KDF parameters are the same.
@@ -169,6 +185,12 @@ impl KdbxProvider {
     ) -> Result<(), ProviderError> {
         let key = key_file.map(keyfile::load).transpose()?;
         let composite = composite_key(password, key.as_deref())?;
+        self.unlock_with_key(composite)
+    }
+
+    /// Unlocks the file with its composite key (as kept in Patina's vault, see
+    /// [`KdbxProvider::composite`]); the same checks as [`KdbxProvider::unlock`].
+    pub fn unlock_with_key(&self, composite: Zeroizing<[u8; 32]>) -> Result<(), ProviderError> {
         let file = read_file(&self.path)?;
         let header = header::parse(&file)?;
         let mut unlocked = Unlocked {
@@ -182,6 +204,14 @@ impl KdbxProvider {
         Ok(())
     }
 
+    /// A copy of the composite key while the file is unlocked (to keep it in the vault when
+    /// the user asks for "Unlock with the vault"); wiped when dropped.
+    pub fn composite(&self) -> Option<Zeroizing<[u8; 32]>> {
+        self.lock_state()
+            .as_ref()
+            .map(|unlocked| unlocked.composite.clone())
+    }
+
     fn lock_state(&self) -> std::sync::MutexGuard<'_, Option<Unlocked>> {
         // A panic while the lock was held leaves nothing half-written that matters here.
         self.unlocked
@@ -190,13 +220,13 @@ impl KdbxProvider {
     }
 
     /// Reads the file with the kept key.
-    fn open(&self, want: Option<[u8; 16]>) -> Result<xml::Document, ProviderError> {
+    fn open(&self, want: Option<([u8; 16], xml::Field)>) -> Result<xml::Document, ProviderError> {
         let mut state = self.lock_state();
         let unlocked = state.as_mut().ok_or(ProviderError::Locked)?;
         let file = read_file(&self.path)?;
         let header = header::parse(&file)?;
         let derived = derived_key(unlocked, &header)?;
-        let result = open_derived(file, &header, &derived, want);
+        let result = open_derived_field(file, &header, &derived, want);
         if result.as_ref().err() == Some(&ProviderError::WrongKey) {
             // The master key was changed: what is kept no longer opens the file.
             *state = None;
@@ -246,6 +276,8 @@ impl SecretProvider for KdbxProvider {
                         &entry.url,
                         &entry.group,
                     )
+                    .with_otp(entry.has_otp)
+                    .with_modified(entry.modified)
                 })
                 .collect(),
             locked: Vec::new(),
@@ -254,12 +286,28 @@ impl SecretProvider for KdbxProvider {
 
     fn value(&self, entry: &EntryRef) -> Result<Secret, ProviderError> {
         let uuid = parse_reference(entry).ok_or(ProviderError::NotFound)?;
-        let document = self.open(Some(uuid))?;
+        let document = self.open(Some((uuid, xml::Field::Password)))?;
         match document.password {
             None => Err(ProviderError::NotFound),
             Some(None) => Err(ProviderError::NoValue),
             Some(Some(mut value)) => Ok(Secret::new(std::mem::take(&mut *value))),
         }
+    }
+
+    fn otp(&self, entry: &EntryRef, now: u64) -> Result<OtpCode, ProviderError> {
+        use crate::modules::secrets::tools::totp::{code, OtpError};
+        let uuid = parse_reference(entry).ok_or(ProviderError::NotFound)?;
+        let document = self.open(Some((uuid, xml::Field::Otp)))?;
+        let fields = document.otp.ok_or(ProviderError::NotFound)?;
+        code(&fields, now).map_err(|error| match error {
+            OtpError::None => ProviderError::NoValue,
+            OtpError::Unsupported => ProviderError::Unsupported("this kind of one-time code"),
+            OtpError::Malformed => ProviderError::Corrupt("one-time code"),
+        })
+    }
+
+    fn remembered_key(&self) -> Option<Zeroizing<[u8; 32]>> {
+        self.composite()
     }
 
     fn lock(&self) -> Result<(), ProviderError> {

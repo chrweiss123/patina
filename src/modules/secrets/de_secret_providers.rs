@@ -80,4 +80,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("number of attachments", "Anzahl der Anhänge"),
     ("XML nesting", "XML-Verschachtelung"),
     ("password length", "Passwortlänge"),
+    ("this kind of one-time code", "diese Art von Einmal-Code"),
+    ("one-time code", "Einmal-Code"),
 ];

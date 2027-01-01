@@ -385,6 +385,7 @@ impl App {
                             user: entry.user().map(str::to_owned),
                             used_in: entry.used_in().to_vec(),
                             approval: entry.approval(),
+                            changed: entry.changed(),
                             overdue_days: due
                                 .iter()
                                 .find(|due| due.name == name.as_str())
@@ -453,6 +454,7 @@ impl App {
             },
         };
         shown.extras = extras;
+        shown.clip_secs = rules.clipboard_clear.map(|after| after.as_secs());
         self.secrets_extra_shown(&mut shown);
         if let Some(dialog) = &mut self.settings_dialog {
             if dialog.secrets.shown != shown {
@@ -772,12 +774,21 @@ impl App {
             }
             Request::Copy(name) => {
                 self.secrets.touch();
-                let value = SecretName::new(&name)
-                    .ok()
-                    .and_then(|key| Some(self.secrets.vault()?.get(&key)?.value().clone()));
-                match value {
-                    Some(value) => self.copy_secret(&value),
-                    None => Task::none(),
+                // A vault name is copied at once; an entry of a password manager (`kdbx:…`,
+                // `bw:…`, `keyring:…`) is read on a thread first.
+                match crate::modules::secrets::sources::SecretRef::new(&name) {
+                    Ok(crate::modules::secrets::sources::SecretRef::Vault(key)) => {
+                        let value = self
+                            .secrets
+                            .vault()
+                            .and_then(|vault| Some(vault.get(&key)?.value().clone()));
+                        match value {
+                            Some(value) => self.copy_secret(&value),
+                            None => Task::none(),
+                        }
+                    }
+                    Ok(entry) => self.secret_sources_copy_named(&entry),
+                    Err(_) => Task::none(),
                 }
             }
             Request::Sources(request) => self.secret_sources_request(request),
@@ -1205,14 +1216,13 @@ impl App {
 
     /// Whether a value is shown for a moment (the reveal timer runs).
     pub(crate) fn secrets_revealing(&self) -> bool {
-        self.settings_dialog
-            .as_ref()
-            .is_some_and(|dialog| dialog.secrets.revealed.is_some())
-            || self.windows().any(|win| {
-                win.secret_card
-                    .as_ref()
-                    .is_some_and(|card| card.revealed.is_some())
-            })
+        self.settings_dialog.as_ref().is_some_and(|dialog| {
+            dialog.secrets.revealed.is_some() || dialog.secrets.table.revealed.is_some()
+        }) || self.windows().any(|win| {
+            win.secret_card
+                .as_ref()
+                .is_some_and(|card| card.revealed.is_some())
+        })
     }
 
     /// After every message: the masking follows the vault; a locked vault closes the cards and

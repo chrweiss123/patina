@@ -24,14 +24,11 @@ use crate::modules::secrets::vault2::{Cipher, FactorKind, Id, KdfParams, LegacyI
 
 /// How long "Show" reveals a value.
 pub const REVEAL: Duration = Duration::from_secs(10);
-/// Most rows listed (a search narrows a larger vault).
-pub const MAX_ROWS: usize = 200;
 
 /// Field ids (keyboard focus).
 pub const PASSWORD_FIELD: &str = "secrets-password";
 pub const KEY_FILE_FIELD: &str = "secrets-key-file";
 pub const RECOVERY_FIELD: &str = "secrets-recovery";
-pub const SEARCH_FIELD: &str = "secrets-search";
 pub const NAME_FIELD: &str = "secrets-name";
 pub const VALUE_FIELD: &str = "secrets-value";
 pub const USER_FIELD: &str = "secrets-user";
@@ -81,7 +78,6 @@ pub enum Field {
     Password,
     KeyFile,
     Recovery,
-    Search,
     Name,
     Value,
     User,
@@ -122,6 +118,8 @@ pub enum Msg {
     Copy(String),
     /// A message of the "Sources" or "Scripts" section (`secret_sources/page.rs`).
     Sources(crate::modules::secrets::sources::page::Msg),
+    /// A message of the entries table (`vaultui/table`).
+    Table(crate::modules::secrets::vaultui::table::Msg),
     Dialog(crate::modules::secrets::vaultui::dialogs::Msg),
     Extras(crate::modules::secrets::vaultui::extras::Msg),
 }
@@ -178,6 +176,8 @@ pub struct Row {
     pub user: Option<String>,
     pub used_in: Vec<String>,
     pub approval: Approval,
+    /// The last change of the value (Unix seconds).
+    pub changed: i64,
     /// The value is older than its limit (`tools::rotation`): days over the limit.
     pub overdue_days: Option<u32>,
 }
@@ -246,6 +246,8 @@ pub struct Shown {
     pub extras: crate::modules::secrets::vaultui::extras::ExtrasShown,
     /// A quick unlock is possible now: the mode and the minutes it stays possible.
     pub quick: Option<(QuickMode, u32)>,
+    /// After how many seconds a copied value leaves the clipboard (`None`: it is not cleared).
+    pub clip_secs: Option<u64>,
 }
 
 /// A vault file that is there but cannot be read.
@@ -294,7 +296,6 @@ pub struct Rename {
 #[derive(Debug, Default)]
 pub struct State {
     pub shown: Shown,
-    pub search: String,
     /// The unlock form.
     pub password: Typed,
     pub key_file: String,
@@ -314,6 +315,8 @@ pub struct State {
     pub revealed: Option<Reveal>,
     /// The "Sources" and "Scripts" sections.
     pub sources: crate::modules::secrets::sources::page::State,
+    /// The entries table over the vault and the sources.
+    pub table: crate::modules::secrets::vaultui::table::State,
     pub dialogs: crate::modules::secrets::vaultui::dialogs::State,
     pub extras: crate::modules::secrets::vaultui::extras::State,
 }
@@ -353,8 +356,8 @@ impl State {
             self.rename = None;
             self.reveal_ask = None;
             self.revealed = None;
-            self.search.clear();
             self.sources.locked();
+            self.table.locked();
             self.dialogs.locked();
             self.extras.locked();
             if self.shown.phase == Phase::Unlocked {
@@ -383,26 +386,30 @@ impl State {
         }
         self.dialogs.sync(&shown);
         self.shown = shown;
+        self.sync_table();
     }
 
-    /// The rows the search lets through (at most [`MAX_ROWS`]) and how many there are.
-    pub fn rows(&self) -> (Vec<&Row>, usize) {
-        let query = self.search.trim().to_lowercase();
-        let matches = |row: &&Row| {
-            query.is_empty()
-                || row.name.to_lowercase().contains(&query)
-                || row
-                    .user
-                    .as_ref()
-                    .is_some_and(|user| user.to_lowercase().contains(&query))
-                || row
-                    .used_in
-                    .iter()
-                    .any(|place| place.to_lowercase().contains(&query))
-        };
-        let all: Vec<&Row> = self.shown.rows.iter().filter(matches).collect();
-        let count = all.len();
-        (all.into_iter().take(MAX_ROWS).collect(), count)
+    /// What the application has of the password managers now.
+    pub fn show_sources(&mut self, shown: crate::modules::secrets::sources::page::Shown) {
+        self.sources.show(shown);
+        self.sync_table();
+    }
+
+    fn sync_table(&mut self) {
+        if self.shown.phase == Phase::Unlocked {
+            self.table.sync(&self.shown.rows, &self.sources.shown);
+        } else {
+            self.table.locked();
+        }
+    }
+
+    /// Selects the vault secret `name` in the table (its detail shows the question, the menu,
+    /// the value or the rename form).
+    fn select_secret(&mut self, name: &str) {
+        self.table
+            .select(crate::modules::secrets::vaultui::table::Key::Vault(
+                name.to_owned(),
+            ));
     }
 
     fn field(&mut self, field: Field) -> Option<&mut Typed> {
@@ -413,7 +420,7 @@ impl State {
             Field::User => &mut self.editor.as_mut()?.user,
             Field::Note => &mut self.editor.as_mut()?.note,
             Field::UsedIn => &mut self.editor.as_mut()?.used_in,
-            Field::Search | Field::Name | Field::KeyFile | Field::Rename => return None,
+            Field::Name | Field::KeyFile | Field::Rename => return None,
         })
     }
 
@@ -426,7 +433,6 @@ impl State {
 
     pub fn update(&mut self, msg: Msg) -> Option<Request> {
         match msg {
-            Msg::Input(Field::Search, text) => self.search = text.as_str().to_owned(),
             Msg::Input(Field::Name, text) => {
                 if let Some(editor) = &mut self.editor {
                     editor.name = text.as_str().to_owned();
@@ -496,6 +502,7 @@ impl State {
                 return Some(Request::Edit(name));
             }
             Msg::Menu(name) => {
+                self.select_secret(&name);
                 self.confirm = None;
                 self.reveal_ask = None;
                 self.rename = None;
@@ -506,6 +513,7 @@ impl State {
                 return Some(Request::Rotate(name));
             }
             Msg::StartRename(name) => {
+                self.select_secret(&name);
                 self.menu = None;
                 self.rename = Some(Rename {
                     to: name.clone(),
@@ -569,6 +577,7 @@ impl State {
             }
             Msg::CancelEdit => self.editor = None,
             Msg::AskDelete(name) => {
+                self.select_secret(&name);
                 self.menu = None;
                 self.confirm = Some(name);
             }
@@ -583,6 +592,7 @@ impl State {
                     self.revealed = None;
                     return None;
                 }
+                self.select_secret(&name);
                 self.menu = None;
                 let level = self
                     .shown
@@ -611,6 +621,10 @@ impl State {
                 return Some(Request::Copy(name));
             }
             Msg::Sources(msg) => return self.sources.update(msg).map(Request::Sources),
+            Msg::Table(msg) => {
+                let next = self.table.update(msg)?;
+                return self.update(next);
+            }
             Msg::Dialog(msg) => return self.dialogs.update(msg, &self.shown).map(Request::Dialog),
             Msg::Extras(msg) => {
                 return match self.extras.update(msg, &self.shown)? {
@@ -732,6 +746,7 @@ impl State {
 
     /// Shows `value` of `name` until [`REVEAL`] from `now`.
     pub fn reveal(&mut self, name: &str, value: &SecretValue, now: Instant) {
+        self.select_secret(name);
         self.reveal_ask = None;
         self.revealed = Some(Reveal {
             name: name.to_owned(),
@@ -749,7 +764,8 @@ impl State {
         {
             self.revealed = None;
         }
-        self.revealed.is_some()
+        let table = self.table.expire(now);
+        self.revealed.is_some() || table
     }
 
     /// Seconds until the revealed value goes (for the row).

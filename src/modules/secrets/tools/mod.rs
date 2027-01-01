@@ -7,3 +7,4 @@ pub mod clip;
 pub mod generator;
 pub mod health;
 pub mod rotation;
+pub mod totp;

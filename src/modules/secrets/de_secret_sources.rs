@@ -20,8 +20,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Looking…", "Wird angesehen …"),
     ("Not available", "Nicht verfügbar"),
     ("Not logged in", "Nicht angemeldet"),
-    ("scripts: {name}", "Skripte: {name}"),
-    ("no unique name for scripts", "kein eindeutiger Name für Skripte"),
     (
         "Remove “{name}” from the list? The file itself stays.",
         "„{name}“ aus der Liste entfernen? Die Datei selbst bleibt.",
@@ -32,22 +30,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Master password", "Master-Passwort"),
     ("Key file (optional)", "Schlüsseldatei (optional)"),
-    (
-        "Password managers Patina reads, never writes: names, users and URLs are listed, never values. Scripts ask for an entry by the name shown; the password filler offers entries of KeePass files and Bitwarden at matching prompts. They lock together with the vault.",
-        "Passwortmanager, die Patina liest, aber nie beschreibt: Namen, Benutzer und URLs werden gelistet, nie Werte. Skripte fragen einen Eintrag mit dem angezeigten Namen an; das Passwort-Ausfüllen bietet Einträge aus KeePass-Dateien und Bitwarden an passenden Abfragen an. Sie sperren zusammen mit dem Tresor.",
-    ),
-    ("Search entries", "Einträge durchsuchen"),
-    ("Add KeePass file", "KeePass-Datei hinzufügen"),
     ("KeePass file (.kdbx)", "KeePass-Datei (.kdbx)"),
     (
         "Patina remembers the paths, never the password.",
         "Patina merkt sich die Pfade, nie das Passwort.",
     ),
     ("Add and unlock", "Hinzufügen und entsperren"),
-    (
-        "No password manager found. “Add KeePass file” adds a .kdbx file.",
-        "Kein Passwortmanager gefunden. „KeePass-Datei hinzufügen“ fügt eine .kdbx-Datei hinzu.",
-    ),
     // The "Scripts" section
     ("Level for every script", "Stufe für jedes Skript"),
     (

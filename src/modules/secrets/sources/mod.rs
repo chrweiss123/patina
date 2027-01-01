@@ -55,6 +55,8 @@ pub enum Unlock {
     },
     /// Bitwarden's master password.
     Master(Zeroizing<Vec<u8>>),
+    /// A KeePass file's composite key, as Patina's vault keeps it ("Unlock with the vault").
+    Composite(Zeroizing<[u8; 32]>),
 }
 
 /// A provider as the page uses it: read, and unlocked its own way.
@@ -87,6 +89,7 @@ impl Provider for KdbxProvider {
             Unlock::Key { password, key_file } => {
                 self.unlock(password.as_ref().map(|p| p.as_slice()), key_file.as_deref())
             }
+            Unlock::Composite(key) => self.unlock_with_key(key),
             _ => Err(wrong_unlock()),
         }
     }
@@ -239,6 +242,9 @@ pub struct Source {
     /// Patina unlocked it since the last lock (whatever the listing says since): the vault's
     /// lock locks it.
     pub opened: bool,
+    /// The unlock with the vault's key was started (or the user locked it by hand) since the
+    /// vault was unlocked: it is not tried again until the next unlock of the vault.
+    pub auto_done: bool,
 }
 
 impl Source {
@@ -254,6 +260,7 @@ impl Source {
             provider,
             view: View::default(),
             opened: false,
+            auto_done: false,
         }
     }
 
@@ -304,6 +311,13 @@ pub struct Sources {
     pub log_read: Option<std::time::Instant>,
     /// The vault was unlocked when the sources last looked: its lock is to be followed.
     pub vault_open: bool,
+    /// Tests: the reads of the entries table started (source, reference, what, reveal); a
+    /// test runs the job itself, as a task would.
+    #[cfg(test)]
+    pub started: Vec<(String, String, Want, bool)>,
+    /// Tests: the sources an unlock with the vault's key was started for.
+    #[cfg(test)]
+    pub auto_unlocks: Vec<String>,
 }
 
 impl Sources {
@@ -370,8 +384,78 @@ impl Sources {
         for source in &mut self.list {
             source.view.forget();
             source.opened = false;
+            source.auto_done = false;
         }
         open
+    }
+}
+
+/// The vault's name for the key of the KeePass file of source `id` (`kdbx:<hash>`): one of
+/// Patina's own names (`_kdbx.<hash>`), never listed or given to a script.
+pub fn vault_key_name(id: &str) -> Option<crate::modules::secrets::vault::SecretName> {
+    let hash = id.strip_prefix("kdbx:")?;
+    crate::modules::secrets::vault::SecretName::reserved(&format!("kdbx.{hash}")).ok()
+}
+
+/// Whether `name` is the vault's name of a KeePass file's key ([`vault_key_name`]).
+pub fn is_vault_key_name(name: &crate::modules::secrets::vault::SecretName) -> bool {
+    name.as_str().starts_with("_kdbx.")
+}
+
+pub use page::Want;
+
+/// What the entries table read of an entry: a password or a one-time code. Never printed.
+#[derive(Clone)]
+pub enum Read {
+    Password(SecretValue),
+    Otp(crate::modules::secrets::providers::OtpCode),
+}
+
+impl std::fmt::Debug for Read {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Read(***)")
+    }
+}
+
+impl Read {
+    /// The text to copy or show.
+    pub fn value(&self) -> SecretValue {
+        match self {
+            Read::Password(value) => value.clone(),
+            Read::Otp(code) => SecretValue::new(code.code.as_bytes()),
+        }
+    }
+}
+
+/// A job that reads `want` of `entry` for the entries table (run it on a thread). A password
+/// goes into the masking like every value read from a password manager; a value read while the
+/// vault locked is dropped (and wiped). Take it on the UI thread: it holds the masking's handle
+/// and the lock count of then.
+pub fn read_job(
+    provider: Arc<dyn Provider>,
+    entry: EntryRef,
+    want: Want,
+    locks: Arc<AtomicU64>,
+) -> impl FnOnce() -> Result<Read, ProviderError> + Send + 'static {
+    let opened_at = locks.load(Ordering::SeqCst);
+    let mask = crate::modules::secrets::vault::mask::handle();
+    move || {
+        let read = match want {
+            Want::Password => Read::Password(Lookup::read(provider.as_ref(), &entry)?),
+            Want::Otp => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |since| since.as_secs());
+                Read::Otp(provider.otp(&entry, now)?)
+            }
+        };
+        if locks.load(Ordering::SeqCst) != opened_at {
+            return Err(ProviderError::Locked);
+        }
+        if let Read::Password(value) = &read {
+            mask.learn(std::slice::from_ref(value));
+        }
+        Ok(read)
     }
 }
 

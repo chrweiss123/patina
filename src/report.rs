@@ -238,6 +238,7 @@ impl Cleaner {
                 Category::User,
                 Category::Secret,
                 Category::Email,
+                Category::Custom,
             ]
             .into_iter()
             .collect(),

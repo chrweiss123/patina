@@ -126,7 +126,7 @@ pub fn decode(plaintext: &[u8]) -> Option<(SecretName, Entry)> {
         at: 0,
     };
     let len = usize::from(r.u8()?);
-    let name = SecretName::new(std::str::from_utf8(r.take(len)?).ok()?).ok()?;
+    let name = SecretName::stored(std::str::from_utf8(r.take(len)?).ok()?).ok()?;
     let len = usize::try_from(r.u32()?).ok()?;
     if len == 0 || len > MAX_VALUE {
         return None;

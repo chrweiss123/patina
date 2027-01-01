@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The password managers in the application: the page's work on background threads, the lock
-//! together with the vault, the access log for the page, and the entries for the password
-//! filler.
+//! together with the vault (and the unlock with it, for a KeePass file whose key the vault
+//! keeps), copying and showing a value of the entries table, the access log for the page, and
+//! the entries for the password filler.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -11,9 +12,10 @@ use std::time::{Duration, Instant};
 use iced::Task;
 use zeroize::Zeroizing;
 
-use super::page::{EntryRow, LogRow, Request, Shown, SourceRow, Status};
+use super::page::{EntryRow, LogRow, Request, Shown, SourceRow, Status, Want};
 use super::{
-    lock_providers, KdbxFile, Provider, Resolved, SecretRef, Source, SourceKind, Unlock, MAX_FILES,
+    lock_providers, vault_key_name, KdbxFile, Provider, Read, Resolved, SecretRef, Source,
+    SourceKind, Unlock, MAX_FILES,
 };
 use crate::i18n::{fill, tr};
 use crate::modules::filler::password::{self as password, Choice, Target};
@@ -58,6 +60,15 @@ pub enum Done {
     },
     /// The newest lines of the access log.
     Log(Vec<Record>),
+    /// A value for the entries table was read (blocks): copied or shown only if the vault has
+    /// not locked since (`epoch`). `reveal`: shown on the page, else copied.
+    Read {
+        epoch: u64,
+        key: (String, String),
+        want: Want,
+        reveal: bool,
+        result: Result<Read, String>,
+    },
 }
 
 fn done(done: Done) -> Message {
@@ -214,6 +225,14 @@ impl App {
             .map(|dialog| &mut dialog.secrets.sources)
     }
 
+    /// The vault's copy of the key of KeePass source `id`, if it keeps one.
+    fn vault_key_of(&self, id: &str) -> Option<zeroize::Zeroizing<[u8; 32]>> {
+        let name = vault_key_name(id)?;
+        let value = self.secrets.vault()?.own(&name)?.value().clone();
+        let bytes: [u8; 32] = value.as_bytes().try_into().ok()?;
+        Some(zeroize::Zeroizing::new(bytes))
+    }
+
     fn sources_finished(&mut self, text: String, error: bool) {
         if let Some(page) = self.sources_page() {
             page.finished(text, error);
@@ -227,8 +246,10 @@ impl App {
         if !self.secrets.is_unlocked() {
             if self.secret_sources.vault_open || self.secret_sources.any_open() {
                 let providers = self.secret_sources.lock_all();
-                if let Some(page) = self.sources_page() {
-                    page.locked();
+                if let Some(dialog) = self.settings_dialog.as_mut() {
+                    dialog.secrets.sources.locked();
+                    // No name of a source stays in the table either.
+                    dialog.secrets.table.locked();
                 }
                 lock_in_background(providers);
             }
@@ -236,6 +257,41 @@ impl App {
             self.secret_sources.vault_open = true;
             tasks = self.secret_sources_follow_settings();
             let epoch = self.secret_sources.epoch;
+            // KeePass files whose key the vault keeps open with it (looked at once per unlock).
+            let due: Vec<(usize, String)> = self
+                .secret_sources
+                .list
+                .iter()
+                .enumerate()
+                .filter(|(_, source)| {
+                    source.kind == SourceKind::Kdbx && !source.auto_done && !source.view.busy
+                })
+                .map(|(at, source)| (at, source.id()))
+                .collect();
+            let mut keys = Vec::new();
+            for (at, id) in due {
+                self.secret_sources.list[at].auto_done = true;
+                if self.secret_sources.list[at].view.state == Some(ProviderState::Unlocked) {
+                    continue;
+                }
+                if let Some(key) = self.vault_key_of(&id) {
+                    keys.push((at, key));
+                }
+            }
+            for (at, key) in keys {
+                #[cfg(test)]
+                {
+                    let id = self.secret_sources.list[at].id();
+                    self.secret_sources.auto_unlocks.push(id);
+                }
+                let source = &mut self.secret_sources.list[at];
+                source.view.busy = true;
+                tasks.push(look_task(
+                    source.provider(),
+                    epoch,
+                    Some(Unlock::Composite(key)),
+                ));
+            }
             for source in &mut self.secret_sources.list {
                 if source.view.state.is_none() && !source.view.busy {
                     source.view.busy = true;
@@ -314,6 +370,41 @@ impl App {
         if !gone.is_empty() {
             lock_in_background(gone);
         }
+        // The vault forgets the keys of KeePass files that are no longer in the list.
+        let known: Vec<String> = files
+            .iter()
+            .map(|file| {
+                crate::modules::secrets::providers::SecretProvider::id(
+                    &crate::modules::secrets::providers::kdbx::KdbxProvider::new(file.path.clone()),
+                )
+            })
+            .filter_map(|id: String| vault_key_name(&id).map(|name| name.as_str().to_owned()))
+            .collect();
+        let orphans: Vec<crate::modules::secrets::vault::SecretName> = self
+            .secrets
+            .vault()
+            .map(|vault| {
+                vault
+                    .own_names()
+                    .filter(|name| super::is_vault_key_name(name))
+                    .filter(|name| !known.iter().any(|known| known == name.as_str()))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(vault) = (!orphans.is_empty())
+            .then(|| self.secrets.vault_mut())
+            .flatten()
+        {
+            for name in &orphans {
+                if let Err(error) = vault.remove_own(name) {
+                    log::warn!(
+                        "secrets: a removed KeePass file's key stays in the vault ({error:?})"
+                    );
+                }
+            }
+        }
+        let sources = &mut self.secret_sources;
         for file in files {
             let known = sources
                 .list
@@ -367,9 +458,186 @@ impl App {
             Done::Log(records) => {
                 self.secret_sources.log = records;
             }
+            Done::Read {
+                epoch,
+                key,
+                want,
+                reveal,
+                result,
+            } => {
+                let task = self.secret_sources_read(epoch, key, want, reveal, result);
+                self.secret_sources_page_refresh();
+                return task;
+            }
         }
         self.secret_sources_page_refresh();
         Task::none()
+    }
+
+    /// A value of the entries table as it came from its thread: copied (cleared from the
+    /// clipboard after the rule's time) or shown for a moment, only while the vault is still
+    /// the one it was read under; else dropped (and wiped).
+    fn secret_sources_read(
+        &mut self,
+        epoch: u64,
+        key: (String, String),
+        want: Want,
+        reveal: bool,
+        result: Result<Read, String>,
+    ) -> Task<Message> {
+        self.secrets_tick();
+        if epoch != self.secret_sources.epoch || !self.secrets.is_unlocked() {
+            drop(result);
+            return Task::none();
+        }
+        match result {
+            Err(text) => {
+                self.sources_finished(text, true);
+                Task::none()
+            }
+            Ok(read) if reveal => {
+                if !self.present.on {
+                    let value = read.value();
+                    let valid_for = match &read {
+                        Read::Otp(code) => Some(code.valid_for),
+                        Read::Password(_) => None,
+                    };
+                    if let Some(page) = self.settings_dialog.as_mut() {
+                        page.secrets.table.reveal(
+                            crate::modules::secrets::vaultui::table::Key::Entry(key.0, key.1),
+                            want,
+                            &value,
+                            valid_for,
+                            Instant::now(),
+                        );
+                    }
+                }
+                Task::none()
+            }
+            Ok(read) => self.copy_secret(&read.value()),
+        }
+    }
+
+    /// Starts reading `want` of entry `reference` of source `id` on a thread.
+    fn secret_sources_read_start(
+        &mut self,
+        id: &str,
+        reference: &str,
+        want: Want,
+        reveal: bool,
+    ) -> Task<Message> {
+        let epoch = self.secret_sources.epoch;
+        let Some(source) = self.secret_sources.find(id) else {
+            return Task::none();
+        };
+        // Only an entry the last listing showed, of a source that is open.
+        let listed = source.unlocked()
+            && source
+                .view
+                .entries
+                .iter()
+                .any(|listed| listed.entry.reference.as_str() == reference);
+        if !listed {
+            self.sources_finished(
+                crate::modules::secrets::providers::ProviderError::Locked.message(),
+                true,
+            );
+            return Task::none();
+        }
+        let entry = crate::modules::secrets::providers::EntryRef::new(reference);
+        let job = super::read_job(source.provider(), entry, want, self.secrets.lock_count());
+        let key = (id.to_owned(), reference.to_owned());
+        #[cfg(test)]
+        self.secret_sources
+            .started
+            .push((key.0.clone(), key.1.clone(), want, reveal));
+        Task::perform(updater::blocking(job), move |result| {
+            let result = result.and_then(|inner| {
+                inner.map_err(|error| match (error, want) {
+                    (ProviderError::NoValue, Want::Otp) => {
+                        tr("The entry has no one-time code.").to_owned()
+                    }
+                    (error, _) => error.message(),
+                })
+            });
+            done(Done::Read {
+                epoch,
+                key,
+                want,
+                reveal,
+                result,
+            })
+        })
+    }
+
+    /// Copies the entry a script name leads to (`Request::Copy` of the page with a `kdbx:`,
+    /// `bw:` or `keyring:` name).
+    pub(crate) fn secret_sources_copy_named(&mut self, name: &SecretRef) -> Task<Message> {
+        match self.secret_sources.resolve(name) {
+            Resolved::Entry(index, entry) => {
+                let id = self.secret_sources.list[index].id();
+                self.secret_sources_read_start(&id, entry.as_str(), Want::Password, false)
+            }
+            Resolved::Locked => {
+                self.show_toast(ProviderError::Locked.message());
+                Task::none()
+            }
+            Resolved::Missing => {
+                self.show_toast(ProviderError::NotFound.message());
+                Task::none()
+            }
+        }
+    }
+
+    /// "Unlock with the vault" on: the vault keeps the composite key of the open KeePass file
+    /// (never its password); off: the vault forgets it.
+    fn secret_sources_link(&mut self, id: &str, on: bool) {
+        let Some(name) = vault_key_name(id) else {
+            return;
+        };
+        let key = self
+            .secret_sources
+            .find(id)
+            .filter(|source| source.kind == SourceKind::Kdbx)
+            .map(|source| source.provider().remembered_key());
+        let Some(key) = key else {
+            return;
+        };
+        let result = if on {
+            let Some(key) = key else {
+                self.sources_finished(
+                    tr("Unlock the file first; then it can unlock with the vault.").to_owned(),
+                    true,
+                );
+                return;
+            };
+            let entry = crate::modules::secrets::vault::NewEntry {
+                value: crate::modules::secrets::vault::SecretValue::new(&key[..]),
+                user: None,
+                note: String::new(),
+                approval: crate::modules::secrets::vault::Approval::Blocked,
+                used_in: Vec::new(),
+            };
+            self.secrets
+                .vault_mut()
+                .map(|vault| vault.put_own(name, entry))
+        } else {
+            self.secrets
+                .vault_mut()
+                .map(|vault| vault.remove_own(&name).map(|_| ()))
+        };
+        match result {
+            Some(Ok(())) if on => self.sources_finished(
+                tr("This file now opens and closes with the vault.").to_owned(),
+                false,
+            ),
+            Some(Ok(())) => self.sources_finished(
+                tr("The vault no longer keeps the key of this file.").to_owned(),
+                false,
+            ),
+            Some(Err(error)) => self.sources_finished(error.to_string(), true),
+            None => self.sources_finished(tr("The vault is locked.").to_owned(), true),
+        }
     }
 
     /// The filler's value as it came from its thread: kept only while the vault is still the
@@ -488,6 +756,9 @@ impl App {
                             url: listed.entry.url.clone(),
                             group: listed.entry.group.clone(),
                             script: listed.script.clone(),
+                            reference: listed.entry.reference.as_str().to_owned(),
+                            has_otp: listed.entry.has_otp,
+                            modified: listed.entry.modified,
                         })
                         .collect(),
                     locked: view
@@ -500,6 +771,12 @@ impl App {
                         .as_ref()
                         .and_then(|file| file.key_file.as_ref())
                         .map(|key| key.display().to_string()),
+                    linked: source.kind == SourceKind::Kdbx
+                        && vault_key_name(&source.id()).is_some_and(|name| {
+                            self.secrets
+                                .vault()
+                                .is_some_and(|vault| vault.own(&name).is_some())
+                        }),
                 }
             })
             .collect();
@@ -520,9 +797,9 @@ impl App {
             level: self.settings.secrets.script_access,
             log,
         };
-        if let Some(page) = self.sources_page() {
-            if page.shown != shown {
-                page.show(shown);
+        if let Some(dialog) = self.settings_dialog.as_mut() {
+            if dialog.secrets.sources.shown != shown {
+                dialog.secrets.show_sources(shown);
             }
         }
     }
@@ -530,10 +807,15 @@ impl App {
     /// Something the "Sources" or "Scripts" section asks for.
     pub(crate) fn secret_sources_request(&mut self, request: Request) -> Task<Message> {
         // A screen lock (or the idle time) the regular check has not seen yet locks the vault
-        // first: then nothing is unlocked on its behalf.
+        // first: then nothing is unlocked or read on its behalf.
         if matches!(
             request,
-            Request::Unlock(_) | Request::UnlockPart(..) | Request::Add
+            Request::Unlock(_)
+                | Request::UnlockPart(..)
+                | Request::Add
+                | Request::Copy(..)
+                | Request::Reveal(..)
+                | Request::Link(..)
         ) {
             self.secrets_tick();
         }
@@ -602,6 +884,8 @@ impl App {
                 };
                 source.view.busy = true;
                 source.opened = false;
+                // Locked by hand: not opened again with the vault's key until its next unlock.
+                source.auto_done = true;
                 let provider = source.provider();
                 Task::perform(
                     updater::blocking(move || {
@@ -622,6 +906,26 @@ impl App {
                 )
             }
             Request::Add => self.secret_sources_add(epoch),
+            Request::Copy(id, reference, want) => {
+                self.secret_sources_read_start(&id, &reference, want, false)
+            }
+            Request::Reveal(id, reference, want) => {
+                if self.present.on {
+                    Task::none()
+                } else {
+                    self.secret_sources_read_start(&id, &reference, want, true)
+                }
+            }
+            Request::Link(id, on) => {
+                self.secret_sources_link(&id, on);
+                Task::none()
+            }
+            // A user name or a URL: no secret, copied like any text (masked in presentation
+            // mode).
+            Request::CopyText(text) => {
+                self.show_toast(tr("Copied.").to_owned());
+                self.copy_to_clipboard(text)
+            }
             Request::Remove(id) => {
                 let file = self
                     .secret_sources

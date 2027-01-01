@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The XML document of a KDBX 4.x file: only what is needed is read (groups with their names,
-//! entries with UUID, Title, UserName, URL and Password; the recycle bin from `Meta`), history
-//! entries, attachments and everything else are passed over.
+//! entries with UUID, Title, UserName, URL, the time of their last change, whether they have a
+//! one-time code, and the Password or the one-time code's fields of the entry asked for; the
+//! recycle bin from `Meta`), history entries, attachments and everything else are passed over.
 //!
 //! Protected values (`Protected="True"`, in document order and wherever they are, history
 //! included, as KeePass reads them) are XORed with the inner stream; their offsets are counted
@@ -43,13 +44,31 @@ pub struct Entry {
     pub user: String,
     pub url: String,
     pub group: String,
+    /// One of the fields of a one-time code is there and not empty (its value is not read).
+    pub has_otp: bool,
+    /// The last change (`Times/LastModificationTime`) in Unix seconds.
+    pub modified: Option<i64>,
 }
+
+/// What of the entry asked for is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Password,
+    /// The fields of its one-time code (`tools::totp::is_otp_field`).
+    Otp,
+}
+
+/// The fields of a one-time code as read (name, value), wiped when dropped.
+pub type OtpFields = Vec<(String, Zeroizing<Vec<u8>>)>;
 
 /// What [`parse`] found.
 pub struct Document {
     pub entries: Vec<Entry>,
     /// The password of the entry asked for (`Some(None)`: the entry is there without one).
     pub password: Option<Option<Zeroizing<Vec<u8>>>>,
+    /// The one-time code's fields of the entry asked for with [`Field::Otp`] (`Some(empty)`:
+    /// the entry is there without them).
+    pub otp: Option<OtpFields>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -60,6 +79,8 @@ enum Tag {
     Group,
     Entry,
     History,
+    Times,
+    LastModificationTime,
     String,
     Key,
     Value,
@@ -78,6 +99,8 @@ fn tag(name: &[u8]) -> Tag {
         b"Group" => Tag::Group,
         b"Entry" => Tag::Entry,
         b"History" => Tag::History,
+        b"Times" => Tag::Times,
+        b"LastModificationTime" => Tag::LastModificationTime,
         b"String" => Tag::String,
         b"Key" => Tag::Key,
         b"Value" => Tag::Value,
@@ -100,6 +123,7 @@ enum Capture {
     StringValue,
     RecycleUuid,
     RecycleEnabled,
+    Modified,
 }
 
 struct GroupState {
@@ -113,8 +137,12 @@ struct EntryState {
     title: String,
     user: String,
     url: String,
+    has_otp: bool,
+    modified: Option<i64>,
     /// `Some(value)` once a Password string was read for the entry asked for.
     password: Option<Option<Zeroizing<Vec<u8>>>>,
+    /// The one-time code's fields of the entry asked for.
+    otp: OtpFields,
 }
 
 /// The String being read.
@@ -126,6 +154,8 @@ struct StringState {
     value: Option<Zeroizing<Vec<u8>>>,
     /// The value was longer than [`MAX_TEXT`] (`value` holds the start of a plain one).
     too_long: bool,
+    /// The value is not empty (known also for a protected value that is not decrypted).
+    filled: bool,
 }
 
 /// The protected element being read.
@@ -139,6 +169,7 @@ struct Protected {
 struct Parser<'a> {
     stream: &'a InnerStream,
     want: Option<[u8; 16]>,
+    field: Field,
     stack: Vec<Tag>,
     groups: Vec<GroupState>,
     entry: Option<EntryState>,
@@ -154,6 +185,7 @@ struct Parser<'a> {
     recycle_uuid: Option<[u8; 16]>,
     entries: Vec<(Entry, bool)>,
     password: Option<Option<Zeroizing<Vec<u8>>>>,
+    otp: Option<OtpFields>,
     found_wanted: usize,
 }
 
@@ -243,6 +275,13 @@ impl Parser<'_> {
             (Tag::Value, Some(Tag::String)) if self.string.is_some() => {
                 self.capture = Capture::StringValue
             }
+            (Tag::LastModificationTime, Some(Tag::Times))
+                if self.in_current_entry()
+                    && self.stack.len() >= 2
+                    && self.stack[self.stack.len() - 2] == Tag::Entry =>
+            {
+                self.capture = Capture::Modified
+            }
             (Tag::RecycleBinUuid, Some(Tag::Meta)) => self.capture = Capture::RecycleUuid,
             (Tag::RecycleBinEnabled, Some(Tag::Meta)) => self.capture = Capture::RecycleEnabled,
             _ => {}
@@ -268,7 +307,10 @@ impl Parser<'_> {
         };
         match string.key.as_str() {
             "Title" | "UserName" | "URL" => true,
-            "Password" => self.wanted_entry(),
+            "Password" => self.field == Field::Password && self.wanted_entry(),
+            key if crate::modules::secrets::tools::totp::is_otp_field(key) => {
+                self.field == Field::Otp && self.wanted_entry()
+            }
             _ => false,
         }
     }
@@ -317,6 +359,11 @@ impl Parser<'_> {
                 .offset
                 .checked_add(len as u64)
                 .ok_or(ProviderError::Corrupt(WHAT))?;
+            if capture == Capture::StringValue {
+                if let Some(string) = &mut self.string {
+                    string.filled = len > 0;
+                }
+            }
             if let (Capture::StringValue, Some(string), Some(text)) =
                 (capture, &mut self.string, protected.text)
             {
@@ -372,6 +419,12 @@ impl Parser<'_> {
                     value.extend_from_slice(self.text.as_bytes());
                     string.value = Some(value);
                     string.too_long = self.overflow;
+                    string.filled = !self.text.trim().is_empty();
+                }
+            }
+            Capture::Modified => {
+                if let Some(entry) = &mut self.entry {
+                    entry.modified = modified_time(&self.text);
                 }
             }
             Capture::RecycleUuid => self.recycle_uuid = uuid(&self.text),
@@ -395,15 +448,34 @@ impl Parser<'_> {
                 .unwrap_or_default();
             crate::cleantext::cut_bytes(&text, MAX_FIELD).to_owned()
         };
+        let otp_field = crate::modules::secrets::tools::totp::is_otp_field(&string.key);
+        if string.filled
+            && crate::modules::secrets::tools::totp::SECRET_FIELDS.contains(&string.key.as_str())
+        {
+            entry.has_otp = true;
+        }
         match string.key.as_str() {
             "Title" => entry.title = shown(&string.value),
             "UserName" => entry.user = shown(&string.value),
             "URL" => entry.url = shown(&string.value),
-            "Password" if wanted => {
+            "Password" if wanted && self.field == Field::Password => {
                 if string.too_long {
                     return Err(ProviderError::TooLarge("password length"));
                 }
                 entry.password = Some(string.value);
+            }
+            _ if otp_field && wanted && self.field == Field::Otp => {
+                if string.too_long {
+                    return Err(ProviderError::TooLarge("password length"));
+                }
+                if let Some(value) = string.value {
+                    if entry.otp.len()
+                        < crate::modules::secrets::tools::totp::SECRET_FIELDS.len()
+                            + crate::modules::secrets::tools::totp::SETTING_FIELDS.len()
+                    {
+                        entry.otp.push((string.key, value));
+                    }
+                }
             }
             _ => {}
         }
@@ -437,7 +509,10 @@ impl Parser<'_> {
         if Some(uuid) == self.want {
             self.found_wanted += 1;
             if !recycled {
-                self.password = Some(entry.password.unwrap_or(None));
+                match self.field {
+                    Field::Password => self.password = Some(entry.password.unwrap_or(None)),
+                    Field::Otp => self.otp = Some(entry.otp),
+                }
             }
         }
         self.entries.push((
@@ -447,6 +522,8 @@ impl Parser<'_> {
                 user: entry.user,
                 url: entry.url,
                 group,
+                has_otp: entry.has_otp,
+                modified: entry.modified,
             },
             recycled,
         ));
@@ -466,12 +543,74 @@ fn entity(name: &[u8]) -> Option<char> {
     }
 }
 
+/// Seconds from 0001-01-01 to 1970-01-01 (the epoch of KDBX 4 times).
+const UNIX_FROM_YEAR_ONE: i64 = 62_135_596_800;
+
+/// A time of the document in Unix seconds: KDBX 4 writes Base64 of the seconds since
+/// 0001-01-01 (8 bytes, little-endian), older files an ISO 8601 text in UTC.
+fn modified_time(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let mut raw = Vec::with_capacity(8);
+    if base64::decode_into(text.as_bytes(), &mut raw, 8) {
+        let seconds = i64::from_le_bytes(raw.try_into().ok()?);
+        return seconds.checked_sub(UNIX_FROM_YEAR_ONE);
+    }
+    iso_seconds(text)
+}
+
+/// `YYYY-MM-DDTHH:MM:SS` with an optional fraction and a `Z`, as Unix seconds.
+pub fn iso_seconds(text: &str) -> Option<i64> {
+    let text = text.strip_suffix('Z').unwrap_or(text);
+    let (date, time) = text.split_once('T')?;
+    let time = time.split('.').next()?;
+    let mut date = date.split('-');
+    let year: i64 = date.next()?.parse().ok()?;
+    let month: i64 = date.next()?.parse().ok()?;
+    let day: i64 = date.next()?.parse().ok()?;
+    let mut time = time.split(':');
+    let hour: i64 = time.next()?.parse().ok()?;
+    let minute: i64 = time.next()?.parse().ok()?;
+    let second: i64 = time.next()?.parse().ok()?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=60).contains(&second)
+        || !(1..=9999).contains(&year)
+    {
+        return None;
+    }
+    // Days from the civil date (Howard Hinnant's algorithm).
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + hour * 3600 + minute * 60 + second)
+}
+
 /// Reads the document. `want`: the entry whose password is asked for.
+#[cfg(any(test, fuzzing))]
 pub fn parse(
     xml: &[u8],
     stream: &InnerStream,
     want: Option<[u8; 16]>,
 ) -> Result<Document, ProviderError> {
+    parse_field(xml, stream, want.map(|uuid| (uuid, Field::Password)))
+}
+
+/// Reads the document. `want`: the entry asked for and what of it is read.
+pub fn parse_field(
+    xml: &[u8],
+    stream: &InnerStream,
+    want: Option<([u8; 16], Field)>,
+) -> Result<Document, ProviderError> {
+    let (want, field) = match want {
+        Some((uuid, field)) => (Some(uuid), field),
+        None => (None, Field::Password),
+    };
     let mut reader = quick_xml::Reader::from_reader(xml);
     let config = reader.config_mut();
     config.expand_empty_elements = true;
@@ -483,6 +622,7 @@ pub fn parse(
     let mut parser = Parser {
         stream,
         want,
+        field,
         stack: Vec::new(),
         groups: Vec::new(),
         entry: None,
@@ -496,6 +636,7 @@ pub fn parse(
         recycle_uuid: None,
         entries: Vec::new(),
         password: None,
+        otp: None,
         found_wanted: 0,
     };
     let mut seen_root = false;
@@ -572,6 +713,7 @@ pub fn parse(
     Ok(Document {
         entries,
         password: parser.password,
+        otp: parser.otp,
     })
 }
 
@@ -665,6 +807,8 @@ pub(crate) mod tests {
                     user: "root".into(),
                     url: "ssh://web01.example.com".into(),
                     group: "Servers & more".into(),
+                    has_otp: false,
+                    modified: None,
                 },
                 Entry {
                     uuid: [12; 16],
@@ -672,6 +816,8 @@ pub(crate) mod tests {
                     user: String::new(),
                     url: String::new(),
                     group: String::new(),
+                    has_otp: false,
+                    modified: None,
                 },
             ]
         );
@@ -694,6 +840,77 @@ pub(crate) mod tests {
             .unwrap()
             .password
             .is_none());
+    }
+
+    /// An entry with a protected `otp` field after its protected password, a history entry with
+    /// its own `otp` and the time of the last change; a second entry with an empty `otp`.
+    fn otp_document() -> String {
+        // Protected values in document order: history otp (3), password (2), otp (16).
+        let old = protect(b"old", 0);
+        let pw = protect(b"pw", 3);
+        let otp = protect(b"JBSWY3DPEHPK3PXP", 5);
+        format!(
+            "<KeePassFile><Root><Group><Name>r</Name>\
+             <Entry><UUID>{a}</UUID>{title}<Times><CreationTime>AAAAAAAAAAA=</CreationTime>\
+             <LastModificationTime>{when}</LastModificationTime></Times>\
+             <History><Entry><UUID>{a}</UUID>{hist}<Times><LastModificationTime>AAAAAAAAAAA=</LastModificationTime></Times></Entry></History>\
+             {pw}{otp}{period}</Entry>\
+             <Entry><UUID>{b}</UUID>{title2}{empty}<Times><LastModificationTime>2024-03-01T12:30:00Z</LastModificationTime></Times></Entry>\
+             </Group></Root></KeePassFile>",
+            a = id(1),
+            b = id(2),
+            title = string("Title", "mail"),
+            title2 = string("Title", "plain"),
+            // 2024-01-02T03:04:05Z = 1704164645 Unix seconds, + 62135596800.
+            when = encode_base64(&(1_704_164_645i64 + 62_135_596_800).to_le_bytes()),
+            hist = protected("otp", &old),
+            pw = protected("Password", &pw),
+            otp = protected("otp", &otp),
+            period = string("TimeOtp-Period", "30"),
+            empty = string("otp", ""),
+        )
+    }
+
+    #[test]
+    fn one_time_codes_are_noticed_for_the_list_and_read_only_when_asked() {
+        let xml = otp_document();
+        let doc = parse(xml.as_bytes(), &stream(), None).unwrap();
+        assert!(doc.entries[0].has_otp);
+        assert_eq!(doc.entries[0].modified, Some(1_704_164_645));
+        assert!(!doc.entries[1].has_otp, "an empty field is no code");
+        assert_eq!(doc.entries[1].modified, Some(1_709_296_200));
+        assert!(doc.otp.is_none() && doc.password.is_none());
+        // The password does not bring the code's fields along, and the other way round.
+        let doc = parse(xml.as_bytes(), &stream(), Some([1; 16])).unwrap();
+        assert_eq!(doc.password.unwrap().unwrap().as_slice(), b"pw");
+        assert!(doc.otp.is_none());
+        let doc = parse_field(xml.as_bytes(), &stream(), Some(([1; 16], Field::Otp))).unwrap();
+        assert!(doc.password.is_none());
+        let fields = doc.otp.unwrap();
+        let names: Vec<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["otp", "TimeOtp-Period"]);
+        assert_eq!(
+            fields[0].1.as_slice(),
+            b"JBSWY3DPEHPK3PXP",
+            "not the history's"
+        );
+        let doc = parse_field(xml.as_bytes(), &stream(), Some(([2; 16], Field::Otp))).unwrap();
+        assert_eq!(doc.otp.unwrap().len(), 1, "the empty field as it is");
+    }
+
+    #[test]
+    fn times_of_both_kinds_are_read() {
+        assert_eq!(iso_seconds("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(iso_seconds("2000-02-29T23:59:59.123Z"), Some(951_868_799));
+        assert_eq!(iso_seconds("2024-13-01T00:00:00Z"), None);
+        assert_eq!(iso_seconds("yesterday"), None);
+        // Negative or huge times of day (from a shared file or a server) are refused, not
+        // multiplied into an overflow.
+        assert_eq!(iso_seconds("2024-01-01T-9223372036854775808:00:00"), None);
+        assert_eq!(iso_seconds("2024-01-01T00:-1:00"), None);
+        assert_eq!(iso_seconds("2024-01-01T00:00:-5"), None);
+        assert_eq!(modified_time("AAAAAAAAAAA="), Some(-62_135_596_800));
+        assert_eq!(modified_time("!!"), None);
     }
 
     #[test]

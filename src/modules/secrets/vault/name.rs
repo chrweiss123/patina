@@ -41,6 +41,30 @@ impl SecretName {
         &self.0
     }
 
+    /// A name Patina keeps for itself in the vault: `_` and a valid name. No user can type one
+    /// ([`SecretName::new`] wants a letter or a digit first), and the vault never lists it,
+    /// never gives it to a script and never lets the user change it (`Vault::own`).
+    pub fn reserved(rest: &str) -> Result<SecretName, NameError> {
+        let rest = SecretName::new(rest)?;
+        if rest.0.len() + 1 > MAX_NAME {
+            return Err(NameError::TooLong);
+        }
+        Ok(SecretName(format!("_{}", rest.0)))
+    }
+
+    /// Whether this is one of Patina's own names ([`SecretName::reserved`]).
+    pub fn is_reserved(&self) -> bool {
+        self.0.starts_with('_')
+    }
+
+    /// A name as a vault file stores it: a user's name or one of Patina's own.
+    pub fn stored(name: &str) -> Result<SecretName, NameError> {
+        match name.strip_prefix('_') {
+            Some(rest) => SecretName::reserved(rest),
+            None => SecretName::new(name),
+        }
+    }
+
     /// Whether the two names differ only in case (or not at all).
     pub fn same_ignoring_case(&self, other: &SecretName) -> bool {
         self.0.eq_ignore_ascii_case(&other.0)
@@ -76,6 +100,24 @@ impl fmt::Display for NameError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reserved_names_cannot_be_typed_and_read_back_as_stored() {
+        let own = SecretName::reserved("kdbx.0011aabb").unwrap();
+        assert_eq!(own.as_str(), "_kdbx.0011aabb");
+        assert!(own.is_reserved());
+        assert_eq!(
+            SecretName::new("_kdbx.0011aabb"),
+            Err(NameError::BadCharacter)
+        );
+        assert_eq!(SecretName::stored("_kdbx.0011aabb"), Ok(own));
+        assert_eq!(SecretName::stored("__x"), Err(NameError::BadCharacter));
+        assert!(!SecretName::stored("db").unwrap().is_reserved());
+        assert_eq!(
+            SecretName::reserved(&"a".repeat(MAX_NAME)),
+            Err(NameError::TooLong)
+        );
+    }
 
     #[test]
     fn names_are_short_and_from_a_safe_set() {
