@@ -1526,17 +1526,26 @@ fn offered(state: &State, keymap: &Keymap) -> Vec<(Section, Choice)> {
 
 /// The section of an extra: by its id; a plugin's entry that reads the host in the host
 /// section, the others among the plugins; a module's entry among the tools.
+///
+/// Entries that act on the pane's own connection (tunnels, shared connection, documentation,
+/// plugin entries that read the pane's host) stand under the host heading only while that
+/// heading is the pane's own host: under a host name taken from the text they would seem to
+/// act on that host.
 fn extra_section(state: &State, message: &Message) -> Section {
+    let own_host = matches!(state.host, Some((_, true)));
     match message {
         Message::Plugin(index) => {
             let host = state.plugin_host & 1u16.checked_shl(u32::from(*index)).unwrap_or(0) != 0;
-            if host && state.host.is_some() {
+            if host && own_host {
                 Section::Host
             } else {
                 Section::Group(Group::Plugins)
             }
         }
         Message::Module(_) => Section::Group(Group::Tools),
+        Message::Tunnels(_) | Message::DisconnectShared(_) | Message::Docs(_) if !own_host => {
+            Section::Group(Group::Pane)
+        }
         message => extra_id(message).map_or(Section::Group(Group::Pane), section),
     }
 }
@@ -2716,6 +2725,29 @@ mod tests {
         // A host in the text: the quick connect instead of a pane at once.
         state.host = Some((2, false));
         assert!(shape(&state).contains(&"Connect to host…".to_owned()));
+        // The entries that act on the pane's own connection do not stand under a host name
+        // from the text: they stay in the pane group and among the plugins.
+        let seen = shape(&state);
+        let at = seen.iter().position(|line| line == "#").expect("a heading");
+        assert_eq!(
+            seen[at..at + 4],
+            ["#", "Connect to host…", "Host note…", "-"]
+        );
+        let pane = group_shape(&state, Group::Pane);
+        for label in [
+            "SSH tunnels…",
+            "Disconnect shared connection",
+            "Open documentation",
+        ] {
+            assert!(pane.contains(&label.to_owned()), "{pane:?}");
+        }
+        assert_eq!(
+            group_rows(&state, &Keymap::default(), Group::Plugins),
+            [
+                Some(Target::Send(Message::Plugin(0))),
+                Some(Target::Send(Message::Plugin(1)))
+            ]
+        );
         // Hidden host entries and no others: no heading either.
         let hidden = State {
             hidden: Hidden::from_ids([
