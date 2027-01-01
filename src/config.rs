@@ -730,7 +730,7 @@ pub struct Appearance {
     /// has its own size. Clamped to `UI_SCALE_MIN..=UI_SCALE_MAX`.
     pub ui_scale: u32,
     /// Opacity of the terminal area in percent; below `MAX_OPACITY` the desktop shows through
-    /// (bars and menus stay opaque, see `theme::surface_alpha`). Clamped to
+    /// (bars and menus stay opaque, see `theme::surface`). Clamped to
     /// `MIN_OPACITY..=MAX_OPACITY`.
     pub background_opacity: u32,
     /// The accent colour: empty (the scheme's own), a preset name or `#rrggbb` (see `accent.rs`).
