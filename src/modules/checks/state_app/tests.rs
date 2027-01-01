@@ -233,6 +233,71 @@ fn without_a_shared_connection_nothing_runs_by_itself_and_the_card_offers_the_bu
 }
 
 #[test]
+fn the_click_runs_the_way_the_pane_with_the_shared_connection_connects() {
+    let setup = Setup::new();
+    let mut app = app_for(&setup, Mode::Hosts);
+    let id = open(&mut app, "web01.example.com");
+    // The pane came from a typed `ssh -J bastion.example.com ops@web01.example.com`.
+    app.pane_mut(id)
+        .unwrap()
+        .launch
+        .as_mut()
+        .unwrap()
+        .extras
+        .jump = vec!["bastion.example.com".to_owned()];
+    let (_, _, job) = app
+        .state_click_job(&launch("web01.example.com"))
+        .expect("a run");
+    assert!(job.dir.is_some(), "over the shared connection");
+    let jump = job.target.args.iter().position(|arg| arg == "-J");
+    assert_eq!(
+        jump.and_then(|at| job.target.args.get(at + 1))
+            .map(String::as_str),
+        Some("bastion.example.com"),
+        "{:?}",
+        job.target.args
+    );
+    // Without a shared connection the card's own host is used, for a session of its own.
+    let key = state::identity(&launch("web01.example.com"));
+    app.checks.state.running.remove(&key);
+    app.pane_mut(id).unwrap().shared = false;
+    let (_, _, job) = app
+        .state_click_job(&launch("web01.example.com"))
+        .expect("a run");
+    assert!(job.dir.is_none());
+    assert!(!job.target.args.iter().any(|arg| arg == "-J"));
+}
+
+#[test]
+fn the_card_of_a_host_from_the_ssh_configuration_shows_the_result_of_its_pane() {
+    let setup = Setup::new();
+    let mut app = app_for(&setup, Mode::All);
+    // `Host web01.example.com` with `User deploy` in ~/.ssh/config: the pane leaves the user
+    // to ssh, the host of the cockpit names it.
+    for (source, user) in [
+        (hosts::SourceId::SshConfig, None),
+        (hosts::SourceId::History, Some("deploy")),
+    ] {
+        let card = Host {
+            name: "web01.example.com".to_owned(),
+            user: Some("deploy".to_owned()),
+            source,
+            connect: hosts::Connect::Ssh,
+        };
+        let _ = app.open_hosts(String::new(), vec![card.clone()], None);
+        let pane = app.focused().launch.clone().expect("a launch");
+        assert_eq!(pane.user.as_deref(), user);
+        assert_eq!(state::identity(&card_launch(&card)), state::identity(&pane));
+        tick(&mut app, Instant::now());
+        assert!(app
+            .checks
+            .state
+            .cache
+            .contains_key(&state::identity(&card_launch(&card))));
+    }
+}
+
+#[test]
 fn never_two_runs_at_once_for_one_host_and_a_late_answer_is_ignored() {
     let mut runs = Runs::default();
     let now = Instant::now();

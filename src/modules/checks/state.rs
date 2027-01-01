@@ -5,7 +5,8 @@
 //! built from a host name, a user name or any input; the host only ever receives these bytes.
 //! The script reads the kernel name (`uname -s`) first and stops there on anything but Linux. On
 //! Linux it prints a few lines and changes nothing: `nproc`, `/proc/loadavg`, `/proc/uptime`,
-//! `systemctl --failed`, `df -P -k`, `/var/run/reboot-required` or `needs-restarting -r`.
+//! `systemctl --failed`, `df -P -k`, `/var/run/reboot-required` or `needs-restarting -r` (only
+//! a Debian system without that file needs no reboot; elsewhere nothing tells).
 //!
 //! It goes over the second session of the pane's shared ssh connection, the way the connection
 //! checks do (`engine::exec_agent`: no login of its own is possible). Without a shared connection
@@ -62,8 +63,8 @@ pub const COMMAND: &str = concat!(
     "if [ -e /var/run/reboot-required ]; then echo \"R yes\"; ",
     "elif command -v needs-restarting >/dev/null 2>&1; ",
     "then needs-restarting -r >/dev/null 2>&1; echo \"R rc$?\"; ",
-    "elif command -v rpm >/dev/null 2>&1; then echo \"R na\"; ",
-    "else echo \"R no\"; fi",
+    "elif [ -e /etc/debian_version ]; then echo \"R no\"; ",
+    "else echo \"R na\"; fi",
     "'"
 );
 
@@ -100,7 +101,7 @@ impl Check {
 /// Which hosts get the state when a pane connects.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
-    /// Never by itself (the default); the host card offers a click.
+    /// Never by itself (the default), and the host card offers no button.
     #[default]
     Off,
     /// For the hosts of `[checks] state_hosts`.

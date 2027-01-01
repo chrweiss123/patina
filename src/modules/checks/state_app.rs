@@ -319,31 +319,40 @@ impl App {
 
     /// The click: runs now, over a shared connection of a pane of the host if there is one.
     fn state_click(&mut self, launch: &Launch) -> Task<Message> {
+        match self.state_click_job(launch) {
+            Some((key, run, job)) => spawn(key, run, job),
+            None => Task::none(),
+        }
+    }
+
+    /// The run of [`Self::state_click`]. The target is that of the pane with the shared
+    /// connection: the card's host has no `-J` and `-i` of a typed command, and without them
+    /// ssh would neither find that connection (its control path covers the jump hosts) nor
+    /// reach the host the way the pane does.
+    fn state_click_job(&mut self, launch: &Launch) -> Option<(String, u64, Job)> {
         if !self.state_allowed() || !launch.connect.is_ssh() {
-            return Task::none();
+            return None;
         }
         let key = state::identity(launch);
-        let Some(target) = self.state_target(launch) else {
-            return Task::none();
-        };
-        let shared = self
+        let pane_launch = self
             .windows()
             .flat_map(|win| &win.tabs)
             .flat_map(|tab| tab.panes.iter().map(|(_, pane)| pane))
-            .any(|pane| {
-                pane.shared
-                    && pane.status.is_running()
-                    && pane
-                        .launch
-                        .as_ref()
-                        .is_some_and(|other| state::identity(other) == key)
+            .filter(|pane| pane.shared && pane.status.is_running())
+            .find_map(|pane| {
+                pane.launch
+                    .clone()
+                    .filter(|other| state::identity(other) == key)
             });
-        let dir = if shared { self.mux.dir().ok() } else { None };
-        let Some((run, cancel)) = self.checks.state.begin(&key, false) else {
-            return Task::none();
+        let target = self.state_target(pane_launch.as_ref().unwrap_or(launch))?;
+        let dir = if pane_launch.is_some() {
+            self.mux.dir().ok()
+        } else {
+            None
         };
+        let (run, cancel) = self.checks.state.begin(&key, false)?;
         let timeout = self.checks.state.timeout();
-        spawn(
+        Some((
             key,
             run,
             Job {
@@ -353,7 +362,7 @@ impl App {
                 timeout,
                 cancel,
             },
-        )
+        ))
     }
 
     /// The line of the host card for `host`: the result, or the button. `None`: the feature
@@ -362,12 +371,7 @@ impl App {
         if !self.state_allowed() || !host.connect.is_ssh() {
             return None;
         }
-        let launch = Launch {
-            host: host.name.clone(),
-            user: host.user.clone(),
-            connect: host.connect,
-            extras: Default::default(),
-        };
+        let launch = card_launch(host);
         let key = state::identity(&launch);
         let runs = &self.checks.state;
         let cached = runs.cache.get(&key);
@@ -481,6 +485,20 @@ impl App {
             Outcome::Cancelled => return None,
         }
         Some(column(parts).spacing(dim::space_xs()).into())
+    }
+}
+
+/// The launch of a pane that connects to `host` from the cockpit, for its identity: the login
+/// is the host's own user, except that of a host from `~/.ssh/config`, which is left to ssh (as
+/// `App::open_hosts_to` does; the pane's result would otherwise never show on the card).
+fn card_launch(host: &Host) -> Launch {
+    Launch {
+        host: host.name.clone(),
+        user: (host.source != crate::hosts::SourceId::SshConfig)
+            .then(|| host.user.clone())
+            .flatten(),
+        connect: host.connect,
+        extras: Default::default(),
     }
 }
 

@@ -52,7 +52,7 @@ pub const MAX_MARKS: usize = 32;
 pub const MAX_LINK: usize = 4096;
 
 /// What the links of one pane may use in the core since the screen was last reset or its
-/// history cleared (`ESC c`, `CSI 3 J`): the bytes of their strings plus [`LINK_OVERHEAD`]
+/// history cleared (`ESC c`, `CSI 3 J` on the main screen): the bytes of their strings plus [`LINK_OVERHEAD`]
 /// for each. A link that would start past it is shown without a link (its address is left
 /// out, which ends the link before it).
 pub const LINK_BUDGET: usize = 32 << 20;
@@ -197,6 +197,8 @@ struct Csi {
     separators: u8,
     /// The first value of a parameter was 2026.
     mode_2026: bool,
+    /// The first value of a parameter was 1049 (the alternate screen).
+    mode_1049: bool,
     /// Bytes of [`ERASE_HISTORY`] matched exactly, with nothing else (`None`: not exact).
     erase: Option<u8>,
 }
@@ -219,6 +221,9 @@ impl Csi {
     fn end_value(&mut self) {
         if !self.subparameter && self.value == 2026 {
             self.mode_2026 = true;
+        }
+        if !self.subparameter && self.value == 1049 {
+            self.mode_1049 = true;
         }
         self.value = 0;
     }
@@ -256,6 +261,11 @@ impl Csi {
                     erases: byte == b'J' && self.erase == Some(ERASE_HISTORY.len() as u8),
                     exact: self.exact == Some(SYNC_PREFIX.len() as u8),
                     begins: byte == b'h' && self.private && self.separators < 32 && self.mode_2026,
+                    alt: (matches!(byte, b'h' | b'l')
+                        && self.private
+                        && self.separators < 32
+                        && self.mode_1049)
+                        .then_some(byte == b'h'),
                 });
             }
             // Intermediates, or a private marker after the start: not a plain private mode.
@@ -283,6 +293,8 @@ enum CsiEnd {
         erases: bool,
         exact: bool,
         begins: bool,
+        /// It switches the core to the alternate screen (`Some(true)`) or back.
+        alt: Option<bool>,
     },
 }
 
@@ -327,9 +339,11 @@ impl Text {
                 .iter()
                 .all(|&byte| byte & 0xc0 == 0x80)
             {
-                // Broken: the core prints a replacement character and reads on.
-                self.run = 0;
-                self.carry_left_out = false;
+                // Broken: the core prints a replacement character and reads on (none if it
+                // never got the start).
+                if !std::mem::take(&mut self.carry_left_out) {
+                    self.run = 0;
+                }
             } else if take < need {
                 if self.carry_left_out {
                     leave_out_range(dropped, base..base + take);
@@ -411,6 +425,11 @@ impl Text {
         dropped: &mut Vec<std::ops::Range<usize>>,
     ) {
         use unicode_width::UnicodeWidthChar;
+        if left_out {
+            // The core never gets it, so a character with a width does not end the row.
+            leave_out_range(dropped, range);
+            return;
+        }
         let Some(c) = std::str::from_utf8(bytes)
             .ok()
             .and_then(|text| text.chars().next())
@@ -423,15 +442,11 @@ impl Text {
             None => {}
             Some(0) => {
                 self.run += 1;
-                if left_out || self.run > MAX_MARKS {
+                if self.run > MAX_MARKS {
                     leave_out_range(dropped, range);
-                    return;
                 }
             }
             Some(_) => self.run = 0,
-        }
-        if left_out {
-            leave_out_range(dropped, range);
         }
     }
 }
@@ -483,6 +498,9 @@ pub struct Scanner {
     link_used: usize,
     /// What they may use (smaller in tests).
     link_budget: usize,
+    /// The core shows the alternate screen: it has no history, so `CSI 3 J` clears none (the
+    /// main screen's history and its links stay).
+    alt: bool,
 }
 
 impl Default for Scanner {
@@ -501,6 +519,7 @@ impl Default for Scanner {
             text: Text::default(),
             link_used: 0,
             link_budget: LINK_BUDGET,
+            alt: false,
         }
     }
 }
@@ -793,6 +812,7 @@ impl Scanner {
                         // A full reset (RIS) clears the history.
                         b'c' => {
                             self.link_used = 0;
+                            self.alt = false;
                             State::Ground
                         }
                         // The core's parser stays in the escape for these (and executes the
@@ -859,8 +879,12 @@ impl Scanner {
                             erases,
                             exact,
                             begins,
+                            alt,
                         }) => {
-                            if erases {
+                            if let Some(alt) = alt {
+                                self.alt = alt;
+                            }
+                            if erases && !self.alt {
                                 self.link_used = 0;
                             }
                             if self.sync {
@@ -1661,6 +1685,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_character_left_out_at_a_full_row_does_not_end_it() {
+        // With the row full, a character cut by the end of a read is left out from its
+        // beginning: the core never gets it, so the marks after it still go to the same cell.
+        let full = format!("a{}", ACUTE.repeat(MAX_MARKS));
+        let marks = ACUTE.repeat(MAX_MARKS);
+        for (end, rest) in [
+            // A wide character, and starts that the next read does not continue.
+            (&b"\xe4\xb8"[..], &b"\xad"[..]),
+            (b"\xe4", b"\xb8\xad"),
+            (b"\xe2", b""),
+            (b"\xf0\x9f", b""),
+        ] {
+            let first = [full.as_bytes(), end].concat();
+            let next = [rest, marks.as_bytes(), b"b"].concat();
+            let mut scanner = Scanner::new();
+            let out = kept(&mut scanner, &[&first, &next]);
+            assert_eq!(longest_row(&out), MAX_MARKS, "{end:?}");
+            assert_eq!(out, format!("{full}b").into_bytes(), "{end:?}");
+        }
+    }
+
     fn link(id: usize, uri_len: usize) -> Vec<u8> {
         let mut link = format!("\x1b]8;id={id};").into_bytes();
         link.resize(link.len() + uri_len, b'u');
@@ -1772,5 +1818,31 @@ mod tests {
         kept(&mut scanner, &[&stream]);
         let again = [&b"\x1b[3J"[..], &link(7, 1000)].concat();
         assert_eq!(kept(&mut scanner, &[&again]), again);
+    }
+
+    #[test]
+    fn erasing_the_history_on_the_alternate_screen_frees_nothing() {
+        // The alternate screen has no history: `CSI 3 J` there leaves the main screen's
+        // history, and the links in it, as they are.
+        let budget: usize = 100_000;
+        let stream: Vec<u8> = (0..300).flat_map(|n| link(n, 1000)).collect();
+        for (between, frees) in [
+            (&b"\x1b[?1049h\x1b[3J\x1b[?1049l"[..], false),
+            (b"\x1b[?25;1049h\x1b[3J", false),
+            (b"\x1b[?1049h\x1b[?1049l\x1b[3J", true),
+            (b"\x1b[?1049h\x1bc\x1b[3J", true),
+            // Not the alternate screen: not private, another mode, or ignored by the core.
+            (b"\x1b[1049h\x1b[3J", true),
+            (b"\x1b[?10490h\x1b[3J", true),
+            (b"\x1b[?1047h\x1b[3J", true),
+        ] {
+            for size in [1, 3, between.len()] {
+                let mut scanner = Scanner::new().with_link_budget(budget);
+                kept(&mut scanner, &[&stream]);
+                assert!(scanner.link_used >= budget);
+                kept(&mut scanner, &chunks(between, size));
+                assert_eq!(scanner.link_used == 0, frees, "{between:?} by {size}");
+            }
+        }
     }
 }

@@ -15,7 +15,7 @@ pub const RING_BYTES: usize = 4 << 20;
 const LINE_LOOKAHEAD: usize = 4096;
 
 /// The terminal modes a replay sets again once the output that set them is gone: the alternate
-/// screen (47, 1047 and 1049 count as one), application cursor keys (1), autowrap (7), the
+/// screen (1049; the core ignores 47 and 1047), application cursor keys (1), autowrap (7), the
 /// cursor (25), the mouse (1000, 1002, 1003, 1005, 1006, 1015), focus reports (1004) and
 /// bracketed paste (2004); each with the value it has in a fresh terminal.
 const MODES: [(u16, bool); 12] = [
@@ -45,8 +45,8 @@ enum Scan {
     Private,
 }
 
-/// The modes the output set, as the last `CSI ? n h` or `CSI ? n l` for each said (also in the
-/// part of the output that is gone). It follows the core's parser where that matters: ESC starts
+/// The modes the dropped output left, as the last `CSI ? n h` or `CSI ? n l` in it for each said:
+/// the modes in force where the kept output begins. It follows the core's parser where that matters: ESC starts
 /// a sequence from any state, CAN and SUB end one, other C0 controls do not.
 #[derive(Clone, Copy, Default)]
 struct Modes {
@@ -60,8 +60,8 @@ struct Modes {
 }
 
 impl Modes {
-    fn scan(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
+    fn scan(&mut self, bytes: impl IntoIterator<Item = u8>) {
+        for byte in bytes {
             self.state = match (self.state, byte) {
                 (_, 0x1b) => Scan::Escape,
                 (_, 0x18 | 0x1a) => Scan::Ground,
@@ -88,11 +88,6 @@ impl Modes {
                 (Scan::Private, b'h' | b'l') => {
                     self.push_number();
                     for &number in &self.params[..self.count] {
-                        let number = if matches!(number, 47 | 1047) {
-                            1049
-                        } else {
-                            number
-                        };
                         if let Some(slot) = MODES.iter().position(|&(mode, _)| mode == number) {
                             self.value[slot] = Some(byte == b'h');
                         }
@@ -133,7 +128,7 @@ pub struct Ring {
     /// Bytes were dropped: while nothing is kept, the next output must not start with the
     /// continuation bytes of a character whose start went.
     cut: bool,
-    /// What the output set, also the part that was dropped.
+    /// What the dropped output set (the kept output sets the rest itself when it is replayed).
     modes: Modes,
 }
 
@@ -160,18 +155,19 @@ impl Ring {
     }
 
     pub fn push(&mut self, bytes: &[u8]) {
-        self.modes.scan(bytes);
         // A cut that left nothing (its line ended right at the end) starts the next output.
         let fresh = self.cut && self.buf.is_empty();
         let huge = bytes.len() > self.cap;
         let bytes = if huge {
-            self.buf.clear();
-            &bytes[bytes.len() - self.cap..]
+            self.modes.scan(self.buf.drain(..));
+            let (gone, kept) = bytes.split_at(bytes.len() - self.cap);
+            self.modes.scan(gone.iter().copied());
+            kept
         } else {
             bytes
         };
         let over = (self.buf.len() + bytes.len()).saturating_sub(self.cap);
-        self.buf.drain(..over);
+        self.drop_front(over);
         self.buf.extend(bytes);
         if huge || over > 0 {
             self.cut = true;
@@ -185,7 +181,7 @@ impl Ring {
     fn trim_front(&mut self) {
         let window = self.buf.len().min(LINE_LOOKAHEAD);
         if let Some(at) = self.buf.range(..window).position(|&byte| byte == b'\n') {
-            self.buf.drain(..=at);
+            self.drop_front(at + 1);
         }
         self.skip_continuation();
     }
@@ -197,7 +193,12 @@ impl Ring {
             .iter()
             .take_while(|&&byte| (0x80..=0xBF).contains(&byte))
             .count();
-        self.buf.drain(..continuation);
+        self.drop_front(continuation);
+    }
+
+    /// Drops the oldest `count` bytes, noting the modes they set.
+    fn drop_front(&mut self, count: usize) {
+        self.modes.scan(self.buf.drain(..count));
     }
 
     pub fn as_slices(&self) -> (&[u8], &[u8]) {
@@ -334,12 +335,42 @@ mod tests {
             ring.restore_modes(),
             b"\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[?2004h"
         );
-        // What was reset is not set again: a mode back at its start value, the alternate
-        // screen left by another form, and everything after RIS.
-        ring.push(b"\x1b[?25h\x1b[?1000l\x1b[?1047l\n");
-        assert_eq!(ring.restore_modes(), b"\x1b[?1006h\x1b[?2004h");
+        // What was reset is not set again once that is dropped too: a mode back at its start
+        // value, and everything before RIS. (The core ignores 47 and 1047.)
+        ring.push(b"\x1b[?25h\x1b[?1000l\x1b[?1047l\x1b[?47h\n");
+        for _ in 0..4 {
+            ring.push(b"0123456789\n");
+        }
+        assert_eq!(ring.restore_modes(), b"\x1b[?1049h\x1b[?1006h\x1b[?2004h");
         ring.push(b"x\x1bc\x1b[?7l\n");
+        for _ in 0..4 {
+            ring.push(b"0123456789\n");
+        }
         assert_eq!(ring.restore_modes(), b"\x1b[?7l");
+    }
+
+    #[test]
+    fn the_replay_starts_in_the_modes_where_the_kept_output_begins() {
+        // A full-screen program ran long enough for its start to be dropped, then ended.
+        let mut ring = Ring::new(64);
+        ring.push(b"$ top\n\x1b[?1049h\x1b[?1000h\x1b[?25l");
+        for _ in 0..20 {
+            ring.push(b"cpu 12%\n");
+        }
+        let end = b"\x1b[?25h\x1b[?1000l\x1b[?1049l$ ls\n";
+        ring.push(end);
+        assert!(ring.to_vec().ends_with(end));
+        // The kept screen output of the program goes to the alternate screen again, and the
+        // kept sequences that end it take the replay back to the main screen.
+        assert_eq!(ring.restore_modes(), b"\x1b[?1049h\x1b[?25l\x1b[?1000h");
+        // A program that entered the alternate screen in the kept output starts there itself:
+        // the replay must not put the main screen's text before it on the alternate one.
+        let mut ring = Ring::new(64);
+        for _ in 0..20 {
+            ring.push(b"$ ls\n");
+        }
+        ring.push(b"\x1b[?1049h\x1b[?2004h");
+        assert!(ring.restore_modes().is_empty());
     }
 
     #[test]
