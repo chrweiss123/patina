@@ -515,7 +515,11 @@ impl Relay {
                             // access proof, and the end of this connection.
                             let wait = self.state.lock().unwrap().brake.fail(ip, Instant::now());
                             self.log(&format!("register denied key={id}"));
-                            sleep(wait).await;
+                            // Its addresses stay held while it waits: a revocation ends it now.
+                            tokio::select! {
+                                _ = sleep(wait) => {}
+                                _ = revoked.changed() => break 'session,
+                            }
                             let frame = RelayFrame::Error(RelayError::AccessDenied).encode();
                             bytes_out += frame.len() as u64;
                             let _ = send_unless_revoked(&mut writer, frame, &mut revoked).await;
