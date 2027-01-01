@@ -359,25 +359,36 @@ impl BitwardenProvider {
         })
     }
 
-    /// The session key as environment for a child, or [`ProviderError::Locked`].
+    /// The session key as environment for a child, or [`ProviderError::Locked`]. The lock on
+    /// the key is not held while the child runs (up to 90 s): a lock wipes the key at once, and
+    /// what a run brings after it is dropped.
     fn with_session<T>(
         &self,
         run: impl FnOnce(&[(&str, &[u8])]) -> Result<T, ProviderError>,
     ) -> Result<T, ProviderError> {
-        let session = self.session();
-        let key = session.as_ref().ok_or(ProviderError::Locked)?;
-        run(&[(SESSION_VAR, key.as_bytes())])
+        let key = self
+            .session()
+            .as_ref()
+            .ok_or(ProviderError::Locked)?
+            .clone();
+        let result = run(&[(SESSION_VAR, key.as_bytes())]);
+        match &*self.session() {
+            Some(now) if **now == **key => result,
+            _ => Err(ProviderError::Locked),
+        }
     }
 
     /// What `bw status` says (with the session key when Patina holds one).
     pub fn status(&self) -> Result<Status, ProviderError> {
-        let session = self.session();
-        let env: Vec<(&str, &[u8])> = session
+        let key = self.session().clone();
+        let env: Vec<(&str, &[u8])> = key
             .as_ref()
             .map(|key| vec![(SESSION_VAR, key.as_bytes())])
             .unwrap_or_default();
         let output = self.run(&["status"], &env, SHORT, MAX_STATUS)?;
-        drop(session);
+        if key.is_some() && self.session().is_none() {
+            return Err(ProviderError::Locked);
+        }
         if !output.success {
             return Err(failure(&output.stderr));
         }
@@ -643,6 +654,48 @@ esac
                 path.display()
             );
         }
+    }
+
+    #[test]
+    fn a_lock_during_a_run_of_bw_wipes_the_key_at_once_and_the_run_gives_nothing() {
+        use std::time::{Duration, Instant};
+        let dir = TempDir::for_programs();
+        let started = dir.0.join("started");
+        let release = dir.0.join("release");
+        let path = dir.0.join("bw");
+        // `list` says it started, then waits for the test (at most 20 s).
+        let script = format!(
+            r#"#!/bin/sh
+shift
+case "$1" in
+unlock) printf '%s' '{SESSION}' ;;
+list) : > '{started}'; n=0; while [ ! -e '{release}' ] && [ $n -lt 200 ]; do sleep 0.1; n=$((n+1)); done; echo '[]' ;;
+lock) echo locked ;;
+*) exit 6 ;;
+esac
+"#,
+            started = started.display(),
+            release = release.display(),
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let provider = BitwardenProvider::with_program(Some(path));
+        provider.unlock(MASTER.as_bytes()).unwrap();
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| provider.list());
+            let until = Instant::now() + Duration::from_secs(60);
+            while !started.exists() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(started.exists());
+            let at = Instant::now();
+            provider.lock().unwrap();
+            let waited = at.elapsed();
+            std::fs::write(&release, b"").unwrap();
+            assert!(waited < Duration::from_secs(5), "the lock waited for bw");
+            assert!(provider.session().is_none());
+            assert_eq!(reader.join().unwrap().err(), Some(ProviderError::Locked));
+        });
     }
 
     #[test]
