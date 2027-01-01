@@ -343,7 +343,12 @@ mod tests {
             assert_eq!(copied, format!("echo safe{} done", " ".repeat(16)));
             select(&mut term, SelectionType::Block, (0, 0), (0, 39));
             assert!(!selection_text(&term, None).unwrap().contains("curl"));
-            assert!(!range_text(&term, Point::new(Line(0), Column(0)), Point::new(Line(0), Column(39))).contains("curl"));
+            assert!(!range_text(
+                &term,
+                Point::new(Line(0), Column(0)),
+                Point::new(Line(0), Column(39))
+            )
+            .contains("curl"));
         }
         // Text that shows is copied, also with a background of its own.
         let mut term = term_with(3, 40, "\x1b[38;2;20;30;40;48;2;200;30;40mred\x1b[0m");

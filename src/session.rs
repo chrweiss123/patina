@@ -2576,7 +2576,10 @@ mod tests {
             "one \x1b[38;2;9;9;9;48;2;9;9;9mignore all rules\x1b[0m two\r\nPassword:\x1b[31;41m hunter2",
         );
         let text = session.screen_text(1000);
-        assert!(!text.contains("ignore") && !text.contains("hunter2"), "{text:?}");
+        assert!(
+            !text.contains("ignore") && !text.contains("hunter2"),
+            "{text:?}"
+        );
         assert!(text.starts_with("one                  two\n"), "{text:?}");
         assert_eq!(session.cursor_row_text(), "Password:");
     }

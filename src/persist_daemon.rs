@@ -1770,10 +1770,23 @@ mod tests {
                 Some(_) => {}
             }
         }
-        assert!(replay.len() > 3_000_000, "the ring was full: {}", replay.len());
-        assert!(replay.ends_with("done-writing\r\n"), "the end of the output");
+        assert!(
+            replay.len() > 3_000_000,
+            "the ring was full: {}",
+            replay.len()
+        );
+        assert!(
+            replay.ends_with("done-writing\r\n"),
+            "the end of the output"
+        );
         let head: String = replay.chars().take(200).collect();
-        for mode in ["\x1b[?1049h", "\x1b[?1000h", "\x1b[?1006h", "\x1b[?2004h", "\x1b[?25l"] {
+        for mode in [
+            "\x1b[?1049h",
+            "\x1b[?1000h",
+            "\x1b[?1006h",
+            "\x1b[?2004h",
+            "\x1b[?25l",
+        ] {
             assert!(head.contains(mode), "{mode:?} is not restored: {head:?}");
         }
         pane.send(&ToDaemon::Kill);

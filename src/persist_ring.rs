@@ -77,7 +77,8 @@ impl Modes {
                     Scan::Private
                 }
                 (Scan::Private, b'0'..=b'9') => {
-                    self.number = (self.number * 10 + u32::from(byte - b'0')).min(u32::from(u16::MAX));
+                    self.number =
+                        (self.number * 10 + u32::from(byte - b'0')).min(u32::from(u16::MAX));
                     Scan::Private
                 }
                 (Scan::Private, b';') => {
@@ -87,7 +88,11 @@ impl Modes {
                 (Scan::Private, b'h' | b'l') => {
                     self.push_number();
                     for &number in &self.params[..self.count] {
-                        let number = if matches!(number, 47 | 1047) { 1049 } else { number };
+                        let number = if matches!(number, 47 | 1047) {
+                            1049
+                        } else {
+                            number
+                        };
                         if let Some(slot) = MODES.iter().position(|&(mode, _)| mode == number) {
                             self.value[slot] = Some(byte == b'h');
                         }
@@ -346,7 +351,9 @@ mod tests {
         assert!(ring.restore_modes().is_empty());
         // C0 controls inside a sequence are carried out without ending it; a huge number is
         // no mode; more parameters than kept are ignored.
-        ring.push(b"\x1b[?10\n00h\x1b[?99999999999999h\x1b[?1;2;3;4;5;6;7;8;9;2004h0123456789abcdef\n");
+        ring.push(
+            b"\x1b[?10\n00h\x1b[?99999999999999h\x1b[?1;2;3;4;5;6;7;8;9;2004h0123456789abcdef\n",
+        );
         assert_eq!(ring.restore_modes(), b"\x1b[?1h\x1b[?1000h");
     }
 }
