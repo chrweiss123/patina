@@ -379,3 +379,41 @@ fn entries_carry_their_last_change_and_no_code_where_there_is_none() {
         Some(ProviderError::NotFound)
     );
 }
+
+#[test]
+fn a_lock_during_a_read_wipes_the_key_at_once_and_the_read_gives_nothing() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Arc};
+    use std::time::{Duration, Instant};
+
+    let provider = KdbxProvider::new(data("argon2id-chacha20.kdbx"));
+    provider.unlock(Some(PASSWORD), None).unwrap();
+    let locked = Arc::new(AtomicBool::new(false));
+    let (inside_tx, inside_rx) = mpsc::channel::<()>();
+    let inside_tx = std::sync::Mutex::new(inside_tx);
+    let flag = locked.clone();
+    *provider.pause.lock().unwrap() = Some(Box::new(move || {
+        let _ = inside_tx.lock().unwrap().send(());
+        // Waits for the lock call below (at most a generous ten seconds: a lock that cannot
+        // get in fails the assertions).
+        let until = Instant::now() + Duration::from_secs(10);
+        while !flag.load(Ordering::SeqCst) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }));
+    std::thread::scope(|scope| {
+        let reader = scope.spawn(|| provider.list());
+        inside_rx.recv_timeout(Duration::from_secs(60)).unwrap();
+        let started = Instant::now();
+        provider.lock().unwrap();
+        locked.store(true, Ordering::SeqCst);
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the lock waited for the read"
+        );
+        assert_eq!(provider.state(), ProviderState::Locked);
+        assert!(provider.composite().is_none());
+        assert_eq!(reader.join().unwrap().err(), Some(ProviderError::Locked));
+    });
+    assert!(provider.composite().is_none());
+}

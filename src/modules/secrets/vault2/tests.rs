@@ -1855,6 +1855,29 @@ fn the_write_of_a_new_file_takes_the_name_or_fails_and_never_replaces() {
 }
 
 #[test]
+fn a_backup_never_removes_the_temporary_file_of_another_writer() {
+    let dir = TempDir::new();
+    let path = dir.0.join("patina-vault-20270101-000000.pvault");
+    // Another Patina writes this very backup right now: its temporary file is there.
+    let theirs = dir.0.join(".patina-vault-20270101-000000.pvault.tmp");
+    std::fs::write(&theirs, b"half written by the other one").unwrap();
+    assert_eq!(
+        super::store::write_file_in_folder(&path, b"mine").err(),
+        Some(Error::Exists)
+    );
+    assert_eq!(
+        std::fs::read(&theirs).unwrap(),
+        b"half written by the other one"
+    );
+    assert!(!path.exists());
+    // Without a foreign file the write works and leaves nothing behind.
+    std::fs::remove_file(&theirs).unwrap();
+    super::store::write_file_in_folder(&path, b"mine").unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"mine");
+    assert!(!theirs.exists());
+}
+
+#[test]
 fn a_copy_takes_the_first_free_name_and_never_replaces_one() {
     let dir = TempDir::new();
     let base = dir.0.join("vault.vor-3.1");

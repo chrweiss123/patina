@@ -140,12 +140,19 @@ pub fn write_file_in_folder(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     temp_name.push(name);
     temp_name.push(".tmp");
     let temp = dir.join(temp_name);
+    // A temporary file that is there already is another writer's (a second Patina backing up
+    // into this folder in the same second): it stays, and this name counts as taken.
+    let mut file = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temp)
+    {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => return Err(Error::Exists),
+        Err(err) => return Err(err.into()),
+    };
     let result = (|| -> io::Result<()> {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         // Never over another file (a backup is not replaced), also not one that appears now.

@@ -48,6 +48,9 @@ struct Unlocked {
 pub struct KdbxProvider {
     path: PathBuf,
     unlocked: Mutex<Option<Unlocked>>,
+    /// Tests: runs inside a read, after the key derivation, without the lock on the state.
+    #[cfg(test)]
+    pause: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 /// The composite key: SHA-256 over SHA-256 of the password (UTF-8) and the key file's key,
@@ -171,6 +174,8 @@ impl KdbxProvider {
         KdbxProvider {
             path: path.into(),
             unlocked: Mutex::new(None),
+            #[cfg(test)]
+            pause: Mutex::new(None),
         }
     }
 
@@ -219,19 +224,41 @@ impl KdbxProvider {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Reads the file with the kept key.
+    /// Reads the file with the kept key. The lock on the state is not held while the file is
+    /// read, derived and parsed (up to a minute): a lock of the vault wipes the key at once,
+    /// and a result that comes after it is dropped (and wiped) here.
     fn open(&self, want: Option<([u8; 16], xml::Field)>) -> Result<xml::Document, ProviderError> {
-        let mut state = self.lock_state();
-        let unlocked = state.as_mut().ok_or(ProviderError::Locked)?;
+        let mut local = {
+            let state = self.lock_state();
+            let unlocked = state.as_ref().ok_or(ProviderError::Locked)?;
+            Unlocked {
+                composite: unlocked.composite.clone(),
+                derived: unlocked.derived.clone(),
+            }
+        };
         let file = read_file(&self.path)?;
         let header = header::parse(&file)?;
-        let derived = derived_key(unlocked, &header)?;
-        let result = open_derived_field(file, &header, &derived, want);
-        if result.as_ref().err() == Some(&ProviderError::WrongKey) {
-            // The master key was changed: what is kept no longer opens the file.
-            *state = None;
+        let derived = derived_key(&mut local, &header)?;
+        #[cfg(test)]
+        if let Some(pause) = &*self.pause.lock().unwrap() {
+            pause();
         }
-        result
+        let result = open_derived_field(file, &header, &derived, want);
+        let mut state = self.lock_state();
+        match state.as_mut() {
+            // Still unlocked with the same key.
+            Some(unlocked) if unlocked.composite[..] == local.composite[..] => {
+                if result.as_ref().err() == Some(&ProviderError::WrongKey) {
+                    // The master key was changed: what is kept no longer opens the file.
+                    *state = None;
+                } else {
+                    unlocked.derived = local.derived.take();
+                }
+                result
+            }
+            // Locked (or unlocked anew) meanwhile: nothing of this read is kept.
+            _ => Err(ProviderError::Locked),
+        }
     }
 }
 
