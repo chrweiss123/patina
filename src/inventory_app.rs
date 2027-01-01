@@ -83,7 +83,7 @@ impl InventoryApp {
         let mut app = Self {
             inv: Arc::new(Inventory::new()),
             store: Stored::default(),
-            stamp: path.as_deref().and_then(stamp_of),
+            stamp: path.as_deref().and_then(inventory_import::stamp),
             disk: None,
             path,
             error: None,
@@ -153,7 +153,7 @@ impl InventoryApp {
         let Some(path) = self.path.clone() else {
             return;
         };
-        self.stamp = stamp_of(&path);
+        self.stamp = inventory_import::stamp(&path);
         let read = crate::config::read_bounded(&path, store::MAX_FILE_BYTES);
         self.disk = read
             .as_ref()
@@ -168,7 +168,7 @@ impl InventoryApp {
                     self.store = stored;
                     self.dropped = dropped;
                     if dropped > 0 {
-                        self.notices.push(count_of(
+                        self.notices.push(crate::i18n::count_text(
                             dropped,
                             "inventory.json: 1 entry could not be used and was left out.",
                             "inventory.json: {count} entries could not be used and were left out.",
@@ -214,7 +214,7 @@ impl InventoryApp {
     /// the window gets the focus. Whether anything changed.
     pub fn refresh(&mut self) -> bool {
         let mut changed = false;
-        if self.path.is_some() && self.stamp != self.path.as_deref().and_then(stamp_of) {
+        if self.path.is_some() && self.stamp != self.path.as_deref().and_then(inventory_import::stamp) {
             self.read_store();
             changed = true;
         }
@@ -430,7 +430,7 @@ impl InventoryApp {
         })
         .map_err(|e| hosts::write_error(&path, e))?;
         self.disk = Some(fingerprint(&text));
-        self.stamp = stamp_of(&path);
+        self.stamp = inventory_import::stamp(&path);
         self.dropped = 0;
         Ok(())
     }
@@ -1086,14 +1086,6 @@ fn fingerprint(text: &str) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     text.hash(&mut hasher);
     hasher.finish()
-}
-
-fn stamp_of(path: &std::path::Path) -> Stamp {
-    inventory_import::stamp(path)
-}
-
-fn count_of(count: usize, one: &'static str, many: &'static str) -> String {
-    crate::i18n::count_text(count, one, many)
 }
 
 fn refused_text(key: &HostKey) -> String {
