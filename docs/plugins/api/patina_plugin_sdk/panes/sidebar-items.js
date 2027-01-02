@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["cwd","host","read_text","selection","send_text"],"type":["Error","PaneHost"]};

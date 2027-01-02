@@ -1,0 +1,2152 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Patina plugins</title>
+        <meta name="robots" content="noindex">
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="How to write, test, sign and publish plugins for the Patina terminal.">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="favicon-8114d1fc.png">
+        <link rel="stylesheet" href="css/variables-8adf115d.css">
+        <link rel="stylesheet" href="css/general-e96d0476.css">
+        <link rel="stylesheet" href="css/chrome-d279d366.css">
+        <link rel="stylesheet" href="css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex-b6cbe7e9.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc-0ecb14f7.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Patina plugins</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/chrweiss123/patina" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="patina-plugins"><a class="header" href="#patina-plugins">Patina plugins</a></h1>
+<p>A plugin adds to Patina what only your team knows: your alarms, your hosts, your tickets, your
+commands. It can put views in the sidebars, whole panes and tabs (with a terminal below if it wants), fields and buttons above and below a terminal, marks on terminal text, entries in menus
+and the command palette, items in the top bar and the status bar, and a page in the settings.</p>
+<p>A plugin is one of two things:</p>
+<ul>
+<li>a <strong>WebAssembly component</strong> (<code>plugin.wasm</code>) of the world <code>plugin</code> in
+<a href="https://github.com/chrweiss123/patina/blob/main/wit/patina-plugin.wit"><code>wit/patina-plugin.wit</code></a>,
+written in Rust, JavaScript or any language that makes components, or</li>
+<li>a few <strong>Lua files</strong> (<code>main.lua</code>, optionally more), which see the same functions and get the
+same rights and limits (<a href="#lua-plugins">Lua plugins</a>).</li>
+</ul>
+<p>Both run in a sandbox. There is no file, no socket, no program, no clock and no random number
+unless Patina offers one as a <a href="#host-functions">host function</a>, and every host function sits behind a
+<a href="#rights-1">right</a> the user grants, one by one, when the plugin is installed. Every single call
+is checked again at run time: the user may take a right back, a policy may deny it. A trap, an
+exhausted <a href="#limits-1">limit</a> or an answer Patina refuses ends the call, never the app.</p>
+<h2 id="how-it-fits-together"><a class="header" href="#how-it-fits-together">How it fits together</a></h2>
+<ol>
+<li><code>plugin.toml</code> says who the plugin is, which <a href="#rights-1">rights</a> it asks for and why, which
+<a href="#dock-points">dock points</a> it uses with their ids, which network targets it needs and which
+settings it has.</li>
+<li>Patina loads the code and calls <code>init</code>. The plugin registers what <code>plugin.toml</code> declared, no
+more and no less.</li>
+<li>Patina calls the plugin when something happens: a view needs its <a href="#the-ui-tree">tree</a>, the user
+clicks, a command runs, an <a href="#data-channels-and-events">event</a> arrives, a timer fires.</li>
+<li>The plugin answers. Patina checks every answer before it draws it.</li>
+</ol>
+<h2 id="read-next"><a class="header" href="#read-next">Read next</a></h2>
+<ul>
+<li><a href="#quick-start">Quick start</a>: a plugin in Lua, packed and installed in five minutes.</li>
+<li><a href="#plugintoml">plugin.toml</a> and <a href="#rights-1">rights</a>: what you declare.</li>
+<li><a href="#dock-points">Dock points</a>: what you can add, one page each.</li>
+<li><a href="#examples">Examples</a>: <code>alarm-list</code> (Rust), a JavaScript and a Lua plugin.</li>
+</ul>
+<p>Users who only want to install plugins need the handbook page
+<a href="https://chrweiss123.github.io/patina/docs/plugins.html">Plugins</a>, not this book.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="quick-start"><a class="header" href="#quick-start">Quick start</a></h1>
+<p>A plugin that adds a view to the sidebar with a greeting counter. It is Lua, so it needs no
+toolchain, only Patina.</p>
+<h2 id="1-the-files"><a class="header" href="#1-the-files">1. The files</a></h2>
+<p>Make a folder <code>hello/</code> with three files.</p>
+<p><code>plugin.toml</code>:</p>
+<pre><code class="language-toml">id = "hello"
+name = "Hello"
+version = "1.0.0"
+api = 7
+authors = ["Your Name"]
+license = "MIT OR Apache-2.0"
+description = "A greeting counter in the sidebar"
+script = "main.lua"
+
+[[rights]]
+id = "dock.sidebar"
+why = "Adds the Hello view to the sidebar."
+
+[[rights]]
+id = "store"
+why = "Remembers the number of greetings."
+
+[docks]
+sidebar = ["main"]
+
+[l10n]
+files = ["l10n/en.ftl"]
+</code></pre>
+<p><code>main.lua</code>:</p>
+<pre><code class="language-lua">local function tree()
+  local n = tonumber(patina.store.get("count")) or 0
+  return ui.column{
+    spacing = 8, padding = 8,
+    ui.text("Hello from a plugin", {bold = true}),
+    ui.text("Greetings: " .. n),
+    ui.button("Say hello", {id = "greet"}),
+  }
+end
+
+function init()
+  patina.docks.register{views = {{id = "main", title = "view-main", dock = "left"}}}
+end
+
+function view(id, size)
+  return tree()
+end
+
+function on_ui(view_id, event)
+  if event.kind == "click" and event.id == "greet" then
+    local n = tonumber(patina.store.get("count")) or 0
+    patina.store.set("count", tostring(n + 1))
+  end
+  return tree()
+end
+</code></pre>
+<p><code>l10n/en.ftl</code>:</p>
+<pre><code class="language-text">view-main = Hello
+</code></pre>
+<p>The sidebar title is the <em>message id</em> <code>view-main</code>; Patina looks it up in the plugin’s own
+<a href="#texts-and-translations">translation files</a>. What a view draws is plain text.</p>
+<h2 id="2-pack-check-install"><a class="header" href="#2-pack-check-install">2. Pack, check, install</a></h2>
+<pre><code class="language-sh">patina --plugin-tool keygen my-key                 # once: my-key.key (secret), my-key.pub
+patina --plugin-tool pack hello hello-1.0.0.patina-plugin --key my-key.key
+patina --plugin-tool verify hello-1.0.0.patina-plugin
+</code></pre>
+<p><code>verify</code> reads the package like an install does (signature, hashes, manifest, that <code>init</code> can
+only register what <code>[docks]</code> declares) and prints every problem. It never runs the plugin.
+See <a href="#patina-plugin-tool">patina –plugin-tool</a>.</p>
+<p>Then open <strong>Settings → Plugins &amp; modules → Plugins → Install from file</strong>, choose the file and read the review: it
+lists each right with your reason and a switch. Patina warns for an unsigned package, and for a
+signature that is not the one it remembers for this plugin. Press <strong>Install</strong>. The view
+<strong>Hello</strong> is in the sidebar list; the <strong>Greetings</strong> counter is kept in the plugin’s store and
+stays after a restart.</p>
+<h2 id="3-change-it"><a class="header" href="#3-change-it">3. Change it</a></h2>
+<p>Edit, raise <code>version</code>, pack again, install over the old one. An update that asks for no new
+right keeps your choices; one that asks for more asks you again.</p>
+<h2 id="next"><a class="header" href="#next">Next</a></h2>
+<ul>
+<li>A plugin in Rust or JavaScript: the <a href="#examples">examples</a> (<code>alarm-list</code> is the template for
+a real plugin) and the <a href="#rust-sdk">Rust SDK</a>.</li>
+<li>What else a plugin can add: <a href="#dock-points">dock points</a>.</li>
+<li>What the tree can draw: <a href="#the-ui-tree">the UI tree</a>.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="plugintoml"><a class="header" href="#plugintoml">plugin.toml</a></h1>
+<p><code>plugin.toml</code> is the manifest, at the top of the package. Patina reads it strictly: an unknown
+key, a wrong type, a value over its limit or two lists that disagree is an error, and the message
+says where and what to change. <code>patina --plugin-tool verify</code> shows the same errors before you
+ship.</p>
+<pre><code class="language-toml">id = "alarm-list"              # a-z, 0-9 and "-", at most 40 characters; the folder name
+name = "Alarm list"
+version = "1.2.0"              # X.Y.Z, nothing else
+api = 7                        # or "7.1" for a plugin that needs API 7.1 (see What is new)
+authors = ["Jane Doe &lt;jane@example.org&gt;"]   # 1 to 8
+license = "MIT OR Apache-2.0"
+description = "The open alarms of a monitoring server"   # one line, at most 200 characters
+component = "plugin.wasm"      # or: script = "main.lua"
+# modules = ["util.lua"]       # more Lua files, only with script
+# icon = "icon.png"            # a PNG, at most 64 KiB
+
+[[rights]]                     # what the plugin asks for; the user grants each one
+id = "net.fetch"
+why = "Reads the alarm list from the monitoring server."   # shown to the user, one line
+
+[[rights]]
+id = "dock.sidebar"
+why = "Adds the Alarms view."
+
+[net]                          # targets of net.fetch: name = "host" or "host:port"
+monitoring = "monitor.example.org"
+
+[docks]                        # what init registers, by id (without the plugin's prefix)
+sidebar = ["alarms"]
+
+[[settings]]                   # a page of the settings window (see Settings pages)
+id = "general"
+title = "settings-general"     # a message id of l10n/en.ftl
+# [[settings.items]] ...
+
+[l10n]
+files = ["l10n/en.ftl", "l10n/de.ftl"]
+</code></pre>
+<p>The code is either <code>component</code> (a WebAssembly component) or <code>script</code> (Lua), never both.</p>
+<h2 id="rights"><a class="header" href="#rights"><code>[[rights]]</code></a></h2>
+<p>Each right is asked once, with a <code>why</code> of at most 160 characters. The list of rights is on the
+<a href="#rights-1">rights page</a>. A right Patina does not know is an error and the message names the
+closest one.</p>
+<h2 id="docks"><a class="header" href="#docks"><code>[docks]</code></a></h2>
+<p>Lists of ids per <a href="#dock-points">dock point</a>: <code>sidebar</code>, <code>pane</code>, <code>pane_header</code>, <code>pane_footer</code>, <code>mark</code>,
+<code>hover</code>, <code>menu</code>, <code>command</code>, <code>topbar</code>, <code>statusbar</code>. An id is <code>a-z</code>, <code>0-9</code>, <code>.</code>, <code>_</code> and <code>-</code>, at
+most 64 characters, 64 per list. The ids are those the plugin gives; Patina adds the prefix
+<code>plugin.&lt;id&gt;.</code> itself.</p>
+<p>These rules tie the lists together:</p>
+<ul>
+<li>A list needs its right and a right needs its list: <code>sidebar</code> needs <code>dock.sidebar</code>, <code>pane</code> needs
+<code>dock.pane</code>, and so on (<code>dock.pane.header</code>, <code>dock.pane.footer</code>, <code>dock.mark</code>, <code>dock.hover</code>,
+<code>dock.menu</code>, <code>dock.command</code>, <code>dock.topbar</code>, <code>dock.statusbar</code>). <code>[[settings]]</code> needs
+<code>dock.settings</code>, and the other way round. <code>net.fetch</code> needs a <code>[net]</code> target (or a <code>net_target</code>
+setting) and the right
+<code>settings</code> a <code>[[settings]]</code> page, both ways too. <code>dock.refresh</code> needs no list.</li>
+<li>When the plugin starts, Patina compares what <code>init</code> registers with <code>[docks]</code> and the settings
+pages. More, less or other ids refuse the plugin, and the message lists every difference. The
+user decided about the rights on the strength of this file, so the plugin cannot add more later.</li>
+</ul>
+<p>Since 7.1 (<code>api = "7.1"</code>): <code>code_marks = true</code> for marks decided by code, and <code>[docks.enabled_by]</code>
+that maps <code>"&lt;kind&gt;.&lt;id&gt;"</code> to the key of a flag setting (<a href="#what-is-new-in-api-71">details</a>). <code>[commands]</code>
+has <code>patina</code>, the list of Patina commands the plugin may start (at most 16) with the right
+<code>commands.patina</code>.</p>
+<h2 id="net"><a class="header" href="#net"><code>[net]</code></a></h2>
+<p><code>net.fetch</code> needs a <code>[net]</code> target or a <code>net_target</code> setting, and the other way round.
+<code>net.fetch</code> and <code>[net]</code> belong together. Each target is <code>name = "host"</code> or <code>name = "host:port"</code>:
+a lower-case DNS name, no IP address, no wildcard, no scheme, no path. Requests go over https only,
+and only to targets the user approved. The plugin names a target by its <code>name</code>
+(<a href="#net-1"><code>net.fetch</code></a>). At most 8 targets. Since 7.1 a target can also be an address the user
+types in a <a href="#an-address-the-user-types"><code>net_target</code> setting</a>.</p>
+<h2 id="settings"><a class="header" href="#settings"><code>[[settings]]</code></a></h2>
+<p>A page of the settings window (<a href="#settings-pages">Settings pages</a>):</p>
+<pre><code class="language-toml">[[settings]]
+id = "general"
+title = "settings-general"            # message ids of l10n/en.ftl
+
+[[settings.items]]
+key = "interval"                      # a-z, 0-9, . _ -
+title = "setting-interval"
+help = "setting-interval-help"        # optional
+kind = "integer"                      # flag, integer, number, text, choice, color, net_target, button or tree
+min = 5
+max = 3600
+step = 5                              # optional, default 1
+default = 60
+applies = ""                          # optional `when` expression; empty: always
+restart = false                       # optional: a change needs a restart of the plugin
+</code></pre>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>kind</code></th><th>Extra keys</th><th><code>default</code></th></tr>
+</thead>
+<tbody>
+<tr><td><code>flag</code></td><td></td><td><code>true</code> or <code>false</code></td></tr>
+<tr><td><code>integer</code></td><td><code>min</code>, <code>max</code>, <code>step</code></td><td>a whole number inside the bounds</td></tr>
+<tr><td><code>number</code></td><td><code>min</code>, <code>max</code>, <code>step</code></td><td>a number inside the bounds</td></tr>
+<tr><td><code>text</code></td><td><code>secret</code>, <code>multiline</code></td><td>a short text (empty for a <code>secret</code>)</td></tr>
+<tr><td><code>choice</code></td><td><code>choices = [{ value = "a", label = "msg-id", color = "success" }, ...]</code>, 1 to 32; <code>color</code> (7.1) is <code>accent</code>, <code>success</code>, <code>warning</code>, <code>danger</code>, <code>info</code> or <code>purple</code></td><td>the <code>value</code> of one choice</td></tr>
+<tr><td><code>color</code></td><td></td><td>a colour name such as <code>"accent"</code></td></tr>
+<tr><td><code>button</code> (7.1)</td><td><code>command</code> (one of <code>[docks] command</code>), <code>label</code> (message id, optional)</td><td>none</td></tr>
+<tr><td><code>tree</code> (7.1)</td><td></td><td>none (the plugin writes the rows, <a href="#settings-pages-with-colours-buttons-and-rows">details</a>)</td></tr>
+<tr><td><code>net_target</code> (7.1)</td><td><code>host</code>, <code>ports</code>, <code>ip</code>, <code>private</code> (<a href="#an-address-the-user-types">details</a>)</td><td><code>""</code> (the user types the address; a default address is refused)</td></tr>
+</tbody>
+</table>
+</div>
+<p>An extra key on the wrong kind is an error. Limits: 8 pages, 32 items each, every key unique in
+the plugin.</p>
+<h2 id="l10n"><a class="header" href="#l10n"><code>[l10n]</code></a></h2>
+<p><code>files</code> lists <code>l10n/&lt;lang&gt;.ftl</code> files (<code>en</code>, <code>de</code>, <code>pt-br</code>, at most 16). <code>l10n/en.ftl</code> is
+required as soon as the plugin shows anything declared by id (a dock point or a settings page).
+See <a href="#texts-and-translations">Texts and translations</a>.</p>
+<h2 id="limits"><a class="header" href="#limits">Limits</a></h2>
+<p><code>plugin.toml</code> is at most 64 KiB, with 48 rights and 16 Lua modules. Every text is one line without
+control, invisible or direction-changing characters, so a manifest cannot dress itself up in the
+review.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="rights-1"><a class="header" href="#rights-1">Rights</a></h1>
+<p>Every host function and every dock point is behind a right. A plugin lists the rights it wants in
+<code>plugin.toml</code> with a reason each; the user decides about each one when the plugin is installed.
+A component that imports an interface whose right it did not ask for does not load, and a Lua
+script gets <code>denied</code> for it. Every call is checked again at run time.</p>
+<h2 id="the-rights"><a class="header" href="#the-rights">The rights</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Right</th><th>Resource</th><th>What it opens</th></tr>
+</thead>
+<tbody>
+<tr><td><code>log</code></td><td></td><td>the plugin’s log lines</td></tr>
+<tr><td><code>net.fetch</code></td><td>the target (<code>[net]</code> name or <code>net_target</code> key)</td><td>https requests to the approved targets, and to the address the user typed in a <code>net_target</code> setting</td></tr>
+<tr><td><code>store</code></td><td></td><td>the plugin’s own key-value store</td></tr>
+<tr><td><code>secrets.use</code></td><td>the secret’s name</td><td>naming a secret in a request; Patina adds the value, the plugin never sees it</td></tr>
+<tr><td><code>secrets.list</code></td><td></td><td>which secret names exist, never a value</td></tr>
+<tr><td><code>pane.read</code></td><td>the pane</td><td>the last lines of a pane’s screen and scrollback</td></tr>
+<tr><td><code>pane.selection</code></td><td>the pane</td><td>the selected text of a pane</td></tr>
+<tr><td><code>pane.cwd</code></td><td>the pane</td><td>a pane’s working directory</td></tr>
+<tr><td><code>pane.send</code></td><td>the pane</td><td>typing text into a pane (every use asks)</td></tr>
+<tr><td><code>commands.run</code></td><td>the command id</td><td>running a command of another plugin</td></tr>
+<tr><td><code>commands.patina</code></td><td>the command id</td><td>(7.1) running a command of Patina from the manifest list; every run is confirmed</td></tr>
+<tr><td><code>pane.host</code></td><td>the pane</td><td>(7.1) the host, user, protocol and port of a pane’s connection</td></tr>
+<tr><td><code>dock.open</code></td><td></td><td>(7.1) opening the plugin’s own sidebar view without a user action</td></tr>
+<tr><td><code>files.dialog</code></td><td><code>open</code> or <code>save</code></td><td>(7.1) one file the user picks in a dialog of Patina</td></tr>
+<tr><td><code>events.&lt;kind&gt;</code></td><td></td><td>receiving events of that kind (<a href="#data-channels-and-events">events</a>)</td></tr>
+<tr><td><code>events.publish</code></td><td></td><td>publishing events of its own (also asks the engine right <code>data.channel.publish</code>, so a policy can forbid it)</td></tr>
+<tr><td><code>ui.toast</code></td><td></td><td>a short notice</td></tr>
+<tr><td><code>clipboard.write</code></td><td></td><td>putting text on the clipboard</td></tr>
+<tr><td><code>settings</code></td><td>the key</td><td>reading and changing its own settings</td></tr>
+<tr><td><code>timer</code></td><td></td><td>up to 8 timers per plugin, at least 1 s apart</td></tr>
+<tr><td><code>dock.sidebar</code></td><td></td><td><a href="#sidebar-views">sidebar views</a></td></tr>
+<tr><td><code>dock.pane</code></td><td></td><td><a href="#pane-types">pane types</a></td></tr>
+<tr><td><code>dock.pane.header</code>, <code>dock.pane.footer</code></td><td></td><td><a href="#pane-header-and-footer">items above and below a pane</a></td></tr>
+<tr><td><code>dock.mark</code></td><td></td><td><a href="#marks-and-hover-cards">marks on terminal text</a></td></tr>
+<tr><td><code>dock.hover</code></td><td></td><td><a href="#hover-cards">hover cards</a></td></tr>
+<tr><td><code>dock.menu</code></td><td></td><td><a href="#context-menu">context menu entries</a></td></tr>
+<tr><td><code>dock.command</code></td><td></td><td><a href="#commands-and-shortcuts">commands and shortcuts</a></td></tr>
+<tr><td><code>dock.topbar</code>, <code>dock.statusbar</code></td><td></td><td><a href="#top-bar-and-status-bar">items in the top bar and status bar</a></td></tr>
+<tr><td><code>dock.settings</code></td><td></td><td><a href="#settings-pages">a settings page</a></td></tr>
+<tr><td><code>dock.refresh</code></td><td></td><td>asking Patina to draw a view again</td></tr>
+</tbody>
+</table>
+</div>
+<p>A plugin that can read a pane (<code>pane.read</code>, <code>pane.selection</code>) and can also send (<code>pane.send</code>),
+reach the network (<code>net.fetch</code>) or publish data is marked <strong>powerful</strong> in the install review,
+the plugin list and the rights prompts, because what it reads could leave through the second
+right. There is no right for programs, and none for files except <code>files.dialog</code>, where the user picks
+the one file: a plugin never gets a path.</p>
+<h2 id="consent"><a class="header" href="#consent">Consent</a></h2>
+<p>At install the user sees every right with its reason and every network target, and ticks what
+the plugin gets. Nothing is installed before that, and a right that is not ticked is never
+granted. What the user decided is kept apart from the package, so an update cannot widen it:</p>
+<ul>
+<li><strong>New plugin:</strong> every right is the user’s choice.</li>
+<li><strong>Update that asks for nothing new:</strong> the granted rights stay.</li>
+<li><strong>Update that asks for a new right or target:</strong> the user decides again.</li>
+<li><strong>An unsigned package, or a signature other than the remembered one,</strong> needs an explicit “yes”
+(<a href="#signature">signature</a>).</li>
+</ul>
+<p>The user can switch a right off for a plugin later (Settings → Plugins &amp; modules → Plugins); the next call gets
+<code>denied</code>.</p>
+<h2 id="how-the-rights-engine-asks"><a class="header" href="#how-the-rights-engine-asks">How the rights engine asks</a></h2>
+<p>One engine decides for plugins, Lua scripts, the AI, scripts and relay roles. Each right has a
+level: <strong>allow</strong>, <strong>ask</strong> (the user answers once, for the session or for good), <strong>ask each time</strong>
+or <strong>deny</strong>. A plugin that was granted a right may use it; a right it was not granted, or that
+needs an answer, returns an error: <code>denied</code>, or <code>needs-approval</code> while the user has not
+answered yet (the plugin tries again later). Every check is logged with names and never with
+values.</p>
+<h2 id="policy"><a class="header" href="#policy">Policy</a></h2>
+<p>The system policy (<code>/etc/patina/policy.toml</code>) is a wall above all of this and the stricter rule
+always wins: <code>deny</code> refuses a right for everybody, <code>only</code> lists the resources a right may be used
+on, <code>never</code> the ones it is never used on, a ceiling caps how open a right may be, and a lock
+means the user’s answers for that right do not count. A right can be named by a pattern
+(<code>dock.*</code>). A right the policy denies is never ticked in the install review and is refused at
+every call. See the handbook pages <a href="https://chrweiss123.github.io/patina/docs/plugins.html">Plugins</a>
+and <a href="https://chrweiss123.github.io/patina/docs/policy.html">Policy</a>.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="security"><a class="header" href="#security">Security</a></h1>
+<p>What Patina enforces, so you know what you can rely on and what a user can rely on.</p>
+<h2 id="the-sandbox"><a class="header" href="#the-sandbox">The sandbox</a></h2>
+<ul>
+<li>A component has <strong>no WASI</strong>: no clock, files, sockets or random numbers. A component that
+imports anything outside <a href="#the-interface"><code>wit/patina-plugin.wit</code></a> is refused. A Lua script sees
+only <code>string</code>, <code>table</code>, <code>math</code>, <code>utf8</code> and the table <code>patina</code> (<a href="#lua-plugins">Lua plugins</a>); no
+bytecode is ever loaded.</li>
+<li>Every call runs in a <strong>fresh instance</strong> with its own fuel, memory and time budget
+(<a href="#limits-1">limits</a>). Nothing lives on between calls except what the plugin keeps in its store.</li>
+<li>A trap, an exhausted budget or a refused answer ends the call, never the app.</li>
+</ul>
+<h2 id="rights-2"><a class="header" href="#rights-2">Rights</a></h2>
+<ul>
+<li>Each host function and dock point needs a <a href="#rights-1">right</a>. The user grants each right at
+install; a right not asked for in <code>plugin.toml</code> is never granted, and an update cannot widen
+what the user decided without asking again.</li>
+<li>Every call is checked again when it happens. A right the user took back, or a policy denies,
+is refused at once.</li>
+<li>The system policy always wins over a user’s answer where it is stricter.</li>
+</ul>
+<h2 id="what-patina-checks-in-an-answer"><a class="header" href="#what-patina-checks-in-an-answer">What Patina checks in an answer</a></h2>
+<ul>
+<li>A UI tree is checked before it is drawn: one parent per node, no cycles, node, depth and size
+limits, icons from a fixed list, colours only as token names, never RGB.</li>
+<li>Marks use patterns of a linear-time matcher (no back-references, no look-around), with a size
+limit, so a pattern cannot slow the terminal down.</li>
+<li>A hover card or a menu entry <strong>runs no code</strong>: a button names a command, and the command goes
+through the rights check of whoever runs it.</li>
+<li>What the plugin registers in <code>init</code> must be what <code>plugin.toml</code> declared.</li>
+</ul>
+<h2 id="network-and-secrets"><a class="header" href="#network-and-secrets">Network and secrets</a></h2>
+<ul>
+<li><code>net.fetch</code> reaches only the targets of <code>[net]</code> that the user approved for this plugin, over
+https. A request that names a secret gets its value added by Patina; the value never reaches
+the plugin. A plugin can ask only whether a secret exists, never read it.</li>
+<li>The settings page of a plugin (7.1: coloured choices, a button, rows) is drawn by Patina from
+<code>plugin.toml</code> and text; a colour is a name of a design token, a button runs only a command of
+the plugin through the usual checks, and rows are bounded plain text. The plugin draws
+nothing in the settings window.</li>
+<li>An address the user types (<code>net_target</code>, 7.1) is a target only inside the schema of
+<code>plugin.toml</code>, only the user can set it (the plugin cannot), the change waits for Apply, and
+private or local addresses are refused unless the schema says so.</li>
+</ul>
+<h2 id="packages"><a class="header" href="#packages">Packages</a></h2>
+<ul>
+<li>A package is a plain archive with a hash list and a hybrid signature (Ed25519 and ML-DSA-87;
+both must verify). Patina remembers the signer of a plugin and refuses a changed key or a
+missing signature unless the user accepts it explicitly. Every start verifies the installed
+files again. See <a href="#the-package-and-its-signature">the package</a>.</li>
+<li>A repository’s list is signed too and pinned by fingerprint; an older list than the last
+accepted one and a package that differs from its entry are refused (<a href="#repositories">repositories</a>).</li>
+</ul>
+<h2 id="for-authors"><a class="header" href="#for-authors">For authors</a></h2>
+<ul>
+<li>Ask only for what you use; <code>plugin.toml</code> refuses a dock, network or settings right that it declares nothing for. Give each right an
+honest <code>why</code>.</li>
+<li>Treat everything from a pane, a server or an event as untrusted text: show it, never run it.</li>
+<li>Keep secrets in Patina’s secret store and name them in requests; never put one in a setting
+that is not marked <code>secret</code>.</li>
+<li>Sign your packages and publish the fingerprint of your key on a second channel.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="dock-points"><a class="header" href="#dock-points">Dock points</a></h1>
+<p>A dock point is a place in Patina where a plugin can add something. Each has one right
+(<code>dock.&lt;point&gt;</code>), one list in the <code>[docks]</code> table of <a href="#plugintoml">plugin.toml</a>, and one page
+here.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Dock point</th><th><code>[docks]</code> key</th><th>Right</th><th>Page</th></tr>
+</thead>
+<tbody>
+<tr><td>Sidebar view</td><td><code>sidebar</code></td><td><code>dock.sidebar</code></td><td><a href="#sidebar-views">Sidebar views</a></td></tr>
+<tr><td>Pane type</td><td><code>pane</code></td><td><code>dock.pane</code></td><td><a href="#pane-types">Pane types</a></td></tr>
+<tr><td>Pane header item</td><td><code>pane_header</code></td><td><code>dock.pane.header</code></td><td><a href="#pane-header-and-footer">Pane header and footer</a></td></tr>
+<tr><td>Pane footer item</td><td><code>pane_footer</code></td><td><code>dock.pane.footer</code></td><td><a href="#pane-header-and-footer">Pane header and footer</a></td></tr>
+<tr><td>Mark</td><td><code>mark</code></td><td><code>dock.mark</code></td><td><a href="#marks-and-hover-cards">Marks and hover cards</a></td></tr>
+<tr><td>Hover card</td><td><code>hover</code></td><td><code>dock.hover</code></td><td><a href="#hover-cards">Marks and hover cards</a></td></tr>
+<tr><td>Context menu entry</td><td><code>menu</code></td><td><code>dock.menu</code></td><td><a href="#context-menu">Context menu</a></td></tr>
+<tr><td>Command, shortcut</td><td><code>command</code></td><td><code>dock.command</code></td><td><a href="#commands-and-shortcuts">Commands and shortcuts</a></td></tr>
+<tr><td>Top bar item</td><td><code>topbar</code></td><td><code>dock.topbar</code></td><td><a href="#top-bar-and-status-bar">Top bar and status bar</a></td></tr>
+<tr><td>Status bar item</td><td><code>statusbar</code></td><td><code>dock.statusbar</code></td><td><a href="#top-bar-and-status-bar">Top bar and status bar</a></td></tr>
+<tr><td>Settings page</td><td><code>[[settings]]</code></td><td><code>dock.settings</code></td><td><a href="#settings-pages">Settings pages</a></td></tr>
+<tr><td>Events, custom events</td><td></td><td><code>events.&lt;kind&gt;</code>, <code>events.publish</code></td><td><a href="#data-channels-and-events">Data channels and events</a></td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="how-a-plugin-registers"><a class="header" href="#how-a-plugin-registers">How a plugin registers</a></h2>
+<p>In <code>init</code> the plugin calls <code>docks.register</code> once with everything it adds. Each kind in it needs
+its right, or the whole call is refused. What it registers has to match <code>[docks]</code> and the
+settings pages of <code>plugin.toml</code> exactly: the user decided about the rights from that file, so a
+plugin cannot add a dock point it did not declare. Registering twice, or outside <code>init</code>, is an
+error.</p>
+<pre><code class="language-lua">function init()
+  patina.docks.register{
+    views    = {{id = "alarms", title = "view-alarms", dock = "left"}},
+    commands = {{id = "refresh", title = "cmd-refresh"}},
+  }
+end
+</code></pre>
+<p>In Rust the same is a <code>Contributions</code> value (the SDK has an empty one: <code>contributions()</code>), filled
+and passed to <code>docks::register</code>. The fields are those of the records in the
+<a href="#the-interface">interface</a>; in Lua the names are the same with <code>_</code> for <code>-</code>.</p>
+<h2 id="ids-and-texts"><a class="header" href="#ids-and-texts">Ids and texts</a></h2>
+<ul>
+<li>Ids are <code>a-z</code>, <code>0-9</code>, <code>.</code>, <code>_</code> and <code>-</code>. The plugin gives them without a prefix (<code>alarms</code>);
+Patina makes them global by adding <code>plugin.&lt;plugin id&gt;.</code>, so plugins cannot clash with each
+other or with Patina.</li>
+<li>A <strong>title</strong> in a contribution is a <strong>message id</strong> of the plugin’s own
+<a href="#texts-and-translations">translation files</a>, never display text. What a view draws at run time (trees, cards)
+is ready display text.</li>
+<li>A <strong>colour</strong> is a name of a design token (<code>default</code>, <code>dim</code>, <code>accent</code>, <code>success</code>, <code>warning</code>,
+<code>danger</code>, <code>info</code>, <code>yellow</code>, <code>orange</code>, <code>purple</code>), never RGB. A Lua script writes the same names.</li>
+<li>An <strong>icon</strong> is a name from a fixed list of Patina’s icons.</li>
+</ul>
+<h2 id="applies"><a class="header" href="#applies"><code>applies</code></a></h2>
+<p>Most contributions have an <code>applies</code> field: a <code>when</code> expression that says where it is offered.
+An empty one means everywhere.</p>
+<pre><code class="language-text">pane.is_ssh
+pane.is_ssh &amp;&amp; selection
+focus == "terminal"
+!pane.at_password_prompt
+</code></pre>
+<p>An expression has <code>&amp;&amp;</code>, <code>||</code>, <code>!</code>, parentheses, <code>==</code> and <code>!=</code> and is at most 1024 characters. A
+key that does not exist is false or empty, so a stale expression hides the item and never
+breaks anything. The keys include <code>pane.kind</code> (<code>terminal</code>, <code>ssh</code>, <code>preview</code> or a plugin’s pane type), <code>pane.is_ssh</code>, <code>pane.host</code>, <code>pane.command</code> (the program of the command running now), <code>focus</code>
+(<code>terminal</code>, <code>input</code>, <code>sidebar</code> or <code>settings</code>), <code>selection</code> (something is selected) and
+<code>module.&lt;id&gt;.enabled</code>. An expression that does not parse refuses the plugin.</p>
+<h2 id="limits-per-plugin"><a class="header" href="#limits-per-plugin">Limits per plugin</a></h2>
+<p>16 sidebar views, 16 pane types, 64 bar items over all four bars, 32 mark rules, 64 hover cards,
+32 menu entries, 256 commands, 256 shortcuts and 8 settings pages (<a href="#settings">plugin.toml</a>). More is refused.</p>
+<h2 id="switching-off"><a class="header" href="#switching-off">Switching off</a></h2>
+<p>A plugin is a module like Patina’s own features. When the user switches it off, or takes a
+right back, its contributions disappear from menus, palette, bars and settings, and its
+background work and timers stop. Its store and settings stay.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="sidebar-views"><a class="header" href="#sidebar-views">Sidebar views</a></h1>
+<p>A view in the left or right dock; the view says which (<code>dock = "left"</code> or <code>"right"</code>, right is the
+default). One plugin view is open at a time, in the sidebar of the window. Right: <code>dock.sidebar</code>.
+<code>[docks]</code> key: <code>sidebar</code>.</p>
+<pre><code class="language-toml">[[rights]]
+id = "dock.sidebar"
+why = "Adds the Alarms view."
+
+[docks]
+sidebar = ["alarms"]
+</code></pre>
+<pre><code class="language-lua">patina.docks.register{views = {
+  {id = "alarms", title = "view-alarms", icon = "bell", dock = "left", min_width = 280},
+}}
+</code></pre>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Field</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>id</code></td><td>the view’s id</td></tr>
+<tr><td><code>title</code></td><td>message id of the tab title</td></tr>
+<tr><td><code>icon</code></td><td>optional icon name</td></tr>
+<tr><td><code>dock</code> / <code>default-dock</code></td><td><code>left</code> or <code>right</code>: where it starts (the user may move it)</td></tr>
+<tr><td><code>min-width</code></td><td>the narrowest width the view needs, 120 to 1000 logical pixels (default 280)</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="what-patina-calls"><a class="header" href="#what-patina-calls">What Patina calls</a></h2>
+<ul>
+<li><code>view(id, size)</code> returns the <a href="#the-ui-tree">UI tree</a>. <code>size</code> is the width and height Patina has
+for it: the <strong>width and the height come from Patina</strong>, the user changes them with the handle.
+A view that lays out in fractions of the room (<code>fill</code>) fits any width.</li>
+<li><code>on-ui(view, event)</code> when the user clicks, types, toggles or removes something in the tree.
+The answer may be a new tree, a list of patches, or <code>unchanged</code>.</li>
+<li><code>docks.refresh(id)</code> asks Patina to call <code>view</code> again (needs the right <code>dock.refresh</code>). A plugin
+with a timer or an event handler uses it to redraw after the data changed.</li>
+</ul>
+<p>The same view can be shown as a sidebar, as a pane or as a tab; the plugin draws one tree for
+all of them and gets the room each has. See <a href="#pane-types">pane types</a> for a view of its own
+kind.</p>
+<h2 id="example"><a class="header" href="#example">Example</a></h2>
+<pre><code class="language-lua">function view(id, size)
+  return ui.column{
+    spacing = 6, padding = 8,
+    ui.text("Open alarms", {bold = true}),
+    ui.list{id = "alarms", items = alarm_items(), empty = "No alarms"},
+  }
+end
+</code></pre>
+<p><a href="#examples"><code>alarm-list</code></a> is a full sidebar with tiles, filter chips and a list whose items
+unfold in place.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="pane-types"><a class="header" href="#pane-types">Pane types</a></h1>
+<p>A pane type is a whole pane or tab that the plugin draws, in place of a terminal. With
+<code>embeds-terminal</code> it holds a terminal as well: the tree is drawn above a live shell.
+Right: <code>dock.pane</code>. <code>[docks]</code> key: <code>pane</code>.</p>
+<pre><code class="language-toml">[[rights]]
+id = "dock.pane"
+why = "Opens the alarm board in a pane."
+
+[docks]
+pane = ["board"]
+command = ["open-board"]       # the command that opens it, see below
+</code></pre>
+<pre><code class="language-lua">patina.docks.register{
+  pane_types = {{kind = "board", title = "pane-board", embeds_terminal = true,
+                 opens_with = "open-board"}},
+  commands   = {{id = "open-board", title = "cmd-open-board"}},
+}
+</code></pre>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Field</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>kind</code></td><td>the pane type’s id</td></tr>
+<tr><td><code>title</code></td><td>message id of its title</td></tr>
+<tr><td><code>embeds-terminal</code></td><td>the pane also holds a terminal</td></tr>
+<tr><td><code>opens-with</code></td><td>optional: the id of one of the plugin’s own <a href="#commands-and-shortcuts">commands</a> that opens a pane of this type</td></tr>
+</tbody>
+</table>
+</div>
+<p>A pane of the type is opened by its <code>opens-with</code> command (from the palette, a shortcut or a
+button) and is part of the saved layout.</p>
+<h2 id="what-patina-calls-1"><a class="header" href="#what-patina-calls-1">What Patina calls</a></h2>
+<ul>
+<li><code>pane(kind, pane, size)</code> returns the <a href="#the-ui-tree">UI tree</a> of one pane. <code>pane</code> is the pane’s
+number, <code>size</code> its room: <strong>the size comes from Patina</strong>, whatever the user made it by
+splitting and dragging.</li>
+<li><code>on-ui(view, event)</code> for what the user does in it, as in a <a href="#sidebar-views">sidebar view</a>.</li>
+</ul>
+<h2 id="a-pane-with-a-terminal"><a class="header" href="#a-pane-with-a-terminal">A pane with a terminal</a></h2>
+<p>With <code>embeds-terminal</code> the pane is a normal shell pane with the plugin’s tree above it (mockup
+“plugin pane with terminal”). The user drags the divider between the two; Patina keeps both at
+least a few lines high. The terminal is any other terminal: it runs the user’s shell (or an
+<code>ssh</code> the user types), takes the keys when it has the focus, is part of broadcasts and rules,
+and comes back as a shell after a restart. The plugin gets no input or output of it: it reads
+or types into it only through <code>pane.read</code>, <code>pane.selection</code> and <code>pane.send</code>, which the user
+grants as for every other pane. The same rights are how a plugin reads or types into the
+terminals of other panes.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="pane-header-and-footer"><a class="header" href="#pane-header-and-footer">Pane header and footer</a></h1>
+<p>Items above and below a pane: fields, badges, buttons, counters. They show on the panes where
+their <code>applies</code> expression is true, for example <code>pane.is_ssh</code> for every ssh pane. Rights:
+<code>dock.pane.header</code> and <code>dock.pane.footer</code>. <code>[docks]</code> keys: <code>pane_header</code> and <code>pane_footer</code>.</p>
+<pre><code class="language-toml">[[rights]]
+id = "dock.pane.header"
+why = "Shows the number of open alarms of the pane's host."
+
+[docks]
+pane_header = ["alarms"]
+</code></pre>
+<pre><code class="language-lua">patina.docks.register{bar_items = {{
+  id = "alarms", bar = "pane-header", title = "item-alarms",
+  applies = "pane.is_ssh", default_on = true, order = 20,
+  content = {counter = {label = "Alarms", value = 0, color = "warning"}},
+}}}
+</code></pre>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Field</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>id</code></td><td>the item’s id; unique over all four bars of the plugin</td></tr>
+<tr><td><code>bar</code></td><td><code>pane-header</code> or <code>pane-footer</code> (the item must be in the list of its own bar)</td></tr>
+<tr><td><code>title</code></td><td>message id of the name shown in the customise list</td></tr>
+<tr><td><code>applies</code></td><td>a <a href="#applies"><code>when</code> expression</a></td></tr>
+<tr><td><code>default-on</code></td><td>whether the item shows before the user chose anything</td></tr>
+<tr><td><code>order</code></td><td>position in the bar: smaller first, then by plugin and id</td></tr>
+<tr><td><code>content</code></td><td>what it shows (below)</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="content"><a class="header" href="#content">Content</a></h2>
+<p>One of:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Content</th><th>What it shows</th></tr>
+</thead>
+<tbody>
+<tr><td><code>text</code></td><td>a short text</td></tr>
+<tr><td><code>badge</code></td><td>a text with a colour</td></tr>
+<tr><td><code>button</code></td><td>a button with a label that runs one of the plugin’s commands (<code>command</code>)</td></tr>
+<tr><td><code>counter</code></td><td>a label with a number and a colour</td></tr>
+<tr><td><code>view</code></td><td>the <a href="#the-ui-tree">tree</a> the plugin answers for this item’s id when Patina calls <code>view</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>A button runs a command; it runs no code of its own, and the command goes through the rights
+check. Give the user the way to a larger view with a button that opens a
+<a href="#sidebar-views">sidebar view</a> or a <a href="#pane-types">pane</a>.</p>
+<p>Update a <code>view</code> with <code>docks.refresh(id)</code> (<a href="#rights-1">right</a> <code>dock.refresh</code>). Update a <code>counter</code>
+by publishing on the channel that has the item’s id as its name: <code>events.publish("alarms", "7")</code>
+(<a href="#rights-1">right</a> <code>events.publish</code>). The text is a whole number, or a small JSON object with a
+colour: <code>{"value": 7, "color": "danger"}</code>. The colours are <code>default</code>, <code>dim</code>, <code>accent</code>, <code>success</code>,
+<code>warning</code>, <code>danger</code>, <code>info</code>, <code>yellow</code>, <code>orange</code>, <code>purple</code>; anything else (a fraction, a text of
+more than 256 bytes, a colour that is not one of these) is ignored and the counter keeps
+what it shows. Only the plugin itself can set its own counters.</p>
+<h2 id="the-user-decides"><a class="header" href="#the-user-decides">The user decides</a></h2>
+<p>The user arranges the bars in customise mode: items from all plugins and Patina’s own features
+are dragged in, reordered and out again. <code>default-on</code> and <code>order</code> are only the start. An item
+the user took out stays out; an item of a plugin that is switched off keeps its place for when it
+comes back. The item is shown only where <code>applies</code> is true.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="marks-and-hover-cards"><a class="header" href="#marks-and-hover-cards">Marks and hover cards</a></h1>
+<p>A <strong>mark</strong> is a coloured or dotted underline (or background) on text in the terminal, found by a
+pattern. A <strong>hover card</strong> is the card with text and buttons that shows when the pointer rests on
+a mark. Rights: <code>dock.mark</code> and <code>dock.hover</code>. <code>[docks]</code> keys: <code>mark</code> and <code>hover</code>.</p>
+<pre><code class="language-toml">[[rights]]
+id = "dock.mark"
+why = "Marks ticket numbers in the terminal."
+
+[[rights]]
+id = "dock.hover"
+why = "Shows the ticket's state when you point at a mark."
+
+[docks]
+mark = ["ticket"]
+hover = ["ticket-card"]
+command = ["open-ticket"]
+</code></pre>
+<h2 id="marks"><a class="header" href="#marks">Marks</a></h2>
+<pre><code class="language-lua">patina.docks.register{
+  marks = {{
+    id = "ticket", pattern = "TCK-\\d{4,6}", hover = "ticket-card",
+    style = {color = "accent", underline = "dotted"},
+    applies = "",
+  }},
+  hovers = {{
+    id = "ticket-card", title = "card-ticket",
+    body = {"card-ticket-line"},
+    buttons = {{label = "btn-open", command = "open-ticket"}},
+  }},
+  commands = {{id = "open-ticket", title = "cmd-open-ticket"}},
+}
+</code></pre>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Field</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>id</code></td><td>the mark rule’s id</td></tr>
+<tr><td><code>pattern</code></td><td>a regular expression, at most 256 bytes (below)</td></tr>
+<tr><td><code>style</code></td><td><code>color</code>, <code>underline</code> (<code>none</code>, <code>solid</code>, <code>dotted</code>, <code>dashed</code>, <code>wavy</code>), <code>background</code> (fill)</td></tr>
+<tr><td><code>hover</code></td><td>optional: the id of the hover card to show</td></tr>
+<tr><td><code>applies</code></td><td>a <a href="#applies"><code>when</code> expression</a>: the panes the rule marks in (below)</td></tr>
+</tbody>
+</table>
+</div>
+<p>The line is drawn under the text in the colour of the token: <code>solid</code>, <code>dotted</code> (two dots a
+cell), <code>dashed</code> (two dashes a cell) or <code>wavy</code> (a small wave). <code>background</code> also gives a solid line;
+<code>none</code> without <code>background</code> draws nothing.</p>
+<p><code>applies</code> is looked at for each pane: <code>pane.is_ssh</code>, <code>pane.kind</code> (<code>terminal</code>, <code>ssh</code>, <code>preview</code> or
+the id of a plugin’s pane type), <code>pane.host</code>, <code>pane.command</code> (the program of the command running
+now, such as <code>vim</code>), <code>module.&lt;id&gt;.enabled</code>. A rule that does not apply to a pane marks nothing in
+it and shows no card there.</p>
+<p>Patterns run in a matcher that never backtracks, so a bad pattern cannot slow the terminal down.
+Accepted: printable ASCII, <code>.</code>, <code>\d \w \s \D \W \S</code>, sets <code>[a-z0-9_]</code> and <code>[^...]</code>, groups
+<code>(...)</code> and <code>(?:...)</code>, alternation, <code>* + ?</code> and <code>{n}</code>, <code>{n,}</code>, <code>{n,m}</code> (numbers up to 64), a
+leading <code>(?i)</code>. Refused: back references, look-around, <code>\b</code>, <code>^</code> and <code>$</code>, lazy repetition, other
+flags, non-ASCII text, a pattern that can match nothing, nesting deeper than 8 and patterns that
+expand to more than about 1000 states. At most 32 rules per plugin and 500 marks on one screen.</p>
+<h3 id="marks-decided-in-code"><a class="header" href="#marks-decided-in-code">Marks decided in code</a></h3>
+<p>A rule is declared; a plugin may also compute marks itself. For this it needs <code>pane.read</code> besides
+<code>dock.mark</code>, because Patina hands it the text of the screen. Patina calls <code>marks(text)</code> with the
+visible lines of a pane (one line per row, at most 64 KiB, never while presenting) when the screen
+changed, at most twice a second per plugin and one call at a time; a plugin that fails is asked
+less and less often (up to once a minute) and is stopped after five failures in a row, as for every
+call. The plugin answers a list of <code>{start, end, style, hover, data}</code>: byte offsets into that text
+(in Lua: the first and last character as <code>string.find</code> counts, from 1), at most 1000, checked
+against the text before they get into the pane. <code>data</code> is handed back to <code>hover</code>. The marks are
+drawn for exactly that screen: when the screen changes they vanish until the plugin answers for
+the new one.</p>
+<h2 id="hover-cards"><a class="header" href="#hover-cards">Hover cards</a></h2>
+<p>A card is shown when the pointer rests on a mark; it stays while the pointer is over the card. It
+is declared by <code>id</code>, <code>title</code>, <code>body</code> lines and <code>buttons</code> (at most 16 lines and 4 buttons); all texts
+are message ids, and the text of the mark is passed to the message as the argument <code>match</code>. A
+button names one of the plugin’s <a href="#commands-and-shortcuts">commands</a>: it runs no code of its own.</p>
+<p>For a card that depends on the text the plugin also answers <code>hover(id, ctx)</code>, with the right
+<code>pane.read</code> (the call carries the marked text) and <code>dock.hover</code>: Patina shows the declared card at
+once and replaces it with the plugin’s card when that arrives, if the pointer is still on the
+mark. A mark of <code>marks(text)</code> may name a card id that is not declared; then only the plugin’s
+card is shown. <code>ctx</code> has the pane, the marked text and the <code>data</code> of the mark; the answer has a
+title, lines of styled spans and buttons (ready display text, at most 100 lines and 8 buttons; a
+button must name one of the plugin’s commands). One card is built at a time and at most ten a
+second per plugin; in presentation mode no card is built.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="context-menu"><a class="header" href="#context-menu">Context menu</a></h1>
+<p>Entries in the context menu of a pane. Right: <code>dock.menu</code>. <code>[docks]</code> key: <code>menu</code>.</p>
+<pre><code class="language-toml">[[rights]]
+id = "dock.menu"
+why = "Adds Look up in tickets to the menu of selected text."
+
+[docks]
+menu = ["lookup"]
+command = ["lookup"]
+</code></pre>
+<pre><code class="language-lua">patina.docks.register{
+  menu = {{id = "lookup", title = "menu-lookup", command = "lookup",
+           applies = "selection", group = "selection"}},
+  commands = {{id = "lookup", title = "cmd-lookup"}},
+}
+</code></pre>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Field</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>id</code></td><td>the entry’s id</td></tr>
+<tr><td><code>title</code></td><td>message id of the entry’s text</td></tr>
+<tr><td><code>command</code></td><td>the id of the plugin’s <a href="#commands-and-shortcuts">command</a> it runs</td></tr>
+<tr><td><code>applies</code></td><td>a <a href="#applies"><code>when</code> expression</a>: where the entry is offered</td></tr>
+<tr><td><code>group</code></td><td><code>selection</code>, <code>pane</code>, <code>link</code> or <code>other</code>: the section of the menu</td></tr>
+</tbody>
+</table>
+</div>
+<p>In the menu the entries stand in the group <strong>Plugins</strong>. An entry whose <code>applies</code> reads the
+pane’s host (<code>pane.host</code> or <code>pane.is_ssh</code>) stands in the section of the host instead, while the
+menu has one. “Customize menu…” does not list them one by one.</p>
+<p>An entry never runs code: it runs a command, and that goes through the rights check like every
+other way to run it. At most 32 entries per plugin.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="commands-and-shortcuts"><a class="header" href="#commands-and-shortcuts">Commands and shortcuts</a></h1>
+<p>A command has an id and shows in the command palette. A shortcut runs a command. Menus, the
+palette, buttons, shortcuts, plugins and scripts all run the same commands. Right: <code>dock.command</code>
+for both. <code>[docks]</code> key: <code>command</code> (shortcuts need no list of their own: each one names a
+command of the plugin).</p>
+<pre><code class="language-toml">[[rights]]
+id = "dock.command"
+why = "Adds the command Refresh alarms and its shortcut."
+
+[docks]
+command = ["refresh"]
+</code></pre>
+<pre><code class="language-lua">patina.docks.register{
+  commands = {{id = "refresh", title = "cmd-refresh", category = "alarms",
+               applies = "", args = {}}},
+  bindings = {{chord = "ctrl+alt+r", command = "refresh"}},
+}
+
+function on_command(id, args)
+  if id == "refresh" then reload() end
+end
+</code></pre>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Field of a command</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>id</code></td><td>the command’s id</td></tr>
+<tr><td><code>title</code></td><td>message id of its name in the palette</td></tr>
+<tr><td><code>category</code></td><td>the group in the palette</td></tr>
+<tr><td><code>args</code></td><td>typed arguments: <code>{name, kind = text / number / host / choice, choices}</code></td></tr>
+<tr><td><code>applies</code></td><td>a <a href="#applies"><code>when</code> expression</a>: where it is offered</td></tr>
+<tr><td><code>right</code></td><td>optional: a <a href="#rights-1">right</a> a caller must have when a script, the AI or another plugin runs it (never asked of the user)</td></tr>
+</tbody>
+</table>
+</div>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Field of a shortcut</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>chord</code></td><td>text form like <code>ctrl+shift+t</code></td></tr>
+<tr><td><code>command</code></td><td>one of the plugin’s commands</td></tr>
+<tr><td><code>args</code></td><td>optional fixed arguments</td></tr>
+<tr><td><code>applies</code></td><td>a <code>when</code> expression: the shortcut works only there</td></tr>
+</tbody>
+</table>
+</div>
+<p>When the command runs, Patina calls <code>on-command(id, args)</code> with the plugin’s id (no prefix) and
+the arguments as text.</p>
+<h2 id="rules"><a class="header" href="#rules">Rules</a></h2>
+<ul>
+<li>A shortcut chord that Patina reserves (bare letters, Ctrl plus a letter, which stay with the
+terminal, Escape, Enter) is refused; the rest of the registration goes on.</li>
+<li>The user’s own shortcut beats a plugin’s, and a plugin’s beats Patina’s default. Two shortcuts
+on one chord with overlapping <code>applies</code> are shown as a conflict in the settings; the user
+resolves it.</li>
+<li>A plugin runs commands with <code>commands.run</code> (<a href="#rights-1">right</a>, resource: the command id); the
+command’s own <code>right</code> is checked as well. A command of Patina needs <code>commands.patina</code> and the
+user’s confirmation (<a href="#patina-commands">API 7.1</a>).</li>
+<li>Up to 256 commands and 256 shortcuts per plugin.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="top-bar-and-status-bar"><a class="header" href="#top-bar-and-status-bar">Top bar and status bar</a></h1>
+<p>Items in the head bar (counters, a short state) and in the bar at the bottom of the window.
+Rights: <code>dock.topbar</code> and <code>dock.statusbar</code>. <code>[docks]</code> keys: <code>topbar</code> and <code>statusbar</code>.</p>
+<p>They work as the items of the <a href="#pane-header-and-footer">pane header and footer</a>: the same record, with
+<code>bar = "top-bar"</code> or <code>bar = "status-bar"</code>, the same <code>content</code> (<code>text</code>, <code>badge</code>, <code>button</code>,
+<code>counter</code>, <code>view</code>), the same <code>applies</code>, <code>default-on</code> and <code>order</code>, the same customise mode where
+the user drags items in and out and reorders them.</p>
+<pre><code class="language-toml">[[rights]]
+id = "dock.statusbar"
+why = "Shows the number of open alarms."
+
+[docks]
+statusbar = ["alarms"]
+</code></pre>
+<pre><code class="language-lua">patina.docks.register{bar_items = {{
+  id = "alarms", bar = "status-bar", title = "item-alarms",
+  content = {badge = {text = "3 alarms", color = "warning"}},
+}}}
+</code></pre>
+<p>An item that needs to change after <code>init</code> uses <code>content = {view = "&lt;id&gt;"}</code>: Patina calls
+<code>view(id, size)</code> for a small <a href="#the-ui-tree">tree</a>, and the plugin calls <code>docks.refresh</code> when the
+data changed. The whole tree is shown in the bar, in a room of 320 × 28 logical pixels (what does
+not fit is cut off); keep it to a badge and a text. In the head bar it takes the room of that
+width, so fewer items fit beside it.</p>
+<p>A <code>counter</code> shows its label and its number as a pill with the colour of the number (<code>danger</code> is
+red); the plugin changes it by publishing on the channel named like the item (see
+<a href="#pane-header-and-footer">the items of a pane</a>).</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="settings-pages"><a class="header" href="#settings-pages">Settings pages</a></h1>
+<p>A plugin can have a page in the settings window. Patina builds the page from the description in
+<code>plugin.toml</code>, so it has the same look, search, checks and “Reset” as Patina’s own pages. Right:
+<code>dock.settings</code>. The pages are <code>[[settings]]</code> in <code>plugin.toml</code>; there is no key in <code>[docks]</code>.</p>
+<pre><code class="language-toml">[[rights]]
+id = "dock.settings"
+why = "A page for the poll interval."
+
+[[settings]]
+id = "general"
+title = "settings-general"
+
+[[settings.items]]
+key = "interval"
+title = "setting-interval"
+help = "setting-interval-help"
+kind = "integer"
+min = 5
+max = 3600
+step = 5
+default = 60
+</code></pre>
+<p>The kinds are <code>flag</code>, <code>integer</code>, <code>number</code>, <code>text</code> (<code>secret</code>, <code>multiline</code>), <code>choice</code>, <code>color</code> and (7.1) <code>net_target</code>, <code>button</code> and <code>tree</code>;
+every field is in <a href="#settings">plugin.toml</a>. All texts are message ids. Since 7.1 a
+choice can have a colour, a <code>button</code> runs a command of the plugin and a <code>tree</code> shows rows the
+plugin writes (<a href="#settings-pages-with-colours-buttons-and-rows">details</a>).</p>
+<p><code>init</code> registers the pages exactly as <code>plugin.toml</code> defines them (titles, keys, kinds, bounds
+and defaults must be the same): in Rust as <code>settings</code> of the contributions, in Lua as <code>settings</code>
+of <code>register</code>, with the items of a page in its <code>settings</code> list.</p>
+<pre><code class="language-lua">patina.docks.register{settings = {{
+  id = "general", title = "settings-general",
+  settings = {{key = "interval", title = "setting-interval", help = "setting-interval-help",
+               kind = {integer = {min = 5, max = 3600, step = 5}}, default = 60}},
+}}}
+</code></pre>
+<h2 id="reading-and-changing-a-value"><a class="header" href="#reading-and-changing-a-value">Reading and changing a value</a></h2>
+<p>With the right <code>settings</code> the plugin reads and writes its own values
+(<a href="#settings-1"><code>settings</code></a>: <code>get</code>, <code>set</code>; boolean, integer, number or text). Patina checks
+every value against the item’s kind and bounds, so a plugin never sees a value its page would
+not accept. When the user changes one, Patina calls <code>settings-changed(key, value)</code>. An item with
+<code>restart = true</code> says the change needs the plugin to be started again.</p>
+<p>An item’s <code>applies</code> hides it where the <code>when</code> expression is false.</p>
+<p>At most 8 pages and 32 items on a page.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="data-channels-and-events"><a class="header" href="#data-channels-and-events">Data channels and events</a></h1>
+<p>Patina publishes <strong>events</strong> (a pane opened, a block of commands finished, a host connected …)
+and a plugin may subscribe to the kinds it has the right for. A plugin may also publish events of
+its own, which other plugins and Patina’s modules receive: that is how data goes between them.
+While the presentation mode is on, the host, the folder and the text of a custom event in the data are masked like everything else on the screen (the plugin gets the masked names, never the real ones). Events carry copied data; a slow subscriber never blocks the terminal (the oldest events of a full
+queue are dropped).</p>
+<h2 id="receiving"><a class="header" href="#receiving">Receiving</a></h2>
+<p>Ask for the right of each kind in <code>plugin.toml</code> (<code>events.&lt;kind&gt;</code>), then subscribe in <code>init</code>:</p>
+<pre><code class="language-toml">[[rights]]
+id = "events.block"
+why = "Shows the result of the last command."
+</code></pre>
+<pre><code class="language-lua">function init()
+  patina.events.subscribe{"block.finished"}
+end
+
+function on_event(event)       -- {kind, data, pane}
+  if event.kind == "block.finished" then ... end
+end
+</code></pre>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Kind</th><th>When</th></tr>
+</thead>
+<tbody>
+<tr><td><code>pane.opened</code>, <code>pane.closed</code></td><td>a pane opens, closes (a plugin is told when a pane of its own closes, subscribed or not)</td></tr>
+<tr><td><code>focus.changed</code></td><td>the focus moves to another pane</td></tr>
+<tr><td><code>title.changed</code></td><td>a pane’s title changes</td></tr>
+<tr><td><code>host.connected</code>, <code>host.disconnected</code></td><td>a pane’s connection comes and goes</td></tr>
+<tr><td><code>block.finished</code></td><td>a command ends (shell integration, OSC 133); the data has its exit code and duration</td></tr>
+<tr><td><code>cwd.changed</code></td><td>the working directory changes (OSC 7)</td></tr>
+<tr><td><code>prompt.mark</code></td><td>a prompt mark (OSC 133 A, B, C); the data says which (<code>prompt-start</code>, <code>input-start</code>, <code>output-start</code>)</td></tr>
+<tr><td><code>output</code></td><td>output arrived: the <strong>number of bytes</strong> only, never the text. Needs <code>events.output</code> <strong>and</strong> <code>pane.read</code>. At most one event per pane every quarter of a second, with the sum since the last</td></tr>
+<tr><td><code>setting.changed</code></td><td>a setting of Patina changed; the data names the setting (<code>section.key</code>), never its value. One event per setting, at most 32 for one change</td></tr>
+<tr><td><code>module.toggled</code></td><td>a module went on or off (the module and the new state)</td></tr>
+<tr><td><code>custom</code></td><td>an event another plugin or module published, and <code>rule.fired</code>: a rule of the user handed its firing to this plugin (the data names the rule, trigger, host, exit code and channel; the command and matched values only with <code>pane.read</code>)</td></tr>
+<tr><td><code>timer</code></td><td>a <a href="#timer">timer</a> of the plugin fires; the data is the timer id</td></tr>
+</tbody>
+</table>
+</div>
+<p>While an event waits for the plugin, further <code>output</code>, <code>title.changed</code>, <code>cwd.changed</code> and
+<code>focus.changed</code> events of the same pane are merged into one (the last value wins).</p>
+<p>The <code>data</code> of the other kinds is a JSON text. <code>pane</code> is the pane’s number, when the event belongs to one. To read what a pane shows, a plugin
+needs <code>pane.read</code>: events never carry terminal text. Up to 64 kinds per plugin. Every kind
+has its own right (<code>events.&lt;kind&gt;</code>, for example <code>events.prompt</code> for <code>prompt.mark</code>); nothing is
+counted or collected for a kind while no plugin with that right listens for it.</p>
+<h2 id="publishing"><a class="header" href="#publishing">Publishing</a></h2>
+<p>With <code>events.publish</code> a plugin sends an event of its own: a name and data (JSON text by
+convention, at most 16 KiB):</p>
+<pre><code class="language-lua">patina.events.publish("alarms-changed", patina.json.encode({count = 3}))
+</code></pre>
+<p>The name is made global as <code>plugin.&lt;plugin id&gt;.&lt;name&gt;</code>. The user’s <a href="https://chrweiss123.github.io/patina/docs/rules.html">rules</a> can
+watch the same data: a rule with the trigger “channel” and the channel <code>&lt;plugin id&gt;.&lt;name&gt;</code> fires
+when the plugin publishes there. Receivers subscribe to the kind
+<code>custom</code>, so a plugin that reads a channel of another plugin needs the right <code>events.custom</code>.
+What a plugin does with data it receives is limited by its other rights as before: reading adds
+no way out.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="the-interface"><a class="header" href="#the-interface">The interface</a></h1>
+<p>The interface is the WIT package <code>patina:plugin@7.1.0</code> (<a href="#what-is-new-in-api-71">what is new</a>; components of 7.0 still load):
+<a href="https://github.com/chrweiss123/patina/blob/main/wit/patina-plugin.wit"><code>wit/patina-plugin.wit</code></a>
+in Patina’s repository. A plugin is a component of its world <code>plugin</code>; a Lua script implements
+the same functions (<a href="#lua-plugins">Lua plugins</a>).</p>
+<h2 id="what-a-plugin-exports"><a class="header" href="#what-a-plugin-exports">What a plugin exports</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Export</th><th>Called when</th></tr>
+</thead>
+<tbody>
+<tr><td><code>init</code></td><td>once after loading; the plugin registers what it adds with <code>docks.register</code></td></tr>
+<tr><td><code>on-event</code></td><td>an <a href="#data-channels-and-events">event</a> it subscribed to, or one of its timers</td></tr>
+<tr><td><code>on-command</code></td><td>one of its <a href="#commands-and-shortcuts">commands</a> runs</td></tr>
+<tr><td><code>on-ui</code></td><td>the user clicks, types, toggles or removes something in one of its trees</td></tr>
+<tr><td><code>view</code></td><td>Patina needs the <a href="#the-ui-tree">tree</a> of a sidebar view or a bar item</td></tr>
+<tr><td><code>pane</code></td><td>Patina needs the tree of a pane of one of its <a href="#pane-types">pane types</a></td></tr>
+<tr><td><code>marks</code>, <code>hover</code></td><td>the <a href="#marks-and-hover-cards">marks</a> on a text, the card over a mark</td></tr>
+<tr><td><code>settings-changed</code></td><td>one of its <a href="#settings-pages">settings</a> changed</td></tr>
+</tbody>
+</table>
+</div>
+<p>Each returns <code>result&lt;_, error&gt;</code> (or a value). Every call gets a fresh instance: keep nothing in
+memory between calls, use the <a href="#store">store</a>.</p>
+<h2 id="what-a-plugin-imports"><a class="header" href="#what-a-plugin-imports">What a plugin imports</a></h2>
+<p>One interface per family of <a href="#rights-1">rights</a>: <code>log</code>, <code>net</code>, <code>store</code>, <code>secrets</code>, <code>panes</code>,
+<code>commands</code>, <code>events</code>, <code>toast</code>, <code>clipboard</code>, <code>settings</code>, <code>timer</code>, <code>docks</code>, <code>env</code> and <code>files</code>. They are described
+in <a href="#host-functions">Host functions</a>. A component that imports an interface whose right it did not ask
+for, or the user did not grant, does not load. There is no WASI: a component that imports
+anything outside this file is refused.</p>
+<h2 id="errors"><a class="header" href="#errors">Errors</a></h2>
+<p>A host function returns <code>error</code> with a <code>code</code> and a <code>message</code>:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Code</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>denied</code></td><td>the right is missing or denied by policy</td></tr>
+<tr><td><code>needs-approval</code></td><td>the user has to approve the right first; try again later</td></tr>
+<tr><td><code>not-found</code></td><td>there is no such pane, key, target</td></tr>
+<tr><td><code>invalid</code></td><td>the arguments are wrong</td></tr>
+<tr><td><code>too-large</code></td><td>over a <a href="#limits-1">limit</a></td></tr>
+<tr><td><code>unavailable</code></td><td>not possible now: offline, not during <code>init</code>, no such pane</td></tr>
+<tr><td><code>failed</code></td><td>anything else</td></tr>
+</tbody>
+</table>
+</div>
+<p>An export that returns an <code>error</code> ends its call; the app goes on. Messages are for logs, not for
+users.</p>
+<h2 id="answers"><a class="header" href="#answers">Answers</a></h2>
+<p>What <code>view</code>, <code>pane</code> and <code>on-ui</code> return is a <code>tree-change</code>: the whole <a href="#the-ui-tree">tree</a>, a list of
+patches (<code>update</code>) or <code>unchanged</code>. What <code>marks</code> and <code>hover</code> return is a list of marks and a card.
+Patina checks each answer before it uses it, and refuses one that is too large or malformed.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="what-is-new-in-api-71"><a class="header" href="#what-is-new-in-api-71">What is new in API 7.1</a></h1>
+<p>API 7.1 adds to API 7.0 and takes nothing away. A plugin built for 7.0 (<code>api = 7</code>, a component
+of <code>patina:plugin@7.0.0</code> or a Lua script) loads and runs as before: Patina adapts the old
+component to the new interface when it loads it.</p>
+<h2 id="telling-the-version"><a class="header" href="#telling-the-version">Telling the version</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th><code>plugin.toml</code></th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>api = 7</code></td><td>API 7.0. The new rights and keys below are refused.</td></tr>
+<tr><td><code>api = "7.1"</code></td><td>The plugin needs Patina with API 7.1 or newer.</td></tr>
+</tbody>
+</table>
+</div>
+<p>The text form is the minimum: a Patina that only knows 7.0 refuses <code>api = "7.1"</code> with “api must
+be the number 7”, so a store or repository can keep a plugin of 7.1 away from an older Patina by
+the manifest alone. The new rights (<code>commands.patina</code>, <code>dock.open</code>, <code>pane.host</code>, <code>files.dialog</code>),
+the key <code>[commands]</code>, <code>code_marks</code>, <code>[docks.enabled_by]</code> and the setting kinds <code>net_target</code>, <code>button</code> and <code>tree</code>, and
+the <code>color</code> of a choice need <code>api = "7.1"</code>. The WIT package is
+<code>patina:plugin@7.1.0</code>; the 7.0 file is kept as <code>wit/v7.0/patina-plugin.wit</code>.</p>
+<h2 id="what-a-plugin-can-do-now"><a class="header" href="#what-a-plugin-can-do-now">What a plugin can do now</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Gap</th><th>New in 7.1</th><th>Right</th></tr>
+</thead>
+<tbody>
+<tr><td>Start a command of Patina</td><td><code>commands.run</code> with an id of the <code>[commands] patina</code> list; the user confirms each run</td><td><code>commands.patina</code></td></tr>
+<tr><td>Open the plugin’s own sidebar view</td><td><code>docks.open-view(id)</code></td><td><code>dock.sidebar</code> and a user action, or <code>dock.open</code></td></tr>
+<tr><td>Switch contributions off</td><td><code>[docks.enabled_by]</code> ties a contribution to a flag setting</td><td>none</td></tr>
+<tr><td>Marks decided by code</td><td><code>[docks] code_marks = true</code></td><td><code>dock.mark</code>, <code>pane.read</code></td></tr>
+<tr><td>Buttons of a card with arguments</td><td><code>args</code> of a card button</td><td>none</td></tr>
+<tr><td>Several coloured counters in one status bar item</td><td><code>counters</code> of a <code>counter</code> item</td><td>none</td></tr>
+<tr><td>Struck text, a check box</td><td><code>strike</code> span style, <code>checkbox</code> node</td><td>none</td></tr>
+<tr><td>The host of a pane</td><td><code>panes.host(pane)</code></td><td><code>pane.host</code></td></tr>
+<tr><td>Time, time zone, language</td><td><code>env.now()</code>, <code>env.language()</code>, event <code>locale.changed</code></td><td>none</td></tr>
+<tr><td>A file the user picks</td><td><code>files.open</code>, <code>files.save</code>, <code>files.take</code></td><td><code>files.dialog</code></td></tr>
+<tr><td>An address the user types</td><td>setting kind <code>net_target</code>, used as a <code>net.fetch</code> target</td><td><code>net.fetch</code></td></tr>
+<tr><td>Coloured values, a button and rows on the settings page</td><td><code>color</code> of a choice, setting kinds <code>button</code> and <code>tree</code></td><td><code>dock.settings</code> (<code>dock.command</code> for a button)</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="patina-commands"><a class="header" href="#patina-commands">Patina commands</a></h2>
+<p>Right <code>commands.patina</code>. The manifest lists the commands the plugin may start:</p>
+<pre><code class="language-toml">[[rights]]
+id = "commands.patina"
+why = "Connects to the host of the selected row."
+
+[commands]
+patina = ["hosts.connect", "tab.new"]      # at most 16 ids of Patina's own commands
+</code></pre>
+<p><code>commands.run(id, args)</code> with such an id does not run at once. Patina shows the question card of
+the rights engine with the plugin, the command and every argument, and the call goes ahead only
+after the user says yes. The call returns when the question is asked; the plugin learns the
+outcome by what the command does. A command that is not in the list, a command the user alone
+may start (<code>presentation.toggle</code>: it would show on a shared screen what presentation mode hides) and a plugin of a
+policy that denies <code>commands.patina</code> are refused with <code>denied</code>. A plugin may start at most 20
+commands in ten seconds, of Patina or of plugins (<code>unavailable</code> after that).</p>
+<p>Arguments are typed by the schema of the command: a wrong name, a wrong type or a value out of
+range is <code>invalid</code>. <code>hosts.connect</code> takes <code>host</code>: a host of the inventory (by key or name) or a
+host as the quick connect line takes it (the same checks; a name that does not pass opens
+nothing). Nothing goes through a shell.</p>
+<p>“Always allow” is offered only for a command with no text or host argument and no right of its
+own beyond starting a command. For every other command (the <em>risky</em> ones: a host to connect to, a
+text to send, a command that needs a right of its own) the user answers each time, and the
+question shows the arguments. The rights engine names them <code>commands.patina</code> and
+<code>commands.patina.risky</code>; the <a href="https://chrweiss123.github.io/patina/docs/policy.html">policy</a>
+can lock, deny, or limit them like any right. <code>only</code> and <code>never</code> lines name the command id
+(<code>never = ["commands.patina.risky=hosts.connect"]</code>) and hold whatever the arguments are; the
+question card and a remembered answer for one run go by the id with its arguments. The card
+shows every argument whole, so a value of more than 80 characters is refused (<code>invalid</code>).
+An update that adds a command to <code>[commands] patina</code> asks for the right again, like a new right.</p>
+<h2 id="own-sidebar-view"><a class="header" href="#own-sidebar-view">Own sidebar view</a></h2>
+<p><code>docks.open-view(id)</code> opens a sidebar view the plugin registered. It cannot open a view of
+another plugin (<code>not-found</code>), and it is limited to ten calls a minute. It works while the plugin
+handles something the user did (a command, a click in a view, a button of a card) with
+<code>dock.sidebar</code>; at any other time (a timer, an event, a command that a plugin or a script started
+with <code>commands.run</code>) the plugin needs <code>dock.open</code>, which is shown in the rights card.</p>
+<h2 id="switching-contributions-off"><a class="header" href="#switching-contributions-off">Switching contributions off</a></h2>
+<pre><code class="language-toml">[docks.enabled_by]
+"sidebar.board" = "show-board"      # "&lt;kind&gt;.&lt;id&gt;" = key of a flag setting
+"command.go" = "show-board"
+</code></pre>
+<p>A contribution whose flag setting is off is not shown and has no shortcut or menu entry. The user
+changes the flag on the plugin’s settings page; Patina applies it at once. The kinds are the
+lists of <code>[docks]</code>.</p>
+<h2 id="marks-cards-and-bars"><a class="header" href="#marks-cards-and-bars">Marks, cards and bars</a></h2>
+<ul>
+<li><strong>Marks without placeholders.</strong> <code>[docks] code_marks = true</code> (with <code>dock.mark</code> and <code>pane.read</code>)
+lets <code>marks</code> return marks for any text the plugin decides on, with no mark rule in
+<code>plugin.toml</code>. Every mark is still checked: the span lies inside the text, at most 1000.</li>
+<li><strong>Card button arguments.</strong> A card button has <code>args</code>, at most 8 pairs, names <code>[a-z0-9_-]</code> up to
+32 characters, values up to 1024 bytes. They are handed to the command when the user clicks.
+The name <code>match</code> is Patina’s alone: a plugin that sets it is refused, and Patina adds the real
+matched text itself only for a plugin with <code>pane.read</code>. A card declared in <code>plugin.toml</code> has no
+arguments; build it in <code>hover</code>.</li>
+<li><strong>Counters.</strong> An item of the kind <code>counter</code> may carry <code>counters</code>: up to 16 coloured counters
+(<code>label</code>, <code>value</code>, <code>color</code>). The plugin updates them with <code>events.publish</code> on the item’s channel;
+the data is a JSON list of numbers or <code>null</code> (unchanged), at most as long as the counters. A
+list with anything else changes nothing.</li>
+</ul>
+<h2 id="struck-text-and-check-boxes"><a class="header" href="#struck-text-and-check-boxes">Struck text and check boxes</a></h2>
+<p>A text span has <code>strike</code>. <code>checkbox</code> is a node with <code>label</code>, <code>checked</code> and an <code>id</code>; a click sends
+a <code>change</code> event with the value <code>true</code> or <code>false</code>. The check box shows the state of the last tree:
+the plugin answers with the new tree. In Lua:</p>
+<pre><code class="language-lua">ui.checkbox{id = "done-1", label = "Write the report", checked = false}
+ui.text("done", {strike = true})
+</code></pre>
+<h2 id="the-host-of-a-pane"><a class="header" href="#the-host-of-a-pane">The host of a pane</a></h2>
+<p><code>panes.host(pane)</code> (right <code>pane.host</code>) returns the host name, user, protocol (<code>ssh</code>, <code>mosh</code>,
+<code>telnet</code>) and port of the pane’s connection, or nothing for a pane with no host (a local shell,
+a serial line). It never returns a password, key or other secret. While presentation mode is on
+the host and user are masked as everywhere else. The plugin learns that the active pane changed
+by the event <code>focus.changed</code> (right <code>events.focus</code>).</p>
+<h2 id="time-time-zone-and-language"><a class="header" href="#time-time-zone-and-language">Time, time zone and language</a></h2>
+<p><code>env.now()</code> returns the Unix time, the offset of the local time to UTC in seconds and the IANA
+name of the zone (empty when Patina does not know it); <code>env.language()</code> is <code>en</code> or <code>de</code>. No right
+is needed: the values are those any program gets. When the user changes the language Patina sends
+the event <code>locale.changed</code> with <code>{"language":"de"}</code> to every plugin that subscribed to it
+(<code>events.subscribe{"locale.changed"}</code>, no right).</p>
+<h2 id="files-the-user-picks"><a class="header" href="#files-the-user-picks">Files the user picks</a></h2>
+<p>Right <code>files.dialog</code>. See also <a href="#files">Host functions</a>. The user alone chooses the path.
+The plugin never learns it and never lists a folder.</p>
+<ul>
+<li><strong>Open.</strong> <code>files.open(id, title, extensions)</code> opens a card that names the plugin, shows the
+plugin’s <code>title</code> below as a line of its own, and asks for a path (a full path or one starting
+with <code>~/</code>). Patina reads the file: a regular file of at most 4 MiB (no folder, device or
+pipe), with an ending from <code>extensions</code> when the call gave some. The bytes wait in the
+plugin’s API; <code>files.take(id)</code> hands them over once, within 60 seconds.</li>
+<li><strong>Save.</strong> <code>files.save(id, title, suggested, data)</code> offers <code>data</code> (at most 4 MiB). The field
+starts with <code>~/&lt;suggested&gt;</code>, and the user may change all of it. <code>suggested</code> is a plain file
+name, not a path. Patina writes a new file with mode 600, complete or not at all. A file that
+exists is replaced only after the card asked and the user said yes; the old file stays whole
+until the new one is written. A link, a folder or a device is never written to.</li>
+<li><strong>The answer.</strong> The event <code>file.chosen</code> (no subscription, no right) holds <code>id</code>, <code>kind</code>
+(<code>open</code> or <code>save</code>), <code>name</code> (the file name without its folder), <code>size</code> and <code>ok</code>. A cancelled
+dialog and a stopped plugin give <code>ok: false</code> and an empty name. A wrong choice (too large,
+wrong ending, no such file) is shown on the card and the user tries again: the plugin hears
+nothing until the dialog ends.</li>
+<li><strong>Limits.</strong> One dialog at a time in all windows, and none while another question is open (the
+call returns <code>unavailable</code>; ask again later). Four calls a minute per plugin. The keyboard
+starts on Cancel, so a stray Enter cancels. Presentation mode masks the path and the name on
+the card and in the event. The path never goes into the event, a log or an error that the
+plugin sees.</li>
+</ul>
+<p>There is no folder browser: the user types or pastes the path, as in every other dialog of
+Patina that takes a path.</p>
+<h2 id="an-address-the-user-types"><a class="header" href="#an-address-the-user-types">An address the user types</a></h2>
+<p>Until 7.0 every network target stood in <code>plugin.toml</code>, so a plugin for a server the user runs
+(a monitoring system, a wiki) could not know the address. A setting of the kind <code>net_target</code>
+holds an address the user types, <strong>inside a schema that <code>plugin.toml</code> declares and the user
+approved at install</strong>:</p>
+<pre><code class="language-toml">[[rights]]
+id = "net.fetch"
+why = "Reads the alarms of the monitoring server you enter."
+
+[[settings.items]]
+key = "server"                 # also the target name for net.fetch
+title = "setting-server"
+kind = "net_target"
+host = "*.example.org"         # a name or *.suffix (two labels behind *.); omit with ip = true
+ports = [443, 8443]            # 1 to 8 ports, default [443]
+ip = false                     # accept IP address literals (default false)
+private = false                # accept private and local addresses (default false)
+default = ""                   # always empty: the user types the address
+</code></pre>
+<ul>
+<li><strong>The user approves the schema at install.</strong> With the right <code>net.fetch</code> the install review has
+a tick “May contact a server you type for <em>key</em>: <em>schema</em>” for each such setting, like the
+ticks of the <code>[net]</code> servers. Without the tick the typed address is no target. An update that
+changes the schema (another host, port, <code>ip</code> or <code>private</code>) asks again.</li>
+<li><strong>The user types it, the plugin cannot.</strong> <code>settings.set</code> on the key is <code>denied</code>. The Plugins
+page stages the change and shows old and new value in the confirm bar; nothing is used until
+the user presses Apply.</li>
+<li><strong>What is accepted.</strong> <code>host</code>, <code>host:port</code> or <code>https://host[:port][/]</code>, an IPv6 literal in
+brackets. No user name, path, query or fragment, no other scheme. The port must be one of
+<code>ports</code>. The name must match <code>host</code>. Patina stores the normal form (lower case, no scheme, no
+<code>:443</code>). Anything else is refused on the page and the old value stays.</li>
+<li><strong>Public addresses only, unless the schema says <code>private = true</code>.</strong> A literal that is private,
+loopback, link-local, shared (CGNAT), documentation, multicast or reserved is refused, and so
+are <code>localhost</code> and <code>*.localhost</code>. When Patina connects it checks the addresses the name
+resolves to as well and drops the non-public ones (DNS rebinding); the connection fails if
+none is left. Behind a configured proxy the proxy would resolve the name again, after any
+check of Patina’s, so a request to a name is refused there (an IP address is still allowed).</li>
+<li><strong>The same gate as a <code>[net]</code> target.</strong> The key is the name for <code>net.fetch</code>; the right
+<code>net.fetch</code> is needed (a manifest with the setting and without the right is refused), and
+the key must not also be a <code>[net]</code> name. The rights engine and the policy see the address
+(<code>only = ["net.fetch=a.example.org:8443"]</code>, <code>never</code> too), not the key, and a changed or
+cleared address takes effect at once. Over https only, like every target. At most 8 <code>net_target</code>
+settings (besides the 8 <code>[net]</code> targets).</li>
+<li><strong>Presenting.</strong> The field on the page is masked like every other text while presentation mode
+is on (names with dots and IP addresses; a one-word name only when it is a host Patina knows).</li>
+<li><strong>In <code>init</code>.</strong> Register the item as <code>kind = "text"</code> in Lua (<code>text</code> in Rust); the manifest alone
+knows the schema. The plugin reads the value with <code>settings.get</code> (right <code>settings</code>).</li>
+</ul>
+<h2 id="settings-pages-with-colours-buttons-and-rows"><a class="header" href="#settings-pages-with-colours-buttons-and-rows">Settings pages with colours, buttons and rows</a></h2>
+<p>A plugin’s settings page is built by Patina from <code>plugin.toml</code> (<a href="#settings-pages">Settings pages</a>).
+API 7.1 adds three things to it. Everything stays inside the page’s own look: a plugin names
+<strong>design tokens</strong>, never a raw colour, and draws nothing itself.</p>
+<ul>
+<li><strong>Coloured choices.</strong> <code>choices = [{ value = "ok", label = "state-ok", color = "success" }, ...]</code>.
+The colour is <code>accent</code>, <code>success</code>, <code>warning</code>, <code>danger</code>, <code>info</code> or <code>purple</code>; the page shows a dot
+of that colour before the choice in force. A choice without <code>color</code> looks as before.</li>
+<li><strong>A button.</strong> <code>kind = "button"</code>, <code>command = "&lt;id&gt;"</code>, optional <code>label = "&lt;message id&gt;"</code> (without
+one the button says “Run”). <code>command</code> must be one of the plugin’s own commands in
+<code>[docks] command</code>. Pressing the button does what choosing that command in the palette does,
+with the same checks and limits; a button needs no right of its own beyond <code>dock.command</code>, and
+it holds no value (<code>default</code> is left out, <code>settings.set</code> on it is <code>invalid</code>).</li>
+<li><strong>Rows to read.</strong> <code>kind = "tree"</code> shows a list of up to three levels that the plugin writes
+with <code>settings.set(key, json)</code> (right <code>settings</code>) and the user only reads. The text is
+<code>[{"label":"web-01","value":"3 open","color":"danger","children":[{"label":"disk full"}]}]</code>:
+at most 200 rows, 120 characters a label or value, 32 KiB, no control or hidden characters,
+<code>color</code> as above. Anything else is refused as <code>invalid</code> and the old rows stay. The page shows
+the new rows at once. The rows are no setting the user can change: they never count as
+“changed” and “Reset” leaves them alone.</li>
+</ul>
+<p>In <code>init</code>, register a button and a tree as <code>kind = "text"</code> with <code>default = ""</code> (the manifest knows
+what they are), and a coloured choice with the same <code>color</code> as plugin.toml: what <code>init</code> registers
+must still be what plugin.toml declares.</p>
+<p><strong>Why not an embedded plugin view.</strong> The page could have shown a view of the plugin (the UI tree
+of API 5). That would put code-drawn content, its events and its size and focus rules inside the
+settings window, and every plugin could then draw anything there. The three small kinds cover
+what the plugins asked for (a state in colour, an action, a list to read), keep Patina’s own
+design, search and keyboard focus, and give the plugin nothing it cannot already do. A plugin
+that needs more still has its own sidebar view (<a href="#own-sidebar-view">Own sidebar view</a>), which a
+button can open: the button’s command calls <code>docks.open-view</code>.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="the-ui-tree"><a class="header" href="#the-ui-tree">The UI tree</a></h1>
+<p>A view, a pane and a bar item draw a <strong>tree</strong> of nodes. The plugin describes it; Patina draws it
+in its own style, with the colours, spacing and fonts of the user’s theme. Width and height come
+from Patina: a node uses <code>fill</code> shares of the room, not a fixed size, when it should adapt.</p>
+<p>In WIT a tree is a flat list of nodes (<code>tree.nodes</code>) with child indexes and a <code>root</code>, because
+WIT has no recursive types. The Rust SDK has a builder (<code>Ui</code>); in Lua you write nested tables
+and the host flattens them.</p>
+<h2 id="the-nodes"><a class="header" href="#the-nodes">The nodes</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Node</th><th>What it is</th><th>Sends events</th></tr>
+</thead>
+<tbody>
+<tr><td><code>row</code>, <code>column</code></td><td>children side by side or below each other (<code>spacing</code>, <code>padding</code>, <code>align</code>, <code>frame</code>; a <code>row</code> may <code>wrap</code>)</td><td></td></tr>
+<tr><td><code>grid</code></td><td>children as cells, <code>columns</code>, optional <code>min-column-width</code></td><td></td></tr>
+<tr><td><code>scroll</code></td><td>one child that scrolls</td><td></td></tr>
+<tr><td><code>section</code></td><td>a heading with children; <code>collapsible</code>, <code>open</code></td><td><code>toggle</code></td></tr>
+<tr><td><code>spacer</code>, <code>separator</code></td><td>empty room, a line</td><td></td></tr>
+<tr><td><code>text</code></td><td>styled <code>spans</code> (bold, dim, mono, small, large, <code>strike</code>, colour), <code>wrap</code>, <code>max-lines</code></td><td></td></tr>
+<tr><td><code>badge</code></td><td>a short coloured text</td><td></td></tr>
+<tr><td><code>chip</code></td><td>a coloured label; may be <code>active</code>, <code>dashed</code>, <code>removable</code></td><td><code>click</code>, <code>remove</code></td></tr>
+<tr><td><code>tile</code></td><td>a label with a value, like a counter</td><td></td></tr>
+<tr><td><code>icon</code></td><td>a named icon, a size, a colour</td><td></td></tr>
+<tr><td><code>button</code></td><td><code>label</code> and/or <code>icon</code>; style <code>secondary</code>, <code>primary</code>, <code>danger</code>; look <code>solid</code>, <code>soft</code>, <code>ghost</code></td><td><code>click</code></td></tr>
+<tr><td><code>since</code></td><td>a moment (unix seconds) shown as an age that counts up by itself</td><td></td></tr>
+<tr><td><code>input</code></td><td>a text field with <code>placeholder</code>, <code>icon</code>, <code>debounce-ms</code></td><td><code>change</code></td></tr>
+<tr><td><code>checkbox</code></td><td>(7.1) <code>label</code> and <code>checked</code>; needs an <code>id</code></td><td><code>change</code> (<code>true</code> or <code>false</code>)</td></tr>
+<tr><td><code>select</code>, <code>multi</code>, <code>segment</code></td><td>one of, several of, or one of few options</td><td><code>change</code></td></tr>
+<tr><td><code>keyed-list</code></td><td>a list of items by <code>key</code>; each item is a node, optionally with an expanded node</td><td><code>click</code>, <code>toggle</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>Every node has an optional <code>id</code> (1 to 64 characters of <code>A-Za-z0-9-_.:</code>, unique in the tree
+outside list items); a node that sends events needs one. <code>size</code> has <code>width</code> and <code>height</code>: <code>auto</code>,
+<code>fill(1..12)</code> (a share of what is left), <code>content</code>, or <code>fixed(pixels)</code> (0 to 4096), and optional
+minimum and maximum.</p>
+<p>Colours are the names <code>default</code>, <code>dim</code>, <code>accent</code>, <code>success</code>, <code>warning</code>, <code>danger</code>, <code>info</code>,
+<code>yellow</code>, <code>orange</code>, <code>purple</code>, never RGB. Icons are names from a fixed list.</p>
+<h2 id="events"><a class="header" href="#events">Events</a></h2>
+<p>When the user does something, Patina calls <code>on-ui(view, event)</code>:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Event</th><th>Fields</th></tr>
+</thead>
+<tbody>
+<tr><td><code>click</code></td><td><code>id</code>, and <code>item</code> (<code>list-id</code>, <code>key</code>) when it came from a list item</td></tr>
+<tr><td><code>remove</code></td><td>the same, for a removable chip</td></tr>
+<tr><td><code>change</code></td><td>the target and the new <code>value</code> (text, or the chosen option)</td></tr>
+<tr><td><code>toggle</code></td><td>the target and <code>open</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>The answer is the new tree, patches, or <code>unchanged</code>.</p>
+<h2 id="answering-cheaply"><a class="header" href="#answering-cheaply">Answering cheaply</a></h2>
+<p><code>view</code> answers one of:</p>
+<ul>
+<li><strong>the whole tree</strong>: simple, right for small views;</li>
+<li><strong>patches</strong>: <code>replace</code> a node by id, or <code>list-update</code> that removes, upserts and reorders the
+items of a keyed list by key, so a list of thousands of items can change one row;</li>
+<li><strong><code>unchanged</code></strong>: nothing to redraw.</li>
+</ul>
+<h2 id="what-patina-checks"><a class="header" href="#what-patina-checks">What Patina checks</a></h2>
+<p>Before anything is drawn: the root exists, every node has exactly one parent (no cycles, no
+sharing), at most 100,000 nodes and 24 levels, 64 spans per text, 1000 options per select, 1000
+patches per update, texts of at most 8,192 bytes, ids of 64, keys of 512, and a total weight of 16
+MiB. An answer that breaks a rule is refused as a whole and the call ends with an error.</p>
+<h2 id="in-lua"><a class="header" href="#in-lua">In Lua</a></h2>
+<pre><code class="language-lua">ui.column{ spacing = 6, padding = 8,
+  ui.row{ ui.badge("warn", "yellow"), ui.text("disk full", {bold = true}) },
+  ui.button("Acknowledge", {id = "ack"}),
+  ui.list{ id = "alarms", items = {
+    {key = "a1", node = ui.text("link down")},
+  }},
+}
+</code></pre>
+<p>The array part of a table holds the children; the other fields are those of the WIT record.
+More in <a href="#trees">Lua plugins</a>.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="host-functions"><a class="header" href="#host-functions">Host functions</a></h1>
+<p>What a plugin can call. Each interface has a right; a call without it fails with <code>denied</code> and a
+component that imports the interface without the right does not load. Every call is checked
+again when it happens and every argument has a size limit (<a href="#limits-1">limits</a>). Names below
+are WIT; Lua has the same as <code>patina.&lt;interface&gt;.&lt;function&gt;</code> with <code>_</code> for <code>-</code>
+(<a href="#the-api">Lua plugins</a>).</p>
+<h2 id="log"><a class="header" href="#log">log</a></h2>
+<p>Right <code>log</code>. <code>log(level, message)</code>; levels <code>debug</code>, <code>info</code>, <code>warn</code>, <code>error</code>; a line is at most
+4 KiB. Lines go to Patina’s log with the plugin’s name.</p>
+<h2 id="net-1"><a class="header" href="#net-1">net</a></h2>
+<p>Right <code>net.fetch</code>, resource: the target. <code>fetch(request)</code> sends an https request to a target the
+user approved and returns <code>{status, headers, body}</code>.</p>
+<pre><code class="language-lua">local r = patina.net.fetch{
+  target = "monitoring", method = "GET", path = "/api/alarms?state=open",
+  headers = {{"Accept", "application/json"}},
+  secret_headers = {{secret = "monitoring-token", header = "Authorization", prefix = "Bearer "}},
+}
+if r.status == 200 then local alarms = patina.json.decode(r.body) end
+</code></pre>
+<ul>
+<li><code>target</code> is a name of <code>[net]</code> in <code>plugin.toml</code> or, since 7.1, the key of a <code>net_target</code>
+<a href="#an-address-the-user-types">setting</a> that holds an address now; <code>path</code> starts with <code>/</code>. Methods <code>get</code>, <code>post</code>,
+<code>put</code>, <code>delete</code>. At most 64 headers, 2 KiB path, 4 MiB request body, 16 MiB response.</li>
+<li><strong>Secrets</strong>: <code>secret-headers</code> names a secret (right <code>secrets.use</code>, resource: the name), the
+header and a prefix. Patina adds the value to the request; it never reaches the plugin.</li>
+<li>The call waits for the answer, within the <a href="#limits-1">time limit</a>. Without a network it fails
+with <code>unavailable</code>.</li>
+</ul>
+<h2 id="store"><a class="header" href="#store">store</a></h2>
+<p>Right <code>store</code>. The plugin’s own key-value store, never another plugin’s: <code>get</code>, <code>set</code>, <code>delete</code>,
+<code>keys(prefix)</code>, <code>clear</code>. Values are bytes (Lua: strings) of at most 1 MiB, keys at most 512
+bytes. Removing the plugin removes its store. Use it for anything that has to outlive a call.</p>
+<h2 id="secrets"><a class="header" href="#secrets">secrets</a></h2>
+<p>Rights <code>secrets.use</code> and <code>secrets.list</code>. <code>has(name)</code> and <code>names()</code> tell whether a secret exists.
+A value is never returned: name the secret in a request instead (<code>net</code>).</p>
+<h2 id="panes"><a class="header" href="#panes">panes</a></h2>
+<p>Rights <code>pane.read</code>, <code>pane.selection</code>, <code>pane.cwd</code>, <code>pane.send</code>, one per function; the resource is
+the pane.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Function</th><th>Returns</th></tr>
+</thead>
+<tbody>
+<tr><td><code>read-text(pane, lines)</code></td><td>the last <code>lines</code> lines (at most 1000) of the screen and scrollback</td></tr>
+<tr><td><code>selection(pane)</code></td><td>the selected text, or nothing</td></tr>
+<tr><td><code>cwd(pane)</code></td><td>the working directory the program reported, or nothing (the program of the pane said it: check it before you use it)</td></tr>
+<tr><td><code>host(pane)</code></td><td>(7.1, right <code>pane.host</code>) host, user, protocol and port of the pane’s connection, or nothing; masked while presenting</td></tr>
+<tr><td><code>send-text(pane, text)</code></td><td>types the text into the pane’s program as the user would (at most 64 KiB)</td></tr>
+</tbody>
+</table>
+</div>
+<p>Typing into a pane is the most powerful right: by default the rights engine asks the user at
+every use, and the question shows the whole text.</p>
+<h2 id="commands"><a class="header" href="#commands">commands</a></h2>
+<p>Right <code>commands.run</code>, resource: the command id. <code>run(id, args)</code> runs a command by id with named
+arguments (at most 32). The command goes through the rights check of its own <code>right</code> too.
+Since 7.1 the id may also be a command of Patina, with the right <code>commands.patina</code>, an id of the
+<code>[commands] patina</code> list and the user’s confirmation of every run
+(<a href="#patina-commands">Patina commands</a>).</p>
+<h2 id="events-1"><a class="header" href="#events-1">events</a></h2>
+<p><code>subscribe(kinds)</code> needs <code>events.&lt;kind&gt;</code> for each kind; <code>publish(name, data)</code> needs
+<code>events.publish</code>. See <a href="#data-channels-and-events">Data channels and events</a>.</p>
+<h2 id="toast"><a class="header" href="#toast">toast</a></h2>
+<p>Right <code>ui.toast</code>. <code>show(level, text)</code> shows a short notice (at most 1 KiB). A notice of Patina
+itself is never pushed out by one of a plugin: the plugin’s notice waits until it is gone.</p>
+<h2 id="clipboard"><a class="header" href="#clipboard">clipboard</a></h2>
+<p>Right <code>clipboard.write</code>. <code>write(text)</code> puts text on the clipboard (at most 1 MiB).</p>
+<h2 id="settings-1"><a class="header" href="#settings-1">settings</a></h2>
+<p>Right <code>settings</code>. <code>get(key)</code> and <code>set(key, value)</code> for the keys of the plugin’s own
+<a href="#settings-pages">settings pages</a>. A value is a boolean, an integer, a number or a text, checked
+against the item’s kind and bounds.</p>
+<h2 id="timer"><a class="header" href="#timer">timer</a></h2>
+<p>Right <code>timer</code>. <code>start(id, interval-ms, repeat)</code> (re)starts a timer, <code>cancel(id)</code> stops it. The
+timer wakes the plugin with <code>on-event</code> of the kind <code>timer</code>; the data is the timer id. At most 8
+timers per plugin, at least 1000 ms apart. <code>repeat = false</code> fires once. Timers stop when the
+plugin is switched off.</p>
+<h2 id="docks-1"><a class="header" href="#docks-1">docks</a></h2>
+<p><code>register(contributions)</code> in <code>init</code> only (<a href="#dock-points">overview</a>); <code>refresh(id)</code> asks Patina to
+call <code>view</code> again for a view or a bar item (right <code>dock.refresh</code>). <code>open-view(id)</code> (7.1) opens
+the plugin’s own sidebar view: at most ten times a minute, only after something the user did, or
+with the right <code>dock.open</code> (<a href="#own-sidebar-view">details</a>).</p>
+<h2 id="env"><a class="header" href="#env">env</a></h2>
+<p>(7.1, no right.) <code>now()</code> returns the Unix time, the offset to UTC in seconds and the name of the
+time zone; <code>language()</code> returns <code>en</code> or <code>de</code>. A change of the language is the event <code>locale.changed</code>
+(<a href="#time-time-zone-and-language">details</a>).</p>
+<h2 id="files"><a class="header" href="#files">files</a></h2>
+<p>(7.1, right <code>files.dialog</code>.) The user picks the file in a dialog of Patina by typing its path; the
+plugin never learns the path and never lists a folder (<a href="#files-the-user-picks">details</a>).</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Function</th><th>What it does</th></tr>
+</thead>
+<tbody>
+<tr><td><code>open(id, title, extensions)</code></td><td>asks the user for a file to read, at most 4 MiB; <code>extensions</code> (at most 8) filter the dialog</td></tr>
+<tr><td><code>save(id, title, suggested, data)</code></td><td>asks the user where to save <code>data</code> (at most 4 MiB); an existing file is never overwritten</td></tr>
+<tr><td><code>take(id)</code></td><td>the bytes of the opened file, once; gone after the call or after 60 s</td></tr>
+</tbody>
+</table>
+</div>
+<p>Both dialog calls return at once. The answer is an event of the kind <code>file.chosen</code> with
+<code>{"id", "kind", "name", "size", "ok"}</code> (the file name without its folder); the plugin gets it
+without asking for it. At most one dialog at a time and four a minute per plugin. A call that
+finds another question open returns <code>unavailable</code>; the file name offered in <code>save</code> is a plain
+name (no <code>/</code>, no control characters).</p>
+<h2 id="not-available"><a class="header" href="#not-available">Not available</a></h2>
+<p>Programs, sockets, files other than the one the user picks, and random numbers. A view that shows an age uses the
+<code>since</code> node, which counts up by itself.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="limits-1"><a class="header" href="#limits-1">Limits</a></h1>
+<p>The limits keep a plugin that is wrong or hostile from hanging or exhausting Patina. They are the
+same for WebAssembly and Lua. A call that exceeds one ends; the app does not.</p>
+<h2 id="per-call"><a class="header" href="#per-call">Per call</a></h2>
+<p>Every call (<code>init</code>, <code>view</code>, <code>on-ui</code>, …) starts in a fresh instance with:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Limit</th><th>Value</th></tr>
+</thead>
+<tbody>
+<tr><td>Fuel (computing budget)</td><td>2,000,000,000 (a few seconds of plugin code)</td></tr>
+<tr><td>Time</td><td>5 seconds of wall-clock time, host functions included</td></tr>
+<tr><td>Memory</td><td>128 MiB</td></tr>
+<tr><td>Table elements</td><td>100,000</td></tr>
+<tr><td>Instances of a component</td><td>16</td></tr>
+<tr><td>Calls waiting for the worker of one plugin</td><td>64; more are refused as busy (every plugin has its own worker thread, so a slow plugin delays no other)</td></tr>
+<tr><td>Requests of one plugin waiting for the app (toasts, published events, refreshes, pane questions)</td><td>1,024; more fail with <code>unavailable</code> until the app has taken them (it takes 256 every 100 ms)</td></tr>
+<tr><td>Events waiting for a plugin that is still busy with the last ones</td><td>256, in order; more are dropped. A plugin gets its events one batch at a time, so a slow plugin only misses events itself</td></tr>
+<tr><td>Plugins running at once</td><td>256</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="what-a-plugin-hands-to-patina"><a class="header" href="#what-a-plugin-hands-to-patina">What a plugin hands to Patina</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>What</th><th>Limit</th></tr>
+</thead>
+<tbody>
+<tr><td>a store key or setting key, a command id, a secret name</td><td>512 bytes</td></tr>
+<tr><td>a store value</td><td>1 MiB</td></tr>
+<tr><td>a log line</td><td>4 KiB</td></tr>
+<tr><td>a toast</td><td>1 KiB</td></tr>
+<tr><td>text typed into a pane</td><td>64 KiB</td></tr>
+<tr><td>text for the clipboard</td><td>1 MiB</td></tr>
+<tr><td>lines read from a pane</td><td>1000</td></tr>
+<tr><td>a request body, a response body</td><td>4 MiB, 16 MiB</td></tr>
+<tr><td>request headers, a path</td><td>64, 2 KiB</td></tr>
+<tr><td>arguments of a command</td><td>32</td></tr>
+<tr><td>event kinds subscribed</td><td>64</td></tr>
+<tr><td>a custom event’s data</td><td>16 KiB</td></tr>
+<tr><td>timers</td><td>8, at least 1000 ms</td></tr>
+<tr><td>toasts and clipboard copies</td><td>10 in 10 seconds</td></tr>
+<tr><td>custom events (publishes)</td><td>600 in 10 seconds</td></tr>
+<tr><td>view refreshes</td><td>200 in 10 seconds</td></tr>
+<tr><td>subscriptions</td><td>20 in 10 seconds</td></tr>
+<tr><td>changed settings</td><td>60 in 10 seconds</td></tr>
+<tr><td>all requests together</td><td>700 in 10 seconds</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="what-a-plugin-returns"><a class="header" href="#what-a-plugin-returns">What a plugin returns</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>What</th><th>Limit</th></tr>
+</thead>
+<tbody>
+<tr><td>nodes in a tree</td><td>100,000, 24 levels deep</td></tr>
+<tr><td>list items in a tree</td><td>100,000</td></tr>
+<tr><td>spans in a text</td><td>64</td></tr>
+<tr><td>options of a select</td><td>1000</td></tr>
+<tr><td>operations of one update</td><td>1000</td></tr>
+<tr><td>weight of a tree or update</td><td>16 MiB (texts, ids and keys plus 64 bytes per node)</td></tr>
+<tr><td>a text, label or badge</td><td>8,192 bytes</td></tr>
+<tr><td>a node id, an item key</td><td>64, 512 bytes</td></tr>
+<tr><td>a size in pixels</td><td>0 to 4096</td></tr>
+<tr><td>marks of one <code>marks</code> call, text handed to <code>marks</code></td><td>1000, 64 KiB</td></tr>
+<tr><td>lines, buttons of a card from <code>hover</code></td><td>100, 8</td></tr>
+<tr><td>entries in one list of <code>register</code></td><td>64</td></tr>
+</tbody>
+</table>
+</div>
+<p>The limits of each dock point (views, commands, …) are on the <a href="#limits-per-plugin">overview</a>.</p>
+<h2 id="the-package"><a class="header" href="#the-package">The package</a></h2>
+<p>A component is at most 16 MiB and must compile within 60 seconds (it is compiled on a thread of its own, on all cores, never on the worker of a plugin; two components compile at the same time, the others wait their turn; the offline check and the install review use the same limit; a component with a JavaScript engine in it, 13 MiB, takes about 5 seconds on four cores), a Lua file 256 KiB, a translation file 256 KiB, an icon 64 KiB, the
+whole package 24 MiB, <code>plugin.toml</code> 64 KiB. Lua sources: at most 256 files, 4 MiB together.
+See <a href="#the-package-and-its-signature">the package</a> and <a href="#limits-2">Lua plugins</a>.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="lua-plugins"><a class="header" href="#lua-plugins">Lua plugins</a></h1>
+<p>A plugin may be a few Lua files instead of a WebAssembly component. It implements the same
+<a href="#the-interface">exports</a>, sees the same <a href="#host-functions">host functions</a> (as the table <code>patina</code>) and gets
+the same rights, limits and checks. In <code>plugin.toml</code> write <code>script = "main.lua"</code> and list more
+files in <code>modules</code>.</p>
+<h2 id="the-engine"><a class="header" href="#the-engine">The engine</a></h2>
+<p>Lua 5.4, built from source into Patina (through <code>mlua</code>, MIT licence), locked down as below. The
+loader reads text only: <strong>no bytecode is ever loaded</strong>, which closes the largest class of Lua
+exploits. The rest of the sandbox is the list below.</p>
+<h2 id="what-a-script-can-see"><a class="header" href="#what-a-script-can-see">What a script can see</a></h2>
+<p>Only <code>string</code>, <code>table</code>, <code>math</code> and <code>utf8</code> are opened, and the script runs in a table built by the
+host, not in the real globals:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Gone</th><th>Why</th></tr>
+</thead>
+<tbody>
+<tr><td><code>io</code>, <code>os</code>, <code>debug</code>, <code>package</code>, <code>dofile</code>, <code>loadfile</code>, <code>loadstring</code>, <code>print</code>, <code>warn</code>, <code>collectgarbage</code></td><td>files, processes, introspection, output, control of the collector</td></tr>
+<tr><td><code>coroutine</code></td><td>an error raised in a coroutine could be caught where the limits cannot reach it</td></tr>
+<tr><td><code>string.dump</code>, <code>string.pack</code>, <code>string.unpack</code>, <code>string.packsize</code></td><td>bytecode and binary formats</td></tr>
+<tr><td><code>math.random</code>, <code>math.randomseed</code></td><td>WebAssembly plugins have no random numbers either</td></tr>
+<tr><td><code>__gc</code> in <code>setmetatable</code></td><td>finalizers run with the instruction hook off</td></tr>
+</tbody>
+</table>
+</div>
+<p><code>load(text, name, mode, env)</code> takes text only (at most 1 MiB, no bytecode, no reader function) and
+compiles into the script’s world. <code>require("name")</code> loads <code>name.lua</code> (dots are folders) from the
+plugin’s own files, held in memory; nothing else is ever read.</p>
+<h2 id="limits-2"><a class="header" href="#limits-2">Limits</a></h2>
+<p>Every call runs in a <strong>fresh state</strong> (as a WebAssembly call runs in a fresh instance): <code>main.lua</code>
+runs again from the top, then the function of the call. Nothing lives on between calls except what
+the script keeps in <code>patina.store</code>. Keep the top level of a script to definitions.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Limit</th><th>How</th></tr>
+</thead>
+<tbody>
+<tr><td>Fuel (2,000,000,000)</td><td>a count hook every 100 Lua instructions; library functions add their cost (pattern steps, bytes made)</td></tr>
+<tr><td>Time (5 s)</td><td>the same hook, and the pattern matcher every 16,384 steps</td></tr>
+<tr><td>Memory (128 MiB)</td><td>the allocator of the state refuses past it</td></tr>
+<tr><td>Strings</td><td><code>string.rep</code>, <code>gsub</code>, <code>load</code> stop at 16 MiB</td></tr>
+<tr><td>Patterns</td><td>20,000,000 matcher steps per call of <code>find</code>, <code>match</code>, <code>gmatch</code>, <code>gsub</code>; at most 200 levels</td></tr>
+<tr><td>Tables</td><td><code>table.sort</code> takes at most 1,000,000 entries, <code>table.move</code> moves at most 1,000,000</td></tr>
+<tr><td>Sources</td><td>at most 256 files, 4 MiB together; in a package a file is at most 256 KiB</td></tr>
+</tbody>
+</table>
+</div>
+<p><strong>A limit cannot be caught.</strong> The <code>pcall</code> and <code>xpcall</code> a script sees look at the call after every
+caught error: when the call is out of fuel or time, or the error is an out-of-memory error, they
+raise again, and the hook raises at every tick once a limit is hit. The call ends (out of fuel,
+time limit or out of memory), never the app.</p>
+<h2 id="errors-1"><a class="header" href="#errors-1">Errors</a></h2>
+<p>A function of <code>patina.*</code> that is refused or fails raises an <strong>error table</strong>
+<code>{code = "denied", message = "..."}</code> (a <code>tostring</code> of it reads <code>patina: denied: ...</code>). The codes are
+those of the WIT file: <code>denied</code>, <code>needs-approval</code> (the user has to answer first), <code>not-found</code>,
+<code>invalid</code>, <code>too-large</code>, <code>unavailable</code>, <code>failed</code>. A script may <code>pcall</code> and look at <code>e.code</code>.
+A script that raises such a table itself ends its call with that error; any other error is a
+trap, which ends the call too.</p>
+<h2 id="the-api"><a class="header" href="#the-api">The API</a></h2>
+<p>The names follow the <a href="#the-interface">WIT file</a> in <code>snake_case</code>; a table has the fields of
+the WIT record of the same name. Only the interfaces a plugin has the right for exist in <code>patina</code>;
+any other one raises <code>{code = "denied"}</code> and names <code>plugin.toml</code>.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Table</th><th>Functions</th></tr>
+</thead>
+<tbody>
+<tr><td><code>patina.log</code></td><td><code>log(level, text)</code>, <code>debug</code>, <code>info</code>, <code>warn</code>, <code>error</code> (text)</td></tr>
+<tr><td><code>patina.net</code></td><td><code>fetch{target, method, path, headers, secret_headers, body}</code> → <code>{status, headers = {{name, value}, ...}, body}</code></td></tr>
+<tr><td><code>patina.store</code></td><td><code>get(key)</code> → string or nil, <code>set(key, value)</code>, <code>delete(key)</code>, <code>keys(prefix)</code>, <code>clear()</code></td></tr>
+<tr><td><code>patina.secrets</code></td><td><code>has(name)</code>, <code>names()</code> (never a value)</td></tr>
+<tr><td><code>patina.panes</code></td><td><code>read_text(pane, lines)</code>, <code>selection(pane)</code>, <code>cwd(pane)</code>, <code>send_text(pane, text)</code></td></tr>
+<tr><td><code>patina.commands</code></td><td><code>run(id, {name = value})</code></td></tr>
+<tr><td><code>patina.events</code></td><td><code>subscribe{kinds...}</code>, <code>publish(name, data)</code></td></tr>
+<tr><td><code>patina.toast</code>, <code>patina.clipboard</code></td><td><code>show(level, text)</code>, <code>write(text)</code></td></tr>
+<tr><td><code>patina.settings</code></td><td><code>get(key)</code>, <code>set(key, value)</code> (value: boolean, integer, number or string)</td></tr>
+<tr><td><code>patina.timer</code></td><td><code>start(id, interval_ms, repeat)</code>, <code>cancel(id)</code></td></tr>
+<tr><td><code>patina.docks</code></td><td><code>register{views, pane_types, bar_items, marks, hovers, menu, commands, bindings, settings}</code> (in <code>init</code> only), <code>refresh(id)</code></td></tr>
+<tr><td><code>patina.json</code></td><td><code>decode(text)</code> → value, or nil and a message; <code>encode(value)</code>; <code>null</code> (2 MiB, 64 levels)</td></tr>
+</tbody>
+</table>
+</div>
+<p>Levels are <code>"debug"</code>, <code>"info"</code>, <code>"warn"</code>, <code>"error"</code>. Each call goes through the same gate as a
+WebAssembly import, with the same size limits; a refusal is the error table of the last section.</p>
+<h3 id="exports"><a class="header" href="#exports">Exports</a></h3>
+<p>The script defines global functions; a missing <code>init</code>, <code>on_event</code> and <code>settings_changed</code> do
+nothing, a missing other one answers <code>Unsupported</code>.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Function</th><th>Gets</th><th>Returns</th></tr>
+</thead>
+<tbody>
+<tr><td><code>init()</code></td><td></td><td>nothing (it calls <code>patina.docks.register</code>)</td></tr>
+<tr><td><code>on_event(event)</code></td><td><code>{kind, data, pane}</code></td><td>nothing</td></tr>
+<tr><td><code>on_command(id, args)</code></td><td>args as <code>{name = value}</code></td><td>nothing</td></tr>
+<tr><td><code>on_ui(view, event)</code></td><td><code>{kind = "click"/"remove"/"change"/"toggle", id, item = {list_id, key}, value, open}</code></td><td>a tree answer or nil</td></tr>
+<tr><td><code>view(id, size)</code>, <code>pane(kind, pane, size)</code></td><td><code>size = {width, height}</code></td><td>a tree answer</td></tr>
+<tr><td><code>marks(text)</code></td><td>one row of terminal text</td><td><code>{{from, to, ...style}}</code></td></tr>
+<tr><td><code>hover(id, ctx)</code></td><td><code>{pane, text, data}</code> of the mark under the pointer</td><td>a card</td></tr>
+<tr><td><code>settings_changed(key, value)</code></td><td></td><td>nothing</td></tr>
+</tbody>
+</table>
+</div>
+<p><code>from</code> and <code>to</code> of a mark are character positions as <code>string.find</code> gives them: first and last,
+counting from 1 (the host turns them into the half-open range of the WIT file).</p>
+<h3 id="trees"><a class="header" href="#trees">Trees</a></h3>
+<p><code>ui.row{...}</code>, <code>ui.column{...}</code>, <code>ui.grid{...}</code>, <code>ui.scroll(child)</code>, <code>ui.section{...}</code>, <code>ui.spacer{}</code>,
+<code>ui.separator{}</code>, <code>ui.text("a", {bold = true})</code> (or spans: <code>ui.text{ui.span("a", {dim = true}), ...}</code>),
+<code>ui.badge(text, color)</code>, <code>ui.chip{label = ...}</code>, <code>ui.tile{label, value}</code>, <code>ui.icon(name)</code>,
+<code>ui.button(label)</code>, <code>ui.since{...}</code>, <code>ui.fill(n)</code>, <code>ui.input{...}</code>, <code>ui.select{...}</code>, <code>ui.multi{...}</code>,
+<code>ui.segment{...}</code>, <code>ui.list{items = ..., key = ...}</code>. The array part of a table holds the children;
+the other fields are those of the WIT node. The host flattens the tree into the node list (parent
+first, 64 levels, at most the node cap of the validator) and validates it like any other answer.
+A view may also answer <code>ui.update{...}</code>, <code>ui.list_update{...}</code>, <code>ui.replace(node)</code> or
+<code>ui.unchanged()</code>.</p>
+<pre><code class="language-lua">function init()
+  patina.docks.register{views = {{id = "alarms", title = "view-alarms", dock = "left"}}}
+end
+
+function view(id, size)
+  local rows = {}
+  for _, a in ipairs{"disk full", "link down"} do
+    rows[#rows + 1] = ui.row{ui.badge("warn", "yellow"), ui.text(a)}
+  end
+  return ui.column(rows)
+end
+</code></pre>
+<h2 id="more-that-a-script-should-know"><a class="header" href="#more-that-a-script-should-know">More that a script should know</a></h2>
+<ul>
+<li><code>tostring</code> and <code>string.format</code> give no addresses (<code>table: 0x...</code> is <code>table</code>); <code>%p</code> is refused.</li>
+<li><code>setmetatable</code> refuses <code>__gc</code>. A <code>__close</code> handler is allowed: it runs under the limits like any
+other code, because the hook raises through the C API of Lua and not through <code>mlua</code>, whose
+error path would run the handlers with the hook off.</li>
+<li><code>table.insert</code>, <code>remove</code>, <code>move</code>, <code>string.rep</code>, <code>find</code>, <code>match</code>, <code>gmatch</code> and <code>gsub</code> are written
+by the host (so that every loop is counted); they behave as in Lua 5.4.</li>
+<li>Numbers: Lua 5.4 integers (64-bit) and floats; settings of kind <code>integer</code> and <code>number</code> take
+<code>{min, max, step}</code>.</li>
+<li>No clock and no random numbers (<code>os.time</code> does not exist), as in the WebAssembly world.</li>
+</ul>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="rust-sdk"><a class="header" href="#rust-sdk">Rust SDK</a></h1>
+<p>The Rust SDK <code>patina-plugin-sdk</code> has the bindings of the <a href="#the-interface">WIT interface</a>
+(<code>Guest</code>, the host interfaces and their types), the macro <code>export_plugin!</code> and <code>Ui</code>, a builder
+for <a href="#the-ui-tree">UI trees</a>. Its full reference is generated from the source with rustdoc and
+published with this book:</p>
+<p><strong><a href="api/patina_plugin_sdk/index.html">→ patina_plugin_sdk API reference</a></strong></p>
+<p>The SDK lives in Patina’s repository (folder <code>examples/plugins</code>); it is not published on
+crates.io. Depend on it with a path or pin the Patina release whose SDK you want:</p>
+<pre><code class="language-toml">[dependencies]
+patina-plugin-sdk = { git = "https://github.com/chrweiss123/patina", tag = "v3.0.0" }
+</code></pre>
+<p>The SDK is licensed under MIT OR Apache-2.0.</p>
+<h2 id="the-shape-of-a-plugin"><a class="header" href="#the-shape-of-a-plugin">The shape of a plugin</a></h2>
+<pre><code class="language-rust">use patina_plugin_sdk::*;
+
+struct Hello;
+
+impl Guest for Hello {
+    fn init() -&gt; Result&lt;(), Error&gt; {
+        let mut c = contributions();
+        c.views.push(SidebarView {
+            id: "main".into(), title: "view-main".into(), icon: None,
+            default_dock: DockSide::Left, min_width: 240,
+        });
+        docks::register(&amp;c)
+    }
+    fn view(id: String, _: ViewSize) -&gt; Result&lt;TreeChange, Error&gt; {
+        let mut ui = Ui::new();
+        let text = ui.text("Hello from Patina");
+        let root = ui.column(vec![text]);
+        Ok(TreeChange::Full(ui.finish(root)))
+    }
+    // The other exports (on_event, on_command, on_ui, pane, marks, hover,
+    // settings_changed) are implemented the same way; see the examples.
+}
+
+export_plugin!(Hello);</code></pre>
+<p>The crate is a <code>cdylib</code>. <code>cargo build --release --target wasm32-unknown-unknown</code> makes a
+core module and the <code>componentize</code> tool of the examples folder wraps it into a component
+(<code>plugin.wasm</code>). The README of that folder has the script.</p>
+<h2 id="other-languages"><a class="header" href="#other-languages">Other languages</a></h2>
+<p>Any language that produces a component of the world <code>plugin</code> works: generate bindings from
+<a href="https://github.com/chrweiss123/patina/blob/main/wit/patina-plugin.wit"><code>wit/patina-plugin.wit</code></a>
+(<code>wit-bindgen</code>, <code>jco</code>, <code>componentize-py</code> …), implement the exports and ask for the rights in
+<code>plugin.toml</code>. A component must not import anything outside that file.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="texts-and-translations"><a class="header" href="#texts-and-translations">Texts and translations</a></h1>
+<p>A plugin brings its own translations as <a href="https://projectfluent.org/">Fluent</a> files in <code>l10n/</code>,
+one per language: <code>l10n/en.ftl</code>, <code>l10n/de.ftl</code>, <code>l10n/pt-br.ftl</code>. List them in <code>plugin.toml</code>:</p>
+<pre><code class="language-toml">[l10n]
+files = ["l10n/en.ftl", "l10n/de.ftl"]
+</code></pre>
+<p><code>l10n/en.ftl</code> is required as soon as the plugin declares anything by message id (a dock point
+or a settings page). It is the language Patina falls back to when a message is missing in the
+user’s language.</p>
+<pre><code class="language-text"># l10n/en.ftl
+view-alarms = Alarms
+cmd-refresh = Refresh alarms
+settings-general = General
+setting-interval = Poll interval (seconds)
+setting-interval-help = How often the server is asked.
+card-ticket-line = Ticket { $match }
+</code></pre>
+<h2 id="where-ids-are-used"><a class="header" href="#where-ids-are-used">Where ids are used</a></h2>
+<p>A <strong>message id</strong> (letters, digits, <code>-</code> and <code>_</code>, starting with a letter, at most 64 characters)
+stands wherever a contribution has a title or label that Patina draws itself: the title of a
+view, pane type, command, menu entry or bar item, the titles, help and choice labels of settings,
+and the lines and buttons of a declared hover card. In a hover card line the marked text is passed
+as the argument <code>match</code> (<code>{ $match }</code>).</p>
+<p>What a plugin draws at run time (a <a href="#the-ui-tree">tree</a>, a card from <code>hover</code>) is ready display
+text. The plugin chooses the language itself there, or shows data as it is. Names of
+colours and icons are not texts and are never translated.</p>
+<h2 id="checks"><a class="header" href="#checks">Checks</a></h2>
+<p><code>patina --plugin-tool verify</code> fails when <code>plugin.toml</code> names a message that <code>l10n/en.ftl</code> does
+not define. The files are plain Fluent text of at most 256 KiB each.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="testing"><a class="header" href="#testing">Testing</a></h1>
+<p>In three steps, from fast to real.</p>
+<h2 id="1-the-logic-natively"><a class="header" href="#1-the-logic-natively">1. The logic, natively</a></h2>
+<p>Keep the work in plain functions that take data and return data, and test them with <code>cargo test</code>
+(Rust) or any test runner of your language. Build the trees with the SDK’s <code>Ui</code> and compare
+them, or count nodes and check ids. Test what Patina will send you, not only the good case:</p>
+<ul>
+<li>every export your plugin implements, including an event it does not know,</li>
+<li>empty data, a server that answers an error, a body that is not what you expect,</li>
+<li>the <a href="#limits-1">limits</a>: a list of thousands of items, a very long text.</li>
+</ul>
+<h2 id="2-the-package"><a class="header" href="#2-the-package">2. The package</a></h2>
+<pre><code class="language-sh">patina --plugin-tool pack . my-plugin-1.0.0.patina-plugin --key my-key.key
+patina --plugin-tool verify my-plugin-1.0.0.patina-plugin
+echo $?        # 0: all is well
+</code></pre>
+<p><code>verify</code> reads the package like an install: signature, hashes, manifest, that the <code>[docks]</code>,
+rights, <code>[net]</code>, settings and <code>[l10n]</code> agree, that a component imports only what its rights open
+(the error names the missing right), that every message the manifest names exists in
+<code>l10n/en.ftl</code>, and that a Lua file is source text. It never runs the plugin and never uses the
+network. Run it in your CI.</p>
+<h2 id="3-in-patina"><a class="header" href="#3-in-patina">3. In Patina</a></h2>
+<p>Install the package in a Patina of its own, with a separate profile, so that your settings and
+secrets are not touched:</p>
+<pre><code class="language-sh">d=$(mktemp -d)
+HOME=$d XDG_CONFIG_HOME=$d/config XDG_DATA_HOME=$d/data XDG_STATE_HOME=$d/state patina
+rm -r "$d"        # when you are done
+</code></pre>
+<p>Install from file, tick the rights, and look at what you added at each dock point. Then switch
+the plugin off and on, take a right back and see that the plugin copes with <code>denied</code>. Run with
+<code>patina --no-plugins</code> to see Patina without plugins.</p>
+<p>Test the update path too: pack a second version that asks for one more right and install it over
+the first; the user is asked again, and the old consent is kept for the rest.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="examples"><a class="header" href="#examples">Examples</a></h1>
+<p>The folder <a href="https://github.com/chrweiss123/patina/tree/main/examples/plugins"><code>examples/plugins</code></a>
+in Patina’s repository has the Rust SDK and example plugins, with a README that says how to build,
+pack and install them. They use invented data and no real server. They are licensed under
+MIT OR Apache-2.0, so a plugin built from them can have any licence.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Example</th><th>Language</th><th>Shows</th></tr>
+</thead>
+<tbody>
+<tr><td><code>hello</code></td><td>Rust</td><td>the smallest plugin: a sidebar view, a command, a status bar item</td></tr>
+<tr><td><code>alarm-list</code></td><td>Rust</td><td>the template for a real plugin: invented alarms in a sidebar view and in a pane with a terminal below</td></tr>
+<tr><td><code>status-counter</code></td><td>JavaScript</td><td>a counter in the status bar, built with <code>jco</code> from the same WIT file</td></tr>
+<tr><td><code>ip-marks</code></td><td>Lua</td><td>marks with a hover card, without a toolchain</td></tr>
+<tr><td><code>board-71</code></td><td>Lua</td><td>the additions of API 7.1: check boxes, counters, <code>enabled_by</code>, own view, a confirmed Patina command, file dialog, a typed server address, a coloured choice, a button and rows on the settings page</td></tr>
+</tbody>
+</table>
+</div>
+<p>Look at the README of the folder for the exact names and the commands: they are the single place
+that stays in step with the code.</p>
+<h2 id="a-good-way-in"><a class="header" href="#a-good-way-in">A good way in</a></h2>
+<ol>
+<li>Build and install <code>alarm-list</code> as in its README.</li>
+<li>Read its <code>plugin.toml</code> next to <a href="#plugintoml">plugin.toml</a> and <a href="#rights-1">Rights</a>: each
+right has a reason, each dock point an id.</li>
+<li>Change something small (a colour, a column), pack, <code>verify</code>, install over the old one.</li>
+<li>Copy the folder and make it yours: change <code>id</code>, <code>name</code>, the rights and the code.</li>
+</ol>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="the-package-and-its-signature"><a class="header" href="#the-package-and-its-signature">The package and its signature</a></h1>
+<p>A package is a plain ustar file, <code>&lt;id&gt;-&lt;version&gt;.patina-plugin</code>. It has no compression, so it
+cannot unpack to something much larger than itself.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Member</th><th>Content</th></tr>
+</thead>
+<tbody>
+<tr><td><code>plugin.toml</code></td><td>the <a href="#plugintoml">manifest</a></td></tr>
+<tr><td><code>plugin.wasm</code> or <code>main.lua</code> (+ <code>modules</code>)</td><td>the code, as named in the manifest</td></tr>
+<tr><td><code>l10n/&lt;lang&gt;.ftl</code></td><td>the <a href="#texts-and-translations">texts</a></td></tr>
+<tr><td><code>icon.png</code></td><td>optional</td></tr>
+<tr><td><code>HASHES</code></td><td><code>&lt;sha256&gt;  &lt;name&gt;</code> for <code>plugin.toml</code> and every file it names, sorted</td></tr>
+<tr><td><code>plugin.pub</code>, <code>plugin.sig</code></td><td>the signer’s public key and the signature over <code>HASHES</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>Patina refuses a package with a member the manifest does not name, a missing one, a path with
+<code>..</code> or a leading <code>/</code>, a link, a name twice, a file over its limit (component 16 MiB, script and
+texts 256 KiB, icon 64 KiB, whole package 24 MiB) or a component that is not a WebAssembly
+component. The same folder always packs to the same bytes (unsigned).</p>
+<h2 id="signature"><a class="header" href="#signature">Signature</a></h2>
+<p>The signature is hybrid: Ed25519 and ML-DSA-87 together, and <strong>both</strong> must verify. A package
+signed today therefore still holds if one of the two algorithms is broken. The signature is
+bound to its purpose, so a package signature is no signature of a repository list.</p>
+<p>A key is identified by its <strong>fingerprint</strong>: the SHA-256 of the public key, 64 hex characters,
+written in groups of four. Patina remembers the fingerprint of the first signature of a plugin
+(trust on first use) and keeps it even when the plugin is removed. Then:</p>
+<ul>
+<li>An update signed by <strong>another key</strong> is refused unless the user accepts the change explicitly.</li>
+<li>An <strong>unsigned</strong> package is installed only after the same explicit yes, also when the plugin was
+signed before.</li>
+<li>Unsigned or signed with another key, a package is not the same author’s update: it keeps none of
+the rights the user granted before, and every right is asked again.</li>
+<li>Every start verifies the installed files again (hashes, signature, signer). A changed file or
+another signer keeps the plugin from loading.</li>
+</ul>
+<p>The user’s consent is kept apart from the package, so an update replaces the package and cannot
+widen what the user granted (<a href="#consent">Rights</a>).</p>
+<h2 id="make-and-check-one"><a class="header" href="#make-and-check-one">Make and check one</a></h2>
+<pre><code class="language-sh">patina --plugin-tool keygen my-plugins          # my-plugins.key (secret), my-plugins.pub
+patina --plugin-tool fingerprint my-plugins.pub # publish this next to your plugins
+patina --plugin-tool pack . hello-1.0.0.patina-plugin --key my-plugins.key
+patina --plugin-tool verify hello-1.0.0.patina-plugin
+</code></pre>
+<p>Keep <code>my-plugins.key</code> private and out of the plugin’s repository. The commands are on the page
+<a href="#patina-plugin-tool">patina –plugin-tool</a>.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="patina-plugin-tool"><a class="header" href="#patina-plugin-tool">patina –plugin-tool</a></h1>
+<p><code>patina --plugin-tool</code> makes keys, packages and repositories. It works offline, applies the same
+rules Patina applies when it installs, never touches the installed plugins, never runs a plugin
+and never uses the network.</p>
+<pre><code class="language-text">patina --plugin-tool keygen &lt;prefix&gt;
+patina --plugin-tool fingerprint &lt;file.pub | file.patina-plugin&gt;
+patina --plugin-tool pack &lt;plugin-dir&gt; &lt;out.patina-plugin&gt; [--key &lt;k.key&gt;] [--component &lt;file.wasm&gt;]
+patina --plugin-tool sign &lt;file.patina-plugin&gt; --key &lt;k.key&gt;
+patina --plugin-tool index &lt;repo-dir&gt; --key &lt;repo.key&gt; [--name &lt;text&gt;] [--generated &lt;unix seconds&gt;]
+patina --plugin-tool verify &lt;file.patina-plugin | repo-dir&gt; [--fingerprint &lt;hex&gt;]
+</code></pre>
+<p>Exit codes: <code>0</code> all is well, <code>1</code> verification found a problem, <code>2</code> wrong arguments or an error
+(the message and the usage go to the error output).</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Command</th><th>What it does</th></tr>
+</thead>
+<tbody>
+<tr><td><code>keygen</code></td><td>makes a hybrid signing key (Ed25519 and ML-DSA-87): <code>&lt;prefix&gt;.key</code> (secret, mode 600) and <code>&lt;prefix&gt;.pub</code>. It never overwrites a file.</td></tr>
+<tr><td><code>fingerprint</code></td><td>prints the fingerprint of a public key or of the signer of a package, in groups of four</td></tr>
+<tr><td><code>pack</code></td><td>makes a package of <code>plugin.toml</code> and the files it names. With <code>--key</code> it is signed. It runs every check of <code>verify</code> and writes nothing if one fails. <code>--component</code> takes the code from another file than the manifest names (for example a build folder).</td></tr>
+<tr><td><code>sign</code></td><td>replaces the signature of a packed file</td></tr>
+<tr><td><code>index</code></td><td>writes <code>index.json</code> for the signed packages in <code>&lt;repo-dir&gt;/files/</code>, signs it and copies the public key to <code>repo.pub</code> (<a href="#repositories">repositories</a>)</td></tr>
+<tr><td><code>verify</code></td><td>checks a package or a repository folder</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="what-verify-checks"><a class="header" href="#what-verify-checks">What <code>verify</code> checks</a></h2>
+<p>For a package:</p>
+<ul>
+<li>the signature, the hashes and the members;</li>
+<li>the manifest rules, and that <code>[docks]</code>, rights, <code>[net]</code>, <code>[[settings]]</code> and <code>[l10n]</code> agree;</li>
+<li>that a component imports only interfaces its rights open (the error names the right that is
+missing);</li>
+<li>that every message id the manifest names exists in <code>l10n/en.ftl</code>;</li>
+<li>that a Lua file is source text, not compiled bytecode.</li>
+</ul>
+<p>For a repository folder: the list, its signature and its key, every package against its entry,
+and that no package in <code>files/</code> is missing from the list. <code>--fingerprint</code> pins the key you expect
+(<code>verify repo --fingerprint &lt;hex&gt;</code>); without it only the signature is checked, not who signed.</p>
+<p>What <code>verify</code> cannot check is what the plugin does when it runs: that it registers what
+<code>plugin.toml</code> declares is checked by Patina when the plugin starts (<a href="#docks">plugin.toml</a>).</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="repositories"><a class="header" href="#repositories">Repositories</a></h1>
+<p>A repository is a static folder on any web server (GitHub Pages works) with a signed list of
+plugins. Users add its address once in Settings → Plugins &amp; modules → Plugins and see its plugins under Available
+plugins; they install them through the usual review and get updates when a newer version is
+listed.</p>
+<pre><code class="language-text">repo.pub                   the repository's public key
+index.json                 the list ("format": 7)
+index.json.sig             its signature
+files/&lt;id&gt;-&lt;version&gt;.patina-plugin
+</code></pre>
+<h2 id="make-one"><a class="header" href="#make-one">Make one</a></h2>
+<pre><code class="language-sh">patina --plugin-tool keygen my-repo                 # my-repo.key (secret), my-repo.pub
+mkdir -p site/files
+cp hello-1.0.0.patina-plugin site/files/            # each package signed with --key
+patina --plugin-tool index site --key my-repo.key --name "My plugins"
+patina --plugin-tool verify site
+patina --plugin-tool fingerprint my-repo.pub        # publish this on a second channel
+</code></pre>
+<p><code>index</code> lists every signed package in <code>files/</code>, signs the list with the same hybrid scheme and
+copies the public key to <code>repo.pub</code>. An unsigned package, or two files for one plugin id, stops
+it. Upload <code>site/</code> to the web server. The secret key <code>my-repo.key</code> stays off the server and out
+of the repository.</p>
+<p>Publish the repository’s <strong>fingerprint</strong> somewhere else than the repository itself, for example
+your web page. A user adds the repository with its address and that fingerprint (Patina never
+takes the key from the server); from then on every list must be signed by that key.
+<code>verify &lt;folder&gt; --fingerprint &lt;hex&gt;</code> checks it offline.</p>
+<h2 id="what-patina-checks-1"><a class="header" href="#what-patina-checks-1">What Patina checks</a></h2>
+<ul>
+<li>The address is https, and a repository is contacted only when the user asks (Fetch, Install,
+Update), or once a day if the user switched that on for this repository (it fetches the list
+and nothing else).</li>
+<li>The list must be signed by the pinned key. A list signed by another key is refused, and so is a
+list older than the last one Patina accepted, so an old list cannot bring back an old version.</li>
+<li>A list that does not hold plugins of API 7 (<code>"format": 7</code>) is refused.</li>
+<li>A package must match its entry in size, SHA-256, signer and manifest before anything is
+written; then it goes through the same review as a file, and nothing is installed before the
+user presses Install. A plugin is never replaced by an older version from a list.</li>
+</ul>
+<p>A user may also mark your repository, or your signing key, as <strong>trusted</strong>. Plugins from a trusted
+source install and update without the review, except when a new version asks for something new
+that is risky (a right the review marks, such as <code>pane.read</code> or <code>pane.send</code>, or a new server): then
+the review opens as for any package. So an update that keeps its rights is installed unseen, and
+one that wants more is not. Keep the rights of your plugin stable between versions to keep that
+true for your users.</p>
+<p>To raise the version of a plugin, change <code>version</code> in <code>plugin.toml</code>, pack, sign with the same key,
+replace the old file in <code>files/</code> with the new one and run <code>index</code> again. The list has one version
+per plugin; <code>index</code> refuses two files for one id.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr-ef4e11c1.min.js"></script>
+        <script src="mark-09e88c2c.min.js"></script>
+        <script src="searcher-09f2665d.js"></script>
+
+        <script src="clipboard-1626706a.min.js"></script>
+        <script src="highlight-abc7f01d.js"></script>
+        <script src="book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+
+        <script>
+        window.addEventListener('load', function() {
+            window.setTimeout(window.print, 100);
+        });
+        </script>
+
+
+    </div>
+    </body>
+</html>

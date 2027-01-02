@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["open_view","refresh","register"],"type":["Contributions","Error"]};

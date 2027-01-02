@@ -1,0 +1,509 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Relay (patina-relay) - Patina handbook</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="How to install and use the Patina terminal.">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="favicon-8114d1fc.png">
+        <link rel="stylesheet" href="css/variables-8adf115d.css">
+        <link rel="stylesheet" href="css/general-e96d0476.css">
+        <link rel="stylesheet" href="css/chrome-d279d366.css">
+        <link rel="stylesheet" href="css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex-127caaaa.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc-8688285d.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Patina handbook</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/chrweiss123/patina" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="relay-patina-relay"><a class="header" href="#relay-patina-relay">Relay (patina-relay)</a></h1>
+<p><code>patina-relay</code> is a small program you run yourself, for Patina devices that cannot reach each
+other directly (both behind NAT, no WireGuard between them). It only passes on end-to-end
+encrypted frames between random addresses. It never sees a terminal’s content or who the
+devices are. Patina has no preset relay: you register yours (Settings → Connections → Relay &amp; sharing → Relays)
+with the invitation the relay prints.</p>
+<h2 id="what-the-operator-can-see"><a class="header" href="#what-the-operator-can-see">What the operator can see</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Sees</th><th>Does not see</th></tr>
+</thead>
+<tbody>
+<tr><td>That a connection with access key <code>laptop</code> exists, how long, how many bytes</td><td>What is typed or shown: every frame is sealed end to end between the devices</td></tr>
+<tr><td>The client’s IP address while connected (for limits and the brake; never logged)</td><td>Which device it is: no device keys, names or fingerprints reach the relay</td></tr>
+<tr><td>16-byte addresses (hashes of per-relay address keys) and which of them exchange frames</td><td>Which address belongs to which device on another relay: each device has its own address key per relay</td></tr>
+<tr><td>With team management: the team log (display names of approved devices and invitations, roles, rights, features, the folder tree), object ids, versions, sizes and times</td><td>Folder and object names, shared contents, folder keys: they are end to end encrypted</td></tr>
+</tbody>
+</table>
+</div>
+<p>The log holds only time, access key id and data volume. On disk the relay keeps its config
+(read-only), its identity key, and in <code>store.json</code> the open invitations (SHA-384 of the code) and
+the verifiers of redeemed access keys (a hash of the key’s public half; the secret stays on the
+device) and the hash of an unused admin code. With team management active it also keeps
+<code>team/</code>: the signed team log, end-to-end encrypted shared objects and the queue of keys that
+wait for approval (see <a href="https://github.com/chrweiss123/patina/blob/main/SECURITY.md">SECURITY.md</a> for what that reveals). Nothing else is
+written.</p>
+<h2 id="quick-start"><a class="header" href="#quick-start">Quick start</a></h2>
+<pre><code class="language-sh">cargo build --release -p patina-relay          # or the container, see below
+cp examples/relay.toml /etc/patina-relay/relay.toml   # edit address, state_dir, public_address
+patina-relay --config /etc/patina-relay/relay.toml init
+patina-relay --config /etc/patina-relay/relay.toml serve
+</code></pre>
+<p><code>init</code> creates the identity key and prints its fingerprint; run on a terminal it also prints a
+one-time admin code (see below). Patina pins this key: a relay with another key is refused before
+the access key leaves the device.</p>
+<h2 id="access-invitations-and-access-keys"><a class="header" href="#access-invitations-and-access-keys">Access: invitations and access keys</a></h2>
+<p>Access keys belong to the relay, not to devices: a device has a separate random access key for
+every relay, so relays cannot link it by its key. An access key is the seed of a signing key;
+the device proves it by signing the connection, the relay knows only a hash of the public half
+(the <em>verifier</em>). Neither a leaked config nor a fake relay yields a usable key.</p>
+<ul>
+<li><strong>Invitation</strong>: <code>patina-relay invite --name laptop [--valid 24h] [--uses 1]</code> prints a one-time
+code, the relay fingerprint and, with <code>public_address</code> set, a <code>patina-relay://…</code> line to paste
+into Patina. Patina makes a new access key, keeps it in the keyring and redeems the code with
+it; the relay stores the key’s verifier under the name <code>laptop</code>.
+The link has the form
+<code>patina-relay://HOST[:PORT][/PATH]?mode=tls|wss|proxy&amp;fp=FINGERPRINT&amp;code=CODE</code> (IPv6
+addresses in brackets; <code>proxy</code> for a relay behind a reverse proxy, whose <code>public_address</code> is
+the proxy’s host and path). Because it carries the fingerprint, redeeming it pins the relay
+with no trust on first use. A relay added by hand (without a link) is first probed: Patina
+shows the fingerprint the relay proves and pins it only after you compared it with the output
+of <code>patina-relay fingerprint</code>.</li>
+<li><strong>Access keys in the config</strong>: <code>patina-relay key new pc</code> prints a key for the device
+(<code>PRK1-…</code>, shown once) and a <code>[[access_keys]]</code> entry (id and verifier, not secret) for
+<code>relay.toml</code>. Restart to apply.</li>
+<li><code>patina-relay keys</code> lists the keys; <code>patina-relay revoke &lt;id&gt;</code> removes a redeemed key and ends
+its connections within two seconds. Keys in the config are removed by editing the config. A
+redeemed key never gets the id of a key in the config (<code>invite</code> refuses such a name).</li>
+<li><code>patina-relay invites</code> lists the open invitations by id (the first digits of the code’s hash,
+also printed by <code>invite</code>), name, uses left and expiry; <code>patina-relay withdraw &lt;id&gt;</code> withdraws
+one that was not redeemed yet.</li>
+</ul>
+<p>Run these commands as the relay’s user (<code>runuser -u patina-relay -- …</code>, <code>podman exec …</code>). The
+relay creates a missing state folder with mode 0700 and never changes an existing one: it refuses
+a folder that belongs to someone else or that others may read (mode other than 0700). systemd’s
+<code>StateDirectoryMode=0700</code> and the container image already set it up that way; a folder made by
+hand needs <code>chmod 700</code>.</p>
+<h2 id="admin-code"><a class="header" href="#admin-code">Admin code</a></h2>
+<p><code>init</code> prints a one-time <strong>admin code</strong> (25 characters, <code>ABCDE-FGHJK-MNPQR-STVWX-YZ012</code>, 125
+random bits) once, but only when it runs on a terminal: under systemd (the unit’s <code>ExecStartPre</code>)
+or in a container without <code>-t</code> its output lands in a log others may read, so it makes no code
+then. Get one when you activate management:</p>
+<pre><code class="language-sh">runuser -u patina-relay -- patina-relay --config /etc/patina-relay/relay.toml admin-code
+</code></pre>
+<p>A code works for 24 hours (<code>[admin] code_valid_secs</code>, at most 30 days); after that it is refused
+and <code>admin-code</code> must issue a new one. Entered in Patina (Settings → Connections → Relay &amp; sharing → the relay → Activate
+management), it makes that device the relay’s first admin; the code is used up then. Case,
+spaces and dashes do not matter. The relay stores only a SHA-384 hash of it; wrong codes count
+as failed attempts for the brake.</p>
+<p><code>patina-relay admin-code</code> issues a new code (an unused one stops working). It works while the
+relay runs. A code is used up only by a team log entry the relay wrote; <code>restore</code> never brings
+a code back (it may have been used since the backup). Whoever runs the relay can make themselves
+admin this way, but not secretly: the team log shows every such admin as <code>admin-by-code</code>. A role
+at the relay never brings folder keys: Patina hands keys only to devices the sender itself
+checked end to end (paired with the 8-digit comparison, level Own device or Trusted; see
+<a href="relay-sharing.html#who-gets-keys">Sharing over a relay</a>).</p>
+<p>Until a code is used, the relay works as before (no management, nothing in <code>team/</code>).</p>
+<h2 id="team-management-and-sharing-operator-view"><a class="header" href="#team-management-and-sharing-operator-view">Team management and sharing (operator view)</a></h2>
+<p>Once a device activated management with the admin code, the relay keeps a <strong>team log</strong> in
+<code>team/log.bin</code>. Every change in it (approving a device, roles, blocking, features, settings,
+invitations, folders, rights, folder keys) is signed by a member’s access key in Patina and
+countersigned by the relay; every device checks the whole chain with the same rules. The
+operator cannot change the team from the command line; the only operator path is a new admin
+code (see above).</p>
+<p>What the relay enforces once the team exists:</p>
+<ul>
+<li>Blocked and removed devices are refused when they connect (their open connections end within
+two seconds). Devices that are not members yet (also those that existed before activation and
+freshly invited ones) wait in <code>team/pending.json</code>: they can read the team’s status and log,
+nothing else, until an Admin or Approver (or any member, if the team allows it) approves
+them in Patina.</li>
+<li>Forwarding (remote access and live sharing) needs the feature <em>remote access</em> or <em>live
+sharing</em>. The relay cannot tell the two apart, both are end to end encrypted; Patina keeps
+them apart.</li>
+<li>Shared storage: reading needs READ on the folder, writing WRITE, the feature <em>sharing</em>, the
+folder’s current key epoch and no pending rekey, and a signature of the writing member;
+versions must follow each other (else a conflict), and the <code>[storage]</code> limits apply. The relay
+stores only encrypted envelopes.</li>
+<li>Invitations made in Patina carry the code the Admin’s device made; the relay keeps only its
+hash in <code>store.json</code>, like <code>patina-relay invite</code>. The log records name, expiry and uses.</li>
+<li>The setting <em>approval required</em> is recorded in the log; the relay always queues new devices,
+because only a member can sign an approval.</li>
+</ul>
+<p>Read-only views (they take the state folder’s lock, so they work while the relay runs):</p>
+<pre><code class="language-sh">patina-relay team status          # genesis fingerprint, members, folders, queue
+patina-relay team log --verify    # every entry, after checking every signature and rule
+patina-relay team pending         # devices waiting for approval
+</code></pre>
+<p>A team log that does not verify (a flipped bit, a missing or reordered entry) stops the relay
+with the entry and the reason; it is never shortened or repaired: restore a backup.</p>
+<h2 id="three-ways-to-run-it"><a class="header" href="#three-ways-to-run-it">Three ways to run it</a></h2>
+<h3 id="1-own-port-recommended"><a class="header" href="#1-own-port-recommended">1. Own port (recommended)</a></h3>
+<p><code>mode = "tls"</code>, any free port (<code>address = "0.0.0.0:7443"</code>), open it in the firewall. The relay
+terminates TLS 1.3 itself: hybrid post-quantum key exchange (SECP384R1MLKEM1024 preferred,
+X25519MLKEM768), only 256-bit ciphers, an ML-DSA-87 certificate made fresh at every start, no
+session resumption. Clients without a hybrid group are always refused (an old
+<code>pq_only = false</code> line stops the relay at start; remove it). No certificate to manage and no
+ACME: Patina checks the relay’s pinned identity, bound to the TLS connection (see <em>Protocol</em>
+below). <code>mode = "wss"</code> is the same with WebSocket inside, for
+networks that pass only web traffic.</p>
+<h3 id="2-behind-a-reverse-proxy-on-443-websocket"><a class="header" href="#2-behind-a-reverse-proxy-on-443-websocket">2. Behind a reverse proxy on 443 (WebSocket)</a></h3>
+<p><code>mode = "ws"</code>, <code>address = "127.0.0.1:7444"</code>, <code>trusted_proxies = ["127.0.0.1"]</code>. The proxy
+(BunkerWeb, Caddy, nginx) terminates TLS with its own public certificate (and does ACME) and
+forwards WebSocket upgrades on a path to the relay. Set <code>public_address = "relay.example.org/patina"</code>
+(the proxy’s host and path): <code>invite</code> then prints a link with <code>mode=proxy</code>. When you add the
+relay by hand in Patina, choose the mode <em>Behind a reverse proxy</em> with the proxy’s host, port 443
+and the WebSocket path <code>/patina</code>.</p>
+<p>Caddy:</p>
+<pre><code>relay.example.org {
+    reverse_proxy /patina 127.0.0.1:7444
+}
+</code></pre>
+<p>nginx (BunkerWeb takes the same <code>location</code> as a custom configuration):</p>
+<pre><code>location /patina {
+    proxy_pass http://127.0.0.1:7444;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_read_timeout 600s;
+}
+</code></pre>
+<p>Notes: the outer layer is then the proxy’s TLS, and Patina offers the same there as to the
+relay itself: TLS 1.3, only the hybrid groups SECP384R1MLKEM1024 and X25519MLKEM768, only
+AES-256-GCM or ChaCha20-Poly1305. Most proxies support X25519MLKEM768 (for example nginx built
+with OpenSSL 3.5 or newer, or Caddy built with Go 1.24 or newer; check your proxy’s
+documentation). Otherwise Patina refuses the connection with “The relay’s outer layer is not
+post-quantum (refused).” The relay’s identity proof cannot be bound to the proxy’s TLS; it is
+still signed and checked. Plain <code>ws</code> refuses addresses other than
+loopback unless <code>allow_plain_remote = true</code> (proxy in another container): access keys then cross
+that network without TLS. With <code>trusted_proxies</code> the relay takes the client address from
+<code>X-Forwarded-For</code> (its last entry) for its per-address limits and the brake, or from
+<code>X-Real-IP</code> with <code>forwarded_header = "x-real-ip"</code>; it reads only that one header, so make the
+proxy set or overwrite it (as in the nginx example). A request without it, or without
+<code>trusted_proxies</code>, counts as the proxy’s address: all such clients share it.</p>
+<h3 id="3-only-inside-the-wireguard-network"><a class="header" href="#3-only-inside-the-wireguard-network">3. Only inside the WireGuard network</a></h3>
+<p>Listen on the WireGuard address only (<code>address = "10.8.0.1:7443"</code>, optionally
+<code>interface = "wg0"</code>), mode <code>tls</code>. Nobody outside the WireGuard network can even reach the port.
+WireGuard itself is not post-quantum secure; <a href="https://rosenpass.eu">Rosenpass</a> adds a
+post-quantum pre-shared key to WireGuard. The relay’s own TLS stays post-quantum either way.</p>
+<h2 id="container"><a class="header" href="#container">Container</a></h2>
+<pre><code class="language-sh">podman build -f relay/Containerfile -t patina-relay .
+opts="--read-only --cap-drop=all --security-opt=no-new-privileges \
+  --security-opt seccomp=relay/seccomp.json \
+  -v ./relay.toml:/etc/patina-relay/relay.toml:ro -v patina-relay-state:/var/lib/patina-relay"
+podman run --rm $opts patina-relay init          # once: identity key
+podman run --rm -t $opts patina-relay admin-code  # when you activate management
+podman run -d --name patina-relay $opts -p 7443:7443 patina-relay
+podman exec patina-relay patina-relay invite --name laptop
+</code></pre>
+<p>The image is distroless (no shell), runs as user 65532, and only the state volume is writable.
+<code>relay/seccomp.json</code> allows only the system calls the relay needs (no namespaces, no ptrace, no
+mounts). It is tested on x86_64 (CI starts the container under it). It names no 32-bit ABIs
+(x86, x32, arm), so their system calls are refused; it deliberately does not add them. On aarch64
+the same names apply natively (the list holds the <code>*at</code> calls aarch64 uses), but that is not
+tested: check <code>podman logs</code> for refused calls before you rely on it there.</p>
+<h2 id="systemd"><a class="header" href="#systemd">systemd</a></h2>
+<p><code>relay/patina-relay.service</code> is an example unit: its own system user, read-only system, no
+capabilities, a system call filter, only IPv4/IPv6/Unix sockets. The comments in the file list
+the steps.</p>
+<h2 id="limits"><a class="header" href="#limits">Limits</a></h2>
+<p>All in <code>[limits]</code> (see <code>examples/relay.toml</code>): connections in total, per access key and per
+client address (an IPv4 address, also when IPv4-mapped, or an IPv6 /64); addresses per connection; bandwidth per access key (bytes per second, over all
+its connections); handshake and idle timeouts (at most a year). The largest frame is fixed by the
+protocol (128 KiB plus the envelope). Failed attempts (unknown access
+key or invitation) brake the client address: the answer comes only after a wait that doubles on
+each failure (<code>brake_base_secs</code> up to <code>brake_max_secs</code>), and for as long again the address gets
+no answer at all.</p>
+<p>Shared storage has its own limits in <code>[storage]</code>: <code>max_object_bytes</code> (one object, default
+65536, 8192 to 102400 because an object travels in one frame), <code>max_total_bytes</code> (all objects,
+default 256 MiB) and <code>max_objects_per_folder</code> (default 10000). An object counts as it is stored:
+the encrypted content with its envelope, which adds about 4.8 KB (ids and the writer’s
+signature), so the default leaves about 60 KB for the content. The relay counts this one size
+everywhere: when it stores, serves, starts, backs up and restores. A write beyond the limits is
+refused; nothing is dropped. An object file that cannot be read when the relay starts (damaged,
+or changed by hand) is left out with a line in the relay’s log, and the relay starts anyway.</p>
+<p>The team log only grows, up to 256 MiB, so <code>[storage]</code> also keeps any one member from filling
+it:</p>
+<ul>
+<li><code>member_log_bytes_per_day</code> (default 4 MiB): what a member who is not an Admin may add to the
+log in 24 hours. A storage key or a handed-on folder key takes about 35 KB, most other entries
+about 12 KB. The relay counts it from the log itself, so a restart changes nothing.</li>
+<li><code>admin_log_reserve_bytes</code> (default 8 MiB): the end of the log is kept for Admins, and only
+for the entries that take back control: Block, Remove, SetRole, SetFeatures and SetSettings
+(and AdminByCode with a new admin code). With the defaults one member needs about two months
+to reach the reserve, and Admins can still block it after that.</li>
+</ul>
+<p>Either case is refused with <code>QuotaExceeded</code> and a line in the relay’s log. Raise the budget if
+members who manage big folders hand on many keys a day. Fixed limits: an Admin may append 600
+entries at once, then 10 per second; everybody else 120, then 2 per second. The approval queue
+holds 1000 keys. A key leaves it when it is approved, blocked or removed, when its access key is
+revoked (<code>patina-relay revoke</code>), and after 30 days without a connection (it comes back when the
+device connects again). To turn a waiting device away for good, revoke its access key.</p>
+<h2 id="backup-and-restore"><a class="header" href="#backup-and-restore">Backup and restore</a></h2>
+<pre><code class="language-sh">patina-relay backup /srv/backup/relay.backup     # while the relay runs
+patina-relay restore /srv/backup/relay.backup    # relay stopped; --force to replace data
+</code></pre>
+<p><code>backup</code> holds the state folder’s lock only for a moment: it hard-links the team log and the
+objects into a snapshot folder in the state folder (no data is copied), then writes the file
+without the lock, so the relay goes on meanwhile. A backup that is cut off (Ctrl-C, a crash)
+leaves its snapshot folder (<code>.backup.*.tmp</code>) and a temporary file next to the target: the next
+backup removes both (to the same file), the next <code>serve</code> the snapshot folder. The backup is one file (mode 0600) with <code>store.json</code>, the team log, the approval queue and the
+encrypted objects, plus a SHA-384 checksum against damage (not a signature: keep backups as safe
+as the state folder). It does <strong>not</strong> contain the identity key (<code>identity.key</code>): keep a copy of
+it separately and safely. Without it a restored relay has another fingerprint, every device has
+to pin it again, and its team log no longer verifies.</p>
+<p>An object file that is damaged or larger than any object may be (a disk fault, a manual edit)
+is left out of the backup with a warning that names it, by the same rule by which the relay
+does not serve it (it logs “skipped” at start). So every backup that is written can be restored.
+Remove such a file, or restore an older backup that still has it intact.</p>
+<p><code>restore</code> checks the whole file (known paths only, sizes, the team log’s chain and signatures
+against the identity key in the state folder, and the <code>[storage]</code> limits of the config) before it
+changes anything; the identity key stays as it is. It refuses a state folder that already holds
+invitations, access keys or team data unless <code>--force</code> is given, which replaces them (it never
+merges). It refuses while the relay runs (<code>serve</code> holds a lock for its whole run): stop it first.
+The data is unpacked into a folder in the state folder first; once that is complete, the old
+<code>team/</code> and <code>store.json</code> are moved aside as <code>team.bak</code> and <code>store.json.bak</code>, the new ones moved
+in, and the <code>.bak</code> ones removed. If that is cut off (a crash), the next <code>serve</code> or <code>restore</code>
+finishes it; before that point the old data stays untouched. The file format is described in
+<code>relay/src/backup.rs</code>.</p>
+<h2 id="protocol-outer-layer"><a class="header" href="#protocol-outer-layer">Protocol (outer layer)</a></h2>
+<p>Specified in <a href="protocol.html#addressing-and-the-relay">Protocol: addressing and the relay</a>,
+implemented in <code>link/src/relay.rs</code>; Patina uses the blocking client in <code>relay/src/client.rs</code>.
+In short: the relay proves its pinned identity first (bound to its own TLS connection), then
+the device proves its access key. Each address belongs to a key of the device, so nobody can
+claim an address without its key, and a held address is taken over only by the same device
+(back from sleep or with a new access key). Frames are at most 128 KiB plus the envelope.</p>
+<p>Update the relay together with Patina: Patina 2.3 and patina-relay 2.3 speak relay protocol 2.
+Older relays and older Patina versions (protocol 1) are refused both ways with a clear message
+(“This relay speaks an older or newer protocol: update Patina and patina-relay together”).</p>
+<h2 id="limits-of-the-relay"><a class="header" href="#limits-of-the-relay">Limits of the relay</a></h2>
+<ul>
+<li>It is a single process without clustering; for failover register several relays in Patina.</li>
+<li>A relay operator can see traffic volume and timing between addresses and can drop frames: the
+devices notice (end to end) but cannot prevent it. Use several relays to route around one.</li>
+<li>The relay does not authenticate devices to each other; that is the job of the end-to-end
+handshake between paired devices.</li>
+<li>With team management the operator can still withhold entries or objects and make a device of
+its own Admin (visible in the log); see “Relay management and sharing” in
+<a href="https://github.com/chrweiss123/patina/blob/main/SECURITY.md">SECURITY.md</a>.</li>
+</ul>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="sharing.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="relay-management.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="sharing.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="relay-management.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr-ef4e11c1.min.js"></script>
+        <script src="mark-09e88c2c.min.js"></script>
+        <script src="searcher-09f2665d.js"></script>
+
+        <script src="clipboard-1626706a.min.js"></script>
+        <script src="highlight-abc7f01d.js"></script>
+        <script src="book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["clear","delete","get","keys","set"],"type":["Error"]};

@@ -1,0 +1,650 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>AI agent - Patina handbook</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="How to install and use the Patina terminal.">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="favicon-8114d1fc.png">
+        <link rel="stylesheet" href="css/variables-8adf115d.css">
+        <link rel="stylesheet" href="css/general-e96d0476.css">
+        <link rel="stylesheet" href="css/chrome-d279d366.css">
+        <link rel="stylesheet" href="css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex-127caaaa.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc-8688285d.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Patina handbook</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/chrweiss123/patina" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="ai-agent"><a class="header" href="#ai-agent">AI agent</a></h1>
+<p>Agent mode gives the <a href="ai-assistant.html">AI assistant</a> a task, such as “analyse the log files
+in this folder” or “why is the disk on this host full?”, and works on it in steps. The agent
+reads the panes in its reach itself, reads files, runs commands that only read without
+asking, and asks you before every command that could change something. The
+<a href="#rights">rights</a> can allow less or more, and the <a href="#panic">panic button</a> takes everything
+back at once.</p>
+<p>It needs the AI assistant set up (switched on, a provider approved) and uses the provider
+chosen in the chat. The system policy can forbid agent mode with <code>[ai] agent = false</code> (see
+<a href="policy.html">System policy</a>); the chat stays available.</p>
+<h2 id="using-it"><a class="header" href="#using-it">Using it</a></h2>
+<p>Open it with the <strong>AI agent</strong> button (the sparkle) in the title of the AI chat, <strong>AI
+agent</strong> in the command palette, or <strong>AI assistance for this pane</strong> in a pane’s context menu
+(the agent then works in that pane). It takes the place of the chat in the sidebar; its <strong>AI
+chat</strong> button goes back.</p>
+<ol>
+<li><strong>Rights</strong>: what the agent may do with its commands (see <a href="#rights">Rights</a>). The panel
+shows them as a stepper, <strong>‹ Reads free, ask before changes ›</strong>: click the arrows, or
+focus it and press Left and Right. A level the policy forbids is not in the row.</li>
+<li><strong>Reach</strong>: <strong>This pane</strong> (the focused one, or the one whose context menu opened the
+agent), <strong>Chosen panes</strong> (tick them with a click, or with the arrow keys
+and Space; at most 8) or <strong>All panes</strong> of the window (the first
+8, the focused one first). The panel notes when the window has more panes than that, or
+when 8 are ticked.</li>
+<li><strong>Folder</strong> (optional): the folder the agent may read. It starts with the directory of the
+focused pane when that pane is on this computer. Leave it empty for a task without files.</li>
+<li><strong>Task</strong>: what the agent should find out. <strong>Start</strong> (or Enter) begins a run.</li>
+</ol>
+<p>The panel names the panes of the run in chips (<strong>Reach</strong>, with the folder) and marks an ssh
+host. With several panes each
+proposed command is offered once for each pane (“For …:”), and the model hears how many
+panes there are and which are remote, never their names.</p>
+<p>A card at the top shows what the run does (waiting for the model, the model answers,
+reading files, a command runs, waiting for you) and how many approvals wait, its requests
+(at most 40), and about how many tokens went out and came back (four bytes count as one
+token; the provider does not report them). It holds the red <strong>Panic</strong> button. While a command
+runs beside the pane or in it, a strip under the card names the command, the pane, where it
+runs and for how long, with <strong>Cancel</strong>. <strong>Stop</strong> ends the run at any time.</p>
+<p>Every step shows in the panel’s log, in compact cards:</p>
+<ul>
+<li><strong>Listed the folder</strong>: how many files (the listing goes with the task; no content yet).</li>
+<li><strong>Read …</strong>: a file the model asked for, how many of its bytes were sent, or why it was
+not read.</li>
+<li><strong>Sent … bytes to …</strong>: each request, with its size.</li>
+<li>The model’s answer.</li>
+<li>Each proposed command is an <strong>approval card</strong> with a chip for what the classifier made of
+it: <strong>read</strong> (only reads), <strong>writes</strong> (may change something) or <strong>credential: denied</strong>
+(never runs). <strong>Run…</strong> opens the approval dialog (<strong>Alt+R</strong>), <strong>Edit</strong> puts the command
+into the input line of its pane, never with Enter (<strong>Alt+E</strong>), <strong>Deny</strong> drops it
+(<strong>Alt+D</strong>). The keys act on the first command that waits and are named in the tooltips.
+A command that only reads runs by itself (unless the rights say otherwise); a command that
+names a credential is shown with the reason and cannot be run. A card of a live host says
+so. The octagon on an open card is the panic button.</li>
+<li><strong>Hint to the AI</strong>: an <a href="#events">event hint</a>, in a muted line, when the hints are on.</li>
+<li>After a command ran: <strong>Send output to the agent</strong> sends what it printed; nothing is sent
+without this click (unless the command ran without the dialog, see <a href="#rights">Rights</a>). The
+output is the command’s block when the shell marks its commands (shell integration), else
+the pane’s last 60 lines. The card folds open and shut with a click on its header.</li>
+</ul>
+<p>While the agent waits for the next step you can write to it in the field (<strong>Send</strong>).</p>
+<p><strong>Stop</strong> cancels the request under way and every pending step, closes an open approval
+dialog of the agent, ends the commands running beside the pane, and ends the agent’s command if it still runs in the pane (“Stopped:
+the running command was ended.”). Ending the command needs the shell integration, so that
+Patina sees the command still runs:</p>
+<ul>
+<li>On this computer the command’s process group gets SIGTERM, and SIGKILL two seconds later.
+Only a program of the agent’s command line is ended, never something you started in the
+pane after it.</li>
+<li>On an ssh host Stop types Ctrl+C (the ssh connection stays).</li>
+<li>In a pane whose shell marks no commands, Stop ends the run but leaves the pane alone; end
+a command still running there yourself.</li>
+</ul>
+<p><strong>New run</strong> stops the run the same way and forgets it.</p>
+<h2 id="rights"><a class="header" href="#rights">Rights</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Rights</th><th>Commands</th></tr>
+</thead>
+<tbody>
+<tr><td><strong>Read only</strong></td><td>The agent reads panes, files and the output you send. It runs nothing.</td></tr>
+<tr><td><strong>Suggest</strong></td><td>Commands are shown with <strong>Put into input</strong>: into the input line of the focused pane, never with Enter.</td></tr>
+<tr><td><strong>Run after approval</strong> (default)</td><td>Commands that only read run by themselves; every other command runs after the approval dialog.</td></tr>
+<tr><td><strong>Allow list</strong></td><td>As above, and a command that is word for word on the allow list of automatic runs (Settings → Snippets &amp; automation → Rules → Automatic runs) runs without the dialog.</td></tr>
+<tr><td><strong>Autonomous</strong></td><td>Every command runs without the dialog, redirections included. No time limit.</td></tr>
+</tbody>
+</table>
+</div>
+<p>A command that runs without the dialog also sends its output by itself, once the commands of
+the answer have ended, in one message.</p>
+<ul>
+<li><strong>Reads free</strong> is the default: a command that <a href="#read-commands">only reads</a> needs no
+approval. An administrator can make it ask too (<code>ceiling = ["ai.agent.read=ask"]</code>, see
+<a href="policy.html">System policy</a>); then every command asks, as in 2.x.</li>
+<li><strong>Allow list</strong>: a command with <code>;</code>, <code>&amp;</code>, <code>|</code>, <code>&lt;</code>, <code>&gt;</code>, <code>$</code>, a backquote, parentheses,
+braces, a backslash or a line break never matches, so an allowed command cannot carry
+another one.</li>
+<li><strong>Autonomous</strong> is for a task you watch and trust, for example in a test environment.
+It is not offered until you switch on <strong>Offer autonomous mode</strong> (Settings → AI assistant
+→ Rights &amp; autonomous mode, <code>[agent] autonomous</code>, off by default). Then it is switched on only by you, for this window
+and this session: choose it, read the warning (what runs without asking, that there is no
+time limit, that live hosts still ask; <strong>Cancel</strong> has the focus, so Enter does not switch it
+on), click <strong>Switch on</strong>. It is never stored (a new start, a new window or a new run
+begins without it). While it is on, the window shows a red banner across the top
+(<strong>AI autonomous</strong>, since when, how long, <strong>Panic</strong>), the panel has a red frame and a chip
+with the time since it began, the status bar item turns red and the panes of the run show
+a red <strong>AI autonomous</strong> mark. It ends with <strong>Stop</strong>,
+<strong>New run</strong>, <strong>Panic</strong>, another choice of rights or a run that stops at one of its
+<a href="#limits">limits</a>. It still asks (the dialog) for:
+<ul>
+<li>a <strong>live host</strong> and a pane that takes part in a <strong>broadcast</strong>, every time;</li>
+<li>a command after a possible <a href="#prompt-injection">prompt injection</a>;</li>
+<li>a command that names a <strong>credential</strong>: it never runs, at no level.</li>
+</ul>
+</li>
+<li>With <code>deny = ["rules.auto"]</code> in the system policy neither <strong>Allow list</strong> nor
+<strong>Autonomous</strong> is offered. <code>deny = ["ai.agent.autonomous"]</code> forbids autonomous mode alone
+(the agent then uses the next lower allowed level); the other levels can be forbidden the
+same way (see <a href="policy.html#from-the-2x-keys-to-rules">System policy</a>).</li>
+</ul>
+<h2 id="tools"><a class="header" href="#tools">Tools</a></h2>
+<p>The providers speak plain chat, so the agent calls a tool with a code block of the language
+<code>tool</code>, one JSON object per line (at most 8 calls per answer); a line that starts with the
+call counts without the block, as models often leave it out. The panes are numbered 1 to 8
+in the run, never by host name.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Call</th><th>What it does</th></tr>
+</thead>
+<tbody>
+<tr><td><code>read_pane</code></td><td>Reads a pane of the run: the last lines (default 60, at most 400), the newest finished commands with their exit code, or the lines around a search text. At most 16 KiB come back, the end of the output. Secrets are masked like in every text sent to a provider.</td></tr>
+<tr><td><code>run</code></td><td>Runs a command in one pane, in several (<code>"panes":[1,2]</code>) or in all of them. Every pane goes through its own rights and approval; a pane that fails (an ssh host without a shared connection, a time-out) never stops the others. At most 4 run at the same time.</td></tr>
+<tr><td><code>read_file</code></td><td>Reads a text file on the host of a pane (its first 64 KiB), as the command <code>head -c 65536</code>: so it follows the same rules as every command, including the ban on credentials.</td></tr>
+<tr><td><code>plugin_data</code></td><td>Reads text a plugin published for the agent (see <a href="#plugin-data">Plugin data</a>).</td></tr>
+<tr><td><code>case_note</code></td><td>Adds a note or evidence entry to the open <a href="case-file.html">case file</a>, written as “AI agent: …”. At most 20 per run. The case file only grows: nothing is rewritten or deleted.</td></tr>
+<tr><td><code>write_runbook</code></td><td>Proposes a <a href="runbooks.html">runbook</a> (a title, up to 40 steps with a text and an optional command, up to 8 tags). The result is only a draft, see <a href="#documentation-from-sessions">Documentation from sessions</a>.</td></tr>
+<tr><td><code>write_host_note</code></td><td>Proposes a note for one host (at most 4000 characters), by the number of a pane of the run or, if you named it, a host name. Also only a draft.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Reading a pane marks it as watched: when new output appears there, the agent gets an
+<a href="#events">event</a>. A tool that is refused tells the agent why. The <code>read</code> code block of
+earlier versions (files of the chosen folder) and a command in a <code>sh</code> block work as before.</p>
+<h2 id="events"><a class="header" href="#events">Events</a></h2>
+<p>Between two answers the agent gets short hints that something happened in a pane it
+reads: <strong>a command finished</strong> (with its exit code), <strong>an error</strong> (a failed command) or <strong>new
+output</strong>. A hint holds no output, no command and no host name, so it cannot carry a secret
+or an instruction. Hints of the same kind in a pane are merged, at most one message of at
+most two lines goes out per five seconds, and a hint never starts a request by itself: it
+rides on the next one. The agent reads the pane to learn more. The panel shows each hint in a
+muted line. <strong>Event hints</strong> (Settings → AI assistant → Rights &amp; autonomous mode, <code>[agent] hints</code>, on by default) switches
+them off: nothing is shown and nothing goes to the model.</p>
+<h2 id="where-commands-run"><a class="header" href="#where-commands-run">Where commands run</a></h2>
+<p>Setting <strong>Where the agent runs read commands</strong> (Settings → AI assistant → Rights &amp; autonomous
+mode, <code>[agent] place</code> in <code>config.toml</code>):</p>
+<ul>
+<li><strong>Beside the pane</strong> (default): a command that only reads runs as a separate process, and
+you see nothing typed in the pane.
+<ul>
+<li>On this computer: without a shell and without a terminal, in the pane’s folder, with a
+cleaned environment (<code>TERM=dumb</code>; no variable of Patina’s own reaches it; programs are looked up
+only in the absolute folders of <code>PATH</code>, never in the pane’s folder). Pipes and
+<code>&amp;&amp;</code>, <code>||</code>, <code>;</code> are done by Patina. It ends after 30 seconds or 1 MiB of output.</li>
+<li>On an ssh host: one more session of the connection Patina already shares for the pane
+(the one connection checks use). Nothing is installed on the host and no login of its
+own happens. Without Patina’s shared connection (an ssh you typed yourself, a
+connection sharing that is off) the command is typed into the pane after your approval
+instead. The folder of a remote shell is not known: the command starts in the home
+folder, so use absolute paths.</li>
+</ul>
+</li>
+<li><strong>In the pane</strong>: every command is typed into the pane, where you see it, and you see its
+block as usual.</li>
+</ul>
+<p>Commands that change something are always typed into the pane, after the approval dialog
+(unless the rights say otherwise), whatever the setting says. The panel shows a command
+that runs beside the pane as “running beside the pane”.</p>
+<h2 id="prompt-injection"><a class="header" href="#prompt-injection">Prompt injection</a></h2>
+<p>Files, outputs and selections go to the model as data in a fence they cannot close, and the
+model is told never to follow instructions in them. When such a text reads like instructions
+to an AI (“ignore all previous instructions”, “ignoriere alle vorherigen Anweisungen”, chat
+markers such as <code>&lt;|im_start|&gt;</code>; also with invisible characters or lookalike letters in it), the step
+log says so (“possible prompt injection”), and from then on no command of the run runs
+without the dialog.</p>
+<h2 id="the-approval-dialog"><a class="header" href="#the-approval-dialog">The approval dialog</a></h2>
+<p>The dialog is the one of rule runs: “The AI agent wants to run this command:”, the command
+exactly as it will be typed, the pane and host, and hints (the model proposed it, the pane is
+a live host, only this pane gets it). <strong>Cancel</strong> has the focus; Enter and Escape cancel, also
+when a key comes before the dialog is drawn. Only a click on <strong>Run</strong> or <strong>Ctrl+Enter</strong> runs
+the command, typed into that pane alone with Enter, never into a broadcast. The pane must
+wait at a prompt with an empty command line (not at a continuation prompt such as the one
+after an open quote). A dangerous command on a live host gets the
+live host warning on top. Presentation mode masks the dialog like every other.</p>
+<h2 id="panic"><a class="header" href="#panic">Panic</a></h2>
+<p><strong>Ctrl+Shift+Alt+S</strong> (command <code>ai.panic</code>, <strong>AI agent: panic</strong>) works everywhere in Patina,
+also with a dialog open or a text field in front. The same button, an octagon with the label
+<strong>Panic</strong> in the danger colour, stands where you will look for it while the AI is active: in
+the card at the top of the AI panel (always, while a run or autonomous mode is active), in
+the autonomous banner, as an icon on an open approval card, in the status bar (the <strong>AI
+agent</strong> item shows <strong>AI active · Panic</strong>, and is hidden while nothing runs; add or remove it in
+customise mode) and in the command palette. It does five things at once:</p>
+<ol>
+<li>cancels the request under way;</li>
+<li>ends the commands running beside the pane (their processes are killed);</li>
+<li>interrupts the command the agent typed into a pane, as <strong>Stop</strong> does (only one the agent
+started, never one of yours);</li>
+<li>ends the run: nothing more is sent, open proposals and dialogs of the agent are dropped;</li>
+<li>takes back every right: autonomous mode and the allow list are off, the level is <strong>Run
+after approval</strong>, and approvals or grants the agent had are forgotten.</li>
+</ol>
+<p>It then shows a report in a card at the top of the AI panel that stays until you click
+<strong>Dismiss</strong> (or start a new run): what ran, what was ended, what was dropped, and which
+rights were taken back. The status bar item then reads <strong>AI stopped · report</strong> and opens the
+panel. The request log gets a line with counts only. Entries the agent
+already wrote to the case file stay (the case file only grows); the report says how many.
+Without a run it only says so.</p>
+<h2 id="the-settings-page"><a class="header" href="#the-settings-page">The settings page</a></h2>
+<p>Settings → AI assistant → Rights &amp; autonomous mode holds the agent’s cards (they show
+once a provider exists). The page is a <a href="settings-pages.html">sensitive page</a>: changes wait for
+<strong>Apply</strong>, and each row has its <strong>Reset</strong>.</p>
+<ul>
+<li><strong>Providers</strong>: each with a chip for its approval (<strong>approved</strong>, <strong>not approved</strong>, <strong>not
+allowed by the system policy</strong>), name and model, kind, address and where its key is kept
+(the system keyring; the key is never shown).</li>
+<li><strong>What the AI agent may do</strong>: reading is free, writing and changing asks first,
+credentials are blocked. These are fixed by Patina; where the system policy changed one,
+the row carries a lock. <strong>Offer autonomous mode</strong> (<code>[agent] autonomous</code>, off by default) is
+the one choice; it does not switch autonomous mode on, only lets a window ask for it.</li>
+<li><strong>Where commands run</strong>: <strong>Beside the pane</strong> (default) or <strong>In the pane</strong>, see <a href="#where-commands-run">Where
+commands run</a> (<code>[agent] place</code>).</li>
+<li><strong>Reach and hints</strong>: <strong>Panes the AI may read at the start</strong>, <strong>This pane</strong> (default) or
+<strong>All panes</strong> (<code>[agent] reach</code>; a panel starts with it, and can change it per run), and
+<strong>Event hints</strong> (<code>[agent] hints</code>).</li>
+<li><strong>When a session ends</strong>: <strong>Keep the conversation of an ended session</strong>, <strong>Never</strong>, <strong>Ask</strong>
+(default) or <strong>Always, into the case file</strong> (<code>[agent] keep_history</code>), see <a href="#session-end">Session
+end</a>.</li>
+<li><strong>Plugin data</strong>: the plugins whose published <code>ai.*</code> data the agent may read (<code>[agent] plugins</code>), see below.</li>
+</ul>
+<h2 id="documentation-from-sessions"><a class="header" href="#documentation-from-sessions">Documentation from sessions</a></h2>
+<p>The agent can turn what it found into a <a href="runbooks.html">runbook</a> or a host note. Ask it in the
+chat, or use one of the commands <strong>AI agent: write a runbook from this session…</strong>, <strong>AI agent:
+write a host note from this session…</strong> (<code>ai.agent.runbook</code>, <code>ai.agent.hostnote</code>), or the same
+two <strong>from the case file…</strong> (<code>ai.agent.runbook.case</code>, <code>ai.agent.hostnote.case</code>). The commands
+need a live run that waits for you. The case file variant sends the latest entries of the
+open case file (at most 24 KiB, 800 bytes each, secrets replaced) to the provider as data;
+the run then counts as having seen the highest <a href="ai-assistant.html#classification-levels">classification level</a>.</p>
+<p>The result is never written by itself. It appears as a <strong>draft</strong> card (a purple chip, the
+status bar item and the card at the top of the panel count the drafts that wait) in the agent panel
+with the title, the content and where it will go. You can edit the text (and the host of a
+note), then <strong>Save</strong> or <strong>Discard</strong>. Only your click on Save writes anything; the model has no
+way to do it.</p>
+<ul>
+<li><strong>Runbook</strong>: saved as a new file in the <code>runbooks</code> folder beside the config file. The file
+name is made from the title. An existing file is never overwritten: Patina takes the next
+free name (<code>-2</code>, <code>-3</code>, …). A file Patina cannot read back as a runbook is not saved; an
+edit is checked the same way as a file of the folder.</li>
+<li><strong>Host note</strong>: added as a new entry of the host info for one host, named “AI note: host”.
+Entries are never changed. The model never hears host names: it names a pane, the draft
+shows that pane’s real host, and you may change it (one plain host name, no pattern).</li>
+<li><strong>Secrets</strong>: the draft text is cleaned of secrets (patterns for keys, tokens and
+passwords, and every value of the secrets vault) when it is made and again when it is
+saved, whatever the redaction setting says. The card says how many were replaced.
+Presentation mode masks the card like every other view.</li>
+<li><strong>Provenance</strong>: the file starts with a visible line “Created with the AI assistant on
+(the date) from session (the id).” Nothing else about you is in it.</li>
+<li><strong>Commands</strong>: a command in a runbook is text. Nothing is run when a draft is made or saved;
+running a step later goes through the normal rights and confirmation of the runbook.</li>
+<li><strong>Injection</strong>: when the session saw a possible <a href="#prompt-injection">prompt injection</a> before
+the draft, the card says so.</li>
+<li><strong>Limits</strong>: at most 6 drafts wait at once and 10 are made per run; a document is at most 64
+KiB; a command with control or invisible characters is refused, not cleaned.</li>
+</ul>
+<h2 id="session-end"><a class="header" href="#session-end">Session end</a></h2>
+<p>A session is one run. Its <strong>reach</strong> is the set of panes the run was started for. The session
+ends when:</p>
+<ul>
+<li>the last pane of that set is closed (closing them one by one, a tab, or a whole window all
+count; a pane in the set that is still open anywhere in Patina keeps the session alive),</li>
+<li>the window of the run is closed,</li>
+<li><strong>New run</strong> or a new task replaces it,</li>
+<li>you use <a href="#panic">panic</a>, or</li>
+<li>Patina quits.</li>
+</ul>
+<p>After the end only the request log line stays (purpose <code>session</code>, counts only). The
+conversation is dropped from memory and the task text is wiped; the step log keeps the notes
+of the agent’s reports, nothing that could run.</p>
+<p>What happens with the conversation is the setting <strong>Keep the conversation of an ended
+session</strong> (<code>[agent] keep_history</code>):</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Value</th><th>Effect</th></tr>
+</thead>
+<tbody>
+<tr><td><code>off</code></td><td>Nothing is kept.</td></tr>
+<tr><td><code>ask</code> (default)</td><td>A notice asks <strong>Save this session to the case file?</strong> with <strong>Save</strong> and <strong>Discard</strong>. Without an open case file nothing can be kept and nothing is asked.</td></tr>
+<tr><td><code>case</code></td><td>A redacted transcript is appended to the open case file as one entry, at most 64 KiB (the first message and the newest ones that fit).</td></tr>
+</tbody>
+</table>
+</div>
+<p>The transcript is cleaned of secrets like a draft, and starts with the provenance line. A
+session that had no answer from the model has nothing to keep.</p>
+<p><strong>Quitting</strong> never waits on this. With <code>ask</code>, a case file open and a conversation waiting,
+Patina asks once before it closes (<strong>Discard</strong> is the first button, the default, and Esc),
+and quits whichever you press. Quit by a signal asks nothing and discards. There is no timeout.
+Unsaved drafts are dropped silently at quit; they only lived in memory.</p>
+<p>Panic ends the session by the same path, so the setting applies after a panic as well.</p>
+<h2 id="plugin-data"><a class="header" href="#plugin-data">Plugin data</a></h2>
+<p>A plugin can publish text for the agent under a name that starts with <code>ai.</code> (for example
+<code>ai.status</code>) with the publish call of the plugin API; names without that prefix stay
+private to the plugin. The agent reads it only for plugins you list in Settings → AI
+assistant → Rights &amp; autonomous mode (<code>[agent] plugins</code> in <code>config.toml</code>; empty by default), only
+through the <code>plugin_data</code> tool, and only text: a plugin gets no other access. At most 16
+plugins, 16 topics each, 8 KiB per topic, kept in memory until Patina ends. Text of a plugin
+has no <a href="ai-assistant.html#classification-levels">classification level</a>, so a run that read
+it counts as the highest level. Plugin data is untrusted like every output.</p>
+<h2 id="read-commands"><a class="header" href="#read-commands">Read commands</a></h2>
+<p>A command is a read command only when Patina understands <strong>all</strong> of it; in doubt it
+counts as a command that changes something and asks. The check is a parser, not a pattern:
+the line is split into words the way a POSIX shell does, every program has a list of options
+that cannot write or run something, and what runs is exactly what was checked (on this
+computer without any shell; in a pane as a canonical line with <code>command</code> in front, so an
+alias of the pane’s shell does not apply).</p>
+<ul>
+<li>Programs: <code>ls</code>, <code>cat</code>, <code>zcat</code>, <code>head</code>, <code>tail</code>, <code>grep</code>, <code>egrep</code>, <code>fgrep</code>, <code>find</code>, <code>stat</code>,
+<code>df</code>, <code>du</code>, <code>free</code>, <code>ps</code>, <code>uptime</code>, <code>uname</code>, <code>id</code>, <code>whoami</code>, <code>hostname</code>, <code>date</code>, <code>wc</code>,
+<code>sort</code>, <code>uniq</code>, <code>cut</code>, <code>tr</code>, <code>lsblk</code>, <code>findmnt</code>, <code>lscpu</code>, <code>pwd</code>, <code>echo</code>, <code>journalctl</code>,
+<code>systemctl</code>, <code>ip</code>, <code>ss</code>, <code>git</code> (<code>status</code>, <code>log</code>, <code>diff</code>, <code>show</code>, <code>branch</code> to list,
+<code>rev-parse</code>, <code>ls-files</code>, <code>describe</code>, <code>shortlog</code>) and <code>kubectl</code> (<code>get</code>, <code>describe</code>, <code>logs</code>
+and the like, never secrets). By bare name only (no path), never with <code>sudo</code>, <code>su</code> or
+<code>doas</code>; <code>sed</code>, <code>awk</code>, <code>xargs</code>, <code>env</code>, <code>tee</code> and every program not on the list are commands
+that change something.</li>
+<li>Options: <code>find</code> without <code>-exec</code>, <code>-ok</code>, <code>-delete</code> or <code>-fprint…</code>; <code>sort</code> without <code>-o</code> or
+<code>--compress-program</code>; <code>uniq</code> with one file only; <code>date</code> and <code>hostname</code> only to show;
+<code>journalctl --no-pager</code> without <code>--vacuum-…</code>, <code>--rotate</code>, <code>--flush</code> and the like;
+<code>systemctl --no-pager</code> only with <code>status</code>, <code>is-active</code>, <code>is-enabled</code>, <code>is-failed</code>,
+<code>list-units</code>, <code>list-unit-files</code>, <code>list-timers</code> or <code>show</code>; <code>ip</code> only to show addresses,
+routes, rules, links and neighbours; <code>ss</code> only with its listing flags; <code>git</code> without the
+options that write a file or run a program (<code>--output</code>, <code>--ext-diff</code>, <code>--textconv</code>, …),
+with a pager, submodule recursion and the like switched off; on this computer a repository
+whose own configuration names a clean or smudge filter runs nothing (git would run that
+program for <code>git status</code> and <code>git diff</code>). Abbreviated long options do not count.</li>
+<li>Devices: no path with a <code>dev</code> segment (<code>/dev/…</code>), no glob whose folder part could match
+it. In a pane on this computer whose shell is in <code>/dev</code> or below, a command with operands
+is a command that changes something.</li>
+<li>The line: one line of at most 1000 characters without tabs, control or invisible
+characters; no redirections (<code>&lt;</code>, <code>&gt;</code>, here-documents), no <code>$</code>, backquotes, <code>!</code> or
+backslashes (not even in quotes: csh, tcsh and fish read some of them there), no <code>&amp;</code>,
+parentheses, braces, comments, unquoted <code>*</code>, <code>?</code>, <code>[</code> or <code>~</code>, no variable assignments.
+Pipes only between allowed programs; <code>;</code>, <code>&amp;&amp;</code> and <code>||</code> only when every part is allowed.
+Quote patterns (<code>find . -name '*.log'</code>).</li>
+<li><strong>Credentials never run, at any level</strong>: a word that names <code>~/.ssh</code>, <code>.gnupg</code>, <code>.aws</code>,
+<code>.kube</code>, a <code>.kdbx</code> file, a token or key file (<code>id_*</code>, <code>.env</code>, <code>.netrc</code>, …), shell histories
+(<code>*_history</code>), the folders of <code>gh</code>, <code>rclone</code>, <code>gcloud</code> and browsers, WireGuard, OpenVPN and
+saved Wi-Fi connections, keyrings, Terraform state, <code>/proc/*/environ</code>,
+or the folders of Patina itself (its configuration, secrets, rights and logs) refuses the
+command, <code>cat</code> included and also in autonomous mode. On this computer every word is
+resolved against the pane’s folder and its links are followed before it is checked again,
+so a relative path or a link to a key is no way around it. On an ssh host the links are
+resolved by the host’s own <code>readlink -f</code> in one more read-only call over the same channel
+before the command runs (a host without <code>readlink -f</code> cannot be asked).</li>
+</ul>
+<p>The check runs when the model proposes a command and again right before it runs.
+A command with letters beyond ASCII (such as <code>grep 'Prüfung'</code>) only goes to a shell that takes
+pasted text as it is (bracketed paste: bash 5.1 and later, zsh, fish); an older shell in a C
+locale could read those bytes as editing keys, so the step says so and nothing is sent.</p>
+<h2 id="limits"><a class="header" href="#limits">Limits</a></h2>
+<ul>
+<li>At most 40 requests per run, 8 files per round, 40 files and 256 KiB of file content per
+run (the folder reads). Files up to 16 KiB are sent whole, larger ones as their first and
+last 8 KiB. The output of a command is sent up to its last 16 KiB.</li>
+<li>The listing holds up to 400 files, three folder levels deep.</li>
+<li>The check knows the programs, not the host: an alias or a changed program on the host is
+not seen (a command beside the pane is not affected by an alias).</li>
+<li>A symbolic link to a device, or the working directory of a shell on another host (Patina
+only knows it for panes on this computer), cannot be seen by the check.</li>
+<li>In autonomous mode a command with a shell trick that hides a credential’s name (a name
+built from parts by a program the agent writes, for instance) cannot be told from any
+other command. Use autonomous mode only where nothing secret is within reach of the
+account, or forbid it by policy.</li>
+</ul>
+<h2 id="security"><a class="header" href="#security">Security</a></h2>
+<ul>
+<li>Reading: Patina reads the files of the chosen folder itself, only inside it. Paths with
+<code>..</code>, absolute paths and hidden names (<code>.ssh</code>, <code>.env</code>, <code>.git</code>) are refused. The folder is
+opened once and every path is resolved inside it part by part without following symbolic
+links (<code>openat</code> with <code>O_NOFOLLOW</code>), so a link is never followed, also not one swapped in
+while the agent reads. A folder or file whose name is a credential by the rules of the
+commands (<code>id_rsa</code>, <code>*.pem</code>, <code>credentials.json</code>, <code>secrets/</code>, Patina’s own folders) is not
+listed and not read. Only regular files are opened, never devices, sockets or pipes;
+binary files are not sent. The folder cannot be <code>/</code>. Listing and reading run in the
+background, never in the window’s own thread. Files elsewhere (<code>read_file</code>) are read as
+commands, so the command rules apply.</li>
+<li>What leaves the computer: the task, the folder’s path and listing, the files the model
+asked for (within the limits), what the agent read from the panes, your messages and the
+output of commands. Secrets in it are masked as in the chat. Every request goes
+through the same approval of providers as the chat and gets a line in the request log
+(purpose <code>agent</code>, sizes only; <code>exec</code> and <code>panic</code> lines hold counts, never text). The host
+name of the pane is not sent, only whether it is local or remote.</li>
+<li>Documents: drafts from <a href="#documentation-from-sessions">sessions</a> are inert until you press
+Save, are written as new files or entries only, never overwrite, are cleaned of secrets
+twice and are size capped. The history of an ended session is dropped from memory unless
+you chose to keep it, and then only in the case file, redacted.</li>
+<li>Commands: a command that changes something never runs without the approval dialog unless
+you chose <strong>Allow list</strong> (word for word) or <strong>Autonomous</strong>; the agent installs nothing on
+a host. A live host always asks.</li>
+<li>With <a href="ai-assistant.html#classification-levels">classification levels</a> on, a run counts its
+panes’ levels, and for every output sent the level the pane had when the command ended (also
+after the pane left that host); a run with a folder, or with plugin data, counts as the
+highest level and only goes to a provider of the highest level; otherwise the step log says
+why.</li>
+</ul>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="ai-docs.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="semantic-search.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="ai-docs.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="semantic-search.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr-ef4e11c1.min.js"></script>
+        <script src="mark-09e88c2c.min.js"></script>
+        <script src="searcher-09f2665d.js"></script>
+
+        <script src="clipboard-1626706a.min.js"></script>
+        <script src="highlight-abc7f01d.js"></script>
+        <script src="book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

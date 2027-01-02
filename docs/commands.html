@@ -1,0 +1,569 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Commands - Patina handbook</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="How to install and use the Patina terminal.">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="favicon-8114d1fc.png">
+        <link rel="stylesheet" href="css/variables-8adf115d.css">
+        <link rel="stylesheet" href="css/general-e96d0476.css">
+        <link rel="stylesheet" href="css/chrome-d279d366.css">
+        <link rel="stylesheet" href="css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex-127caaaa.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc-8688285d.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Patina handbook</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/chrweiss123/patina" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="commands"><a class="header" href="#commands">Commands</a></h1>
+<p>Everything Patina can do is a <strong>command</strong> with an id such as <code>tab.new</code>, <code>pane.split.right</code> or
+<code>ai.ask</code>. One registry holds them all. The keyboard shortcuts, the command palette, the context
+menus, plugins and Lua scripts read it, and a command is run the same way whoever asks for it:
+known? its module on? its <code>when</code> true here? may the caller (the user, a plugin, a script, the AI)
+run it? Then it runs.</p>
+<h2 id="what-a-command-has"><a class="header" href="#what-a-command-has">What a command has</a></h2>
+<ul>
+<li><strong>id</strong>: lower-case words joined by dots (<code>[a-z0-9._-]</code>), the category first (<code>tab.new</code>,
+<code>broadcast.stop</code>). Ids of plugin commands are <code>plugin.&lt;plugin&gt;.&lt;command&gt;</code>.</li>
+<li><strong>owner</strong>: the module that offers it, <code>core</code> for the shell itself. The features that are
+modules in 3.0 (<code>ai</code>, <code>files</code>, <code>case</code>, <code>secrets</code>, <code>checks</code>, <code>soc</code>, <code>relay</code>, <code>broadcast</code>,
+<code>agents</code>, <code>tunnels</code>, <code>blocks</code>, <code>filler</code>, <code>presentation</code>, <code>clipboard</code>, <code>preview</code>) use their module id as
+owner and as prefix. A module that is switched off leaves its commands out of the palette, the
+menus and the shortcuts, and they do not run.</li>
+<li><strong>title</strong>: the Fluent id <code>cmd-&lt;id with dashes&gt;</code>, shown in English or German.</li>
+<li><strong>when</strong>: where it applies, an expression over the context keys below
+(<code>pane.is_ssh &amp;&amp; pane.host == "web01"</code>). Where it is false the command is not offered, a shortcut
+of it is not taken (the key reaches the program) and it does not run.</li>
+<li><strong>right</strong>: what a plugin, a script or the AI needs to run it. The user needs none, but the
+system policy still counts (see “Who may run a command”).
+Most commands need <code>commands.invoke</code>; the ones that type into a pane, record, copy secrets or
+open connections name the right of that feature (<code>pane.send</code>, <code>evidence.record</code>,
+<code>secrets.read</code>, <code>tunnel.start</code>, <code>share.start</code>, …, see the rights catalogue).</li>
+<li><strong>default shortcut</strong>, if it has one. Where two commands share a chord, their <code>when</code> must tell
+them apart.</li>
+</ul>
+<h2 id="who-may-run-a-command"><a class="header" href="#who-may-run-a-command">Who may run a command</a></h2>
+<p>One rights engine (<code>rights_app</code>, see <a href="rights.html">Rights</a>) decides for every caller.</p>
+<ul>
+<li><strong>A plugin, a Lua script, the AI, a script on the local socket or a remote party</strong> is asked
+through the engine for the right of the command. <code>Allow</code> runs it. <code>Ask</code> puts the question card
+in front of the user and the command is refused until it is answered; the caller tries again.
+<code>Deny</code> and a caller that cannot be asked are refused. Every check is logged (names only).
+The AI is the agent of the AI page and a script is named like the scripts of Secrets, so the
+answers on the Rights &amp; log page apply to commands too.</li>
+<li><strong>The user</strong> is never asked: a shortcut, a menu or the palette just runs the command. The
+system policy still wins: a right that the policy denies (<code>deny</code>, or an <code>only</code> list that allows
+nothing) is closed to the user as well, and the command shows “The system policy does not allow
+…”. A lock only means that the user’s answers do not count for others, and a <code>never</code> list names
+resources, which a command does not carry, so neither stops the user. <code>commands.invoke</code> is the
+right of plugins to run commands by name; a policy line against it never takes the menus and
+shortcuts away from the user.</li>
+<li><strong>Two exceptions.</strong> <code>presentation.toggle</code> is for the user only: no plugin, script or AI turns the
+presentation mode off, whatever it was granted. <code>relay.stop</code> (the emergency stop) and <code>relay.panel</code>
+only end or show things, so a policy against relays does not take them from the user.</li>
+<li><strong>A module that is off</strong> runs nothing for any caller, whatever the rights say: the command
+is not in the registry. The user is told that the module is off.</li>
+</ul>
+<h2 id="shortcuts"><a class="header" href="#shortcuts">Shortcuts</a></h2>
+<p>The shortcuts of 2.x keep their chords (<code>clipboard.history</code> now comes from the clipboard module). They are listed in <a href="shortcuts.html">Keyboard shortcuts</a>.
+Your own are in the <code>[keys]</code> table of the config file (command id → chord, <code>""</code> = none, see
+<a href="configuration.html">Configuration file</a>) and are set in Settings → General → Keyboard shortcuts, which lists
+all commands. A chord that two commands have is allowed: the one you set wins and both rows are
+marked. Patina 3.0 does not read the ids of 2.x; a line with an unknown id is reported and left out.
+A plugin never takes a chord that is already used.</p>
+<h2 id="where-a-command-is-offered"><a class="header" href="#where-a-command-is-offered">Where a command is offered</a></h2>
+<p>The command palette lists the commands that apply to the focused pane right now, with their
+chord, and finds them by their English or German title. The context menus keep their layout; an
+entry that is a plain command carries the command’s id, which is also the id in <code>[menu] hidden</code>.
+Per-item lines (one tab, one profile, one snippet, one layout, one workspace, one tunnel, one VPN
+profile, one colour scheme, one host list, one bookmark, one closed tab, one saved broadcast
+selection) stay lines of the palette that call the same code; they are not commands of their own.</p>
+<h2 id="context-keys"><a class="header" href="#context-keys">Context keys</a></h2>
+<p>Yes or no: <code>pane.is_ssh</code>, <code>selection</code>, <code>key.bare</code>, <code>pane.alt_screen</code>, <code>pane.prompt_marks</code>, <code>pane.failed_blocks</code>, <code>pane.recordable</code>, <code>pane.password_prompt</code>, <code>pane.bookmarks</code>, <code>pane.zoomed</code>, <code>pane.viewer</code>, <code>pane.shared_connection</code>, <code>pane.host_docs</code>, <code>pane.watchable</code>, <code>pane.watching</code>, <code>pane.editor_history</code>, <code>pane.block</code>, <code>pane.block_table</code>, <code>pane.block_rerun</code>, <code>tabs.several</code>, <code>panes.several</code>, <code>panes.maximised</code>, <code>windows.several</code>, <code>bars</code>, <code>closed.any</code>, <code>automatic</code>, <code>tmux.can_connect</code>, <code>tmux.can_reconnect</code>, <code>tmux.attached</code>, <code>broadcast.on</code>, <code>pane.broadcast_member</code>, <code>broadcast.grouped</code>, <code>broadcast.result</code>, <code>tunnels.any</code>, <code>workspace.active</code>, <code>tab.hosts_copy</code>, <code>tab.hosts_any</code>, <code>tab.hosts_stopped</code>, <code>tab.hosts_running</code>, <code>tab.has_right</code>, <code>setting.copy_markdown</code>, <code>setting.copy_whole_block</code>.</p>
+<p>Text: <code>pane.kind</code>, <code>pane.host</code>, <code>focus</code>, <code>os</code>.</p>
+<p><code>module.&lt;id&gt;.enabled</code> is true for every module that is on (<code>ai</code>, <code>files</code>, <code>case</code>, <code>secrets</code>, <code>checks</code>, <code>soc</code>, <code>relay</code>, <code>broadcast</code>, <code>agents</code>, <code>tunnels</code>, <code>blocks</code>, <code>filler</code>, <code>presentation</code>, <code>clipboard</code>, <code>preview</code>).
+A key that is not set is false (or empty text), so a typo in a <code>when</code> hides a command instead of
+showing it.</p>
+<h2 id="all-commands"><a class="header" href="#all-commands">All commands</a></h2>
+<p>Every command of the registry with its English title, default shortcut and owner (a shortcut you set
+is shown in Settings → General → Keyboard shortcuts). A test keeps this table equal to the registry. Plugins
+add <code>plugin.&lt;plugin&gt;.&lt;command&gt;</code> ids on top.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Command</th><th>Title</th><th>Default shortcut</th><th>Owner</th></tr>
+</thead>
+<tbody>
+<tr><td><code>tab.new</code></td><td>New tab</td><td><code>Ctrl+Shift+T</code></td><td><code>core</code></td></tr>
+<tr><td><code>window.new</code></td><td>New window</td><td><code>Ctrl+Shift+M</code></td><td><code>core</code></td></tr>
+<tr><td><code>tab.next</code></td><td>Next tab</td><td><code>Ctrl+PageDown</code></td><td><code>core</code></td></tr>
+<tr><td><code>tab.prev</code></td><td>Previous tab</td><td><code>Ctrl+PageUp</code></td><td><code>core</code></td></tr>
+<tr><td><code>tab.move.left</code></td><td>Move tab left</td><td><code>Ctrl+Shift+PageUp</code></td><td><code>core</code></td></tr>
+<tr><td><code>tab.move.right</code></td><td>Move tab right</td><td><code>Ctrl+Shift+PageDown</code></td><td><code>core</code></td></tr>
+<tr><td><code>pane.split.down</code></td><td>Split below</td><td><code>Ctrl+Shift+O</code></td><td><code>core</code></td></tr>
+<tr><td><code>pane.split.right</code></td><td>Split beside</td><td><code>Ctrl+Shift+E</code></td><td><code>core</code></td></tr>
+<tr><td><code>pane.close</code></td><td>Close pane</td><td><code>Ctrl+Shift+W</code></td><td><code>core</code></td></tr>
+<tr><td><code>pane.focus.left</code></td><td>Focus pane left</td><td><code>Alt+Left</code></td><td><code>core</code></td></tr>
+<tr><td><code>pane.focus.right</code></td><td>Focus pane right</td><td><code>Alt+Right</code></td><td><code>core</code></td></tr>
+<tr><td><code>pane.focus.up</code></td><td>Focus pane above</td><td><code>Alt+Up</code></td><td><code>core</code></td></tr>
+<tr><td><code>pane.focus.down</code></td><td>Focus pane below</td><td><code>Alt+Down</code></td><td><code>core</code></td></tr>
+<tr><td><code>edit.copy</code></td><td>Copy</td><td><code>Ctrl+Shift+C</code></td><td><code>core</code></td></tr>
+<tr><td><code>edit.paste</code></td><td>Paste</td><td><code>Ctrl+Shift+V</code></td><td><code>core</code></td></tr>
+<tr><td><code>edit.select-all</code></td><td>Select all</td><td><code>Ctrl+Shift+A</code></td><td><code>core</code></td></tr>
+<tr><td><code>search.pane</code></td><td>Search</td><td><code>Ctrl+Shift+F</code></td><td><code>core</code></td></tr>
+<tr><td><code>search.all</code></td><td>Search in all panes</td><td><code>Ctrl+Shift+G</code></td><td><code>core</code></td></tr>
+<tr><td><code>input.word.delete-left</code></td><td>Delete word left</td><td><code>Ctrl+Backspace</code></td><td><code>core</code></td></tr>
+<tr><td><code>input.word.delete-right</code></td><td>Delete word right</td><td><code>Ctrl+Delete</code></td><td><code>core</code></td></tr>
+<tr><td><code>input.word.left</code></td><td>Word left</td><td><code>Ctrl+Left</code></td><td><code>core</code></td></tr>
+<tr><td><code>input.word.right</code></td><td>Word right</td><td><code>Ctrl+Right</code></td><td><code>core</code></td></tr>
+<tr><td><code>view.zoom.in</code></td><td>Zoom in</td><td><code>Ctrl+Plus</code></td><td><code>core</code></td></tr>
+<tr><td><code>view.zoom.out</code></td><td>Zoom out</td><td><code>Ctrl+Minus</code></td><td><code>core</code></td></tr>
+<tr><td><code>view.zoom.reset</code></td><td>Reset zoom</td><td><code>Ctrl+0</code></td><td><code>core</code></td></tr>
+<tr><td><code>pane.rename</code></td><td>Rename pane</td><td><code>Ctrl+Shift+R</code></td><td><code>core</code></td></tr>
+<tr><td><code>settings.open</code></td><td>Settings</td><td><code>Ctrl+Comma</code></td><td><code>core</code></td></tr>
+<tr><td><code>hosts.open</code></td><td>Open host list…</td><td><code>Ctrl+Shift+L</code></td><td><code>core</code></td></tr>
+<tr><td><code>editor.toggle</code></td><td>Toggle input editor</td><td><code>Ctrl+Shift+J</code></td><td><code>core</code></td></tr>
+<tr><td><code>hosts.connect</code></td><td>Connect to host</td><td><code>Ctrl+Shift+H</code></td><td><code>core</code></td></tr>
+<tr><td><code>prompt.prev</code></td><td>Previous prompt</td><td><code>Ctrl+Shift+Up</code></td><td><code>core</code></td></tr>
+<tr><td><code>prompt.next</code></td><td>Next prompt</td><td><code>Ctrl+Shift+Down</code></td><td><code>core</code></td></tr>
+<tr><td><code>prompt.failed.prev</code></td><td>Previous failed command</td><td><code>Shift+Alt+Up</code></td><td><code>core</code></td></tr>
+<tr><td><code>prompt.failed.next</code></td><td>Next failed command</td><td><code>Shift+Alt+Down</code></td><td><code>core</code></td></tr>
+<tr><td><code>palette.open</code></td><td>Command palette</td><td><code>Ctrl+Shift+P</code></td><td><code>core</code></td></tr>
+<tr><td><code>pane.maximize</code></td><td>Maximise pane</td><td><code>Ctrl+Shift+X</code></td><td><code>core</code></td></tr>
+<tr><td><code>pane.move.left</code></td><td>Move pane left</td><td><code>Ctrl+Shift+Alt+Left</code></td><td><code>core</code></td></tr>
+<tr><td><code>pane.move.right</code></td><td>Move pane right</td><td><code>Ctrl+Shift+Alt+Right</code></td><td><code>core</code></td></tr>
+<tr><td><code>pane.move.up</code></td><td>Move pane up</td><td><code>Ctrl+Shift+Alt+Up</code></td><td><code>core</code></td></tr>
+<tr><td><code>pane.move.down</code></td><td>Move pane down</td><td><code>Ctrl+Shift+Alt+Down</code></td><td><code>core</code></td></tr>
+<tr><td><code>bars.focus</code></td><td>Focus the notice bar</td><td><code>Ctrl+Shift+N</code></td><td><code>core</code></td></tr>
+<tr><td><code>snippets.open</code></td><td>Snippets…</td><td><code>Ctrl+Shift+S</code></td><td><code>core</code></td></tr>
+<tr><td><code>tab.rename</code></td><td>Rename tab</td><td><code>Ctrl+F2</code></td><td><code>core</code></td></tr>
+<tr><td><code>tab.close</code></td><td>Close tab</td><td><code>Ctrl+F4</code></td><td><code>core</code></td></tr>
+<tr><td><code>menu.context</code></td><td>Open context menu</td><td><code>Shift+F10</code></td><td><code>core</code></td></tr>
+<tr><td><code>shortcuts.show</code></td><td>Show keyboard shortcuts</td><td><code>F1</code></td><td><code>core</code></td></tr>
+<tr><td><code>reopen.closed</code></td><td>Reopen closed tab or pane</td><td><code>Ctrl+Shift+Alt+T</code></td><td><code>core</code></td></tr>
+<tr><td><code>bookmark.toggle</code></td><td>Toggle bookmark</td><td><code>Ctrl+Shift+K</code></td><td><code>core</code></td></tr>
+<tr><td><code>bookmark.prev</code></td><td>Previous bookmark</td><td><code>Alt+PageUp</code></td><td><code>core</code></td></tr>
+<tr><td><code>bookmark.next</code></td><td>Next bookmark</td><td><code>Alt+PageDown</code></td><td><code>core</code></td></tr>
+<tr><td><code>rules.pause</code></td><td>Pause or resume automatic rules</td><td><code>Ctrl+Shift+Z</code></td><td><code>core</code></td></tr>
+<tr><td><code>runbooks.toggle</code></td><td>Show or hide runbooks</td><td><code>Ctrl+Shift+Alt+B</code></td><td><code>core</code></td></tr>
+<tr><td><code>jobs.overview</code></td><td>Job overview</td><td><code>Ctrl+Shift+Alt+J</code></td><td><code>core</code></td></tr>
+<tr><td><code>workspace.switch</code></td><td>Switch workspace…</td><td><code>Ctrl+Shift+Alt+W</code></td><td><code>core</code></td></tr>
+<tr><td><code>cockpit.toggle</code></td><td>Show or hide the host cockpit</td><td><code>Ctrl+Shift+Alt+H</code></td><td><code>core</code></td></tr>
+<tr><td><code>panel.plugin.toggle</code></td><td>Show or hide a plugin sidebar</td><td><code>Ctrl+Shift+Alt+G</code></td><td><code>core</code></td></tr>
+<tr><td><code>terminal.reset</code></td><td>Reset terminal</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>edit.copy.markdown</code></td><td>Copy selection as Markdown</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>selection.compare.mark</code></td><td>Mark selection for comparison</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>selection.compare.run</code></td><td>Compare selection with marked output</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>pane.zoom.reset</code></td><td>Reset pane zoom</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>scrollback.save</code></td><td>Save scrollback to a file</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>scrollback.view</code></td><td>Open scrollback in a new pane</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>bookmark.show</code></td><td>Show bookmarks</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>bookmark.clear</code></td><td>Remove all bookmarks</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>ssh.shared.disconnect</code></td><td>Disconnect shared connection</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>hosts.docs.open</code></td><td>Open documentation</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>watch.open</code></td><td>Watch command…</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>watch.stop</code></td><td>Stop watch</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>editor.history.clear</code></td><td>Delete the input history of this host</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>tmux.connect</code></td><td>Connect with tmux</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>tmux.reconnect</code></td><td>Reconnect tmux</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>tmux.window.new</code></td><td>New tmux window</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>tmux.detach</code></td><td>Detach from tmux</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>preview.open</code></td><td>Open preview…</td><td><code>Ctrl+Shift+Alt+O</code></td><td><code>preview</code></td></tr>
+<tr><td><code>preview.selection</code></td><td>Preview file</td><td></td><td><code>preview</code></td></tr>
+<tr><td><code>preview.reload</code></td><td>Read the previewed file again</td><td></td><td><code>preview</code></td></tr>
+<tr><td><code>preview.find</code></td><td>Search in the preview</td><td></td><td><code>preview</code></td></tr>
+<tr><td><code>preview.copy</code></td><td>Copy from the preview</td><td></td><td><code>preview</code></td></tr>
+<tr><td><code>preview.source</code></td><td>Preview: show the text or the formatted view</td><td></td><td><code>preview</code></td></tr>
+<tr><td><code>preview.wrap</code></td><td>Preview: wrap long lines</td><td></td><td><code>preview</code></td></tr>
+<tr><td><code>preview.follow</code></td><td>Preview: follow the end of the file</td><td></td><td><code>preview</code></td></tr>
+<tr><td><code>ai.ask</code></td><td>Ask AI about the selection</td><td></td><td><code>ai</code></td></tr>
+<tr><td><code>ai.level</code></td><td>AI level for this pane…</td><td></td><td><code>ai</code></td></tr>
+<tr><td><code>search.semantic.open</code></td><td>Semantic search…</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>search.semantic.delete</code></td><td>Delete search index…</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>layout.save.tab</code></td><td>Save tab as layout…</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>layout.save.window</code></td><td>Save window as layout…</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>layout.save.windows</code></td><td>Save all windows as layout…</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>workspace.save</code></td><td>Save current as workspace…</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>workspace.leave</code></td><td>Leave workspace</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>info.whats-new</code></td><td>What’s new</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>ui.customize</code></td><td>Customise the window</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>hosts.failures</code></td><td>Failed connections</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>tab.pin.toggle</code></td><td>Pin or unpin tab</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>tab.protect.toggle</code></td><td>Protect or unprotect tab</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>tab.duplicate</code></td><td>Duplicate tab</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>tab.copy-hosts</code></td><td>Copy host names</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>tab.reconnect.all</code></td><td>Reconnect all</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>tab.reconnect.ended</code></td><td>Reconnect ended connections</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>tab.disconnect.all</code></td><td>Disconnect all</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>tab.window.new</code></td><td>Move tab to new window</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>tab.close.others</code></td><td>Close other tabs</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>tab.close.right</code></td><td>Close tabs to the right</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>plugins.commands</code></td><td>Plugin commands…</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>links.open</code></td><td>Open link</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>links.copy</code></td><td>Copy link</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>search.selection</code></td><td>Search for the selection</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>hosts.note</code></td><td>Host note…</td><td></td><td><code>core</code></td></tr>
+<tr><td><code>ai.toggle</code></td><td>Show or hide the AI assistant</td><td><code>Ctrl+Shift+Alt+A</code></td><td><code>ai</code></td></tr>
+<tr><td><code>ai.log</code></td><td>AI request log</td><td></td><td><code>ai</code></td></tr>
+<tr><td><code>ai.docs</code></td><td>Create documentation from blocks…</td><td></td><td><code>ai</code></td></tr>
+<tr><td><code>ai.agent</code></td><td>AI agent</td><td></td><td><code>ai</code></td></tr>
+<tr><td><code>ai.panic</code></td><td>AI agent: panic (stop everything)</td><td><code>Ctrl+Shift+Alt+S</code></td><td><code>ai</code></td></tr>
+<tr><td><code>ai.agent.runbook</code></td><td>AI agent: write a runbook from this session…</td><td></td><td><code>ai</code></td></tr>
+<tr><td><code>ai.agent.hostnote</code></td><td>AI agent: write a host note from this session…</td><td></td><td><code>ai</code></td></tr>
+<tr><td><code>ai.agent.runbook.case</code></td><td>AI agent: write a runbook from the case file…</td><td></td><td><code>ai</code></td></tr>
+<tr><td><code>ai.agent.hostnote.case</code></td><td>AI agent: write a host note from the case file…</td><td></td><td><code>ai</code></td></tr>
+<tr><td><code>blocks.copy-output</code></td><td>Command block: copy output</td><td></td><td><code>blocks</code></td></tr>
+<tr><td><code>blocks.copy-command</code></td><td>Command block: copy command</td><td></td><td><code>blocks</code></td></tr>
+<tr><td><code>blocks.copy-block</code></td><td>Command block: copy command and output</td><td></td><td><code>blocks</code></td></tr>
+<tr><td><code>blocks.copy-markdown</code></td><td>Command block: copy as Markdown</td><td></td><td><code>blocks</code></td></tr>
+<tr><td><code>blocks.copy-evidence</code></td><td>Command block: copy as evidence</td><td></td><td><code>blocks</code></td></tr>
+<tr><td><code>blocks.add-to-case</code></td><td>Command block: add to case</td><td></td><td><code>blocks</code></td></tr>
+<tr><td><code>blocks.save-output</code></td><td>Command block: save output to a file</td><td></td><td><code>blocks</code></td></tr>
+<tr><td><code>blocks.select-output</code></td><td>Command block: select output</td><td></td><td><code>blocks</code></td></tr>
+<tr><td><code>blocks.open-table</code></td><td>Command block: open as table</td><td></td><td><code>blocks</code></td></tr>
+<tr><td><code>blocks.mark-compare</code></td><td>Command block: mark for comparison</td><td></td><td><code>blocks</code></td></tr>
+<tr><td><code>blocks.compare-marked</code></td><td>Command block: compare with marked output</td><td></td><td><code>blocks</code></td></tr>
+<tr><td><code>blocks.run-again</code></td><td>Command block: run again</td><td></td><td><code>blocks</code></td></tr>
+<tr><td><code>blocks.create-rule</code></td><td>Command block: create rule</td><td></td><td><code>blocks</code></td></tr>
+<tr><td><code>blocks.ask-ai</code></td><td>Command block: ask AI</td><td></td><td><code>blocks</code></td></tr>
+<tr><td><code>broadcast.menu</code></td><td>Broadcast menu</td><td><code>Ctrl+Shift+B</code></td><td><code>broadcast</code></td></tr>
+<tr><td><code>broadcast.input.toggle</code></td><td>Toggle broadcast input line</td><td><code>Ctrl+Shift+I</code></td><td><code>broadcast</code></td></tr>
+<tr><td><code>broadcast.start.tab</code></td><td>Broadcast to all panes in this tab</td><td></td><td><code>broadcast</code></td></tr>
+<tr><td><code>broadcast.start.group</code></td><td>Broadcast to all panes of the group</td><td></td><td><code>broadcast</code></td></tr>
+<tr><td><code>broadcast.stop</code></td><td>Stop broadcast</td><td></td><td><code>broadcast</code></td></tr>
+<tr><td><code>broadcast.pick</code></td><td>Broadcast: choose panes…</td><td></td><td><code>broadcast</code></td></tr>
+<tr><td><code>broadcast.click</code></td><td>Broadcast: click panes…</td><td></td><td><code>broadcast</code></td></tr>
+<tr><td><code>broadcast.result</code></td><td>Broadcast: show last result</td><td></td><td><code>broadcast</code></td></tr>
+<tr><td><code>broadcast.copy-hosts</code></td><td>Broadcast: copy host names</td><td></td><td><code>broadcast</code></td></tr>
+<tr><td><code>broadcast.pane.toggle</code></td><td>Exclude or include this pane in the broadcast</td><td></td><td><code>broadcast</code></td></tr>
+<tr><td><code>case.evidence.toggle</code></td><td>Start or stop the evidence log</td><td><code>Ctrl+Shift+Alt+L</code></td><td><code>case</code></td></tr>
+<tr><td><code>case.open</code></td><td>Case file…</td><td><code>Ctrl+Shift+Alt+C</code></td><td><code>case</code></td></tr>
+<tr><td><code>case.evidence.logs</code></td><td>Evidence logs…</td><td></td><td><code>case</code></td></tr>
+<tr><td><code>case.new</code></td><td>New case…</td><td></td><td><code>case</code></td></tr>
+<tr><td><code>case.list</code></td><td>Open case…</td><td></td><td><code>case</code></td></tr>
+<tr><td><code>case.add.pane</code></td><td>Add pane to case</td><td></td><td><code>case</code></td></tr>
+<tr><td><code>case.add.note</code></td><td>Add note to case</td><td></td><td><code>case</code></td></tr>
+<tr><td><code>case.add.bookmarks</code></td><td>Add bookmarks to case</td><td></td><td><code>case</code></td></tr>
+<tr><td><code>case.check</code></td><td>Check case file</td><td></td><td><code>case</code></td></tr>
+<tr><td><code>case.export</code></td><td>Export case…</td><td></td><td><code>case</code></td></tr>
+<tr><td><code>clipboard.history</code></td><td>Clipboard history…</td><td><code>Ctrl+Shift+Alt+V</code></td><td><code>clipboard</code></td></tr>
+<tr><td><code>files.toggle</code></td><td>Show or hide the file browser</td><td><code>Ctrl+Shift+Alt+F</code></td><td><code>files</code></td></tr>
+<tr><td><code>filler.insert</code></td><td>Insert the saved password</td><td><code>Ctrl+Shift+Alt+K</code></td><td><code>filler</code></td></tr>
+<tr><td><code>presentation.toggle</code></td><td>Presentation mode on or off</td><td><code>Ctrl+Shift+Alt+P</code></td><td><code>presentation</code></td></tr>
+<tr><td><code>relay.share.pane</code></td><td>Share pane…</td><td></td><td><code>relay</code></td></tr>
+<tr><td><code>relay.panel</code></td><td>Show remote access</td><td></td><td><code>relay</code></td></tr>
+<tr><td><code>relay.stop</code></td><td>Emergency stop: end all remote connections and shares</td><td></td><td><code>relay</code></td></tr>
+<tr><td><code>secrets.details</code></td><td>Secret details…</td><td></td><td><code>secrets</code></td></tr>
+<tr><td><code>soc.timeline</code></td><td>Timeline of all panes…</td><td></td><td><code>soc</code></td></tr>
+<tr><td><code>soc.triage</code></td><td>Run a triage set…</td><td></td><td><code>soc</code></td></tr>
+<tr><td><code>soc.decode</code></td><td>Decode selection</td><td></td><td><code>soc</code></td></tr>
+<tr><td><code>soc.iocs.find</code></td><td>Find IOCs</td><td></td><td><code>soc</code></td></tr>
+<tr><td><code>soc.iocs.block</code></td><td>Command block: find IOCs in output</td><td></td><td><code>soc</code></td></tr>
+<tr><td><code>soc.iocs.copy</code></td><td>Copy IOC</td><td></td><td><code>soc</code></td></tr>
+<tr><td><code>soc.iocs.copy-defanged</code></td><td>Copy IOC defanged</td><td></td><td><code>soc</code></td></tr>
+<tr><td><code>tunnels.list</code></td><td>SSH tunnels…</td><td></td><td><code>tunnels</code></td></tr>
+<tr><td><code>tunnels.vpn</code></td><td>VPN for this pane or turn it off</td><td></td><td><code>tunnels</code></td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="ids-of-patina-2x"><a class="header" href="#ids-of-patina-2x">Ids of Patina 2.x</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>2.x action id</th><th>3.0 command id</th></tr>
+</thead>
+<tbody>
+<tr><td><code>new_tab</code></td><td><code>tab.new</code></td></tr>
+<tr><td><code>new_window</code></td><td><code>window.new</code></td></tr>
+<tr><td><code>next_tab</code></td><td><code>tab.next</code></td></tr>
+<tr><td><code>prev_tab</code></td><td><code>tab.prev</code></td></tr>
+<tr><td><code>move_tab_left</code></td><td><code>tab.move.left</code></td></tr>
+<tr><td><code>move_tab_right</code></td><td><code>tab.move.right</code></td></tr>
+<tr><td><code>split_below</code></td><td><code>pane.split.down</code></td></tr>
+<tr><td><code>split_beside</code></td><td><code>pane.split.right</code></td></tr>
+<tr><td><code>close_pane</code></td><td><code>pane.close</code></td></tr>
+<tr><td><code>focus_left</code></td><td><code>pane.focus.left</code></td></tr>
+<tr><td><code>focus_right</code></td><td><code>pane.focus.right</code></td></tr>
+<tr><td><code>focus_up</code></td><td><code>pane.focus.up</code></td></tr>
+<tr><td><code>focus_down</code></td><td><code>pane.focus.down</code></td></tr>
+<tr><td><code>copy</code></td><td><code>edit.copy</code></td></tr>
+<tr><td><code>paste</code></td><td><code>edit.paste</code></td></tr>
+<tr><td><code>select_all</code></td><td><code>edit.select-all</code></td></tr>
+<tr><td><code>search</code></td><td><code>search.pane</code></td></tr>
+<tr><td><code>search_all_panes</code></td><td><code>search.all</code></td></tr>
+<tr><td><code>delete_word_left</code></td><td><code>input.word.delete-left</code></td></tr>
+<tr><td><code>delete_word_right</code></td><td><code>input.word.delete-right</code></td></tr>
+<tr><td><code>word_left</code></td><td><code>input.word.left</code></td></tr>
+<tr><td><code>word_right</code></td><td><code>input.word.right</code></td></tr>
+<tr><td><code>zoom_in</code></td><td><code>view.zoom.in</code></td></tr>
+<tr><td><code>zoom_out</code></td><td><code>view.zoom.out</code></td></tr>
+<tr><td><code>zoom_reset</code></td><td><code>view.zoom.reset</code></td></tr>
+<tr><td><code>rename_pane</code></td><td><code>pane.rename</code></td></tr>
+<tr><td><code>open_settings</code></td><td><code>settings.open</code></td></tr>
+<tr><td><code>open_host_list</code></td><td><code>hosts.open</code></td></tr>
+<tr><td><code>toggle_broadcast</code></td><td><code>broadcast.menu</code></td></tr>
+<tr><td><code>broadcast_input</code></td><td><code>broadcast.input.toggle</code></td></tr>
+<tr><td><code>toggle_editor</code></td><td><code>editor.toggle</code></td></tr>
+<tr><td><code>connect_to_host</code></td><td><code>hosts.connect</code></td></tr>
+<tr><td><code>prev_prompt</code></td><td><code>prompt.prev</code></td></tr>
+<tr><td><code>next_prompt</code></td><td><code>prompt.next</code></td></tr>
+<tr><td><code>prev_failed_prompt</code></td><td><code>prompt.failed.prev</code></td></tr>
+<tr><td><code>next_failed_prompt</code></td><td><code>prompt.failed.next</code></td></tr>
+<tr><td><code>command_palette</code></td><td><code>palette.open</code></td></tr>
+<tr><td><code>maximize_pane</code></td><td><code>pane.maximize</code></td></tr>
+<tr><td><code>move_pane_left</code></td><td><code>pane.move.left</code></td></tr>
+<tr><td><code>move_pane_right</code></td><td><code>pane.move.right</code></td></tr>
+<tr><td><code>move_pane_up</code></td><td><code>pane.move.up</code></td></tr>
+<tr><td><code>move_pane_down</code></td><td><code>pane.move.down</code></td></tr>
+<tr><td><code>focus_bars</code></td><td><code>bars.focus</code></td></tr>
+<tr><td><code>open_snippets</code></td><td><code>snippets.open</code></td></tr>
+<tr><td><code>rename_tab</code></td><td><code>tab.rename</code></td></tr>
+<tr><td><code>close_tab</code></td><td><code>tab.close</code></td></tr>
+<tr><td><code>context_menu</code></td><td><code>menu.context</code></td></tr>
+<tr><td><code>show_shortcuts</code></td><td><code>shortcuts.show</code></td></tr>
+<tr><td><code>reopen_closed</code></td><td><code>reopen.closed</code></td></tr>
+<tr><td><code>toggle_bookmark</code></td><td><code>bookmark.toggle</code></td></tr>
+<tr><td><code>prev_bookmark</code></td><td><code>bookmark.prev</code></td></tr>
+<tr><td><code>next_bookmark</code></td><td><code>bookmark.next</code></td></tr>
+<tr><td><code>toggle_evidence_log</code></td><td><code>case.evidence.toggle</code></td></tr>
+<tr><td><code>pause_automatic</code></td><td><code>rules.pause</code></td></tr>
+<tr><td><code>open_case</code></td><td><code>case.open</code></td></tr>
+<tr><td><code>toggle_runbooks</code></td><td><code>runbooks.toggle</code></td></tr>
+<tr><td><code>job_overview</code></td><td><code>jobs.overview</code></td></tr>
+<tr><td><code>toggle_presentation</code></td><td><code>presentation.toggle</code></td></tr>
+<tr><td><code>switch_workspace</code></td><td><code>workspace.switch</code></td></tr>
+<tr><td><code>toggle_host_cockpit</code></td><td><code>cockpit.toggle</code></td></tr>
+<tr><td><code>toggle_files</code></td><td><code>files.toggle</code></td></tr>
+<tr><td><code>toggle_ai</code></td><td><code>ai.toggle</code></td></tr>
+<tr><td><code>insert_password</code></td><td><code>filler.insert</code></td></tr>
+<tr><td><code>toggle_plugin_panel</code></td><td><code>panel.plugin.toggle</code></td></tr>
+<tr><td><code>clipboard_history</code></td><td><code>clipboard.history</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>Commands that had no shortcut in 2.x (the palette and menu entries) are new ids: <code>terminal.reset</code>,
+<code>edit.copy.markdown</code>, <code>selection.compare.mark</code>, <code>scrollback.save</code>, <code>bookmark.show</code>, <code>tmux.connect</code>,
+<code>case.new</code>, <code>soc.decode</code>, <code>soc.iocs.find</code>, <code>preview.open</code>, <code>preview.find</code>, <code>broadcast.start.tab</code>, <code>ai.log</code>, <code>layout.save.tab</code>, <code>workspace.save</code>, <code>info.whats-new</code>,
+<code>tab.pin.toggle</code>, <code>tab.close.others</code>, <code>relay.share.pane</code>, <code>tunnels.vpn</code> (2.x: <code>vpn.pane</code>), <code>blocks.copy-output</code>, …; all of them
+show up in the palette and in Settings → General → Keyboard shortcuts, where they can be given a chord.
+<code>[menu] hidden</code> uses the same ids (<code>pane.split.down</code>, <code>blocks.run-again</code>).</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="command-palette.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="snippets.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="command-palette.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="snippets.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr-ef4e11c1.min.js"></script>
+        <script src="mark-09e88c2c.min.js"></script>
+        <script src="searcher-09f2665d.js"></script>
+
+        <script src="clipboard-1626706a.min.js"></script>
+        <script src="highlight-abc7f01d.js"></script>
+        <script src="book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

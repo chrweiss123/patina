@@ -1,0 +1,564 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Security review of 3.0 - Patina handbook</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="How to install and use the Patina terminal.">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="favicon-8114d1fc.png">
+        <link rel="stylesheet" href="css/variables-8adf115d.css">
+        <link rel="stylesheet" href="css/general-e96d0476.css">
+        <link rel="stylesheet" href="css/chrome-d279d366.css">
+        <link rel="stylesheet" href="css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex-127caaaa.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc-8688285d.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Patina handbook</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/chrweiss123/patina" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="security-review-of-30"><a class="header" href="#security-review-of-30">Security review of 3.0</a></h1>
+<p>This page has two parts: the first review (F1 to F10) and the second
+review (the entries A, B, W and R), made later by a different reviewer who attacked the whole as an
+outsider, including the CI and release workflows and the runner of the build machine.</p>
+<h2 id="first-review"><a class="header" href="#first-review">First review</a></h2>
+<p>This is the first independent review of the 3.0 rebuild. The reviewer did not write the code and
+worked against it: every area was read, and wherever a defence could be tested, an attack test
+was written that fails when the defence is missing. The tests stay in the test suite as
+regression tests. This page lists what was looked at, what was found, what was fixed and what is
+left.</p>
+<h3 id="scope"><a class="header" href="#scope">Scope</a></h3>
+<ol>
+<li>The rights engine (<code>patina-rights</code>) and the app side of it (<code>rights_app</code>, <code>rights_gate</code>,
+<code>rights_store</code>, the policy).</li>
+<li>The plugin host (WebAssembly and Lua), the plugin store, the package format, signatures and
+the network function.</li>
+<li>The Lua sandbox.</li>
+<li>The dock points: marks, hover cards, panes, bars, menus, settings pages, data channels,
+events, command names and shortcuts.</li>
+<li>Modules and <code>modules.toml</code>.</li>
+<li>The new file formats and readers: <code>inventory.json</code>, <code>rights.toml</code>, <code>settings.toml</code>, layout
+pages in <code>session.json</code>, bars and modules files, the file preview readers, the <code>ssh_config</code>
+<code>Include</code> walk.</li>
+<li>The cryptography that 3.0 touches: the hybrid signature (Ed25519 and ML-DSA-87), key handling
+and the trust-on-first-use key store.</li>
+</ol>
+<h3 id="method"><a class="header" href="#method">Method</a></h3>
+<ul>
+<li>Reading of the code against the claims in <code>rights.md</code>, <code>policy.md</code>, <code>modules.md</code> and the
+plugin security page: each sentence that says “never” or “always” was turned into an attack.</li>
+<li>Attack tests with hostile input: patterns, case and Unicode tricks in resources, grants that
+outlive their plugin, replayed one-use answers, hostile files, plugins built in the tests from
+source (WebAssembly text and Lua text) that try every import, loop, allocate or hold the worker.</li>
+<li>Questions asked for each dock point: which right does it need, who draws what the user sees,
+what does it cost when a plugin makes it as large as the limits allow.</li>
+<li>No real network and no real <code>ssh</code> in any test.</li>
+</ul>
+<h3 id="findings"><a class="header" href="#findings">Findings</a></h3>
+<p>Severity is the reviewer’s view of the damage if the weakness were used, not of how likely it is.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>#</th><th>Severity</th><th>Where</th><th>Status</th></tr>
+</thead>
+<tbody>
+<tr><td>F1</td><td>Medium</td><td><code>never</code> rule for a name did not forbid the name with a port</td><td>fixed</td></tr>
+<tr><td>F2</td><td>Medium</td><td>events and other checks used the consent only, not the engine</td><td>fixed</td></tr>
+<tr><td>F3</td><td>Medium</td><td><code>pane.send</code> could type a single line without showing it</td><td>fixed</td></tr>
+<tr><td>F4</td><td>Low</td><td>the memories of one WebAssembly call had no common limit</td><td>fixed</td></tr>
+<tr><td>F5</td><td>Low (availability)</td><td>one plugin could hold the shared worker for nearly all the time</td><td>fixed</td></tr>
+<tr><td>F6</td><td>Low</td><td>grants of a plugin folder deleted outside Patina stayed in <code>rights.toml</code></td><td>fixed</td></tr>
+<tr><td>F7</td><td>Low</td><td>compiling a component could hold the shared worker, uninterruptibly</td><td>fixed</td></tr>
+<tr><td>F8</td><td>Low</td><td>a Markdown image path with <code>..</code> or through a linked folder left the document’s folder</td><td>fixed</td></tr>
+<tr><td>F9</td><td>Low</td><td>a one-use grant without a resource answered a question about any resource</td><td>fixed</td></tr>
+<tr><td>F10</td><td>Low</td><td>events showed host names, folders and rule text in clear in presentation mode</td><td>fixed</td></tr>
+</tbody>
+</table>
+</div>
+<p><strong>F1, a <code>never</code> entry without a port.</strong> <code>never = ["net.fetch=evil.example"]</code> compared the entry
+with the resource <code>evil.example:443</code> as a whole and did not match, so the one resource the policy
+forbids was open. Fix: a <code>never</code> entry for a name without a port forbids the name with every
+port (<code>forbidden_matches</code> in <code>patina-rights</code>). <code>only</code> stays exact, port included, because a list
+of allowed targets must not grow by itself. Tests: <code>a_forbidden_name_stays_forbidden_with_a_port</code>
+and <code>crates/patina-rights/tests/attacks.rs</code>.</p>
+<p><strong>F2, checks that looked at the consent only.</strong> Delivering events to a plugin, the right to read
+a pane for the <code>command</code> and <code>values</code> of a rule event, the <code>{match}</code> argument of a hover card,
+the filter of the command registry and the check before a command runs asked “did the user
+approve this plugin at install time” and not “does the engine allow it now”. A policy <code>deny</code> or
+<code>ceiling</code>, or a revoke on the Rights page, therefore did not stop a plugin from receiving pane
+or host events, contrary to the statement that every call is checked again. Fix: the gate
+answers with the consent and the engine (<code>Engine::permits</code>, a decision that asks nothing and
+writes no log line). Test:
+<code>what_is_delivered_without_a_call_stops_when_the_policy_or_the_user_says_so</code>.</p>
+<p><strong>F3, <code>pane.send</code> and the text.</strong> The one-use answer to a <code>pane.send</code> question named the pane and
+not the text. For a single line sent to a pane without a live program, Patina typed the text
+without showing it. Fix: every text a plugin sends goes to the user whole, in the card of the
+password guard with the plugin named, before anything is typed. Test:
+<code>text_a_plugin_sends_always_waits_for_the_user_with_the_whole_text</code>.</p>
+<p><strong>F4, WebAssembly memories.</strong> The limit applied to each memory, so a component with eight
+memories could take eight times the budget. Fix: the memories of one call share one budget. Test:
+<code>several_memories_share_one_memory_budget</code>.</p>
+<p><strong>F5, the worker.</strong> All plugins share one worker thread. A plugin that always used just under
+the time limit of a call was never counted as failing, and every other plugin waited behind it.
+Fix: the time a plugin held the worker is added up; more than 15 of the last 30 seconds stops the
+plugin with a reason that the user sees. Tests:
+<code>a_timed_call_tells_how_long_the_plugin_ran_and_not_how_long_it_waited</code> and
+<code>a_plugin_that_holds_the_worker_for_half_the_time_is_stopped</code>.</p>
+<p><strong>F6, grants of a vanished plugin.</strong> Grants are dropped when a plugin is removed or switched off
+in Patina. A folder deleted by hand left <code>Always</code> grants in <code>rights.toml</code>, and a new plugin with
+the same id (ids are free to take) would have started with them. Fix: after every complete
+listing of the installed plugins, the stored grants of plugins that are not installed are
+dropped. A listing with problems does not drop anything. Test:
+<code>the_grants_of_a_plugin_whose_folder_is_gone_do_not_wait_for_the_next_plugin_of_that_name</code>.</p>
+<p><strong>F7, compile time.</strong> A component of up to 16 MiB was compiled on the worker, and a compile
+cannot be interrupted, so a component made to compile for a very long time stopped every other
+plugin. Fix: the compile runs on a helper thread of its own with a wall-clock limit of 60
+seconds; past it the plugin is refused with a clear reason, and the worker is never involved.
+Compiles within their limit run side by side (Patina starts all enabled plugins at once); while one that ran past the limit still runs, no new one starts, so a hostile package cannot pile up threads. The offline check (<code>patina --plugin-tool verify</code>) and the install review use the same bounded compile. Tests:
+<code>a_compile_that_takes_too_long_is_refused_and_never_holds_the_worker</code> and
+<code>a_compile_that_panics_frees_the_next_one</code>, <code>the_offline_check_ends_by_the_same_time_limit_and_nothing_starts_while_one_is_stuck</code> and <code>plugins_that_load_at_the_same_time_are_all_compiled</code>.</p>
+<p><em>The value of the limit.</em> The first value, 30 seconds, refused the official JavaScript example
+(a 13 MiB component: the JavaScript engine is in it): measured, one fast core of a release build
+needs 19 seconds for it, a slower machine more, and a debug build of the compiler seven minutes.
+A limit that refuses what the project ships is wrong for a user’s slow machine, and what it must
+stop is a component made to compile for minutes, which 60 seconds still does (the compile work
+is bounded by the 16 MiB size limit, so an abandoned compile ends by itself). Two measures made
+the real compile shorter, so the limit has room: the compile runs on all cores (wasmtime’s
+<code>parallel-compilation</code>; the same total work, so a hostile component takes the cores for a
+shorter time, not longer; 13 MiB: 19 s on one core, about 5 s on four), and the tests build the
+compiler (Cranelift) optimised (<code>[profile.dev.package.*]</code> in Cargo.toml). Test:
+<code>a_component_of_the_size_of_a_script_engine_loads_within_the_compile_limit</code> (3 MiB of
+generated functions; it fails with the old settings: 35 s against 30 s). Considered and not
+done: a cache of the compiled code on disk (loading it is <code>unsafe</code> in wasmtime and runs native
+code, so a changed file would run outside the sandbox; the data directory is not a trust
+boundary worth that), and the Winch baseline compiler (its code is slower on every call, and
+Cranelift is the backend that wasmtime tests and fuzzes most).</p>
+<p><strong>F8, Markdown images.</strong> The check let <code>../x.png</code> through, and a folder that is a link to
+somewhere else led out of the document’s folder (only a PNG is shown, but the file is not the
+document’s). Fix: a path with a <code>..</code> part is not an image path, and on the local disk the path
+must still be inside the folder of the document after every link on the way is resolved. A document on a remote host shows no images at all, because Patina cannot see the links on the way there. Tests:
+<code>local</code> in the Markdown tests and <code>an_image_never_comes_from_outside_the_folder_of_the_document</code> and <code>no_image_is_ever_read_from_a_remote_host</code>.</p>
+<p><strong>F9, one-use grants.</strong> A grant of one use that has no resource answered any resource of that
+subject and right. The app only makes such grants with the resource it asked about, so no path
+used it, but the engine no longer relies on that: a one-use grant answers exactly the resource it
+names (or none). Test: <code>a_once_answer_without_a_resource_is_not_a_pass_for_every_resource</code>.</p>
+<p><strong>F10, presentation mode and events.</strong> A plugin with <code>events.host</code> or <code>events.pane</code> got host
+names and folders in clear, and rule events carried the matched text, although the presentation
+mode masks the same names on the screen. Fix: while the mode is on, the host, the folder and the
+data text of every event are masked before the plugin gets them. No new right: a plugin that
+needs the real names has the mode switched off. Test:
+<code>the_names_in_an_event_are_masked_while_the_presentation_mode_is_on</code>.</p>
+<h3 id="checked-without-a-finding"><a class="header" href="#checked-without-a-finding">Checked without a finding</a></h3>
+<ul>
+<li><strong>Rights engine.</strong> Strictest wins in every order of <code>deny</code>, <code>ceiling</code>, <code>lock</code>, <code>only</code>, <code>never</code>
+and grants; case and Unicode in right names (unknown right, refused); <code>Once</code> is used up by the
+first request and does not match another resource; a grant for one subject kind does not leak to
+another (a Lua script does not use the grants of its WebAssembly plugin); rights the catalogue
+does not allow to be granted are skipped when <code>rights.toml</code> is read; the clock never runs
+backwards; the log keeps neither the reason nor the text of a command. The question queue is
+bounded (32, four per subject), answers that allow count only 600 ms after the card came up
+and again after the window got the focus.</li>
+<li><strong><code>rights.toml</code>.</strong> Size and record limits, atomic write with mode 600, a broken file is set
+aside as <code>.broken</code>, a hostile file gives no more than the defaults.</li>
+<li><strong>Plugin ids and names.</strong> Ids are <code>[a-z0-9-]</code>, so <code>plugin.&lt;id&gt;.&lt;name&gt;</code> cannot be spelled by
+another plugin. A plugin never takes a shortcut that is in use.</li>
+<li><strong>Network function.</strong> Only names the user approved, https only, no IP literal, no redirect
+followed, a header allow-list, secrets added by Patina and removed from the answer. Because the
+certificate must match the approved name, a name that resolves to an inner address gets no
+answer from a server without that certificate.</li>
+<li><strong>Packages.</strong> Archive reader (traversal, links, duplicates, sizes and counts), hybrid signature
+(both signatures must verify, no downgrade), trust on first use, repository rollback and index
+tampering, the install in two renames, the consent file. Plugins of API 1 to 6 are refused with
+a text that says what to do.</li>
+<li><strong>Lua.</strong> The existing suite was read and extended: an error value or a table with metamethods
+(<code>__tostring</code>, <code>__index</code>, <code>__len</code>, <code>__pairs</code>) that loops when the host reads it is stopped by
+the instruction limit.</li>
+<li><strong>Dock points.</strong> Each point has its own right. Plugin texts are drawn by Patina in its own
+frame with the plugin named. The scan for marks is bounded (256 rows per frame, 1024 columns, 64
+rules, 32 marks per row) and the pattern is a subset a linear engine compiles. Settings with a
+secret are not returned by <code>setting_get</code>. Secrets are bound to the plugin that stored them.</li>
+<li><strong>Modules.</strong> A switched-off module stops its work and its listeners; <code>modules.toml</code> is bounded
+(64 KiB, 512 entries) and where an entry is repeated the stricter one wins.</li>
+<li><strong>Readers.</strong> <code>ssh_config</code> <code>Include</code> (real path under the home folder or <code>/etc/ssh</code>, no links,
+1 MiB per file, 256 files, depth 16, loops found), the preview reader (regular files only, no
+<code>/proc</code>, bounded reads), settings files, layout pages (nodes, depth, pages, state bytes).</li>
+<li><strong>Cryptography.</strong> Both signatures of the hybrid scheme cover the same composite message;
+secret key material is zeroed on drop; no comparison of secrets with <code>==</code>.</li>
+</ul>
+<h3 id="residual-risks"><a class="header" href="#residual-risks">Residual risks</a></h3>
+<ul>
+<li><strong>The user clicks “allow”.</strong> A plugin that asks for <code>net.fetch</code> to a name and <code>pane.read</code>
+can send what it reads to that name. The policy keys <code>only</code> and <code>never</code> close that for
+organisations; for a person the card is the defence.</li>
+</ul>
+<h2 id="second-review"><a class="header" href="#second-review">Second review</a></h2>
+<p>The second review did not read the first one’s conclusions as given: every area was attacked
+again with new tests (plugin packages and hostile components, the first start with
+interrupted runs, every file and message parser with inputs made to be slow or deeply
+nested, the workflows and the runner’s scripts). The tests stay as regression tests. Test
+attacks ran only against fixtures made in the tests: no real network, host or runner.</p>
+<h3 id="scope-1"><a class="header" href="#scope-1">Scope</a></h3>
+<p>Everything of the first review, and in addition: the first start (<code>first_start.rs</code>), the updater,
+the AI provider code, the relay and share messages, secrets and presentation mode in logs and
+errors, the pane types of plugins with embedded terminals, the package install paths, the
+workflows (<code>ci.yml</code>, <code>checks.yml</code>, <code>release.yml</code>, <code>docs.yml</code>, <code>nightly.yml</code>) and the self-hosted
+runner (<code>ci/runner/</code>).</p>
+<h3 id="findings-1"><a class="header" href="#findings-1">Findings</a></h3>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>#</th><th>Severity</th><th>Where</th><th>Status</th></tr>
+</thead>
+<tbody>
+<tr><td>A1</td><td>Medium (availability)</td><td>one plugin call could queue millions of requests to the interface</td><td>fixed</td></tr>
+<tr><td>A2</td><td>Low/Medium</td><td>a plugin could name itself like Patina or another plugin</td><td>fixed</td></tr>
+<tr><td>A3</td><td>Low/Medium</td><td>a hover card did not name its plugin</td><td>fixed</td></tr>
+<tr><td>A4</td><td>Medium</td><td>an unsigned or re-keyed package kept the consent of the earlier one</td><td>fixed</td></tr>
+<tr><td>A5</td><td>Low/Medium</td><td>a new plugin inherited the data and the saved token of an earlier one of its id</td><td>fixed</td></tr>
+<tr><td>A6</td><td>Low/Medium (availability)</td><td>all enabled plugins compiled at once</td><td>fixed</td></tr>
+<tr><td>B1</td><td>Low (data loss)</td><td>a first start cut off halfway set the new 3.0 folders aside at the next start</td><td>fixed</td></tr>
+<tr><td>W1</td><td>Low/Medium</td><td>a tag on a commit outside <code>main</code> was signed and published as a release before any check</td><td>fixed</td></tr>
+<tr><td>R1</td><td>Medium (CI)</td><td>what a job of the self-hosted runner left behind survived the hooks</td><td>fixed</td></tr>
+<tr><td>R2</td><td>Medium (CI)</td><td>a job could change the runner it runs on and so the result of later runs, a tag run included</td><td>fixed for releases, see the residual risk</td></tr>
+</tbody>
+</table>
+</div>
+<p><strong>A1, requests to the interface.</strong> Toasts, clipboard copies, custom events, refreshes,
+subscriptions and settings went through an unbounded queue, and a changed setting wrote the
+settings file every time. A Lua loop queued far more than the 256 requests the interface takes
+per tick. Fix: sliding limits for each plugin (toasts and clipboard copies: 10 per 10 seconds;
+events, refreshes, subscriptions and changed settings: 200 per 10 seconds); a refused call is
+answered with <code>Unavailable</code>. Test: <code>a_plugin_that_makes_noise_cannot_fill_the_queue_of_the_ui</code>.</p>
+<p><strong>A2, names.</strong> The title of a plugin is its own choice. Toasts, errors, the pane title and the
+question of the password guard showed only the title. Fix: <code>Title (id)</code> everywhere (the id is the
+folder name and cannot be taken twice). Test:
+<code>a_title_never_stands_without_the_id_that_cannot_be_chosen_twice</code>.</p>
+<p><strong>A3, hover cards.</strong> A hover card of a plugin looked like one of Patina. Every card now ends with
+the line “From the plugin “Title (id)””. Test: <code>a_hover_card_names_its_plugin_and_a_title_cannot_hide_it</code>.</p>
+<p><strong>A4, consent of an unsigned package.</strong> The “danger” question of an unsigned or re-keyed package
+(<code>Trust::Unsigned</code>, <code>Trust::Changed</code>) installed it with the rights and targets of the plugin it
+replaced (<code>Need::Keep</code>): one click that carried over everything. These packages now decide every
+right again (<code>Need::Fresh</code>). Test: <code>a_changed_or_missing_signature_needs_an_explicit_yes</code>.</p>
+<p><strong>A5, what an earlier plugin left.</strong> When the folder of a plugin was deleted outside Patina, its
+store and setting values stayed for a new plugin of the same id, and the saved token of an
+unsigned plugin is bound to the attribute <code>unsigned</code>, so any unsigned plugin of that id could
+read it. Fix: a fresh install with nothing installed under the id removes the store and values
+first; for an unsigned or re-keyed package the keyring slots of its secret settings are deleted
+before the install, and when the keyring is there but the deletion fails, nothing is installed.
+Tests: <code>a_new_plugin_does_not_inherit_the_data_of_an_earlier_one_of_the_name</code> and
+<code>the_token_of_an_earlier_plugin_is_forgotten_for_a_package_nobody_vouches_for</code>.</p>
+<p><strong>A6, compiles.</strong> With all plugins compiling at once (F7) a large component takes about 1 GiB
+of memory each, so a few of them could use up a small machine. At most two components compile at
+the same time; the others wait for their turn within their time limit and are then refused as
+busy. Test: <code>only_a_few_compiles_run_at_once_and_the_others_wait_their_turn</code>.</p>
+<p><strong>B1, first start cut off.</strong> The renames go in the order data, state, cache, config. After a
+failure (a read-only parent, for example) the start returned at once, without the fresh folders
+and without the marker; 3.0 then wrote its own files into the new <code>data/patina</code>, and the next
+start took that folder for one of 2.x and set it aside as <code>patina.vor-3.0-2</code>: the user’s new data
+went aside without a word. Fix: after a failed rename the fresh folders of the folders already
+renamed are made anyway, each with a <code>.format-3</code> file that the search for old folders skips; the
+marker is written only when nothing failed. Test:
+<code>a_start_cut_off_halfway_never_renames_what_3_0_made_meanwhile</code>.</p>
+<p><strong>W1, tag outside main.</strong> The release job signed and created the GitHub release first;
+only the repository and PKGBUILD steps, after that, checked that the tag commit is on <code>main</code>. A
+tag on another branch (by someone with write access, and approved by mistake) gave a signed release
+without its repositories. Fix: the first step of the job fails when the commit is not on <code>main</code>
+(not in the dry run). The environment <code>release</code> with its manual approval stays the gate.</p>
+<p><strong>R1, what survives the hooks.</strong> The hooks of the runner removed the job folder with
+<code>rm -rf</code>. A job could leave a folder with mode 000 or 500 behind (a toolchain below it, for
+example): <code>rm -rf</code> of the owner fails on it, the hook said nothing, and the next job started
+with <code>RUSTUP_HOME</code> or <code>CARGO_HOME</code> holding the planted files. The downloaded actions
+(<code>_work/_actions</code>) also stayed between jobs, and the runner reads <code>.env</code> and <code>.path</code> of its own
+folder at every start. Fix: the hooks make the tree removable (<code>chmod -R u+rwX</code>) first; the start
+hook fails the job when a folder cannot be emptied; the actions are removed after a job; the
+start of the container removes <code>.env</code>, <code>.path</code> and the actions. <code>/run</code> of the container is
+<code>noexec</code> like <code>/tmp</code>, and IPv6 is off. Tests: <code>ci/test_runner.py</code> (with a planted tree of
+unreadable folders; it fails when the <code>chmod</code> is missing).</p>
+<p><strong>R2, the runner and the job share a user.</strong> The runner program and its credentials
+(<code>.credentials*</code> in <code>/work/runner</code>) live in the volume of the job and belong to its user, so a job
+that is hostile (a dependency whose build script runs in it) can read the credentials, change
+the runner until the next restart and report false results of later runs. No secret is within
+reach (the jobs there have none, the token reads only, the network is limited to ports 80 and
+443), but a green mark of a tag run could decide a release. Fix: tag runs and pull requests
+never use the self-hosted runners (<code>runs-on</code> of <code>checks.yml</code>; the test in <code>ci/test_runner.py</code>
+keeps it), so the checks of a release run on GitHub’s own machines. Pull requests, the manual
+runs and <code>workflow_call</code> from <code>ci.yml</code> were checked: a pull request never reaches a runner; the
+other triggers need write access.</p>
+<h3 id="checked-without-a-finding-1"><a class="header" href="#checked-without-a-finding-1">Checked without a finding</a></h3>
+<ul>
+<li><strong>Plugin packages.</strong> The reader refuses links, folders, extension headers, long names,
+prefixes, base-256 sizes and duplicates; names are lower-case ASCII without case collisions
+and without a NUL; the size is checked before the content is read; a changed hash list is
+found; the install is two renames; both signatures must verify over one composite message
+with a context, and a flip in either half fails.</li>
+<li><strong>Repositories.</strong> At most 500 entries and 1 MiB; strict fields; the key is pinned by its
+fingerprint; the index is signed with both signatures; <code>generated</code> must not go back; size,
+SHA-256, signer and manifest are checked at download; a downgrade over an installed plugin is
+refused; the URL is https with a DNS name and a limited set of paths.</li>
+<li><strong>Network function.</strong> https only, an approved name and port, no IP literal, no redirect, a
+header allow-list, gzip bodies capped at their limit, secrets removed from the body and from
+<code>Location</code>.</li>
+<li><strong>WebAssembly memory.</strong> A component with a shared memory is refused at load (the limit would
+not apply to it). Test: <code>a_shared_memory_does_not_escape_the_memory_budget</code>.</li>
+<li><strong>Parsers.</strong> Every file and message parser was run over 31 hostile shapes of about 1 MiB
+(deep nesting, tens of thousands of keys or tables, long strings, wide CSV, long <code>Include</code>
+lists) with a deadline of 20 seconds each: no panic, no hang, no stack overflow, nothing
+quadratic in the product (<code>fuzz/tests/hostile.rs</code>). libFuzzer ran 3 minutes on each of 20
+targets without a finding. One harness assertion that was too strict was corrected (not a
+defect of the product).</li>
+<li><strong>Updater.</strong> The release data, the name and the URL of the file must match exactly; the signature
+is checked first and its trusted comment must name the tag; a downgrade is refused also in the
+root step, which reads the package once, with <code>O_NOFOLLOW</code>, from a private folder.</li>
+<li><strong>AI providers.</strong> No redirect, bounded answers, the key only in the <code>Authorization</code> header,
+stripped from errors; URLs with a user part or a query are refused. The read-only check of the
+agent refused every form of execution, writing and killing that was tried (<code>find -exec*</code>,
+<code>sort -o</code>, <code>date -s</code>, <code>journalctl --vacuum*</code>, <code>ss -K</code>, abbreviations, globs).</li>
+<li><strong>Secrets.</strong> Bitwarden gets its session only through the environment after <code>env_clear</code>; the
+KeePass key file is opened without blocking and must be a regular file; no key, token or
+password in a log line; crash reports leave out formatted panic text; Debug of secret types
+is redacted; presentation mode covers every modal and panel (<code>present_cover.rs</code>).</li>
+<li><strong>Policy and files.</strong> The policy file is read through <code>openat</code> with a trust check and a broken
+one gives the strictest policy; every read is bounded; every write is atomic or <code>create_new</code>
+with mode 600.</li>
+<li><strong>Workflows.</strong> No <code>pull_request_target</code>, <code>workflow_run</code> or comment trigger; no value of an event
+is put into a script (names go through environment variables); every action is pinned by its
+commit; the only secrets are in <code>release.yml</code>, behind the approval of the environment; the
+default token reads only and the three jobs that write say so.</li>
+<li><strong>Runner container.</strong> No capability, no new privileges, read-only root, <code>/tmp</code> and <code>/run</code>
+<code>noexec</code>, no Docker socket, one volume, limits for processes, memory (without swap) and cores;
+the registration token is read from the standard input, used once and removed from the
+environment file; the egress rules refuse every private, link-local, multicast and carrier
+address and everything but ports 80 and 443 (and DNS to Quad9); the container may not reach
+the host.</li>
+</ul>
+<h3 id="residual-risks-1"><a class="header" href="#residual-risks-1">Residual risks</a></h3>
+<ul>
+<li><strong>A plugin the user trusts.</strong> Someone who accepts the question for an unsigned or re-keyed
+package and grants the rights trusts that code (the first review’s “allow” risk).</li>
+<li><strong>A repository list has no expiry.</strong> A rollback below the last seen <code>generated</code> is found, a stale
+list is not.</li>
+<li><strong>The runner, until it is one container per job.</strong> A hostile build script in a job of a
+branch or <code>main</code> can make the checks of that run report a false result, and read the credentials
+of the runner (they give jobs for the label <code>patina-ci</code>, which carry no secret). A release is not
+decided there. A runner per job (<code>--ephemeral</code>) closes it, but needs a registration token for every
+job, which no service here can hold safely; so it stays open on purpose and is the reason the
+tag runs are on GitHub’s machines.</li>
+</ul>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="rights.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="security-review-3.1.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="rights.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="security-review-3.1.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr-ef4e11c1.min.js"></script>
+        <script src="mark-09e88c2c.min.js"></script>
+        <script src="searcher-09f2665d.js"></script>
+
+        <script src="clipboard-1626706a.min.js"></script>
+        <script src="highlight-abc7f01d.js"></script>
+        <script src="book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

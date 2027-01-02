@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["open","save","take"],"type":["Error"]};

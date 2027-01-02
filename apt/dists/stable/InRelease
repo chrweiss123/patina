@@ -1,0 +1,39 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: amd64
+Codename: stable
+Components: main
+Date: Sat, 02 Jan 2027 10:20:30 +0000
+Description: Patina terminal (https://github.com/chrweiss123/patina)
+Label: Patina
+Origin: Patina
+Suite: stable
+MD5Sum:
+ a7d494a161246a9b40ce7162dcc1b9a0             2994 main/binary-amd64/Packages
+ dbc34ffeeb3ac706966f3082f991974d             1049 main/binary-amd64/Packages.gz
+SHA1:
+ 234d99b298a2d97f3e9b0985efe943c9eda3df0c             2994 main/binary-amd64/Packages
+ 6a753603fe623363275f6d1bd7029ae4aa2a52c2             1049 main/binary-amd64/Packages.gz
+SHA256:
+ b9725cad5a410339ea6fecd01f7798fefe9b1a40bc4fd7dbb6c27b319fa2c951             2994 main/binary-amd64/Packages
+ f8c5b2c2d4edd3240e5627f9e426edf6fc03b4bcab9fb7e46149d30970f48912             1049 main/binary-amd64/Packages.gz
+SHA512:
+ 5f85fbe240b49590bc82308277b2de1f10b95945bdec2de47217df412c3ad2e9e022020ecd7dbb4667e17b20dc9f79cb13642b78736146c268365022b227eb89             2994 main/binary-amd64/Packages
+ 78cda82995e25aa46a358b9e6477f89722afa690295470009708b3cc6a5d3574eef95089b37769ddbf1a565826d1a6a8e3d8cb3707178f17836ffb7e6cbdf232             1049 main/binary-amd64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCgAdFiEE2IQ7nliVZ+IwIGjirms/Rha7FjoFAms4z24ACgkQrms/Rha7
+FjraChAAnWdGiUelZ9291zDfAlPcjla9nZ3oqBIlxx4UGA/ITwO1I0r2vbCQa8RF
+bq4er0YcckUNbMpKB7SSZAt+uoFOYVxncgJc6j2hF7vy5GedDUSoRoA6NTpHXEj+
+u/RguGp4GkNIqPy/ml3hseqD/gqz7FKh83QrWfrXfTNFb682OwOFdr2jGkA9qjQf
+L3helLNuGP4EBzCbW0pEovkN7DpSBjWlXbZEMWHkYzVAZUISAmo07stxpO/OAulM
+rQqQFS4pUeQ277YEdK9iI6/j6CNL03ur65zGlz54z6bUSWt0aPDacTl+d5rKxj8+
+SScrlPFwirtK0ze0bBH4JP3ygeUQ4jXG94Sl37V0T19gu7KFE+n3E6wmtaFzo5wg
+wWWfwMmFxk4FPjsz8ATGdAVpfNIWxIl+qZ6QhVnQD4+Wmzf0+JM+mpKS2uHtUbei
+XE9jiK04YjHGJD8I4QZ0iu3OgUsShKLhKgWt5DVlLjYGvY7lAo2NKocV/rBnU0s9
+lhl8hLkHNU3RLvq9JQ/aGFrqgCpwRK8LJVsw0Os1dgTV91lOvLsDoiBXXOd3mKZz
+pmh5B04MdrPUobH7JZrZD5Kv6Kcv4bhpzlme++oSgYw3/XSSl8wNW2Z6/9eo6VYe
+6/UrI6ul6qNE8sYqtDFmbiTyW3TCCxyiPbAw2/5bn/SmjHXqLBU=
+=Vl7h
+-----END PGP SIGNATURE-----

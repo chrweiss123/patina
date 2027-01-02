@@ -1,0 +1,426 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>The vault format 2 - Patina handbook</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="How to install and use the Patina terminal.">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="favicon-8114d1fc.png">
+        <link rel="stylesheet" href="css/variables-8adf115d.css">
+        <link rel="stylesheet" href="css/general-e96d0476.css">
+        <link rel="stylesheet" href="css/chrome-d279d366.css">
+        <link rel="stylesheet" href="css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex-127caaaa.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc-8688285d.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Patina handbook</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/chrweiss123/patina" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="the-vault-format-2"><a class="header" href="#the-vault-format-2">The vault format 2</a></h1>
+<p>The encrypted secrets vault of Patina 3.1: the file, the keys, the guarantees and the API for the
+code that uses it. The code is <code>src/modules/secrets/vault2/</code>; this page is what a reviewer needs to
+check it against. (The vault of 3.0, format 1, is described in <a href="formats.html">Files and formats</a>; it is
+read only once, to import it, and never changed.)</p>
+<h2 id="in-ten-lines"><a class="header" href="#in-ten-lines">In ten lines</a></h2>
+<ol>
+<li>One file, no names in the clear: a 27-byte preamble, a 21-byte state, the locks, one sealed record
+per entry, and a 64-byte HMAC-SHA-512 seal over everything before it.</li>
+<li>A random 256-bit <strong>vault key</strong> (VK, from the kernel) is the root. Nothing is derived from the password
+but the key of a lock.</li>
+<li>Each <strong>lock</strong> holds its own copy of the VK, sealed: a password lock (Argon2id, plus the secret of
+a second factor if the lock has one), a recovery lock (a 256-bit code). One lock per security key.</li>
+<li>Every entry has its own sub-keys: HKDF-SHA-512 over the VK with a fresh 256-bit salt and the info
+<code>vault id || entry id || purpose</code>. A key encrypts one message only.</li>
+<li>Ciphers: XChaCha20-Poly1305 (default), AES-256-GCM-SIV, or the cascade of both with independent keys.</li>
+<li><strong>Key commitment, always:</strong> an HMAC-SHA-512 over aad, salt, nonce, length and ciphertext with its own
+sub-key, checked in constant time before anything is decrypted.</li>
+<li>The preamble is the associated data of every wrap and every record; the seal covers the state, the
+lock table and all records (no record can be swapped, dropped, added or cut off).</li>
+<li>Argon2id presets Standard 256 MiB x 3, <strong>High 1 GiB x 4 (default)</strong>, Maximum 2 GiB x 6, Custom; floor
+64 MiB x 3 on every read and write, ceiling 4 GiB x 16 x 8 lanes; the parameters are checked before any
+key work and against the memory of the machine.</li>
+<li>A monotonic <strong>counter</strong> in the file (authenticated) and in the OS keyring: an older file is refused. The
+<strong>mark</strong> (the strongest KDF the vault has had) cannot be lowered without saying so.</li>
+<li>Keys live in locked, wiped memory (<code>mlock</code>, <code>MADV_DONTDUMP</code>, zeroize), the process has no core dumps,
+nothing secret is printed or logged.</li>
+</ol>
+<h2 id="the-file"><a class="header" href="#the-file">The file</a></h2>
+<p>All numbers are big-endian. <code>[n]</code> is n bytes.</p>
+<pre><code class="language-text">preamble  "PTNVAULT" | u16 2 | [16] vault id | u8 cipher (1 XChaCha20-Poly1305, 2 AES-256-GCM-SIV, 3 cascade)
+state     u64 counter | u32 mark memory KiB | u32 mark passes | u32 entry count | u8 lock count
+locks     per lock:   u16 header length | header | u16 blob length | blob (the sealed VK)
+records   per entry:  u32 length | [16] entry id | sealed entry
+seal      [64] HMAC-SHA-512(seal key, every byte before it)
+</code></pre>
+<p>Nothing may follow the seal. At most 16 locks, 4096 entries, 16 MiB. The vault id stays for the life of
+the vault (also across a new vault key); entry ids are random and stay with the entry.</p>
+<p><strong>Lock header</strong> (these bytes are authenticated by the blob’s seal): <code>u8 kind</code> (1 password, 2 recovery) |
+<code>[16] lock id</code> | <code>i64 created</code> | <code>u8 label length</code> | label (UTF-8, at most 64 bytes, shown to the user, not
+secret) and, for a password lock: <code>u8 1</code> (Argon2id 1.3) | <code>u32 memory KiB</code> | <code>u32 passes</code> | <code>u8 lanes</code> |
+<code>[32] salt</code> | <code>u8 factor</code> (0 none, 1 FIDO2 hmac-secret, 2 key file) and, if not 0, <code>u16 length</code> (1 to 1100)
+and the factor’s descriptor (opaque to this format: the credential id and salt of the key).</p>
+<p><strong>Sealed blob</strong> (every wrapped key and every entry):</p>
+<pre><code class="language-text">[32] salt | nonce(s) | u32 ciphertext length | ciphertext (with tag(s)) | [64] commitment
+nonces: 24 bytes (XChaCha20-Poly1305), 12 (AES-256-GCM-SIV), 36 (cascade: 24 inner, then 12 outer)
+</code></pre>
+<p><strong>Entry plaintext</strong> (before sealing): the fields of the 3.0 entry for one entry (name, value, user name,
+note, approval, times, “used in”), zero-padded to a multiple of 256 bytes. Decoding checks every limit and
+accepts one encoding only.</p>
+<h2 id="keys"><a class="header" href="#keys">Keys</a></h2>
+<pre><code class="language-text">VK            32 random bytes (kernel), never stored in the clear
+sub-keys      HKDF-SHA-512(salt = blob salt, ikm = master key, info = "patina vault v2\0" || vault id || blob id || purpose)
+              purpose: "enc" | "enc-inner" | "enc-outer" | "commit"
+password key  HKDF-SHA-512(salt = lock id, ikm = Argon2id(password, salt, params) [|| factor secret],
+              info = "patina vault v2 lock key\0" || ("password" | "password+factor") || 0x00 || vault id || lock id)
+recovery key  the same with ikm = the 32 bytes of the recovery code and the purpose "recovery"
+seal key      HKDF-SHA-512(salt = vault id, ikm = VK, info = "patina vault v2 file seal\0")
+aad           wrap:   preamble || lock header || "lock"        (blob id = lock id)
+              record: preamble || entry id || "entry"          (blob id = entry id)
+commitment    HMAC-SHA-512(commit sub-key, label || u64 aad length || aad || salt || nonce(s) || u32 length || ciphertext)
+</code></pre>
+<p><strong>Nonce bound.</strong> Each sealed blob gets a fresh random 256-bit salt, so its sub-keys are unique; a (key,
+nonce) pair is therefore used for one message only, and the random 192-bit (or 96-bit) nonce is a second,
+independent guard. Two blobs share a key only if their salts collide: below 2^-177 for 2^40 blobs. Even a
+repeated nonce would cost AES-GCM-SIV nothing but equality of identical messages.</p>
+<p><strong>Why the commitment.</strong> Poly1305 and POLYVAL do not commit to the key: a ciphertext can be built that
+opens under two keys. The commitment tag is checked first and in constant time, so a blob opens under one
+key only and a changed byte never reaches a cipher. Every failure is the same error to the caller (“wrong
+password, recovery code or security key, or the file was changed”).</p>
+<h2 id="locks-and-factors"><a class="header" href="#locks-and-factors">Locks and factors</a></h2>
+<ul>
+<li><strong>Password lock:</strong> Argon2id (RFC 9106, v1.3) of the password with the lock’s salt and parameters, then
+HKDF as above. With a <strong>second factor</strong> the 32-byte secret of the factor (FIDO2 <code>hmac-secret</code> output) is
+mixed in by the HKDF, so password and factor are both needed; each security key has a lock of its own,
+sealed the same way (all password locks of a vault share salt and parameters, which the parser enforces: one Argon2id
+run opens or changes all of them, and a file cannot make Patina run it once per lock).</li>
+<li><strong>Recovery lock:</strong> 256 random bits, shown once as 14 groups of four base32 characters (52 for the key,
+4 for a checksum). HKDF only; the code is not a password.</li>
+<li><strong>Change preset = re-seal the password locks</strong> (the VK and the entries stay). A lock whose
+factor is not at hand cannot be re-sealed: the call fails and names it, or (explicitly) drops it.</li>
+<li><strong>New key (<code>rekey</code>)</strong> = new VK, every entry sealed again, every lock sealed again (the recovery code
+is new; <code>ChangeOptions::recovery</code> makes one also for a vault without): for a cipher change or a suspected
+leak, and in the same step as every change of who can open the vault (a new password, the first factor,
+a removed lock, a new recovery code: <code>session/ops.rs</code>), so the VK in a copy from before does not open the
+vault of today. The file is replaced atomically, read back and compared
+entry by entry; the old file stays as <code>&lt;vault&gt;.prev</code> until then. Copies of this vault that older, unfinished
+rekeys left are removed when they are older than the vault (lower counter); a copy with the bytes of the vault is
+used as this rekey’s copy, so crashed rekeys in a row do not pile up.</li>
+</ul>
+<h2 id="protections"><a class="header" href="#protections">Protections</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Attack</th><th>Protection</th></tr>
+</thead>
+<tbody>
+<tr><td>Change a byte, drop/swap/add a record or a lock, truncate</td><td>seal (HMAC-SHA-512 under a VK-derived key) and per-blob commitments</td></tr>
+<tr><td>Weaker parameters in a lock</td><td>floors on read and write; the mark (authenticated) and the keyring’s copy; a lock below the mark is refused unless the user lowers it on purpose</td></tr>
+<tr><td>Old file put back</td><td>counter in the file (authenticated) and in the keyring; older = <code>Rollback</code> error, accepted only on purpose</td></tr>
+<tr><td>Hostile parameters (memory bomb)</td><td>ceiling checked before the first key work; the memory is checked against <code>MemAvailable</code>; allocation failure is an error, never an abort</td></tr>
+<tr><td>Wrong key opens a ciphertext (partitioning oracle)</td><td>key commitment, checked before decryption</td></tr>
+<tr><td>Memory disclosure</td><td>keys in <code>mlock</code>ed, <code>MADV_DONTDUMP</code> pages, wiped on drop; process undumpable (<code>PR_SET_DUMPABLE 0</code>, soft <code>RLIMIT_CORE</code> 0)</td></tr>
+<tr><td>Two Patinas writing</td><td><code>&lt;vault&gt;.lock</code> and a digest check (<code>ChangedElsewhere</code>)</td></tr>
+</tbody>
+</table>
+</div>
+<p>The first file a keyring sees of a vault is trusted (it learns the counter then). The counter protects
+against an attacker who can write the file but not the keyring. Without a keyring
+(<code>KeyringState::Missing</code>) only the file’s own counter and mark exist and an old copy cannot be told; the
+UI shows that warning. A restore from a backup writes a counter above everything seen, it never lowers
+the keyring.</p>
+<p><strong>Limits.</strong> Argon2’s working memory is wiped but too large to lock; the lanes are computed one after
+another by the library (they change the result, not the speed); the sub-keys of one entry are wiped but
+live on the stack for microseconds; the recovery code opens the vault without password and factor (its
+purpose).</p>
+<h2 id="api-for-the-settings-page-the-command-line-and-the-device-code"><a class="header" href="#api-for-the-settings-page-the-command-line-and-the-device-code">API (for the settings page, the command line and the device code)</a></h2>
+<p>All blocking calls (Argon2id, a security key) belong off the UI thread.</p>
+<pre><code class="language-rust">let env = Env::system();                                  // limits + keyring (tests: Env::new(policy, counters))
+let (mut vault, code) = Vault::create(env, &amp;path, &amp;password, Cipher::XChaCha20Poly1305,
+                                      Preset::DEFAULT.params(lanes_here()), None, "")?;   // `code`: show once
+let vault = Vault::open(env, &amp;path, Credential::Password { password: &amp;pw, factors: &amp;source },
+                        OpenOptions::default())?;          // or Credential::Recovery(&amp;code)
+vault.put(name, NewEntry { .. })?;  vault.get(&amp;name);  vault.entries();  vault.remove(&amp;name)?;  // written at once
+vault.change_password(Some(&amp;current), &amp;new, Preset::High.params(lanes_here()), &amp;source, ChangeOptions::default())?;
+vault.add_factor_lock(NewFactor { reference, secret }, "YubiKey, blue")?;   // needs the password session
+vault.remove_lock(&amp;id)?;  vault.verify_recovery(&amp;code);      // a new recovery code: rekey, ChangeOptions { recovery: true, .. }
+vault.rekey(Some(&amp;current), &amp;password, Some(Cipher::Cascade), &amp;source, ChangeOptions::default(), &amp;mut |p| {})?;
+vault.backup(&amp;dir, &amp;BackupLocks::All)?;   Vault::restore(env, &amp;file, &amp;target, credential, RestoreOptions::default())?;
+vault.status();                            // cipher, locks, counter, mark, keyring, entries, memory lock, hardening
+calibrate(params, &amp;Policy::CURRENT)?;      // how long Argon2id takes here (Duration)
+inspect_legacy(&amp;old)?;  migrate_legacy(env, &amp;old, &amp;new, &amp;pw, &amp;fido, cipher, params, &amp;mut |p| {})?;   // 3.0 vault</code></pre>
+<p><strong>Second factors</strong> (<code>session/factors.rs</code>, the application side). <code>FactorSource::secret(&amp;FactorRef) -&gt; Result&lt;FactorSecret, FactorError&gt;</code> is given the descriptor stored in a lock and returns the 32-byte
+secret. Two kinds exist:</p>
+<ul>
+<li><code>Fido2HmacSecret</code>: descriptor <code>version(1) | u16 id length | credential id | [65] public key | [32] salt</code>
+(credential id 1 to 900 bytes, an uncompressed P-256 point, strict: one encoding, nothing after it).
+The secret is the key’s <code>hmac-secret</code> answer for the salt, which needs a touch. The device work is the
+libfido2 command line client of the 3.0 vault (<code>vault/fido.rs</code>), whose assertions are verified (relying
+party, user presence flag, ES256 signature). No second CTAP2 stack was added: one client, already
+fuzzed. <code>session::factors::enroll_security_key</code> makes the credential (two touches) and the descriptor.</li>
+<li><code>KeyFile</code>: descriptor <code>version(1) | [32] salt</code>; secret = HKDF-SHA-512(salt, SHA-512(file contents),
+info <code>"patina vault v2 key file\0"</code>). <strong>No hash or id of the file is stored</strong>: it would let anyone with
+the vault file test guesses of the key file without the password. The path is never stored. A file
+must be a regular, non-empty file of at most 256 MiB.</li>
+</ul>
+<p>A <code>FactorSource</code> is asked only for locks that have a factor, after the locks without one failed.
+<code>session::factors::needs_spare_key</code> is true when exactly one security key lock exists. Adding the first
+factor removes the plain password locks (<code>add_plain_lock</code> is the way back: it adds one before the
+factor locks go).</p>
+<p><strong>Quick unlock</strong> (<code>session/quick/</code>) opens the vault with <code>Credential::VaultKey(&amp;key)</code>, a credential
+only the application’s quick unlock makes: the vault key unsealed from a blob that is stored at the
+idle lock (see <a href="secrets.html#quick-unlock">Secrets</a>). The blob is XChaCha20-Poly1305 with a key
+commitment; its additional data is a prefix, the vault id, the expiry and the boot id; its fresh key
+lives in the keyring or in the TPM (PCR 7 policy). <code>Vault::factors()</code> lists the factor references of
+the password locks (the “confirm and touch” level needs the credentials of every key).</p>
+<p><strong>Errors</strong> are <code>Error</code>; its <code>Display</code> is translated, the variants are for the UI (<code>Rollback</code>,
+<code>Downgrade</code>, <code>Memory</code>, <code>FactorsUnavailable</code>, <code>PasswordNeeded</code>…). No message contains a secret.</p>
+<h2 id="key-file-of-the-keepass-files"><a class="header" href="#key-file-of-the-keepass-files">Key file of the KeePass files</a></h2>
+<p>“Unlock with the vault” (see <a href="secrets.html#unlock-with-the-vault">Secrets</a>) keeps the composite keys of KeePass
+files in <code>&lt;vault&gt;.kdbx-keys</code>, <strong>not in the vault</strong>: a record of an unknown kind would make a Patina 3.1
+report the vault and every backup as damaged. Code: <code>vault2/keyfile.rs</code>.</p>
+<pre><code class="language-text">header   "PTNKKEYS" | u16 1 | [16] vault id
+sealed   one sealed blob, XChaCha20-Poly1305 (see above), of
+plain    u16 count | per key: u8 id length | id ("kdbx:" + 1 to 32 lowercase hex) | [32] key
+         ascending by id, zero padding to a multiple of 256 bytes
+key      HKDF-SHA-512(salt = vault id, ikm = VK, info = "patina vault v2 kdbx key file\0") is the master key
+         of the blob; blob id "kdbx key file"; aad = header || "kdbx keys"
+</code></pre>
+<p>At most 16 keys and 4096 bytes; the parser takes one encoding only. The file opens for the vault id in its header and
+the vault key that made it, and for nothing else. It is written atomically (600, in the 700 folder, under the writer
+lock of the vault), read only while the vault is unlocked, and sealed anew under the new key by <code>rekey</code>. Before it writes
+the vault, <code>rekey</code> seals the keys for the new key into <code>&lt;file&gt;.next</code> as well; when the file does not open (a crash between
+the vault write and the new seal of the file), the keys are read from that copy, and the next change of the keys puts them
+into the file. A file that does not open leaves the vault as it is; the next write keeps it as <code>&lt;file&gt;.old</code> and replaces
+it, unless the vault on the disk is no longer the one this Patina opened (another Patina gave it a new key): then nothing
+is written.</p>
+<h2 id="import-of-the-30-vault"><a class="header" href="#import-of-the-30-vault">Import of the 3.0 vault</a></h2>
+<p><code>inspect_legacy</code> says whether a file is a 3.0 vault (size, old parameters, whether it needs a security
+key). <code>migrate_legacy</code> keeps a copy <code>&lt;file&gt;.vor-3.1</code> (600, never overwritten), reads the old vault without
+writing to it, creates the new vault at another path with the same entries and times, reads the new file
+back from the disk and compares every entry. Only then does it return; on any failure the new file is
+removed and the old vault is untouched. The old file is never deleted.</p>
+<h2 id="tests"><a class="header" href="#tests">Tests</a></h2>
+<p><code>vault2/kat.rs</code> holds the known-answer tests (RFC 4231 HMAC-SHA-512, Wycheproof HKDF-SHA-512, the XChaCha20-
+Poly1305 vector of draft-irtf-cfrg-xchacha, RFC 8452 AES-256-GCM-SIV, RFC 9106 and the reference
+implementation’s Argon2id); <code>vault2/tests.rs</code> the properties (round trip, tampering with every byte,
+truncation, swaps, downgrade, rollback, cascade independence, re-wrap, rekey). The fuzz target <code>vault2</code>
+feeds the parser and the opening of records with arbitrary bytes.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="formats.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="export-import.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="formats.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="export-import.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr-ef4e11c1.min.js"></script>
+        <script src="mark-09e88c2c.min.js"></script>
+        <script src="searcher-09f2665d.js"></script>
+
+        <script src="clipboard-1626706a.min.js"></script>
+        <script src="highlight-abc7f01d.js"></script>
+        <script src="book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

@@ -1,0 +1,460 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Modules and dock points - Patina handbook</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="How to install and use the Patina terminal.">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="favicon-8114d1fc.png">
+        <link rel="stylesheet" href="css/variables-8adf115d.css">
+        <link rel="stylesheet" href="css/general-e96d0476.css">
+        <link rel="stylesheet" href="css/chrome-d279d366.css">
+        <link rel="stylesheet" href="css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex-127caaaa.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc-8688285d.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Patina handbook</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/chrweiss123/patina" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="modules-and-dock-points"><a class="header" href="#modules-and-dock-points">Modules and dock points</a></h1>
+<p>Every feature of Patina is a <strong>module</strong>. A module adds things to the window at fixed places, the
+<strong>dock points</strong>. A module that is switched off adds nothing: it is gone from menus, the command
+palette, the bars, the settings and the shortcuts. Its background work stops. Its data stays, so
+switching it on again brings everything back.</p>
+<p>Plugins are modules too (<code>plugin.&lt;id&gt;</code>), but you switch them on and off on the <strong>Plugins</strong> page,
+not here. They follow the same rules for dock points, plus one more: a plugin gets a dock point
+only when you have granted it the right for it.</p>
+<h2 id="switch-a-module-off"><a class="header" href="#switch-a-module-off">Switch a module off</a></h2>
+<p>Open <strong>Settings → Plugins &amp; modules → Modules</strong>. Every module is listed with its name, a short help, what it needs,
+what it adds and a switch. Only the built-in modules are listed.</p>
+<ul>
+<li>Turning a module off takes effect at once, with the window open. Its commands do not run any
+more (a shortcut of it reaches the program again, the command palette and the menus do not list
+it, a plugin or script that calls it is refused), its settings page section is gone and its
+background work stops (for example the clipboard history stops remembering copies). Its data and
+its settings values stay, so turning it on again brings everything back.</li>
+<li>A module that others need cannot go off alone. Before it goes, the page asks and names the
+modules that go with it (“Switching off “Clipboard history” also switches off: …”). A toast
+tells afterwards what was switched off.</li>
+<li>To switch a module on, the modules it needs must be on first. Patina never switches a module on
+by itself; it tells you which one to switch on (“Switch on first: …”).</li>
+<li>The Plugins page shows which dock points a plugin asked for and which it was refused.</li>
+</ul>
+<h3 id="modulestoml"><a class="header" href="#modulestoml">modules.toml</a></h3>
+<p>Your choice is kept in <code>modules.toml</code>, beside <code>config.toml</code>. It lists only the modules whose state
+differs from what the module brings, so a module that is new in a later version starts as it
+should.</p>
+<pre><code class="language-toml">version = 1
+
+[modules]
+"clipboard" = false
+"files" = false
+</code></pre>
+<p>The file is not trusted. It may be at most 64 KiB and hold 512 entries. An entry with a bad id or
+a value that is not <code>true</code> or <code>false</code> is dropped and counted in a start-up notice; a module named
+twice is off. A file with bad syntax, of another <code>version</code> or with too many entries is not read at
+all: it is renamed to <code>modules.toml.broken</code>, Patina starts with the defaults and says so. A module
+that you switched on but whose needs are off stays off, with a notice. The file is written
+atomically with mode 600.</p>
+<h2 id="what-a-module-adds"><a class="header" href="#what-a-module-adds">What a module adds</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Dock point</th><th>Right</th><th>What it is</th></tr>
+</thead>
+<tbody>
+<tr><td>Sidebar view</td><td><code>dock.sidebar</code></td><td>a view in the left or right dock</td></tr>
+<tr><td>Pane type</td><td><code>dock.pane</code></td><td>a whole pane or tab, optionally with a terminal inside</td></tr>
+<tr><td>Pane header item</td><td><code>dock.pane.header</code></td><td>field, badge, button or counter above a pane</td></tr>
+<tr><td>Pane footer item</td><td><code>dock.pane.footer</code></td><td>the same below a pane</td></tr>
+<tr><td>Mark</td><td><code>dock.mark</code></td><td>a coloured or dotted mark on terminal text, found by a pattern</td></tr>
+<tr><td>Hover card</td><td><code>dock.hover</code></td><td>a card with text and buttons, shown over a mark</td></tr>
+<tr><td>Context menu item</td><td><code>dock.menu</code></td><td>an entry in the pane context menu</td></tr>
+<tr><td>Command and binding</td><td><code>dock.command</code></td><td>an entry in the palette, a shortcut</td></tr>
+<tr><td>Top bar item</td><td><code>dock.topbar</code></td><td>an item in the head bar</td></tr>
+<tr><td>Status bar item</td><td><code>dock.statusbar</code></td><td>an item in the bottom bar</td></tr>
+<tr><td>Settings section</td><td><code>dock.settings</code></td><td>a page in the settings window</td></tr>
+</tbody>
+</table>
+</div>
+<p>Data channels and events are not dock points; they have rights of their own (<code>data.channel.publish</code>,
+<code>events.*</code>).</p>
+<h2 id="rules"><a class="header" href="#rules">Rules</a></h2>
+<p>A contribution that breaks one of these is refused when the module is added.</p>
+<ul>
+<li><strong>Ids</strong> are ASCII (<code>a-z 0-9 . _ -</code>). A view, command, pane kind or settings section id starts
+with the module id (<code>files.tree</code> belongs to <code>files</code>, <code>plugin.alarm.open</code> to <code>plugin.alarm</code>). The
+other ids (bar items, marks, cards, menu entries) are local to the module and unique in it.
+Bar item ids are unique over all four bars.</li>
+<li><strong>Text</strong> is always a message id of the module’s own translation file, never display text.</li>
+<li><strong>Colours</strong> are token names (<code>red</code>, <code>red_bg</code>, <code>text_muted</code>), never RGB.</li>
+<li><strong><code>when</code></strong> expressions must parse.</li>
+<li><strong>Buttons and menu entries</strong> name a command. They run no code; the command goes through the
+rights check of whoever runs it.</li>
+<li><strong>Limits</strong> (per module): 16 views, 16 pane types, 64 bar items, 32 mark rules, 64 hover cards
+(16 lines and 4 buttons each), 32 menu entries, 256 commands, 256 bindings, 16 settings sections.</li>
+</ul>
+<h2 id="add-a-built-in-module-in-10-lines"><a class="header" href="#add-a-built-in-module-in-10-lines">Add a built-in module in 10 lines</a></h2>
+<p>A built-in module is a folder <code>src/modules/&lt;name&gt;/</code>:</p>
+<ol>
+<li><code>locales/en.ftl</code> and <code>locales/de.ftl</code>: <code>module-title</code>, <code>module-summary</code>, <code>module-adds</code>, then one
+<code>cmd-&lt;command id with dashes&gt;</code> per command and one <code>menu-&lt;id&gt;</code> per menu entry. Every message of
+the English file must be in the German one (a test checks it); the texts are Fluent.</li>
+<li><code>module.rs</code>: <code>pub(crate) const MODULE: Builtin = Builtin { id, needs, default_on, en, de, contributes, on_enable, on_disable, run };</code>.</li>
+<li><code>mod.rs</code>: <code>mod module; pub(super) use module::MODULE;</code> plus the module’s code.</li>
+<li>One line in <code>BUILTINS</code> and one <code>mod &lt;name&gt;;</code> in <code>src/modules/mod.rs</code>, and the id in
+<code>MODULES</code> (<code>src/commands_facts.rs</code>, it feeds the <code>module.&lt;id&gt;.enabled</code> context key).</li>
+<li><code>contributes()</code> returns the module’s commands (<code>command(owner, id, right, when, repeats)</code>),
+default shortcuts (<code>binding(id, chord)</code>), menu entries, bar items, settings sections and rights.
+Ids must start with the module id; the registry refuses the module otherwise.</li>
+<li><code>run(app, id)</code> runs a command of the module that has no other handler; return <code>None</code> for any
+id that is not yours. <code>on_disable(app)</code> stops the background work and drops what only lives in
+memory; <code>on_enable(app)</code> starts it.</li>
+<li>Anything that does work in the background asks <code>app.modules.is_enabled("&lt;id&gt;")</code> first.</li>
+<li>Test: switch it off with <code>app.switch_module("&lt;id&gt;", false)</code> and check the palette
+(<code>palette_entries::build</code>), the shortcut (<code>key_command</code>), the menu (<code>module_entries</code>) and the
+settings schema; then on again. <code>src/modules/tests.rs</code> does this for <code>clipboard</code>.</li>
+<li>The texts of the page come from the manifest; nothing else is needed for the Modules page.</li>
+<li>Update the table below, the README and the changelog.</li>
+</ol>
+<p>The <code>clipboard</code> module (<code>src/modules/clipboard/</code>) is the worked example (<code>preview</code> is the second): its command, shortcut,
+pane-menu entry, capture and settings section live in its folder.</p>
+<p>A command that only a menu runs (such as <code>ai.ask</code>) can stay a row of <code>src/commands_table.rs</code> with the
+module as <code>owner</code>; the manifest picks it up from there, so the module switches it off. An entry of
+the core’s context menus that belongs to a module but is no command of its own (such as “Add to
+case” in the block menu) is listed in <code>menu_entries_of</code> (<code>src/modules/mod.rs</code>): it is hidden while
+the module is off. Every background job checks <code>is_enabled</code>, and <code>on_disable</code> stops what runs.</p>
+<p>A module’s rights are in the catalogue of <code>patina-rights</code>; the module uses its own prefix. A
+command names the right a plugin, script or the AI needs to run it (<code>right</code>); the user needs none.</p>
+<h2 id="built-in-modules"><a class="header" href="#built-in-modules">Built-in modules</a></h2>
+<p>The id prefixes are those of <a href="commands.html">Commands</a>. “Commands” are the ids of the registry,
+“Settings” the sections of the settings window, “Rights” the prefixes of the rights catalogue (see
+<a href="rights.html">Rights</a>). <code>core</code> is the shell itself (tabs, panes, search, editor, hosts, snippets,
+themes, the Modules page) and cannot be switched off. Two modules never own the same prefix.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Module</th><th>Commands</th><th>Settings</th><th>Rights</th></tr>
+</thead>
+<tbody>
+<tr><td><code>ai</code></td><td><code>ai.*</code> (<code>toggle</code>, <code>ask</code>, <code>log</code>, <code>docs</code>, <code>level</code>, <code>agent</code>)</td><td>AI assistant</td><td><code>ai.chat</code>, <code>ai.agent.*</code> (the agent rights go with <code>agents</code>)</td></tr>
+<tr><td><code>files</code></td><td><code>files.*</code> (<code>toggle</code>)</td><td>File browser</td><td><code>fs.*</code>, <code>library.*</code></td></tr>
+<tr><td><code>case</code></td><td><code>case.*</code> (<code>evidence.toggle</code>, <code>evidence.logs</code>, <code>open</code>, <code>new</code>, <code>list</code>, <code>add.pane</code>, <code>add.note</code>, <code>add.bookmarks</code>, <code>check</code>, <code>export</code>)</td><td>Evidence log</td><td><code>evidence.record</code></td></tr>
+<tr><td><code>secrets</code></td><td><code>secrets.*</code> (<code>details</code>)</td><td>Password manager</td><td><code>secrets.*</code></td></tr>
+<tr><td><code>checks</code></td><td>none (a timer, no command)</td><td>Connection checks</td><td>none of its own</td></tr>
+<tr><td><code>soc</code></td><td><code>soc.*</code> (<code>timeline</code>, <code>triage</code>, <code>decode</code>, <code>iocs.find</code>, <code>iocs.block</code>, <code>iocs.copy</code>, <code>iocs.copy-defanged</code>)</td><td>SOC tools</td><td>none of its own</td></tr>
+<tr><td><code>relay</code></td><td><code>relay.*</code> (<code>share.pane</code>, <code>panel</code>, <code>stop</code>)</td><td>Relay &amp; sharing</td><td><code>relay.*</code>, <code>remote.*</code>, <code>share.*</code></td></tr>
+<tr><td><code>broadcast</code></td><td><code>broadcast.*</code> (<code>menu</code>, <code>input.toggle</code>, <code>start.tab</code>, <code>start.group</code>, <code>stop</code>, <code>pick</code>, <code>click</code>, <code>result</code>, <code>copy-hosts</code>, <code>pane.toggle</code>)</td><td>Broadcast</td><td>none of its own</td></tr>
+<tr><td><code>agents</code></td><td>none</td><td>Coding agents</td><td><code>ai.agent.*</code></td></tr>
+<tr><td><code>tunnels</code></td><td><code>tunnels.*</code> (<code>list</code>, <code>vpn</code>)</td><td>Tunnels, VPN</td><td><code>tunnel.*</code>, <code>vpn.*</code></td></tr>
+<tr><td><code>blocks</code></td><td><code>blocks.*</code> (<code>copy-output</code>, <code>copy-command</code>, <code>copy-block</code>, <code>copy-markdown</code>, <code>copy-evidence</code>, <code>add-to-case</code>, <code>save-output</code>, <code>select-output</code>, <code>open-table</code>, <code>mark-compare</code>, <code>compare-marked</code>, <code>run-again</code>, <code>create-rule</code>, <code>ask-ai</code>)</td><td>Command blocks</td><td><code>ai.chat</code> (for <code>ask-ai</code>)</td></tr>
+<tr><td><code>filler</code></td><td><code>filler.*</code> (<code>insert</code>; needs <code>secrets</code>)</td><td>none</td><td><code>secrets.read</code></td></tr>
+<tr><td><code>presentation</code></td><td><code>presentation.*</code> (<code>toggle</code>)</td><td>Presentation mode</td><td>none of its own</td></tr>
+<tr><td><code>clipboard</code></td><td><code>clipboard.*</code></td><td>Clipboard history</td><td><code>clipboard.history</code></td></tr>
+<tr><td><code>preview</code></td><td><code>preview.*</code> (<code>open</code>, <code>selection</code>, <code>reload</code>, <code>find</code>, <code>copy</code>, <code>source</code>, <code>wrap</code>, <code>follow</code>)</td><td>File preview</td><td>none of its own</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="what-a-module-does-when-it-is-off"><a class="header" href="#what-a-module-does-when-it-is-off">What a module does when it is off</a></h2>
+<p>Everything of a module goes: commands, shortcuts, menu and palette entries, bar items, its settings
+section or page, and its background work. Its data and its settings values stay. What the work is,
+by module:</p>
+<ul>
+<li><code>case</code> ends the running evidence logs (each log is finished and kept), closes its cards, lets go
+of the open case, starts no automatic log, no clean-up of old logs and no “Add to case” or “Copy
+block as evidence”.</li>
+<li><code>secrets</code> locks the vault (key and values are wiped, the file stays), locks the password managers,
+closes the socket for scripts and refuses a request that still arrives, and drops an unlock that
+was on its way. <code>filler</code> drops its offer and types nothing; it needs <code>secrets</code>, so it goes off
+first and cannot come on while <code>secrets</code> is off.</li>
+<li><code>checks</code> ends the runs under way, drops the badges and cards and stops the timer.</li>
+<li><code>preview</code> drops its open previews from memory; their panes show the placeholder of an unknown
+pane type.</li>
+<li><code>files</code> closes the panel in every window and drops its listing, its SFTP sessions and its running
+copies; the folder-follow timer stops. The “Preview in pane” button needs <code>preview</code> on.</li>
+<li><code>agents</code> has no command. Nothing is looked at, marked, listed in the palette or offered to
+resume: the detection forgets every agent, the waiting marks leave the tabs and the timer stops.
+The saved resume list stays.</li>
+<li><code>ai</code> stops every request and job (the AI gate refuses with the policy): the chat, the agent run,
+the documentation job and a running semantic search are cancelled, the panels close and all AI
+entries leave the menus. The semantic search and “Ask AI about this block” go through the same
+gate and refuse while <code>ai</code> is off. The history, the levels file and the keys stay.</li>
+<li><code>relay</code> stops everything that listens or stays connected: shares, watched panes, offers and guest
+codes end (the emergency stop), the device sessions and all relay connections close, the remote
+end of the window stops with its direct listeners, a pairing that waits is dropped and the device
+key leaves the memory. The session service (it serves the kept shells while no window is open)
+reads <code>modules.toml</code> and starts no remote end while <code>relay</code> is off. The paired devices,
+<code>relays.toml</code> and the keys in the keyring stay.</li>
+<li><code>tunnels</code> asks every ssh tunnel to stop like its “Stop” button does (SIGTERM, SIGKILL after the
+grace time), closes the list and gives every pane in a VPN a plain shell again. <code>tunnels.toml</code>,
+<code>vpn.toml</code> and the keys stay. The pages Tunnels and VPN belong to it.</li>
+<li><code>broadcast</code> ends every running broadcast and refuses to start one.</li>
+<li><code>blocks</code> removes the header of a block, the block menu and the entries for a block; nothing acts
+on a block. The detection of blocks is the core’s: done notices, the jump between prompts, the
+evidence log and the SOC tools read the blocks whether the module is on or not.</li>
+<li><code>soc</code> has no command, palette entry or settings section; the context menu has no “Decode
+selection”, “Find IOCs” or “Copy IOC”, the terminal marks no indicator, and its cards close (a
+triage set that runs is stopped with Ctrl+C first). The triage sets of the user and what the case
+file already holds stay. “Copy IOC” and “Copy IOC defanged” are entries of the menu on a marked
+indicator only, so the palette does not offer them.</li>
+<li><code>presentation</code> ends a running mode explicitly (with a notice) and nothing can switch it on. The
+masking engine is core security infrastructure and stays: it masks everything else whether or not
+the module is on.</li>
+<li><code>clipboard</code> stops remembering copies.</li>
+</ul>
+<p>A settings page that is not a generated section (Relay &amp; sharing, Tunnels, VPN) belongs to a module:
+switched off, its tab, its entry in the palette and its search hits are gone, and the open
+settings window follows the switch. “Share pane…”, “SSH tunnels…” and “VPN for this pane…” change
+their label with the state of the pane, so they are entries of the core menu; they belong to the
+module through their command and are hidden with it.</p>
+<h2 id="mark-patterns"><a class="header" href="#mark-patterns">Mark patterns</a></h2>
+<p>A mark pattern is checked when it is registered and runs in a matcher that never backtracks, so
+a bad pattern cannot slow the terminal down. The pattern is at most 256 bytes. At most 500 marks
+are drawn on one screen.</p>
+<p>Accepted:</p>
+<ul>
+<li>literal printable ASCII, <code>.</code>, and <code>\d \w \s \D \W \S \t</code></li>
+<li>sets: <code>[abc]</code>, <code>[a-z0-9_]</code>, <code>[^...]</code></li>
+<li>groups <code>(...)</code> and <code>(?:...)</code>, alternation <code>a|b</code></li>
+<li>repetition <code>* + ?</code>, <code>{n}</code>, <code>{n,}</code>, <code>{n,m}</code> (numbers up to 64)</li>
+<li>a leading <code>(?i)</code> to ignore case</li>
+<li>escape a special character with <code>\</code> (<code>\.</code>, <code>\(</code>, …)</li>
+</ul>
+<p>Refused: back references, look-around, <code>\b</code>, <code>^</code> and <code>$</code>, lazy repetition, other flags, non-ASCII
+text, a pattern that can match the empty string, nesting deeper than 8 and patterns that expand to
+more than about 1000 states (<code>((a{64}){64}){64}</code>).</p>
+<h2 id="the-bars-and-your-order"><a class="header" href="#the-bars-and-your-order">The bars and your order</a></h2>
+<p>The head bar, pane header, pane footer and status bar show the items of the enabled modules.
+In customise mode you drag items from the list into a bar, within a bar to reorder and out of a
+bar to remove them.</p>
+<ul>
+<li>With no changes, a bar shows the items that are on by default, sorted by their <code>order</code>, then by
+module and id.</li>
+<li>Your order is stored. An item that is new to you and on by default is added at the end of its
+bar. An item you took out stays out.</li>
+<li>An item of a module that is switched off is not shown. It keeps its place in your order for
+when the module comes back.</li>
+<li><strong>Reset</strong> drops your order and returns to the defaults.</li>
+<li>An item belongs to one bar and cannot be dragged into another.</li>
+</ul>
+<p>The choice is kept in <code>bars.toml</code> (see <a href="customize.html#the-file">Customise</a>). A damaged, too large or
+inconsistent file is refused as a whole.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="settings-pages.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="customize.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="settings-pages.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="customize.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr-ef4e11c1.min.js"></script>
+        <script src="mark-09e88c2c.min.js"></script>
+        <script src="searcher-09f2665d.js"></script>
+
+        <script src="clipboard-1626706a.min.js"></script>
+        <script src="highlight-abc7f01d.js"></script>
+        <script src="book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

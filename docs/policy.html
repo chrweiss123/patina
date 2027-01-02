@@ -1,0 +1,593 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>System policy - Patina handbook</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="How to install and use the Patina terminal.">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="favicon-8114d1fc.png">
+        <link rel="stylesheet" href="css/variables-8adf115d.css">
+        <link rel="stylesheet" href="css/general-e96d0476.css">
+        <link rel="stylesheet" href="css/chrome-d279d366.css">
+        <link rel="stylesheet" href="css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex-127caaaa.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc-8688285d.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Patina handbook</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/chrweiss123/patina" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="system-policy-administrators"><a class="header" href="#system-policy-administrators">System policy (administrators)</a></h1>
+<p>An administrator can limit Patina for every user of a machine with
+<code>/etc/patina/policy.toml</code>. The policy is a set of rules about <strong>rights</strong> (see
+<a href="rights.html">Rights of 3.0</a>) and a few settings that are not rights. It wins over every
+setting and every answer of the user, for every subject: the user, plugins, Lua scripts, the
+AI, scripts that read secrets and the roles of a relay. What it holds is greyed out with “Set
+by the system policy”, and Settings → Security &amp; privacy → Policy shows what applies.</p>
+<ul>
+<li>Start from the commented example: <code>packaging/policy.example.toml</code> (installed as
+<code>/usr/share/doc/patina/policy.example.toml</code>). As it stands it changes nothing.</li>
+<li>The file must be owned by root and writable only by root (<code>chmod 644</code>), and so must <code>/</code>,
+<code>/etc</code> and <code>/etc/patina</code>; no symbolic links (on NixOS set <code>mode = "0644"</code> for the
+<code>environment.etc</code> entry, which copies the file). Otherwise Patina ignores it and says so.</li>
+<li>The format is new in 3.0 and has no connection to the 2.x format. The file must begin with
+<code>version = 3</code>. A file without it (every 2.x file) is not used: Patina takes its strictest
+settings and says why, so that an old file never loosens anything by being misread. Write
+the file again from the example.</li>
+<li>If the file cannot be read, or a line or a rule in it cannot be understood, every setting
+is at its strictest until it is fixed. A value of a setting that is not a rule (see
+<a href="#settings-that-are-not-rights">Settings that are not rights</a>) that is not understood, or
+such a key given twice, makes only that setting strictest; an unknown key is ignored.
+<code>patina --check-policy</code> reports each of them.</li>
+<li>Run <code>patina --check-policy</code> after every change: it prints what applies and every problem
+(exit code 1 if there is one). <code>patina --check-policy draft.toml</code> checks a draft before it
+goes to <code>/etc</code>.</li>
+<li>Patina reads the policy when it starts: changes apply from the next start (only the service
+for kept shells reads it again while it runs).</li>
+<li>It limits Patina, not the user (see
+<a href="https://github.com/chrweiss123/patina/blob/main/SECURITY.md#system-policy">SECURITY.md</a>).</li>
+</ul>
+<h2 id="rules"><a class="header" href="#rules">Rules</a></h2>
+<p>The section <code>[rights]</code> has five keys. Each may be given once (a key given twice makes the
+whole file unusable: two lists of one kind cannot be merged safely), and each holds a list of
+strings.</p>
+<pre><code class="language-toml">version = 3
+
+[rights]
+deny = ["tunnel.*", "ai.agent.autonomous"]
+lock = ["clipboard.history"]
+ceiling = ["pane.send=ask_each"]
+only = ["net.fetch=api.example.com:443"]
+never = ["remote.relay.connect=relay.other.example"]
+</code></pre>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Key</th><th>Entry</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>deny</code></td><td>right pattern</td><td>Nobody gets the right, whatever the user allows.</td></tr>
+<tr><td><code>lock</code></td><td>right pattern</td><td>The user cannot change grants for the right in Settings → Security &amp; privacy → Rights &amp; log (“set by policy”).</td></tr>
+<tr><td><code>ceiling</code></td><td><code>pattern=level</code></td><td>The most open level the right may have: <code>allow</code>, <code>ask</code>, <code>ask_each</code> or <code>deny</code>.</td></tr>
+<tr><td><code>only</code></td><td><code>pattern=resource</code></td><td>The right works only on these resources. <code>pattern=</code> with nothing after it: on none.</td></tr>
+<tr><td><code>never</code></td><td><code>pattern=resource</code></td><td>The right never works on this resource.</td></tr>
+</tbody>
+</table>
+</div>
+<p>A <strong>right pattern</strong> is an exact id (<code>net.fetch</code>), everything below a word (<code>tunnel.*</code>, but not
+<code>tunnel</code> itself) or <code>*</code> for all rights. A <strong>resource</strong> is written exactly (ASCII case does not
+matter) or as <code>*.example.com</code> (any name below it, not <code>example.com</code> itself) or <code>*</code>. Where a
+request has a port, write it into the entry (<code>api.example.com:443</code>).</p>
+<p>Address literals are compared as addresses, not as text: <code>::ffff:10.0.0.1</code>, <code>[::ffff:10.0.0.1]</code>,
+<code>010.0.0.1</code>, <code>0xa.1</code> and <code>167772161</code> all name <code>10.0.0.1</code>, so a <code>never</code> line cannot be passed by
+another spelling. A relay host whose last part is a number is refused (write an address as a
+name or leave it to DNS).</p>
+<ul>
+<li><strong>The strictest rule wins.</strong> Any <code>deny</code>, any <code>never</code>, any <code>only</code> list that does not name the
+resource and any ceiling below the level refuses or tightens. Nothing in the file switches a
+right on.</li>
+<li>Of several ceilings for one right the strictest applies. <code>only</code> lists of one right are
+added up (all entries count); an <code>only</code> list that exists but is empty allows nothing.</li>
+<li>A rule that names no right of this Patina (a typo, or a right of a module that is not
+installed) is kept and reported by <code>patina --check-policy</code>.</li>
+<li>A rule that cannot be read (<code>deny = "x"</code> instead of a list, <code>ceiling</code> without <code>=level</code>, a
+level that is not one of the four, a right pattern that is not a pattern) makes the file
+unusable. At most 512 entries per key.</li>
+</ul>
+<h2 id="what-the-rights-are"><a class="header" href="#what-the-rights-are">What the rights are</a></h2>
+<p>The id of every right and what it permits. A plugin or script can only ask for rights from
+this list; a policy with <code>deny = ["net.*"]</code> refuses <code>net.fetch</code> and <code>net.token</code>.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Right</th><th>What it permits</th></tr>
+</thead>
+<tbody>
+<tr><td><code>dock.sidebar</code></td><td>Show a sidebar</td></tr>
+<tr><td><code>dock.pane</code></td><td>Show its own pane</td></tr>
+<tr><td><code>dock.pane.header</code></td><td>Add to the pane header</td></tr>
+<tr><td><code>dock.pane.footer</code></td><td>Add to the pane footer</td></tr>
+<tr><td><code>dock.mark</code></td><td>Mark text in the terminal</td></tr>
+<tr><td><code>dock.hover</code></td><td>Show hover cards</td></tr>
+<tr><td><code>dock.menu</code></td><td>Add context menu entries</td></tr>
+<tr><td><code>dock.command</code></td><td>Add commands and shortcuts</td></tr>
+<tr><td><code>dock.topbar</code></td><td>Add to the top bar</td></tr>
+<tr><td><code>dock.statusbar</code></td><td>Add to the status bar</td></tr>
+<tr><td><code>dock.settings</code></td><td>Add a settings page</td></tr>
+<tr><td><code>data.channel.publish</code></td><td>Publish data on a channel</td></tr>
+<tr><td><code>events.pane</code></td><td>Learn when panes open and close</td></tr>
+<tr><td><code>events.focus</code></td><td>Learn which pane has the focus</td></tr>
+<tr><td><code>events.host</code></td><td>Learn which host a pane connects to</td></tr>
+<tr><td><code>events.block</code></td><td>Learn when a command block ends</td></tr>
+<tr><td><code>events.cwd</code></td><td>Learn the working folder of a pane</td></tr>
+<tr><td><code>events.prompt</code></td><td>Learn when the shell shows its prompt</td></tr>
+<tr><td><code>events.output</code></td><td>Learn that a pane produced output</td></tr>
+<tr><td><code>events.setting</code></td><td>Learn when a setting changes</td></tr>
+<tr><td><code>events.module</code></td><td>Learn when a module is switched on or off</td></tr>
+<tr><td><code>events.custom</code></td><td>Receive events of other modules</td></tr>
+<tr><td><code>pane.read</code></td><td>Read the text of a pane</td></tr>
+<tr><td><code>pane.selection</code></td><td>Read the selected text</td></tr>
+<tr><td><code>pane.host</code></td><td>Read the host of a pane</td></tr>
+<tr><td><code>pane.send</code></td><td>Type into a pane</td></tr>
+<tr><td><code>commands.invoke</code></td><td>Run a command of Patina</td></tr>
+<tr><td><code>commands.patina</code></td><td>Run a command of Patina after you confirm it</td></tr>
+<tr><td><code>commands.patina.risky</code></td><td>Run a risky command of Patina after you confirm it</td></tr>
+<tr><td><code>files.dialog</code></td><td>Open or save one file that you choose</td></tr>
+<tr><td><code>dock.open</code></td><td>Open its own sidebar view</td></tr>
+<tr><td><code>clipboard.write</code></td><td>Copy to the clipboard</td></tr>
+<tr><td><code>clipboard.history</code></td><td>Keep a clipboard history</td></tr>
+<tr><td><code>notify.toast</code></td><td>Show messages in the window</td></tr>
+<tr><td><code>store.use</code></td><td>Keep its own data</td></tr>
+<tr><td><code>net.fetch</code></td><td>Reach a server on the network</td></tr>
+<tr><td><code>net.token</code></td><td>Send a stored token to a server</td></tr>
+<tr><td><code>rules.suggest</code></td><td>Suggest rules</td></tr>
+<tr><td><code>rules.auto</code></td><td>Run rule commands without asking</td></tr>
+<tr><td><code>rules.plugin</code></td><td>Run rules that came from a plugin</td></tr>
+<tr><td><code>fs.read</code></td><td>Read a file</td></tr>
+<tr><td><code>exec.run</code></td><td>Start a program</td></tr>
+<tr><td><code>secrets.read</code></td><td>Read a secret</td></tr>
+<tr><td><code>secrets.list</code></td><td>List the names of secrets</td></tr>
+<tr><td><code>ai.chat</code></td><td>Send requests to an AI provider</td></tr>
+<tr><td><code>ai.agent.read</code></td><td>Let the agent read panes and run commands that only read (see <a href="ai-agent.html#rights">AI agent</a>)</td></tr>
+<tr><td><code>ai.agent.suggest</code></td><td>Let the agent suggest commands</td></tr>
+<tr><td><code>ai.agent.confirm</code></td><td>Let the agent run commands you confirm</td></tr>
+<tr><td><code>ai.agent.allowlist</code></td><td>Let the agent run allow-listed commands</td></tr>
+<tr><td><code>ai.agent.autonomous</code></td><td>Let the agent run every command on its own (autonomous mode)</td></tr>
+<tr><td><code>plugin.install</code></td><td>Install plugins</td></tr>
+<tr><td><code>plugin.run</code></td><td>Run plugins</td></tr>
+<tr><td><code>plugin.trust.repo</code></td><td>Trust a plugin repository</td></tr>
+<tr><td><code>plugin.trust.key</code></td><td>Trust a signing key</td></tr>
+<tr><td><code>plugin.repo.use</code></td><td>Use a plugin repository</td></tr>
+<tr><td><code>plugin.repo.add</code></td><td>Add a plugin repository</td></tr>
+<tr><td><code>updates.check</code></td><td>Check for new versions</td></tr>
+<tr><td><code>updates.install</code></td><td>Install updates</td></tr>
+<tr><td><code>tunnel.start</code></td><td>Start an SSH tunnel</td></tr>
+<tr><td><code>tunnel.listen</code></td><td>Listen on an address for a tunnel</td></tr>
+<tr><td><code>vpn.import</code></td><td>Import a VPN profile</td></tr>
+<tr><td><code>vpn.start</code></td><td>Start a VPN for a pane</td></tr>
+<tr><td><code>vpn.endpoint</code></td><td>Connect to a VPN server</td></tr>
+<tr><td><code>input.history.file</code></td><td>Keep the input history on disk</td></tr>
+<tr><td><code>input.history.memory</code></td><td>Keep the input history in memory</td></tr>
+<tr><td><code>evidence.record</code></td><td>Record evidence logs</td></tr>
+<tr><td><code>session.persist</code></td><td>Keep shells running in the background</td></tr>
+<tr><td><code>ssh.share</code></td><td>Share ssh connections</td></tr>
+<tr><td><code>ssh.state</code></td><td>Read the system state of a host over ssh</td></tr>
+<tr><td><code>tmux.connect</code></td><td>Connect with tmux</td></tr>
+<tr><td><code>library.use</code></td><td>Use a team library</td></tr>
+<tr><td><code>remote.relay.connect</code></td><td>Connect to a relay</td></tr>
+<tr><td><code>remote.direct</code></td><td>Connect directly to a device</td></tr>
+<tr><td><code>remote.pair</code></td><td>Pair a device</td></tr>
+<tr><td><code>remote.view</code></td><td>Watch panes remotely</td></tr>
+<tr><td><code>remote.type</code></td><td>Type into panes remotely</td></tr>
+<tr><td><code>remote.sessions.existing</code></td><td>Use the open sessions remotely</td></tr>
+<tr><td><code>remote.sessions.new</code></td><td>Start new sessions remotely</td></tr>
+<tr><td><code>remote.files</code></td><td>Reach files remotely</td></tr>
+<tr><td><code>share.start</code></td><td>Share a pane</td></tr>
+<tr><td><code>share.guest</code></td><td>Invite guests to a shared pane</td></tr>
+<tr><td><code>share.flagged</code></td><td>Share a flagged pane</td></tr>
+<tr><td><code>share.view</code></td><td>Watch a shared pane</td></tr>
+<tr><td><code>share.type</code></td><td>Type into a shared pane</td></tr>
+<tr><td><code>relay.admin.roles</code></td><td>Change roles on the relay</td></tr>
+<tr><td><code>relay.admin.settings</code></td><td>Change the settings of the relay</td></tr>
+<tr><td><code>relay.admin.features</code></td><td>Switch features of the relay</td></tr>
+<tr><td><code>relay.admin.invite</code></td><td>Invite people to the relay</td></tr>
+<tr><td><code>relay.admin.remove</code></td><td>Remove people from the relay</td></tr>
+<tr><td><code>relay.approve</code></td><td>Approve new people on the relay</td></tr>
+<tr><td><code>relay.block</code></td><td>Block people on the relay</td></tr>
+<tr><td><code>relay.use.remote</code></td><td>Use remote access over the relay</td></tr>
+<tr><td><code>relay.use.session</code></td><td>Use shared sessions over the relay</td></tr>
+<tr><td><code>relay.use.storage</code></td><td>Use the storage of the relay</td></tr>
+<tr><td><code>relay.folder.read</code></td><td>Read a folder on the relay</td></tr>
+<tr><td><code>relay.folder.write</code></td><td>Write to a folder on the relay</td></tr>
+<tr><td><code>relay.folder.manage</code></td><td>Manage a folder on the relay</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="from-the-2x-keys-to-rules"><a class="header" href="#from-the-2x-keys-to-rules">From the 2.x keys to rules</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>2.x</th><th>3.0</th></tr>
+</thead>
+<tbody>
+<tr><td><code>[plugins] enabled = false</code></td><td><code>deny = ["plugin.install", "plugin.run"]</code></td></tr>
+<tr><td><code>deny_rights = [..]</code></td><td><code>deny</code> the new ids (<code>screen.read</code> is <code>pane.read</code>, <code>network</code> is <code>net.fetch</code>, <code>pane.send</code> is <code>pane.send</code>, …; see the table above)</td></tr>
+<tr><td><code>allowed_servers</code></td><td><code>only = ["net.fetch=host:443"]</code>, one entry per server, with its port</td></tr>
+<tr><td><code>trusted_sources = false</code></td><td><code>deny = ["plugin.trust.*"]</code></td></tr>
+<tr><td><code>trusted_repos</code>, <code>trusted_keys</code></td><td><code>only</code> on <code>plugin.trust.repo</code>, <code>plugin.trust.key</code></td></tr>
+<tr><td><code>[rules] allow_automatic = false</code></td><td><code>deny = ["rules.auto", "ai.agent.allowlist", "ai.agent.autonomous"]</code></td></tr>
+<tr><td><code>allow_plugin_rules = false</code></td><td><code>deny = ["rules.suggest", "rules.plugin"]</code></td></tr>
+<tr><td><code>[updates] mode = "notice"</code> / <code>"off"</code></td><td><code>deny = ["updates.install"]</code> / <code>["updates.*"]</code></td></tr>
+<tr><td><code>[tunnels] enabled = false</code></td><td><code>deny = ["tunnel.*"]</code></td></tr>
+<tr><td><code>allowed_kinds</code></td><td><code>only</code> on <code>tunnel.start</code> (<code>local</code>, <code>socks</code>, <code>remote</code>)</td></tr>
+<tr><td><code>loopback_only = true</code></td><td><code>only</code> on <code>tunnel.listen</code> (<code>127.0.0.1</code>, <code>::1</code>)</td></tr>
+<tr><td><code>[input_editor] history = "memory"</code> / <code>"off"</code></td><td><code>deny = ["input.history.file"]</code> / <code>["input.history.*"]</code></td></tr>
+<tr><td><code>[recording] enabled = false</code></td><td><code>deny = ["evidence.record"]</code></td></tr>
+<tr><td><code>[sessions] persistent = false</code></td><td><code>deny = ["session.persist"]</code></td></tr>
+<tr><td><code>[ssh] connection_sharing = false</code></td><td><code>deny = ["ssh.share"]</code></td></tr>
+<tr><td><code>[tmux] enabled = false</code></td><td><code>deny = ["tmux.connect"]</code></td></tr>
+<tr><td><code>[clipboard] history = false</code></td><td><code>deny = ["clipboard.history"]</code></td></tr>
+<tr><td><code>[plugin_repos] enabled = false</code></td><td><code>deny = ["plugin.repo.*"]</code></td></tr>
+<tr><td><code>user_repos = false</code></td><td><code>deny = ["plugin.repo.add"]</code></td></tr>
+<tr><td><code>allowed_keys</code></td><td><code>only</code> on <code>plugin.repo.add</code> (the key is the resource)</td></tr>
+<tr><td><code>[ai] enabled = false</code></td><td><code>deny = ["ai.*"]</code></td></tr>
+<tr><td><code>agent = false</code></td><td><code>deny = ["ai.agent.*"]</code></td></tr>
+<tr><td><code>agent_forbid = [..]</code></td><td><code>deny</code> <code>ai.agent.&lt;level&gt;</code> for each; <code>read</code> forbids the agent</td></tr>
+<tr><td><code>providers</code></td><td><code>only</code> on <code>ai.chat</code>, each provider with its port (<code>ai.example.org:443</code>)</td></tr>
+<tr><td><code>[vpn] enabled = false</code></td><td><code>deny = ["vpn.*"]</code></td></tr>
+<tr><td><code>profiles</code>, <code>endpoints</code></td><td><code>only</code> on <code>vpn.import</code> and <code>vpn.start</code> (profile name), <code>vpn.endpoint</code></td></tr>
+<tr><td><code>[remote] enabled = false</code></td><td><code>deny = ["remote.*", "share.*", "relay.*"]</code></td></tr>
+<tr><td><code>relays</code> / <code>forbidden_relays</code></td><td><code>only</code> / <code>never</code> on <code>remote.relay.connect</code></td></tr>
+<tr><td><code>direct_path = false</code></td><td><code>deny = ["remote.direct"]</code></td></tr>
+<tr><td><code>max_trust_level</code></td><td><code>only</code> on <code>remote.pair</code> (the levels <code>own</code>, <code>trusted</code>, <code>guest</code> up to it; <code>none</code>: <code>remote.pair=</code>)</td></tr>
+<tr><td><code>sharing = false</code></td><td><code>deny = ["share.*"]</code></td></tr>
+<tr><td><code>guest_sharing = false</code></td><td><code>deny = ["share.guest"]</code></td></tr>
+<tr><td><code>share_flagged = false</code></td><td><code>deny = ["share.flagged"]</code></td></tr>
+<tr><td><code>[library] enabled = false</code></td><td><code>deny = ["library.*"]</code></td></tr>
+<tr><td><code>urls</code></td><td><code>only</code> on <code>library.use</code></td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="settings-that-are-not-rights"><a class="header" href="#settings-that-are-not-rights">Settings that are not rights</a></h2>
+<p>A few settings are numbers, lists of data or switches of a check, not things a subject asks
+for. They keep their own keys.</p>
+<pre><code class="language-toml">[plugins]
+store_mib = 16
+
+[remote]
+max_guest_minutes = 10080
+require_security_key = false
+preset_relays = ["office=patina-relay://relay.corp.example:7443?mode=tls&amp;fp=ab12..."]
+
+[ai]
+levels = true
+level_names = ["public", "internal", "confidential", "secret"]
+redact = true
+redact_categories = ["ip", "host", "user", "secret", "email", "custom"]
+
+[secrets]
+max_idle_minutes = 240
+max_unlocked_hours = 24
+force_screen_lock = false
+max_pending_minutes = 30
+quick_unlock = "any"
+# max_clipboard_seconds = 300   # a limit; leave it out for none
+</code></pre>
+<ul>
+<li>
+<p><code>[plugins] store_mib</code>: the most one plugin’s key-value store holds, 0 to 16 MiB (the default
+and the most). 0: plugins store nothing.</p>
+</li>
+<li>
+<p><code>[remote] max_guest_minutes</code>: a guest’s access ends after this many minutes at the latest;
+0 allows no guests (and <code>guest</code> drops out of the device levels); at most 10080.</p>
+</li>
+<li>
+<p><code>[remote] require_security_key</code>: only devices with a security key (YubiKey or another FIDO
+key) connect, either way.</p>
+</li>
+<li>
+<p><code>[remote] preset_relays</code>: relays every user gets, <code>name=</code> and the invitation line without its
+code (at most 16). Each user still needs an access key for them. Where <code>only</code> limits
+<code>remote.relay.connect</code>, the hosts and fingerprints of the preset relays are added to it.</p>
+</li>
+<li>
+<p><code>[ai] levels</code>, <code>level_names</code>: the classification levels of the AI assistant, held on or off,
+with these names (lowest first). <code>redact</code>, <code>redact_categories</code>: the redaction before sending,
+held on or off, and what it replaces. The policy can hold redaction on; it cannot switch it
+off for the user.</p>
+</li>
+<li>
+<p><code>[secrets]</code>: limits on the vault’s lock rules. They only tighten: the user’s own value stays
+where it is stricter, and the page shows which rules the policy holds.
+<code>max_idle_minutes</code> (1 to 240) and <code>max_unlocked_hours</code> (4, 8, 12 or 24) cap the idle time and
+the time until a full unlock is needed again; <code>force_screen_lock = true</code> keeps “lock with the
+screen” on; <code>max_pending_minutes</code> (1 to 30) caps how long accesses wait for an unlock;
+<code>quick_unlock</code> is <code>"any"</code>, <code>"tpm"</code> (keyring unlock is not allowed) or <code>"off"</code>;
+<code>max_clipboard_seconds</code> (5 to 300) forces a copied secret off the clipboard after at most
+that long (also when the user chose “never”). A value at the top of the range of the other
+keys is no limit; for <code>max_clipboard_seconds</code> leave the line out for no limit. A value that
+cannot be read counts as the strictest one.</p>
+</li>
+</ul>
+<h2 id="allowed-plugins-and-repositories"><a class="header" href="#allowed-plugins-and-repositories">Allowed plugins and repositories</a></h2>
+<p>Both kinds of table go below <code>version = 3</code>, like the rest of the file.</p>
+<p>With one or more <code>[[allowed_plugin]]</code> tables only the plugins they match are allowed (none if
+the list is empty because no table is valid). Each entry has a <code>key</code> (the fingerprint of the
+plugin’s signing key: 64 hex digits, printed by <code>patina --plugin-tool fingerprint</code>), a <code>name</code>, or
+both. Key alone: every plugin signed with
+that key. Name and key: that plugin, signed with that key. Name alone: any plugin of that name,
+signed or not (weak: anyone can choose a name). At most 64 entries.</p>
+<pre><code class="language-toml">[[allowed_plugin]]
+key = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+
+[[allowed_plugin]]
+name = "jira-status"
+key = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+</code></pre>
+<p><code>[[plugin_repo]]</code> tables list repositories every user gets; users cannot remove or change them
+(Settings marks them as set by the policy). <code>plugin.repo.use</code> and <code>plugin.repo.add</code> are checked
+before every request; a repository the policy does not allow stays in the list, greyed out with the
+reason. Users may mark a repository or a signing key as a trusted source (Settings → Plugins &amp; modules → Plugins):
+its plugins then install and update without the review, unless they ask for something new that is
+risky. <code>plugin.trust.repo</code> and <code>plugin.trust.key</code> decide whether they may (<code>deny</code> them to switch
+trusting off, or <code>only</code> them to name the repositories and keys that may be trusted); a policy that
+takes the right away makes a trusted source an ordinary one again at once.
+Each has <code>name</code>, <code>url</code> (HTTPS) and <code>key</code> (the fingerprint of the repository’s key, 64 hex digits). At most 16; an address given twice is left out.</p>
+<pre><code class="language-toml">[[plugin_repo]]
+name = "Company plugins"
+url = "https://plugins.example.com/patina/"
+key = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+</code></pre>
+<h2 id="where-the-rules-are-checked"><a class="header" href="#where-the-rules-are-checked">Where the rules are checked</a></h2>
+<ul>
+<li>The engine checks a request when the feature is used, not only when a page is drawn. A
+right the policy denies is greyed out in Settings (read-only, “Set by the system policy”),
+missing from menus and the palette, and refused if it is asked for anyway.</li>
+<li>A right the policy <code>lock</code>s can still be at its default; what is locked is the user’s power to
+change it. Settings → Security &amp; privacy → Rights &amp; log marks it “set by policy” and does not offer a grant.</li>
+<li>Settings → Security &amp; privacy → Rights &amp; log lists the grants the user has given, lets the user revoke each of them and
+shows the audit log (the last 2000 decisions: time, subject, right, outcome; names of
+resources only for rights whose resource is a name, never a secret value or the text of a
+command).</li>
+</ul>
+<h2 id="examples"><a class="header" href="#examples">Examples</a></h2>
+<p>No SSH tunnels, no AI agent that runs commands on its own, plugins only from your team:</p>
+<pre><code class="language-toml">version = 3
+
+[rights]
+deny = ["tunnel.*", "ai.agent.allowlist", "ai.agent.autonomous"]
+
+[[allowed_plugin]]
+key = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+</code></pre>
+<p>Plugins may reach two servers only, and the AI only your own provider:</p>
+<pre><code class="language-toml">version = 3
+
+[rights]
+only = ["net.fetch=api.example.com:443", "ai.chat=ai.corp.example:443"]
+</code></pre>
+<p>No kept shells, no tmux, no clipboard history, no shared ssh connections:</p>
+<pre><code class="language-toml">version = 3
+
+[rights]
+deny = ["session.persist", "tmux.connect", "clipboard.history", "ssh.share"]
+</code></pre>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="plugin-sidebars.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="settings.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="plugin-sidebars.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="settings.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr-ef4e11c1.min.js"></script>
+        <script src="mark-09e88c2c.min.js"></script>
+        <script src="searcher-09f2665d.js"></script>
+
+        <script src="clipboard-1626706a.min.js"></script>
+        <script src="highlight-abc7f01d.js"></script>
+        <script src="book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

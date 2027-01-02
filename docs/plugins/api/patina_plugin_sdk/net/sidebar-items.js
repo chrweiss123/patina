@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Method"],"fn":["fetch"],"struct":["Request","Response","SecretHeader"],"type":["Error"]};

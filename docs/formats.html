@@ -1,0 +1,530 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Files and formats - Patina handbook</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="How to install and use the Patina terminal.">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="favicon-8114d1fc.png">
+        <link rel="stylesheet" href="css/variables-8adf115d.css">
+        <link rel="stylesheet" href="css/general-e96d0476.css">
+        <link rel="stylesheet" href="css/chrome-d279d366.css">
+        <link rel="stylesheet" href="css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex-127caaaa.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc-8688285d.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Patina handbook</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/chrweiss123/patina" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="files-and-formats"><a class="header" href="#files-and-formats">Files and formats</a></h1>
+<p>Where Patina keeps its files, which format each one has, how a file moves to a newer format
+and what stays stable.</p>
+<h2 id="where-patina-keeps-its-files"><a class="header" href="#where-patina-keeps-its-files">Where Patina keeps its files</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Folder</th><th>Path</th><th>Holds</th></tr>
+</thead>
+<tbody>
+<tr><td>config</td><td><code>~/.config/patina/</code> (<code>$XDG_CONFIG_HOME</code>)</td><td>your settings and lists, and <code>format-3</code>, the marker that these folders are those of 3.0</td></tr>
+<tr><td>state</td><td><code>~/.local/state/patina/</code> (<code>$XDG_STATE_HOME</code>)</td><td>session, histories, log, crash reports, the caches of relay teams</td></tr>
+<tr><td>data</td><td><code>~/.local/share/patina/</code> (<code>$XDG_DATA_HOME</code>)</td><td>installed plugins and their data, plugin keys, repository cache, team libraries, the encrypted secrets vault</td></tr>
+<tr><td>cache</td><td><code>~/.cache/patina/</code> (<code>$XDG_CACHE_HOME</code>)</td><td>update downloads (emptied before and after)</td></tr>
+<tr><td>runtime</td><td><code>$XDG_RUNTIME_DIR/patina/</code></td><td>the instance socket, temporary files</td></tr>
+<tr><td>recording folder</td><td><code>~/Documents/patina-protokolle/</code> or the folder set in the settings</td><td>evidence logs, scrollback saves, exports of the log</td></tr>
+<tr><td>system</td><td><code>/etc/patina/policy.toml</code></td><td>the policy of your administrator (read only)</td></tr>
+<tr><td>keyring</td><td>the Secret Service of your desktop</td><td>plugin tokens and secret plugin settings, API keys and tokens, saved passwords, VPN, relay and device keys (the <a href="#secrets-vault">secrets vault</a> is a file of its own)</td></tr>
+</tbody>
+</table>
+</div>
+<p>The folders of an earlier Patina stay beside them as <code>patina.vor-3.0</code> (see
+<a href="upgrading-to-3.html">Upgrading to 3.0</a>); Patina 3.0 reads nothing in them.</p>
+<p>Patina’s folders get mode 700 and its files mode 600. Patina never follows a link when it
+writes a file, reads every file with a size limit and writes nowhere else unless you choose
+the place (an export, a download). On remote hosts it changes files only when you upload,
+rename or delete one (see <a href="drag-and-drop.html">Drag and drop</a> and the
+<a href="file-browser.html">file browser</a>).</p>
+<h2 id="all-files"><a class="header" href="#all-files">All files</a></h2>
+<p>“Stable” means the format is kept within a major version (see <a href="#stable-from-10">Stable from 1.0</a>).
+“Exported” means <a href="export-import.html">Export and import</a> can carry it to another computer.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>File</th><th>Folder</th><th>What it holds</th><th>Format version</th><th>Stable</th><th>Exported</th><th>Since</th></tr>
+</thead>
+<tbody>
+<tr><td><code>config.toml</code></td><td>config</td><td>settings, shortcuts, profiles</td><td><code>version = 1</code></td><td>yes</td><td>yes</td><td>0.4.0</td></tr>
+<tr><td><code>settings.toml</code></td><td>config</td><td>the plain settings of the settings window: only the values that differ from the default; a key Patina does not know is kept</td><td>none</td><td>yes</td><td>yes (with <code>config.toml</code>, as the settings of an export)</td><td>3.0.0</td></tr>
+<tr><td><code>modules.toml</code></td><td>config</td><td>the modules you switched on or off (only those that differ from what the module brings)</td><td><code>version = 1</code></td><td>yes</td><td>no</td><td>3.0.0</td></tr>
+<tr><td><code>bars.toml</code></td><td>config</td><td>the items of the head bar, pane header, pane footer and status bar, the places of the sidebar views and the widths of the docks (<a href="customize.html#the-file">customise mode</a>)</td><td><code>version = 1</code></td><td>yes</td><td>no</td><td>3.0.0</td></tr>
+<tr><td><code>rights.toml</code></td><td>config</td><td>the answers “Always” and the levels of the <a href="rights.html">Rights &amp; log page</a></td><td><code>version = 1</code></td><td>yes</td><td>no</td><td>3.0.0</td></tr>
+<tr><td><code>check-profiles/&lt;name&gt;.toml</code></td><td>config</td><td>your own <a href="check-profiles.html">check profiles</a></td><td>none</td><td>yes</td><td>no</td><td>2.5.0</td></tr>
+<tr><td><code>triage/&lt;name&gt;.toml</code></td><td>config</td><td>your own <a href="soc-timeline-triage.html">triage sets</a></td><td>none</td><td>yes</td><td>no</td><td>2.6.0</td></tr>
+<tr><td><code>inventory.json</code></td><td>config</td><td>the <a href="hosts.html#the-host-inventory">host inventory</a>: typed-in hosts, tags and groups, host notes, connection types and host info</td><td><code>"version": 1</code></td><td>yes</td><td>partly (host lists, notes and connection types)</td><td>3.0.0</td></tr>
+<tr><td><code>snippets.toml</code></td><td>config</td><td>snippets</td><td><code>version = 1</code></td><td>yes</td><td>yes</td><td>0.6.0</td></tr>
+<tr><td><code>layouts.toml</code></td><td>config</td><td>saved layouts</td><td><code>version = 1</code></td><td>yes</td><td>yes</td><td>0.7.0</td></tr>
+<tr><td><code>rules.toml</code></td><td>config</td><td>rules</td><td><code>version = 1</code></td><td>yes</td><td>yes</td><td>0.11.0</td></tr>
+<tr><td><code>tunnels.toml</code></td><td>config</td><td>SSH tunnels</td><td><code>version = 1</code></td><td>yes</td><td>yes</td><td>0.12.0</td></tr>
+<tr><td><code>workspaces.toml</code></td><td>config</td><td>workspaces (layout, hosts, snippets, environment)</td><td><code>version = 1</code></td><td>yes</td><td>yes</td><td>2.0.0</td></tr>
+<tr><td><code>serial.toml</code></td><td>config</td><td>serial consoles (device, speed, framing)</td><td><code>version = 1</code></td><td>yes</td><td>no</td><td>2.0.0</td></tr>
+<tr><td><code>vpn.toml</code></td><td>config</td><td>WireGuard profiles for the VPN of a pane, without keys (those are in the keyring)</td><td><code>version = 1</code></td><td>yes</td><td>yes</td><td>2.0.0</td></tr>
+<tr><td><code>relays.toml</code></td><td>config</td><td>registered relays, the relays of each paired device, the direct path; no keys (those are in the keyring)</td><td><code>version = 1</code></td><td>yes</td><td>no</td><td>2.0.0</td></tr>
+<tr><td><code>devices.toml</code></td><td>config</td><td>paired devices of the remote access and this device’s public keys (the private keys and pair secrets are in the keyring)</td><td><code>version = 1</code></td><td>no</td><td>no</td><td>2.0.0</td></tr>
+<tr><td><code>broadcast-selections.json</code></td><td>config</td><td>saved broadcast selections</td><td><code>"version": 1</code></td><td>yes</td><td>yes</td><td>0.9.0</td></tr>
+<tr><td><code>plugin-repos.toml</code></td><td>config</td><td>registered plugin repositories (key fingerprints), the newest list accepted from each, the repositories looked at once a day and the trusted sources (repositories and signing keys); every choice is off until you make it</td><td><code>version = 1</code></td><td>yes</td><td>no</td><td>0.12.0</td></tr>
+<tr><td><code>ai.toml</code></td><td>config</td><td>the providers of the <a href="ai-assistant.html">AI assistant</a>, without keys</td><td>none</td><td>internal</td><td>no</td><td>2.0.0</td></tr>
+<tr><td><code>wiki.toml</code></td><td>config</td><td>the BookStack wiki <a href="ai-docs.html">documentation</a> is uploaded to, without the token</td><td>none</td><td>internal</td><td>no</td><td>2.0.0</td></tr>
+<tr><td><code>confluence.toml</code></td><td>config</td><td>the Confluence site <a href="ai-docs.html#confluence">documentation</a> is uploaded to, without the token</td><td>none</td><td>internal</td><td>no</td><td>2.0.0</td></tr>
+<tr><td><code>ai-levels.toml</code></td><td>config</td><td>the <a href="ai-assistant.html#classification-levels">classification levels and redaction</a> of the AI assistant</td><td>none</td><td>internal</td><td>no</td><td>2.0.0</td></tr>
+<tr><td><code>themes/&lt;name&gt;.toml</code></td><td>config</td><td>your own colour schemes (Patina never writes them)</td><td>optional <code>version = 1</code></td><td>yes</td><td>yes</td><td>0.6.0</td></tr>
+<tr><td><code>runbooks/&lt;name&gt;.md</code></td><td>config</td><td>your <a href="runbooks.html">runbooks</a> (Markdown)</td><td>none</td><td>–</td><td>no</td><td>2.0.0</td></tr>
+<tr><td><code>/etc/patina/policy.toml</code></td><td>system</td><td>the policy of your administrator</td><td><code>version = 1</code></td><td>yes</td><td>no</td><td>0.11.0</td></tr>
+<tr><td><code>&lt;name&gt;.patina-export</code></td><td>where you save it</td><td>an export</td><td><code>format = 1</code> to <code>5</code></td><td>yes</td><td>–</td><td>0.9.0</td></tr>
+<tr><td><code>&lt;label&gt;-&lt;time&gt;.log</code></td><td>recording folder</td><td>an evidence log (never rewritten)</td><td>first line <code># Patina evidence log 1</code></td><td>yes</td><td>no</td><td>0.13.0</td></tr>
+<tr><td><code>session.json</code> (+ <code>session.json.lock</code>)</td><td>state</td><td>windows, tabs, panes (a layout page per tab), folders of the last session</td><td><code>"version": 2</code></td><td>internal</td><td>no</td><td>0.4.0</td></tr>
+<tr><td><code>secrets-access.log</code></td><td>state</td><td>the <a href="secrets.html">access log</a> of script requests to the secrets socket, three files of 256 KiB, never a value</td><td>none</td><td>–</td><td>no</td><td>2.4.0</td></tr>
+<tr><td><code>host-history.json</code></td><td>state</td><td>recently used hosts</td><td><code>"version": 1</code></td><td>internal</td><td>no</td><td>0.5.0</td></tr>
+<tr><td><code>broadcast-history.json</code></td><td>state</td><td>recently broadcast commands</td><td><code>"version": 1</code></td><td>internal</td><td>no</td><td>0.9.0</td></tr>
+<tr><td><code>input-history.json</code></td><td>state</td><td>the history of the input editor</td><td><code>"version": 1</code></td><td>internal</td><td>no</td><td>0.13.0</td></tr>
+<tr><td><code>recovery.json</code></td><td>state</td><td>windows, tabs, folders and hosts to offer after a crash when restoring the session is off (no output)</td><td><code>"version": 2</code></td><td>internal</td><td>no</td><td>1.0.0</td></tr>
+<tr><td><code>running</code></td><td>state</td><td>the run marker of the Patina that owns the session (removed on a clean exit)</td><td>first line <code>patina-running 1</code></td><td>internal</td><td>no</td><td>1.0.0</td></tr>
+<tr><td><code>last-seen-version</code>, <code>crash-acknowledged</code></td><td>state</td><td>one value per line</td><td>by name</td><td>internal</td><td>no</td><td>0.6.0</td></tr>
+<tr><td><code>plugin-keys.toml</code></td><td>data</td><td>the key fingerprints of plugin authors you trusted</td><td><code>version = 1</code></td><td>internal</td><td>no</td><td>0.8.0</td></tr>
+<tr><td><code>plugin-consent/&lt;plugin&gt;.toml</code></td><td>data</td><td>what you decided about an installed plugin: switched on, the rights and servers you granted, and what it had asked for (a missing or broken file means off, nothing granted)</td><td>none</td><td>internal</td><td>no</td><td>3.0.0</td></tr>
+<tr><td><code>plugin-settings/&lt;plugin&gt;.toml</code></td><td>data</td><td>the values of a plugin’s settings page; secret values are in the keyring, never here</td><td>none</td><td>internal</td><td>no</td><td>3.0.0</td></tr>
+<tr><td><code>plugin-data/&lt;plugin&gt;/store.json</code></td><td>data</td><td>what a plugin stores between runs</td><td><code>"version": 1</code></td><td>internal</td><td>no</td><td>2.0.0</td></tr>
+<tr><td><code>secrets/vault</code></td><td>data</td><td>the <a href="#secrets-vault">secrets vault</a>, encrypted as a whole (names too)</td><td>first line <code>PATINA-SECRETS-VAULT 1</code></td><td>yes</td><td>no</td><td>2.4.0</td></tr>
+<tr><td><code>secrets/vault2</code> (+ <code>vault2.lock</code>)</td><td>data</td><td>the secrets vault of 3.1, <a href="vault-format.html">format 2</a>; the file of 3.0 is imported once and kept (<code>vault.vor-3.1</code>)</td><td>magic and version in the preamble</td><td>yes</td><td>no</td><td>3.1.0</td></tr>
+<tr><td><code>secrets/vault2.kdbx-keys</code></td><td>data</td><td>the keys of the KeePass files that <a href="secrets.html#unlock-with-the-vault">unlock with the vault</a>, encrypted and bound to the vault (<a href="vault-format.html#key-file-of-the-keepass-files">format</a>); not part of backups; a rekey writes <code>.next</code> beside it until the file has the new key</td><td><code>PTNKKEYS</code> and a version in the header</td><td>yes</td><td>no</td><td>3.2.0</td></tr>
+<tr><td><code>library/&lt;id&gt;/library.json</code> (+ <code>repo.git/</code>)</td><td>data</td><td>a <a href="team-library.html">team library</a>: name, URL, branch, what was last synced, the bare clone</td><td><code>"version": 1</code></td><td>internal</td><td>no</td><td>2.0.0</td></tr>
+<tr><td><code>patina.log</code>, <code>plugins.log</code>, <code>rules.log</code>, <code>crash-&lt;time&gt;.txt</code></td><td>state</td><td>logs and crash reports (text for people)</td><td>none</td><td>–</td><td>no</td><td>0.6.0 to 0.11.0</td></tr>
+<tr><td><code>ai-requests.log</code></td><td>state</td><td>the <a href="ai-assistant.html#request-log">AI request log</a>: one tab-separated line per request, no content</td><td>none</td><td>–</td><td>no</td><td>2.0.0</td></tr>
+<tr><td><code>sessions/patina.log</code>, <code>sessions/crash-&lt;time&gt;.txt</code></td><td>state</td><td>the log and crash reports of the <a href="persistent-sessions.html">session service</a> (text for people)</td><td>none</td><td>–</td><td>no</td><td>2.0.0</td></tr>
+<tr><td><code>team/&lt;relay&gt;.log</code></td><td>state</td><td>the team log of a relay with <a href="relay-management.html">management</a>, as the relay sent it; verified again in full on every load, a cache that is fetched again when it does not verify</td><td>first bytes <code>PATINA-TEAM-CACHE-1</code></td><td>internal</td><td>no</td><td>2.3.0</td></tr>
+<tr><td><code>team/&lt;relay&gt;.objects</code></td><td>state</td><td>the shared objects of a relay (<a href="relay-sharing.html">sharing</a>) exactly as the relay sent them, still end-to-end encrypted (no keys, no names), and since 3.3 the last version seen of objects the relay no longer lists (records starting with <code>GONE</code>, skipped by older versions); what does not decode is fetched again</td><td>first bytes <code>PATINA-TEAM-OBJECTS-1</code></td><td>internal</td><td>no</td><td>2.3.0</td></tr>
+<tr><td>relay team item</td><td>keyring</td><td>per relay with management (schema <code>io.github.chrweiss123.Patina.RelayTeam</code>): the pinned start (genesis) and newest verified head of its team log, and the seed of this device’s storage key at that relay</td><td>lines <code>genesis=</code>, <code>head=</code>, <code>storage_seed=</code></td><td>internal</td><td>no</td><td>2.3.0</td></tr>
+<tr><td><code>search/index.jsonl</code>, <code>search/vectors.f32</code></td><td>state</td><td>the index of the <a href="semantic-search.html">semantic search</a> (vectors and pointers, no text)</td><td><code>"v": 1</code> in the head line</td><td>internal</td><td>no</td><td>2.0.0</td></tr>
+</tbody>
+</table>
+</div>
+<p><code>&lt;relay&gt;</code> is the relay’s fingerprint without the colons. The <code>team/</code> folder has mode 700 like
+the others; deleting it costs only a new download (the pins in the keyring still refuse a
+rolled back or forked log).</p>
+<p>Plugin archives (<code>.patina-plugin</code>), plugin manifests (<code>plugin.toml</code>) and the repository <code>index.json</code> belong to
+the <a href="https://chrweiss123.github.io/patina/docs/plugins/">plugin documentation</a>, which describes
+their formats and API levels. Shell integration scripts, scrollback temp files and update
+downloads are written anew each time and are no data formats.</p>
+<h2 id="secrets-vault"><a class="header" href="#secrets-vault">Secrets vault</a></h2>
+<p><code>secrets/vault</code> in the data folder (folder 700, file 600, written to a temporary file, flushed
+and renamed into place, never through a link; writers take turns through the empty lock file
+<code>secrets/vault.lock</code>) holds the secrets of Patina Secrets. Everything
+but the header is encrypted; numbers are big-endian.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Part</th><th>Bytes</th><th>Content</th></tr>
+</thead>
+<tbody>
+<tr><td>magic line</td><td>23</td><td><code>PATINA-SECRETS-VAULT 1</code> and a line feed</td></tr>
+<tr><td>KDF</td><td>1 + 12</td><td><code>1</code> = Argon2id version 0x13 (RFC 9106); memory in KiB, passes, lanes (<code>u32</code> each)</td></tr>
+<tr><td>salt</td><td>32</td><td>random from the kernel, new for every password</td></tr>
+<tr><td>cipher</td><td>1 + 24</td><td><code>1</code> = XChaCha20-Poly1305; the nonce, random from the kernel, new for every write</td></tr>
+<tr><td>second factor</td><td>1 (+ …)</td><td><code>0</code> none; <code>1</code> FIDO2 <code>hmac-secret</code>: credential id length (<code>u16</code>), credential id (1 to 1024 bytes), <code>hmac-secret</code> salt (32), credential public key (P-256, uncompressed, 65)</td></tr>
+<tr><td>length</td><td>4</td><td>length of the ciphertext with its 16-byte tag</td></tr>
+<tr><td>ciphertext</td><td>rest</td><td>the entries; nothing may follow</td></tr>
+</tbody>
+</table>
+</div>
+<p>The key (256 bits) is HKDF-SHA-512 over the Argon2id output of the password and, with a
+security key, its <code>hmac-secret</code> answer: both are needed. The whole header is the associated
+data of the encryption, so changing any byte of it, or of the ciphertext, makes the file not
+open; Patina then says the same as for a wrong password. Argon2id needs at least 256 MiB and 3
+passes; Patina writes 512 MiB, 3 passes, 4 lanes. A vault written with weaker parameters than
+the current ones is encrypted again with them when it is unlocked (a later version can raise
+them); one with parameters below the minimum is refused like a wrong password. One above 1 GiB,
+6 passes or 8 lanes (twice what Patina writes, about four times its work) is refused before any
+key work, with its own message that says the file asks for more memory or time than Patina allows:
+a damaged or hostile file must not make Patina allocate gigabytes or compute for minutes. A
+version that writes stronger parameters raises this limit first.</p>
+<p>The plaintext is the number of entries (<code>u32</code>), then per entry, sorted by name: name (<code>u8</code>
+length), value (<code>u32</code> length), user name (flag <code>u8</code>, then <code>u16</code> length), note (<code>u32</code> length),
+approval level (<code>u8</code>: 0 free, 1 confirm, 2 confirm and touch, 3 blocked), created and changed
+(<code>i64</code> Unix seconds), the places where it is used (<code>u16</code> count, each <code>u16</code> length and UTF-8
+text). Zero bytes pad it to a multiple of 1 KiB, so the file size tells little about the
+content. The file is at most 16 MiB.</p>
+<h2 id="patina-relay"><a class="header" href="#patina-relay">patina-relay</a></h2>
+<p>The <a href="relay.html">relay</a> reads its config file and writes only into the state folder named there
+(<code>state_dir</code>, mode 700, owned by the user that runs it); its files have mode 600, are written to
+a temporary file and renamed into place (the team log is appended and synced), and it follows no
+link.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>File</th><th>Folder</th><th>What it holds</th><th>Format version</th><th>Stable</th><th>Since</th></tr>
+</thead>
+<tbody>
+<tr><td><code>relay.toml</code></td><td><code>/etc/patina-relay/</code> or <code>$PATINA_RELAY_CONFIG</code></td><td>the config, written by you (the relay never writes it); unknown keys are refused</td><td>none</td><td>yes</td><td>2.0.0</td></tr>
+<tr><td><code>identity.key</code></td><td>state</td><td>the relay’s identity key, the fingerprint Patina pins (secret; never in a backup)</td><td>first line <code>patina-relay identity v1</code></td><td>yes</td><td>2.0.0</td></tr>
+<tr><td><code>store.json</code> (+ <code>store.lock</code>)</td><td>state</td><td>open invitations (SHA-384 of the code; <code>team</code>: the log entry of an invitation made in Patina, 2.3), redeemed access keys (only a hash of their public half), <code>admin_code</code>: the hash of the unused one-time admin code (2.3)</td><td>none (fields are added with defaults)</td><td>internal</td><td>2.0.0</td></tr>
+<tr><td><code>team/log.bin</code></td><td>state</td><td>the signed, append-only team log: each entry its length (<code>u32</code>, big-endian) and its bytes, kept byte for byte (the signatures cover them)</td><td>per entry, by the team protocol of relay protocol 2</td><td>yes</td><td>2.3.0</td></tr>
+<tr><td><code>team/objects/&lt;folder&gt;/&lt;object&gt;</code></td><td>state</td><td>one end-to-end encrypted object per file (32 hex digits each), exactly as a member sealed it</td><td>by the team protocol of relay protocol 2</td><td>yes</td><td>2.3.0</td></tr>
+<tr><td><code>team/pending.json</code></td><td>state</td><td>the access keys that wait for approval (verifier, invitation name, since when)</td><td>none</td><td>internal</td><td>2.3.0</td></tr>
+<tr><td><code>&lt;file&gt;</code> of <code>patina-relay backup</code></td><td>where you save it</td><td><code>store.json</code>, the team log, the approval queue and the objects (not the identity key), with a SHA-384 checksum against damage</td><td><code>PATINA-RELAY-BACKUP</code> and version <code>1</code> at the start</td><td>yes</td><td>2.3.0</td></tr>
+</tbody>
+</table>
+</div>
+<p>“Stable” means a newer patina-relay of the same major version reads it: the identity key and
+the config file since 2.0, the team log, the objects and backups of version 1 since 2.3.
+<code>store.json</code> and <code>team/pending.json</code> are internal; a relay of 2.2 or older ignores the fields of
+2.3 in <code>store.json</code> and drops them on its next write, and refuses a <code>relay.toml</code> with the
+<code>[storage]</code> limits of 2.3. Patina and patina-relay of 2.3 speak relay protocol 2 and refuse
+2.0–2.2 both ways, so a relay that holds a team is not taken back to 2.2.</p>
+<h2 id="format-versions"><a class="header" href="#format-versions">Format versions</a></h2>
+<ul>
+<li>TOML files have a line <code>version = 1</code> right after Patina’s comment lines at the top, before
+the first table. Export files have <code>format = N</code> in their <code>patina-export.toml</code>.</li>
+<li>JSON files have <code>"version": 1</code>.</li>
+<li>One-line state files are versioned by their name: a change that older versions cannot read
+gets a new file name.</li>
+<li>A file without the line was written before Patina had format versions (before 1.0): it is
+read as format 0 and read in full. <code>config.toml</code>, your colour schemes and the policy count as
+format 1 without the line.</li>
+<li>A file from a newer Patina (a higher number) is read as far as this version understands it.
+The notice bar says once: “… is from a newer Patina (format N); what this version does not
+know is ignored.” For plugin files there
+is only a line in the log. Before Patina rewrites such a file, or one whose format version it
+cannot read, it keeps a copy as <code>&lt;file&gt;.bak</code>.</li>
+</ul>
+<p>Files are moved to the new format only when Patina saves them anyway (you change a host list,
+a snippet, a layout …), never just because Patina starts. A file Patina never rewrites keeps
+its old form, which every version reads.</p>
+<h2 id="backups"><a class="header" href="#backups">Backups</a></h2>
+<p>Patina keeps a copy before a rewrite drops anything:</p>
+<ul>
+<li><code>&lt;file&gt;.bak</code> – written when a rewrite would drop something: lines Patina does not
+understand, unknown settings, comments of your own, a file from a newer Patina. It holds the
+file as it was before the most recent such rewrite: a backup from the current run is never
+overwritten (if another one would be needed, the save is refused with a notice until you fix
+the file or move the backup away), one from an earlier run is replaced. The <code>.bak</code> of a
+plugin file is never replaced: when it holds something else, the rewrite is refused until you
+move it away.</li>
+<li><code>&lt;file&gt;.format-&lt;N&gt;.bak</code> – written before Patina saves a file of an older format <code>N</code> in the
+current format for the first time, for example <code>hosts.toml.format-0.bak</code>. The notice bar
+says: “hosts.toml now uses the file format of this Patina version; the previous file was kept
+as …”. Such a backup is never overwritten and never deleted by Patina: a second one for the
+same format gets <code>-2</code> to <code>-9</code> (<code>hosts.toml.format-0-2.bak</code>); when all nine names are taken the
+save is refused (“the backups of the older file format are all taken”) until you delete old
+backups. Delete them yourself once you no longer need them. Plugin files get the same backup
+without a notice (only a line in the log).</li>
+<li><code>session.json.bak</code> in the state folder – written when a restored session could not start
+every pane (the pane limit, a shell that fails), before Patina saves the session again. It
+is a new file; an existing <code>session.json.bak</code> with other content is never replaced, and then
+<code>session.json</code> stays unchanged while this Patina runs (see
+<a href="session.html">Session</a>).</li>
+<li><code>backups/before-import-&lt;time&gt;.patina-export</code> in the state folder – written before an import
+replaces anything (see <a href="export-import.html">Export and import</a>).</li>
+</ul>
+<p>All backups have mode 600, stay in the folder of their file, never follow a link and are never
+exported.</p>
+<h2 id="history"><a class="header" href="#history">History</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Version</th><th>Change</th></tr>
+</thead>
+<tbody>
+<tr><td>0.2.0, 0.3.0</td><td>no lasting files (only the update download)</td></tr>
+<tr><td>0.4.0</td><td><code>config.toml</code> (<code>version = 1</code>), <code>session.json</code></td></tr>
+<tr><td>0.5.0</td><td><code>hosts.toml</code>, <code>host-history.json</code></td></tr>
+<tr><td>0.6.0</td><td><code>snippets.toml</code>, colour scheme files <code>themes/&lt;name&gt;.toml</code>, <code>last-seen-version</code>, <code>crash-acknowledged</code>, the log, crash reports, plain output logs (times in UTC)</td></tr>
+<tr><td>0.7.0</td><td><code>layouts.toml</code></td></tr>
+<tr><td>0.8.0</td><td>plugins: <code>grants.toml</code>, <code>plugin-keys.toml</code>, <code>session.json.lock</code>; plain output logs with local times; the VPN interface list of the performance meter gets <code>vpn*</code> (an unchanged 0.8.0 default list is read as today’s default)</td></tr>
+<tr><td>0.9.0</td><td><code>broadcast-selections.json</code>, <code>broadcast-history.json</code>, export format 1</td></tr>
+<tr><td>0.11.0</td><td><code>rules.toml</code>, <code>/etc/patina/policy.toml</code>, export format 2</td></tr>
+<tr><td>0.12.0</td><td><code>tunnels.toml</code>, <code>plugin-repos.toml</code>, <code>plugin-settings/&lt;plugin&gt;.toml</code>, <code>origin.toml</code>, <code>repos/&lt;id&gt;/state.toml</code>, export format 3</td></tr>
+<tr><td>0.13.0</td><td><code>input-history.json</code>; evidence logs (<code># Patina evidence log 1</code>) replace the plain output logs, which are still read, never rewritten</td></tr>
+<tr><td>1.0.0</td><td>format version lines in every TOML file Patina writes; <code>.format-&lt;N&gt;.bak</code> backups; <code>running</code> and <code>recovery.json</code> for the restore offer after a crash</td></tr>
+<tr><td>2.0.0</td><td>the files marked 2.0.0 above; export formats 4 (workspaces) and 5 (VPN profiles); new keys in <code>config.toml</code></td></tr>
+<tr><td>2.1.0</td><td><code>host-info.toml</code>; new keys in <code>config.toml</code></td></tr>
+<tr><td>2.2.0</td><td>new keys in <code>config.toml</code></td></tr>
+<tr><td>2.3.0</td><td><code>team/&lt;relay&gt;.log</code>, <code>team/&lt;relay&gt;.objects</code> and the relay team item in the keyring; in <code>config.toml</code> the keys <code>[notifications] agents</code> and <code>agent_quiet_secs</code>, <code>[terminal] files_follow</code> and <code>link_modifier</code>; in <code>session.json</code> the optional <code>agent</code> of a pane (the coding agent to offer to resume)</td></tr>
+<tr><td>2.4.0</td><td><code>secrets/vault</code>, <code>secrets-access.log</code>; the <code>[secrets]</code> keys</td></tr>
+<tr><td>2.5.0</td><td><code>check-profiles/&lt;name&gt;.toml</code>; the <code>[checks]</code> keys</td></tr>
+<tr><td>2.6.0</td><td><code>triage/&lt;name&gt;.toml</code>; the key <code>mark_iocs</code></td></tr>
+<tr><td>3.0.0</td><td><code>format-3</code> (the marker of the first start, in the config folder); <code>settings.toml</code> (the plain settings), <code>modules.toml</code>, <code>bars.toml</code> and <code>rights.toml</code>; <code>session.json</code> and <code>recovery.json</code> (<code>"version": 2</code>) keep a layout page per tab instead of a tree of splits; <code>layouts.toml</code> has a <code>page</code> per tab instead of <code>split</code> and <code>[[layout.tab.pane]]</code>. Files of 2.x are not read, their folders are renamed to <code>&lt;name&gt;.vor-3.0</code>; <code>inventory.json</code> holds the hosts, tags, groups, notes, connection types and host info, and <code>hosts.toml</code>, <code>host-info.toml</code> and <code>host-tags.txt</code> are not read (a host list is a group); plugins of API 7: <code>plugin-consent/&lt;plugin&gt;.toml</code> and <code>plugin-settings/&lt;plugin&gt;.toml</code> in the data folder (what 2.x kept in <code>grants.toml</code> and in the config folder is not read), and <code>plugin-repos.toml</code> gets the repositories looked at daily and the trusted sources</td></tr>
+<tr><td>3.1.0</td><td><code>secrets/vault2</code> (vault format 2); in <code>config.toml</code> the <code>[secrets]</code> keys for the lock rules, quick unlock, pending accesses, clipboard and rotation</td></tr>
+</tbody>
+</table>
+</div>
+<p>Keyring items of 2.x (plugin tokens, relay access and team keys, remote identities, pair secrets, VPN keys) keep their schema and are read as they are; items of a plugin or relay nobody registers again stay in the keyring until you remove them there.</p>
+<p>Every change from 0.4.0 to 2.6 added keys or files. 3.0 has no backward compatibility: it reads no
+file of 2.x or 1.x, and at its first start it renames the old folders (see
+<a href="upgrading-to-3.html">Upgrading to 3.0</a>). The test files in <code>testdata/formats/pinned/</code> hold what this version
+writes; a change of them is made on purpose.</p>
+<h2 id="stable-from-10"><a class="header" href="#stable-from-10">Stable from 1.0</a></h2>
+<p>2.0 reads and writes every stable format of 1.x unchanged (still format version 1); what 2.0
+added are new keys and files. These formats stay readable and writable within a major
+version: <code>config.toml</code> (with the ids it
+uses: shortcut actions, context menu entries, colour scheme ids, extras, meter items, redaction
+categories), <code>inventory.json</code>, <code>snippets.toml</code>, <code>layouts.toml</code>, <code>rules.toml</code>, <code>tunnels.toml</code>,
+<code>workspaces.toml</code>, <code>serial.toml</code>, <code>vpn.toml</code>, <code>relays.toml</code>, <code>broadcast-selections.json</code>,
+<code>plugin-repos.toml</code>,
+<code>themes/&lt;name&gt;.toml</code>, <code>/etc/patina/policy.toml</code>, export files (formats 1 to 5), evidence logs
+(format 1 and the older plain logs), the keyring entries (except the relay team item of 2.3,
+which is internal), and the plugin formats of the plugin
+documentation. The command line options (<code>--toggle</code>, <code>--check-config</code>, <code>--plugin-tool</code>
+and the others in <a href="install.html">Installation</a>) are stable too.</p>
+<p>Internal files may change in any release: the session, the run marker <code>running</code>, the crash
+recovery snapshot <code>recovery.json</code>, the histories, <code>last-seen-version</code>,
+<code>crash-acknowledged</code>, <code>plugin-keys.toml</code>, <code>plugin-consent/&lt;plugin&gt;.toml</code>,
+<code>plugin-settings/&lt;plugin&gt;.toml</code>, <code>plugin-data/&lt;plugin&gt;/store.json</code>, the
+caches of relay teams and the relay team item, logs, crash reports, shell integration scripts, temporary files and the
+socket protocol. A change that would lose something you see (session, histories,
+trusted plugin keys) still comes with a migration.</p>
+<h2 id="how-a-format-changes"><a class="header" href="#how-a-format-changes">How a format changes</a></h2>
+<ol>
+<li><strong>Additive</strong> (a new key, table or field with a default, a new id): the format version stays.
+An older 1.x version reports the unknown key and backs the file up before it rewrites it.
+Plugin files are the exception: an older 1.x version drops the keys it does not know when it
+rewrites them, without a notice or a backup (it keeps a <code>.bak</code> only of a newer format
+version).</li>
+<li><strong>Incompatible</strong> (a key renamed or removed, a changed meaning or type): the format version
+goes up by one, and Patina gets a step from the old to the new version that the reader
+applies to older files (steps chain, so every older version stays readable). The migration
+backup is written on the next save. For a stable format this happens only in a major
+version; a removed key is first read and ignored for at least one minor version.</li>
+<li>Patina’s comment lines at the top of a file may get new lines; existing lines are never
+removed or reworded.</li>
+<li>A new file gets a format version (a JSON or TOML <code>version</code>, or a versioned name), mode 600
+in Patina’s own folder, no link following and a size limit, and an entry on this page.</li>
+<li>Your documents (evidence logs, exports, scrollback saves) are never rewritten to migrate
+them; Patina keeps reading every version of them.</li>
+</ol>
+<h2 id="going-back-to-an-older-version"><a class="header" href="#going-back-to-an-older-version">Going back to an older version</a></h2>
+<p>Going back from 2.0 to 1.x works the same way: 1.x reports the keys of 2.0 it does not know
+and keeps a <code>.bak</code> copy before it rewrites the file. A file in the 1.0 format is read by 0.13 and older too: they may report the <code>version</code> line as an
+unknown setting and keep a <code>.bak</code> copy before they rewrite the file (the same holds for the
+files inside an export of 1.0, see <a href="export-import.html">Export and import</a>). Plugin files are
+the exception: 0.13 and older rewrite them without a backup, and an older 1.x version backs a
+plugin file up only when its format version is newer (see above). To get back
+exactly the file you had before the format update, copy the migration backup over it, for
+example <code>cp hosts.toml.format-0.bak hosts.toml</code>, while Patina is not running.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="configuration.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="vault-format.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="configuration.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="vault-format.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr-ef4e11c1.min.js"></script>
+        <script src="mark-09e88c2c.min.js"></script>
+        <script src="searcher-09f2665d.js"></script>
+
+        <script src="clipboard-1626706a.min.js"></script>
+        <script src="highlight-abc7f01d.js"></script>
+        <script src="book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

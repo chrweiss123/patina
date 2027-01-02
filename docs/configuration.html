@@ -1,0 +1,658 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Configuration file - Patina handbook</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="How to install and use the Patina terminal.">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="favicon-8114d1fc.png">
+        <link rel="stylesheet" href="css/variables-8adf115d.css">
+        <link rel="stylesheet" href="css/general-e96d0476.css">
+        <link rel="stylesheet" href="css/chrome-d279d366.css">
+        <link rel="stylesheet" href="css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex-127caaaa.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc-8688285d.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Patina handbook</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/chrweiss123/patina" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="configuration-file"><a class="header" href="#configuration-file">Configuration file</a></h1>
+<p><code>$XDG_CONFIG_HOME/patina/config.toml</code>, by default
+<code>~/.config/patina/config.toml</code> (directory mode 700, file mode 600). The file
+is created when a setting is first changed; you can also write it by hand. It
+uses a small subset of TOML: <code>[tables]</code>, <code>[[arrays of tables]]</code> (for
+<a href="profiles.html">profiles</a>), strings, booleans, numbers, arrays
+of strings (also over several lines, trailing comma allowed) and <code>#</code> comments.
+The values below are the defaults; comments marked “e.g.” show an example.</p>
+<p>Patina 3.0 reads no configuration of 2.x: its first start renames the old config folder to
+<code>patina.vor-3.0</code> and begins with the defaults (see <a href="upgrading-to-3.html">Upgrading to 3.0</a>).</p>
+<p>In 3.0 the plain settings (switches, numbers, choices, lists of the options below) are
+not in this file but in <code>settings.toml</code> beside it, which holds only the values that differ
+from the default and keeps keys it does not know. The settings window writes it; the keys
+and tables are the same as below. This file keeps the profiles, the shortcuts (<code>[keys]</code>),
+the window place and what is not a plain value. Patina does not read the plain values of a
+2.x <code>config.toml</code>.</p>
+<pre><code class="language-toml">version = 1
+
+[general]
+language = "auto"          # "auto", "en", "de"
+check_updates = true
+restore_session = true
+single_instance = true     # a second start opens a window in the running Patina
+on_start = "session"       # "session", "layout", "both"; see Saved layouts
+start_layout = ""          # name of the start layout
+animations = true          # subtle fades; see Troubleshooting
+whats_new = true           # show "What's new" once after an update (never on the first start)
+persistent_sessions = false # keep shells running in the background; see Persistent sessions
+default_profile = ""       # name of the profile for new tabs; empty = built-in Default
+log_level = "info"         # "error", "warn", "info", "debug", "trace"; PATINA_LOG overrides
+settings_width = 0         # size of the settings dialog in pixels as last left; 0 = preferred
+settings_height = 0
+settings_x = 50            # its place in the free room of the window: 0 left, 50 centred, 100 right
+settings_y = 50            # 0 top, 50 centred, 100 bottom; these four are never exported
+
+[appearance]
+scheme = "patina-dark"     # "system", a scheme id (see Colour schemes) or "custom:&lt;file name&gt;"
+# font_family = "DejaVu Sans Mono"   # unset = bundled JetBrains Mono
+font_size = 14.0           # 8 to 32; also the zoom level
+ligatures = false          # true: =&gt; == &lt;= as one symbol where the font has them (see Font)
+ui_scale = 100             # interface size in percent, 70 to 200
+background_opacity = 100   # terminal area in percent, 30 to 100 (below 100: see-through)
+accent = ""                # accent colour: "blue", "green", "violet", "orange", "rose" or "#rrggbb"; empty = the scheme's own
+blur = false               # blur behind a see-through window (KDE Plasma on Wayland only)
+software_rendering = false # draw without the graphics card (after a restart; see Troubleshooting)
+
+[terminal]
+cursor_shape = "block"     # "block", "beam", "underline"
+cursor_blink = false
+scrollback_lines = 10000   # 0 to 100000
+copy_on_select = false
+link_modifier = "ctrl"     # click on a link opens it with: "ctrl", "ctrl_shift", "off" (see Mouse)
+clipboard_history_minutes = 15 # clipboard history, 0 (off) to 120
+highlight_user_host = true # prompt's user@host in bold colour, label in the pane header
+images = true              # kitty graphics and Sixel images (see Images)
+images_ssh = false         # ... also in panes of hosts and with ssh/tsh in the foreground
+kitty_keyboard = true      # programs may ask for the kitty keyboard protocol; false: classic keys only
+log_highlight = false      # colour IPs, hashes, URLs, timestamps, error words (see Log highlighting)
+mark_iocs = false          # dotted line under the IOCs "Find IOCs" takes (see docs/soc-tools.md)
+ioc_files = []             # IOC lists (.txt / .csv, absolute or ~/), at most 16; never exported
+git_info = true            # branch, changes, ahead/behind, last commit in local panes' header (read-only git)
+files_follow = true        # the open file browser shows the focused pane's folder (see File browser)
+csv_formula_guard = true   # table view's CSV copy: ' before cells starting with = + - @ tab CR (spreadsheet formulas)
+time_hover = true          # pointer over a timestamp: it in UTC and local time (see Time zones)
+
+[editor]                   # the input editor, see Input editor
+enabled = false            # true: new panes start with it; Ctrl+Shift+J toggles it per pane
+history = "file"           # "file", "memory" (this session only), "off"
+history_max = 1000         # commands kept per host, 10 to 10000
+suggestions = true         # grey suggestion from history and snippets
+
+[search]                   # the semantic search, see semantic-search.md
+enabled = false            # true: index history, evidence logs and case files, search them in plain words
+provider = ""              # id of the AI provider for the embeddings (a local Ollama); empty = the first that may
+model = "nomic-embed-text" # the embedding model
+
+[agent]                    # the AI agent, see ai-agent.md; what it may do is chosen in its panel
+place = "channel"          # where read commands run: "channel" (beside the pane, invisible) or "pane" (typed into it)
+autonomous = false         # true: the panel offers autonomous mode (always with a warning, per window, never saved)
+hints = true               # tell the agent about events in its panes (a command ended, a prompt waits); shown as muted lines
+reach = "one"              # panes the agent may read at the start: "one" (the focused one) or "all" (every pane of the window)
+plugins = []               # ids of plugins whose published ai.* data the agent may read (at most 16)
+keep_history = "ask"       # what happens with the conversation of an ended session: "off", "ask" (offer to save it to the case file) or "case" (save it there, redacted)
+
+[shell]
+integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
+
+[notifications]
+enabled = true             # notice in Patina + tab mark when a long command ends out of sight
+desktop = false            # also a desktop notification (notify-send)
+finished_after_secs = 10   # 1 to 3600; also from when on the job overview lists a command
+agents = true              # mark coding agents (claude, codex, ...) that wait for input, offer to resume them; see coding-agents.md
+agent_quiet_secs = 60      # a question on the agent's screen is the main signal; silence alone counts after this (10 to 3600; 0 = never)
+
+[recording]                # the evidence log, see evidence-log.md
+folder = ""                # empty = $XDG_DOCUMENTS_DIR/patina-protokolle; or an absolute path / ~/...
+keep_days = 0              # delete logs older than this many days; 0 = never (0 to 3650)
+auto_hosts = ""            # host patterns that start the log by themselves, comma-separated; empty = never
+redact = ["secret"]        # ticked in exports: "ip", "host", "user", "secret", "email", "custom"
+redact_patterns = []       # own redaction patterns (regular expressions), at most 16; Settings → Terminal → Redaction, independent of the case module
+
+[presentation]             # presentation mode, see presentation-mode.md (on/off is not saved)
+mask = ["ip", "host", "user", "secret", "email", "custom"]  # what it masks; "custom" = redact_patterns
+
+[dropdown]                 # the window of `patina --toggle`
+height = 40                # percent of the screen, 10 to 100
+width = 100                # percent of the screen, 20 to 100
+screen = "follow"          # "follow" (the last Patina window's), "primary", "1" to "8"; X11 only
+always_on_top = true       # X11 only
+hide_on_unfocus = false    # hide when another app gets the focus
+
+[plugins]
+enabled = true             # false: no plugin is loaded
+
+[sharing]                  # live sharing of panes (see Live sharing)
+hint_hosts = ""            # host patterns: sharing a pane there shows a hint first; e.g. "prod-*, *.prod.example.net"
+hint_vpn = true            # the same for panes with a VPN
+guest_minutes = 60         # a guest's one-time code and access, 5 to 480
+idle_minutes = 15          # guests end after this long without typing in Patina, 1 to 240
+
+[secrets]                  # Patina Secrets (see Secrets)
+lock_after_minutes = 15    # the vault locks after this long without use, 1 to 240
+lock_on_screen_lock = true # the vault locks with the screen (turning it off is allowed, with a warning on the page)
+max_unlocked_hours = "12"  # the password is asked again after at most this long: "4", "8", "12" or "24"
+lock_notice = true         # after an automatic lock, a notice with the reason and the time stays until dismissed
+pending_minutes = 10       # an access that waited for the unlock expires after this long, 1 to 30
+quick_unlock = "off"       # "off", "keyring" or "tpm": open again after the idle lock without the password
+quick_unlock_minutes = 60  # quick unlock stays possible this long, 5 to 1440
+clipboard_clear_seconds = 30  # a copied secret leaves the clipboard after this long (only if still there), 5 to 300; 0 = never
+rotation_days = 0          # remind to change secrets older than this many days, 0 = off, up to 3650
+script_access = "confirm"  # level for scripts: "free", "confirm", "confirm-touch", "blocked"; a secret's stricter level wins
+backup_dir = ""            # folder for encrypted vault backups (a full path; "" = none)
+backup_weekly = false      # write a backup into backup_dir every week while the vault is unlocked
+table_columns = ["user", "place", "source", "changed", "level"] # columns of the entries table besides the name
+kdbx_files = []            # KeePass files of the Entries &amp; sources page: "/path/file.kdbx" or "/path/file.kdbx\t/path/key.keyx" (never a password)
+
+[meter]                    # performance meter in the title bar
+enabled = false
+interval_ms = 2000         # 500 to 60000
+items = ["cpu", "load1", "ram", "net", "vpn", "clock", "clock_other"]   # order = shown order
+# more: cpu_cores cpu_freq load5 load15 swap psi_cpu psi_mem psi_io "net:&lt;interface&gt;" "tz:&lt;zone&gt;"
+#       disk disk_fill temp fan gpu gpu_temp battery uptime clock_other self_cpu self_ram ssh
+clock = "utc"              # "utc" or "local"; clock_other shows the other one
+vpn_interfaces = ["cscotun*", "tun*", "vpn*", "wg*"]
+vpn_by_type = true         # also tun/tap and WireGuard interfaces, whatever their name
+vpn_names = []             # display names "&lt;interface or pattern&gt;=&lt;name&gt;" (this computer only); e.g. ["wg0=Firma"]
+net_interfaces = []        # for "net"; empty = the physical interfaces
+disk_device = ""           # for "disk", e.g. "nvme0n1"; empty = all physical disks
+mount = "/"                # for disk_fill
+temp_sensor = ""           # for "temp", "&lt;hwmon name&gt;/&lt;label&gt;"; empty = the CPU package
+gpu_card = ""              # for "gpu", e.g. "card0"; empty = found automatically
+thresholds = []            # "&lt;item&gt;=&lt;warn&gt;,&lt;critical&gt;", only the ones you change; e.g. ["cpu=70,90"]
+hidden_plugins = []        # plugins whose header bar entries are hidden (plugin API 4), by name
+
+# [[profile]] entries and general.default_profile: see the Profiles page
+
+[keys]                     # only overrides; chord = ctrl/shift/alt + key
+"tab.new" = "ctrl+shift+t" # command id = chord, e.g.
+
+[hosts]
+ssh_config = true
+lists = true
+history = true
+teleport = true
+per_tab = 12               # 1 to 64
+layout = "distributed"     # "distributed", "single_tab"
+keep_ended_connections = true
+share_connections = true   # panes to the same host share one ssh connection
+share_keep_seconds = 300   # 10 to 3600: an unused shared connection stays open this long
+share_except = ""          # host patterns that never share, comma-separated; empty = none
+auto_check = false         # the host cockpit checks the first hosts by itself
+
+[checks]                   # connection checks of host panes; off unless hosts or lists are named
+hosts = ""                 # host name patterns, comma-separated
+lists = ""                 # host lists and groups, comma-separated
+interval_minutes = 5       # 1 to 60
+off = []                   # keys of checks that are switched off, e.g. ["updates"]
+state_mode = "off"         # system state when connecting: "off", "hosts", "all"
+state_hosts = ""           # host name patterns of the mode "hosts"
+state_checks = ["services", "disks", "load", "uptime", "reboot"]   # what to look at
+state_fs = 90              # 50 to 99: file systems above this many percent are flagged
+
+[preview]                  # the file preview pane (see File preview)
+max_size_mib = 8           # 1 to 8: how much of a file it reads
+follow = false             # a log follows its end
+wrap = false               # long lines wrap
+
+[broadcast]
+groups_default = true
+live_pattern = "-live-"
+confirm_commands = [
+    "rm -rf",
+    "reboot",
+    # ...
+]
+history_file = false       # keep the broadcast history across restarts
+compare_outputs = true     # compare the outputs of input line commands
+
+[extras]                   # all off by default; see Extras
+copy_markdown = false      # "Copy as Markdown" in the menus and the palette
+copy_without_prompt = false # copying leaves out the prompts of command blocks
+clean_paste = false        # typographic quotes, dashes and odd spaces become plain ones when pasting
+putty_mode = false         # select = copy, right click = paste, Shift+right click = menu
+ctrl_click_hosts = false   # Ctrl+click a host name or IP: quick connect filled in, never connects
+word_boundaries = "default" # "default", "hosts" (host names with - and . whole), "custom"
+word_separators = ""       # the characters that end a word with "custom"
+tab_name_from_host = false # a tab without a name shows the ssh host of its pane
+dim_inactive_panes = false # dim the panes without the focus
+dim_strength = 30          # how much, in percent (10 to 70)
+block_timestamps = false   # the start time of each command at the end of its prompt line
+tab_progress = false       # progress reported by programs as a thin bar in their tab
+visual_bell = false        # the bell lights up the pane and marks its tab
+focus_follows_mouse = false # the pane under the pointer gets the focus after a short pause
+pane_zoom = false          # Ctrl+mouse wheel zooms the pane under the pointer only
+confirm_close_running = false # closing asks while a program other than the shell runs
+
+[menu]
+hidden = []                # ids of context menu entries to leave out; see below
+</code></pre>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
+</thead>
+<tbody>
+<tr><td><code>hosts.ssh_config</code></td><td><code>true</code></td><td>Offer hosts from <code>~/.ssh/config</code></td></tr>
+<tr><td><code>hosts.lists</code></td><td><code>true</code></td><td>Offer hosts from your own host lists</td></tr>
+<tr><td><code>hosts.history</code></td><td><code>true</code></td><td>Offer hosts you opened before</td></tr>
+<tr><td><code>hosts.teleport</code></td><td><code>true</code></td><td>Offer Teleport hosts (<code>tsh ls</code>, only when logged in)</td></tr>
+<tr><td><code>hosts.per_tab</code></td><td><code>12</code></td><td>Hosts per tab when a group is opened (1 to 64)</td></tr>
+<tr><td><code>hosts.layout</code></td><td><code>"distributed"</code></td><td><code>"distributed"</code>: even grid, spread over several tabs beyond <code>per_tab</code>; <code>"single_tab"</code>: all in one tab</td></tr>
+<tr><td><code>hosts.keep_ended_connections</code></td><td><code>true</code></td><td>A host pane stays open when ssh/tsh ends, with Reconnect (R) and Close (Enter); <code>false</code>: it closes like a shell</td></tr>
+<tr><td><code>hosts.share_connections</code></td><td><code>true</code></td><td>Another pane to the same host uses the ssh connection that is already open, see <a href="ssh-sharing.html">Shared ssh connections</a>; Patina adds nothing when your ssh configuration mentions <code>ControlMaster</code>, <code>ControlPath</code> or <code>ControlPersist</code></td></tr>
+<tr><td><code>hosts.share_keep_seconds</code></td><td><code>300</code></td><td>How long an unused shared connection stays open after its last pane (10 to 3600 seconds, also after quitting)</td></tr>
+<tr><td><code>hosts.share_except</code></td><td><code>""</code></td><td>Host patterns that never share, as for <a href="live-hosts.html">live hosts</a>; <code>""</code> = every host shares</td></tr>
+<tr><td><code>hosts.auto_check</code></td><td><code>false</code></td><td><code>true</code>: the <a href="host-cockpit.html">host cockpit</a> checks the first 20 hosts it shows whenever it reads the hosts; <code>false</code>: a host is only checked when you ask</td></tr>
+<tr><td><code>checks.hosts</code></td><td><code>""</code></td><td>Host name patterns (<code>*</code>, <code>?</code>) whose panes get <a href="connection-checks.html">connection checks</a>; <code>""</code> = none</td></tr>
+<tr><td><code>checks.lists</code></td><td><code>""</code></td><td>Host lists and groups whose hosts and tabs get connection checks; <code>""</code> = none</td></tr>
+<tr><td><code>checks.interval_minutes</code></td><td><code>5</code></td><td>Minutes between two runs of a pane (1 to 60)</td></tr>
+<tr><td><code>checks.off</code></td><td><code>[]</code></td><td>Keys of the checks that are switched off (for every profile that has them)</td></tr>
+<tr><td><code>checks.state_mode</code></td><td><code>"off"</code></td><td><a href="connection-checks.html#system-state-when-connecting">System state when connecting</a>: <code>"off"</code>, <code>"hosts"</code> (the patterns of <code>state_hosts</code>) or <code>"all"</code>; a policy can force it off</td></tr>
+<tr><td><code>checks.state_hosts</code></td><td><code>""</code></td><td>Host name patterns (or <code>tag:</code>, <code>group:</code> labels) of the mode <code>"hosts"</code></td></tr>
+<tr><td><code>checks.state_checks</code></td><td>all five</td><td><code>services</code>, <code>disks</code>, <code>load</code>, <code>uptime</code>, <code>reboot</code>: the ones that are on</td></tr>
+<tr><td><code>checks.state_fs</code></td><td><code>90</code></td><td>File systems above this many percent are flagged (50 to 99)</td></tr>
+<tr><td><code>preview.max_size_mib</code></td><td><code>8</code></td><td>MiB of a file the <a href="file-preview.html">file preview</a> reads (1 to 8; a log: the last part)</td></tr>
+<tr><td><code>preview.follow</code></td><td><code>false</code></td><td>A previewed log follows its end</td></tr>
+<tr><td><code>preview.wrap</code></td><td><code>false</code></td><td>The preview wraps long lines</td></tr>
+<tr><td><code>editor.enabled</code></td><td><code>false</code></td><td><code>true</code>: new panes start with the <a href="input-editor.html">input editor</a> (open panes switch when it changes); Ctrl+Shift+J toggles it per pane either way</td></tr>
+<tr><td><code>editor.history</code></td><td><code>"file"</code></td><td><code>"file"</code>: the input history survives a restart; <code>"memory"</code>: this session only; <code>"off"</code>: none</td></tr>
+<tr><td><code>editor.history_max</code></td><td><code>1000</code></td><td>Commands kept per host (10 to 10000)</td></tr>
+<tr><td><code>editor.suggestions</code></td><td><code>true</code></td><td>Grey suggestion in the field, Tab takes it</td></tr>
+<tr><td><code>broadcast.groups_default</code></td><td><code>true</code></td><td>Broadcast is on for a freshly opened group</td></tr>
+<tr><td><code>broadcast.live_pattern</code></td><td><code>"-live-"</code></td><td>Which hosts are live, see <a href="live-hosts.html">Live hosts</a>; <code>""</code> = none</td></tr>
+<tr><td><code>broadcast.confirm_commands</code></td><td>built-in list</td><td>Commands that ask before they run on a live host; <code>[]</code> = none</td></tr>
+<tr><td><code>broadcast.history_file</code></td><td><code>false</code></td><td>Also keep the broadcast history in a file, so it survives a restart</td></tr>
+<tr><td><code>broadcast.compare_outputs</code></td><td><code>true</code></td><td>Compare the outputs after an input line command to two panes or more</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li><code>version</code> is the format version (currently <code>1</code>); see <a href="formats.html">Files and formats</a>.</li>
+<li><code>[keys]</code> maps a command id (last column of the <a href="shortcuts.html">shortcut table</a>; the key is quoted because
+it has dots; an id that is no command is reported with a notice and ignored) to a chord
+such as <code>"ctrl+shift+t"</code>, <code>"ctrl+pageup"</code>, <code>"alt+left"</code>, <code>"ctrl+comma"</code>;
+an empty value (<code>""</code>) means no shortcut. Case-insensitive. Modifiers: <code>ctrl</code>, <code>shift</code>, <code>alt</code>. Keys: letters, digits,
+<code>comma</code>, <code>period</code>, <code>plus</code>, <code>minus</code>, <code>slash</code>, <code>backslash</code>, <code>semicolon</code>,
+<code>quote</code>, <code>bracketleft</code>, <code>bracketright</code>, <code>backtick</code>, <code>left</code>, <code>right</code>, <code>up</code>,
+<code>down</code>, <code>pageup</code>, <code>pagedown</code>, <code>home</code>, <code>end</code>, <code>insert</code>, <code>delete</code>,
+<code>backspace</code>, <code>space</code>, <code>tab</code>, <code>enter</code>, <code>escape</code>, <code>f1</code> to <code>f12</code>, and any
+other single character of the layout (<code>ctrl+#</code>, <code>ctrl+&lt;</code>). With symbols
+and digits Shift is ignored. Action ids this version does not know are kept
+for other versions, also when the shortcut page changes or resets shortcuts.</li>
+<li>Changes made to the file while Patina runs take effect within about two
+seconds, no restart needed. The exception is whatever guards the vault and the AI
+assistant: a change of the file while Patina runs can make these stricter, never looser
+(the level for scripts, the lock rules of the vault, the weekly backup, <code>[agent]</code>
+autonomous mode, reach, hints, kept history and readable plugins). A toast says so; the settings
+page loosens them, and a restart reads the file as it is.</li>
+<li><code>patina --check-config</code> reads this file and the other files beside it as a start
+does and prints every problem, without changing any file.</li>
+<li>Patina never crashes on a bad file. A missing or invalid value falls back
+to its default (when the file is reloaded while running, an invalid value
+keeps its current value), numbers out of range are limited, and a hint
+appears in the notice bar. The same applies to unknown settings, reserved
+or duplicate shortcuts. Files larger than 1 MiB are ignored.</li>
+<li>When Patina saves (zoom, settings dialog) over a file it could not fully take
+in (not UTF-8, larger than 1 MiB, lines it cannot parse, unknown settings or
+sections, duplicates, a newer <code>version</code>, a choice it does not know such as
+<code>cursor_shape = "hollow"</code> from a later version, or comments of your own: Patina
+writes the file anew and keeps only its own header), it first copies that file to
+<code>config.toml.bak</code> (mode 600) and says so in the notice bar. A backup made
+during the current run is never overwritten: if the file needs another one,
+the save is refused with a notice until you fix the file or move the backup
+away. The same holds for <code>settings.toml</code> (<code>settings.toml.bak</code>) with a number out of range or
+a choice it does not know, for example a value of another version. Other invalid values of
+known settings (a wrong type, a malformed text) need no backup.</li>
+<li>Without <code>confirm_commands</code> the built-in list applies: <code>rm -rf</code>, <code>reboot</code>,
+<code>shutdown</code>, <code>poweroff</code>, <code>halt</code>, <code>init 0</code>, <code>init 6</code>, <code>systemctl</code>
+<code>stop</code>/<code>restart</code>/<code>disable</code>/<code>reboot</code>/<code>poweroff</code>/<code>halt</code>, <code>dnf</code>/<code>yum</code>
+<code>remove</code>/<code>erase</code>, <code>apt</code>/<code>apt-get</code> <code>remove</code>/<code>purge</code>, <code>zypper remove</code>, <code>mkfs</code>,
+<code>wipefs</code>, <code>dd</code>, <code>kill -9 1</code>, <code>kill -9 -1</code>.</li>
+</ul>
+<h2 id="relays-and-the-direct-path"><a class="header" href="#relays-and-the-direct-path">Relays and the direct path</a></h2>
+<p>The relays, which relays each paired device is reached through, reachability and the direct
+path are not in <code>config.toml</code> but in <code>relays.toml</code> next to it (Settings, Connections, Relay &amp; sharing), see
+<a href="remote-paths.html#relaystoml">Remote access: relays and the direct path</a>. Keys are in the
+keyring, never in a file. A relay (or a reverse proxy in front of it) without a hybrid
+post-quantum TLS key exchange is refused; an <code>outer_pq_only</code> key in <code>[sharing]</code> of older
+versions is ignored.</p>
+<h2 id="context-menu-entries"><a class="header" href="#context-menu-entries">Context menu entries</a></h2>
+<p><code>[menu] hidden</code> lists the context menu entries you hid (Settings, Terminal,
+Extras, Context menu, or “Customize menu…” in the menu itself), for example <code>hidden = ["pane.split.down", "blocks.run-again"]</code>. A
+hidden entry is only left out of the menu; its command stays in the command
+palette and on its shortcut. At most 64 ids of at most 48 characters (lower-case
+letters, digits, <code>_</code>, <code>-</code> and <code>.</code>, starting with a letter); a malformed id is left
+out with a notice. Ids this version does not know are kept for other versions
+and change nothing. <code>settings.open</code> cannot be hidden. The ids are the ids of the commands, see <a href="commands.html">Commands</a>.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Id</th><th>Entry</th><th>Menu</th></tr>
+</thead>
+<tbody>
+<tr><td><code>edit.copy</code></td><td>Copy</td><td>pane</td></tr>
+<tr><td><code>edit.paste</code></td><td>Paste</td><td>pane</td></tr>
+<tr><td><code>edit.select-all</code></td><td>Select all</td><td>pane</td></tr>
+<tr><td><code>search.pane</code></td><td>Search</td><td>pane</td></tr>
+<tr><td><code>search.all</code></td><td>Search in all panes</td><td>pane</td></tr>
+<tr><td><code>pane.split.down</code></td><td>Split below</td><td>pane</td></tr>
+<tr><td><code>pane.split.right</code></td><td>Split beside</td><td>pane</td></tr>
+<tr><td><code>pane.rename</code></td><td>Rename pane</td><td>pane</td></tr>
+<tr><td><code>pane.close</code></td><td>Close pane</td><td>pane</td></tr>
+<tr><td><code>hosts.open</code></td><td>Open host list…</td><td>pane</td></tr>
+<tr><td><code>snippets.open</code></td><td>Snippets…</td><td>pane</td></tr>
+<tr><td><code>edit.copy.markdown</code></td><td>Copy selection as Markdown</td><td>pane</td></tr>
+<tr><td><code>broadcast.pane.toggle</code></td><td>Exclude from or include in broadcast</td><td>pane</td></tr>
+<tr><td><code>editor.toggle</code></td><td>Turn the input editor on or off</td><td>pane</td></tr>
+<tr><td><code>case.evidence.toggle</code></td><td>Start or stop the evidence log</td><td>pane</td></tr>
+<tr><td><code>scrollback.save</code></td><td>Save scrollback to a file</td><td>pane</td></tr>
+<tr><td><code>scrollback.view</code></td><td>Open scrollback in a new pane</td><td>pane</td></tr>
+<tr><td><code>terminal.reset</code></td><td>Reset terminal</td><td>pane</td></tr>
+<tr><td><code>bookmark.toggle</code></td><td>Toggle bookmark</td><td>pane</td></tr>
+<tr><td><code>tunnels.list</code></td><td>SSH tunnels…</td><td>pane</td></tr>
+<tr><td><code>ssh.shared.disconnect</code></td><td>Disconnect shared connection</td><td>pane</td></tr>
+<tr><td><code>plugins.commands</code></td><td>Plugin commands…</td><td>pane</td></tr>
+<tr><td><code>watch.open</code></td><td>Watch command or stop the watch</td><td>pane</td></tr>
+<tr><td><code>ai.ask</code></td><td>Ask AI about the selection</td><td>pane</td></tr>
+<tr><td><code>ai.level</code></td><td>AI level for this pane…</td><td>pane</td></tr>
+<tr><td><code>soc.decode</code></td><td>Decode selection</td><td>pane</td></tr>
+<tr><td><code>search.selection</code></td><td>Search for the selection</td><td>pane</td></tr>
+<tr><td><code>preview.selection</code></td><td>Preview file</td><td>pane</td></tr>
+<tr><td><code>soc.iocs.find</code></td><td>Find IOCs</td><td>pane</td></tr>
+<tr><td><code>ai.agent</code></td><td>AI assistance for this pane</td><td>pane</td></tr>
+<tr><td><code>tunnels.vpn</code></td><td>VPN for this pane or turn it off</td><td>pane</td></tr>
+<tr><td><code>relay.share.pane</code></td><td>Share pane</td><td>pane</td></tr>
+<tr><td><code>hosts.connect</code></td><td>Open SSH pane / Connect to host…</td><td>pane (host)</td></tr>
+<tr><td><code>hosts.note</code></td><td>Host note…</td><td>pane (host)</td></tr>
+<tr><td><code>hosts.docs.open</code></td><td>Open documentation</td><td>pane</td></tr>
+<tr><td><code>links.open</code></td><td>Open link</td><td>pane</td></tr>
+<tr><td><code>links.copy</code></td><td>Copy link</td><td>pane</td></tr>
+<tr><td><code>soc.iocs.copy</code></td><td>Copy IOC (on a marked IOC)</td><td>pane</td></tr>
+<tr><td><code>soc.iocs.copy-defanged</code></td><td>Copy IOC defanged (on a marked IOC)</td><td>pane</td></tr>
+<tr><td><code>blocks.copy-command</code></td><td>Copy command</td><td>command block</td></tr>
+<tr><td><code>blocks.copy-output</code></td><td>Copy output</td><td>command block</td></tr>
+<tr><td><code>blocks.copy-block</code></td><td>Copy command and output</td><td>command block</td></tr>
+<tr><td><code>blocks.copy-markdown</code></td><td>Copy as Markdown</td><td>command block</td></tr>
+<tr><td><code>blocks.copy-evidence</code></td><td>Copy block as evidence</td><td>command block</td></tr>
+<tr><td><code>blocks.add-to-case</code></td><td>Add to case</td><td>command block</td></tr>
+<tr><td><code>blocks.select-output</code></td><td>Select output</td><td>command block</td></tr>
+<tr><td><code>blocks.save-output</code></td><td>Save output to a file</td><td>command block</td></tr>
+<tr><td><code>blocks.open-table</code></td><td>Open as table</td><td>command block</td></tr>
+<tr><td><code>soc.iocs.block</code></td><td>Find IOCs in output</td><td>command block</td></tr>
+<tr><td><code>blocks.mark-compare</code></td><td>Mark for comparison</td><td>command block</td></tr>
+<tr><td><code>blocks.compare-marked</code></td><td>Compare with marked output</td><td>command block</td></tr>
+<tr><td><code>blocks.run-again</code></td><td>Run again</td><td>command block</td></tr>
+<tr><td><code>blocks.create-rule</code></td><td>Create rule from this block</td><td>command block</td></tr>
+<tr><td><code>blocks.ask-ai</code></td><td>Ask AI about this block</td><td>command block</td></tr>
+<tr><td><code>ai.docs</code></td><td>Create documentation from blocks…</td><td>command block</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="ai-assistant"><a class="header" href="#ai-assistant">AI assistant</a></h2>
+<p>The <a href="ai-assistant.html">AI assistant</a> keeps its own file, <code>ai.toml</code> beside <code>config.toml</code> (mode
+600), written by Settings → AI assistant → Providers &amp; models. API keys are never in it, only in the system keyring.</p>
+<pre><code class="language-toml">enabled = false            # the master switch; default off
+
+[[provider]]
+id = "p1"                  # Patina's own id, also the key's slot in the keyring
+name = "Ollama here"
+kind = "ollama"            # "ollama" or "openai" (any OpenAI-compatible API)
+url = "http://localhost:11434"
+model = "llama3.1:8b"
+approved = "http://localhost:11434" # the URL you approved; requests go nowhere else
+</code></pre>
+<p>A provider whose <code>approved</code> is missing or differs from its <code>url</code> gets no request until you
+save and approve it in the settings. An entry Patina cannot use is left out with a notice.</p>
+<p>The <a href="ai-assistant.html#classification-levels">classification levels and redaction</a> are kept in
+<code>ai-levels.toml</code> beside it (mode 600), written by the same page:</p>
+<pre><code class="language-toml">levels = false             # classification levels; default off
+names = ["public", "internal", "confidential", "secret"]   # lowest first, 2 to 8
+redact = true              # redaction before sending; default on
+redact_categories = ["secret"]   # default: tokens and passwords; also "ip", "host", "user", "email", "custom"
+
+[[provider]]
+id = "p1"                  # the provider's id in ai.toml
+level = "secret"
+
+[[host]]
+host = "db1.example.com"   # lower case, without user@
+level = "confidential"
+
+[[group]]
+name = "DNS live"          # a saved broadcast selection
+level = "internal"
+
+[[workspace]]
+name = "Ops"
+level = "internal"
+</code></pre>
+<p>A level that is none of the names counts as unclassified (data: the highest level; a
+provider: the lowest).</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="settings.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="formats.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="settings.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="formats.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr-ef4e11c1.min.js"></script>
+        <script src="mark-09e88c2c.min.js"></script>
+        <script src="searcher-09f2665d.js"></script>
+
+        <script src="clipboard-1626706a.min.js"></script>
+        <script src="highlight-abc7f01d.js"></script>
+        <script src="book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

@@ -1,0 +1,468 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Groups and broadcast - Patina handbook</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="How to install and use the Patina terminal.">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="favicon-8114d1fc.png">
+        <link rel="stylesheet" href="css/variables-8adf115d.css">
+        <link rel="stylesheet" href="css/general-e96d0476.css">
+        <link rel="stylesheet" href="css/chrome-d279d366.css">
+        <link rel="stylesheet" href="css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex-127caaaa.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc-8688285d.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Patina handbook</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/chrweiss123/patina" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="groups-and-broadcast"><a class="header" href="#groups-and-broadcast">Groups and broadcast</a></h1>
+<p>A host group opens one pane per host, each running its own program (such as
+<code>ssh</code>) directly, without a shell. The panes form an even grid; larger groups
+are spread over several tabs (12 panes per tab by default), titled like
+“DNS live (1/2)”. Each pane is named after its host.</p>
+<p>Broadcast sends what you type in one pane to several panes at once.
+Ctrl+Shift+B or the broadcast button in the title bar (while on, it shows how
+many panes receive your input) opens the broadcast menu; Up / Down move,
+Enter chooses, Esc closes it:</p>
+<ul>
+<li>Without a broadcast it offers “To all panes in this tab” and, in a group
+tab, “To all panes of the group” (every pane of all its tabs), “Choose
+panes…” and “Click panes in the window…” (see
+<a href="#choosing-panes-for-a-broadcast">Choosing panes for a broadcast</a>).
+Enter right away starts the group’s broadcast in a group tab and the tab’s
+otherwise. Below come your saved selections and the recent commands of the
+input line (see
+<a href="#saved-selections-and-the-broadcast-history">Saved selections and the broadcast history</a>).</li>
+<li>While a broadcast is on, it shows “Broadcast to 3 of 4 panes”, one check
+box per pane (Space or Enter leaves a pane out or takes it back in; the menu
+stays open), “Add more panes…”, “Click panes…”, “Save selection…”, “Copy
+host names” (see <a href="#copy-host-names">Copy host names</a>), “Show last result”
+(see <a href="#comparing-the-outputs">Comparing the outputs</a>), the recent commands
+and “Stop broadcast”, where Enter lands.</li>
+<li>Several broadcasts can run side by side, for example one per tab; a pane
+takes part in one at most. A pane split off a participating pane joins its
+broadcast.</li>
+<li>Participating panes have a copper border with a soft glow and a “Broadcast”
+pill. Click the pill (or use the context menu) to exclude a pane; it then
+shows “Broadcast off”, is dimmed and only gets what you type into it directly.</li>
+<li>Keys are encoded for the pane you type in and sent unchanged to the others.</li>
+<li>A paste goes to all participating panes. If it contains a line break, Patina
+asks first (“Paste 3 lines into 4 panes?”; Enter pastes, Esc cancels). It
+pastes into the panes it named only; if one of them left the broadcast while
+the question was open, nothing is sent.</li>
+<li>The input line (Ctrl+Shift+I) at the bottom of the tab sends its text plus
+Enter to all participating panes, also those in other tabs and windows; in
+red it shows how many of them are live. Opening it starts a broadcast if the
+tab has none (as Enter in the menu would); stopping the broadcast closes it.
+While no pane receives it (all left out, their connections ended), Enter
+keeps the text in the line and says so.</li>
+<li>The <a href="input-editor.html">input editor</a> of a participating pane (Ctrl+Shift+J)
+sends its text to all participating panes, like typing there.</li>
+<li>Hosts whose names match the live pattern are marked, and dangerous commands
+ask before they reach them, see <a href="live-hosts.html">Live hosts</a>.</li>
+<li>When ssh/tsh ends in a pane opened for a host, the pane stays open with its
+output and a bar “Connection ended (exit code N)”. R (or “Reconnect”)
+starts the connection again in the same pane, Enter or Esc (or “Close”)
+closes it; other keys do nothing. R reconnects only the pane you press it
+in, also while broadcast is on, and ended panes get no broadcast input. A
+pane waiting to be connected shows “Disconnected – host”: Enter (or
+“Connect”) connects it, Esc does nothing, “Connect all” connects every such
+pane of its group. Shell panes still close on <code>exit</code>; to close host panes
+the same way, switch off “Keep panes open when a connection ends”.</li>
+</ul>
+<p>A restored <a href="session.html">session</a> brings groups back with their tabs, names
+and broadcast exclusions, but disconnected and with broadcast off.</p>
+<h2 id="choosing-panes-for-a-broadcast"><a class="header" href="#choosing-panes-for-a-broadcast">Choosing panes for a broadcast</a></h2>
+<p>“Choose panes…” in the broadcast menu (or “Broadcast: choose panes…” in the
+command palette) opens a card with every pane of every window: a check box,
+its tab (with “Window 2 · …” while several windows are open), its name, the
+<code>user@host</code> its prompt shows and a LIVE mark. “Start broadcast” makes the
+checked panes one broadcast; with a broadcast on, “Add more panes…” opens the
+card with its members checked, and “Apply” makes the broadcast exactly the
+checked panes. A broadcast chosen this way stays as it is: a pane split off
+one of its panes does not join it.</p>
+<ul>
+<li>The filter field takes patterns separated by commas or spaces, such as
+<code>*-live-*, dns-*</code>. A pattern with <code>*</code> or <code>?</code> must match a whole host name or
+the whole pane name; one without them matches anywhere in either, as for
+the <a href="live-hosts.html">live pattern</a>. Case does not matter. <code>tag:prod</code> and
+<code>group:berlin</code> take the panes of the hosts that have that tag or are in
+that group of the <a href="hosts.html#the-host-inventory">host inventory</a>; a saved
+selection keeps them like any pattern.</li>
+<li>“All panes”, “Only live” and “Without live” narrow the list further; “All”,
+“None” and “Invert” change only the panes the filters show.</li>
+<li>Up / Down move, Tab checks or unchecks a pane and moves on, Enter applies,
+Esc cancels. What you type goes to the filter, never to a pane.</li>
+</ul>
+<p>Click mode (“Click panes in the window…” / “Click panes…” in the menu,
+“Broadcast: click panes…” in the palette, or “Click in window” in the card)
+chooses panes right where they are, in every window: a click on a pane
+chooses it (copper frame, “Selected”) or leaves it out again; the other panes
+are veiled. A bar at the bottom of each window counts the chosen panes.
+Enter (or “Apply”) makes them the broadcast, Esc (or “Cancel”) leaves
+everything as it was. Meanwhile no key, paste or click reaches a pane; the
+tabs can still be switched (also with Ctrl+PageUp / Ctrl+PageDown) to choose
+panes in other tabs.</p>
+<h2 id="saved-selections-and-the-broadcast-history"><a class="header" href="#saved-selections-and-the-broadcast-history">Saved selections and the broadcast history</a></h2>
+<p>“Save selection…” in the broadcast menu saves the running broadcast under a
+name, as host names and patterns (never as panes): the hosts of the panes
+that receive input, and the patterns typed in “Choose panes…”. Without a
+broadcast the menu lists the saved selections (up to eight; the palette has
+them all as “Broadcast selection: name”) with the number of open panes each
+takes in and a LIVE mark. Choosing one starts a broadcast over the panes open
+right now whose host is in it or whose host or pane name matches one of its
+patterns. Nothing is connected: hosts without an open pane are only counted
+(“2 hosts of “DNS live” are not open.”). Settings → Connections → Hosts &amp; Broadcast →
+“Saved broadcast selections” adds, edits and deletes them. They live in
+<code>~/.config/patina/broadcast-selections.json</code> (readable only by you, at most
+1 MiB: a change that would make it larger is refused); a file Patina cannot
+read is never overwritten. A file with entries Patina had to leave out is
+copied to <code>broadcast-selections.json.bak</code> before the next save rewrites it,
+and a hand edit Patina has not read yet is read instead of overwritten
+(repeat your change then).</p>
+<p>The broadcast history keeps the commands you send with the input line, with
+their time and the hosts they went to, never their output. Keystrokes typed
+into panes, pastes and snippets are not kept, and neither is a command that
+starts with a space (as with bash’s <code>ignorespace</code>) or one that the live host
+question cancelled. A line sent while one of its panes waits for a password
+is the password: it is never kept and its outputs are not compared. Patina
+sees that when the pane’s program reads without echo (a local <code>sudo</code>, <code>su</code>,
+ssh’s own prompt) or when the line the cursor stands on asks for one
+(<code>[sudo] password for chris:</code>, <code>web01's password:</code>, <code>Enter passphrase…:</code>,
+also on the far side of ssh, where only that text tells). “Recent commands” in the broadcast menu shows the five
+newest (“uptime · 19:49 · 6 hosts”), the palette all of them (“Broadcast
+history: uptime”). Choosing one puts it into the input line of the tab
+(opening it, and with it a broadcast over the tab, if needed); it is never
+sent until you press Enter there. The history stays in memory (the 100
+newest) unless “Keep the broadcast history after a restart” (Settings → Connections →
+Hosts &amp; Broadcast → “Broadcast input line”) is on: then the newest (up to 200,
+as many as fit into 1 MiB) are also kept in
+<code>~/.local/state/patina/broadcast-history.json</code>, readable only by you.
+Switching the setting off deletes that file; “Clear broadcast history”
+forgets everything.</p>
+<h2 id="comparing-the-outputs"><a class="header" href="#comparing-the-outputs">Comparing the outputs</a></h2>
+<p>After a command of the input line that goes to two panes or more, Patina
+collects what each pane prints, only in memory, until the pane has been quiet
+for 1.5 seconds after a new prompt (at most 30 seconds, or until the pane
+ends), and groups equal outputs. The input bar counts the panes meanwhile
+(“Comparing… 4/6”) and then shows “Same output” (only when every pane
+answered alike; panes without a proper answer count as groups of their own)
+or “3 groups”; the largest
+group is the reference, and every pane whose output differs gets a pill
+“Differs · B” beside its “Broadcast” pill (“No answer”, “Still running” or
+“Full-screen” for panes that ended, timed out or ran a full-screen program).
+Nothing opens by itself: the button in the bar, a pill, “Show last result”
+in the broadcast menu or “Broadcast: show last result” in the palette open
+the result card.</p>
+<ul>
+<li>What naturally differs between hosts does not count: each pane’s own host
+names and addresses, dates, times and process ids. The same output always
+stays in one group, also when it names some of the hosts (a shared
+<code>/etc/hosts</code>). “Ignore numbers” and “Ignore IP addresses” in the card group
+again without numbers or any addresses.</li>
+<li>The output is what came after the echo of the command and before the next
+prompt; with Patina’s shell integration the shell marks it exactly.</li>
+<li>The card lists each group with its panes and the first lines of its output
+(“B · 1 pane · differs from line 3 on”). A pane’s chip shows that pane, in
+whatever window and tab it is; the card never types anything. “Stop and
+compare” stops waiting for slow panes (a pane whose prompt is back counts
+as answered, the others as “Still running”), “Clear marks” removes the
+pills. A pane’s output ends when the pane is done: what it prints later is
+not compared.</li>
+<li>“Copy as text” and “Copy as Markdown” in the card put the result on the
+clipboard as a short report for a ticket or a chat: the command, the time
+(UTC), the counts, and per group its hosts and the first lines of its
+output (“… 8 more lines” when there are more). “Host names only” leaves
+the outputs out. The headings follow the interface language.</li>
+<li>“Select only outliers (2)” in the card opens “Choose panes” with exactly
+the panes outside the reference group checked: the other groups and the
+panes still running or showing a full-screen program (not the ones that
+ended or were closed). Nothing changes and nothing is sent until you press
+“Apply” there; then those panes are the broadcast and the next command of
+the input line goes only to them.</li>
+<li>The output is kept for one command at a time, at most 64 KiB per pane (less
+with more than 227 panes), and is dropped with the next command of the
+input line (also one that is not compared) or when the broadcast ends; it
+is never written anywhere (only a report you copy reaches the clipboard).
+At most 2000 lines of 4096 characters are compared; a longer output is
+marked “Output cut: only its start is compared”, and cut outputs are
+compared on the lines all of them have.
+Settings → Connections → Hosts &amp; Broadcast → “Compare outputs after input line commands”
+switches it off.</li>
+</ul>
+<h2 id="copy-host-names"><a class="header" href="#copy-host-names">Copy host names</a></h2>
+<p>“Copy host names” puts host names into the clipboard, one per line, each once
+(case does not count), without a line break after the last one. A single name
+pasted into a shell runs nothing by itself; with several names, every line break
+but the last acts as Enter unless the shell takes bracketed paste (bash, zsh and
+fish do by default) or Patina asks first (a paste into several panes), so paste
+several names into a shell only where multi-line paste is confirmed:</p>
+<ul>
+<li>in the tab menu (and “Copy host names” in the palette): the hosts of every
+pane of the tab, or of all tabs of its group in every window, also of ended
+panes and those left out of the broadcast;</li>
+<li>in the broadcast menu (and “Broadcast: copy host names” in the palette):
+the hosts of the panes that receive the broadcast, in every window.</li>
+</ul>
+<p>A pane’s host is the one Patina opened it for, else the ssh/tsh running in
+it, else the remote host its prompt shows. Only valid host names are copied;
+local shells are skipped. Pasted into “Open hosts”, the list opens the hosts
+again.</p>
+<h2 id="group-actions-and-failed-connections"><a class="header" href="#group-actions-and-failed-connections">Group actions and failed connections</a></h2>
+<p>The tab menu of a tab with host panes (and the command palette) has:</p>
+<ul>
+<li><strong>Reconnect all</strong>: every host pane of the tab, or of all tabs of its group
+in every window, connects again; running connections end first.</li>
+<li><strong>Reconnect ended connections</strong>: only the ended and disconnected ones
+connect again; running ones are left alone.</li>
+<li><strong>Disconnect all</strong>: every running connection ends. The panes stay where they
+are, with their names and live marks, and show “Disconnected – host” with
+“Connect”.</li>
+</ul>
+<p>Before a running connection ends, Patina asks (“Disconnect 4 running
+connections?”, naming live hosts among them); Cancel is the default, Enter and
+Esc keep everything. Reconnecting builds and checks the ssh/tsh command again,
+as when the host was opened.</p>
+<p><strong>Failed connections…</strong> (tab menu, or “Failed connections” in the palette)
+lists the connections that ended with an exit code other than 0, by a signal,
+or could not start: host, how it ended, the time, the group and the last lines
+the pane showed. From a group’s tab it shows that group (“Show all groups”
+lifts the filter). “Go to pane” shows the pane in its tab and window,
+“Reconnect” connects an ended one again, “Reconnect all ended” all listed ones,
+“Clear the list” forgets them. The list is kept in memory only (at most 50
+entries) and never saved; a normal logout (exit code 0) and “Disconnect all”
+are not failures.</p>
+<h2 id="as-a-module"><a class="header" href="#as-a-module">As a module</a></h2>
+<p>Broadcast is the module <code>broadcast</code> (<a href="modules.html">Modules</a>). Its commands (<code>broadcast.menu</code>,
+<code>broadcast.input.toggle</code>, <code>broadcast.start.tab</code>, <code>broadcast.start.group</code>, <code>broadcast.stop</code>,
+<code>broadcast.pick</code>, <code>broadcast.click</code>, <code>broadcast.result</code>, <code>broadcast.copy-hosts</code>,
+<code>broadcast.pane.toggle</code>), the shortcuts Ctrl+Shift+B and Ctrl+Shift+I, the broadcast button of the
+header bar with its pill, the input line, the saved selections and the history in the palette, the
+“Exclude from broadcast” entry of the pane menu and the settings page are the module’s.</p>
+<p>Switched off, all of that is gone, and nothing can start a broadcast: not a command, not the group
+default, not a plugin. <strong>A broadcast that runs when the module goes off ends at once in every tab and
+window</strong>, its input lines, menu and selection card close, and typing reaches only the focused pane from
+then on. The saved selections, the history file, the settings and the “left out” marks stay, so
+switching it on again brings the feature back (the broadcast itself does not start again).</p>
+<p>A command now runs only where the palette offers it: “Broadcast to all panes of the group” in a group
+tab, “Broadcast: show last result” while a result exists.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="serial-console.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="command-blocks.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="serial-console.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="command-blocks.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr-ef4e11c1.min.js"></script>
+        <script src="mark-09e88c2c.min.js"></script>
+        <script src="searcher-09f2665d.js"></script>
+
+        <script src="clipboard-1626706a.min.js"></script>
+        <script src="highlight-abc7f01d.js"></script>
+        <script src="book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

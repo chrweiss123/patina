@@ -1,0 +1,484 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Security review of 3.1 - Patina handbook</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="How to install and use the Patina terminal.">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="favicon-8114d1fc.png">
+        <link rel="stylesheet" href="css/variables-8adf115d.css">
+        <link rel="stylesheet" href="css/general-e96d0476.css">
+        <link rel="stylesheet" href="css/chrome-d279d366.css">
+        <link rel="stylesheet" href="css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex-127caaaa.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc-8688285d.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Patina handbook</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/chrweiss123/patina" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="security-review-of-31"><a class="header" href="#security-review-of-31">Security review of 3.1</a></h1>
+<p>This is the review of what is new in 3.1 compared with 3.0.0: the vault format 2 with its
+session, quick unlock and tools, the hybrid post-quantum code, the rights of the AI agent,
+plugin API 7.1 and the settings confirm bar. The reviewers read the code against the claims of
+the documents, wrote attack tests in the style of the repository (they stay in the test suite
+as regression tests) and ran libFuzzer on the targets that read untrusted bytes. Every finding
+was fixed in code. Nothing is left that is only written down, apart from the limits listed at
+the end, each with its reason.</p>
+<p>Severity is the reviewers’ view of the damage if the weakness were used, not of how likely it
+is.</p>
+<h2 id="scope-and-method"><a class="header" href="#scope-and-method">Scope and method</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Area</th><th>Looked at</th></tr>
+</thead>
+<tbody>
+<tr><td>Vault format 2</td><td>header and seal, HKDF sub-keys, cipher cascade, key commitment, associated data, nonces, rollback counter and keyring, KDF policy and mark, migration from the 3.0 vault and its <code>.vor-3.1</code> copy, backup and restore, recovery code, FIDO2 <code>hmac-secret</code>, key file</td></tr>
+<tr><td>Session</td><td>quick unlock with the keyring and with the TPM 2.0 (what is sealed, what binds it, what a thief of the files can do), zeroization, locked memory, core dumps, the clipboard, pending accesses, the generator, the health check, error texts, <code>Debug</code> output, logs</td></tr>
+<tr><td>Hybrid crypto</td><td>the KEM combiner, the transcript binding, the signature composition, the known-answer tests (the 3.1 changes are tests only)</td></tr>
+<tr><td>AI agent</td><td>the classifier for read commands, the invisible channel, autonomous mode, the panic path, tool calls and prompt injection through pane output, the writers for drafts, runbooks, host notes and case notes, <code>plugin_data</code>, event hints</td></tr>
+<tr><td>Plugin API 7.1</td><td><code>commands.patina</code> and <code>commands.patina.risky</code>, <code>dock.open</code>, <code>pane.host</code>, <code>files.dialog</code>, <code>net_target</code>, tree and button settings, the 7.0 adapter</td></tr>
+<tr><td>Settings</td><td>the confirm bar and the pending frame: can anything but the user apply a staged change, can a policy-tightening key be loosened</td></tr>
+</tbody>
+</table>
+</div>
+<p>Fuzzing (libFuzzer, from the seeds in <code>fuzz/corpus</code>, no crash or other finding): <code>vault2</code>,
+<code>vault_factors</code> (descriptors and the sealed blob of quick unlock), <code>hybrid_crypto</code>, <code>classify</code>,
+<code>ai_doc</code>, <code>ai_reply</code>, <code>plugin7_target</code>, <code>plugin7_manifest</code>, <code>plugin7_archive</code>,
+<code>plugin_patina_args</code> and <code>plugin_card_args</code>, 7 to 14 minutes each. New seeds from the review are
+kept in the corpus.</p>
+<h2 id="findings"><a class="header" href="#findings">Findings</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>#</th><th>Severity</th><th>Where</th><th>Status</th></tr>
+</thead>
+<tbody>
+<tr><td>V1</td><td>Medium</td><td>after a quick unlock the password was not asked for a change of password or a new key</td><td>fixed</td></tr>
+<tr><td>V2</td><td>Medium</td><td>a new recovery code and any change of the locks needed no password</td><td>fixed</td></tr>
+<tr><td>V3</td><td>Low</td><td>the files of quick unlock and the key from the keyring or TPM opened it for any program of the user</td><td>fixed</td></tr>
+<tr><td>V4</td><td>Low</td><td>the TPM and security key tools were found through the user’s <code>PATH</code></td><td>fixed</td></tr>
+<tr><td>V5</td><td>Low</td><td>a copied secret that still waited on the clipboard was left there at quit</td><td>fixed</td></tr>
+<tr><td>V6</td><td>Medium</td><td>the takeover of a 3.0 vault with a security key made a vault without one</td><td>fixed</td></tr>
+<tr><td>V7</td><td>Low</td><td>core dumps and debugger attach were off only after the first vault use</td><td>fixed</td></tr>
+<tr><td>V8</td><td>Low</td><td>a key file that is a FIFO blocked the opening of the dialog’s worker</td><td>fixed</td></tr>
+<tr><td>A1</td><td>Medium</td><td><code>ip link s dev eth0 down</code> counted as a read command</td><td>fixed</td></tr>
+<tr><td>A2</td><td>Medium</td><td>read commands ran with a relative <code>PATH</code> entry (a program of the pane’s folder)</td><td>fixed</td></tr>
+<tr><td>A3</td><td>Medium</td><td><code>git status</code> and <code>git diff</code> ran the filter programs of the repository’s own config</td><td>fixed</td></tr>
+<tr><td>A4</td><td>Medium</td><td>more secret stores than the deny list knew could be read without a question</td><td>fixed</td></tr>
+<tr><td>A5</td><td>Low</td><td><code>--file=/dev/zero</code> and <code>-O/dev/zero</code> passed the device check</td><td>fixed</td></tr>
+<tr><td>A6</td><td>Low</td><td>the AI’s case notes were stored without redaction</td><td>fixed</td></tr>
+<tr><td>A7</td><td>Low</td><td>the panic button left a standing “Allow list” level when no run was live</td><td>fixed</td></tr>
+<tr><td>P1</td><td>Medium</td><td>a public-only <code>net_target</code> name was resolved a second time by a proxy (DNS rebinding)</td><td>fixed</td></tr>
+<tr><td>P2</td><td>Low</td><td>non-public IPv6 ranges (<code>::/96</code>, <code>100::/64</code>, Teredo, ORCHID) counted as public</td><td>fixed</td></tr>
+<tr><td>P3</td><td>Medium</td><td>the confirmation card could hide part of an argument (shown 80 characters, accepted 4096)</td><td>fixed</td></tr>
+<tr><td>P4</td><td>Medium</td><td>an update could add Patina commands without asking for <code>commands.patina</code> again</td><td>fixed</td></tr>
+<tr><td>P5</td><td>Low</td><td>a suggested file name with reordering or invisible characters could fake an extension</td><td>fixed</td></tr>
+<tr><td>P6</td><td>Low</td><td><code>files.open</code> checked a path and opened it in two steps (a FIFO could be swapped in)</td><td>fixed</td></tr>
+<tr><td>S1</td><td>Medium</td><td>a reload of <code>config.toml</code> could loosen the level for scripts that the settings page guards</td><td>fixed</td></tr>
+<tr><td>S2</td><td>Low</td><td>quitting the settings dialog applied text typed on a page that asks for confirmation</td><td>fixed</td></tr>
+</tbody>
+</table>
+</div>
+<p><strong>V1, password after quick unlock.</strong> A vault opened with the key of a quick unlock has no
+password session. <code>confirm</code> returned “fine” in that case, so “change password” and “new key”
+took any text as the current password: someone at the unlocked session could set a new password
+without knowing the old one. Now a vault opened by quick unlock refuses these changes until the
+password opened a session (<code>Vault::confirm_password</code>, which also checks that the password gives
+this vault’s key). The recovery code still needs no password: it is the master key.
+Tests: <code>what_changes_who_can_open_the_vault_asks_for_the_password_also_after_a_quick_unlock</code>.</p>
+<p><strong>V2, changes of the locks.</strong> Only “change password” and “new key” asked for the password. A new
+recovery code (a second, permanent way in), adding or removing a security key or key file, and
+“remove all” (which turns a vault with a key into one with the password alone) worked in any
+unlocked session. The operations now carry the password and refuse without it; the dialogs show
+the field. A backup is left as it is: it only copies the sealed file. Tests: the same test, and
+<code>a_security_key_and_a_spare_are_added_and_removed_with_a_second_press</code>,
+<code>a_new_recovery_code_needs_the_tick_and_is_shown_once_like_the_first</code>.</p>
+<p><strong>V3, who may open a quick unlock.</strong> The sealed file sits in the runtime folder and the key in
+the keyring or the TPM; any program of the same user can read both (the TPM policy knows the
+state of the platform, not the program). The blob is now sealed under a key made from that key
+and a random value that exists only in the memory of the running Patina (locked, wiped, never
+written; the process is not dumpable). A program that reads both halves gets nothing, and a
+restart ends the quick unlock, as it always did. Test: <code>another_process_with_both_halves_opens_nothing</code>.
+What a thief who has only the files can do: nothing (the runtime folder is a RAM disk, the TPM
+object opens only on this TPM with this platform state, and the blob is bound to the vault, the
+boot and its expiry). The sealed TPM object has no <code>userwithauth</code>, so an empty password cannot
+replace the PCR policy; a test pins its attributes.</p>
+<p><strong>V4, tool lookup.</strong> <code>tpm2_*</code> (which get the key) and <code>fido2-*</code> (which get the salts, and at
+enrolment hand back the secret) are now looked for in the folders only an administrator writes
+to, not in the user’s <code>PATH</code>. Test: <code>the_tools_of_the_vault_come_from_administrator_folders_only</code>.</p>
+<p><strong>V5, clipboard at quit.</strong> A copy that waited for its time was dropped when Patina ended, so a
+clipboard manager kept the secret. Quit now reads the clipboard once and empties it if it still
+holds exactly that copy (the same rule as before: never clear what is not ours). Test:
+<code>quitting_with_a_copy_waiting_has_the_clipboard_read_to_clear_it</code>.</p>
+<p><strong>V6, takeover with a security key.</strong> The new vault was made with the password alone, so a vault
+that needed its key lost the requirement silently. The takeover now keeps the key: same
+credential and salt, so the same answer; the dialog says it asks for two touches. Test:
+<code>the_import_of_a_vault_with_a_security_key_needs_the_same_key_afterwards</code>.</p>
+<p><strong>V7, hardening from the start.</strong> <code>PR_SET_DUMPABLE 0</code> and a core limit of 0 were set at the first
+vault use, after the password had been typed. They are now set when Patina starts.</p>
+<p><strong>V8, key file.</strong> Opening a key file that is a FIFO waited for a writer before the check for a
+regular file. It is opened without blocking now. Test: in <code>bad_key_files_are_refused</code>.</p>
+<p><strong>A1 to A7, AI agent.</strong> <code>ip</code> takes the first command that fits an abbreviation, so <code>s</code> for <code>set</code>
+was a write. Programs of the pane’s folder could run through a relative <code>PATH</code> entry; read
+commands now run with absolute entries only. A repository can configure clean and smudge filters
+that <code>git status</code> runs: a repository with a filter program is refused, and submodule state is
+not read. The deny list for credential stores grew (<code>gh</code>, <code>rclone</code>, <code>gcloud</code>, browsers, chat
+programs, WireGuard, OpenVPN, Wi-Fi, keyrings, shell histories, Terraform state and others). The
+device check now looks at option values (<code>--file=/dev/zero</code>). <code>case_note</code> goes through the same
+redaction as drafts. The panic button takes back a standing “Allow list” level also without a
+live run. Tests are named in the commits; seeds for the <code>classify</code> target are kept.</p>
+<p><strong>P1 to P6, plugin API 7.1.</strong> Behind an environment proxy a public-only <code>net_target</code> name is
+refused (the proxy would resolve it again after the check; IP literals are checked when typed,
+so they stay possible). More non-public IPv6 ranges are refused. A value over 80 characters is
+refused by <code>commands.patina</code> instead of being cut on the card. A longer <code>[commands] patina</code>
+list in an update asks again. Suggested file names with hidden or reordering characters get no
+dialog. A file chosen in the dialog is checked on the opened handle.</p>
+<p><strong>S1 and S2, settings.</strong> A reload of <code>config.toml</code> can no longer make the level for scripts,
+the lock rules of the vault (idle time, screen lock, longest unlock, pending accesses, quick
+unlock, clipboard time), the weekly backup or the offers of the AI agent (autonomous mode, reach,
+hints, kept history, readable plugins) looser than the running ones (the same rule as on the
+settings page); a toast says so. Ending the
+settings dialog without asking drops text typed on a page that asks for confirmation instead of
+applying it.</p>
+<h2 id="checked-and-not-exploitable"><a class="header" href="#checked-and-not-exploitable">Checked and not exploitable</a></h2>
+<ul>
+<li><strong>Vault format 2.</strong> The cipher id, vault id, lock header, record id and a purpose label are
+in the associated data and in the HKDF info of every blob, so a blob does not open in another
+place, role or vault. Each blob has a random salt for its own sub-keys (so a nonce can never
+repeat under a key), a key commitment (HMAC-SHA-512 over the associated data, salt, nonces and
+ciphertext, checked first and in constant time), and the whole file has a seal under a key made
+from the vault key. The two layers of the cascade have their own sub-keys. KDF parameters are
+checked against the policy before any key work; a weaker lock than the authenticated mark is
+refused. The rollback counter is written after the file, the keyring only ever raises it, and a
+restore writes a counter above everything seen. Parsers read lengths with checked arithmetic.</li>
+<li><strong>Recovery code.</strong> 256 random bits, a checksum of 20 bits only for typing errors, and
+no weaker path: the key is the HKDF input of its lock.</li>
+<li><strong>Quick unlock.</strong> Single use (the file and the key are removed before the key is used), the
+expiry and boot id are authenticated, the time of the last full unlock travels in the blob, and
+the policy can forbid it or allow only the TPM.</li>
+<li><strong>Generator.</strong> Kernel randomness through rejection sampling without modulo bias, the word list
+has 2048 distinct words (a test pins it), and results live in locked memory.</li>
+<li><strong>Health check.</strong> Equal values are found by keyed digests with a key made for the run;
+nothing about a value leaves the check.</li>
+<li><strong>Pending accesses.</strong> A request that waited for the unlock is never answered without the card,
+whatever the level says; the notice only lists names and times.</li>
+<li><strong>Hybrid crypto.</strong> The combiner hashes every shared secret, every ciphertext and every public
+key with a label; the signature binds the context length and the message hash for both
+halves, and a half that is valid alone does not make a valid whole. The 3.1 changes there are
+tests (fresh encapsulations, mixed halves, context limits, a rebuilt signature).</li>
+<li><strong>AI agent.</strong> The classifier lexes the line itself and re-renders it with canonical quoting,
+accepts only bare program names with per-program option lists, and refuses substitution,
+redirection, here-documents, process substitution, <code>&amp;</code>, braces, globs, <code>~</code>, assignments and
+control characters. The invisible channel uses no shell, an empty environment, no user
+git config, a time and size limit, and the pane’s own connection. The engine derives the line
+again before it runs (the model’s text is never trusted), live hosts, broadcast and a run that
+saw a possible injection always ask, autonomous mode is never stored and the policy can forbid
+it. Pane output cannot make tool calls: only the model’s reply is parsed. The writers create
+new files only, redact again at save and need the user’s click.</li>
+<li><strong>Plugin API 7.1.</strong> Every Patina command needs the right and an entry in the manifest list,
+risky ones get no “always”, the policy is checked under both names, <code>files.dialog</code> never gives
+the plugin a path, <code>settings.set</code> refuses <code>net_target</code> and secret keys, button commands must be
+in the plugin’s own <code>[docks]</code>, and the 7.0 adapter runs the same gated code and cannot import
+what 7.0 never had.</li>
+<li><strong>Settings confirm bar.</strong> The only ways to apply are the Apply button and Enter on it; no
+plugin, agent or remote path sends those messages, and all writes pass the same clamp.</li>
+</ul>
+<h2 id="limits-that-remain"><a class="header" href="#limits-that-remain">Limits that remain</a></h2>
+<ul>
+<li><strong>Someone in front of an unlocked vault.</strong> Reading and copying values needs nothing more than
+the unlocked session; the new password questions protect the way in (password, recovery code,
+locks), not what is already open. Idle and screen locks are the answer.</li>
+<li><strong>Same-user programs and the keyring counter.</strong> A program of the user that can talk to the
+keyring can lower the rollback counter. Without a monotonic counter outside the user’s reach
+(a TPM counter is not generally writable by a user program) this cannot be closed; the file’s
+own counter still catches an old copy while the keyring is intact, and the page says when
+there is no keyring.</li>
+<li><strong>Locked memory is limited.</strong> The kernel limits <code>mlock</code> per process, so values past that limit
+stay unlocked (they are wiped). The Argon2id working memory (256 MiB and more, made from the
+password) is wiped after use but cannot be locked under any normal limit; use encrypted swap.
+Text fields of the GUI keep their own copy of what is typed until it is cleared.</li>
+<li><strong>Library copies.</strong> <code>aws-lc-rs</code>’ HKDF and the cipher crates may keep an intermediate key until
+they are dropped; a hash state over a key file’s contents lives on the stack until overwritten.</li>
+<li><strong>TPM mode on the bus.</strong> The key goes between the TPM and <code>tpm2_unseal</code> unprotected by a
+session; a physical attacker with a probe on the bus of a discrete TPM would also need the
+sealed blob, which is only in RAM.</li>
+<li><strong>A TPM sealing takes seconds</strong> on the thread that locks the vault (availability, not
+secrecy; the key is wiped first).</li>
+<li><strong>The old 3.0 vault and its copy</strong> stay on disk after a takeover, on purpose: Patina never
+deletes the last copy of someone’s secrets. They keep the old password and the weaker
+derivation, so the handbook says to delete them once the new vault is checked.</li>
+<li><strong>Secrets in ordinary file names (AI agent).</strong> The deny list is by name; a secret in a file
+with an ordinary name can be read by <code>cat</code> and sent to the approved provider. A content check
+is impossible, and asking for every read would make the agent unusable. The policy key
+<code>ai.agent.read=ask</code> makes reads ask, and so do the levels of a pane.</li>
+<li><strong>Free-form secrets in redaction.</strong> Redaction of transcripts, drafts and case notes is pattern
+based. Saving a transcript asks by default, drafts are reviewed, and the case note of the agent
+is the one entry stored without review (now redacted).</li>
+<li><strong>Proxy users and <code>net_target</code>.</strong> A public-only name is not usable behind an environment
+proxy (Patina cannot pin the address the proxy connects to); an IP literal is.</li>
+<li><strong>Edits of <code>config.toml</code> while Patina is not running</strong> are the file’s own truth at the next
+start, as in 3.0; a reload while it runs can only tighten the vault and agent rules (see the final pass below).</li>
+<li><strong>Tests that count locked pages.</strong> <code>the_process_has_no_core_dumps_once_a_vault_is_used</code> checks
+that the vault key could be locked; run inside one process with many threads (<code>cargo test</code>) the
+per-process limit can be used up by other tests. The CI runs one process per test.</li>
+</ul>
+<h2 id="final-pass-before-the-release"><a class="header" href="#final-pass-before-the-release">Final pass before the release</a></h2>
+<p>A second pass, by four reviewers who each took one area and one who read only the source, found
+more. All of it is fixed, with a test for each; the CHANGELOG lists it.</p>
+<ul>
+<li><strong>AI agent (blocker, fixed).</strong> A submodule of a hostile repository could carry its own
+<code>filter.*.clean</code> program and set <code>ignore = none</code> in <code>.gitmodules</code>; a plain <code>git status</code>,
+<code>git diff</code>, <code>git log -p</code> or <code>git show</code> then ran the program without a question. Submodules are
+now always ignored for these commands, and <code>--dirty</code> and <code>--ignore-submodules</code> are denied.
+Also fixed: <code>git branch -- name</code> counted as a read; a credential glued to a short option
+(<code>grep -f.ssh/config</code>) was not denied; the agent’s folder listed and read <code>id_rsa</code>, <code>*.pem</code>,
+<code>*.kdbx</code> and similar names; a link on an ssh host was not resolved before a read command ran.</li>
+<li><strong>Plugins.</strong> A command a plugin or a script started counted as a user action, so a plugin
+could open its sidebar without <code>dock.open</code> (and around a <code>never dock.open</code> line). An update
+from a trusted source could add Patina commands unseen. A <code>net_target</code> could carry a default
+address. <code>commands.run</code> had no rate limit. Some IPv6 forms (6to4, local NAT64, <code>3fff::</code>) were
+counted as public.</li>
+<li><strong>Settings and policy.</strong> A policy <code>max_clipboard_seconds</code> of 300 or more meant “no rule”, so
+“never clear” won. A reload of <code>config.toml</code> could loosen the lock rules, quick unlock, backup
+settings and the agent’s autonomous mode; it can only tighten now. The backup folder travelled
+in exported settings files.</li>
+<li><strong>Vault.</strong> A lock during a rekey or a creation dropped the new recovery code. A restore twice
+in a second overwrote the first copy kept. The counter unlocked the keyring on its own, and
+the quick unlock was stored on the interface thread.</li>
+</ul>
+<p>Limits that remain after this pass:</p>
+<ul>
+<li><strong>The key derivation ceiling</strong> (4 GiB, 16 passes) is above the largest preset (2 GiB, 6
+passes). A hostile vault or backup file can cost a minute or more of work after the password
+is typed; the memory check refuses what cannot be allocated. A lower ceiling is a format
+decision for a later release.</li>
+<li><strong>Adding or removing a second factor writes several times.</strong> If a later write fails, the user
+gets an error and the old and the new lock both remain, so a new security key is not yet
+required. One atomic change of all locks is planned for 3.2.</li>
+<li><strong>Text in a vault entry</strong> (user, note, place of use) may contain bidirectional format
+characters; they are shown as they were typed. The names of entries are ASCII only, and the
+card that asks for an access is safe.</li>
+<li><strong>The read-only link check on an ssh host</strong> needs <code>readlink -f</code>; a host without it (a router)
+cannot be asked, and the line runs as before.</li>
+<li><strong>Weekly backups are not rotated</strong>; the folder grows by one file a week.</li>
+</ul>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="security-review-3.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="security-review-3.2.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="security-review-3.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="security-review-3.2.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr-ef4e11c1.min.js"></script>
+        <script src="mark-09e88c2c.min.js"></script>
+        <script src="searcher-09f2665d.js"></script>
+
+        <script src="clipboard-1626706a.min.js"></script>
+        <script src="highlight-abc7f01d.js"></script>
+        <script src="book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

@@ -1,0 +1,380 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Security review of 3.3 - Patina handbook</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="How to install and use the Patina terminal.">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="favicon-8114d1fc.png">
+        <link rel="stylesheet" href="css/variables-8adf115d.css">
+        <link rel="stylesheet" href="css/general-e96d0476.css">
+        <link rel="stylesheet" href="css/chrome-d279d366.css">
+        <link rel="stylesheet" href="css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "searchindex-127caaaa.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="toc-8688285d.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Patina handbook</h1>
+
+                    <div class="right-buttons">
+                        <a href="print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/chrweiss123/patina" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h1 id="security-review-of-33"><a class="header" href="#security-review-of-33">Security review of 3.3</a></h1>
+<p>What is new in 3.3 and security relevant, read against the code by a reviewer who did not write
+it. The reviewer attacked each part like an adversary (a hostile remote host, a hostile program in
+a pane, a hostile redirect, a hostile note or entry), wrote the attack tests in the style of the
+repository (they stay in the test suite as regression tests), and fixed every real finding with
+the smallest local change. Severity is the reviewer’s view of the damage if the weakness were
+used, not of how likely it is.</p>
+<h2 id="scope-and-method"><a class="header" href="#scope-and-method">Scope and method</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Area</th><th>Looked at</th></tr>
+</thead>
+<tbody>
+<tr><td>System state (<code>modules/checks/state.rs</code>, <code>state_app.rs</code>, <code>engine::exec_agent</code>, <code>[checks] state_*</code>, right <code>ssh.state</code>)</td><td>the constant command and the login shells it passes through, the parser with hostile output (size, lines, control, bidi and invisible characters, fake and out-of-range values, a line that passes for another), the <code>[stderr]</code> marker, the direct session’s options and the host key check, option injection through host and user names, the cache and the host identity, a run that never ends, the policy, presentation mode, logs</td></tr>
+<tr><td>“Open SSH pane” from a typed command (<code>hosts/detect.rs</code>, <code>hosts/launch.rs</code>, <code>session.rs</code>, <code>menu_app.rs</code>)</td><td>the command line read from <code>/proc</code>, races and spoofed command lines, <code>-J</code> and <code>-i</code> values, the hop limit, identity files (links, loops, folders, FIFOs, devices, foreign owners), options that must never be passed on</td></tr>
+<tr><td>Host note and inventory writer (<code>host_note_app.rs</code>, <code>host_note_card.rs</code>, <code>inventory_app.rs</code>)</td><td>host names as paths, patterns and control characters in names, file mode, atomic write, a linked <code>inventory.json</code>, size limits, the Markdown of a hostile note, presentation mode</td></tr>
+<tr><td>Updater redirects (<code>updater.rs</code>)</td><td>user info, ports, IP literals, case, trailing dots, IDN and look-alike characters, percent escapes, fragments and backslashes, <code>http</code> downgrade, relative and scheme-relative <code>Location</code>, loops, the host header</td></tr>
+<tr><td>Report masking (<code>report.rs</code>, <code>evidence/redact.rs</code>)</td><td>a second round of probes for leaks the first round did not list: other spellings of addresses, secrets in headers, flags and dumps, key material, names in other shapes</td></tr>
+<tr><td>Password table (<code>vaultui/table</code>)</td><td>the shortened URL / used-by cell and its tooltip: secrets and look-alike tricks in addresses</td></tr>
+</tbody>
+</table>
+</div>
+<h2 id="findings"><a class="header" href="#findings">Findings</a></h2>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>#</th><th>Severity</th><th>Where</th><th>Status</th></tr>
+</thead>
+<tbody>
+<tr><td>S1</td><td>Low</td><td>the tooltip of a shortened address in the password table showed <code>user:password@</code> (the cell hid it)</td><td>fixed</td></tr>
+<tr><td>S2</td><td>Low</td><td>a <code>name:password@host</code> without a scheme was shown in the table; a <code>\</code> hid the real host of <code>https://evil.example\@github.com/</code> behind <code>…@github.com</code></td><td>fixed</td></tr>
+<tr><td>S3</td><td>Low</td><td>a foreground command line longer than 64 KiB was read cut: a typed <code>ssh</code> line could lose its later <code>-J</code> or <code>-i</code>, and “Open SSH pane” then connected another way than typed</td><td>fixed</td></tr>
+<tr><td>S4</td><td>Low</td><td>presentation mode showed unit names and mount points on the system state card (<code>customer-x-import.service</code>, <code>/srv/client-y</code>)</td><td>fixed</td></tr>
+<tr><td>S5</td><td>Low</td><td>the report kept <code>Cookie:</code> / <code>Set-Cookie:</code> values, <code>psk</code> values, <code>docker login -p</code> passwords, ssh key fingerprints and ssh public keys</td><td>fixed</td></tr>
+</tbody>
+</table>
+</div>
+<h3 id="s1-s2-address-text-in-the-password-table"><a class="header" href="#s1-s2-address-text-in-the-password-table">S1, S2 Address text in the password table</a></h3>
+<p>The cell for the URL / used-by column cuts the path and query first and never shows a
+<code>user:password@</code> before the host. The tooltip, which holds the whole address, did not follow that
+rule. It now comes from the same function (<code>short_place</code> with room for the whole text), so the
+credential part is <code>…@</code> in both. The function now also hides the part before an <code>@</code> of an address
+without a scheme when it holds a <code>:</code> (<code>admin:hunter2@10.0.0.5</code>), and the host ends at a <code>\</code> as
+browsers read it (<code>https://evil.example\@github.com/</code> shows <code>evil.example</code>, not <code>github.com</code>).
+Tests: <code>a_backslash_does_not_hide_the_real_host_and_a_scheme_less_password_is_not_shown</code>,
+<code>the_tooltip_never_holds_a_password_of_the_address</code>.</p>
+<h3 id="s3-a-command-line-read-cut"><a class="header" href="#s3-a-command-line-read-cut">S3 A command line read cut</a></h3>
+<p><code>read_cmdline</code> read at most 64 KiB of <code>/proc/&lt;pid&gt;/cmdline</code> and went on with what it had. For a
+long <code>ssh</code> line the parser then saw fewer options than typed. It now reads one byte more and
+treats a line that does not fit as not readable (every user of the foreground command gets
+“nothing”, never half of a line). Test: <code>a_command_line_that_does_not_fit_is_not_read_cut</code>
+(a real process with two 32 KiB arguments).</p>
+<h3 id="s4-the-state-card-in-presentation-mode"><a class="header" href="#s4-the-state-card-in-presentation-mode">S4 The state card in presentation mode</a></h3>
+<p>The card masks host and user names like every text, but the names the host chose (units, mount
+points) are not names Patina knows. In presentation mode the card now shows the counts and
+percentages only (<code>[unit]</code>, <code>[path]</code>). Test: <code>presentation_mode_masks_host_names_in_the_state_lines</code>.</p>
+<h3 id="s5-report-masking"><a class="header" href="#s5-report-masking">S5 Report masking</a></h3>
+<p>Probes that leaked, now masked: <code>Cookie: …</code> and <code>Set-Cookie: …</code> (the rest of the line),
+<code>…psk: value</code> (the key list of the secret detector), <code>docker|podman|helm … login … -p value</code>
+(not <code>docker run -p 80:80</code>), <code>SHA256:…</code> and <code>MD5:…</code> fingerprints, the base64 of an ssh public key.
+The probes that already held (other spellings of addresses with leading zeros, ports and prefix
+lengths, bearer and basic headers, tokens of the known providers, private key blocks, names in
+other cases, in URL escapes and inside longer words) stay as a second probe test
+(<code>nothing_personal_survives_the_second_round_of_probes</code>).</p>
+<h2 id="what-was-attacked-and-held"><a class="header" href="#what-was-attacked-and-held">What was attacked and held</a></h2>
+<p><strong>System state.</strong></p>
+<ul>
+<li><em>The command.</em> One constant, printable ASCII without <code>'</code>, <code>!</code> and <code>\</code>; no host name, user name
+or setting goes into it, so there is nothing to quote. It is the only argument after
+<code>-- host</code>, so no option can stand where a host is.</li>
+<li><em>Options and names.</em> Host and user come from <code>Launch::command</code> (validated again); a host or user
+that reads as an option, has a blank, a control character or a pattern is refused before any
+process starts. <code>target</code> refuses anything whose second last argument is not <code>--</code>.</li>
+<li><em>Channel.</em> Over the shared connection every login is off and the fall-back connection goes
+nowhere (<code>127.0.0.1:1</code>, no proxy, one attempt); a pane with its own <code>-J</code>/<code>-i</code> never shares, so
+the state never runs for it by itself. The direct session (a click) has <code>BatchMode=yes</code>,
+<code>StrictHostKeyChecking=yes</code>, <code>UpdateHostKeys=no</code>, no forwarding, no local or remote command, a
+5 second connect time and a 10 second limit; the options come before the host, so the
+configuration’s values for them lose.</li>
+<li><em>Hostile output.</em> At most 64 KiB (more is “too large” and the process is killed), 400 lines of
+1 KiB, known line tags only, counts and names cut to one clean line (escape sequences, bidi and
+invisible characters go, a name is at most 60 characters), numbers range-checked, at most 50
+units and 64 file systems, stderr ignored after <code>[stderr]</code>. Text with escape sequences cannot
+reach the card as control text; placeholders of our own texts in a name only change that name.
+Test: <code>nothing_a_host_prints_reaches_the_card_as_control_or_reordering_text</code>.</li>
+<li><em>Cache.</em> Keyed by host name without brackets, dot and case, user and way (port); two users or
+ports of one address are two hosts; at most 256 entries, 5 minutes, a late answer of an ended
+run is dropped, one run per host, at most 4 at once by themselves. Nothing is logged.</li>
+<li><em>Policy.</em> <code>deny = ["ssh.state"]</code> and a switched-off module stop both the automatic run and the
+click; the settings are read-only under the policy.</li>
+</ul>
+<p><strong>“Open SSH pane”.</strong> <code>-J</code> hops pass the host and user checks of every host, have no comma, blank,
+option or <code>ssh://</code>, at most 8; <code>-i</code> needs an absolute path, no control characters, at most 4096
+bytes, and a regular file of the user at the moment the pane opens (links are followed as ssh does;
+loops, dangling links, folders, FIFOs, devices and files of root are refused). <code>-o</code>, <code>-F</code>, <code>-L</code>,
+<code>-D</code>, a second <code>-J</code>/<code>-i</code> and every other option are never passed on and the user is told; a value
+that fails a check opens no pane and the notice names no path. A typed line that is not the pane’s
+own connection (another host) gives no extras. Test:
+<code>only_a_regular_file_of_this_user_is_an_identity_file</code>.</p>
+<p><strong>Host note.</strong> The host name is only text in one entry of <code>inventory.json</code> (<code>Note: &lt;host&gt;</code>, one
+host, no pattern, no list): no file is made from it. The write reads the file again, refuses a
+file with entries Patina cannot use or one another process changed, writes a temporary file
+(mode 600) and renames it; a link at the path is replaced, its target is not written. The text is
+cleaned (no control or invisible characters), bounded, and a paste is bounded before it reaches
+the editor. In presentation mode the card shows the host masked and the note’s text behind the
+editor’s hide format, and the host card shows no note text at all. Links of a note need a click and
+go through the check that asks for look-alikes and user information. Test:
+<code>hostile_names_and_texts_are_refused_or_cleaned_and_a_link_is_not_written_through</code>.</p>
+<p><strong>Updater redirects.</strong> Every hop is parsed once with the same parser the client connects with and
+must be <code>https</code>, the default port (or none), have no user info and one of four exact host names
+(so no IP literal, no look-alike, no IDN, no trailing dot; case is ignored). A relative <code>Location</code>
+stays on the server that sent it; <code>//host</code>, <code>\\host</code>, a bare word, <code>?x</code>, <code>#x</code>, a capital <code>HTTP</code>
+scheme and anything else is refused. At most five hops; a loop ends; a refused hop is not
+requested; the message names nothing of the target. The client itself follows no redirect
+(<code>max_redirects(0)</code>). Tests: <code>odd_spellings_cannot_smuggle_another_host_past_the_redirect_list</code>,
+<code>a_location_is_never_resolved_against_another_host_than_the_current_one</code>.</p>
+<h2 id="what-stays-and-why"><a class="header" href="#what-stays-and-why">What stays, and why</a></h2>
+<ul>
+<li><strong>A host can lie.</strong> Whoever controls a host controls what the state card says about it (a full
+disk shown as empty). The card only shows, flags and never acts, and says “read once over the
+ssh connection”. A lying host is the user’s problem already in the terminal next to the card.</li>
+<li><strong>Look-alike letters in names a host chose.</strong> A unit name with a Cyrillic letter reads like
+the Latin one. Text is cut to one line, stripped of bidi and invisible characters, and the
+card is decoration; a confusables table is not part of a one-line cleaner. Unicode tag
+characters (which emoji flags of Wales and Scotland need) and the soft hyphen are kept.</li>
+<li><strong>A program of the same user in the pane.</strong> The command line of the foreground process is what
+the process says about itself. A program that rewrites its own command line to <code>ssh -J x host</code>
+and is in the foreground of the pane can make the next “Open SSH pane” use that hop. It runs as
+the user already and could open the connection itself; the hop has to pass every check, the
+host has to be the pane’s host, and ssh checks the host key of the hop as always.</li>
+<li><strong>Addresses in the password table are text the user stored.</strong> Path and query (a token in a
+query) are shown as stored in the tooltip, as in the details of the entry, and masked in
+presentation mode. Only <code>user:password@</code> is credential by form, and that is never shown.</li>
+<li><strong>The report cannot know every secret.</strong> It masks what it can recognise; an OAuth <code>code=</code> or
+a free-text password in a sentence is not recognisable (a status <code>code=0</code> is the same text).
+The preview before sending shows the cleaned text.</li>
+<li><strong>An asset host of GitHub that is not in the list</strong> makes an update fail closed with a message
+until a release adds it; that is the intended direction of a failure.</li>
+</ul>
+<h2 id="tests"><a class="header" href="#tests">Tests</a></h2>
+<p>Listed at each finding; all run in the normal test run (English and German). No fuzz target was
+added (no new parser of untrusted bytes) and libFuzzer was not run for this review.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="security-review-3.2.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="layout-tree.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="security-review-3.2.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="layout-tree.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="elasticlunr-ef4e11c1.min.js"></script>
+        <script src="mark-09e88c2c.min.js"></script>
+        <script src="searcher-09f2665d.js"></script>
+
+        <script src="clipboard-1626706a.min.js"></script>
+        <script src="highlight-abc7f01d.js"></script>
+        <script src="book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>
